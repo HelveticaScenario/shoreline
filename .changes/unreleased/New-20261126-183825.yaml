@@ -1,0 +1,3 @@
+kind: New
+body: 'New `$convolve` convolution reverb: play any sound through an impulse response WAV, loaded like `$sampler` and `$wavetable` files, as in `sig.convolve(''/wavs/hall.wav'')`. A stereo file gives each side its own response, and `predelay`, `length` and `reverse` shape it.'
+time: 2026-11-26T18:38:25.461235-05:00

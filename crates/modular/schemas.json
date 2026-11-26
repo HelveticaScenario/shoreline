@@ -8551,6 +8551,192 @@
     "stereo": "lift"
   },
   {
+    "name": "$convolve",
+    "docs": {
+      "summary": "Convolution reverb from a WAV",
+      "description": "Places the input in the space an impulse response recorded: a hall, a spring, a cabinet, or any sound at all, which smears the input across its shape. Responses are levelled so each file comes out about as loud as the input. Output is fully wet, so blend it with `.wet(mix)` or send to it from a bus.",
+      "categories": [
+        "effect"
+      ],
+      "sections": [],
+      "examples": [
+        {
+          "title": "Keys in a hall",
+          "code": "keys: $saw('c3:m9')\n  .lpf('c5', 1)\n  .convolve('/wavs/hall.wav')\n  .wet(2)"
+        },
+        {
+          "title": "Reverse swell",
+          "code": "lead: $pulse($`c4 eb4 g4 bb4`)\n  .convolve('/wavs/hall.wav', {\n    reverse: true,\n    length: 1.5,\n  })\n  .wet(3)"
+        }
+      ]
+    },
+    "paramsSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "ConvolveParams",
+      "type": "object",
+      "properties": {
+        "input": {
+          "description": "signal to reverberate, kept in stereo; all lanes are mixed together",
+          "$ref": "#/$defs/PolySignal",
+          "x-signal": {
+            "paramType": "audio"
+          }
+        },
+        "ir": {
+          "description": "the WAV file holding the impulse response; a stereo file gives each side its own",
+          "$ref": "#/$defs/Wav"
+        },
+        "predelay": {
+          "description": "silence before the response starts, in milliseconds",
+          "type": "number",
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 1000.0,
+          "default": 0.0
+        },
+        "length": {
+          "description": "how many seconds of the response to use, up to 20; the end fades out. Unset uses the whole file",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 20.0,
+          "default": null
+        },
+        "reverse": {
+          "description": "plays the response backwards, so the tail swells up into each sound",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "input",
+        "ir"
+      ],
+      "$defs": {
+        "PolySignal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signal"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Signal"
+              }
+            }
+          ]
+        },
+        "Signal": {
+          "anyOf": [
+            {
+              "type": "number",
+              "format": "double"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/SignalTaggedSchema"
+            }
+          ]
+        },
+        "SignalTaggedSchema": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "module": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "string"
+                },
+                "lane": {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0,
+                  "default": 0
+                },
+                "type": {
+                  "type": "string",
+                  "const": "cable"
+                }
+              },
+              "required": [
+                "type",
+                "module",
+                "port"
+              ]
+            }
+          ]
+        },
+        "Wav": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "wav_ref"
+            },
+            "path": {
+              "type": "string"
+            },
+            "channels": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "mtime": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "channels"
+          ]
+        }
+      }
+    },
+    "outputs": [
+      {
+        "name": "output",
+        "description": "stereo reverb, fully wet, as one stereo lane",
+        "outputType": "cv",
+        "polyphonic": true,
+        "default": true,
+        "mono": false,
+        "precision": "f32",
+        "bounds": "unbounded"
+      }
+    ],
+    "bufferOutputs": [],
+    "signalParams": [
+      {
+        "name": "input",
+        "description": "signal to reverberate, kept in stereo; all lanes are mixed together",
+        "paramType": "audio",
+        "carriesBounds": false,
+        "boundsNeedConstant": false,
+        "fold": false,
+        "readsSides": true
+      }
+    ],
+    "nestedFolds": [],
+    "positionalArgs": [
+      {
+        "name": "input"
+      },
+      {
+        "name": "ir"
+      }
+    ],
+    "lanes": 1,
+    "experimental": false,
+    "stereo": "stereo"
+  },
+  {
     "name": "$dattorro",
     "docs": {
       "summary": "Classic plate reverb",

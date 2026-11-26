@@ -1,0 +1,165 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::*;
+use crate::poly::PolySignal;
+use crate::types::{OutputStruct, PatchUpdateHandler, SampleBuffer, Signal};
+
+const SAMPLE_RATE: f32 = 48000.0;
+const PATH: &str = "ir.wav";
+
+fn wav_data(channels: Vec<Vec<f32>>) -> HashMap<String, Arc<WavData>> {
+    let data = WavData::new(SampleBuffer::from_samples(channels, SAMPLE_RATE), None);
+    HashMap::from([(PATH.to_string(), Arc::new(data))])
+}
+
+fn params(channels: usize) -> ConvolveParams {
+    ConvolveParams {
+        input: PairSignal::from_mono(PolySignal::mono(Signal::Volts(0.0))),
+        ir: Wav::new(PATH.to_string(), channels),
+        predelay: 0.0,
+        length: None,
+        reverse: false,
+        prepared: None,
+    }
+}
+
+/// A module as a patch builds it before the swap: constructed and prepared.
+fn build(params: ConvolveParams, wavs: &HashMap<String, Arc<WavData>>) -> Convolve {
+    let mut outputs = ConvolveOutputs::default();
+    outputs.set_all_lanes(2);
+    let mut module = Convolve {
+        outputs,
+        state: ConvolveState::default(),
+        params,
+        _lane_count: 1,
+        _channels: 2,
+        _block_index: Default::default(),
+        _connected: Default::default(),
+    };
+    module.prepare_resources_impl(wavs, SAMPLE_RATE);
+    module
+}
+
+/// A module settled without a predecessor.
+fn make(params: ConvolveParams, wavs: &HashMap<String, Arc<WavData>>) -> Convolve {
+    let mut module = build(params, wavs);
+    module.on_patch_update();
+    module
+}
+
+fn step(module: &mut Convolve, x: f32) -> [f32; 2] {
+    module.params.input = PairSignal::from_mono(PolySignal::mono(Signal::Volts(x)));
+    module.update(SAMPLE_RATE);
+    [module.outputs.sample.get(0), module.outputs.sample.get(1)]
+}
+
+fn impulse_response(module: &mut Convolve, len: usize) -> Vec<[f32; 2]> {
+    (0..len)
+        .map(|n| step(module, if n == 0 { 1.0 } else { 0.0 }))
+        .collect()
+}
+
+#[test]
+fn unit_impulse_passes_the_input_through() {
+    let wavs = wav_data(vec![vec![1.0]]);
+    let mut module = make(params(1), &wavs);
+    for x in [0.5, -1.0, 2.0] {
+        assert_eq!(step(&mut module, x), [x, x]);
+    }
+}
+
+#[test]
+fn stereo_file_gives_each_side_its_response() {
+    let mut left = vec![0.0; 3000];
+    let mut right = vec![0.0; 3000];
+    left[10] = 1.0;
+    right[2500] = 1.0;
+    let mut module = make(params(2), &wav_data(vec![left, right]));
+    let ir = impulse_response(&mut module, 3000);
+    let peak = |side: usize| {
+        (0..ir.len())
+            .max_by(|&a, &b| ir[a][side].abs().total_cmp(&ir[b][side].abs()))
+            .unwrap()
+    };
+    assert_eq!(peak(0), 10);
+    assert_eq!(peak(1), 2500);
+    assert!((ir[10][0] - 1.0).abs() < 1e-4, "{}", ir[10][0]);
+}
+
+#[test]
+fn predelay_and_reverse_shape_the_response() {
+    let wavs = wav_data(vec![vec![0.6, 0.0, 0.8]]);
+    let mut p = params(1);
+    p.predelay = 1.0;
+    p.reverse = true;
+    let mut module = make(p, &wavs);
+    let ir = impulse_response(&mut module, 60);
+    let delay = 48;
+    assert!(ir[..delay].iter().all(|y| y[0].abs() < 1e-5));
+    assert!((ir[delay][0] - 0.8).abs() < 1e-4);
+    assert!(ir[delay + 1][0].abs() < 1e-4);
+    assert!((ir[delay + 2][0] - 0.6).abs() < 1e-4);
+}
+
+#[test]
+fn length_cuts_the_response() {
+    let wavs = wav_data(vec![vec![0.01; 48000]]);
+    let mut p = params(1);
+    p.length = Some(0.1);
+    let mut module = make(p, &wavs);
+    let ir = impulse_response(&mut module, 6000);
+    assert!(ir[100][0] > 0.0);
+    assert!(ir[4800..].iter().all(|y| y[0].abs() < 1e-6));
+}
+
+/// A patch update carries the ringing tail across.
+#[test]
+fn tail_survives_a_patch_update() {
+    let mut taps = vec![0.0; 20000];
+    taps[15000] = 1.0;
+    let wavs = wav_data(vec![taps]);
+    let mut old = make(params(1), &wavs);
+    let before: Vec<_> = (0..100)
+        .map(|n| step(&mut old, if n == 0 { 1.0 } else { 0.0 }))
+        .collect();
+    assert!(before.iter().all(|y| y[0] == 0.0));
+
+    let mut new = build(params(1), &wavs);
+    std::mem::swap(&mut new.state, &mut old.state);
+    new.on_patch_update();
+    let after: Vec<_> = (100..16000).map(|_| step(&mut new, 0.0)[0]).collect();
+    assert!((after[15000 - 100] - 1.0).abs() < 1e-4);
+}
+
+/// A response with a different layout replaces the carried buffers.
+#[test]
+fn longer_response_after_a_patch_update_plays() {
+    let mut old = make(params(1), &wav_data(vec![vec![1.0]]));
+    step(&mut old, 1.0);
+    let mut taps = vec![0.0; 10000];
+    taps[9000] = 1.0;
+    let mut new = build(params(1), &wav_data(vec![taps]));
+    std::mem::swap(&mut new.state, &mut old.state);
+    new.on_patch_update();
+    let ir = impulse_response(&mut new, 9100);
+    assert!((ir[9000][0] - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn missing_file_is_silent() {
+    let mut module = make(params(1), &HashMap::new());
+    assert_eq!(step(&mut module, 1.0), [0.0, 0.0]);
+}
+
+#[test]
+fn validation_rejects_out_of_range_params() {
+    let deserialize =
+        |json: serde_json::Value| deserr::deserialize::<ConvolveParams, _, ModuleParamErrors>(json);
+    let ir = serde_json::json!({ "type": "wav_ref", "path": PATH, "channels": 1 });
+    let ok = deserialize(serde_json::json!({ "input": 0, "ir": ir, "predelay": 20, "length": 2 }));
+    assert!(ok.is_ok());
+    assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "predelay": -1 })).is_err());
+    assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "length": 0 })).is_err());
+    assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "length": 25 })).is_err());
+}
