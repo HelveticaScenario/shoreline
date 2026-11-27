@@ -23,6 +23,16 @@ const SINC_ZEROS: f64 = 16.0;
 /// Resampling kernel table entries per input sample.
 const KERNEL_STEPS: f64 = 512.0;
 
+/// Gain the response gives pink noise, whose spectrum is close to most
+/// music's: about 6 dB down, leaving headroom for the peaks of a long tail.
+pub(super) const LEVEL: f64 = 0.5;
+
+/// Smallest FFT [`normalize`] measures the response with.
+const MIN_LEVEL_FFT: usize = 1 << 14;
+
+/// Band over which [`normalize`] weighs the response, in Hz.
+const LEVEL_BAND: (f64, f64) = (20.0, 20_000.0);
+
 /// How the module's params shape the file's response.
 pub(super) struct IrShape {
     pub length_s: Option<f64>,
@@ -65,7 +75,7 @@ impl PreparedIr {
         };
         let rate = f64::from(sample_rate);
         let mut sides = sides.map(|side| resample(&side, f64::from(wav.sample_rate()), rate));
-        normalize(&mut sides);
+        normalize(&mut sides, rate);
 
         let max_len = (MAX_IR_SECONDS * rate) as usize;
         let len = shape
@@ -145,17 +155,41 @@ impl PreparedIr {
     }
 }
 
-/// Scale both sides so white noise comes out at the level it went in,
-/// averaged over the sides.
-fn normalize(sides: &mut [Vec<f32>; 2]) {
-    let energy: f64 = sides
-        .iter()
-        .flat_map(|s| s.iter())
-        .map(|&x| f64::from(x) * f64::from(x))
-        .sum::<f64>()
-        / 2.0;
-    if energy > 0.0 && energy.is_finite() {
-        let gain = (1.0 / energy.sqrt()) as f32;
+/// Scale both sides so pink noise comes out [`LEVEL`] times as loud as it
+/// went in, averaged over the sides.
+fn normalize(sides: &mut [Vec<f32>; 2], rate: f64) {
+    let len = sides[0].len().max(sides[1].len());
+    if len == 0 {
+        return;
+    }
+    // Padded so even a short response has bins across the whole band.
+    let size = len.max(MIN_LEVEL_FFT).next_power_of_two();
+    let fft = FftPlanner::<f64>::new().plan_fft_forward(size);
+    let mut buf = vec![Complex::<f64>::default(); size];
+    let mut power = vec![0.0; size / 2 + 1];
+    for side in sides.iter() {
+        buf.fill(Complex::default());
+        for (b, &x) in buf.iter_mut().zip(side) {
+            b.re = f64::from(x);
+        }
+        fft.process(&mut buf);
+        for (p, b) in power.iter_mut().zip(&buf) {
+            *p += b.norm_sqr() / 2.0;
+        }
+    }
+    // Pink noise holds equal power per octave: weight each bin by 1 / f.
+    let (lo, hi) = LEVEL_BAND;
+    let (mut weighted, mut weights) = (0.0, 0.0);
+    for (k, p) in power.iter().enumerate() {
+        let f = k as f64 * rate / size as f64;
+        if (lo..=hi).contains(&f) {
+            weighted += p / f;
+            weights += 1.0 / f;
+        }
+    }
+    let gain_squared = weighted / weights;
+    if gain_squared > 0.0 && gain_squared.is_finite() {
+        let gain = (LEVEL / gain_squared.sqrt()) as f32;
         for x in sides.iter_mut().flatten() {
             *x *= gain;
         }

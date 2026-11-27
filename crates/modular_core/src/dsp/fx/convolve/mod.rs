@@ -125,7 +125,7 @@ const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
     description: "Places the input in the space an impulse response recorded: one of the \
                   halls, rooms, plates and springs built in under `builtin/irs/`, or any \
                   WAV at all, which smears the input across its shape. Responses are \
-                  levelled so each file comes out about as loud as the input. Output is \
+                  levelled so music comes out about 6 dB below the input. Output is \
                   fully wet, so blend it with `.wet(mix)` or send to it from a bus.",
     categories: &[ReferenceCategory::Effect],
     sections: &[],

@@ -1,12 +1,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::prep::LEVEL;
 use super::*;
 use crate::poly::{LaneSum, PolySignal};
 use crate::types::{OutputStruct, PatchUpdateHandler, SampleBuffer, Signal};
 
 const SAMPLE_RATE: f32 = 48000.0;
 const PATH: &str = "ir.wav";
+/// The gain of a response that passes every frequency alike.
+const FLAT: f32 = LEVEL as f32;
 
 fn wav_data(channels: Vec<Vec<f32>>) -> HashMap<String, Arc<WavData>> {
     let data = WavData::new(SampleBuffer::from_samples(channels, SAMPLE_RATE), None);
@@ -70,7 +73,8 @@ fn unit_impulse_passes_the_input_through() {
     let wavs = wav_data(vec![vec![1.0]]);
     let mut module = make(params(1), &wavs);
     for x in [0.5, -1.0, 2.0] {
-        assert_eq!(step(&mut module, x), [x, x]);
+        let [l, r] = step(&mut module, x);
+        assert!((l - x * FLAT).abs() < 1e-5 && l == r, "{l} {r}");
     }
 }
 
@@ -89,7 +93,7 @@ fn stereo_file_gives_each_side_its_response() {
     };
     assert_eq!(peak(0), 10);
     assert_eq!(peak(1), 2500);
-    assert!((ir[10][0] - 1.0).abs() < 1e-4, "{}", ir[10][0]);
+    assert!((ir[10][0] - FLAT).abs() < 1e-4, "{}", ir[10][0]);
 }
 
 #[test]
@@ -102,9 +106,10 @@ fn predelay_and_reverse_shape_the_response() {
     let ir = impulse_response(&mut module, 60);
     let delay = 48;
     assert!(ir[..delay].iter().all(|y| y[0].abs() < 1e-5));
-    assert!((ir[delay][0] - 0.8).abs() < 1e-4);
+    let first = ir[delay][0];
+    assert!(first > 0.0);
     assert!(ir[delay + 1][0].abs() < 1e-4);
-    assert!((ir[delay + 2][0] - 0.6).abs() < 1e-4);
+    assert!((ir[delay + 2][0] / first - 0.75).abs() < 1e-4);
 }
 
 /// Predelay delays the input rather than the response, so it can move
@@ -148,7 +153,7 @@ fn tail_survives_a_patch_update() {
     std::mem::swap(&mut new.state, &mut old.state);
     new.on_patch_update();
     let after: Vec<_> = (100..16000).map(|_| step(&mut new, 0.0)[0]).collect();
-    assert!((after[15000 - 100] - 1.0).abs() < 1e-4);
+    assert!((after[15000 - 100] - FLAT).abs() < 1e-4);
 }
 
 /// A response with a different layout replaces the carried buffers.
@@ -162,7 +167,7 @@ fn longer_response_after_a_patch_update_plays() {
     std::mem::swap(&mut new.state, &mut old.state);
     new.on_patch_update();
     let ir = impulse_response(&mut new, 9100);
-    assert!((ir[9000][0] - 1.0).abs() < 1e-4);
+    assert!((ir[9000][0] - FLAT).abs() < 1e-4);
 }
 
 #[test]
