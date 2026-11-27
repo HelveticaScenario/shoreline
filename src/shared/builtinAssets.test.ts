@@ -1,7 +1,11 @@
 import { readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_PREFIX, BUILTIN_WAVETABLES } from './builtinAssets';
+import {
+    BUILTIN_IRS,
+    BUILTIN_PREFIX,
+    BUILTIN_WAVETABLES,
+} from './builtinAssets';
 
 const builtinDir = join(__dirname, '..', '..', 'assets', 'builtin');
 
@@ -23,6 +27,12 @@ describe('built-in assets', () => {
     it('lists exactly the bundled wavetables', () => {
         expect(BUILTIN_WAVETABLES.map((a) => a.path).sort()).toEqual(
             bundledWavs(join(builtinDir, 'tables')).sort(),
+        );
+    });
+
+    it('lists exactly the bundled impulse responses', () => {
+        expect(BUILTIN_IRS.map((a) => a.path).sort()).toEqual(
+            bundledWavs(join(builtinDir, 'irs')).sort(),
         );
     });
 });

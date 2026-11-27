@@ -25,7 +25,6 @@ const KERNEL_STEPS: f64 = 512.0;
 
 /// How the module's params shape the file's response.
 pub(super) struct IrShape {
-    pub predelay_ms: f64,
     pub length_s: Option<f64>,
     pub reverse: bool,
 }
@@ -73,7 +72,6 @@ impl PreparedIr {
             .length_s
             .map_or(max_len, |s| ((s * rate).round() as usize).min(max_len));
         let fade = ((len as f64 / 4.0).min(MAX_CUT_FADE_SECONDS * rate)) as usize;
-        let predelay = (shape.predelay_ms * 0.001 * rate).round() as usize;
         for side in &mut sides {
             if side.len() > len {
                 side.truncate(len);
@@ -82,7 +80,6 @@ impl PreparedIr {
             if shape.reverse {
                 side.reverse();
             }
-            side.splice(0..0, std::iter::repeat_n(0.0, predelay));
         }
         Self::from_taps(&sides)
     }

@@ -11,7 +11,7 @@ import {
 } from './workspacePathCompletion';
 import {
     BUILTIN_PREFIX,
-    BUILTIN_WAVETABLES,
+    BUILTIN_WAV_PATHS,
 } from '../../../shared/builtinAssets';
 
 const TREE: FileTreeEntry[] = [
@@ -326,7 +326,7 @@ describe('workspace path completion', () => {
     });
 
     test('offers the bundled files in a literal starting with builtin/ or part of it', async () => {
-        const builtins = BUILTIN_WAVETABLES.map((a) => `'${a.path}'`);
+        const builtins = BUILTIN_WAV_PATHS.map((path) => `'${path}'`);
         for (const typed of ['b', 'builtin', 'builtin/', 'builtin/tables/be']) {
             const line = `$wavetable('c3', '${typed}')`;
             const list = await complete(line, 19 + typed.length);
@@ -337,7 +337,7 @@ describe('workspace path completion', () => {
         const list = await complete("$wavetable('c3', 'b')", 20);
         expect(list?.suggestions[0]).toMatchObject({
             detail: 'WAV file',
-            filterText: `'${BUILTIN_WAVETABLES[0].path}`,
+            filterText: `'${BUILTIN_WAV_PATHS[0]}`,
             range: { startColumn: 18, endColumn: 21 },
         });
     });

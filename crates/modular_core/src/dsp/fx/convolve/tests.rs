@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::*;
-use crate::poly::PolySignal;
+use crate::poly::{LaneSum, PolySignal};
 use crate::types::{OutputStruct, PatchUpdateHandler, SampleBuffer, Signal};
 
 const SAMPLE_RATE: f32 = 48000.0;
@@ -17,7 +17,7 @@ fn params(channels: usize) -> ConvolveParams {
     ConvolveParams {
         input: PairSignal::from_mono(PolySignal::mono(Signal::Volts(0.0))),
         ir: Wav::new(PATH.to_string(), channels),
-        predelay: 0.0,
+        predelay: None,
         length: None,
         reverse: false,
         prepared: None,
@@ -37,8 +37,13 @@ fn build(params: ConvolveParams, wavs: &HashMap<String, Arc<WavData>>) -> Convol
         _block_index: Default::default(),
         _connected: Default::default(),
     };
+    module.init(SAMPLE_RATE);
     module.prepare_resources_impl(wavs, SAMPLE_RATE);
     module
+}
+
+fn volts(v: f32) -> Option<LaneSum> {
+    Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(v))))
 }
 
 /// A module settled without a predecessor.
@@ -91,7 +96,7 @@ fn stereo_file_gives_each_side_its_response() {
 fn predelay_and_reverse_shape_the_response() {
     let wavs = wav_data(vec![vec![0.6, 0.0, 0.8]]);
     let mut p = params(1);
-    p.predelay = 1.0;
+    p.predelay = volts(0.001);
     p.reverse = true;
     let mut module = make(p, &wavs);
     let ir = impulse_response(&mut module, 60);
@@ -100,6 +105,20 @@ fn predelay_and_reverse_shape_the_response() {
     assert!((ir[delay][0] - 0.8).abs() < 1e-4);
     assert!(ir[delay + 1][0].abs() < 1e-4);
     assert!((ir[delay + 2][0] - 0.6).abs() < 1e-4);
+}
+
+/// Predelay delays the input rather than the response, so it can move
+/// while the response plays without rebuilding it.
+#[test]
+fn predelay_follows_its_input() {
+    let mut module = make(params(1), &wav_data(vec![vec![1.0]]));
+    module.params.predelay = volts(0.002);
+    let ir = impulse_response(&mut module, 200);
+    let at = |ir: &[[f32; 2]]| ir.iter().position(|y| y[0] != 0.0);
+    assert_eq!(at(&ir), Some(96));
+    module.params.predelay = volts(0.003);
+    let ir = impulse_response(&mut module, 200);
+    assert_eq!(at(&ir), Some(144));
 }
 
 #[test]
@@ -157,9 +176,8 @@ fn validation_rejects_out_of_range_params() {
     let deserialize =
         |json: serde_json::Value| deserr::deserialize::<ConvolveParams, _, ModuleParamErrors>(json);
     let ir = serde_json::json!({ "type": "wav_ref", "path": PATH, "channels": 1 });
-    let ok = deserialize(serde_json::json!({ "input": 0, "ir": ir, "predelay": 20, "length": 2 }));
+    let ok = deserialize(serde_json::json!({ "input": 0, "ir": ir, "predelay": 0.02, "length": 2 }));
     assert!(ok.is_ok());
-    assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "predelay": -1 })).is_err());
     assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "length": 0 })).is_err());
     assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "length": 25 })).is_err());
 }

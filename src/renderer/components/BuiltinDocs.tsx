@@ -1,6 +1,8 @@
 import React from 'react';
 import {
+    BUILTIN_IRS,
     BUILTIN_WAVETABLES,
+    IRS_INTRO,
     MI_TABLES_INTRO,
 } from '../../shared/builtinAssets';
 import { ColorizedCode } from './ColorizedCode';
@@ -29,6 +31,20 @@ export const BuiltinDocs: React.FC = () => {
                         <code>{table.path}</code>
                     </h4>
                     <p>{table.description}</p>
+                </div>
+            ))}
+            <h3>Impulse Responses</h3>
+            <p className="types-intro">{IRS_INTRO}</p>
+            <ColorizedCode
+                code={quote(`$saw('c3').convolve('${BUILTIN_IRS[0].path}')`)}
+            />
+            {BUILTIN_IRS.map((ir) => (
+                <div key={ir.path} className="module-card">
+                    <h4>
+                        <code>{ir.path}</code>
+                    </h4>
+                    <p>{ir.description}</p>
+                    <p className="types-intro">Credit: {ir.credit}</p>
                 </div>
             ))}
         </div>

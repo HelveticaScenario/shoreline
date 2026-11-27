@@ -9,7 +9,7 @@ import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import type { AssetKind } from '../../../shared/assetFiles';
 import {
     BUILTIN_PREFIX,
-    BUILTIN_WAVETABLES,
+    BUILTIN_WAV_PATHS,
 } from '../../../shared/builtinAssets';
 
 /** Drag data type the file explorer sets to a file's `/`-rooted path. */
@@ -161,9 +161,10 @@ interface PathSuggestion {
     detail: string;
 }
 
-const BUILTIN_SUGGESTIONS: PathSuggestion[] = BUILTIN_WAVETABLES.map(
-    ({ path }) => ({ path, detail: ASSET_DETAILS.wav }),
-);
+const BUILTIN_SUGGESTIONS: PathSuggestion[] = BUILTIN_WAV_PATHS.map((path) => ({
+    path,
+    detail: ASSET_DETAILS.wav,
+}));
 
 /** The workspace assets `listFiles` lists, or none when it fails. */
 async function workspaceSuggestions(

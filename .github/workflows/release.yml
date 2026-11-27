@@ -72,6 +72,8 @@ jobs:
               uses: actions/checkout@v4
               with:
                   submodules: recursive
+                  # The bundled built-in WAVs live in LFS.
+                  lfs: true
 
             - name: Setup Node.js
               uses: actions/setup-node@v4

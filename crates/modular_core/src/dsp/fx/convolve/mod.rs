@@ -16,17 +16,20 @@ use schemars::JsonSchema;
 use self::engine::Convolver;
 use self::prep::{IrShape, MAX_IR_SECONDS, PreparedIr};
 use crate::Patch;
+use crate::dsp::utils::delay_line::DelayLine;
 use crate::dsp::utils::sanitize;
 use crate::module_docs::{DocExample, ModuleDocs};
 use crate::param_errors::ModuleParamErrors;
-use crate::poly::{PairSignal, PolyOutput};
+use crate::poly::{LaneSum, LaneSumExt, PairSignal, PolyOutput};
 use crate::reference_category::ReferenceCategory;
-use crate::types::{CableSource, Connect, LaneExpansion, PreviousIds, Wav, WavData};
+use crate::types::{
+    CableSource, Connect, LaneExpansion, PreviousIds, SwapGlide, Wav, WavData,
+};
 
 mod engine;
 mod prep;
 
-const MAX_PREDELAY_MS: f64 = 1000.0;
+const MAX_PREDELAY_SECONDS: f32 = 1.0;
 
 #[params]
 #[derive(Clone, Deserr, JsonSchema, Connect, LaneCount)]
@@ -38,12 +41,14 @@ struct ConvolveParams {
     #[input("the WAV file holding the impulse response; a stereo file gives each side its own")]
     ir: Wav,
     #[input(
-        "silence before the response starts, in milliseconds",
-        range = (0.0, 1000.0)
+        "gap before the reverb starts, in seconds",
+        type = control,
+        default = 0.0,
+        range = (0.0, 1.0),
+        fold,
     )]
-    #[serde(default)]
     #[deserr(default)]
-    predelay: f64,
+    predelay: Option<LaneSum>,
     #[input(
         "how many seconds of the response to use, up to 20; the end fades out. Unset uses the whole file",
         range = (0.0, 20.0)
@@ -66,12 +71,6 @@ fn convolve_validate_params(
     _location: deserr::ValuePointerRef,
 ) -> Result<ConvolveParams, ModuleParamErrors> {
     let mut err = ModuleParamErrors::default();
-    if !params.predelay.is_finite() || !(0.0..=MAX_PREDELAY_MS).contains(&params.predelay) {
-        err.add(
-            "predelay".to_string(),
-            format!("predelay must be between 0 and {MAX_PREDELAY_MS} milliseconds"),
-        );
-    }
     if let Some(length) = params.length
         && (!length.is_finite() || length <= 0.0 || length > MAX_IR_SECONDS)
     {
@@ -111,6 +110,10 @@ struct ConvolveOutputs {
 
 #[derive(Default)]
 struct ConvolveState {
+    /// Per side, the input ahead of the convolution, holding up to
+    /// [`MAX_PREDELAY_SECONDS`].
+    predelay: [DelayLine; 2],
+    predelay_glide: SwapGlide,
     engine: Convolver,
     /// Whether `engine` fits the prepared response. Settled in
     /// `on_patch_update`, after `state` is carried across.
@@ -119,11 +122,11 @@ struct ConvolveState {
 
 const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
     summary: "Convolution reverb from a WAV",
-    description: "Places the input in the space an impulse response recorded: a hall, a \
-                  spring, a cabinet, or any sound at all, which smears the input across \
-                  its shape. Responses are levelled so each file comes out about as loud as \
-                  the input. Output is fully wet, so blend it with `.wet(mix)` or send to it \
-                  from a bus.",
+    description: "Places the input in the space an impulse response recorded: one of the \
+                  halls, rooms, plates and springs built in under `builtin/irs/`, or any \
+                  WAV at all, which smears the input across its shape. Responses are \
+                  levelled so each file comes out about as loud as the input. Output is \
+                  fully wet, so blend it with `.wet(mix)` or send to it from a bus.",
     categories: &[ReferenceCategory::Effect],
     sections: &[],
     examples: &[
@@ -132,7 +135,7 @@ const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
             code: r#"
                 keys: $saw('c3:m9')
                   .lpf('c5', 1)
-                  .convolve('/wavs/hall.wav')
+                  .convolve('builtin/irs/st-albans-lady-chapel.wav')
                   .wet(2)
             "#,
         },
@@ -140,7 +143,7 @@ const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
             title: "Reverse swell",
             code: r#"
                 lead: $pulse($`c4 eb4 g4 bb4`)
-                  .convolve('/wavs/hall.wav', {
+                  .convolve('builtin/irs/york-minster.wav', {
                     reverse: true,
                     length: 1.5,
                   })
@@ -155,6 +158,7 @@ const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
     docs = CONVOLVE_DOCS,
     lanes = 1,
     args(input, ir),
+    has_init,
     has_prepare_resources,
     patch_update,
 )]
@@ -165,12 +169,32 @@ pub struct Convolve {
 }
 
 impl Convolve {
-    fn update(&mut self, _sample_rate: f32) {
+    fn init(&mut self, sample_rate: f32) {
+        let capacity = (MAX_PREDELAY_SECONDS * sample_rate).ceil() as usize;
+        self.state.predelay = [DelayLine::new(capacity), DelayLine::new(capacity)];
+    }
+
+    fn update(&mut self, sample_rate: f32) {
+        let delay = self
+            .params
+            .predelay
+            .value_or(0.0)
+            .clamp(0.0, MAX_PREDELAY_SECONDS)
+            * sample_rate;
+        self.state
+            .predelay_glide
+            .update(delay, self.params.predelay.glide_mark(), sample_rate);
+        let delay = *self.state.predelay_glide;
+        let input = self.params.input.sum_sides();
+        let mut delayed = [0.0; 2];
+        for ((line, x), y) in self.state.predelay.iter_mut().zip(input).zip(&mut delayed) {
+            line.write(x);
+            *y = line.read_linear(delay);
+        }
         let y = match &self.params.prepared {
-            Some(prepared) if self.state.ready => self
-                .state
-                .engine
-                .process(self.params.input.sum_sides(), &prepared.ir),
+            Some(prepared) if self.state.ready => {
+                self.state.engine.process(delayed, &prepared.ir)
+            }
             _ => [0.0; 2],
         };
         self.outputs.sample.set(0, sanitize(y[0]));
@@ -185,7 +209,6 @@ impl Convolve {
     ) {
         self.params.prepared = wav_data.get(self.params.ir.path()).map(|wav| {
             let shape = IrShape {
-                predelay_ms: self.params.predelay,
                 length_s: self.params.length,
                 reverse: self.params.reverse,
             };

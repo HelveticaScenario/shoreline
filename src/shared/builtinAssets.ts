@@ -106,3 +106,125 @@ export const BUILTIN_WAVETABLES: readonly BuiltinWavetable[] = MI_TABLES.map(
         description,
     }),
 );
+
+/** A bundled impulse response, documented on the Docs panel's Built-ins page. */
+export interface BuiltinIr {
+    /** The path a patch writes, starting with `builtin/`. */
+    path: string;
+    /** The space or device and how it sounds. */
+    description: string;
+    /** Who made the recording, where it comes from and its licence. */
+    credit: string;
+}
+
+/** Introduces the impulse responses on the Built-ins page. */
+export const IRS_INTRO =
+    'Impulse responses of real spaces, plates and springs for $convolve, trimmed to their tails and levelled.';
+
+const OPENAIR = 'OpenAIR, www.openairlib.net, CC BY 4.0';
+const OPENAIR_YORK = `Audiolab, University of York; ${OPENAIR}`;
+const FREESOUND_BY = 'freesound.org, CC BY 4.0';
+const FREESOUND_CC0 = 'freesound.org, CC0';
+
+const IRS: [name: string, description: string, credit: string][] = [
+    [
+        'york-minster',
+        'York Minster, a vast Gothic cathedral: a long, even wash of about 8 seconds.',
+        `Damian T. Murphy, ${OPENAIR_YORK}`,
+    ],
+    [
+        'hamilton-mausoleum',
+        'Hamilton Mausoleum, a stone dome with one of the longest echoes of any building: over 13 seconds of tail.',
+        `Damian T. Murphy, ${OPENAIR_YORK}`,
+    ],
+    [
+        'st-albans-lady-chapel',
+        'The Lady Chapel of St Albans Cathedral: a smooth, mid-sized hall of about 3 seconds.',
+        `Marcin Gorzel, Gavin Kearney, Aglaia Foteinou, Sorrel Hoare and Simon Shelley, ${OPENAIR_YORK}`,
+    ],
+    [
+        'st-andrews-church',
+        "St Andrew's, a small parish church: warm and short, under 2 seconds.",
+        `Damian T. Murphy, ${OPENAIR_YORK}`,
+    ],
+    [
+        'reactor-hall',
+        'The concrete hall of a decommissioned research reactor: a bright, metallic 7 seconds.',
+        `Damian T. Murphy, ${OPENAIR_YORK}`,
+    ],
+    [
+        'factory-warehouse',
+        "An empty warehouse of Terry's chocolate factory in York: a dark, slow industrial decay.",
+        `Damian T. Murphy, ${OPENAIR_YORK}`,
+    ],
+    [
+        'stairwell',
+        'A stairwell at the University of York: hard, fluttering reflections.',
+        `Simon Shelley, ${OPENAIR_YORK}`,
+    ],
+    [
+        'maes-howe',
+        'Maes Howe, a Neolithic stone tomb in Orkney: a tight, boxy chamber under a second long.',
+        `Damian T. Murphy, ${OPENAIR_YORK}`,
+    ],
+    [
+        'railway-tunnel',
+        "The middle of Edinburgh's Innocent Railway Tunnel: a long tube with a hollow, ringing tail.",
+        OPENAIR,
+    ],
+    [
+        'snowy-forest',
+        'A snowy forest in Koli National Park, Finland: sparse, distant echoes over a quiet tail.',
+        `Andrew Chadwick and Simon Shelley, ${OPENAIR_YORK}`,
+    ],
+    [
+        'concrete-tunnel',
+        'A long underground concrete tunnel: a dark, booming tail of about 6 seconds.',
+        `"Concrete Tunnel 05" by recordinghopkins, ${FREESOUND_BY}`,
+    ],
+    [
+        'studio',
+        'Studio B at Middle Tennessee State University, heard from the far side of the room: a short, natural live room.',
+        `"Studio B Far" by recordinghopkins, ${FREESOUND_BY}`,
+    ],
+    [
+        'bathroom',
+        'A small tiled bathroom: bright and close, gone in about a second.',
+        `"Bathroom - 1 - Flattened More" by Ligidium, ${FREESOUND_CC0}`,
+    ],
+    [
+        'plate',
+        'A large 1950s German analog plate, lightly damped: dense, dark and smooth, about 7 seconds.',
+        `"Large Dark Plate 04" by recordinghopkins, ${FREESOUND_BY}`,
+    ],
+    [
+        'plate-quadraverb',
+        'The plate of a 1989 Alesis Quadraverb, a classic digital rack reverb: short and glassy.',
+        `"QV_Plate_dec10_diff5" by mansardian, ${FREESOUND_BY}`,
+    ],
+    [
+        'spring-fisher',
+        'A 1960s Fisher K-10 tube spring reverb: the twangy, splashy drip of surf guitar.',
+        `"FISHER K10 STEREO" by derickgtwk, ${FREESOUND_CC0}`,
+    ],
+    [
+        'spring-re301',
+        'The spring reverb of a Roland RE-301 Chorus Echo: a long, boingy shimmer, in mono.',
+        `"Roland RE-301 Spring Reverb Impulse" by 0e0, ${FREESOUND_CC0}`,
+    ],
+];
+
+/** Every bundled impulse response WAV. */
+export const BUILTIN_IRS: readonly BuiltinIr[] = IRS.map(
+    ([name, description, credit]) => ({
+        path: `${BUILTIN_PREFIX}irs/${name}.wav`,
+        description,
+        credit,
+    }),
+);
+
+/** The path of every bundled WAV. */
+export const BUILTIN_WAV_PATHS: readonly string[] = [
+    ...BUILTIN_WAVETABLES,
+    ...BUILTIN_IRS,
+].map((asset) => asset.path);
