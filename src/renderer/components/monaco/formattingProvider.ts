@@ -39,7 +39,8 @@ export function resolvePrettierOptions(userConfig: PrettierConfig = {}) {
 }
 
 /** The plugins every DSL format runs with. `quoteStylePlugin` replaces the
- *  babel parser, so it comes after `prettierBabel`. */
+ *  babel parser and `wetChainPlugin` the estree printer, so each comes after
+ *  the plugin it replaces. */
 export const DSL_PRETTIER_PLUGINS = [
     prettierBabel,
     prettierEstree as never,
