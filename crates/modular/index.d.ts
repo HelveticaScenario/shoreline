@@ -173,6 +173,21 @@ export declare class Synthesizer {
   pruneDisconnectedMidi(): void
 }
 
+/**
+ * One picture being traced. Renders run one at a time; starting one cancels
+ * the render before it.
+ */
+export declare class TraceSession {
+  /** `rgba` holds `width × height` pixels, four bytes each. */
+  constructor(width: number, height: number, rgba: Uint8Array)
+  /**
+   * Traces the picture with `options`. Rejects with `"cancelled"` when a
+   * later render or `cancel` supersedes it.
+   */
+  render(options: TraceOptions): Promise<TraceResult>
+  cancel(): void
+}
+
 export interface ApplyPatchError {
   message: string
   errors?: Array<ValidationError>
@@ -474,6 +489,68 @@ export interface StreamsChange {
 export interface SyxVoiceInfo {
   name: string
   data: string
+/** How each outline is fitted. */
+export type TraceCurves =  'pixel'|
+'polygon'|
+'spline';
+
+export interface TraceOptions {
+  regions: TraceRegions
+  /** Lines: pixels darker than this (0–255) are drawn. */
+  threshold: number
+  /** Lines: compare each pixel with its neighbourhood instead of `threshold`. */
+  adaptive: boolean
+  /** Lines, adaptive: the neighbourhood's side in pixels; 0 picks one. */
+  adaptiveWindow: number
+  /** Lines, adaptive: how far below the neighbourhood's mean, in percent. */
+  adaptiveSensitivity: number
+  /** Regions: higher keeps more regions. */
+  detail: number
+  /** Colours: significant bits per channel, 1–8. */
+  colourPrecision: number
+  /** Colours: the colour step between gradient layers. */
+  layerDifference: number
+  /** Regions smaller than this side, in pixels, are dropped. */
+  speckle: number
+  curves: TraceCurves
+  /** Spline: bends sharper than this, in degrees, stay corners. */
+  cornerThreshold: number
+  /** Spline: the shortest segment, in pixels. */
+  lengthThreshold: number
+  /** Spline: turns past this, in degrees, split a curve. */
+  spliceThreshold: number
+  /** Spline: refits runs of curves within this many pixels; off when unset. */
+  simplify?: number
+  /** Strokes shorter than this, in pixels, are dropped. */
+  minStrokeLength: number
+  /** Keeps only this many of the longest strokes; all when unset. */
+  maxStrokes?: number
+}
+
+/** How the picture is split into the regions whose outlines are drawn. */
+export type TraceRegions = /** Dark against light at a brightness threshold. */
+'lines'|
+/** Areas of similar brightness grown by watershed. */
+'regions'|
+/** Areas of similar colour. */
+'colours';
+
+export interface TraceResult {
+  /** The drawing as an SVG, its strokes in the order the pen draws them. */
+  svg: string
+  /** The drawing as `$svg` traces it, x then y fitted to ±1 with y up. */
+  points: Float32Array
+  /**
+   * The rectangle `$svg` fits to ±1, in picture pixels: left, top, right,
+   * bottom.
+   */
+  fitRect: Array<number>
+  strokes: number
+  /** Length of the drawn lines, in picture pixels. */
+  drawnLength: number
+  /** Length of the jumps between strokes, in picture pixels. */
+  jumpLength: number
+  elapsedMs: number
 }
 
 export interface TransportSnapshot {

@@ -84,6 +84,7 @@ import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
 import { builtinAssetsDir } from './builtinAssetsDir';
 import { readDrawingFile } from './drawingFile';
+import { closeTraceSession, openTraceSession, renderTrace } from './traceTool';
 import { SyphonBridge, type SyphonStatus } from './syphon/SyphonBridge';
 import { syphonAction, type SyphonTarget } from './syphon/syphonTarget';
 import { requestCameraAccess, screenSource } from './liveSources';
@@ -1474,6 +1475,20 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
             }
         }
 
+        if (options.type === 'file' && options.assetKind === 'image') {
+            menu.append(
+                new MenuItem({
+                    click: () =>
+                        webContents.send(IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND, {
+                            command: 'trace',
+                            path: options.path,
+                        }),
+                    label: 'Trace to SVG...',
+                }),
+            );
+            menu.append(new MenuItem({ type: 'separator' }));
+        }
+
         menu.append(
             new MenuItem({
                 click: () =>
@@ -1804,6 +1819,10 @@ registerIPCHandler('FS_RENAME_FILE', (oldPath, newPath) => {
         return { error: `Failed to rename file: ${oldPath}`, success: false };
     }
 });
+
+registerIPCHandler('TRACE_OPEN', openTraceSession);
+registerIPCHandler('TRACE_RENDER', renderTrace);
+registerIPCHandler('TRACE_CLOSE', closeTraceSession);
 
 registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
     const absolutePath = validatePathInWorkspace(filePath);

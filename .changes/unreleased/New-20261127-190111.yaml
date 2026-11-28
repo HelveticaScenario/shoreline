@@ -1,0 +1,3 @@
+kind: New
+body: 'Right-click a picture in the file explorer and choose **Trace to SVG...** to trace it into a line drawing: tune the tracing while you watch it as the scope will draw it, then save an SVG that `$svg` draws on `$scopeXY`. The strokes are saved in the order the pen draws them, so the jumps between them stay short. The tool is experimental.'
+time: 2026-11-27T19:01:11.577849-05:00

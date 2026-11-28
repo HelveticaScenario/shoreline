@@ -286,6 +286,24 @@ fn distance(a: &[f32; 2], b: &[f32; 2]) -> f32 {
     (b[0] - a[0]).hypot(b[1] - a[1])
 }
 
+/// Appends the cubic Bézier from `p0` through `c1` and `c2` to `p`, flattened
+/// into line segments, to `stroke`; `p0` itself is not appended.
+pub fn flatten_cubic(
+    stroke: &mut Vec<[f32; 2]>,
+    p0: [f32; 2],
+    c1: [f32; 2],
+    c2: [f32; 2],
+    p: [f32; 2],
+) {
+    for i in 1..=CURVE_STEPS {
+        let t = i as f32 / CURVE_STEPS as f32;
+        let u = 1.0 - t;
+        stroke.push(std::array::from_fn(|k| {
+            u * u * u * p0[k] + 3.0 * u * u * t * c1[k] + 3.0 * u * t * t * c2[k] + t * t * t * p[k]
+        }));
+    }
+}
+
 /// Sorts every stroke under `group` into the frame whose top-level group
 /// holds it, or into `shared` when no frame does.
 fn collect_strokes(
@@ -350,17 +368,7 @@ fn flatten_path(path: &usvg::Path, strokes: &mut Vec<Stroke>) {
             }
             PathSegment::CubicTo(c1, c2, p) => {
                 let p0 = *current.last().unwrap_or(&start);
-                let (c1, c2, p) = (map(c1), map(c2), map(p));
-                for i in 1..=CURVE_STEPS {
-                    let t = i as f32 / CURVE_STEPS as f32;
-                    let u = 1.0 - t;
-                    current.push(std::array::from_fn(|k| {
-                        u * u * u * p0[k]
-                            + 3.0 * u * u * t * c1[k]
-                            + 3.0 * u * t * t * c2[k]
-                            + t * t * t * p[k]
-                    }));
-                }
+                flatten_cubic(&mut current, p0, map(c1), map(c2), map(p));
             }
             PathSegment::Close => current.push(start),
         }

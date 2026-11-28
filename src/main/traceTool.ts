@@ -1,0 +1,41 @@
+import {
+    TraceSession,
+    type TraceOptions,
+    type TraceResult,
+} from '@modular/core';
+
+/**
+ * The trace tool's open pictures, by id. The renderer opens one per picture
+ * it shows and closes it with the tool, so a session's segmentation cache
+ * lives only as long as the tool is open on that picture.
+ */
+const sessions = new Map<number, TraceSession>();
+let nextId = 1;
+
+export function openTraceSession(
+    width: number,
+    height: number,
+    rgba: Uint8Array,
+): number {
+    const id = nextId++;
+    sessions.set(id, new TraceSession(width, height, rgba));
+    return id;
+}
+
+/**
+ * Rejects with `cancelled` when a later render of the same session starts, or
+ * when the session has closed, as it does when the picture is reopened.
+ */
+export function renderTrace(
+    id: number,
+    options: TraceOptions,
+): Promise<TraceResult> {
+    const session = sessions.get(id);
+    if (!session) return Promise.reject(new Error('cancelled'));
+    return session.render(options);
+}
+
+export function closeTraceSession(id: number): void {
+    sessions.get(id)?.cancel();
+    sessions.delete(id);
+}

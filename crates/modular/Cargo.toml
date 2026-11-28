@@ -47,6 +47,8 @@ symphonia = { version = "0.5", default-features = false, features = [
   "vorbis",
   "wav",
 ] }
+# An alpha, pinned exactly: its API may still change between releases.
+vtracer = "=1.0.0-alpha.4"
 
   [dependencies.napi]
   features = ["serde", "serde-json", "napi10"]

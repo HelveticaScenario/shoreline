@@ -1,0 +1,95 @@
+/**
+ * E2E test for the trace tool: a workspace picture opens in the tool, traces
+ * live as a control moves, and saves as an SVG that the `$svg` snippet it
+ * offers draws.
+ *
+ * The native file-explorer menu cannot be clicked from Playwright, so the test
+ * sends the menu's "Trace to SVG..." command from the main process.
+ */
+
+import * as fs from 'fs';
+import * as path from 'path';
+import { test, expect, openUntitledBuffer } from '../fixtures';
+
+test('a picture traces into an SVG drawing', async ({
+    electronApp,
+    window,
+}) => {
+    const workspace = await electronApp.evaluate(
+        () => process.env.E2E_WORKSPACE as string,
+    );
+    // A black ring on white, drawn by the renderer's own canvas.
+    const png = await window.evaluate(async () => {
+        const canvas = new OffscreenCanvas(200, 200);
+        const context = canvas.getContext('2d')!;
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, 200, 200);
+        context.strokeStyle = '#000';
+        context.lineWidth = 12;
+        context.beginPath();
+        context.arc(100, 100, 60, 0, Math.PI * 2);
+        context.stroke();
+        const blob = await canvas.convertToBlob({ type: 'image/png' });
+        return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+    fs.mkdirSync(path.join(workspace, 'pictures'));
+    fs.writeFileSync(
+        path.join(workspace, 'pictures', 'ring.png'),
+        Buffer.from(png),
+    );
+
+    await electronApp.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0].webContents.send(
+            'ui:on-context-menu-command',
+            { command: 'trace', path: 'pictures/ring.png' },
+        );
+    });
+
+    const dialog = window.getByRole('dialog', { name: 'Trace to SVG' });
+    await expect(dialog).toBeVisible();
+    // A ring has an outer and an inner edge.
+    await expect(dialog.getByText(/^2 strokes,/)).toBeVisible();
+
+    // Range inputs cannot be filled; set the value as a drag would.
+    await dialog.getByLabel('Most').evaluate((input: HTMLInputElement) => {
+        Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            'value',
+        )!.set!.call(input, '1');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(dialog.getByText(/^1 stroke,/)).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'Save SVG' }).click();
+    await expect(
+        dialog.getByText(/^Saved \/pictures\/ring\.trace\.svg\./),
+    ).toBeVisible();
+    await expect(dialog.locator('pre')).toContainText(
+        "$svg('/pictures/ring.trace.svg'",
+    );
+
+    const svg = fs.readFileSync(
+        path.join(workspace, 'pictures', 'ring.trace.svg'),
+        'utf8',
+    );
+    // One stroke, in one top-level group, with its curves kept.
+    expect(svg).toMatch(
+        /^<svg [^>]*><g><path d="M [^M]* C [^M]*"[^>]*\/><\/g><\/svg>$/,
+    );
+
+    const snippet = await dialog.locator('pre').innerText();
+    await window.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    await openUntitledBuffer(window);
+    await window.evaluate(
+        (code) => window.__TEST_API__!.setEditorValue(code),
+        snippet,
+    );
+    await window.evaluate(() => window.__TEST_API__!.executePatch());
+    await expect
+        .poll(() =>
+            window.evaluate(() => window.__TEST_API__!.getLastPatchResult()),
+        )
+        .toMatchObject({ success: true });
+});

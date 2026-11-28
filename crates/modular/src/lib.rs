@@ -26,6 +26,7 @@ mod stream_health;
 mod stream_resolve;
 mod streams;
 mod tap;
+mod trace;
 mod validation;
 #[cfg(target_os = "windows")]
 mod wasapi_devices;
