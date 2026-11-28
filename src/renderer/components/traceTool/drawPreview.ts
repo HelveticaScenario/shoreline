@@ -59,3 +59,27 @@ export function prepareCanvas(
     context.clearRect(0, 0, width, height);
     return context;
 }
+
+/**
+ * Calls `show` with each frame index in turn at `fps`, looping over `count`
+ * frames, until the returned function stops it.
+ */
+export function playFrames(
+    count: number,
+    fps: number,
+    show: (frame: number) => void,
+): () => void {
+    const started = performance.now();
+    let shown = -1;
+    let request = 0;
+    const tick = (now: number) => {
+        const frame = Math.floor(((now - started) / 1000) * fps) % count;
+        if (frame !== shown) {
+            shown = frame;
+            show(frame);
+        }
+        request = requestAnimationFrame(tick);
+    };
+    request = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(request);
+}

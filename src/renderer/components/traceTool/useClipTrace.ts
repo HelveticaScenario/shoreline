@@ -48,18 +48,26 @@ export function useClipTrace(
         setProgress({ done: 0, total: 0 });
         const batch = async () => {
             const video = await loadVideo(path);
-            try {
-                return await traceClip(
-                    video,
-                    clip,
-                    settings,
-                    (frames, total) => setProgress({ done: frames, total }),
-                    () => cancelled.current,
-                );
-            } finally {
+            const unload = () => {
                 video.removeAttribute('src');
                 video.load();
-            }
+            };
+            return traceClip(
+                video,
+                clip,
+                settings,
+                (frames, total) => setProgress({ done: frames, total }),
+                () => cancelled.current,
+            ).then(
+                (traced) => {
+                    unload();
+                    return traced;
+                },
+                (err: unknown) => {
+                    unload();
+                    throw err;
+                },
+            );
         };
         batch().then(
             (traced) => {

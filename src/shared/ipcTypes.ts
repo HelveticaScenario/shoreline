@@ -639,11 +639,11 @@ export interface IPCHandlers {
         height: number,
         rgba: Uint8Array,
     ) => number;
-    /** Rejects with `cancelled` when a later render of the session starts. */
+    /** Resolves to null when a later render of the session starts. */
     [IPC_CHANNELS.TRACE_RENDER]: (
         id: number,
         options: TraceOptions,
-    ) => Promise<TraceResult>;
+    ) => Promise<TraceResult | null>;
     [IPC_CHANNELS.TRACE_CLOSE]: (id: number) => void;
     /** Traces one picture once, such as one frame of a video. */
     [IPC_CHANNELS.TRACE_FRAME]: (

@@ -4,7 +4,7 @@ import electronAPI from '../../electronAPI';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { tracedClipSnippet } from './clip';
 import { ClipControls } from './ClipControls';
-import { drawTrace, prepareCanvas } from './drawPreview';
+import { drawTrace, playFrames, prepareCanvas } from './drawPreview';
 import { picturePixels } from './picture';
 import { TraceControls } from './TraceControls';
 import {
@@ -117,15 +117,15 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         electronAPI.trace.render(sessionId, traceOptions(settings)).then(
             (rendered) => {
                 if (request !== latest.current) return;
+                setFinished({ sessionId, settings });
+                if (!rendered) return;
                 setResult(rendered);
                 setError(null);
-                setFinished({ sessionId, settings });
             },
             (err) => {
                 if (request !== latest.current) return;
                 setFinished({ sessionId, settings });
-                const message = getErrorMessage(err, 'Tracing failed');
-                if (!message.includes('cancelled')) setError(message);
+                setError(getErrorMessage(err, 'Tracing failed'));
             },
         );
     }, [sessionId, settings]);
@@ -187,20 +187,10 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
             return;
         }
         // A traced clip plays at the rate it was sampled.
-        const started = performance.now();
-        let shown = -1;
-        let request = requestAnimationFrame(function tick(now) {
-            const frame =
-                Math.floor(((now - started) / 1000) * traced.fps) %
-                traced.frames.length;
-            if (frame !== shown) {
-                shown = frame;
-                context.clearRect(0, 0, width, height);
-                draw(traced.frames[frame]);
-            }
-            request = requestAnimationFrame(tick);
+        return playFrames(traced.frames.length, traced.fps, (frame) => {
+            context.clearRect(0, 0, width, height);
+            draw(traced.frames[frame]);
         });
-        return () => cancelAnimationFrame(request);
     }, [result, traced]);
 
     const onKeyDown = useEffectEvent((e: KeyboardEvent) => {

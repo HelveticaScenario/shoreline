@@ -26,16 +26,23 @@ export function openTraceSession(
 }
 
 /**
- * Rejects with `cancelled` when a later render of the same session starts, or
- * when the session has closed, as it does when the picture is reopened.
+ * Resolves to null when a later render of the same session starts, or when
+ * the session has closed, as it does when the picture is reopened. A
+ * superseded render is routine while sliders move, so it never reaches the
+ * IPC error log.
  */
-export function renderTrace(
+export async function renderTrace(
     id: number,
     options: TraceOptions,
-): Promise<TraceResult> {
+): Promise<TraceResult | null> {
     const session = sessions.get(id);
-    if (!session) return Promise.reject(new Error('cancelled'));
-    return session.render(options);
+    if (!session) return null;
+    try {
+        return await session.render(options);
+    } catch (err) {
+        if (err instanceof Error && err.message === 'cancelled') return null;
+        throw err;
+    }
 }
 
 export function closeTraceSession(id: number): void {
