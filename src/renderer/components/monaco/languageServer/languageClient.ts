@@ -6,7 +6,7 @@
  * label checks, from the server's own checker, and the extract and inline
  * refactors.
  */
-import type { IDisposable, Uri } from 'monaco-editor';
+import type { IDisposable, IPosition, Uri, editor } from 'monaco-editor';
 import ts from 'typescript';
 import { MonacoLanguageClient } from 'monaco-languageclient';
 import * as vscode from 'vscode';
@@ -36,6 +36,7 @@ import { ServerDocuments } from './serverDocuments';
 
 import type { Monaco } from '../../../hooks/useCustomMonaco';
 import { setDslAnalysis } from '../dslAnalysis';
+import { isPatchModel } from '../monacoHelpers';
 import { PATCH_LANGUAGE } from '../patchLanguage';
 import {
     type TrackKind,
@@ -128,7 +129,34 @@ async function trackDiagnostics(
     });
 }
 
+/** The editor contribution that shows a short message at a position. */
+interface MessageController extends editor.IEditorContribution {
+    showMessage(message: string, position: IPosition): void;
+}
+
+/**
+ * Shows why a rename was refused at `position` in `document`: the editor
+ * shows nothing for an edit refused once the new name is typed.
+ */
+function refuseRename(
+    monaco: Monaco,
+    document: vscode.TextDocument,
+    position: vscode.Position,
+    reason: string,
+): vscode.WorkspaceEdit {
+    monaco.editor
+        .getEditors()
+        .find((e) => e.getModel()?.uri.toString() === document.uri.toString())
+        ?.getContribution<MessageController>('editor.contrib.messageController')
+        ?.showMessage(reason, {
+            column: position.character + 1,
+            lineNumber: position.line + 1,
+        });
+    return new vscode.WorkspaceEdit();
+}
+
 const middleware = (
+    monaco: Monaco,
     serverUriOf: (uri: vscode.Uri) => string,
     docs: ReturnType<typeof serverDocs>,
     isEditorInternal: (name: string) => boolean,
@@ -247,6 +275,15 @@ const middleware = (
         if (!edit) {
             return edit;
         }
+        // A name the DSL declares is the DSL's own.
+        if (edit.entries().some(([uri]) => !isPatchModel({ uri }))) {
+            return refuseRename(
+                monaco,
+                document,
+                position,
+                'Only a name the patch declares can be renamed',
+            );
+        }
         // A track's name is written in its label, which takes only a track
         // name.
         const view = trackLabelView(ts, document.getText());
@@ -256,7 +293,7 @@ const middleware = (
             .some((e) => names.has(document.offsetAt(e.range.start)));
         const error = renamesTrack ? trackNameError(newName) : null;
         if (error !== null) {
-            throw new Error(error);
+            return refuseRename(monaco, document, position, error);
         }
         return edit;
     },
@@ -363,6 +400,7 @@ export function startLanguageClient({
                 // Lets the server run the content mapper the project names.
                 initializationOptions: { runExternalCode: true },
                 middleware: middleware(
+                    monaco,
                     code2Protocol,
                     docs,
                     editorInternalNames(
