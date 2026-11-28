@@ -135,8 +135,7 @@ const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
             code: r#"
                 keys: $saw('c3:m9')
                   .lpf('c5', 1)
-                  .convolve('builtin/irs/st-albans-lady-chapel.wav')
-                  .wet(2)
+                  .convolve('builtin/irs/st-albans-lady-chapel.wav').wet(2)
             "#,
         },
         DocExample {
@@ -146,8 +145,7 @@ const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
                   .convolve('builtin/irs/york-minster.wav', {
                     reverse: true,
                     length: 1.5,
-                  })
-                  .wet(3)
+                  }).wet(3)
             "#,
         },
     ],
