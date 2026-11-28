@@ -188,16 +188,68 @@ pub fn order_strokes(mut strokes: Vec<Stroke>, from: [f32; 2]) -> Vec<Stroke> {
                 best = (d, i, entry);
             }
         }
-        let stroke = strokes.swap_remove(best.1);
-        let stroke = match best.2 {
-            Entry::Start => stroke,
-            Entry::End => stroke.reversed(),
-            Entry::At(i) => stroke.rotated(i),
-        };
+        let stroke = entered(strokes.swap_remove(best.1), best.2);
         pen = stroke.end();
         ordered.push(stroke);
     }
     ordered
+}
+
+/// Orders `strokes` along `route`, the points where the frame before entered
+/// each of its strokes, in pen order, so a video's pen keeps its path from
+/// frame to frame. Each route point takes the stroke whose entry lies nearest
+/// it, if within `reach`, entered there; each stroke left over goes where it
+/// adds the least jump. An empty route starts the pen at the top left.
+pub fn order_along(mut strokes: Vec<Stroke>, route: &[[f32; 2]], reach: f32) -> Vec<Stroke> {
+    let mut ordered = Vec::with_capacity(strokes.len());
+    let mut pen = route.first().copied().unwrap_or([0.0, 0.0]);
+    for &point in route {
+        let best = strokes
+            .iter()
+            .enumerate()
+            .map(|(i, stroke)| (nearest_entry(stroke, point), i))
+            .min_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        let Some(((d, entry), i)) = best else { break };
+        if d > reach {
+            continue;
+        }
+        let stroke = entered(strokes.swap_remove(i), entry);
+        pen = stroke.end();
+        ordered.push(stroke);
+    }
+    if ordered.is_empty() {
+        return order_strokes(strokes, pen);
+    }
+    for stroke in order_strokes(strokes, pen) {
+        insert_cheapest(&mut ordered, stroke);
+    }
+    ordered
+}
+
+/// Inserts `stroke` into the pass `ordered` where it lengthens the jumps
+/// least, entered nearest the end of the stroke before it.
+fn insert_cheapest(ordered: &mut Vec<Stroke>, stroke: Stroke) {
+    let n = ordered.len();
+    let mut best = (f32::INFINITY, 0, Entry::Start);
+    for k in 0..n {
+        let from = ordered[k].end();
+        let to = ordered[(k + 1) % n].start;
+        let (into, entry) = nearest_entry(&stroke, from);
+        let exit = entered(stroke.clone(), entry).end();
+        let cost = into + distance(exit, to) - distance(from, to);
+        if cost < best.0 {
+            best = (cost, k + 1, entry);
+        }
+    }
+    ordered.insert(best.1, entered(stroke, best.2));
+}
+
+fn entered(stroke: Stroke, entry: Entry) -> Stroke {
+    match entry {
+        Entry::Start => stroke,
+        Entry::End => stroke.reversed(),
+        Entry::At(i) => stroke.rotated(i),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -321,6 +373,31 @@ mod tests {
         // The near line is entered from its nearer end, so it is reversed.
         assert_eq!(ordered[0], line([10.0, 0.0], [20.0, 0.0]));
         assert_eq!(ordered[1], far);
+    }
+
+    #[test]
+    fn a_frame_follows_the_route_of_the_frame_before() {
+        // Nearest-first from the top left would take a, b, c; the route
+        // from the frame before goes c, a, b.
+        let a = line([0.0, 10.0], [0.0, 20.0]);
+        let b = line([10.0, 10.0], [10.0, 20.0]);
+        let c = square(50.0, 50.0, 10.0);
+        let route = [[61.0, 61.0], [1.0, 21.0], [10.0, 9.0]];
+        let ordered = order_along(vec![a.clone(), b.clone(), c], &route, 5.0);
+        assert_eq!(ordered[0].start, [60.0, 60.0]);
+        assert_eq!(ordered[1], a.reversed());
+        assert_eq!(ordered[2], b);
+    }
+
+    #[test]
+    fn a_stroke_off_the_route_goes_where_it_adds_the_least_jump() {
+        let a = line([0.0, 0.0], [10.0, 0.0]);
+        let b = line([100.0, 0.0], [110.0, 0.0]);
+        let new = line([12.0, 5.0], [20.0, 5.0]);
+        let route = [[100.0, 1.0], [0.0, 1.0], [500.0, 500.0]];
+        let ordered = order_along(vec![a.clone(), b.clone(), new.clone()], &route, 5.0);
+        // Between the end of b and the start of a, entered from its far end.
+        assert_eq!(ordered, vec![b, new.reversed(), a]);
     }
 
     #[test]

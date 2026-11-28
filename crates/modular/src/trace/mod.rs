@@ -23,6 +23,10 @@ const PREVIEW_POINTS: usize = 4096;
 /// `$svg` fits a drawing to ±5 V.
 const SVG_HALF_SPAN: f32 = 5.0;
 
+/// How far a stroke may move between video frames and still take its place
+/// in the pen's route, as a share of the picture's longer side.
+const FOLLOW_REACH: f32 = 0.05;
+
 /// How the picture is split into the regions whose outlines are drawn.
 #[napi(string_enum = "lowercase")]
 pub enum TraceRegions {
@@ -74,10 +78,10 @@ pub struct TraceOptions {
     pub min_stroke_length: f64,
     /// Keeps only this many of the longest strokes; all when unset.
     pub max_strokes: Option<u32>,
-    /// Where the pen stands before the first stroke, x then y in picture
-    /// pixels; the top left when unset. A video frame starts where the frame
-    /// before it started, so its loops keep their start points.
-    pub start: Option<Vec<f64>>,
+    /// The route a video frame's pen follows: the `entries` of the frame
+    /// before, so the pen keeps its path from frame to frame. Unset, the pen
+    /// starts at the top left and visits the nearest stroke each time.
+    pub follow: Option<Vec<f64>>,
 }
 
 impl TraceOptions {
@@ -121,9 +125,9 @@ pub struct TraceResult {
     pub svg: String,
     /// The drawing's SVG path data alone, for a frame of a many-frame SVG.
     pub path_data: String,
-    /// Where the first stroke starts, x then y in picture pixels; unset when
-    /// nothing was traced.
-    pub start: Option<Vec<f64>>,
+    /// Where the pen enters each stroke, in pen order, x then y in picture
+    /// pixels.
+    pub entries: Vec<f64>,
     /// The drawing as `$svg` traces it, x then y fitted to ±1 with y up.
     pub points: Float32Array,
     /// The rectangle `$svg` fits to ±1, in picture pixels: left, top, right,
@@ -140,7 +144,7 @@ pub struct TraceResult {
 pub struct Traced {
     svg: String,
     path_data: String,
-    start: Option<[f32; 2]>,
+    entries: Vec<f32>,
     points: Vec<f32>,
     fit_rect: [f32; 4],
     strokes: usize,
@@ -301,7 +305,7 @@ impl Task for RenderTask {
         Ok(TraceResult {
             svg: out.svg,
             path_data: out.path_data,
-            start: out.start.map(|p| p.map(f64::from).to_vec()),
+            entries: out.entries.into_iter().map(f64::from).collect(),
             points: Float32Array::new(out.points),
             fit_rect: out.fit_rect.map(f64::from).to_vec(),
             strokes: out.strokes as u32,
@@ -323,11 +327,16 @@ fn trace_doc(
         options.min_stroke_length as f32,
         options.max_strokes.map(|n| n as usize),
     );
-    let from = match options.start.as_deref() {
-        Some(&[x, y]) => [x as f32, y as f32],
-        _ => [0.0, 0.0],
-    };
-    let ordered = strokes::order_strokes(kept, from);
+    let route: Vec<[f32; 2]> = options
+        .follow
+        .as_deref()
+        .unwrap_or_default()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[x, y]| [x as f32, y as f32])
+        .collect();
+    let ordered = strokes::order_along(kept, &route, FOLLOW_REACH * image[0].max(image[1]));
     let path_data = strokes::path_data(&ordered);
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}"><g><path d="{}" fill="none" stroke="black"/></g></svg>"#,
@@ -360,7 +369,7 @@ fn trace_doc(
     Ok(Traced {
         svg,
         path_data,
-        start: ordered.first().map(|s| s.start),
+        entries: ordered.iter().flat_map(|s| s.start).collect(),
         points,
         fit_rect,
         strokes: ordered.len(),
@@ -392,7 +401,7 @@ mod tests {
             simplify: None,
             min_stroke_length: 0.0,
             max_strokes: None,
-            start: None,
+            follow: None,
         }
     }
 
@@ -482,17 +491,20 @@ mod tests {
     }
 
     #[test]
-    fn the_pen_starts_where_it_is_told() {
+    fn the_pen_follows_the_route_it_is_given() {
         let centres = [[40.0, 40.0], [160.0, 160.0]];
         let traced = trace(
             discs(200, 15.0, &centres),
             &TraceOptions {
-                start: Some(vec![200.0, 200.0]),
+                follow: Some(vec![200.0, 200.0, 0.0, 0.0]),
                 ..options()
             },
         );
-        let start = traced.start.expect("two discs traced");
-        assert!(start[0] > 120.0 && start[1] > 120.0, "{start:?}");
+        let [x0, y0, x1, y1] = traced.entries[..] else {
+            panic!("two discs traced: {:?}", traced.entries);
+        };
+        assert!(x0 > 120.0 && y0 > 120.0, "{:?}", traced.entries);
+        assert!(x1 < 80.0 && y1 < 80.0, "{:?}", traced.entries);
         assert!(traced.svg.contains(&traced.path_data));
     }
 

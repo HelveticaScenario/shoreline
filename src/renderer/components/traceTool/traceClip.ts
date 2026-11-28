@@ -15,9 +15,9 @@ export interface TracedClip {
 
 /**
  * Traces every frame `clip` samples from `video` with `settings`, one at a
- * time. Each frame's strokes start where the frame before it started, so its
- * loops keep their start points. Resolves to null when `cancelled` turns true
- * between frames.
+ * time. Each frame's pen follows the route of the frame before it, so the
+ * jumps between strokes stay put while the picture holds still. Resolves to
+ * null when `cancelled` turns true between frames.
  */
 export async function traceClip(
     video: HTMLVideoElement,
@@ -28,7 +28,7 @@ export async function traceClip(
 ): Promise<TracedClip | null> {
     const times = clipFrameTimes(clip);
     const paths: string[] = [];
-    let start: number[] | undefined;
+    let follow: number[] | undefined;
     let size = { height: 0, width: 0 };
     let slowestMs = 0;
     for (const [i, time] of times.entries()) {
@@ -45,9 +45,9 @@ export async function traceClip(
             pixels.width,
             pixels.height,
             pixels.rgba,
-            { ...traceOptions(settings), start },
+            { ...traceOptions(settings), follow },
         );
-        start = traced.start ?? start;
+        if (traced.entries.length > 0) follow = traced.entries;
         slowestMs = Math.max(slowestMs, traced.elapsedMs);
         paths.push(traced.pathData);
         onProgress(i + 1, times.length);

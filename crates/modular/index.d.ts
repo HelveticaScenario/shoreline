@@ -558,11 +558,11 @@ export interface TraceOptions {
   /** Keeps only this many of the longest strokes; all when unset. */
   maxStrokes?: number
   /**
-   * Where the pen stands before the first stroke, x then y in picture
-   * pixels; the top left when unset. A video frame starts where the frame
-   * before it started, so its loops keep their start points.
+   * The route a video frame's pen follows: the `entries` of the frame
+   * before, so the pen keeps its path from frame to frame. Unset, the pen
+   * starts at the top left and visits the nearest stroke each time.
    */
-  start?: Array<number>
+  follow?: Array<number>
 }
 
 /** How the picture is split into the regions whose outlines are drawn. */
@@ -579,10 +579,10 @@ export interface TraceResult {
   /** The drawing's SVG path data alone, for a frame of a many-frame SVG. */
   pathData: string
   /**
-   * Where the first stroke starts, x then y in picture pixels; unset when
-   * nothing was traced.
+   * Where the pen enters each stroke, in pen order, x then y in picture
+   * pixels.
    */
-  start?: Array<number>
+  entries: Array<number>
   /** The drawing as `$svg` traces it, x then y fitted to ±1 with y up. */
   points: Float32Array
   /**
