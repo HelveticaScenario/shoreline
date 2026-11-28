@@ -23,6 +23,7 @@ import {
     type OutputResolutionRecord,
     type ResolvableOutput,
 } from './outputResolutionRule';
+import type { AssetArguments } from './assetArguments';
 import { type Channels, collectionChannels, liftedChannels } from './channels';
 import { FIRST_LINE_COLUMN_OFFSET } from './spanTypes';
 import { parseTrackLabel } from './trackLabels';
@@ -69,7 +70,10 @@ export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set([
     'pianoroll',
 ]);
 
-/** Everything about the DSL the collector needs; plain data, built in main. */
+/**
+ * Everything about the DSL the collector and path completion need; plain
+ * data, built in main.
+ */
 export interface SignalSiteTables {
     /** Outputs of each root type, keyed by its qualified type name. */
     roots: Record<string, ResolvableOutput[]>;
@@ -82,6 +86,8 @@ export interface SignalSiteTables {
     monoTypes: string[];
     /** Members that are mono on a value of each qualified type name. */
     monoMembers: Record<string, string[]>;
+    /** The file kind of each positional argument of the calls that take files. */
+    assets: AssetArguments;
 }
 
 /** One value position in a patch. */
