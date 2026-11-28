@@ -153,7 +153,7 @@ export function registerJsDocLinkProviders(
     });
 
     const worker = async (...uris: Uri[]) =>
-        (await ts.getJavaScriptWorker())(...uris);
+        (await ts.getTypeScriptWorker())(...uris);
 
     class LinkedQuickInfoAdapter extends QuickInfoAdapter {
         override async provideHover(
