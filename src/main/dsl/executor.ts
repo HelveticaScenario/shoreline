@@ -1,3 +1,4 @@
+import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
@@ -203,6 +204,30 @@ if (typeof Array.prototype.pipe !== 'function') {
         },
         writable: true,
     });
+}
+
+/**
+ * The JavaScript a patch runs as: its TypeScript types blanked out with
+ * whitespace, so every line and column stays where the editor shows it.
+ */
+function patchJavaScript(source: string): string {
+    try {
+        return stripTypeScriptTypes(source);
+    } catch (error) {
+        if (
+            (error as { code?: string }).code ===
+            'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX'
+        ) {
+            throw new Error(
+                `DSL execution error: ${(error as Error).message}`,
+                {
+                    cause: error,
+                },
+            );
+        }
+        // A syntax error, which compiling the script reports with its line.
+        return source;
+    }
 }
 
 /** The forms in which DSL errors name their own line. */
@@ -1002,7 +1027,7 @@ export function executePatchScript(
 
     let trackLabels: TrackLabelProgram;
     try {
-        trackLabels = prepareTrackLabels(source);
+        trackLabels = prepareTrackLabels(patchJavaScript(source));
     } catch (error) {
         throw new Error(`DSL execution error: ${(error as Error).message}`, {
             cause: error,

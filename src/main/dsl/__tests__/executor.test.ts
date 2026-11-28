@@ -1435,6 +1435,31 @@ describe('deferred signals', () => {
 
 // ─── Slider ──────────────────────────────────────────────────────────────────
 
+describe('TypeScript syntax', () => {
+    test('a patch with types runs as its JavaScript', () => {
+        const patch = execPatch(
+            'const level: number = 0.5\nfunction voice<T>(note: string): any {\n    return $sine(note as any)\n}\nout: voice<string>("C4").amp(level!)',
+        );
+        expect(findModules(patch, '$sine')).toHaveLength(1);
+    });
+
+    test('call sites keep the columns the editor shows', () => {
+        const result = exec(
+            'const x: number = 1\n  const s: any = $slider("x", 1, 0, 2)',
+        );
+        expect(result.sliders[0].sourceLocation).toEqual({
+            column: 18,
+            line: 2,
+        });
+    });
+
+    test('syntax that cannot be stripped is an error', () => {
+        expect(() => execPatch('enum Note { C }\nout: $sine("C4")')).toThrow(
+            /enum is not supported/,
+        );
+    });
+});
+
 describe('sliders', () => {
     test('$slider creates a signal module and returns slider def', () => {
         const result = exec(

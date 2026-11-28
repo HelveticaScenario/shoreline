@@ -71,6 +71,13 @@ class DslTypeScriptWorker extends TypeScriptWorker {
         { version: number; view: TrackLabelView }
     >();
 
+    /** Patches are `.mts` models, which Monaco's worker would read as JavaScript. */
+    override getScriptKind(fileName: string) {
+        return fileName.endsWith('.mts')
+            ? ts.ScriptKind.TS
+            : super.getScriptKind(fileName);
+    }
+
     /** The track label view of a patch model, or undefined for a lib. */
     private view(fileName: string): TrackLabelView | undefined {
         const model = this._getModel(fileName);

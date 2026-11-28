@@ -13,7 +13,7 @@ async function setCode(page: Page, marked: string) {
         ({ code, column }) => {
             const ed = window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
             ed.setValue(code);
             ed.setPosition({ column, lineNumber: 1 });
             ed.focus();
@@ -26,7 +26,7 @@ async function quickFixTitles(page: Page): Promise<string[]> {
     await page.evaluate(() => {
         const ed = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         ed.trigger('e2e', 'editor.action.quickFix', {});
     });
     const rows = page.locator('.action-widget .monaco-list-row');
@@ -38,7 +38,7 @@ async function editorValue(page: Page): Promise<string> {
     return page.evaluate(() =>
         window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
             .getValue(),
     );
 }
@@ -72,7 +72,7 @@ test.describe('control quick-fixes', () => {
         await window.evaluate(() => {
             const ed = window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
             ed.trigger('e2e', 'editor.action.quickFix', {});
         });
         await window.waitForTimeout(1500);

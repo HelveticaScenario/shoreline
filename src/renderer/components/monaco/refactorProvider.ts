@@ -10,7 +10,8 @@ import type { ResolvedPrettierOptions } from './formattingProvider';
 import { dslWorker } from './dslWorker';
 import { LOCAL_REFACTOR_KINDS } from './localRefactors';
 import type { LocalRefactor } from './localRefactors';
-import { isPatchPath } from '../../../shared/patchFiles';
+import { isPatchModel } from './monacoHelpers';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 const RENAME_CMD = 'modular.renameAfterRefactor';
 
@@ -57,7 +58,7 @@ export function registerRefactorProvider(
     const provider: languages.CodeActionProvider = {
         async provideCodeActions(model, range, context, token) {
             const empty = { actions: [], dispose() {} };
-            if (!isPatchPath(model.uri.path)) {
+            if (!isPatchModel(model)) {
                 return empty;
             }
             if (context.only && !context.only.startsWith('refactor')) {
@@ -153,7 +154,7 @@ export function registerRefactorProvider(
     };
 
     const providerDisposable = monaco.languages.registerCodeActionProvider(
-        'javascript',
+        PATCH_LANGUAGE,
         provider,
         {
             providedCodeActionKinds: LOCAL_REFACTOR_KINDS,

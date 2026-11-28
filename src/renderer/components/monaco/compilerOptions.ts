@@ -16,6 +16,8 @@ export const EDITOR_COMPILER_OPTIONS = {
     // Top-level labels are track labels, which no statement jumps to.
     allowUnusedLabels: true,
     checkJs: true,
+    // Only syntax the executor can strip to JavaScript in place.
+    erasableSyntaxOnly: true,
     lib: ['esnext'],
     module: 99 satisfies TS.ModuleKind.ESNext,
     moduleDetection: 3 satisfies TS.ModuleDetectionKind.Force,

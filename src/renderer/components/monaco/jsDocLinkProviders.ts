@@ -29,6 +29,7 @@ import {
 } from './jsDocMarkdown';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
 import { requoteMarkdown } from '../../dsl/requote';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 function plainText(parts: readonly SymbolDisplayPart[] | undefined): string {
     return parts?.map((p) => p.text).join('') ?? '';
@@ -125,7 +126,7 @@ export function registerJsDocLinkProviders(
     quotes: () => QuoteStyle,
 ): IDisposable {
     const ts = monaco.typescript;
-    const defaults = ts.javascriptDefaults;
+    const defaults = ts.typescriptDefaults;
     const previousModes = defaults.modeConfiguration;
     defaults.setModeConfiguration({
         ...previousModes,
@@ -334,15 +335,15 @@ export function registerJsDocLinkProviders(
                 openLink(monaco, accessor.get(ICommandService), action),
         ),
         monaco.languages.registerHoverProvider(
-            'javascript',
+            PATCH_LANGUAGE,
             new LinkedQuickInfoAdapter(worker),
         ),
         monaco.languages.registerCompletionItemProvider(
-            'javascript',
+            PATCH_LANGUAGE,
             new LinkedSuggestAdapter(worker),
         ),
         monaco.languages.registerSignatureHelpProvider(
-            'javascript',
+            PATCH_LANGUAGE,
             new LinkedSignatureHelpAdapter(worker),
         ),
     ];

@@ -172,6 +172,7 @@ declare module 'monaco-editor/esm/vs/language/typescript/tsWorker.js' {
     export class TypeScriptWorker {
         constructor(ctx: unknown, createData: unknown);
         getLanguageService(): import('typescript').LanguageService;
+        getScriptKind(fileName: string): import('typescript').ScriptKind;
         getSyntacticDiagnostics(
             fileName: string,
         ): Promise<import('typescript').Diagnostic[]>;

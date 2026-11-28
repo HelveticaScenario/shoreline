@@ -8,6 +8,7 @@ import { registerRenameProvider } from './renameProvider';
 import { registerOutputResolutionHints } from './outputResolutionHints';
 import type { ModuleSchema } from '@modular/core';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 export interface MonacoSetupOptions {
     /** Module schemas for building symbol sets */
@@ -30,7 +31,7 @@ export interface MonacoSetupOptions {
  * VS Code colorizes angle brackets in TypeScript but not in JavaScript.
  */
 function configureJavascriptPairs(monaco: Monaco) {
-    return monaco.languages.setLanguageConfiguration('javascript', {
+    return monaco.languages.setLanguageConfiguration(PATCH_LANGUAGE, {
         autoCloseBefore: ';:.,=}])>` \n\t',
         autoClosingPairs: [
             { close: '}', open: '${' },
@@ -66,7 +67,7 @@ export function setupMonacoJavascript(
 ) {
     const ts = monaco.typescript;
     console.log('Monaco TS version:', ts);
-    const jsDefaults = ts.javascriptDefaults;
+    const jsDefaults = ts.typescriptDefaults;
 
     jsDefaults.setCompilerOptions(EDITOR_COMPILER_OPTIONS);
 

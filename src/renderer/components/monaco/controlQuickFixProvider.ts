@@ -13,7 +13,8 @@ import { computeControlQuickFixes } from '../../dsl/controlQuickFix';
 import { formatControlQuickFix } from '../../dsl/controlFixFormat';
 import { codeStyleFromPrettier } from '../../dsl/listEdits';
 import type { PrettierConfig } from '../../../shared/ipcTypes';
-import { isPatchPath } from '../../../shared/patchFiles';
+import { isPatchModel } from './monacoHelpers';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 const CURSOR_CMD = 'modular.placeCursorAfterControl';
 
@@ -98,7 +99,7 @@ export function registerControlQuickFixProvider(
             const empty = { actions: [], dispose() {} };
             // Patch buffers only — keybindings/config are json models, and
             // the DSL lib extra model is a .d.ts.
-            if (!isPatchPath(model.uri.path)) {
+            if (!isPatchModel(model)) {
                 return empty;
             }
             const api = getApi();
@@ -159,7 +160,7 @@ export function registerControlQuickFixProvider(
     };
 
     const providerDisposable = monaco.languages.registerCodeActionProvider(
-        'javascript',
+        PATCH_LANGUAGE,
         provider,
         { providedCodeActionKinds: ['quickfix'] },
     );

@@ -39,7 +39,7 @@ test.describe('editor caret', () => {
             const ed = (window as any).monaco.editor
                 .getEditors()
                 .find(
-                    (e: any) => e.getModel()?.getLanguageId() === 'javascript',
+                    (e: any) => e.getModel()?.getLanguageId() === 'typescript',
                 );
             ed.focus();
             ed.setPosition({ lineNumber: 1, column: 13 });
@@ -55,7 +55,7 @@ test.describe('editor caret', () => {
             const ed = (window as any).monaco.editor
                 .getEditors()
                 .find(
-                    (e: any) => e.getModel()?.getLanguageId() === 'javascript',
+                    (e: any) => e.getModel()?.getLanguageId() === 'typescript',
                 );
             return {
                 position: ed.getPosition(),

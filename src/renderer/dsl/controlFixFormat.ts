@@ -72,7 +72,7 @@ async function formatStatement(
         await prettier.format(unitText, {
             ...options,
             endOfLine: edited.includes('\r\n') ? 'crlf' : 'lf',
-            parser: 'babel',
+            parser: 'babel-ts',
             plugins: [prettierBabel, prettierEstree as never],
             printWidth: Math.max((options.printWidth ?? 80) - indentWidth, 20),
         })

@@ -4,6 +4,7 @@ import * as prettierEstree from 'prettier/plugins/estree';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { PrettierConfig, QuoteStyle } from '../../../shared/ipcTypes';
 import { quoteStylePlugin } from './quoteStyle';
+import { PATCH_LANGUAGE } from './patchLanguage';
 import { wetChainPlugin } from './wetChain';
 
 export const DEFAULT_PRETTIER_OPTIONS = {
@@ -48,7 +49,7 @@ export async function formatDsl(
     const formatted = await prettier.format(code, {
         ...resolvePrettierOptions(userConfig),
         // Parser and plugins must not be overridden
-        parser: 'babel',
+        parser: 'babel-ts',
         plugins: [
             prettierBabel,
             prettierEstree as never,
@@ -64,7 +65,7 @@ export function registerDslFormattingProvider(
     getConfig: () => PrettierConfig,
 ) {
     return monaco.languages.registerDocumentFormattingEditProvider(
-        'javascript',
+        PATCH_LANGUAGE,
         {
             async provideDocumentFormattingEdits(model) {
                 return [
