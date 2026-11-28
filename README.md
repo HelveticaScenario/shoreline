@@ -126,11 +126,17 @@ yarn generate-lib
 ### Building
 
 ```bash
-# Build native Rust module only
+# Build native Rust module only (optimised, no LTO, quick to rebuild)
 yarn build-native
+
+# Shipping build of the native module (fat LTO)
+yarn build-native-release
 
 # Build and launch the full app
 yarn start
+
+# Build and launch on shipping native builds
+yarn start:release
 ```
 
 ### Testing
