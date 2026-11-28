@@ -22,9 +22,7 @@ use crate::module_docs::{DocExample, ModuleDocs};
 use crate::param_errors::ModuleParamErrors;
 use crate::poly::{LaneSum, LaneSumExt, PairSignal, PolyOutput};
 use crate::reference_category::ReferenceCategory;
-use crate::types::{
-    CableSource, Connect, LaneExpansion, PreviousIds, SwapGlide, Wav, WavData,
-};
+use crate::types::{CableSource, Connect, LaneExpansion, PreviousIds, SwapGlide, Wav, WavData};
 
 mod engine;
 mod prep;
@@ -50,7 +48,7 @@ struct ConvolveParams {
     #[deserr(default)]
     predelay: Option<LaneSum>,
     #[input(
-        "how many seconds of the response to use, up to 20; the end fades out. Unset uses the whole file",
+        "how many seconds of the response to use; the end fades out. Unset plays the whole file, or its first 20 seconds when longer",
         range = (0.0, 20.0)
     )]
     #[serde(default)]
@@ -190,9 +188,7 @@ impl Convolve {
             *y = line.read_linear(delay);
         }
         let y = match &self.params.prepared {
-            Some(prepared) if self.state.ready => {
-                self.state.engine.process(delayed, &prepared.ir)
-            }
+            Some(prepared) if self.state.ready => self.state.engine.process(delayed, &prepared.ir),
             _ => [0.0; 2],
         };
         self.outputs.sample.set(0, sanitize(y[0]));

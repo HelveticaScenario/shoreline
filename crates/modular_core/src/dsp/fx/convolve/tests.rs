@@ -170,6 +170,27 @@ fn longer_response_after_a_patch_update_plays() {
     assert!((ir[9000][0] - FLAT).abs() < 1e-4);
 }
 
+/// Only the first 20 seconds of a file are read, and the level is set on
+/// them alone: an impulse past them neither plays nor lowers the gain.
+#[test]
+fn a_long_file_is_read_up_to_its_first_20_seconds() {
+    let mut taps = vec![0.0; 30 * SAMPLE_RATE as usize];
+    taps[0] = 1.0;
+    taps[25 * SAMPLE_RATE as usize] = 1.0;
+    let mut module = make(params(1), &wav_data(vec![taps]));
+    let [l, _] = step(&mut module, 1.0);
+    assert!((l - FLAT).abs() < 1e-4, "{l}");
+}
+
+#[test]
+fn a_non_finite_sample_reads_as_silence() {
+    let wavs = wav_data(vec![vec![1.0, f32::NAN, 0.0, f32::INFINITY]]);
+    let mut module = make(params(1), &wavs);
+    let ir = impulse_response(&mut module, 4);
+    assert!((ir[0][0] - FLAT).abs() < 1e-4, "{:?}", ir);
+    assert!(ir[1..].iter().all(|y| y[0] == 0.0), "{:?}", ir);
+}
+
 #[test]
 fn missing_file_is_silent() {
     let mut module = make(params(1), &HashMap::new());
@@ -181,7 +202,8 @@ fn validation_rejects_out_of_range_params() {
     let deserialize =
         |json: serde_json::Value| deserr::deserialize::<ConvolveParams, _, ModuleParamErrors>(json);
     let ir = serde_json::json!({ "type": "wav_ref", "path": PATH, "channels": 1 });
-    let ok = deserialize(serde_json::json!({ "input": 0, "ir": ir, "predelay": 0.02, "length": 2 }));
+    let ok =
+        deserialize(serde_json::json!({ "input": 0, "ir": ir, "predelay": 0.02, "length": 2 }));
     assert!(ok.is_ok());
     assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "length": 0 })).is_err());
     assert!(deserialize(serde_json::json!({ "input": 0, "ir": ir, "length": 25 })).is_err());

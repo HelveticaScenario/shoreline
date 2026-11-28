@@ -67,27 +67,40 @@ impl PreparedIr {
 
     /// Shape `wav`'s response for an engine running at `sample_rate`. A mono
     /// file serves both sides; a file with more channels uses its first two.
+    /// Only the file's first [`MAX_IR_SECONDS`] are read, and non-finite
+    /// samples read as silence. The level is set on those seconds, so
+    /// `length` shortens the response without changing its gain.
     pub fn new(wav: &WavData, sample_rate: f32, shape: &IrShape) -> Self {
+        let from = f64::from(wav.sample_rate());
+        let rate = f64::from(sample_rate);
+        // The resampling kernel reads this far past the last kept sample.
+        let read = (MAX_IR_SECONDS * from + resample_reach(from, rate)).ceil() as usize;
+        let side = |c: usize| -> Vec<f32> {
+            let channel = wav.channel(c);
+            channel[..channel.len().min(read)]
+                .iter()
+                .map(|&x| if x.is_finite() { x } else { 0.0 })
+                .collect()
+        };
         let sides = match wav.channel_count() {
             0 => [Vec::new(), Vec::new()],
-            1 => [wav.channel(0).to_vec(), wav.channel(0).to_vec()],
-            _ => [wav.channel(0).to_vec(), wav.channel(1).to_vec()],
+            1 => [side(0), side(0)],
+            _ => [side(0), side(1)],
         };
-        let rate = f64::from(sample_rate);
-        let mut sides = sides.map(|side| resample(&side, f64::from(wav.sample_rate()), rate));
+        let mut sides = sides.map(|side| resample(&side, from, rate));
+        let max_len = (MAX_IR_SECONDS * rate) as usize;
+        cut(&mut sides, max_len, rate);
         normalize(&mut sides, rate);
 
-        let max_len = (MAX_IR_SECONDS * rate) as usize;
-        let len = shape
-            .length_s
-            .map_or(max_len, |s| ((s * rate).round() as usize).min(max_len));
-        let fade = ((len as f64 / 4.0).min(MAX_CUT_FADE_SECONDS * rate)) as usize;
-        for side in &mut sides {
-            if side.len() > len {
-                side.truncate(len);
-                fade_out(side, fade);
-            }
-            if shape.reverse {
+        if let Some(seconds) = shape.length_s {
+            cut(
+                &mut sides,
+                ((seconds * rate).round() as usize).min(max_len),
+                rate,
+            );
+        }
+        if shape.reverse {
+            for side in &mut sides {
                 side.reverse();
             }
         }
@@ -196,6 +209,17 @@ fn normalize(sides: &mut [Vec<f32>; 2], rate: f64) {
     }
 }
 
+/// Truncate each side longer than `len` samples, fading out its new end.
+fn cut(sides: &mut [Vec<f32>; 2], len: usize, rate: f64) {
+    let fade = ((len as f64 / 4.0).min(MAX_CUT_FADE_SECONDS * rate)) as usize;
+    for side in sides {
+        if side.len() > len {
+            side.truncate(len);
+            fade_out(side, fade);
+        }
+    }
+}
+
 /// Raised-cosine fade over the last `len` samples.
 fn fade_out(side: &mut [f32], len: usize) {
     let n = side.len();
@@ -206,6 +230,12 @@ fn fade_out(side: &mut [f32], len: usize) {
     }
 }
 
+/// How many input samples on each side of an output sample [`resample`]
+/// reads.
+fn resample_reach(from: f64, to: f64) -> f64 {
+    SINC_ZEROS / (to / from).min(1.0)
+}
+
 /// Windowed-sinc resampling from `from` Hz to `to` Hz, band-limited to the
 /// lower of the two Nyquist frequencies.
 fn resample(input: &[f32], from: f64, to: f64) -> Vec<f32> {
@@ -214,7 +244,7 @@ fn resample(input: &[f32], from: f64, to: f64) -> Vec<f32> {
     }
     let step = from / to;
     let cutoff = (to / from).min(1.0);
-    let half_width = SINC_ZEROS / cutoff;
+    let half_width = resample_reach(from, to);
     // The kernel's right half, tabulated finely enough that linear
     // interpolation between entries is far below the f32 noise floor.
     let table_len = (half_width * KERNEL_STEPS).ceil() as usize + 2;
