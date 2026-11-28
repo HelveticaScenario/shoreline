@@ -233,3 +233,14 @@
     background: var(--accent-primary, #3b82f6);
     filter: brightness(1.1);
 }
+
+.trace-clip-action {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0 2px;
+}
+
+.trace-clip-action progress {
+    flex: 1;
+}

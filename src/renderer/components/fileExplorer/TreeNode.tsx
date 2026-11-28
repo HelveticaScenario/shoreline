@@ -100,7 +100,9 @@ function FileNode({
             onClick={() => open(true)}
             onDoubleClick={() => open(false)}
             onContextMenu={(e) =>
-                (!isAsset || entry.fileType === 'image') &&
+                (!isAsset ||
+                    entry.fileType === 'image' ||
+                    entry.fileType === 'video') &&
                 onContextMenu(e, entry)
             }
             draggable={isAsset && !isRenaming}

@@ -74,6 +74,10 @@ pub struct TraceOptions {
     pub min_stroke_length: f64,
     /// Keeps only this many of the longest strokes; all when unset.
     pub max_strokes: Option<u32>,
+    /// Where the pen stands before the first stroke, x then y in picture
+    /// pixels; the top left when unset. A video frame starts where the frame
+    /// before it started, so its loops keep their start points.
+    pub start: Option<Vec<f64>>,
 }
 
 impl TraceOptions {
@@ -115,6 +119,11 @@ impl TraceOptions {
 pub struct TraceResult {
     /// The drawing as an SVG, its strokes in the order the pen draws them.
     pub svg: String,
+    /// The drawing's SVG path data alone, for a frame of a many-frame SVG.
+    pub path_data: String,
+    /// Where the first stroke starts, x then y in picture pixels; unset when
+    /// nothing was traced.
+    pub start: Option<Vec<f64>>,
     /// The drawing as `$svg` traces it, x then y fitted to ±1 with y up.
     pub points: Float32Array,
     /// The rectangle `$svg` fits to ±1, in picture pixels: left, top, right,
@@ -130,6 +139,8 @@ pub struct TraceResult {
 
 pub struct Traced {
     svg: String,
+    path_data: String,
+    start: Option<[f32; 2]>,
     points: Vec<f32>,
     fit_rect: [f32; 4],
     strokes: usize,
@@ -153,17 +164,8 @@ impl TraceSession {
     /// `rgba` holds `width × height` pixels, four bytes each.
     #[napi(constructor)]
     pub fn new(width: u32, height: u32, rgba: Uint8Array) -> Result<Self> {
-        let expected = width as usize * height as usize * 4;
-        if width == 0 || height == 0 || rgba.len() != expected {
-            return Err(Error::from_reason(format!(
-                "a {width}×{height} picture needs {expected} bytes, got {}",
-                rgba.len()
-            )));
-        }
-        let mut image = ColorImage::new_w_h(width as usize, height as usize);
-        image.pixels.copy_from_slice(&rgba);
         Ok(Self {
-            session: Arc::new(Mutex::new(Session::new(image))),
+            session: Arc::new(Mutex::new(Session::new(color_image(width, height, &rgba)?))),
             width,
             height,
             current: Mutex::new(CancelToken::new()),
@@ -188,6 +190,87 @@ impl TraceSession {
     pub fn cancel(&self) {
         self.current.lock().cancel();
     }
+}
+
+/// `rgba`, `width × height` pixels of four bytes each, as vtracer's image.
+fn color_image(width: u32, height: u32, rgba: &[u8]) -> Result<ColorImage> {
+    let expected = width as usize * height as usize * 4;
+    if width == 0 || height == 0 || rgba.len() != expected {
+        return Err(Error::from_reason(format!(
+            "a {width}×{height} picture needs {expected} bytes, got {}",
+            rgba.len()
+        )));
+    }
+    let mut image = ColorImage::new_w_h(width as usize, height as usize);
+    image.pixels.copy_from_slice(rgba);
+    Ok(image)
+}
+
+/// Traces one picture once, such as one frame of a video, with no session
+/// kept for later renders.
+#[napi(ts_return_type = "Promise<TraceResult>")]
+pub fn trace_frame(
+    width: u32,
+    height: u32,
+    rgba: Uint8Array,
+    options: TraceOptions,
+) -> Result<AsyncTask<RenderTask>> {
+    Ok(AsyncTask::new(RenderTask {
+        session: Arc::new(Mutex::new(Session::new(color_image(width, height, &rgba)?))),
+        image: [width as f32, height as f32],
+        options,
+        cancel: CancelToken::new(),
+    }))
+}
+
+#[napi(object)]
+pub struct FramesPreview {
+    /// Each frame as `$svg` traces it, x then y fitted to ±1 with y up.
+    pub frames: Vec<Float32Array>,
+}
+
+/// Reads `svg` the way `$svg` does and traces each of its first `frames`
+/// frames, for previewing a many-frame drawing.
+// Only JavaScript calls it, and napi registers nothing in tests. An
+// `expect` would also land on the item napi generates, where it is unmet.
+#[cfg_attr(test, allow(dead_code))]
+#[napi(ts_return_type = "Promise<FramesPreview>")]
+pub fn preview_frames(svg: String, frames: u32) -> AsyncTask<PreviewTask> {
+    AsyncTask::new(PreviewTask { svg, frames })
+}
+
+pub struct PreviewTask {
+    svg: String,
+    frames: u32,
+}
+
+impl Task for PreviewTask {
+    type Output = Vec<Vec<f32>>;
+    type JsValue = FramesPreview;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let drawing = Drawing::from_svg(String::new(), &self.svg).map_err(Error::from_reason)?;
+        Ok((0..i64::from(self.frames))
+            .map(|frame| trace_points(&drawing, frame))
+            .collect())
+    }
+
+    fn resolve(&mut self, _env: Env, out: Self::Output) -> Result<Self::JsValue> {
+        Ok(FramesPreview {
+            frames: out.into_iter().map(Float32Array::new).collect(),
+        })
+    }
+}
+
+/// `PREVIEW_POINTS` points along `frame` of `drawing`, x then y fitted to ±1.
+fn trace_points(drawing: &Drawing, frame: i64) -> Vec<f32> {
+    (0..PREVIEW_POINTS)
+        .flat_map(|k| {
+            drawing
+                .trace(k as f32 / PREVIEW_POINTS as f32, frame)
+                .map(|v| v / SVG_HALF_SPAN)
+        })
+        .collect()
 }
 
 pub struct RenderTask {
@@ -217,6 +300,8 @@ impl Task for RenderTask {
     fn resolve(&mut self, _env: Env, out: Self::Output) -> Result<Self::JsValue> {
         Ok(TraceResult {
             svg: out.svg,
+            path_data: out.path_data,
+            start: out.start.map(|p| p.map(f64::from).to_vec()),
             points: Float32Array::new(out.points),
             fit_rect: out.fit_rect.map(f64::from).to_vec(),
             strokes: out.strokes as u32,
@@ -238,12 +323,15 @@ fn trace_doc(
         options.min_stroke_length as f32,
         options.max_strokes.map(|n| n as usize),
     );
-    let ordered = strokes::order_strokes(kept, [0.0, 0.0]);
+    let from = match options.start.as_deref() {
+        Some(&[x, y]) => [x as f32, y as f32],
+        _ => [0.0, 0.0],
+    };
+    let ordered = strokes::order_strokes(kept, from);
+    let path_data = strokes::path_data(&ordered);
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}"><g><path d="{}" fill="none" stroke="black"/></g></svg>"#,
-        image[0],
-        image[1],
-        strokes::path_data(&ordered),
+        image[0], image[1], path_data,
     );
 
     let flat: Vec<Vec<[f32; 2]>> = ordered.iter().map(strokes::Stroke::flatten).collect();
@@ -267,16 +355,12 @@ fn trace_doc(
     } else {
         // `$svg`'s own reading of the file, so the preview is what it draws.
         let drawing = Drawing::from_svg(String::new(), &svg).map_err(Error::from_reason)?;
-        (0..PREVIEW_POINTS)
-            .flat_map(|k| {
-                drawing
-                    .trace(k as f32 / PREVIEW_POINTS as f32, 0)
-                    .map(|v| v / SVG_HALF_SPAN)
-            })
-            .collect()
+        trace_points(&drawing, 0)
     };
     Ok(Traced {
         svg,
+        path_data,
+        start: ordered.first().map(|s| s.start),
         points,
         fit_rect,
         strokes: ordered.len(),
@@ -308,6 +392,7 @@ mod tests {
             simplify: None,
             min_stroke_length: 0.0,
             max_strokes: None,
+            start: None,
         }
     }
 
@@ -394,5 +479,41 @@ mod tests {
         };
         let _ = session.render(options());
         assert!(token.is_cancelled());
+    }
+
+    #[test]
+    fn the_pen_starts_where_it_is_told() {
+        let centres = [[40.0, 40.0], [160.0, 160.0]];
+        let traced = trace(
+            discs(200, 15.0, &centres),
+            &TraceOptions {
+                start: Some(vec![200.0, 200.0]),
+                ..options()
+            },
+        );
+        let start = traced.start.expect("two discs traced");
+        assert!(start[0] > 120.0 && start[1] > 120.0, "{start:?}");
+        assert!(traced.svg.contains(&traced.path_data));
+    }
+
+    #[test]
+    fn a_many_frame_drawing_previews_each_frame() {
+        let frame = |d: &str| format!(r#"<g><path d="{d}" fill="none" stroke="black"/></g>"#);
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" data-fps="12">{}{}</svg>"#,
+            frame("M 0 0 L 10 0"),
+            frame("M 0 10 L 10 10"),
+        );
+        let preview = PreviewTask { svg, frames: 2 }.compute().unwrap();
+        assert_eq!(preview.len(), 2);
+        // Both frames share one fit: the first is the top edge, the second the bottom.
+        assert!((preview[0][1] - 1.0).abs() < 1e-3, "{}", preview[0][1]);
+        assert!((preview[1][1] + 1.0).abs() < 1e-3, "{}", preview[1][1]);
+    }
+
+    #[test]
+    fn a_frame_with_the_wrong_pixel_count_is_refused() {
+        assert!(trace_frame(2, 2, Uint8Array::new(vec![0; 15]), options()).is_err());
+        assert!(trace_frame(2, 2, Uint8Array::new(vec![0; 16]), options()).is_ok());
     }
 }

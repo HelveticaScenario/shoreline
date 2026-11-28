@@ -4,9 +4,17 @@ import type { TraceSettings } from './traceSettings';
 interface Props {
     settings: TraceSettings;
     onChange: (change: Partial<TraceSettings>) => void;
+    /** Controls shown above the tracing controls, such as a video's. */
+    before?: ReactNode;
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+export function Group({
+    title,
+    children,
+}: {
+    title: string;
+    children: ReactNode;
+}) {
     return (
         <fieldset className="trace-group">
             <legend>{title}</legend>
@@ -15,7 +23,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
     );
 }
 
-function Slider({
+export function Slider({
     label,
     value,
     min,
@@ -49,7 +57,7 @@ function Slider({
     );
 }
 
-function Choice<T extends string | number>({
+export function Choice<T extends string | number>({
     label,
     value,
     options,
@@ -107,9 +115,10 @@ function Toggle({
 const off = (value: number) => (value === 0 ? 'off' : String(value));
 const all = (value: number) => (value === 0 ? 'all' : String(value));
 
-export function TraceControls({ settings: s, onChange }: Props) {
+export function TraceControls({ settings: s, onChange, before }: Props) {
     return (
         <div className="trace-controls">
+            {before}
             <Group title="Picture">
                 <Slider
                     label="Resolution"

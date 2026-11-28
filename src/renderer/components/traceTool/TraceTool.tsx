@@ -2,8 +2,10 @@ import type { TraceResult } from '@modular/core';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import electronAPI from '../../electronAPI';
 import { getErrorMessage } from '../../utils/errorUtils';
+import { tracedClipSnippet } from './clip';
+import { ClipControls } from './ClipControls';
 import { drawTrace, prepareCanvas } from './drawPreview';
-import { loadImage, picturePixels } from './picture';
+import { picturePixels } from './picture';
 import { TraceControls } from './TraceControls';
 import {
     DEFAULT_TRACE_SETTINGS,
@@ -12,15 +14,21 @@ import {
     tracedSvgSnippet,
     type TraceSettings,
 } from './traceSettings';
+import { useClipTrace } from './useClipTrace';
+import { useSource } from './useSource';
 import './TraceTool.css';
 
 const OVERLAY_COLOUR = '#ff5ab4';
 const BEAM_COLOUR = '#5aff8c';
 
+/** The most `$svg` reads from one file, in bytes. */
+const DRAWING_LIMIT_BYTES = 4 * 1024 * 1024;
+
 /**
- * Traces a workspace picture into one line drawing and saves it as an SVG
- * for `$svg` to draw on `$scopeXY`. Opens from "Trace to SVG..." on a picture
- * in the file explorer.
+ * Traces a workspace picture into one line drawing, or a video into one
+ * drawing per frame, and saves it as an SVG for `$svg` to draw on
+ * `$scopeXY`. Opens from "Trace to SVG..." on a picture or video in the file
+ * explorer.
  */
 export function TraceTool() {
     const [path, setPath] = useState<string | null>(null);
@@ -38,7 +46,20 @@ export function TraceTool() {
 
 function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
     const [settings, setSettings] = useState(DEFAULT_TRACE_SETTINGS);
-    const [image, setImage] = useState<HTMLImageElement | null>(null);
+    const source = useSource(path);
+    const image = source.still;
+    const [clipChoice, setClipChoice] = useState({
+        end: null as number | null,
+        fps: 12,
+        start: 0,
+    });
+    const clip = {
+        end: clipChoice.end ?? source.duration ?? 0,
+        fps: clipChoice.fps,
+        start: clipChoice.start,
+    };
+    const clipTrace = useClipTrace(path, settings, clip);
+    const traced = clipTrace.traced;
     const [sessionId, setSessionId] = useState<number | null>(null);
     const [result, setResult] = useState<TraceResult | null>(null);
     // The session and settings the last finished render traced with.
@@ -48,21 +69,13 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
     } | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [outputPath, setOutputPath] = useState(() => tracedSvgPath(path));
-    const [saved, setSaved] = useState<string | null>(null);
+    // The path saved to and the patch that plays it.
+    const [saved, setSaved] = useState<{
+        path: string;
+        snippet: string;
+    } | null>(null);
     const pictureCanvas = useRef<HTMLCanvasElement>(null);
     const scopeCanvas = useRef<HTMLCanvasElement>(null);
-
-    useEffect(() => {
-        let live = true;
-        loadImage(path).then(
-            (loaded) => live && setImage(loaded),
-            (err) =>
-                live && setError(getErrorMessage(err, 'Cannot open picture')),
-        );
-        return () => {
-            live = false;
-        };
-    }, [path]);
 
     const { resolution, invert } = settings;
     useEffect(() => {
@@ -102,9 +115,9 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         if (sessionId === null) return;
         const request = ++latest.current;
         electronAPI.trace.render(sessionId, traceOptions(settings)).then(
-            (traced) => {
+            (rendered) => {
                 if (request !== latest.current) return;
-                setResult(traced);
+                setResult(rendered);
                 setError(null);
                 setFinished({ sessionId, settings });
             },
@@ -124,11 +137,11 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         if (!context) return;
         const box = canvas.getBoundingClientRect();
         const scale = Math.min(
-            box.width / image.naturalWidth,
-            box.height / image.naturalHeight,
+            box.width / image.width,
+            box.height / image.height,
         );
-        const drawnW = image.naturalWidth * scale;
-        const drawnH = image.naturalHeight * scale;
+        const drawnW = image.width * scale;
+        const drawnH = image.height * scale;
         const left = (box.width - drawnW) / 2;
         const top = (box.height - drawnH) / 2;
         context.globalAlpha = 0.45;
@@ -137,12 +150,12 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         if (!result) return;
         // The fit rectangle is in traced pixels, which shrink the picture to
         // the trace resolution.
-        const traced = Math.min(
+        const shrink = Math.min(
             1,
-            resolution / Math.max(image.naturalWidth, image.naturalHeight),
+            resolution / Math.max(image.width, image.height),
         );
         const [x0, y0, x1, y1] = result.fitRect.map(
-            (v) => (v / traced) * scale,
+            (v) => (v / shrink) * scale,
         );
         const half = Math.max(x1 - x0, y1 - y0) / 2;
         const cx = left + (x0 + x1) / 2;
@@ -159,16 +172,36 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         const canvas = scopeCanvas.current;
         if (!canvas) return;
         const context = prepareCanvas(canvas);
-        if (!context || !result) return;
+        if (!context) return;
         const { width, height } = canvas.getBoundingClientRect();
         const half = (Math.min(width, height) / 2) * 0.92;
-        drawTrace(
-            context,
-            result.points,
-            (x, y) => [width / 2 + x * half, height / 2 - y * half],
-            BEAM_COLOUR,
-        );
-    }, [result]);
+        const draw = (points: Float32Array) =>
+            drawTrace(
+                context,
+                points,
+                (x, y) => [width / 2 + x * half, height / 2 - y * half],
+                BEAM_COLOUR,
+            );
+        if (!traced) {
+            if (result) draw(result.points);
+            return;
+        }
+        // A traced clip plays at the rate it was sampled.
+        const started = performance.now();
+        let shown = -1;
+        let request = requestAnimationFrame(function tick(now) {
+            const frame =
+                Math.floor(((now - started) / 1000) * traced.fps) %
+                traced.frames.length;
+            if (frame !== shown) {
+                shown = frame;
+                context.clearRect(0, 0, width, height);
+                draw(traced.frames[frame]);
+            }
+            request = requestAnimationFrame(tick);
+        });
+        return () => cancelAnimationFrame(request);
+    }, [result, traced]);
 
     const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
         if (e.key === 'Escape') onClose();
@@ -179,15 +212,21 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         return () => window.removeEventListener('keydown', listener);
     }, []);
 
+    const isVideo = source.duration !== null;
+    const drawing = isVideo ? traced?.svg : result?.svg;
+    const drawingBytes = drawing ? new Blob([drawing]).size : 0;
+
     const save = async () => {
-        if (!result) return;
+        if (!drawing) return;
         const target = outputPath.replace(/^\/+/, '');
-        const written = await electronAPI.filesystem.writeFile(
-            target,
-            result.svg,
-        );
+        const written = await electronAPI.filesystem.writeFile(target, drawing);
         if (written.success) {
-            setSaved(target);
+            setSaved({
+                path: target,
+                snippet: traced
+                    ? tracedClipSnippet(target, traced.seconds)
+                    : tracedSvgSnippet(target),
+            });
             setError(null);
         } else {
             setError(
@@ -237,7 +276,28 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                             aria-label="The drawing as a scope draws it"
                         />
                     </div>
-                    <TraceControls settings={settings} onChange={change} />
+                    <TraceControls
+                        settings={settings}
+                        onChange={change}
+                        before={
+                            source.duration !== null && (
+                                <ClipControls
+                                    duration={source.duration}
+                                    time={source.time}
+                                    onTime={source.setTime}
+                                    clip={clip}
+                                    onClip={(next) => {
+                                        setSaved(null);
+                                        setClipChoice((current) => ({
+                                            ...current,
+                                            ...next,
+                                        }));
+                                    }}
+                                    trace={clipTrace}
+                                />
+                            )
+                        }
+                    />
                 </div>
 
                 <footer className="trace-footer">
@@ -251,18 +311,38 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                                 drawn length, {Math.round(result.elapsedMs)} ms
                             </span>
                         )}
-                        {error && <span className="trace-error">{error}</span>}
+                        {traced && (
+                            <span>
+                                {traced.frames.length} frames at {traced.fps}{' '}
+                                fps, {Math.ceil(drawingBytes / 1024)} KB,
+                                slowest frame {Math.round(traced.slowestMs)} ms
+                            </span>
+                        )}
+                        {drawingBytes > DRAWING_LIMIT_BYTES && (
+                            <span className="trace-error">
+                                Over the 4 MB $svg reads: trace fewer frames or
+                                strokes.
+                            </span>
+                        )}
+                        {[error, source.error, clipTrace.error].map(
+                            (message) =>
+                                message && (
+                                    <span key={message} className="trace-error">
+                                        {message}
+                                    </span>
+                                ),
+                        )}
                     </div>
                     {saved && (
                         <div className="trace-saved">
-                            <span>Saved /{saved}. Play it with:</span>
-                            <pre>{tracedSvgSnippet(saved)}</pre>
+                            <span>Saved /{saved.path}. Play it with:</span>
+                            <pre>{saved.snippet}</pre>
                             <button
                                 type="button"
                                 className="trace-btn"
                                 onClick={() =>
                                     void navigator.clipboard.writeText(
-                                        tracedSvgSnippet(saved),
+                                        saved.snippet,
                                     )
                                 }
                             >
@@ -292,7 +372,9 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                         <button
                             type="button"
                             className="trace-btn trace-btn--primary"
-                            disabled={!result || result.strokes === 0}
+                            disabled={
+                                !drawing || (!isVideo && result?.strokes === 0)
+                            }
                             onClick={() => void save()}
                         >
                             Save SVG

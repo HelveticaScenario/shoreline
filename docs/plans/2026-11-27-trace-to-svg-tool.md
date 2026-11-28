@@ -1,6 +1,6 @@
 # Trace tool: picture or video → SVG for `$svg`
 
-Status: **images built on `feature/trace-tool`; video designed below.** Builds on `$svg` and `crates/modular_core/src/drawing.rs` from `feature/svg-trace`, which is not on master yet.
+Status: **pictures and video built on `feature/trace-tool`.** Builds on `$svg` and `crates/modular_core/src/drawing.rs` from `feature/svg-trace`, which is not on master yet.
 
 ## Goal
 
@@ -51,7 +51,7 @@ A readout shows the stroke count, the jumps as a share of the drawn length, and 
 
 ## Video
 
-Status: **designed and signed off.** Two PRs: `$svg` learns to play frames, then the tool learns to trace a video.
+Status: **built.** Two PRs: `$svg` learns to play frames, then the tool learns to trace a video.
 
 ### The file
 
@@ -88,7 +88,7 @@ $scopeXY(pen);
 - **Size:** `$svg` reads at most 4 MB, since the file's text goes into the patch. That is about 400 frames of the bird, but a busy frame can be 100 KB. PR 1 keeps the limit; the tool shows the file size and warns past it. Lifting it means loading drawings by path in Rust, as wavs load, which is its own change.
 - Changelog: `$svg` is unreleased, so this edits its pending `New` entry rather than adding one.
 
-### Tracing it: the tool (PR 2)
+### Tracing it: the tool (PR 2, built on `feature/trace-tool`)
 
 - **Entry:** "Trace to SVG..." on video assets too (`mp4`, `webm`, `mov`, `m4v`, `ogv`).
 - **Decoding** in the renderer: a hidden `<video crossOrigin="anonymous">` on the media URL; the media protocol already sends `Access-Control-Allow-Origin: *`, so frames drawn from it stay readable without loading the whole file into memory. For frame `i`, seek to `in + i / fps`, wait for `seeked`, draw it onto an `OffscreenCanvas` at the trace resolution and read its pixels. Plays every codec the app plays (H.264, HEVC, VP8/9, AV1; not ProRes). No ffmpeg.

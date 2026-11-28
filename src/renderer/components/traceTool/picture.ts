@@ -7,47 +7,74 @@ export interface Picture {
     rgba: Uint8Array;
 }
 
-/**
- * Loads the workspace image at `path` for showing and tracing. It is read
- * through a blob, which is same-origin, so a canvas it is drawn on stays
- * readable.
- */
-export async function loadImage(path: string): Promise<HTMLImageElement> {
+/** Loads the workspace image at `path` for showing and tracing. */
+export async function loadImage(path: string): Promise<ImageBitmap> {
     const response = await fetch(mediaUrl(path));
     if (!response.ok) throw new Error(`Cannot open ${path}`);
-    const url = URL.createObjectURL(await response.blob());
-    try {
-        const image = new Image();
-        image.src = url;
-        await image.decode();
-        return image;
-    } finally {
-        URL.revokeObjectURL(url);
-    }
+    return createImageBitmap(await response.blob());
 }
 
 /**
- * The pixels of `image` shrunk so its longer side is at most `resolution`,
+ * Loads the workspace video at `path`, ready to seek. The media protocol
+ * allows any origin, so frames drawn from it with `crossOrigin` set stay
+ * readable.
+ */
+export function loadVideo(path: string): Promise<HTMLVideoElement> {
+    const video = document.createElement('video');
+    video.crossOrigin = 'anonymous';
+    video.muted = true;
+    video.preload = 'auto';
+    return new Promise((resolve, reject) => {
+        video.addEventListener('loadeddata', () => resolve(video), {
+            once: true,
+        });
+        video.addEventListener(
+            'error',
+            () => reject(new Error(`Cannot open ${path}`)),
+            { once: true },
+        );
+        video.src = mediaUrl(path);
+    });
+}
+
+/** The frame of `video` showing `seconds` in. */
+export async function videoFrame(
+    video: HTMLVideoElement,
+    seconds: number,
+): Promise<ImageBitmap> {
+    if (video.currentTime !== seconds) {
+        await new Promise<void>((resolve, reject) => {
+            video.addEventListener('seeked', () => resolve(), { once: true });
+            video.addEventListener(
+                'error',
+                () => reject(new Error('Cannot read the video')),
+                { once: true },
+            );
+            video.currentTime = seconds;
+        });
+    }
+    return createImageBitmap(video);
+}
+
+/**
+ * The pixels of `still` shrunk so its longer side is at most `resolution`,
  * over white so transparent parts read as background, inverted when `invert`.
  */
 export function picturePixels(
-    image: HTMLImageElement,
+    still: ImageBitmap,
     resolution: number,
     invert: boolean,
 ): Picture {
-    const scale = Math.min(
-        1,
-        resolution / Math.max(image.naturalWidth, image.naturalHeight),
-    );
-    const width = Math.max(1, Math.round(image.naturalWidth * scale));
-    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const scale = Math.min(1, resolution / Math.max(still.width, still.height));
+    const width = Math.max(1, Math.round(still.width * scale));
+    const height = Math.max(1, Math.round(still.height * scale));
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('no 2D canvas to read the picture with');
     context.fillStyle = '#fff';
     context.fillRect(0, 0, width, height);
     if (invert) context.filter = 'invert(1)';
-    context.drawImage(image, 0, 0, width, height);
+    context.drawImage(still, 0, 0, width, height);
     const { data } = context.getImageData(0, 0, width, height);
     return {
         height,

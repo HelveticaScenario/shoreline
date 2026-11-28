@@ -1,0 +1,65 @@
+import electronAPI from '../../electronAPI';
+import { clipFrameTimes, composeFrames, type ClipSettings } from './clip';
+import { picturePixels, videoFrame } from './picture';
+import { traceOptions, type TraceSettings } from './traceSettings';
+
+/** A whole clip traced into one many-frame SVG. */
+export interface TracedClip {
+    svg: string;
+    /** Each frame as `$svg` traces it, x then y fitted to ±1. */
+    frames: Float32Array[];
+    fps: number;
+    seconds: number;
+    slowestMs: number;
+}
+
+/**
+ * Traces every frame `clip` samples from `video` with `settings`, one at a
+ * time. Each frame's strokes start where the frame before it started, so its
+ * loops keep their start points. Resolves to null when `cancelled` turns true
+ * between frames.
+ */
+export async function traceClip(
+    video: HTMLVideoElement,
+    clip: ClipSettings,
+    settings: TraceSettings,
+    onProgress: (done: number, total: number) => void,
+    cancelled: () => boolean,
+): Promise<TracedClip | null> {
+    const times = clipFrameTimes(clip);
+    const paths: string[] = [];
+    let start: number[] | undefined;
+    let size = { height: 0, width: 0 };
+    let slowestMs = 0;
+    for (const [i, time] of times.entries()) {
+        if (cancelled()) return null;
+        const still = await videoFrame(video, time);
+        const pixels = picturePixels(
+            still,
+            settings.resolution,
+            settings.invert,
+        );
+        still.close();
+        size = { height: pixels.height, width: pixels.width };
+        const traced = await electronAPI.trace.frame(
+            pixels.width,
+            pixels.height,
+            pixels.rgba,
+            { ...traceOptions(settings), start },
+        );
+        start = traced.start ?? start;
+        slowestMs = Math.max(slowestMs, traced.elapsedMs);
+        paths.push(traced.pathData);
+        onProgress(i + 1, times.length);
+    }
+    if (cancelled()) return null;
+    const svg = composeFrames(paths, size.width, size.height, clip.fps);
+    const preview = await electronAPI.trace.preview(svg, paths.length);
+    return {
+        fps: clip.fps,
+        frames: preview.frames,
+        seconds: paths.length / clip.fps,
+        slowestMs,
+        svg,
+    };
+}

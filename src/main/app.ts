@@ -84,7 +84,13 @@ import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
 import { builtinAssetsDir } from './builtinAssetsDir';
 import { readDrawingFile } from './drawingFile';
-import { closeTraceSession, openTraceSession, renderTrace } from './traceTool';
+import {
+    closeTraceSession,
+    openTraceSession,
+    previewTrace,
+    renderTrace,
+    traceOnce,
+} from './traceTool';
 import { SyphonBridge, type SyphonStatus } from './syphon/SyphonBridge';
 import { syphonAction, type SyphonTarget } from './syphon/syphonTarget';
 import { requestCameraAccess, screenSource } from './liveSources';
@@ -1475,7 +1481,10 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
             }
         }
 
-        if (options.type === 'file' && options.assetKind === 'image') {
+        if (
+            options.type === 'file' &&
+            (options.assetKind === 'image' || options.assetKind === 'video')
+        ) {
             menu.append(
                 new MenuItem({
                     click: () =>
@@ -1823,6 +1832,8 @@ registerIPCHandler('FS_RENAME_FILE', (oldPath, newPath) => {
 registerIPCHandler('TRACE_OPEN', openTraceSession);
 registerIPCHandler('TRACE_RENDER', renderTrace);
 registerIPCHandler('TRACE_CLOSE', closeTraceSession);
+registerIPCHandler('TRACE_FRAME', traceOnce);
+registerIPCHandler('TRACE_PREVIEW', previewTrace);
 
 registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
     const absolutePath = validatePathInWorkspace(filePath);

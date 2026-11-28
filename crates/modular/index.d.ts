@@ -385,6 +385,11 @@ export interface DeviceReport {
   outputLost: boolean
 }
 
+export interface FramesPreview {
+  /** Each frame as `$svg` traces it, x then y fitted to ±1 with y up. */
+  frames: Array<Float32Array>
+}
+
 /**
  * The member names of collections and patterns, which the first segment of a
  * module's name cannot take.
@@ -459,6 +464,12 @@ export interface PatchUpdateResult {
   updateId: number
 }
 
+/**
+ * Reads `svg` the way `$svg` does and traces each of its first `frames`
+ * frames, for previewing a many-frame drawing.
+ */
+export declare function previewFrames(svg: string, frames: number): Promise<FramesPreview>
+
 /** When a queued patch update should be applied. */
 export type QueuedTrigger = /** Apply immediately (no waiting). */
 'Immediate'|
@@ -496,6 +507,12 @@ export type TraceCurves =  'pixel'|
 'polygon'|
 'spline';
 
+/**
+ * Traces one picture once, such as one frame of a video, with no session
+ * kept for later renders.
+ */
+export declare function traceFrame(width: number, height: number, rgba: Uint8Array, options: TraceOptions): Promise<TraceResult>
+
 export interface TraceOptions {
   regions: TraceRegions
   /** Lines: pixels darker than this (0–255) are drawn. */
@@ -527,6 +544,12 @@ export interface TraceOptions {
   minStrokeLength: number
   /** Keeps only this many of the longest strokes; all when unset. */
   maxStrokes?: number
+  /**
+   * Where the pen stands before the first stroke, x then y in picture
+   * pixels; the top left when unset. A video frame starts where the frame
+   * before it started, so its loops keep their start points.
+   */
+  start?: Array<number>
 }
 
 /** How the picture is split into the regions whose outlines are drawn. */
@@ -540,6 +563,13 @@ export type TraceRegions = /** Dark against light at a brightness threshold. */
 export interface TraceResult {
   /** The drawing as an SVG, its strokes in the order the pen draws them. */
   svg: string
+  /** The drawing's SVG path data alone, for a frame of a many-frame SVG. */
+  pathData: string
+  /**
+   * Where the first stroke starts, x then y in picture pixels; unset when
+   * nothing was traced.
+   */
+  start?: Array<number>
   /** The drawing as `$svg` traces it, x then y fitted to ±1 with y up. */
   points: Float32Array
   /**

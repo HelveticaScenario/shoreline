@@ -93,3 +93,62 @@ test('a picture traces into an SVG drawing', async ({
         )
         .toMatchObject({ success: true });
 });
+
+test('a video traces into one frame group per sampled frame', async ({
+    electronApp,
+    window,
+}) => {
+    const workspace = await electronApp.evaluate(
+        () => process.env.E2E_WORKSPACE as string,
+    );
+    // Two seconds of a black square sliding across white.
+    fs.mkdirSync(path.join(workspace, 'clips'));
+    fs.copyFileSync(
+        path.join(__dirname, '..', 'fixtures', 'sliding-square.webm'),
+        path.join(workspace, 'clips', 'square.webm'),
+    );
+
+    await electronApp.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0].webContents.send(
+            'ui:on-context-menu-command',
+            { command: 'trace', path: 'clips/square.webm' },
+        );
+    });
+
+    const dialog = window.getByRole('dialog', { name: 'Trace to SVG' });
+    await expect(dialog.getByText(/^1 stroke,/)).toBeVisible();
+    await dialog.getByLabel('Frame rate').selectOption('6');
+    await dialog.getByRole('button', { name: 'Trace 12 frames' }).click();
+    await expect(dialog.getByText(/^12 frames at 6 fps,/)).toBeVisible({
+        timeout: 20_000,
+    });
+
+    await dialog.getByRole('button', { name: 'Save SVG' }).click();
+    await expect(dialog.locator('pre')).toContainText(
+        "frame: $ramp('0.5hz').range(0, 2)",
+    );
+    const svg = fs.readFileSync(
+        path.join(workspace, 'clips', 'square.trace.svg'),
+        'utf8',
+    );
+    expect(svg).toContain('data-fps="6"');
+    const frames = svg.match(/^<g><path d="M [^"]+"[^>]*\/><\/g>$/gm) ?? [];
+    expect(frames).toHaveLength(12);
+    // The square slides right, so the first frame's strokes start left of the last's.
+    const startX = (frame: string) => Number(frame.split(' ')[2]);
+    expect(startX(frames[0])).toBeLessThan(startX(frames[11]));
+
+    const snippet = await dialog.locator('pre').innerText();
+    await window.keyboard.press('Escape');
+    await openUntitledBuffer(window);
+    await window.evaluate(
+        (code) => window.__TEST_API__!.setEditorValue(code),
+        snippet,
+    );
+    await window.evaluate(() => window.__TEST_API__!.executePatch());
+    await expect
+        .poll(() =>
+            window.evaluate(() => window.__TEST_API__!.getLastPatchResult()),
+        )
+        .toMatchObject({ success: true });
+});
