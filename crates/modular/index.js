@@ -575,8 +575,7 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { Synthesizer, cpuSupportsBuild, deriveLaneCount, DeviceEvent, getReservedMemberNames, MAX_VIDEO_TAPS, noteVoltages, parseSyx, QueuedTrigger, validatePatchGraph, VIDEO_HISTORY_LEN, BoundsKind, OutputPrecision, OutputType, ParamType, ReferenceCategory, ScopeMode, ScopeSplit, StereoMode } = nativeBinding
-const { Synthesizer, TraceSession, cpuSupportsBuild, deriveLaneCount, DeviceEvent, getReservedMemberNames, MAX_VIDEO_TAPS, noteVoltages, QueuedTrigger, TraceCurves, TraceRegions, validatePatchGraph, VIDEO_HISTORY_LEN, BoundsKind, OutputPrecision, OutputType, ParamType, ReferenceCategory, ScopeMode, ScopeSplit, StereoMode } = nativeBinding
+const { Synthesizer, TraceSession, cpuSupportsBuild, deriveLaneCount, DeviceEvent, getReservedMemberNames, MAX_VIDEO_TAPS, noteVoltages, parseSyx, QueuedTrigger, TraceCurves, TraceRegions, validatePatchGraph, VIDEO_HISTORY_LEN, BoundsKind, OutputPrecision, OutputType, ParamType, ReferenceCategory, ScopeMode, ScopeSplit, StereoMode } = nativeBinding
 export { Synthesizer }
 export { TraceSession }
 export { cpuSupportsBuild }

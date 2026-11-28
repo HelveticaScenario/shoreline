@@ -78,6 +78,6 @@ export function tracedSvgPath(picturePath: string): string {
 export function tracedSvgSnippet(svgPath: string): string {
     return [
         `const pen = $svg('/${svgPath}', $ramp('20hz'))`,
-        '$scopeXY($left(pen), $right(pen))',
+        '$scopeXY(pen)',
     ].join('\n');
 }

@@ -8,7 +8,7 @@ A modal in Shoreline opens a picture from the workspace, traces it with live con
 
 ```js
 const pen = $svg('/pictures/bird.trace.svg', $ramp('20hz'));
-$scopeXY($left(pen), $right(pen));
+$scopeXY(pen);
 ```
 
 The file is `<svg viewBox="0 0 W H"><g><path d="…"/></g></svg>`, one path holding every stroke as a subpath, in the order the pen draws them, with vtracer's curves kept as cubics. A video will add one top-level `<g>` per frame.
@@ -71,13 +71,13 @@ One SVG, one top-level `<g>` per frame, in time order:
 - `usvg` keeps every `<g>` element as its own group (checked in usvg 0.50's `convert_group`), so frames survive parsing. A frame with nothing traced still gets its `<g>`; a test pins that an empty group still counts as a frame.
 - Every frame shares one fit: the union of all frames' bounds is fitted to ±5 V, so the subject keeps its size and place as it moves. Fitting each frame by its own bounds would make the picture pump in and out.
 
-### Playing it: `$svg` (PR 1)
+### Playing it: `$svg` (PR 1, built on `feature/svg-trace`)
 
 ```js
 const pen = $svg('/clips/dancer.trace.svg', $ramp('20hz'), {
     frame: $ramp('0.1hz').range(0, 10), // seconds: plays a 10 s clip at normal speed
 });
-$scopeXY($left(pen), $right(pen));
+$scopeXY(pen);
 ```
 
 - **`frame`**: an optional signal in seconds into the clip, the frame shown being `floor(frame × fps)`. It wraps both ways, so time past the end starts the clip again and negative time counts back from the end; any rising signal loops the clip, and a falling one plays it backwards. Unset, it holds the first frame.

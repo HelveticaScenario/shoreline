@@ -489,6 +489,8 @@ export interface StreamsChange {
 export interface SyxVoiceInfo {
   name: string
   data: string
+}
+
 /** How each outline is fitted. */
 export type TraceCurves =  'pixel'|
 'polygon'|

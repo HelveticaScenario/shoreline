@@ -270,7 +270,7 @@ fn trace_doc(
         (0..PREVIEW_POINTS)
             .flat_map(|k| {
                 drawing
-                    .trace(k as f32 / PREVIEW_POINTS as f32)
+                    .trace(k as f32 / PREVIEW_POINTS as f32, 0)
                     .map(|v| v / SVG_HALF_SPAN)
             })
             .collect()
