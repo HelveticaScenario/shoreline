@@ -12,6 +12,9 @@ import {
     IPCResponse,
     IPC_CHANNELS,
     KeybindingOverride,
+    LANGUAGE_SERVER_CONNECT_CHANNEL,
+    LANGUAGE_SERVER_PORT_MESSAGE,
+    LanguageServerInfo,
     MENU_CHANNELS,
     MainLogEntry,
     Promisify,
@@ -62,6 +65,25 @@ export interface ElectronAPI {
     ) => Promise<DSLExecuteResult>;
     getDslLibSource: () => Promise<string>;
     getSignalSiteTables: () => Promise<SignalSiteTables>;
+    languageServer: {
+        info: () => Promise<LanguageServerInfo | null>;
+        refactors: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]
+        >;
+        refactorEdits: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]
+        >;
+        trackKinds: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]
+        >;
+        signalSites: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]
+        >;
+        /** Starts a server for the renderer's own language client. Its
+         *  message port arrives as a window message carrying `id`, since
+         *  ports cannot cross the context bridge. */
+        connect: (id: string) => void;
+    };
 
     // Synthesizer operations
     synthesizer: {
@@ -316,6 +338,18 @@ const electronAPI: ElectronAPI = {
         invokeIPC('DSL_EXECUTE', source, sourceId, trigger),
     getDslLibSource: () => invokeIPC('GET_DSL_LIB_SOURCE'),
     getSignalSiteTables: () => invokeIPC('GET_SIGNAL_SITE_TABLES'),
+    languageServer: {
+        info: () => invokeIPC('LANGUAGE_SERVER_INFO'),
+        refactors: (...args) =>
+            invokeIPC('LANGUAGE_SERVICE_REFACTORS', ...args),
+        refactorEdits: (...args) =>
+            invokeIPC('LANGUAGE_SERVICE_REFACTOR_EDITS', ...args),
+        trackKinds: (...args) =>
+            invokeIPC('LANGUAGE_SERVICE_TRACK_KINDS', ...args),
+        signalSites: (...args) =>
+            invokeIPC('LANGUAGE_SERVICE_SIGNAL_SITES', ...args),
+        connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
+    },
 
     // Synthesizer operations
     synthesizer: {
@@ -556,6 +590,15 @@ const electronAPI: ElectronAPI = {
 
 // Expose the API to the renderer process
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+
+// Each reply carries a fresh port, which only a window message can hand over.
+ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id, info }) =>
+    window.postMessage(
+        { id, info, type: LANGUAGE_SERVER_PORT_MESSAGE },
+        '*',
+        event.ports,
+    ),
+);
 
 function menuEventHandler<T extends any[]>(
     channel: string,

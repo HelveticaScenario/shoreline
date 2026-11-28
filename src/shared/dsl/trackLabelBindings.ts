@@ -19,16 +19,16 @@
  */
 import type * as TS from 'typescript';
 
-import {
-    analyzeTrackLabels,
-    type TrackLabelAnalysis,
-} from '../../../shared/dsl/trackLabels';
+import { analyzeTrackLabels, type TrackLabelAnalysis } from './trackLabels';
 
 /** The track label diagnostic's code; outside TypeScript's own range. */
 export const TRACK_LABEL_CODE = 90002;
 
 /** The appended function whose result holds every track's value. */
-const TRACKS = '__tracks';
+export const TRACKS = '__tracks';
+
+/** The lib function a track's appended declaration binds its name with. */
+export const TRACK_BINDING = '__trackBinding';
 
 /**
  * Whether a completion entry is one of the editor's own names, which a patch
@@ -90,7 +90,7 @@ export function trackLabelView(ts: typeof TS, source: string): TrackLabelView {
     const { tracks } = analysis;
     if (tracks.length > 0) {
         const parameters = tracks
-            .map(({ track }) => `/** @type {TrackTap} */ ${track.name}`)
+            .map(({ track }) => `${track.name}: TrackTap`)
             .join(', ');
         const values = tracks
             .map(({ track, expression }) => {
@@ -106,7 +106,7 @@ export function trackLabelView(ts: typeof TS, source: string): TrackLabelView {
     for (const { track, labelStart } of tracks) {
         const head = `\n;var `;
         const declStart = text.length + head.length;
-        text += `${head}${track.name} = __trackBinding(${TRACKS}().${track.name});`;
+        text += `${head}${track.name} = ${TRACK_BINDING}(${TRACKS}().${track.name});`;
         const nameStart = labelStart + track.prefixLength;
         bindings.push({
             declEnd: declStart + track.name.length,
@@ -366,18 +366,16 @@ export function withinPatch<T extends { start?: number }>(
 }
 
 /** Stands for a binding whose type the editor cannot tell. */
-const UNKNOWN = '?';
+/** What a track's name is bound as; `unknown` for an untyped value. */
+export type TrackKind = 'group' | 'bus' | 'track' | 'unknown';
 
-/**
- * The lib type each track's name is bound as, by track name, or
- * {@link UNKNOWN}.
- */
-function bindingTypes(
+/** What each track's name is bound as, by track name. */
+export function bindingKinds(
     ts: typeof TS,
     checker: TS.TypeChecker,
     sourceFile: TS.SourceFile,
     view: TrackLabelView,
-): Map<string, string> {
+): Map<string, TrackKind> {
     const starts = new Map(
         view.bindings.map((b, i) => [
             b.declStart,
@@ -386,10 +384,10 @@ function bindingTypes(
     );
     // The labelled value says what its track is. An untyped value could be
     // anything.
-    const bound = (value: TS.Expression): string => {
+    const bound = (value: TS.Expression): TrackKind => {
         let type = checker.getTypeAtLocation(value);
         if ((type.flags & ts.TypeFlags.Any) !== 0) {
-            return UNKNOWN;
+            return 'unknown';
         }
         if (type.getSymbol()?.name === 'Track') {
             [type] = checker.getTypeArguments(type as TS.TypeReference);
@@ -402,12 +400,12 @@ function bindingTypes(
         const is = (...signals: string[]) =>
             names.some((name) => name !== undefined && signals.includes(name));
         return is('GroupSignal', 'RangedGroupSignal')
-            ? 'GroupTap'
+            ? 'group'
             : is('BusSignal', 'RangedBusSignal')
-              ? 'BusTap'
-              : 'TrackTap';
+              ? 'bus'
+              : 'track';
     };
-    const types = new Map<string, string>();
+    const types = new Map<string, TrackKind>();
     for (const statement of sourceFile.statements) {
         if (!ts.isVariableStatement(statement)) {
             continue;
@@ -418,7 +416,7 @@ function bindingTypes(
             const [value] = ts.isCallExpression(declaration.initializer!)
                 ? declaration.initializer.arguments
                 : [];
-            types.set(name, value ? bound(value) : UNKNOWN);
+            types.set(name, value ? bound(value) : 'unknown');
         }
     }
     return types;
@@ -430,14 +428,11 @@ function bindingTypes(
  */
 export function groupSuffixDiagnostics(
     ts: typeof TS,
-    checker: TS.TypeChecker,
+    kinds: ReadonlyMap<string, TrackKind>,
     sourceFile: TS.SourceFile,
     view: TrackLabelView,
 ): TS.Diagnostic[] {
-    if (view.bindings.length === 0) {
-        return [];
-    }
-    const types = bindingTypes(ts, checker, sourceFile, view);
+    const types = kinds;
     const diagnostics: TS.Diagnostic[] = [];
     for (const { track, labelStart, labelEnd } of view.analysis.tracks) {
         if (track.group === null || !types.has(track.group)) {
@@ -445,9 +440,9 @@ export function groupSuffixDiagnostics(
         }
         const target = types.get(track.group);
         const message =
-            types.get(track.name) === 'BusTap'
+            types.get(track.name) === 'bus'
                 ? `${track.name} is a bus, and a bus cannot play into a group`
-                : target === 'GroupTap' || target === UNKNOWN
+                : target === 'group' || target === 'unknown'
                   ? null
                   : `${track.group} is not a group. A group is a track whose signal is $group() or methods chained on it`;
         if (message !== null) {
@@ -468,7 +463,7 @@ export function groupSuffixDiagnostics(
 /** Each program's global value names, declared by the libs. */
 const GLOBAL_NAMES = new WeakMap<TS.Program, Set<string>>();
 
-function globalNames(ts: typeof TS, program: TS.Program): Set<string> {
+export function globalNames(ts: typeof TS, program: TS.Program): Set<string> {
     let names = GLOBAL_NAMES.get(program);
     if (!names) {
         names = new Set();
@@ -501,16 +496,12 @@ function globalNames(ts: typeof TS, program: TS.Program): Set<string> {
  */
 export function globalNameDiagnostics(
     ts: typeof TS,
-    program: TS.Program,
+    isGlobal: (name: string) => boolean,
     sourceFile: TS.SourceFile,
     view: TrackLabelView,
 ): TS.Diagnostic[] {
-    if (view.bindings.length === 0) {
-        return [];
-    }
-    const globals = globalNames(ts, program);
     return view.analysis.tracks.flatMap(({ track }, i): TS.Diagnostic[] => {
-        if (!globals.has(track.name)) {
+        if (!isGlobal(track.name)) {
             return [];
         }
         const { nameStart, nameEnd } = view.bindings[i];
@@ -530,17 +521,14 @@ export function globalNameDiagnostics(
 /** One diagnostic per bus track whose label solos it, on the label's prefix. */
 export function busSoloDiagnostics(
     ts: typeof TS,
-    checker: TS.TypeChecker,
+    kinds: ReadonlyMap<string, TrackKind>,
     sourceFile: TS.SourceFile,
     view: TrackLabelView,
 ): TS.Diagnostic[] {
-    if (view.bindings.length === 0) {
-        return [];
-    }
-    const types = bindingTypes(ts, checker, sourceFile, view);
+    const types = kinds;
     return view.analysis.tracks.flatMap(
         ({ track, labelStart }): TS.Diagnostic[] =>
-            track.state.solo && types.get(track.name) === 'BusTap'
+            track.state.solo && types.get(track.name) === 'bus'
                 ? [
                       {
                           category: ts.DiagnosticCategory.Error,

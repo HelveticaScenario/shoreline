@@ -145,6 +145,113 @@ const SIGNAL_GROUP_HELPERS = new Set(['$g1', '$g2', '$g3']);
  */
 type Resolved = string | null | undefined;
 
+/** What the walk needs to know of a value's type. */
+export interface TypeFacts {
+    /** `any` or `unknown`: could be anything. */
+    unknown: boolean;
+    /** A number, string, boolean, `undefined`, `null` or `void`. */
+    plain: boolean;
+    /** `undefined` or `null`. */
+    nullish: boolean;
+    /** The qualified name of the type's alias, or else of its symbol. */
+    name?: string;
+    /** The name of the type's own symbol. */
+    symbol?: string;
+    /** A union's members. */
+    union?: readonly TypeFacts[];
+    /** An array's or tuple's element types. */
+    elements?: readonly TypeFacts[];
+    /** Whether it has a `track` member: an output or collection. */
+    output: boolean;
+}
+
+/** What the walk asks of a checker about nodes of the file it walks. */
+export interface SignalSiteTypes {
+    typeOf(node: TS.Node): TypeFacts;
+    /**
+     * The declaration of the value `name` reads: a node of the walked file,
+     * `'elsewhere'` for one in another file, or undefined for none.
+     */
+    declarationOf(name: TS.Identifier): TS.Node | 'elsewhere' | undefined;
+}
+
+/** `name` qualified by the namespaces its first declaration sits in. */
+function qualifiedName(ts: typeof TS, symbol: TS.Symbol): string {
+    let name = symbol.name;
+    let node: TS.Node | undefined = symbol.declarations?.[0]?.parent;
+    while (node) {
+        if (
+            ts.isModuleDeclaration(node) &&
+            !(node.flags & ts.NodeFlags.GlobalAugmentation)
+        ) {
+            name = `${node.name.text}.${name}`;
+        }
+        node = node.parent;
+    }
+    return name;
+}
+
+/** The facts a TypeScript checker gives, for a file of its program. */
+export function checkerTypes(
+    ts: typeof TS,
+    checker: TS.TypeChecker,
+    sourceFile: TS.SourceFile,
+): SignalSiteTypes {
+    const known = new Map<TS.Type, TypeFacts>();
+    const factsOf = (type: TS.Type): TypeFacts => {
+        const seen = known.get(type);
+        if (seen) {
+            return seen;
+        }
+        // Filled in place, so a type that contains itself finds this entry.
+        const facts: TypeFacts = {
+            nullish:
+                (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !==
+                0,
+            output: false,
+            plain:
+                (type.flags &
+                    (ts.TypeFlags.NumberLike |
+                        ts.TypeFlags.StringLike |
+                        ts.TypeFlags.BooleanLike |
+                        ts.TypeFlags.Undefined |
+                        ts.TypeFlags.Null |
+                        ts.TypeFlags.Void)) !==
+                0,
+            unknown:
+                (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0,
+        };
+        known.set(type, facts);
+        const symbol = type.aliasSymbol ?? type.getSymbol();
+        if (symbol) {
+            facts.name = qualifiedName(ts, symbol);
+        }
+        facts.symbol = type.getSymbol()?.getName();
+        if (type.isUnion()) {
+            facts.union = type.types.map(factsOf);
+        } else if (checker.isArrayType(type) || checker.isTupleType(type)) {
+            facts.elements = checker
+                .getTypeArguments(type as TS.TypeReference)
+                .map(factsOf);
+        }
+        facts.output = checker.getPropertyOfType(type, 'track') !== undefined;
+        return facts;
+    };
+    return {
+        declarationOf(name) {
+            const declaration =
+                checker.getSymbolAtLocation(name)?.valueDeclaration;
+            if (!declaration) {
+                return undefined;
+            }
+            return declaration.getSourceFile() === sourceFile
+                ? declaration
+                : 'elsewhere';
+        },
+        typeOf: (node) => factsOf(checker.getTypeAtLocation(node)),
+    };
+}
+
 /**
  * Every value that is a module root or folds to mono where it is read. Whether
  * a value may be stereo is told from the schema as the patch is written: a
@@ -156,6 +263,21 @@ export function collectSignalSites(
     checker: TS.TypeChecker,
     tables: SignalSiteTables,
 ): SignalSite[] {
+    return collectSignalSitesWith(
+        ts,
+        sourceFile,
+        checkerTypes(ts, checker, sourceFile),
+        tables,
+    );
+}
+
+/** {@link collectSignalSites}, asking `types` what it would ask a checker. */
+export function collectSignalSitesWith(
+    ts: typeof TS,
+    sourceFile: TS.SourceFile,
+    types: SignalSiteTypes,
+    tables: SignalSiteTables,
+): SignalSite[] {
     const sites: SignalSite[] = [];
 
     /** `table[key]`, when the table itself holds that key. */
@@ -165,46 +287,23 @@ export function collectSignalSites(
     /** The option classes of chain method `name`, if it is one. */
     const chainMethod = (name: string) => own(tables.chainMethods, name);
 
-    const qualifiedName = (symbol: TS.Symbol): string => {
-        let name = symbol.name;
-        let node: TS.Node | undefined = symbol.declarations?.[0]?.parent;
-        while (node) {
-            if (
-                ts.isModuleDeclaration(node) &&
-                !(node.flags & ts.NodeFlags.GlobalAugmentation)
-            ) {
-                name = `${node.name.text}.${name}`;
-            }
-            node = node.parent;
-        }
-        return name;
-    };
+    const outputsOf = (type: TypeFacts): ResolvableOutput[] | undefined =>
+        type.name === undefined ? undefined : own(tables.roots, type.name);
 
-    const outputsOf = (type: TS.Type): ResolvableOutput[] | undefined => {
-        const symbol = type.aliasSymbol ?? type.getSymbol();
-        return symbol ? own(tables.roots, qualifiedName(symbol)) : undefined;
-    };
-
-    const isUnknown = (type: TS.Type): boolean =>
-        (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
-
-    const resolveType = (type: TS.Type, inputClass: OutputClass): Resolved => {
-        if (isUnknown(type)) {
+    const resolveType = (
+        type: TypeFacts,
+        inputClass: OutputClass,
+    ): Resolved => {
+        if (type.unknown) {
             return null;
         }
         const outputs = outputsOf(type);
         if (outputs) {
             return chooseOutput(outputs, inputClass);
         }
-        let members: readonly TS.Type[] | undefined;
-        if (type.isUnion()) {
-            members = type.types.filter(
-                (t) =>
-                    !(t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)),
-            );
-        } else if (checker.isArrayType(type) || checker.isTupleType(type)) {
-            members = checker.getTypeArguments(type as TS.TypeReference);
-        }
+        const members = type.union
+            ? type.union.filter((t) => !t.nullish)
+            : type.elements;
         if (!members || members.length === 0) {
             return undefined;
         }
@@ -268,9 +367,7 @@ export function collectSignalSites(
             !SIGNAL_GROUP_HELPERS.has(value.expression.text) ||
             value.arguments.length !== 1 ||
             ts.isSpreadElement(value.arguments[0]) ||
-            checker
-                .getSymbolAtLocation(value.expression)
-                ?.valueDeclaration?.getSourceFile() === sourceFile
+            typeof types.declarationOf(value.expression) === 'object'
         ) {
             return undefined;
         }
@@ -311,15 +408,13 @@ export function collectSignalSites(
             emitValue(call, slot, grouped, inputClass, folding);
             return;
         }
-        const type = checker.getTypeAtLocation(value);
+        const type = types.typeOf(value);
         emit(
             call,
             slot,
             expression,
             resolveType(type, inputClass),
-            takesMember(expression) &&
-                !checker.isArrayType(type) &&
-                !checker.isTupleType(type),
+            takesMember(expression) && type.elements === undefined,
             folding && channelsOf(value) !== 'mono',
         );
     };
@@ -400,11 +495,8 @@ export function collectSignalSites(
     };
 
     /** Whether `type` is an output or collection: it has their methods. */
-    const isOutput = (type: TS.Type): boolean =>
-        checker.getPropertyOfType(type, 'track') !== undefined;
-
-    const receivesSignals = (type: TS.Type): boolean =>
-        isUnknown(type) || isOutput(type);
+    const receivesSignals = (type: TypeFacts): boolean =>
+        type.unknown || type.output;
 
     /**
      * The receiver and chain module of `receiver.a.b`, if `callee` is a
@@ -416,17 +508,13 @@ export function collectSignalSites(
     ): { receiver: TS.Expression; module: ModuleSiteInfo } | undefined => {
         const names: string[] = [];
         let found:
-            | { receiver: TS.Expression; module: ModuleSiteInfo }
-            | undefined;
+            { receiver: TS.Expression; module: ModuleSiteInfo } | undefined;
         let node: TS.Expression = callee;
         while (ts.isPropertyAccessExpression(node)) {
             names.unshift(node.name.text);
             node = node.expression;
             const module = own(tables.modules, `$${names.join('.')}`);
-            if (
-                module?.chainable &&
-                receivesSignals(checker.getTypeAtLocation(node))
-            ) {
+            if (module?.chainable && receivesSignals(types.typeOf(node))) {
                 found = { module, receiver: node };
             }
         }
@@ -437,35 +525,19 @@ export function collectSignalSites(
      * Whether `type` is always mono: plain data (numbers, strings, booleans,
      * `undefined`, and arrays of them) or a type the tables name mono.
      */
-    const isPlain = (type: TS.Type): boolean => {
-        if (
-            type.flags &
-            (ts.TypeFlags.NumberLike |
-                ts.TypeFlags.StringLike |
-                ts.TypeFlags.BooleanLike |
-                ts.TypeFlags.Undefined |
-                ts.TypeFlags.Null |
-                ts.TypeFlags.Void)
-        ) {
-            return true;
-        }
-        const symbol = type.aliasSymbol ?? type.getSymbol();
-        if (symbol && tables.monoTypes.includes(qualifiedName(symbol))) {
-            return true;
-        }
-        if (type.isUnion()) {
-            return type.types.every(isPlain);
-        }
-        if (checker.isArrayType(type) || checker.isTupleType(type)) {
-            return checker
-                .getTypeArguments(type as TS.TypeReference)
-                .every(isPlain);
-        }
-        return false;
-    };
+    const isPlain = (type: TypeFacts): boolean =>
+        type.plain ||
+        (type.name !== undefined && tables.monoTypes.includes(type.name)) ||
+        (type.union ?? type.elements)?.every(isPlain) === true;
 
     /** The `const` declarations being followed, so a cycle reads as unknown. */
     const following = new Set<TS.Node>();
+
+    /** The declaration in this patch of the value `name` reads, if any. */
+    const declared = (name: TS.Identifier): TS.Node | undefined => {
+        const found = types.declarationOf(name);
+        return found === 'elsewhere' ? undefined : found;
+    };
 
     /** Whether `declaration` is a `const` of this patch with a value, and not already being followed. */
     const isFollowable = (
@@ -517,7 +589,7 @@ export function collectSignalSites(
             ts.isLiteralExpression(value) ||
             ts.isTemplateExpression(value) ||
             ts.isTaggedTemplateExpression(value) ||
-            isPlain(checker.getTypeAtLocation(value))
+            isPlain(types.typeOf(value))
         ) {
             return 'mono';
         }
@@ -579,11 +651,10 @@ export function collectSignalSites(
         if (name.startsWith('_') && isMonoOutput(receiver, name.slice(1))) {
             return 'mono';
         }
-        const type = checker.getTypeAtLocation(receiver);
-        const symbol = type.aliasSymbol ?? type.getSymbol();
+        const { name: typeName } = types.typeOf(receiver);
         if (
-            symbol &&
-            own(tables.monoMembers, qualifiedName(symbol))?.includes(name)
+            typeName !== undefined &&
+            own(tables.monoMembers, typeName)?.includes(name)
         ) {
             return 'mono';
         }
@@ -612,8 +683,7 @@ export function collectSignalSites(
             value = value.expression;
         }
         if (ts.isIdentifier(value)) {
-            const declaration =
-                checker.getSymbolAtLocation(value)?.valueDeclaration;
+            const declaration = declared(value);
             return (
                 isFollowable(declaration) &&
                 follow(declaration, () =>
@@ -650,8 +720,8 @@ export function collectSignalSites(
     };
 
     const identifierChannels = (name: TS.Identifier): Channels => {
-        const symbol = checker.getSymbolAtLocation(name);
-        const declaration = symbol?.valueDeclaration;
+        const found = types.declarationOf(name);
+        const declaration = found === 'elsewhere' ? undefined : found;
         if (isFollowable(declaration)) {
             return follow(declaration, () =>
                 channelsOf(declaration.initializer),
@@ -660,7 +730,7 @@ export function collectSignalSites(
         if (declaration && ts.isBindingElement(declaration)) {
             return bindingChannels(declaration);
         }
-        if (declaration && declaration.getSourceFile() !== sourceFile) {
+        if (found === 'elsewhere') {
             const global = own(tables.globals, name.text);
             if (global && global !== 'collection') {
                 return global;
@@ -732,7 +802,7 @@ export function collectSignalSites(
                         inputs.push(channelsOf(field));
                     }
                 });
-            } else if (!isPlain(checker.getTypeAtLocation(arg))) {
+            } else if (!isPlain(types.typeOf(arg))) {
                 inputs.push('unknown');
             }
         });
@@ -782,7 +852,7 @@ export function collectSignalSites(
         if (
             callee.name.text === 'cycle' &&
             cycle &&
-            isPlain(checker.getTypeAtLocation(callee.expression))
+            isPlain(types.typeOf(callee.expression))
         ) {
             return moduleChannels(cycle, node.arguments, 1, callee.expression);
         }
@@ -912,16 +982,13 @@ export function collectSignalSites(
         if (
             callee.name.text === 'pipeMix' &&
             node.arguments.length > 1 &&
-            receivesSignals(checker.getTypeAtLocation(callee.expression))
+            receivesSignals(types.typeOf(callee.expression))
         ) {
             emitValue(site, MIX_SLOT, node.arguments[1], 'cv');
             return;
         }
         const optionClasses = chainMethod(callee.name.text);
-        if (
-            optionClasses &&
-            receivesSignals(checker.getTypeAtLocation(callee.expression))
-        ) {
+        if (optionClasses && receivesSignals(types.typeOf(callee.expression))) {
             // A mono track folds what it plays, gain included.
             const method = callee.name.text;
             const monoTrack = method === 'track' && isMonoTrackCall(node);
@@ -977,10 +1044,7 @@ export function collectSignalSites(
         const track = parseTrackLabel(statement.label.text);
         // A `.track(...)` reads its receiver itself, as a chain method.
         const labelled = statement.statement.expression;
-        const typeName = checker
-            .getTypeAtLocation(labelled)
-            .getSymbol()
-            ?.getName();
+        const typeName = types.typeOf(labelled).symbol;
         if (
             'error' in track ||
             isTrackChain(labelled) ||

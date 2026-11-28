@@ -110,8 +110,65 @@ export function docsTargetForDeclaration(
     );
 }
 
+/** A declaration's name: where in which model it is written. */
+export interface Definition {
+    model: editor.ITextModel;
+    start: number;
+    end: number;
+}
+
+/** Where definitions and lib declaration names come from. */
+export interface DefinitionSource {
+    /** The declaration the name at `position` in `model` is defined by. */
+    definitionAt(
+        model: editor.ITextModel,
+        position: IPosition,
+    ): Promise<Definition | null>;
+    /** The qualified name of the lib declaration at `offset`. */
+    declarationName(
+        lib: editor.ITextModel,
+        offset: number,
+    ): Promise<string | null>;
+}
+
+/** Definitions and names from the editor's TypeScript worker. */
+export function workerDefinitionSource(monaco: Monaco): DefinitionSource {
+    return {
+        async declarationName(lib, offset) {
+            const worker = await dslWorker(monaco, lib.uri);
+            return worker.getDeclarationName(lib.uri.toString(), offset);
+        },
+        async definitionAt(model, position) {
+            const worker = await dslWorker(monaco, model.uri);
+            if (model.isDisposed()) {
+                return null;
+            }
+            const [definition] =
+                (await worker.getDefinitionAtPosition(
+                    model.uri.toString(),
+                    model.getOffsetAt(position),
+                )) ?? [];
+            const target =
+                definition &&
+                monaco.editor.getModel(monaco.Uri.parse(definition.fileName));
+            return target
+                ? {
+                      end:
+                          definition.textSpan.start +
+                          definition.textSpan.length,
+                      model: target,
+                      start: definition.textSpan.start,
+                  }
+                : null;
+        },
+    };
+}
+
 /** The registered opener's state; null until it is registered. */
-let active: { monaco: Monaco; names: DocsNames } | null = null;
+let active: {
+    names: DocsNames;
+    source: DefinitionSource;
+} | null = null;
 
 /** The docs of the lib declaration at `offset` in `lib`, if it has them. */
 async function declarationDocs(
@@ -121,41 +178,28 @@ async function declarationDocs(
     if (!active) {
         return null;
     }
-    const worker = await dslWorker(active.monaco, lib.uri);
-    const qualified = await worker.getDeclarationName(
-        lib.uri.toString(),
-        offset,
-    );
+    const qualified = await active.source.declarationName(lib, offset);
     return qualified && active
         ? docsTargetForDeclaration(qualified, active.names)
         : null;
 }
 
-/** Whether the name at `position` in `model` is declared where docs cover it. */
-export async function hasDefinitionDocs(
+/**
+ * Where the name at `position` in `model` is defined, and whether the docs
+ * cover it: a DSL lib declaration they have a page or card for.
+ */
+export async function definitionOf(
     model: editor.ITextModel,
     position: IPosition,
-): Promise<boolean> {
-    if (!active) {
-        return false;
-    }
-    const { monaco } = active;
-    const worker = await dslWorker(monaco, model.uri);
-    if (model.isDisposed()) {
-        return false;
-    }
-    const [definition] =
-        (await worker.getDefinitionAtPosition(
-            model.uri.toString(),
-            model.getOffsetAt(position),
-        )) ?? [];
-    const lib =
-        definition?.fileName.endsWith('.d.ts') &&
-        monaco.editor.getModel(monaco.Uri.parse(definition.fileName));
-    return (
-        !!lib &&
-        (await declarationDocs(lib, definition.textSpan.start)) !== null
-    );
+): Promise<{ definition: Definition | null; docs: boolean }> {
+    const definition = active
+        ? await active.source.definitionAt(model, position)
+        : null;
+    const docs =
+        !!definition &&
+        definition.model.uri.path.endsWith('.d.ts') &&
+        (await declarationDocs(definition.model, definition.start)) !== null;
+    return { definition, docs };
 }
 
 /**
@@ -165,8 +209,9 @@ export async function hasDefinitionDocs(
 export function registerDefinitionDocs(
     monaco: Monaco,
     names: DocsNames,
+    source: DefinitionSource,
 ): IDisposable {
-    active = { monaco, names };
+    active = { names, source };
     const opener = monaco.editor.registerEditorOpener({
         async openCodeEditor(_source, resource, selectionOrPosition) {
             const lib = monaco.editor.getModel(resource);

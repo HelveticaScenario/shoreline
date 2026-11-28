@@ -23,7 +23,7 @@ import {
 } from '../../../shared/dsl/signalSites';
 import electronAPI from '../../electronAPI';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import { dslWorker } from './dslWorker';
+import { dslAnalysis } from './dslWorker';
 import { PATCH_LANGUAGE } from './patchLanguage';
 
 /** A site the runtime resolved, its value tracked through edits by a decoration. */
@@ -48,8 +48,8 @@ const runtimeFills = new WeakMap<editor.ITextModel, RuntimeFill[]>();
 
 async function signalSites(model: editor.ITextModel): Promise<SignalSite[]> {
     const { monaco, tables } = active!;
-    const worker = await dslWorker(monaco, model.uri);
-    return worker.getSignalSites(model.uri.toString(), await tables);
+    const analysis = await dslAnalysis(monaco, model.uri);
+    return analysis.getSignalSites(model.uri.toString(), await tables);
 }
 
 function rangeOf(model: editor.ITextModel, site: SignalSite): Range {

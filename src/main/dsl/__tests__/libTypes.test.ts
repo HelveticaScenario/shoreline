@@ -11,13 +11,15 @@ import { buildLibSource } from '../typescriptLibGen';
 import {
     EDITOR_COMPILER_OPTIONS,
     isImplicitAnyError,
-} from '../../../renderer/components/monaco/compilerOptions';
+} from '../../../shared/dsl/compilerOptions';
 import {
+    bindingKinds,
     busSoloDiagnostics,
+    globalNames,
     groupSuffixDiagnostics,
     globalNameDiagnostics,
     trackLabelView,
-} from '../../../renderer/components/monaco/trackLabelBindings';
+} from '../../../shared/dsl/trackLabelBindings';
 
 const LIB_FILE = '/modular/dsl-lib.d.ts';
 const PATCH_FILE = '/modular/patch.js';
@@ -367,10 +369,11 @@ pad: $sine('c4').amp($motionFollower(drums)).amp(drums.active)
     const suffixErrors = (patch: string): string[] => {
         const view = trackLabelView(ts, patch);
         const program = programFor(view.text);
+        const sourceFile = program.getSourceFile(PATCH_FILE)!;
         return groupSuffixDiagnostics(
             ts,
-            program.getTypeChecker(),
-            program.getSourceFile(PATCH_FILE)!,
+            bindingKinds(ts, program.getTypeChecker(), sourceFile, view),
+            sourceFile,
             view,
         ).map(
             (d) =>
@@ -443,7 +446,7 @@ fx: $group()
         expect(
             globalNameDiagnostics(
                 ts,
-                program,
+                (name) => globalNames(ts, program).has(name),
                 program.getSourceFile(PATCH_FILE)!,
                 view,
             ).map((d) =>
@@ -456,11 +459,12 @@ fx: $group()
         const patch = `S_verb: $bus().reverb()\n_S_echo: $bus().delay(0.25).track({ gain: 2 })\n_fx: $bus()\nS_lead: $saw('c3')`;
         const view = trackLabelView(ts, patch);
         const program = programFor(view.text);
+        const sourceFile = program.getSourceFile(PATCH_FILE)!;
         expect(
             busSoloDiagnostics(
                 ts,
-                program.getTypeChecker(),
-                program.getSourceFile(PATCH_FILE)!,
+                bindingKinds(ts, program.getTypeChecker(), sourceFile, view),
+                sourceFile,
                 view,
             ).map((d) =>
                 patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)),

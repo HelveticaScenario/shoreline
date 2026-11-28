@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import type { LanguageServerInfo } from '../../../shared/ipcTypes';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
 import type { AppTheme } from '../../themes/types';
 import { configSchema } from '../../configSchema';
@@ -26,6 +27,9 @@ interface MonacoRegistrationsParams {
     themeId: string;
     /** The DSL's TypeScript declarations; null until they have loaded. */
     libSource: string | null;
+    /** Where the language server keeps patches; null when Monaco's worker
+     *  answers for them, undefined until that is known. */
+    languageServer: LanguageServerInfo | null | undefined;
     schemas: Schemas;
     codeFormat: EditorCodeFormat;
 }
@@ -42,6 +46,7 @@ export function useMonacoRegistrations({
     theme,
     themeId,
     libSource,
+    languageServer,
     schemas,
     codeFormat,
 }: MonacoRegistrationsParams) {
@@ -62,14 +67,21 @@ export function useMonacoRegistrations({
     }, [monaco]);
 
     useEffect(() => {
-        if (!monaco || !libSource) {
+        // Every input is loaded first, so the language client starts once.
+        if (
+            !monaco ||
+            !libSource ||
+            languageServer === undefined ||
+            schemas.length === 0
+        ) {
             return;
         }
         return setupMonacoJavascript(monaco, libSource, {
+            languageServer,
             quotes: () => currentFormat().options.quotes,
             schemas,
         });
-    }, [monaco, libSource, schemas]);
+    }, [monaco, libSource, languageServer, schemas]);
 
     useEffect(() => {
         if (!monaco) {

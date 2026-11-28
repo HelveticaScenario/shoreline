@@ -1,7 +1,7 @@
 /**
- * Starts the VS Code API the editor runs on, in its classic mode: Monarch
- * highlighting and standalone themes, as plain Monaco has. No editor may be
- * created before `startMonaco` resolves.
+ * Starts the VS Code API that monaco-languageclient runs on, in its classic
+ * mode: Monarch highlighting and standalone themes, as plain Monaco has. No
+ * editor may be created before `startMonaco` resolves.
  */
 import { LogLevel } from '@codingame/monaco-vscode-api';
 import * as css from '@codingame/monaco-vscode-standalone-css-language-features';
@@ -19,8 +19,25 @@ import tsWorker from './components/monaco/dslTsWorker?worker';
 import cssWorker from './monacoWorkers/css?worker';
 import editorWorker from './monacoWorkers/editor?worker';
 import jsonWorker from './monacoWorkers/json?worker';
+import electronAPI from './electronAPI';
 import type { Monaco } from './hooks/useCustomMonaco';
 import { registerModelFileSystem } from './modelFileSystem';
+
+const NO_FEATURES = {
+    codeActions: false,
+    completionItems: false,
+    definitions: false,
+    diagnostics: false,
+    documentHighlights: false,
+    documentRangeFormattingEdits: false,
+    documentSymbols: false,
+    hovers: false,
+    inlayHints: false,
+    onTypeFormattingEdits: false,
+    references: false,
+    rename: false,
+    signatureHelp: false,
+};
 
 function getWorker(_: string, label: string): Worker {
     if (label === 'typescript' || label === 'javascript') {
@@ -57,6 +74,11 @@ export async function startMonaco(): Promise<Monaco> {
             documentRangeFormattingEdits: false,
             onTypeFormattingEdits: false,
         });
+    }
+    // Before any model exists: with the language server answering, none of
+    // the worker's features is on, so the worker never starts.
+    if (await electronAPI.languageServer.info()) {
+        typescript.typescriptDefaults.setModeConfiguration(NO_FEATURES);
     }
     // The language namespaces live in their own packages; plain Monaco
     // exposes them on its root.

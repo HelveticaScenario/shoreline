@@ -8,13 +8,13 @@ import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 import schemas from '@modular/core/schemas.json';
 import { buildLibSource } from '../../../../main/dsl/typescriptLibGen';
-import { EDITOR_COMPILER_OPTIONS } from '../compilerOptions';
+import { EDITOR_COMPILER_OPTIONS } from '../../../../shared/dsl/compilerOptions';
 import {
     DOCS_EXAMPLE_ROOT,
     isDocsExample,
     isVisibleFrom,
 } from '../docsExampleFiles';
-import { trackLabelView } from '../trackLabelBindings';
+import { trackLabelView } from '../../../../shared/dsl/trackLabelBindings';
 
 const LIB_FILE = 'file:///modular/dsl-lib.d.ts';
 const libSource = buildLibSource(schemas);

@@ -35,10 +35,10 @@ function plainText(parts: readonly SymbolDisplayPart[] | undefined): string {
     return parts?.map((p) => p.text).join('') ?? '';
 }
 
-const OPEN_LINK_COMMAND = 'shoreline.openJsDocLink';
+export const OPEN_LINK_COMMAND = 'shoreline.openJsDocLink';
 
 /** `isTrusted` scoped to the link command, so doc text cannot run others. */
-const LINK_TRUST = { enabledCommands: [OPEN_LINK_COMMAND] };
+export const LINK_TRUST = { enabledCommands: [OPEN_LINK_COMMAND] };
 
 type LinkAction =
     | ({ kind: 'docs' } & DocsTarget)
@@ -56,7 +56,7 @@ type LinkAction =
  * globals open in the Docs panel, any other declaration opens in a peek at
  * `position`.
  */
-function linkResolver(
+export function linkResolver(
     names: DocsNames,
     from: Uri,
     position: IPosition,
@@ -113,6 +113,32 @@ function openLink(
     );
 }
 
+/** Opens what a docs link names: the Docs panel, or a peek at the lib. */
+export function registerOpenLinkCommand(monaco: Monaco): IDisposable {
+    return monaco.editor.registerCommand(
+        OPEN_LINK_COMMAND,
+        (accessor, action: LinkAction) =>
+            openLink(monaco, accessor.get(ICommandService), action),
+    );
+}
+
+/**
+ * Completion labels an experimental module can appear under: its factory
+ * name and its chain-method name.
+ */
+export function experimentalLabels(
+    schemas: readonly ModuleSchema[],
+): ReadonlySet<string> {
+    return new Set(
+        schemas
+            .filter((s) => s.experimental)
+            .flatMap((s) => {
+                const leaf = s.name.split('.').pop() ?? s.name;
+                return [leaf, leaf.replace(/^\$/, '')];
+            }),
+    );
+}
+
 /**
  * Hover, completion details and signature help for the JavaScript language
  * with working `{@link}`s. They replace the bundled TypeScript providers,
@@ -135,16 +161,7 @@ export function registerJsDocLinkProviders(
         signatureHelp: false,
     });
 
-    // Completion labels an experimental module can appear under: its factory
-    // name and its chain-method name.
-    const experimentalLabels = new Set(
-        schemas
-            .filter((s) => s.experimental)
-            .flatMap((s) => {
-                const leaf = s.name.split('.').pop() ?? s.name;
-                return [leaf, leaf.replace(/^\$/, '')];
-            }),
-    );
+    const experimental = experimentalLabels(schemas);
     const resolverAt = (from: Uri, position: IPosition) =>
         linkResolver(names, from, position);
     const docs = (markdown: string) => ({
@@ -203,7 +220,7 @@ export function registerJsDocLinkProviders(
             const candidates = list?.suggestions.filter(
                 (item) =>
                     typeof item.label === 'string' &&
-                    experimentalLabels.has(item.label),
+                    experimental.has(item.label),
             );
             if (!candidates?.length) {
                 return list;
@@ -329,11 +346,7 @@ export function registerJsDocLinkProviders(
     }
 
     const disposables = [
-        monaco.editor.registerCommand(
-            OPEN_LINK_COMMAND,
-            (accessor, action: LinkAction) =>
-                openLink(monaco, accessor.get(ICommandService), action),
-        ),
+        registerOpenLinkCommand(monaco),
         monaco.languages.registerHoverProvider(
             PATCH_LANGUAGE,
             new LinkedQuickInfoAdapter(worker),

@@ -9,6 +9,8 @@
 
 import type {
     CodeFixAction,
+    Program,
+    SourceFile,
     CompletionInfo,
     DefinitionInfo,
     Diagnostic,
@@ -29,7 +31,7 @@ import { typescript as ts } from 'monaco-editor/esm/vs/language/typescript/lib/t
 import { TypeScriptWorker } from 'monaco-editor/esm/vs/language/typescript/tsWorker.js';
 import { trackNameError } from '../../../shared/dsl/trackLabels';
 import { declarationNameAt } from './declarationName';
-import { isImplicitAnyError } from './compilerOptions';
+import { isImplicitAnyError } from '../../../shared/dsl/compilerOptions';
 import { isDocsExample, isVisibleFrom } from './docsExampleFiles';
 import {
     collectSignalSites,
@@ -42,14 +44,17 @@ import {
     type LocalRefactor,
     type LocalRefactorEdits,
     type RefactorStyle,
-} from './localRefactors';
+} from '../../../shared/dsl/localRefactors';
 import {
     withDollarQuoteDiagnostics,
     withoutDollarQuoteTypeErrors,
 } from './dollarQuotes';
 import {
     bindingPosition,
+    bindingKinds,
+    TRACK_BINDING,
     busSoloDiagnostics,
+    globalNames,
     groupSuffixDiagnostics,
     globalNameDiagnostics,
     groupSuffixAt,
@@ -64,7 +69,7 @@ import {
     withinPatchDiagnostics,
     withTrackLabelDiagnostics,
     type TrackLabelView,
-} from './trackLabelBindings';
+} from '../../../shared/dsl/trackLabelBindings';
 
 class DslTypeScriptWorker extends TypeScriptWorker {
     private readonly views = new Map<
@@ -145,21 +150,37 @@ class DslTypeScriptWorker extends TypeScriptWorker {
                     view,
                     withoutDollarQuoteTypeErrors(ts, sourceFile, diagnostics),
                 ),
-                ...globalNameDiagnostics(ts, program, sourceFile, view),
-                ...busSoloDiagnostics(
-                    ts,
-                    program.getTypeChecker(),
-                    sourceFile,
-                    view,
-                ),
-                ...groupSuffixDiagnostics(
-                    ts,
-                    program.getTypeChecker(),
-                    sourceFile,
-                    view,
-                ),
+                ...this.trackDiagnostics(program, sourceFile, view),
             ].sort((a, b) => (a.start ?? 0) - (b.start ?? 0)),
         );
+    }
+
+    /** The label checks that need the checker: globals, buses and groups. */
+    private trackDiagnostics(
+        program: Program,
+        sourceFile: SourceFile,
+        view: TrackLabelView,
+    ): Diagnostic[] {
+        if (view.bindings.length === 0) {
+            return [];
+        }
+        const globals = globalNames(ts, program);
+        const kinds = bindingKinds(
+            ts,
+            program.getTypeChecker(),
+            sourceFile,
+            view,
+        );
+        return [
+            ...globalNameDiagnostics(
+                ts,
+                (name) => globals.has(name),
+                sourceFile,
+                view,
+            ),
+            ...busSoloDiagnostics(ts, kinds, sourceFile, view),
+            ...groupSuffixDiagnostics(ts, kinds, sourceFile, view),
+        ];
     }
 
     override async getCompletionsAtPosition(
@@ -603,8 +624,7 @@ class DslTypeScriptWorker extends TypeScriptWorker {
         const edits = result.edits.filter((e) => e.start < view.length);
         if (
             edits.some(
-                (e) =>
-                    e.end > view.length || e.newText.includes('__trackBinding'),
+                (e) => e.end > view.length || e.newText.includes(TRACK_BINDING),
             )
         ) {
             return null;

@@ -135,7 +135,10 @@
         "react-markdown": "^10.1.0",
         "tinykeys": "^3.0.0",
         "typescript": "~5.9.3",
+        "typescript-7": "npm:typescript@7.1.0-beta",
         "uuid": "^14.0.3",
+        "vscode": "npm:@codingame/monaco-vscode-extension-api@37.6.1",
+        "vscode-languageclient": "~10.1.2",
         "zod": "^4.6.7"
     },
     "workspaces": [
