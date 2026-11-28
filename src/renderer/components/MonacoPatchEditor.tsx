@@ -6,7 +6,6 @@ import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
 import type { ScopeView, VideoPreviewZone } from '../types/editor';
 import electronAPI from '../electronAPI';
-import type { LanguageServerInfo } from '../../shared/ipcTypes';
 import type { Schemas } from '../../shared/dsl/schemaTypeResolver';
 import type { EditorViewStates } from '../app/editorViewStates';
 import type { ModelRanges } from '../app/modelAnchors';
@@ -66,14 +65,7 @@ export function MonacoPatchEditor({
 }: PatchEditorProps) {
     const [libSource, setLibSource] = useState<string | null>(null);
     const [schemas, setSchemas] = useState<Schemas>([]);
-    const [languageServer, setLanguageServer] = useState<
-        LanguageServerInfo | null | undefined
-    >(undefined);
     useEffect(() => {
-        electronAPI.languageServer
-            .info()
-            .then(setLanguageServer)
-            .catch(console.error);
         electronAPI.getDslLibSource().then(setLibSource).catch(console.error);
         electronAPI.getSchemas().then(setSchemas).catch(console.error);
     }, []);
@@ -94,7 +86,6 @@ export function MonacoPatchEditor({
 
     useMonacoRegistrations({
         codeFormat,
-        languageServer,
         libSource,
         monaco,
         schemas,

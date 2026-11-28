@@ -1,31 +1,5 @@
 import type * as TS from 'typescript';
 
-/**
- * The fully qualified name of the declaration at `position` in `fileName`,
- * as `$mi` or `ModuleChainMi.chorus`, or null where nothing is declared.
- */
-export function declarationNameAt(
-    ts: typeof TS,
-    program: TS.Program,
-    fileName: string,
-    position: number,
-): string | null {
-    const sourceFile = program.getSourceFile(fileName);
-    if (!sourceFile) {
-        return null;
-    }
-    const nodeAt = (node: TS.Node): TS.Node | undefined =>
-        node.getStart(sourceFile) <= position && position < node.end
-            ? (ts.forEachChild(node, nodeAt) ?? node)
-            : undefined;
-    const node = nodeAt(sourceFile);
-    const checker = program.getTypeChecker();
-    const symbol = node && checker.getSymbolAtLocation(node);
-    return symbol
-        ? checker.getFullyQualifiedName(symbol).replace(/^global\./, '')
-        : null;
-}
-
 /** Declarations whose name the qualified name of a member includes. */
 function isNamedDeclaration(
     ts: typeof TS,
@@ -49,9 +23,10 @@ function isNamedDeclaration(
 }
 
 /**
- * The qualified name of the declaration named at `position` in `sourceFile`,
- * as {@link declarationNameAt} gives it, read from the declarations it sits
- * in: a lib declares its names globally, so no checker is needed.
+ * The qualified name of the declaration named at `position` in `sourceFile`
+ * (`$mi`, `ModuleChainMi.chorus`), as the checker's fully qualified name
+ * gives it, read from the declarations it sits in: a lib declares its names
+ * globally, so no checker is needed.
  */
 export function libDeclarationName(
     ts: typeof TS,

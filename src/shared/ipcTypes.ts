@@ -372,7 +372,6 @@ export const IPC_CHANNELS = {
     GET_SIGNAL_SITE_TABLES: 'modular:dsl:get-signal-site-tables',
 
     // Language server
-    LANGUAGE_SERVER_INFO: 'modular:language-server:info',
     LANGUAGE_SERVICE_REFACTORS: 'modular:language-service:refactors',
     LANGUAGE_SERVICE_REFACTOR_EDITS: 'modular:language-service:refactor-edits',
     LANGUAGE_SERVICE_TRACK_KINDS: 'modular:language-service:track-kinds',
@@ -526,7 +525,6 @@ export interface IPCHandlers {
     [IPC_CHANNELS.GET_SIGNAL_SITE_TABLES]: () => SignalSiteTables;
 
     // Language server
-    [IPC_CHANNELS.LANGUAGE_SERVER_INFO]: () => LanguageServerInfo | null;
     [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]: (
         text: string,
         start: number,

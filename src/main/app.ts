@@ -105,7 +105,6 @@ import { videoCvParams } from '../shared/dsl/controlRanges';
 import { buildLibSource } from './dsl/typescriptLibGen';
 import {
     currentChecker,
-    languageServerInfo,
     pipeLanguageServer,
 } from './languageService/languageServer';
 import { PatchRefactors } from './languageService/patchRefactors';
@@ -965,11 +964,6 @@ registerIPCHandler('GET_DSL_LIB_SOURCE', () => {
     return cachedLibSource;
 });
 
-// With MODULAR_LANGUAGE_SERVER=ts7 the editor reads patches through the
-// TypeScript 7 language server; otherwise Monaco's own worker serves them.
-registerIPCHandler('LANGUAGE_SERVER_INFO', () =>
-    process.env.MODULAR_LANGUAGE_SERVER === 'ts7' ? languageServerInfo() : null,
-);
 let patchRefactors: PatchRefactors | null = null;
 const refactorService = () => {
     cachedLibSource ??= buildLibSource(schemas);

@@ -733,15 +733,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@codingame/monaco-vscode-standalone-typescript-language-features@npm:37.6.1":
-  version: 37.6.1
-  resolution: "@codingame/monaco-vscode-standalone-typescript-language-features@npm:37.6.1"
-  dependencies:
-    monaco-editor: "npm:@codingame/monaco-vscode-editor-api@37.6.1"
-  checksum: 10c0/d570f6f18189347982445f0f1bbabd63b47696ce89d86f0e2079eb0aea54c89c5791fc491499e636284f4fb17f57fd6d590365627905d74c721ea08ee58a805b
-  languageName: node
-  linkType: hard
-
 "@codingame/monaco-vscode-textmate-service-override@npm:^37.6.0":
   version: 37.6.1
   resolution: "@codingame/monaco-vscode-textmate-service-override@npm:37.6.1"
@@ -2461,7 +2452,6 @@ __metadata:
     "@codingame/monaco-vscode-standalone-css-language-features": "npm:37.6.1"
     "@codingame/monaco-vscode-standalone-json-language-features": "npm:37.6.1"
     "@codingame/monaco-vscode-standalone-languages": "npm:37.6.1"
-    "@codingame/monaco-vscode-standalone-typescript-language-features": "npm:37.6.1"
     "@electron-forge/cli": "npm:^7.10.2"
     "@electron-forge/maker-deb": "npm:^7.10.2"
     "@electron-forge/maker-flatpak": "npm:^7.10.2"

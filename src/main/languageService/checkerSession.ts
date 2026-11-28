@@ -21,7 +21,7 @@ import {
     type SignalSiteTables,
     type SignalSiteTypes,
     type TypeFacts,
-    collectSignalSitesWith,
+    collectSignalSites,
 } from '../../shared/dsl/signalSites';
 
 /** What a question not yet answered reads as: anything, so the walk goes on. */
@@ -307,7 +307,7 @@ async function walkSignalSites(
     for (let round = 0; round < MAX_ROUNDS; round++) {
         askedTypes.clear();
         askedDeclarations.clear();
-        sites = collectSignalSitesWith(ts, local, answers, tables);
+        sites = collectSignalSites(ts, local, answers, tables);
         if (askedTypes.size === 0 && askedDeclarations.size === 0) {
             break;
         }

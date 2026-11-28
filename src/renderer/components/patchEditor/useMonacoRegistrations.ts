@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import type { LanguageServerInfo } from '../../../shared/ipcTypes';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
 import type { AppTheme } from '../../themes/types';
 import { configSchema } from '../../configSchema';
@@ -8,7 +7,7 @@ import electronAPI from '../../electronAPI';
 import { apiIndexFor } from '../../dsl/apiSignatures';
 import { applyMonacoTheme } from '../monaco/theme';
 import { registerConfigSchema } from '../monaco/jsonSchema';
-import { setupMonacoJavascript } from '../monaco/monacoLanguage';
+import { setupPatchLanguage } from '../monaco/monacoLanguage';
 import { registerDslFormattingProvider } from '../monaco/formattingProvider';
 import { registerMidiCompletionProvider } from '../monaco/midiCompletionProvider';
 import { registerWorkspacePathCompletionProvider } from '../monaco/workspacePathCompletion';
@@ -27,9 +26,6 @@ interface MonacoRegistrationsParams {
     themeId: string;
     /** The DSL's TypeScript declarations; null until they have loaded. */
     libSource: string | null;
-    /** Where the language server keeps patches; null when Monaco's worker
-     *  answers for them, undefined until that is known. */
-    languageServer: LanguageServerInfo | null | undefined;
     schemas: Schemas;
     codeFormat: EditorCodeFormat;
 }
@@ -46,7 +42,6 @@ export function useMonacoRegistrations({
     theme,
     themeId,
     libSource,
-    languageServer,
     schemas,
     codeFormat,
 }: MonacoRegistrationsParams) {
@@ -68,20 +63,15 @@ export function useMonacoRegistrations({
 
     useEffect(() => {
         // Every input is loaded first, so the language client starts once.
-        if (
-            !monaco ||
-            !libSource ||
-            languageServer === undefined ||
-            schemas.length === 0
-        ) {
+        if (!monaco || !libSource || schemas.length === 0) {
             return;
         }
-        return setupMonacoJavascript(monaco, libSource, {
-            languageServer,
+        const language = setupPatchLanguage(monaco, libSource, {
             quotes: () => currentFormat().options.quotes,
             schemas,
         });
-    }, [monaco, libSource, languageServer, schemas]);
+        return () => language.dispose();
+    }, [monaco, libSource, schemas]);
 
     useEffect(() => {
         if (!monaco) {

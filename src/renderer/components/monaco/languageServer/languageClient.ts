@@ -15,6 +15,7 @@ import {
     BrowserMessageWriter,
     CloseAction,
     DefinitionRequest,
+    DocumentSymbolRequest,
     ErrorAction,
     type Middleware,
     vsdiag,
@@ -28,25 +29,48 @@ import type { ModuleSchema } from '@modular/core';
 import type { QuoteStyle } from '../../../../shared/ipcTypes';
 import electronAPI from '../../../electronAPI';
 import { docsNames, registerDefinitionDocs } from '../definitionDocs';
-import { registerOpenLinkCommand } from '../jsDocLinkProviders';
+import { registerOpenLinkCommand } from '../docLinks';
 import { definitionTarget } from './definitionTarget';
 import { serverDocs } from './serverDocs';
 import { ServerDocuments } from './serverDocuments';
 
 import type { Monaco } from '../../../hooks/useCustomMonaco';
-import { setDslAnalysis } from '../dslWorker';
+import { setDslAnalysis } from '../dslAnalysis';
 import { PATCH_LANGUAGE } from '../patchLanguage';
 import {
     type TrackKind,
-    busSoloDiagnostics,
-    globalNameDiagnostics,
-    groupSuffixDiagnostics,
+    editorInternalNames,
+    groupSuffixAt,
+    onLabelOutsideName,
+    renamePosition,
+    trackLabelChecks,
     trackLabelView,
     TRACK_LABEL_CODE,
 } from '../../../../shared/dsl/trackLabelBindings';
+import { isDocsExample, isVisibleFrom } from '../docsExampleFiles';
+import { isImplicitAnyError } from '../../../../shared/dsl/compilerOptions';
 
-/** Names the patch mapper's declarations add, which a patch never writes. */
-const isEditorInternal = (name: string) => name.startsWith('__');
+/**
+ * Where a rename asked at `position` in `document` renames: a label's
+ * mute/solo prefix is its name's. Anywhere else on a label that names no
+ * track has nothing to rename, which the error says.
+ */
+function renameAt(
+    document: vscode.TextDocument,
+    position: vscode.Position,
+): vscode.Position {
+    const view = trackLabelView(ts, document.getText());
+    const offset = document.offsetAt(position);
+    const at = renamePosition(view, offset);
+    if (onLabelOutsideName(view, at)) {
+        throw new Error(
+            groupSuffixAt(view, offset)
+                ? 'You cannot rename this element.'
+                : "Rename a track from its name, not its label's channel",
+        );
+    }
+    return document.positionAt(at);
+}
 
 /** A server of this client's own: every client hears every port's message,
  *  so each takes only the one answering its request. */
@@ -86,17 +110,9 @@ async function trackDiagnostics(
         view.analysis.tracks.map(({ track }) => track.name),
     );
     const kindOf = new Map(Object.entries(kinds) as [string, TrackKind][]);
-    const isGlobal = (name: string) => taken.includes(name);
-    const file = ts.createSourceFile(
-        'patch.ts',
-        view.text,
-        ts.ScriptTarget.Latest,
-    );
-    return [
-        ...globalNameDiagnostics(ts, isGlobal, file, view),
-        ...busSoloDiagnostics(ts, kindOf, file, view),
-        ...groupSuffixDiagnostics(ts, kindOf, file, view),
-    ].map((d) => {
+    return trackLabelChecks(ts, view, kindOf, (name) =>
+        taken.includes(name),
+    ).map((d) => {
         const start = d.start ?? 0;
         const diagnostic = new vscode.Diagnostic(
             new vscode.Range(
@@ -115,8 +131,18 @@ async function trackDiagnostics(
 const middleware = (
     serverUriOf: (uri: vscode.Uri) => string,
     docs: ReturnType<typeof serverDocs>,
+    isEditorInternal: (name: string) => boolean,
 ): Middleware => ({
     async provideDiagnostics(document, previousResultId, token, next) {
+        // Docs examples show no diagnostics: the tests that run them check
+        // them.
+        const uri = document instanceof vscode.Uri ? document : document.uri;
+        if (isDocsExample(uri.toString())) {
+            return {
+                items: [],
+                kind: vsdiag.DocumentDiagnosticReportKind.full,
+            };
+        }
         // The server has the document's text once it has answered, so the
         // checks main asks of its checker see the same text.
         const report = await next(document, previousResultId, token);
@@ -144,7 +170,13 @@ const middleware = (
         } catch (error) {
             console.error('Track label checks failed:', error);
         }
-        return { ...report, items: [...report.items, ...tracks] };
+        const items = report.items.filter(
+            (d) =>
+                !isImplicitAnyError(
+                    typeof d.code === 'object' ? d.code.value : d.code,
+                ),
+        );
+        return { ...report, items: [...items, ...tracks] };
     },
     async provideCodeActions(document, range, context, token, next) {
         const actions = (await next(document, range, context, token)) ?? [];
@@ -195,8 +227,23 @@ const middleware = (
         const help = await next(document, position, context, token);
         return help && docs.signatures(help, document, position);
     },
+    async provideReferences(document, position, options, token, next) {
+        const found = await next(document, position, options, token);
+        const from = document.uri.toString();
+        return found?.filter((location) =>
+            isVisibleFrom(from, location.uri.toString()),
+        );
+    },
+    async prepareRename(document, position, token, next) {
+        return next(document, renameAt(document, position), token);
+    },
     async provideRenameEdits(document, position, newName, token, next) {
-        const edit = await next(document, position, newName, token);
+        const edit = await next(
+            document,
+            renameAt(document, position),
+            newName,
+            token,
+        );
         if (!edit) {
             return edit;
         }
@@ -220,6 +267,12 @@ const middleware = (
         ) as typeof symbols;
     },
 });
+
+/** The started client and the server's name for each model. */
+interface Running {
+    client: MonacoLanguageClient;
+    toServer: (uri: vscode.Uri) => string;
+}
 
 export interface LanguageClientOptions {
     monaco: Monaco;
@@ -246,31 +299,34 @@ export function startLanguageClient({
     let port: MessagePort | undefined;
     const registrations: IDisposable[] = [];
 
-    // Answered from the start, so no analysis falls to the worker while the
-    // client connects; what needs the server's URIs waits for them.
-    let resolveServerUri: (
-        convert: (uri: vscode.Uri) => string,
-    ) => void = () => {};
-    const serverUri = new Promise<(uri: vscode.Uri) => string>((resolve) => {
-        resolveServerUri = resolve;
+    // Answered from the start; what needs the running client waits for it.
+    let resolveRunning: (running: Running) => void = () => {};
+    const ready = new Promise<Running>((resolve) => {
+        resolveRunning = resolve;
     });
     const textOf = (fileName: string) =>
         monaco.editor.getModel(monaco.Uri.parse(fileName))?.getValue() ?? '';
-    setDslAnalysis(async () => ({
+    setDslAnalysis({
         getLocalRefactorEdits: (fileName, ...rest) =>
             electronAPI.languageServer.refactorEdits(textOf(fileName), ...rest),
         getLocalRefactors: (fileName, ...rest) =>
             electronAPI.languageServer.refactors(textOf(fileName), ...rest),
-        // The server's text runs on past the patch with its declarations,
-        // where no site belongs.
         getSignalSites: async (fileName) => {
             const length = textOf(fileName).length;
-            const sites = await electronAPI.languageServer.signalSites(
-                (await serverUri)(vscode.Uri.parse(fileName)),
-            );
+            const { client: running, toServer } = await ready;
+            const uri = toServer(vscode.Uri.parse(fileName));
+            // Main reads the server's checker over a connection of its own,
+            // which sees the document as the server last took it in. Any
+            // request makes the server take in what the client has sent.
+            await running.sendRequest(DocumentSymbolRequest.type, {
+                textDocument: { uri },
+            });
+            const sites = await electronAPI.languageServer.signalSites(uri);
+            // The server's text runs on past the patch with its
+            // declarations, where no site belongs.
             return sites.filter((site) => site.start < length);
         },
-    }));
+    });
 
     const starting = previousStopped.then(async () => {
         if (disposed) {
@@ -306,7 +362,13 @@ export function startLanguageClient({
                 },
                 // Lets the server run the content mapper the project names.
                 initializationOptions: { runExternalCode: true },
-                middleware: middleware(code2Protocol, docs),
+                middleware: middleware(
+                    code2Protocol,
+                    docs,
+                    editorInternalNames(
+                        monaco.editor.getModel(libModelUri)?.getValue() ?? '',
+                    ),
+                ),
                 uriConverters: { code2Protocol, protocol2Code },
             },
             messageTransports: {
@@ -362,7 +424,7 @@ export function startLanguageClient({
                 },
             }),
         );
-        resolveServerUri(code2Protocol);
+        resolveRunning({ client: running, toServer: code2Protocol });
     });
 
     // A client stops only once it is running, so one disposed while it

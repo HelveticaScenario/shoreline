@@ -4,8 +4,9 @@
  * hint at each site; the runtime's resolution records fill in the sites left
  * unresolved here.
  *
- * Takes the `typescript` namespace as an argument: it runs inside Monaco's
- * TypeScript worker against the worker's own compiler.
+ * Walks a TypeScript parse of the patch, taking the `typescript` namespace as
+ * an argument, and asks what it needs of types through `SignalSiteTypes`:
+ * main answers from the language server's checker (checkerSession.ts).
  */
 
 import type * as TS from 'typescript';
@@ -175,104 +176,13 @@ export interface SignalSiteTypes {
     declarationOf(name: TS.Identifier): TS.Node | 'elsewhere' | undefined;
 }
 
-/** `name` qualified by the namespaces its first declaration sits in. */
-function qualifiedName(ts: typeof TS, symbol: TS.Symbol): string {
-    let name = symbol.name;
-    let node: TS.Node | undefined = symbol.declarations?.[0]?.parent;
-    while (node) {
-        if (
-            ts.isModuleDeclaration(node) &&
-            !(node.flags & ts.NodeFlags.GlobalAugmentation)
-        ) {
-            name = `${node.name.text}.${name}`;
-        }
-        node = node.parent;
-    }
-    return name;
-}
-
-/** The facts a TypeScript checker gives, for a file of its program. */
-export function checkerTypes(
-    ts: typeof TS,
-    checker: TS.TypeChecker,
-    sourceFile: TS.SourceFile,
-): SignalSiteTypes {
-    const known = new Map<TS.Type, TypeFacts>();
-    const factsOf = (type: TS.Type): TypeFacts => {
-        const seen = known.get(type);
-        if (seen) {
-            return seen;
-        }
-        // Filled in place, so a type that contains itself finds this entry.
-        const facts: TypeFacts = {
-            nullish:
-                (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !==
-                0,
-            output: false,
-            plain:
-                (type.flags &
-                    (ts.TypeFlags.NumberLike |
-                        ts.TypeFlags.StringLike |
-                        ts.TypeFlags.BooleanLike |
-                        ts.TypeFlags.Undefined |
-                        ts.TypeFlags.Null |
-                        ts.TypeFlags.Void)) !==
-                0,
-            unknown:
-                (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0,
-        };
-        known.set(type, facts);
-        const symbol = type.aliasSymbol ?? type.getSymbol();
-        if (symbol) {
-            facts.name = qualifiedName(ts, symbol);
-        }
-        facts.symbol = type.getSymbol()?.getName();
-        if (type.isUnion()) {
-            facts.union = type.types.map(factsOf);
-        } else if (checker.isArrayType(type) || checker.isTupleType(type)) {
-            facts.elements = checker
-                .getTypeArguments(type as TS.TypeReference)
-                .map(factsOf);
-        }
-        facts.output = checker.getPropertyOfType(type, 'track') !== undefined;
-        return facts;
-    };
-    return {
-        declarationOf(name) {
-            const declaration =
-                checker.getSymbolAtLocation(name)?.valueDeclaration;
-            if (!declaration) {
-                return undefined;
-            }
-            return declaration.getSourceFile() === sourceFile
-                ? declaration
-                : 'elsewhere';
-        },
-        typeOf: (node) => factsOf(checker.getTypeAtLocation(node)),
-    };
-}
-
 /**
  * Every value that is a module root or folds to mono where it is read. Whether
  * a value may be stereo is told from the schema as the patch is written: a
  * module's stereo mode and its inputs' channels, through `const` bindings.
+ * `types` answers what the walk would ask a checker.
  */
 export function collectSignalSites(
-    ts: typeof TS,
-    sourceFile: TS.SourceFile,
-    checker: TS.TypeChecker,
-    tables: SignalSiteTables,
-): SignalSite[] {
-    return collectSignalSitesWith(
-        ts,
-        sourceFile,
-        checkerTypes(ts, checker, sourceFile),
-        tables,
-    );
-}
-
-/** {@link collectSignalSites}, asking `types` what it would ask a checker. */
-export function collectSignalSitesWith(
     ts: typeof TS,
     sourceFile: TS.SourceFile,
     types: SignalSiteTypes,

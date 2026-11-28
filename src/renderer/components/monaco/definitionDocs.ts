@@ -12,7 +12,6 @@ import { isDslType } from '../../../shared/dsl/typeDocs';
 import { GLOBAL_ENTRIES } from '../../../shared/dsl/globalDocs';
 import { dslModules } from '../../../shared/dsl/dslModuleDocs';
 import { functionName } from '../../../shared/dsl/referenceDocs';
-import { dslWorker } from './dslWorker';
 
 /** The names the Docs panel has a page or card for. */
 export interface DocsNames {
@@ -129,39 +128,6 @@ export interface DefinitionSource {
         lib: editor.ITextModel,
         offset: number,
     ): Promise<string | null>;
-}
-
-/** Definitions and names from the editor's TypeScript worker. */
-export function workerDefinitionSource(monaco: Monaco): DefinitionSource {
-    return {
-        async declarationName(lib, offset) {
-            const worker = await dslWorker(monaco, lib.uri);
-            return worker.getDeclarationName(lib.uri.toString(), offset);
-        },
-        async definitionAt(model, position) {
-            const worker = await dslWorker(monaco, model.uri);
-            if (model.isDisposed()) {
-                return null;
-            }
-            const [definition] =
-                (await worker.getDefinitionAtPosition(
-                    model.uri.toString(),
-                    model.getOffsetAt(position),
-                )) ?? [];
-            const target =
-                definition &&
-                monaco.editor.getModel(monaco.Uri.parse(definition.fileName));
-            return target
-                ? {
-                      end:
-                          definition.textSpan.start +
-                          definition.textSpan.length,
-                      model: target,
-                      start: definition.textSpan.start,
-                  }
-                : null;
-        },
-    };
 }
 
 /** The registered opener's state; null until it is registered. */

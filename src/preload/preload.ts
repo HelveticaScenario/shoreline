@@ -14,7 +14,6 @@ import {
     KeybindingOverride,
     LANGUAGE_SERVER_CONNECT_CHANNEL,
     LANGUAGE_SERVER_PORT_MESSAGE,
-    LanguageServerInfo,
     MENU_CHANNELS,
     MainLogEntry,
     Promisify,
@@ -66,7 +65,6 @@ export interface ElectronAPI {
     getDslLibSource: () => Promise<string>;
     getSignalSiteTables: () => Promise<SignalSiteTables>;
     languageServer: {
-        info: () => Promise<LanguageServerInfo | null>;
         refactors: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]
         >;
@@ -339,7 +337,6 @@ const electronAPI: ElectronAPI = {
     getDslLibSource: () => invokeIPC('GET_DSL_LIB_SOURCE'),
     getSignalSiteTables: () => invokeIPC('GET_SIGNAL_SITE_TABLES'),
     languageServer: {
-        info: () => invokeIPC('LANGUAGE_SERVER_INFO'),
         refactors: (...args) =>
             invokeIPC('LANGUAGE_SERVICE_REFACTORS', ...args),
         refactorEdits: (...args) =>

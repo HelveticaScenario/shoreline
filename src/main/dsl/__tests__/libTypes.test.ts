@@ -1,39 +1,40 @@
 /**
- * The generated DSL lib declares the collection types cleanly and types
- * patches the way the editor shows them, with the compiler options the editor
- * uses.
+ * The generated DSL lib declares the collection types cleanly, and the
+ * language server types patches with it the way the editor shows them.
  */
 
-import { describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import ts from 'typescript';
 import schemas from '@modular/core/schemas.json';
 import { buildLibSource } from '../typescriptLibGen';
 import {
-    EDITOR_COMPILER_OPTIONS,
     isImplicitAnyError,
+    patchCompilerOptions,
 } from '../../../shared/dsl/compilerOptions';
 import {
-    bindingKinds,
-    busSoloDiagnostics,
-    globalNames,
-    groupSuffixDiagnostics,
-    globalNameDiagnostics,
+    type TrackKind,
+    trackLabelChecks,
     trackLabelView,
 } from '../../../shared/dsl/trackLabelBindings';
+import {
+    startServer,
+    type TestServer,
+} from '../../languageService/__tests__/languageServerHarness';
 
 const LIB_FILE = '/modular/dsl-lib.d.ts';
-const PATCH_FILE = '/modular/patch.js';
+const PATCH_FILE = '/modular/patch.ts';
 
 const libSource = buildLibSource(schemas);
 
 /** Every file but the patch is the same in each program, so each is parsed once. */
 const sharedSourceFiles = new Map<string, ts.SourceFile | undefined>();
 
-/** `patch` compiled against the DSL lib, as the editor compiles it. */
+/** `patch` compiled with TypeScript 5.9 against the DSL lib. */
 function programFor(patch: string): ts.Program {
     const options: ts.CompilerOptions = {
-        ...EDITOR_COMPILER_OPTIONS,
+        ...patchCompilerOptions(ts),
         lib: ['lib.esnext.d.ts'],
+        skipLibCheck: false,
     };
     const files = new Map([
         [LIB_FILE, libSource],
@@ -77,23 +78,44 @@ function diagnostics(patch: string): string[] {
     return format(ts.getPreEmitDiagnostics(programFor(patch)));
 }
 
-/**
- * The diagnostics in `patch` itself. Checking only the patch leaves the rest of
- * the lib unchecked, which is most of a full check's time.
- */
-function patchDiagnostics(patch: string): string[] {
-    const program = programFor(patch);
-    const file = program.getSourceFile(PATCH_FILE);
-    return format([
-        ...program.getSyntacticDiagnostics(file),
-        ...program
-            .getSemanticDiagnostics(file)
-            .filter((d) => !isImplicitAnyError(d.code)),
-    ]);
+let server: TestServer;
+beforeAll(async () => {
+    server = await startServer();
+}, 60_000);
+afterAll(() => server.close());
+
+/** The errors the language server reports in `patch`, as `line: message`. */
+async function patchDiagnostics(patch: string): Promise<string[]> {
+    const found = await server.diagnostics(await server.open(patch));
+    return found
+        .filter((d) => d.severity === 1 && !isImplicitAnyError(d.code))
+        .map((d) => `${d.range.start.line + 1}: ${d.message}`);
 }
 
+/** The label checks for `patch`, given the server's answers for it. */
+async function labelChecks(patch: string): Promise<ts.Diagnostic[]> {
+    const uri = await server.open(patch);
+    const view = trackLabelView(ts, patch);
+    const { kinds, taken } = await server.session.trackKinds(
+        uri,
+        view.analysis.tracks.map(({ track }) => track.name),
+    );
+    return trackLabelChecks(
+        ts,
+        view,
+        new Map(Object.entries(kinds) as [string, TrackKind][]),
+        (name) => taken.includes(name),
+    );
+}
+
+/** `found` as the patch text each one is on. */
+const flagged = (patch: string, found: readonly ts.Diagnostic[]) =>
+    found.map((d) =>
+        patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)),
+    );
+
 describe('generated DSL lib', () => {
-    test('declares the collection types cleanly', () => {
+    test('declares the collection types cleanly', async () => {
         expect(libSource).not.toMatch(/^(<{7}|\|{7}|={7}|>{7})/m);
         expect(libSource).not.toMatch(/\bModuleOutput/);
         const collectionErrors = diagnostics('').filter((d) =>
@@ -102,8 +124,8 @@ describe('generated DSL lib', () => {
         expect(collectionErrors).toEqual([]);
     });
 
-    test('collections index and iterate as one-lane collections', () => {
-        const patchErrors = patchDiagnostics(`
+    test('collections index and iterate as one-lane collections', async () => {
+        const patchErrors = await patchDiagnostics(`
                 const [a, b] = $saw(['c3', 'e3']);
                 out: a.amp(2);
                 out2: b[0][0].add(1);
@@ -123,8 +145,8 @@ describe('generated DSL lib', () => {
         expect(patchErrors).toEqual([]);
     });
 
-    test('arithmetic chains off collections, ranged collections and patterns', () => {
-        const patchErrors = patchDiagnostics(`
+    test('arithmetic chains off collections, ranged collections and patterns', async () => {
+        const patchErrors = await patchDiagnostics(`
                 out: $sine('c3').add(1).sub(0.5).mul(2).div(4).exp(2);
                 out2: $sine('1hz').range(0, 1).mul($('1 2'));
                 out3: $('0 2 4').add(1);
@@ -132,8 +154,8 @@ describe('generated DSL lib', () => {
         expect(patchErrors).toEqual([]);
     });
 
-    test('concat joins collections of one type and keeps that type', () => {
-        const patchErrors = patchDiagnostics(`
+    test('concat joins collections of one type and keeps that type', async () => {
+        const patchErrors = await patchDiagnostics(`
                 out: $sine('c3').concat($saw('e3'));
                 $sine('1hz').range(0, 1).concat($sine('2hz')).range(0, 5);
                 const oscs = $enosc('c3').concat($enosc('g3'));
@@ -148,9 +170,9 @@ describe('generated DSL lib', () => {
         expect(patchErrors).toEqual([]);
     });
 
-    test('a module with several outputs takes any signal in concat', () => {
+    test('a module with several outputs takes any signal in concat', async () => {
         expect(
-            patchDiagnostics(`
+            await patchDiagnostics(`
                 $enosc('c3').concat($sine('c3'))._root.scope();
                 out: $saw('c3').lpf('c5').concat($enosc('c3'))._24db;
                 verb: $bus().lpf('c5').concat($sine('c3'));
@@ -158,20 +180,20 @@ describe('generated DSL lib', () => {
         ).toEqual([]);
     });
 
-    test('a pattern rejects a collection of another type in concat', () => {
-        expect(patchDiagnostics(`$('c4').concat($enosc('c3'));`)).toHaveLength(
-            1,
-        );
+    test('a pattern rejects a collection of another type in concat', async () => {
+        expect(
+            await patchDiagnostics(`$('c4').concat($enosc('c3'));`),
+        ).toHaveLength(1);
     });
 
-    test('an arithmetic method needs its operand', () => {
-        const patchErrors = patchDiagnostics(`out: $sine('c3').add();`);
+    test('an arithmetic method needs its operand', async () => {
+        const patchErrors = await patchDiagnostics(`out: $sine('c3').add();`);
         expect(patchErrors).toHaveLength(1);
     });
 
-    test('an empty array takes the type of what it is given, and untyped names are any', () => {
+    test('an empty array takes the type of what it is given, and untyped names are any', async () => {
         expect(
-            patchDiagnostics(`
+            await patchDiagnostics(`
                 const seqs = [];
                 for (let i = 0; i < 3; i++) seqs.push($('c e g'));
                 out: $sine(seqs).amp($perc(seqs));
@@ -185,18 +207,11 @@ describe('generated DSL lib', () => {
 });
 
 describe('track labels in the editor', () => {
-    /** Patch errors with the label bindings the editor's worker appends. */
-    const labelErrors = (patch: string): string[] => {
-        const lines = patch.split('\n').length;
-        return patchDiagnostics(trackLabelView(ts, patch).text).filter((d) => {
-            const at = /^\/modular\/patch\.js:(\d+):/.exec(d);
-            return at !== null && Number(at[1]) <= lines;
-        });
-    };
+    const labelErrors = patchDiagnostics;
 
-    test("a bus track's name takes sends and has the bus's controls", () => {
+    test("a bus track's name takes sends and has the bus's controls", async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 verb: $bus().plate().wet(2).track({ gain: 3 })
 echo: $bus().mi.chorus().delay(0.25)
 const b = $bus()
@@ -209,18 +224,18 @@ pad: $sine('c4').amp(verb.active).gain(verb.level)
         ).toEqual([]);
     });
 
-    test("a bus track's name plays no audio", () => {
+    test("a bus track's name plays no audio", async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 verb: $bus().plate()
 pad: $sine('c4').amp($motionFollower(verb))
 `),
         ).toHaveLength(1);
     });
 
-    test('ranged chain results and concat keep a bus chain a bus', () => {
+    test('ranged chain results and concat keep a bus chain a bus', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 verb: $bus().reverb()
 fold: $bus().fold(2).lpf('c5')
 wide: $bus().concat($sine('c3'))
@@ -228,13 +243,13 @@ lead: $saw('c3').track({ sends: [verb, fold, wide] })
 `),
         ).toEqual([]);
         expect(
-            labelErrors(`
+            await labelErrors(`
 a: $bus()
 b: $bus().reverb().track({ sends: a })
 `),
         ).toHaveLength(1);
         expect(
-            labelErrors(`
+            await labelErrors(`
 low: $bus().xover()._low
 steep: $bus().lpf('c5')._24db.plate()
 ladder: $bus().lpfLadder('c5')._12db
@@ -243,9 +258,9 @@ lead: $saw('c3').track({ sends: [low, steep, ladder] })
         ).toEqual([]);
     });
 
-    test('a send level is any signal but a track name', () => {
+    test('a send level is any signal but a track name', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 verb: $bus().plate()
 kick: $sine('c1')
 a: $saw('c3').track({ sends: [verb, 2] })
@@ -256,7 +271,7 @@ x: $bus().reverb().concat($sine('c3'))
 `),
         ).toEqual([]);
         expect(
-            labelErrors(`
+            await labelErrors(`
 verb: $bus().plate()
 kick: $sine('c1')
 a: $saw('c3').track({ sends: [verb, kick] })
@@ -264,64 +279,64 @@ a: $saw('c3').track({ sends: [verb, kick] })
         ).toHaveLength(1);
     });
 
-    test('a signal that only reads a bus is not a send target', () => {
+    test('a signal that only reads a bus is not a send target', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 fx: $lpf($bus(), 'c5')
 lead: $saw('c3').track({ sends: fx })
 `),
         ).toHaveLength(1);
         expect(
-            labelErrors(`
+            await labelErrors(`
 fx: $bus().lpf('c5').range(0, 1, -5, 5)
 lead: $saw('c3').track({ sends: fx })
 `),
         ).toHaveLength(1);
     });
 
-    test('a bus signal itself, and a bus track sending, are errors', () => {
+    test('a bus signal itself, and a bus track sending, are errors', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 const b = $bus()
 verb: b.plate()
 lead: $saw('c3').track({ sends: b })
 `),
         ).toHaveLength(1);
         expect(
-            labelErrors(`
+            await labelErrors(`
 a: $bus()
 b: $bus().track({ sends: a })
 `),
         ).toHaveLength(1);
     });
 
-    test('a name reads before its label', () => {
+    test('a name reads before its label', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 bass: $saw('c2').amp(kick)
 kick: $sine('c1')
 `),
         ).toEqual([]);
     });
 
-    test('only a bus is a send target', () => {
+    test('only a bus is a send target', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 kick: $sine('c1')
 lead: $saw('c3').track({ sends: kick })
 `),
         ).toHaveLength(1);
     });
 
-    test('a track has no chain methods but scope', () => {
-        expect(labelErrors(`lead: $saw('c3').track().lpf('c4')`)).toHaveLength(
-            1,
-        );
+    test('a track has no chain methods but scope', async () => {
+        expect(
+            await labelErrors(`lead: $saw('c3').track().lpf('c4')`),
+        ).toHaveLength(1);
     });
 
-    test('a name bound to an untyped value is a signal', () => {
+    test('a name bound to an untyped value is a signal', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 function chain(s) { return s.lpf(1) }
 lead: chain($saw('c3'))
 lead.lpf(2)
@@ -329,18 +344,18 @@ lead.lpf(2)
         ).toEqual([]);
     });
 
-    test('a bus name sends before its label', () => {
+    test('a bus name sends before its label', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 lead: $saw('c3').track({ sends: verb })
 verb: $bus().plate()
 `),
         ).toEqual([]);
     });
 
-    test('tracks that read each other both keep their type', () => {
+    test('tracks that read each other both keep their type', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 kick: $sine('c1').amp(bass.active)
 bass: $saw('c2').amp(kick.active)
 kick.nothing
@@ -349,13 +364,13 @@ bass.nothing
         ).toHaveLength(2);
     });
 
-    test('labels are not reported as unused', () => {
-        expect(labelErrors(`lead: $saw('c3')`)).toEqual([]);
+    test('labels are not reported as unused', async () => {
+        expect(await labelErrors(`lead: $saw('c3')`)).toEqual([]);
     });
 
-    test('a group chain is a group, and sends and nesting type-check', () => {
+    test('a group chain is a group, and sends and nesting type-check', async () => {
         expect(
-            labelErrors(`
+            await labelErrors(`
 verb: $bus().plate()
 kick$drums: $sine('c1').track({ sends: verb })
 drums$rhythm: $group().reverb().lpf('c5').track({ gain: 3, sends: [verb, 2] })
@@ -365,25 +380,16 @@ pad: $sine('c4').amp($motionFollower(drums)).amp(drums.active)
         ).toEqual([]);
     });
 
-    /** The group suffix diagnostics for `patch`, as the flagged text. */
-    const suffixErrors = (patch: string): string[] => {
-        const view = trackLabelView(ts, patch);
-        const program = programFor(view.text);
-        const sourceFile = program.getSourceFile(PATCH_FILE)!;
-        return groupSuffixDiagnostics(
-            ts,
-            bindingKinds(ts, program.getTypeChecker(), sourceFile, view),
-            sourceFile,
-            view,
-        ).map(
+    /** The label checks for `patch`, as the flagged text and message. */
+    const suffixErrors = async (patch: string): Promise<string[]> =>
+        (await labelChecks(patch)).map(
             (d) =>
                 `${patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0))}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`,
         );
-    };
 
-    test('a suffix naming a group is clean', () => {
+    test('a suffix naming a group is clean', async () => {
         expect(
-            suffixErrors(`
+            await suffixErrors(`
 kick$drums: $sine('c1')
 drums$rhythm: $group().reverb()
 rhythm: $group()
@@ -391,9 +397,9 @@ rhythm: $group()
         ).toEqual([]);
     });
 
-    test('a suffix naming a group that ends in a module with several outputs is clean', () => {
+    test('a suffix naming a group that ends in a module with several outputs is clean', async () => {
         expect(
-            suffixErrors(`
+            await suffixErrors(`
 kick$drums: $sine('c1')
 drums$rhythm: $group().lpf('c7')
 hat$rhythm: $noise()
@@ -402,9 +408,9 @@ rhythm: $group().lpfLadder('c6')._12db
         ).toEqual([]);
     });
 
-    test('a suffix naming a track that is not a group is flagged', () => {
+    test('a suffix naming a track that is not a group is flagged', async () => {
         expect(
-            suffixErrors(`
+            await suffixErrors(`
 kick$bass: $sine('c1')
 bass: $saw('c2')
 hat$fx: $noise()
@@ -416,9 +422,9 @@ fx: $lpf($group(), 'c5')
         ]);
     });
 
-    test('a group the editor cannot type is left to the run', () => {
+    test('a group the editor cannot type is left to the run', async () => {
         expect(
-            suffixErrors(`
+            await suffixErrors(`
 function fx(s) { return s.lpf('c5') }
 kick$drums: $sine('c1')
 drums: fx($group())
@@ -430,45 +436,25 @@ pads: $group().reverb().concat($sine('c3'))
         ).toEqual([]);
     });
 
-    test('a bus track with a group suffix is flagged', () => {
+    test('a bus track with a group suffix is flagged', async () => {
         expect(
-            suffixErrors(`
+            await suffixErrors(`
 verb$fx: $bus().plate()
 fx: $group()
 `),
         ).toEqual([expect.stringMatching(/^fx: verb is a bus/)]);
     });
 
-    test('a label named after a global is flagged on its name', () => {
+    test('a label named after a global is flagged on its name', async () => {
         const patch = `Math: $saw('c2')\n_console$2: $sine('c3')\nlead: $saw('c3')`;
-        const view = trackLabelView(ts, patch);
-        const program = programFor(view.text);
-        expect(
-            globalNameDiagnostics(
-                ts,
-                (name) => globalNames(ts, program).has(name),
-                program.getSourceFile(PATCH_FILE)!,
-                view,
-            ).map((d) =>
-                patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)),
-            ),
-        ).toEqual(['Math', 'console']);
+        expect(flagged(patch, await labelChecks(patch))).toEqual([
+            'Math',
+            'console',
+        ]);
     });
 
-    test('a soloed bus track is flagged on its prefix', () => {
+    test('a soloed bus track is flagged on its prefix', async () => {
         const patch = `S_verb: $bus().reverb()\n_S_echo: $bus().delay(0.25).track({ gain: 2 })\n_fx: $bus()\nS_lead: $saw('c3')`;
-        const view = trackLabelView(ts, patch);
-        const program = programFor(view.text);
-        const sourceFile = program.getSourceFile(PATCH_FILE)!;
-        expect(
-            busSoloDiagnostics(
-                ts,
-                bindingKinds(ts, program.getTypeChecker(), sourceFile, view),
-                sourceFile,
-                view,
-            ).map((d) =>
-                patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)),
-            ),
-        ).toEqual(['S_', '_S_']);
+        expect(flagged(patch, await labelChecks(patch))).toEqual(['S_', '_S_']);
     });
 });

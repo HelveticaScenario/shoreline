@@ -1,13 +1,13 @@
 /**
  * The extract and inline refactors for patches, from TypeScript 5.9's
  * language service: the TypeScript 7 language server offers none. A patch is
- * read as the track label view the editor's worker reads, its text followed
- * by one declaration per track, so refactors see the names labels bind.
+ * read as its track label view, its text followed by one declaration per
+ * track, so refactors see the names labels bind.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ts from 'typescript';
-import { EDITOR_COMPILER_OPTIONS } from '../../shared/dsl/compilerOptions';
+import { patchCompilerOptions } from '../../shared/dsl/compilerOptions';
 import {
     type LocalRefactor,
     type LocalRefactorEdits,
@@ -59,13 +59,13 @@ export class PatchRefactors {
                 ? fs.readFileSync(file, 'utf8')
                 : undefined;
         };
+        const options = patchCompilerOptions(ts);
         this.service = ts.createLanguageService({
             fileExists: (fileName) => read(fileName) !== undefined,
-            getCompilationSettings: () =>
-                EDITOR_COMPILER_OPTIONS as unknown as ts.CompilerOptions,
+            getCompilationSettings: () => options,
             getCurrentDirectory: () => '/',
-            getDefaultLibFileName: (options) =>
-                `/${ts.getDefaultLibFileName(options)}`,
+            getDefaultLibFileName: (settings) =>
+                `/${ts.getDefaultLibFileName(settings)}`,
             getScriptFileNames: () => [LIB, PATCH],
             getScriptSnapshot: (fileName) => {
                 const text = read(fileName);

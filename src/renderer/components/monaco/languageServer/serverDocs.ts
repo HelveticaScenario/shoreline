@@ -14,11 +14,7 @@ import { requoteMarkdown } from '../../../dsl/requote';
 import type { Monaco } from '../../../hooks/useCustomMonaco';
 import { libDeclarationName } from '../declarationName';
 import type { DocsNames } from '../definitionDocs';
-import {
-    LINK_TRUST,
-    experimentalLabels,
-    linkResolver,
-} from '../jsDocLinkProviders';
+import { LINK_TRUST, experimentalLabels, linkResolver } from '../docLinks';
 
 const LIB_LINK = /\[([^\]]*)\]\(([^)#\s]+)#(\d+),(\d+)-(\d+),(\d+)\)/g;
 

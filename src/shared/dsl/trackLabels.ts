@@ -2,8 +2,9 @@
  * Track labels: a top-level labelled statement (`bass$2: $saw('c2')`) sends
  * its signal to the mixer as a track. The label names the track, sets its
  * mute or solo state and its output channels, and binds the track's name for
- * the rest of the patch. The executor, the editor's TypeScript worker and the
- * mixer's source edits all read labels through this module, so they agree.
+ * the rest of the patch. The executor, the language server's content mapper
+ * and the mixer's source edits all read labels through this module, so they
+ * agree.
  */
 import type * as TS from 'typescript';
 

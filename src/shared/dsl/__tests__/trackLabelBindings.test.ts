@@ -2,15 +2,11 @@ import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 
 import {
-    bindingPosition,
+    editorInternalNames,
     groupSuffixAt,
-    groupSuffixesOf,
-    isEditorInternal,
     onLabelOutsideName,
     renamePosition,
     trackLabelView,
-    withinPatchDiagnostics,
-    withTrackLabelDiagnostics,
 } from '../trackLabelBindings';
 
 describe('trackLabelView', () => {
@@ -32,16 +28,6 @@ describe('trackLabelView', () => {
         const source = `bass: $saw('c2')\nbass.`;
         const view = trackLabelView(ts, source);
         expect(view.bindings).toHaveLength(1);
-        expect(view.endDiagnostics).toHaveLength(1);
-        const file = ts.createSourceFile('a.js', view.text, 99, true);
-        const diagnostics = withTrackLabelDiagnostics(
-            ts,
-            file,
-            view,
-            (file as unknown as { parseDiagnostics: ts.Diagnostic[] })
-                .parseDiagnostics,
-        );
-        expect(diagnostics.map((d) => d.start)).toEqual([source.length]);
     });
 
     test('a patch that leaves a block open binds nothing', () => {
@@ -50,11 +36,9 @@ describe('trackLabelView', () => {
         expect(view.text).toBe(`bass: $saw('c2')\nif (1) {`);
     });
 
-    test('a request on a label name is asked of its declaration', () => {
+    test('a label is its name and nothing else', () => {
         const source = `S_bass$2: $saw('c2')`;
         const view = trackLabelView(ts, source);
-        const [binding] = view.bindings;
-        expect(bindingPosition(view, 3)).toBe(binding.declStart + 1);
         expect(onLabelOutsideName(view, 0)).toBe(true);
         expect(onLabelOutsideName(view, 3)).toBe(false);
         expect(onLabelOutsideName(view, 7)).toBe(true);
@@ -72,62 +56,26 @@ describe('trackLabelView', () => {
         expect(renamePosition(view, use)).toBe(use);
     });
 
-    test('a request on a group suffix is asked of the group', () => {
-        const source = `drums: $group()\n_kick$drums: $sine('c1')\nhat$drums: $noise()\nlead$synths: $saw('c3')`;
+    test('a group suffix names its group', () => {
+        const source = `drums: $group()\n_kick$drums: $sine('c1')\nlead$synths: $saw('c3')`;
         const view = trackLabelView(ts, source);
-        const [drums] = view.bindings;
         const suffix = source.indexOf('$drums') + 1;
         expect(groupSuffixAt(view, suffix + 2)).toEqual({
             length: 5,
             start: suffix,
         });
-        expect(bindingPosition(view, suffix + 2)).toBe(drums.declStart + 2);
         expect(onLabelOutsideName(view, suffix + 2)).toBe(false);
-        expect(groupSuffixesOf(view, drums.nameStart)).toEqual([
-            { length: 5, start: suffix },
-            { length: 5, start: source.lastIndexOf('$drums') + 1 },
-        ]);
-        expect(groupSuffixesOf(view, view.bindings[1].nameStart)).toEqual([]);
         // No track is named synths, so its suffix reads no name.
-        const unbound = source.indexOf('synths');
-        expect(bindingPosition(view, unbound)).toBe(unbound);
-        expect(onLabelOutsideName(view, unbound)).toBe(true);
-    });
-
-    test('a diagnostic on a declared name moves onto the label', () => {
-        const source = `Math: $saw('c2')`;
-        const view = trackLabelView(ts, source);
-        const [binding] = view.bindings;
-        const [moved] = withinPatchDiagnostics(view, [
-            {
-                category: ts.DiagnosticCategory.Error,
-                code: 2403,
-                file: undefined,
-                length: 4,
-                messageText: 'x',
-                start: binding.declStart,
-            },
-            {
-                category: ts.DiagnosticCategory.Error,
-                code: 2339,
-                file: undefined,
-                length: 1,
-                messageText: 'y',
-                start: binding.declEnd + 5,
-            },
-        ]);
-        expect(moved).toMatchObject({ length: 4, start: 0 });
-        expect(moved.messageText).toMatch(/Math is already taken/);
+        expect(onLabelOutsideName(view, source.indexOf('synths'))).toBe(true);
     });
 });
 
 test("completion leaves out the editor's own names and keeps a patch's", () => {
-    expect(isEditorInternal({ name: '__tracks' })).toBe(true);
-    expect(
-        isEditorInternal({ kindModifiers: 'declare', name: '__trackBinding' }),
-    ).toBe(true);
-    expect(isEditorInternal({ kindModifiers: '', name: '__mine' })).toBe(false);
-    expect(isEditorInternal({ kindModifiers: 'declare', name: '$sine' })).toBe(
-        false,
+    const isInternal = editorInternalNames(
+        'declare function __trackBinding<T>(value: T): T;',
     );
+    expect(isInternal('__tracks')).toBe(true);
+    expect(isInternal('__trackBinding')).toBe(true);
+    expect(isInternal('__mine')).toBe(false);
+    expect(isInternal('$sine')).toBe(false);
 });

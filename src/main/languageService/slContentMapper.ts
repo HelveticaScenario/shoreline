@@ -1,8 +1,9 @@
 /**
  * The TypeScript content mapper for patches, run by the language server as
- * the app itself started with the content-mapper switch. A patch is JavaScript except for its track labels, whose
- * names JavaScript does not bind, so the mapper hands TypeScript the patch
- * verbatim followed by one declaration per track:
+ * the app itself started with the content-mapper switch. A patch is
+ * TypeScript except for its track labels, whose names TypeScript does not
+ * bind, so the mapper hands TypeScript the patch verbatim followed by one
+ * declaration per track:
  *
  *     function __tracks(bass, lead) {
  *         return { bass: (<bass's expression>), lead: (<lead's expression>) };
@@ -12,10 +13,18 @@
  * Each declared name is mapped onto the name inside its label, and each group
  * suffix onto a reference to its group's track, so hover, definition,
  * references and rename asked on a label reach the declaration and come back
- * as positions in the patch.
+ * as positions in the patch. A `$'…'`, which means a pattern but is no
+ * TypeScript, reads as `` $`…` ``, with a diagnostic saying so.
  */
 import ts from 'typescript';
 import { TRACK_BINDING, TRACKS } from '../../shared/dsl/trackLabelBindings';
+import {
+    DOLLAR_QUOTE_CODE,
+    type DollarQuote,
+    dollarQuoteMessage,
+    findDollarQuotes,
+    templateBody,
+} from '../../shared/dsl/dollarQuotes';
 import { analyzeTrackLabels } from '../../shared/dsl/trackLabels';
 import { JsonRpcConnection } from './jsonRpc';
 
@@ -46,6 +55,7 @@ const NAME =
 const LABEL_TEXT =
     Feature.Formatting | Feature.SemanticTokens | Feature.SelectionRanges;
 const VERBATIM = 0;
+const REWRITTEN = 1;
 const IGNORE = 0;
 
 type Mapping = [
@@ -62,6 +72,22 @@ interface Span {
     end: number;
 }
 
+/**
+ * `source` with each `$'…'` written as the template literal it means, so
+ * what is chained on it is checked as a pattern's. Quotes trade for
+ * backticks in place, so no offset moves; a body that would read differently
+ * as a template stays as written.
+ */
+function asTemplates(source: string, quotes: readonly DollarQuote[]): string {
+    let written = source;
+    for (const { start, end, body } of quotes) {
+        if (templateBody(body) === body) {
+            written = `${written.slice(0, start + 1)}\`${body}\`${written.slice(end)}`;
+        }
+    }
+    return written;
+}
+
 export function mapPatch(source: string) {
     const file = ts.createSourceFile(
         'patch.ts',
@@ -71,23 +97,50 @@ export function mapPatch(source: string) {
         ts.ScriptKind.TS,
     );
     const { tracks, errors } = analyzeTrackLabels(ts, file);
+    const quotes = findDollarQuotes(ts, file);
+    const written = asTemplates(source, quotes);
     let text = '';
     const mappings: Mapping[] = [];
+    // The characters the written text changes are mapped one by one, as
+    // what they stand in for rather than copies of it.
+    const changed = new Set<number>();
+    for (let i = 0; i < source.length; i++) {
+        if (written[i] !== source[i]) {
+            changed.add(i);
+        }
+    }
+    const map = (
+        start: number,
+        end: number,
+        kind: number,
+        features: number,
+    ) => {
+        const length = end - start;
+        mappings.push(
+            features === Feature.All
+                ? [text.length, length, start, length, kind]
+                : [text.length, length, start, length, kind, features],
+        );
+        text += written.slice(start, end);
+    };
     const verbatim = (
         start: number,
         end: number,
         features: number = Feature.All,
     ) => {
-        if (end <= start) {
-            return;
+        let from = start;
+        for (let i = start; i < end; i++) {
+            if (changed.has(i)) {
+                if (i > from) {
+                    map(from, i, VERBATIM, features);
+                }
+                map(i, i + 1, REWRITTEN, features);
+                from = i + 1;
+            }
         }
-        const length = end - start;
-        mappings.push(
-            features === Feature.All
-                ? [text.length, length, start, length, VERBATIM]
-                : [text.length, length, start, length, VERBATIM, features],
-        );
-        text += source.slice(start, end);
+        if (end > from) {
+            map(from, end, VERBATIM, features);
+        }
     };
 
     const names: Span[] = tracks.map(({ track, labelStart }) => {
@@ -105,7 +158,7 @@ export function mapPatch(source: string) {
             return { end: start + track.group!.length, start };
         });
 
-    // A label is no name of JavaScript's: only its formatting and coloring
+    // A label is no name of TypeScript's: only its formatting and coloring
     // read it here, and the declarations below answer for its names.
     let at = 0;
     for (const { labelStart, labelEnd } of tracks) {
@@ -123,7 +176,7 @@ export function mapPatch(source: string) {
         const values = tracks
             .map(
                 ({ track, expression }) =>
-                    `${track.name}: (${source.slice(expression.getStart(file), expression.end)})`,
+                    `${track.name}: (${written.slice(expression.getStart(file), expression.end)})`,
             )
             .join(',\n');
         text += `\n;function ${TRACKS}(${parameters}) { return {\n${values}\n}; }`;
@@ -143,12 +196,20 @@ export function mapPatch(source: string) {
     }
 
     return {
-        diagnostics: errors.map((error) => ({
-            code: 1,
-            length: error.end - error.start,
-            messageText: error.message,
-            start: error.start,
-        })),
+        diagnostics: [
+            ...errors.map((error) => ({
+                code: 1,
+                length: error.end - error.start,
+                messageText: error.message,
+                start: error.start,
+            })),
+            ...quotes.map((quote) => ({
+                code: DOLLAR_QUOTE_CODE,
+                length: quote.end - quote.start,
+                messageText: dollarQuoteMessage(quote, source),
+                start: quote.start,
+            })),
+        ],
         // The declarations repeat each track's expression, whose errors the
         // patch's own copy already reports.
         ...(text.length > tailStart
