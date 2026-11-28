@@ -8,7 +8,10 @@ import { describe, expect, test } from 'vitest';
 import ts from 'typescript';
 import schemas from '@modular/core/schemas.json';
 import { buildLibSource } from '../typescriptLibGen';
-import { EDITOR_COMPILER_OPTIONS } from '../../../renderer/components/monaco/compilerOptions';
+import {
+    EDITOR_COMPILER_OPTIONS,
+    isImplicitAnyError,
+} from '../../../renderer/components/monaco/compilerOptions';
 import {
     busSoloDiagnostics,
     groupSuffixDiagnostics,
@@ -81,7 +84,9 @@ function patchDiagnostics(patch: string): string[] {
     const file = program.getSourceFile(PATCH_FILE);
     return format([
         ...program.getSyntacticDiagnostics(file),
-        ...program.getSemanticDiagnostics(file),
+        ...program
+            .getSemanticDiagnostics(file)
+            .filter((d) => !isImplicitAnyError(d.code)),
     ]);
 }
 
@@ -160,6 +165,20 @@ describe('generated DSL lib', () => {
     test('an arithmetic method needs its operand', () => {
         const patchErrors = patchDiagnostics(`out: $sine('c3').add();`);
         expect(patchErrors).toHaveLength(1);
+    });
+
+    test('an empty array takes the type of what it is given, and untyped names are any', () => {
+        expect(
+            patchDiagnostics(`
+                const seqs = [];
+                for (let i = 0; i < 3; i++) seqs.push($('c e g'));
+                out: $sine(seqs).amp($perc(seqs));
+                seqs[0].notAMethod();
+                function voice(s) { return $saw(s); }
+                let later;
+                later = voice('c3');
+            `),
+        ).toEqual([expect.stringContaining("'notAMethod' does not exist")]);
     });
 });
 

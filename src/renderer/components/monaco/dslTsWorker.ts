@@ -29,6 +29,7 @@ import { typescript as ts } from 'monaco-editor/esm/vs/language/typescript/lib/t
 import { TypeScriptWorker } from 'monaco-editor/esm/vs/language/typescript/tsWorker.js';
 import { trackNameError } from '../../../shared/dsl/trackLabels';
 import { declarationNameAt } from './declarationName';
+import { isImplicitAnyError } from './compilerOptions';
 import { isDocsExample, isVisibleFrom } from './docsExampleFiles';
 import {
     collectSignalSites,
@@ -131,7 +132,9 @@ class DslTypeScriptWorker extends TypeScriptWorker {
         }
         const program = this.getLanguageService().getProgram();
         const sourceFile = program?.getSourceFile(fileName);
-        const diagnostics = await super.getSemanticDiagnostics(fileName);
+        const diagnostics = (
+            await super.getSemanticDiagnostics(fileName)
+        ).filter((d) => !isImplicitAnyError(d.code));
         const view = this.view(fileName);
         if (!program || !sourceFile || !view) {
             return diagnostics;
