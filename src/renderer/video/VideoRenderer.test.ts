@@ -346,6 +346,7 @@ describe('VideoRenderer', () => {
             taps.map((tap) => ({
                 sampleRate: 48_000,
                 samples: new Float32Array(1),
+                head: 1,
                 tap,
             }));
 

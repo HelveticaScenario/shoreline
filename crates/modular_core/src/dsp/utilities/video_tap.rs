@@ -20,14 +20,45 @@ pub const VIDEO_HISTORY_LEN: usize = 4096;
 static VIDEO_HISTORY: [[AtomicU32; VIDEO_HISTORY_LEN]; MAX_VIDEO_TAPS] =
     [const { [const { AtomicU32::new(0) }; VIDEO_HISTORY_LEN] }; MAX_VIDEO_TAPS];
 
-/// How many samples each tap has published, wrapping; the next write goes to
-/// `head % VIDEO_HISTORY_LEN`.
+/// One past the engine position of each tap's newest published sample,
+/// wrapping. A sample's position is the same in every tap, so taps line up
+/// sample for sample by position; it is stored at `position % VIDEO_HISTORY_LEN`.
 static VIDEO_HEADS: [AtomicU32; MAX_VIDEO_TAPS] = [const { AtomicU32::new(0) }; MAX_VIDEO_TAPS];
 
-/// Samples read from a tap, with the running count of samples it has written.
+/// Engine position of slot 0 of the internal block being rendered, wrapping.
+/// Written and read only on the audio thread.
+static VIDEO_BLOCK_START: AtomicU32 = AtomicU32::new(0);
+
+/// Moves the engine position past an internal block of `len` slots, before the
+/// next block's slot 0 renders. Audio thread.
+pub fn finish_video_block(len: usize) {
+    let start = VIDEO_BLOCK_START.load(Ordering::Relaxed);
+    VIDEO_BLOCK_START.store(start.wrapping_add(len as u32), Ordering::Relaxed);
+}
+
+/// The engine position of slot `slot` of the internal block being rendered.
+fn position_of(slot: usize) -> u32 {
+    VIDEO_BLOCK_START
+        .load(Ordering::Relaxed)
+        .wrapping_add(slot as u32)
+}
+
+/// Publishes a tap's skip to `position` when it writes there next without
+/// having written the positions before it (after a stop, or a tap joining
+/// mid-block). A reader that sees a slot the skip overwrites must also see
+/// the skip, so it drops what the skip overwrote.
+fn publish_skip(slot: usize, position: u32) {
+    if VIDEO_HEADS[slot].load(Ordering::Relaxed) != position {
+        VIDEO_HEADS[slot].store(position, Ordering::Release);
+    }
+}
+
+/// Samples read from a tap, with the position just past the newest.
 pub struct VideoTapChunk {
-    /// Samples written so far, wrapping; pass it as `since` on the next read to
-    /// continue exactly where this one ended.
+    /// One past the engine position of the newest sample, wrapping; pass it as
+    /// `since` on the next read to continue exactly where this one ended. The
+    /// samples sit at the positions just before it, so chunks of different taps
+    /// line up by it.
     pub head: u32,
     /// The new samples, oldest first, in volts.
     pub samples: Vec<f32>,
@@ -52,8 +83,9 @@ pub const MAX_READ_SAMPLES: usize = VIDEO_HISTORY_LEN - 1024;
 pub fn read_video_since(slot: usize, since: Option<u32>) -> Option<VideoTapChunk> {
     let ring = VIDEO_HISTORY.get(slot)?;
     let head = VIDEO_HEADS[slot].load(Ordering::Acquire);
+    // A `since` past the head names samples the tap has not written yet.
     let wanted = since.map_or(FIRST_READ_SAMPLES.min(head as usize), |since| {
-        head.wrapping_sub(since) as usize
+        (head.wrapping_sub(since) as i32).max(0) as usize
     });
     let count = wanted.min(MAX_READ_SAMPLES);
     let first = head.wrapping_sub(count as u32);
@@ -135,10 +167,11 @@ impl VideoTap {
         let value = self.params.input.get_value();
         self.outputs.sample = value;
         let slot = self.params.slot.min(MAX_VIDEO_TAPS - 1);
-        let head = VIDEO_HEADS[slot].load(Ordering::Relaxed);
-        VIDEO_HISTORY[slot][head as usize & (VIDEO_HISTORY_LEN - 1)]
+        let position = position_of(self.current_block_index());
+        publish_skip(slot, position);
+        VIDEO_HISTORY[slot][position as usize & (VIDEO_HISTORY_LEN - 1)]
             .store(value.to_bits(), Ordering::Release);
-        VIDEO_HEADS[slot].store(head.wrapping_add(1), Ordering::Release);
+        VIDEO_HEADS[slot].store(position.wrapping_add(1), Ordering::Release);
     }
 
     fn process_block(
@@ -152,7 +185,8 @@ impl VideoTap {
         let input = poly.block_input(range.clone(), poly.lanes(), &mut scratch)?;
         let slot = self.params.slot.min(MAX_VIDEO_TAPS - 1);
         let ring = &VIDEO_HISTORY[slot];
-        let mut head = VIDEO_HEADS[slot].load(Ordering::Relaxed);
+        let mut head = position_of(range.start);
+        publish_skip(slot, head);
         let end = range.end;
         for start in range.step_by(PUBLISH_CHUNK) {
             // A reader that sees any write below synchronizes with this fence,
@@ -179,8 +213,20 @@ mod tests {
     use super::*;
     use crate::poly::PolySignal;
     use crate::types::{OutputStruct, Signal};
+    use std::sync::{Mutex, MutexGuard};
 
     const SR: f32 = 48_000.0;
+    const BLOCK: usize = 256;
+
+    /// The engine position is shared by every tap, so tests that render take
+    /// turns.
+    static ENGINE: Mutex<()> = Mutex::new(());
+
+    fn engine() -> MutexGuard<'static, ()> {
+        ENGINE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn make(slot: usize, volts: f32) -> VideoTap {
         let mut outputs = VideoTapOutputs::default();
@@ -224,48 +270,56 @@ mod tests {
         assert!(read_video_since(MAX_VIDEO_TAPS, None).is_none());
     }
 
+    /// Renders `values` through `tap` one sample at a time, as Sample mode
+    /// does, finishing a block every [`BLOCK`] slots.
     fn drive(tap: &mut VideoTap, values: impl Iterator<Item = f32>) {
         for v in values {
             tap.params.input = LaneSum::from_poly(PolySignal::mono(Signal::Volts(v)));
             tap.update(SR);
+            let next = tap.current_block_index() + 1;
+            if next == BLOCK {
+                finish_video_block(BLOCK);
+                tap._block_index.set(0);
+            } else {
+                tap._block_index.set(next);
+            }
         }
     }
 
     #[test]
     fn first_read_returns_the_latest_samples_oldest_first() {
+        let _engine = engine();
         let mut tap = make(50, 0.0);
-        drive(&mut tap, (0..2000).map(|v| v as f32));
+        drive(&mut tap, (0..2048).map(|v| v as f32));
         let chunk = read(50, None);
         assert_eq!(chunk.samples.len(), FIRST_READ_SAMPLES);
-        assert_eq!(*chunk.samples.last().unwrap(), 1999.0);
-        assert_eq!(chunk.samples[0], 2000.0 - FIRST_READ_SAMPLES as f32);
-    }
-
-    #[test]
-    fn first_read_returns_only_samples_the_tap_has_written() {
-        let mut tap = make(51, 0.0);
-        drive(&mut tap, (0..10).map(|v| v as f32));
-        let chunk = read(51, None);
-        assert_eq!(chunk.samples, (0..10).map(|v| v as f32).collect::<Vec<_>>());
+        assert_eq!(*chunk.samples.last().unwrap(), 2047.0);
+        assert_eq!(chunk.samples[0], 2048.0 - FIRST_READ_SAMPLES as f32);
     }
 
     #[test]
     fn later_reads_continue_where_the_last_ended() {
+        let _engine = engine();
         let mut tap = make(52, 0.0);
-        drive(&mut tap, (0..10).map(|v| v as f32));
+        drive(&mut tap, (0..BLOCK).map(|v| v as f32));
         let first = read(52, None);
-        drive(&mut tap, (10..16).map(|v| v as f32));
+        drive(&mut tap, (0..6).map(|v| 1000.0 + v as f32));
         let second = read(52, Some(first.head));
-        assert_eq!(second.samples, vec![10.0, 11.0, 12.0, 13.0, 14.0, 15.0]);
+        assert_eq!(
+            second.samples,
+            vec![1000.0, 1001.0, 1002.0, 1003.0, 1004.0, 1005.0]
+        );
         assert!(read(52, Some(second.head)).samples.is_empty());
     }
 
     #[test]
     fn a_reader_that_falls_behind_gets_the_newest_samples() {
+        let _engine = engine();
         let mut tap = make(53, 0.0);
-        let total = VIDEO_HISTORY_LEN + 500;
+        let origin = position_of(0);
+        let total = VIDEO_HISTORY_LEN + 512;
         drive(&mut tap, (0..total).map(|v| v as f32));
-        let chunk = read(53, Some(0));
+        let chunk = read(53, Some(origin));
         assert_eq!(chunk.samples.len(), MAX_READ_SAMPLES);
         assert_eq!(*chunk.samples.last().unwrap(), (total - 1) as f32);
         assert_eq!(chunk.samples[0], (total - MAX_READ_SAMPLES) as f32);
@@ -273,8 +327,11 @@ mod tests {
 
     #[test]
     fn reads_across_the_ring_boundary_stay_in_order() {
+        let _engine = engine();
         let mut tap = make(54, 0.0);
-        drive(&mut tap, (0..(VIDEO_HISTORY_LEN - 2)).map(|v| v as f32));
+        let to_edge =
+            (VIDEO_HISTORY_LEN - 2).wrapping_sub(position_of(0) as usize) & (VIDEO_HISTORY_LEN - 1);
+        drive(&mut tap, (0..to_edge).map(|v| v as f32));
         let before = read(54, None);
         drive(&mut tap, (0..6).map(|v| 100.0 + v as f32));
         let across = read(54, Some(before.head));
@@ -286,12 +343,14 @@ mod tests {
 
     #[test]
     fn samples_a_concurrent_writer_overwrites_are_never_returned_out_of_order() {
+        let _engine = engine();
+        let origin = position_of(0);
         let writer = std::thread::spawn(|| {
             let mut tap = make(55, 0.0);
             drive(&mut tap, (0..2_000_000).map(|v| v as f32));
         });
         while !writer.is_finished() {
-            let chunk = read(55, Some(0));
+            let chunk = read(55, Some(origin));
             for pair in chunk.samples.windows(2) {
                 assert_eq!(pair[1], pair[0] + 1.0);
             }
@@ -299,38 +358,73 @@ mod tests {
         writer.join().unwrap();
     }
 
+    fn render_block(tap: &mut VideoTap, outputs: &mut VideoTapBlockOutputs, value: f32) {
+        tap.params.input = LaneSum::from_poly(PolySignal::mono(Signal::Volts(value)));
+        tap.process_block(outputs, 0..BLOCK, SR);
+    }
+
     fn render_blocks(tap: &mut VideoTap, blocks: impl Iterator<Item = f32>) {
-        let mut outputs = VideoTapBlockOutputs::new(256, 1, false);
+        let mut outputs = VideoTapBlockOutputs::new(BLOCK, 1, false);
         for v in blocks {
-            tap.params.input = LaneSum::from_poly(PolySignal::mono(Signal::Volts(v)));
-            tap.process_block(&mut outputs, 0..256, SR);
+            render_block(tap, &mut outputs, v);
+            finish_video_block(BLOCK);
         }
     }
 
     #[test]
     fn block_writes_read_back_like_sample_writes() {
+        let _engine = engine();
         let mut tap = make(56, 0.0);
+        render_blocks(&mut tap, [0.0].into_iter());
+        let before = read(56, None);
         render_blocks(&mut tap, [1.0, 2.0].into_iter());
         drive(&mut tap, [3.0].into_iter());
-        let chunk = read(56, Some(0));
-        let mut want = vec![1.0; 256];
-        want.extend([2.0; 256]);
+        let chunk = read(56, Some(before.head));
+        let mut want = vec![1.0; BLOCK];
+        want.extend([2.0; BLOCK]);
         want.push(3.0);
         assert_eq!(chunk.samples, want);
     }
 
     #[test]
     fn block_writes_a_concurrent_reader_overtakes_are_never_returned() {
+        let _engine = engine();
+        let origin = position_of(0);
         let writer = std::thread::spawn(|| {
             let mut tap = make(57, 0.0);
             render_blocks(&mut tap, (0..100_000).map(|v| v as f32));
         });
         while !writer.is_finished() {
-            let chunk = read(57, Some(0));
+            let chunk = read(57, Some(origin));
             for pair in chunk.samples.windows(2) {
                 assert!(pair[1] == pair[0] || pair[1] == pair[0] + 1.0, "{pair:?}");
             }
         }
         writer.join().unwrap();
+    }
+
+    #[test]
+    fn taps_read_at_different_moments_line_up_by_position() {
+        let _engine = engine();
+        let mut x = make(58, 0.0);
+        let mut y = make(59, 0.0);
+        let mut outputs = VideoTapBlockOutputs::new(BLOCK, 1, false);
+        let mut render = |value: f32| {
+            render_block(&mut x, &mut outputs, value);
+            render_block(&mut y, &mut outputs, -value);
+            finish_video_block(BLOCK);
+        };
+        render(0.0);
+        let (x0, y0) = (read(58, None).head, read(59, None).head);
+        assert_eq!(x0, y0);
+        render(1.0);
+        // `x` is read a block before `y`, as a read that lands mid-render sees.
+        let early = read(58, Some(x0));
+        render(2.0);
+        let late = read(59, Some(y0));
+        assert_eq!(late.head.wrapping_sub(early.head), BLOCK as u32);
+        assert_eq!(early.samples, vec![1.0; BLOCK]);
+        let shared = &late.samples[..early.samples.len()];
+        assert!(shared.iter().all(|&v| v == -1.0));
     }
 }

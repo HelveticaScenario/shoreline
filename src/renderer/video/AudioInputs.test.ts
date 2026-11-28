@@ -10,6 +10,7 @@ const history = (tap: number) => ({ samples: 4, tap, trigger: false });
 const chunk = (tap: number) => ({
     sampleRate: 48_000,
     samples: Float32Array.from([1, 2, 3, 4]),
+    head: 4,
     tap,
 });
 

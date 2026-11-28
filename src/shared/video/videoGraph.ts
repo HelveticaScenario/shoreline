@@ -109,6 +109,11 @@ export interface VideoHistory {
 export interface VideoTapSamples {
     tap: number;
     samples: Float32Array;
+    /**
+     * One past the engine position of the newest sample, wrapping at 32 bits.
+     * A position is the same moment in every tap, so taps line up by it.
+     */
+    head: number;
     sampleRate: number;
 }
 

@@ -73,6 +73,7 @@ describe('pullVideo', () => {
         expect(pulled.taps[0].tap).toBe(0);
         expect(pulled.taps[0].sampleRate).toBe(48000);
         expect(Array.from(pulled.taps[0].samples)).toEqual([0.5, 0.25]);
+        expect(pulled.taps[0].head).toBe(2);
     });
 
     it('is running with no samples when the shader reads no audio', () => {

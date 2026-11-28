@@ -8,6 +8,7 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use modular_core::PORT_MAX_LANES;
 use modular_core::PatchGraph;
 use modular_core::dsp::schema;
+use modular_core::dsp::utilities::video_tap;
 use modular_core::dsp::utils::{OUTPUT_FULL_SCALE_VOLTS, SchmittTrigger};
 use modular_core::profiling::{ModuleProfileAccum, ModuleProfileCollection};
 
@@ -3085,6 +3086,7 @@ where
                     // Either way, eager-fill ROOT_CLOCK under THIS callback's
                     // host-time anchor for the samples we will emit.
                     if audio_processor.block_pos >= block_size {
+                        video_tap::finish_video_block(block_size);
                         for module in audio_processor.patch.sampleables.values() {
                             module.start_block();
                         }
@@ -3110,6 +3112,7 @@ where
                         while written < num_frames {
                             // Cross internal block boundary mid-callback.
                             if audio_processor.block_pos >= block_size {
+                                video_tap::finish_video_block(block_size);
                                 for module in audio_processor.patch.sampleables.values() {
                                     module.start_block();
                                 }

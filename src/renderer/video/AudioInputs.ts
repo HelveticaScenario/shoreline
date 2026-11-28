@@ -73,25 +73,25 @@ export class AudioInputs {
     /** Forgets every signal's samples, as when the engine starts playing again. */
     clear(): void {
         this.streams.clear();
+        this.clock.restart();
     }
 
     /** Adds audio samples that have just arrived. */
     push(chunks: VideoTapSamples[]): void {
         const now = performance.now();
-        for (const { tap, samples, sampleRate } of chunks) {
+        for (const { tap, samples, head, sampleRate } of chunks) {
             let stream = this.streams.get(tap);
             if (stream === undefined) {
                 stream = new TapStream(this.clock);
                 this.streams.set(tap, stream);
             }
-            stream.push(samples, sampleRate, now);
+            stream.push(samples, head, sampleRate, now);
         }
     }
 
     /** Whether every signal `program` reads is playing. */
     ready(program: ShaderProgram): boolean {
-        const has = (tap: number) =>
-            this.streams.get(tap)?.backlog !== undefined;
+        const has = (tap: number) => this.streams.get(tap)?.playing === true;
         return (
             program.tapSlots.every(({ tap }) => has(tap)) &&
             program.histories.every(({ tap }) => has(tap))
@@ -99,19 +99,11 @@ export class AudioInputs {
     }
 
     /**
-     * Moves every signal to the wall-clock time `nowMs`. Signals already
-     * playing move first; a signal joining them starts where they are now.
+     * Moves every signal to the wall-clock time `nowMs`. They share one
+     * cursor, so a signal joining the others plays from where they are now.
      */
     advance(nowMs: number): void {
-        let playing: number | undefined;
-        for (const stream of this.streams.values()) {
-            if (stream.backlog === undefined) continue;
-            stream.advance(nowMs);
-            playing ??= stream.backlog;
-        }
-        for (const stream of this.streams.values()) {
-            if (stream.backlog === undefined) stream.advance(nowMs, playing);
-        }
+        this.clock.advance(nowMs);
     }
 
     /**
