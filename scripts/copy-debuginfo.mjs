@@ -87,6 +87,9 @@ if (process.platform === 'darwin') {
     // `modular.pdb` for the `modular` crate (named after the dylib stem,
     // dashes replaced with underscores).
     const pdbSrc = join(tripleDir, 'modular.pdb');
+    const pdbDest = join(crateDir, `${nodeFile}.pdb`);
+    // A .pdb left by an earlier build describes a different binary.
+    rmSync(pdbDest, { force: true });
     if (!existsSync(pdbSrc)) {
         console.warn(`[copy-debuginfo] no .pdb at ${pdbSrc}, skipping`);
         process.exit(0);
@@ -95,10 +98,6 @@ if (process.platform === 'darwin') {
     // (set by the linker at the original build location) then falls back to
     // co-located by binary basename. Co-locate as `<binary>.pdb` so the
     // shipped app works regardless of original build path.
-    const pdbDest = join(crateDir, `${nodeFile}.pdb`);
-    if (existsSync(pdbDest)) {
-        rmSync(pdbDest, { force: true });
-    }
     copyFileSync(pdbSrc, pdbDest);
     console.log(`[copy-debuginfo] copied ${pdbSrc} → ${pdbDest}`);
 } else {

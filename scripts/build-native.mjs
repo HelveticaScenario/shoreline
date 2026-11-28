@@ -7,7 +7,7 @@
 //   release  shipping build: fat LTO (cargo profile `release`)
 //   dev      `yarn start`: release opts without cross-crate LTO, incremental
 //            (profile `dev-opt`)
-//   test     bindings for vitest, e2e and type generation (profile `quick`)
+//   test     bindings for vitest and e2e (profile `quick`)
 //   debug    unoptimised, for a native debugger (profile `dev`)
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -24,15 +24,14 @@ const MODES = {
     debug: { napi: [], dir: 'debug' },
 };
 
-const [modeName, ...rest] = process.argv.slice(2);
+const [modeName, ...features] = process.argv.slice(2);
 const mode = MODES[modeName];
-if (!mode) {
+if (!mode || !features.every((arg) => arg.startsWith('--features='))) {
     console.error(
         `usage: build-native.mjs <${Object.keys(MODES).join('|')}> [--features=...]`,
     );
     process.exit(2);
 }
-const features = rest.filter((arg) => arg.startsWith('--features'));
 
 function run(args, cwd = CRATE_DIR) {
     const result = spawnSync(args[0], args.slice(1), { stdio: 'inherit', cwd });
