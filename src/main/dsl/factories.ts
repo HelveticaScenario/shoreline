@@ -351,8 +351,8 @@ export class DSLContext {
     }
 
     /**
-     * Sets how a drawing param's path becomes the engine's reference, which
-     * carries the file's text; `module` names the module in errors.
+     * Sets how a drawing param's path becomes the engine's reference;
+     * `module` names the module in errors.
      */
     setDrawingResolver(
         resolve: (module: string, path: unknown) => unknown,

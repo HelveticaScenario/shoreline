@@ -658,6 +658,7 @@ pub struct PatchSubmission {
     pub trigger: QueuedTrigger,
     pub update_id: u64,
     pub wav_data: HashMap<String, Arc<modular_core::types::WavData>>,
+    pub drawing_data: HashMap<String, Arc<modular_core::drawing::DrawingTable>>,
     pub transport_meta: Option<TransportMeta>,
     pub reset_clock: bool,
 }
@@ -1836,6 +1837,7 @@ impl AudioState {
             trigger,
             update_id,
             wav_data,
+            drawing_data,
             transport_meta,
             reset_clock,
         } = submission;
@@ -2075,6 +2077,7 @@ impl AudioState {
 
         // Populate wav_data from the cache snapshot
         update.new_patch.wav_data = wav_data;
+        update.new_patch.drawing_data = drawing_data;
 
         // Carry tempo/time-sig to apply time: the meter write and (when $setTempo
         // was called) the Link tempo push happen in apply_patch_update, atomically
@@ -5708,6 +5711,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -5765,6 +5769,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -5844,6 +5849,7 @@ mod tests {
             trigger,
             update_id,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -5927,6 +5933,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -5980,6 +5987,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6014,6 +6022,7 @@ mod tests {
                 trigger,
                 update_id,
                 wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
                 transport_meta: None,
                 reset_clock: false,
             });
@@ -6085,6 +6094,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6146,6 +6156,7 @@ mod tests {
             trigger: QueuedTrigger::NextBar,
             update_id: 2,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6180,6 +6191,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 3,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });

@@ -22,7 +22,7 @@ const OVERLAY_COLOUR = '#ff5ab4';
 const BEAM_COLOUR = '#5aff8c';
 
 /** The most `$svg` reads from one file, in bytes. */
-const DRAWING_LIMIT_BYTES = 4 * 1024 * 1024;
+const DRAWING_LIMIT_BYTES = 64 * 1024 * 1024;
 
 /**
  * Traces a workspace picture into one line drawing, or a video into one
@@ -310,7 +310,7 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                         )}
                         {drawingBytes > DRAWING_LIMIT_BYTES && (
                             <span className="trace-error">
-                                Over the 4 MB $svg reads: trace fewer frames or
+                                Over the 64 MB $svg reads: trace fewer frames or
                                 strokes.
                             </span>
                         )}

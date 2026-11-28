@@ -85,7 +85,7 @@ $scopeXY(pen);
 - **No blending between frames.** Two traced frames have different strokes, so blending point by point is a scramble, not a morph. Hard cuts are what the video shows anyway.
 - `Drawing` holds one table per frame, still 8192 points each: 72 KB a frame with the lift flags, so 300 frames are about 22 MB, made on the main thread when the params deserialize.
 - **Parse cost**, measured: `usvg` reads about 0.11 ms per KB (300 bird-sized frames, 2.6 MB, in 34 ms, before resampling). `$svg` re-reads the text on every patch update. If a long clip makes edits feel slow, `Drawing` keeps finished tables by content hash, the way `WavCache` keeps decoded wavs; I'd measure a real 300-frame clip in the PR before adding that.
-- **Size:** `$svg` reads at most 4 MB, since the file's text goes into the patch. That is about 400 frames of the bird, but a busy frame can be 100 KB. PR 1 keeps the limit; the tool shows the file size and warns past it. Lifting it means loading drawings by path in Rust, as wavs load, which is its own change.
+- **Size:** `$svg` loads drawings by path, as wavs load: the engine traces each file once per change into a cache, and the patch carries only the path and modification time. A file may be up to 64 MB; the tool shows the file size and warns past it.
 - Changelog: `$svg` is unreleased, so this edits its pending `New` entry rather than adding one.
 
 ### Tracing it: the tool (PR 2, built on `feature/trace-tool`)
@@ -95,7 +95,7 @@ $scopeXY(pen);
 - **Controls** added for video: a scrub bar that picks the frame shown and tuned live (the same session as a picture), the frame rate to sample (6, 8, 12, 15, 24; default 12), and in and out points.
 - **Trace all frames:** a batch with a progress bar and Cancel. Each frame gets a fresh session (traced in about 25 ms in dark-lines mode, plus the seek), its path data is kept, and its pixels are dropped. 10 s at 12 fps is about 120 frames, a few seconds.
 - **Coherence:** each frame's stroke order starts where the previous frame's first stroke started (a `from` point in the trace options) instead of the top left, so a loop keeps its start point from frame to frame. The preview and the readout use the union fit, as `$svg` does.
-- **Result preview:** the scope view plays the traced frames at the sampled rate, each frame drawn through `$svg`'s parser, and the readout shows frame count, file size against the 4 MB limit, and the slowest frame's trace time.
+- **Result preview:** the scope view plays the traced frames at the sampled rate, each frame drawn through `$svg`'s parser, and the readout shows frame count, file size against the 64 MB limit, and the slowest frame's trace time.
 - **Saving** writes `<name>.trace.svg` with `data-fps`, and offers a snippet whose `frame` is a `$ramp` at one cycle per clip length, ranged to the clip's seconds.
 
 ### Decided

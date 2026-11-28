@@ -76,11 +76,17 @@ export declare class Synthesizer {
    */
   loadMediaAudio(path: string): WavLoadInfo | null
   /**
+   * Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
+   * (`builtin/...`) path, into the cache unless it is there unchanged. The
+   * returned reference names it in a patch.
+   */
+  loadDrawing(path: string): DrawingLoadInfo
+  /**
    * The DX7 voices of a `.syx` file, in file order. `path` is a workspace
    * (`/...`) or bundled (`builtin/...`) path.
    */
   loadSyx(path: string): Array<SyxVoiceInfo>
-  /** Set the workspace root directory for WAV file loading. */
+  /** Set the workspace root directory that WAV files and drawings load from. */
   setWavWorkspace(workspacePath: string): void
   /**
    * Set the folder holding the assets bundled with the app, which
@@ -383,6 +389,13 @@ export interface DeviceReport {
    * again.
    */
   outputLost: boolean
+}
+
+/** A traced drawing's reference for the patch. */
+export interface DrawingLoadInfo {
+  path: string
+  /** File modification time, epoch milliseconds. */
+  mtime: number
 }
 
 export interface FramesPreview {

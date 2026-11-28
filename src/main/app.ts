@@ -83,7 +83,6 @@ import { serializeForIPC } from './serializeForIPC';
 import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
 import { builtinAssetsDir } from './builtinAssetsDir';
-import { readDrawingFile } from './drawingFile';
 import {
     closeTraceSession,
     openTraceSession,
@@ -1138,12 +1137,9 @@ registerIPCHandler(
                     synth.loadMediaAudio(mediaPath),
                 ),
                 loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
-                readDrawing: (drawingPath) =>
-                    readDrawingFile(
-                        drawingPath,
-                        currentWorkspaceRoot,
-                        builtinAssetsDir(),
-                    ),
+                loadDrawing: inWavWorkspace((drawingPath) =>
+                    synth.loadDrawing(drawingPath),
+                ),
                 loadSyx,
             });
             patch.moduleIdRemaps = [];
