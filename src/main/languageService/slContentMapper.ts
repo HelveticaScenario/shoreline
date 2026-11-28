@@ -25,6 +25,10 @@ import {
     findDollarQuotes,
     templateBody,
 } from '../../shared/dsl/dollarQuotes';
+import {
+    desugarInlineBindings,
+    PatchOffsets,
+} from '../../shared/dsl/inlineBindings';
 import { analyzeTrackLabels } from '../../shared/dsl/trackLabels';
 import { JsonRpcConnection } from './jsonRpc';
 
@@ -88,7 +92,8 @@ function asTemplates(source: string, quotes: readonly DollarQuote[]): string {
     return written;
 }
 
-export function mapPatch(source: string) {
+/** The mapping of desugared text, as if it were the patch. */
+function mapDesugared(source: string) {
     const file = ts.createSourceFile(
         'patch.ts',
         source,
@@ -223,6 +228,54 @@ export function mapPatch(source: string) {
         extension: '.mts',
         mappings,
         text,
+    };
+}
+
+/** The inline-binding diagnostic's code; outside TypeScript's own range. */
+const INLINE_BINDING_CODE = 90003;
+
+/**
+ * The TypeScript `source` reads as, mapped back onto `source`: its inline
+ * bindings hoisted (see inlineBindings.ts), then its labels and quotes read.
+ */
+export function mapPatch(source: string) {
+    const desugared = desugarInlineBindings(ts, source);
+    const mapped = mapDesugared(desugared.text);
+    const offsets = new PatchOffsets(desugared.segments);
+    return {
+        ...mapped,
+        diagnostics: [
+            ...mapped.diagnostics.flatMap((d) => {
+                const span = offsets.spanToPatch(d.start, d.start + d.length);
+                return span
+                    ? [
+                          {
+                              ...d,
+                              length: span.end - span.start,
+                              start: span.start,
+                          },
+                      ]
+                    : [];
+            }),
+            ...desugared.errors.map((error) => ({
+                code: INLINE_BINDING_CODE,
+                length: error.end - error.start,
+                messageText: error.message,
+                start: error.start,
+            })),
+        ],
+        // Text written for the bindings maps to nothing in the patch.
+        mappings: mapped.mappings.flatMap(
+            ([virtual, length, original, , kind, features]): Mapping[] =>
+                offsets
+                    .copiedIn(original, original + length)
+                    .map(({ start, length: run, source: at }) => {
+                        const from = virtual + start - original;
+                        return features === undefined
+                            ? [from, run, at, run, kind]
+                            : [from, run, at, run, kind, features];
+                    }),
+        ),
     };
 }
 

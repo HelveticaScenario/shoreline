@@ -1,0 +1,603 @@
+/**
+ * Inline bindings: `name := value` binds `name` to `value` where it is
+ * written, as `$sine(seq := $`c e`).amp($perc(seq))` does, and the name is
+ * read from there to the end of its scope. `name: Type := value` gives the
+ * name a type. A patch with bindings runs, and is type-checked, as the
+ * TypeScript it means: each binding hoisted to a `const` just before its
+ * statement, in the order the values finish, and replaced by its name.
+ *
+ *     $sine(seq := $`c e`).amp($perc(seq))
+ *
+ * reads as
+ *
+ *     const seq = $`c e`;
+ *     $sine(seq).amp($perc(seq))
+ *
+ * At the start of a statement, `name:` is a track label, so `out: seq := x`
+ * labels a track `out` and binds `seq`. A binding inside a function, or in a
+ * branch only some runs take, is reported rather than hoisted.
+ */
+import type * as TS from 'typescript';
+
+export interface InlineBinding {
+    /** The span of the bound name. */
+    nameStart: number;
+    nameEnd: number;
+    /** The span of the type the name is given, when it has one. */
+    type: { start: number; end: number } | null;
+    /** The span of the bound value. */
+    valueStart: number;
+    valueEnd: number;
+    /** Offset of the statement the binding is hoisted before. */
+    statementStart: number;
+}
+
+export interface BindingError {
+    start: number;
+    end: number;
+    message: string;
+    /** Where the refused binding's value starts, when it has one: the patch
+     *  reads as the value alone there. */
+    valueStart: number | null;
+}
+
+/** A run of the desugared text: copied from the patch, or written for it. */
+export interface Segment {
+    /** Offset of the run in the desugared text. */
+    start: number;
+    length: number;
+    /** Offset the run copies in the patch, or null for written text. */
+    source: number | null;
+}
+
+export interface Desugared {
+    /** The TypeScript the patch means. */
+    text: string;
+    /** Every run of `text`, in order. */
+    segments: Segment[];
+    bindings: InlineBinding[];
+    errors: BindingError[];
+}
+
+const UNSUPPORTED_IN_FUNCTION =
+    'Inline bindings (`:=`) are not supported inside a function or arrow function yet; bind the value with `const` there.';
+const UNSUPPORTED_IN_BRANCH =
+    'Inline bindings (`:=`) are not supported inside `?:`, `&&`, `||` or `??` yet: the value would be made whichever way the patch goes.';
+const UNSUPPORTED_IN_LOOP_HEAD =
+    "Inline bindings (`:=`) are not supported in a loop's header yet.";
+const UNSUPPORTED_WITHOUT_BRACES =
+    'Inline bindings (`:=`) are not supported in a statement without braces around it yet.';
+const NOT_A_NAME = '`:=` binds a name: write `name := value`.';
+
+/** A `:=` the scanner found, and the name and type a binding reading gives it. */
+interface Operator {
+    /** Offset of the `:`; the `=` follows it. */
+    at: number;
+    /** The name just before it, when there is one. */
+    name: { start: number; end: number } | null;
+    /** A `name: Type` before it, when the tokens read as one. */
+    typed: {
+        name: { start: number; end: number };
+        type: { start: number; end: number };
+    } | null;
+}
+
+interface Token {
+    kind: TS.SyntaxKind;
+    start: number;
+    end: number;
+}
+
+/** The patch's tokens, strings, templates, comments and regexes whole. */
+function tokensOf(ts: typeof TS, source: string): Token[] {
+    const scanner = ts.createScanner(
+        ts.ScriptTarget.Latest,
+        true,
+        ts.LanguageVariant.Standard,
+        source,
+    );
+    const tokens: Token[] = [];
+    // Each open `{`, true when it opens a template's `${`.
+    const braces: boolean[] = [];
+    const endsValue = (kind: TS.SyntaxKind | undefined) =>
+        kind === ts.SyntaxKind.Identifier ||
+        kind === ts.SyntaxKind.CloseParenToken ||
+        kind === ts.SyntaxKind.CloseBracketToken ||
+        kind === ts.SyntaxKind.CloseBraceToken ||
+        kind === ts.SyntaxKind.NumericLiteral ||
+        kind === ts.SyntaxKind.StringLiteral ||
+        kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral ||
+        kind === ts.SyntaxKind.TemplateTail ||
+        kind === ts.SyntaxKind.ThisKeyword ||
+        kind === ts.SyntaxKind.TrueKeyword ||
+        kind === ts.SyntaxKind.FalseKeyword ||
+        kind === ts.SyntaxKind.NullKeyword;
+    for (;;) {
+        let kind = scanner.scan();
+        if (kind === ts.SyntaxKind.EndOfFileToken) {
+            return tokens;
+        }
+        if (kind === ts.SyntaxKind.OpenBraceToken) {
+            braces.push(false);
+        } else if (kind === ts.SyntaxKind.TemplateHead) {
+            braces.push(true);
+        } else if (kind === ts.SyntaxKind.CloseBraceToken) {
+            if (braces.pop()) {
+                kind = scanner.reScanTemplateToken(false);
+                if (kind === ts.SyntaxKind.TemplateMiddle) {
+                    braces.push(true);
+                }
+            }
+        } else if (
+            (kind === ts.SyntaxKind.SlashToken ||
+                kind === ts.SyntaxKind.SlashEqualsToken) &&
+            !endsValue(tokens.at(-1)?.kind)
+        ) {
+            kind = scanner.reScanSlashToken();
+        }
+        tokens.push({
+            end: scanner.getTokenEnd(),
+            kind,
+            start: scanner.getTokenStart(),
+        });
+    }
+}
+
+const OPENERS = new Set<number>();
+const CLOSERS = new Set<number>();
+
+/** Every `:=` in `source`, read from its tokens. */
+function operatorsOf(ts: typeof TS, source: string): Operator[] {
+    if (OPENERS.size === 0) {
+        OPENERS.add(ts.SyntaxKind.OpenParenToken);
+        OPENERS.add(ts.SyntaxKind.OpenBracketToken);
+        OPENERS.add(ts.SyntaxKind.OpenBraceToken);
+        OPENERS.add(ts.SyntaxKind.LessThanToken);
+        CLOSERS.add(ts.SyntaxKind.CloseParenToken);
+        CLOSERS.add(ts.SyntaxKind.CloseBracketToken);
+        CLOSERS.add(ts.SyntaxKind.CloseBraceToken);
+        CLOSERS.add(ts.SyntaxKind.GreaterThanToken);
+    }
+    if (!source.includes(':=')) {
+        return [];
+    }
+    const tokens = tokensOf(ts, source);
+    const operators: Operator[] = [];
+    const isName = (token: Token | undefined) =>
+        token?.kind === ts.SyntaxKind.Identifier;
+    for (let i = 0; i + 1 < tokens.length; i++) {
+        const colon = tokens[i];
+        const equals = tokens[i + 1];
+        if (
+            colon.kind !== ts.SyntaxKind.ColonToken ||
+            equals.kind !== ts.SyntaxKind.EqualsToken ||
+            equals.start !== colon.end
+        ) {
+            continue;
+        }
+        const before = tokens[i - 1];
+        const name = isName(before)
+            ? { end: before.end, start: before.start }
+            : null;
+        // A type runs back to a `:` at its own depth after a name.
+        let typed: Operator['typed'] = null;
+        let depth = 0;
+        for (let j = i - 1; j > 0; j--) {
+            const { kind } = tokens[j];
+            if (CLOSERS.has(kind)) {
+                depth++;
+            } else if (OPENERS.has(kind)) {
+                if (--depth < 0) {
+                    break;
+                }
+            } else if (
+                depth === 0 &&
+                (kind === ts.SyntaxKind.CommaToken ||
+                    kind === ts.SyntaxKind.SemicolonToken ||
+                    kind === ts.SyntaxKind.EqualsToken)
+            ) {
+                break;
+            } else if (
+                depth === 0 &&
+                kind === ts.SyntaxKind.ColonToken &&
+                isName(tokens[j - 1])
+            ) {
+                if (j < i - 1) {
+                    typed = {
+                        name: {
+                            end: tokens[j - 1].end,
+                            start: tokens[j - 1].start,
+                        },
+                        type: { end: before.end, start: tokens[j + 1].start },
+                    };
+                }
+                break;
+            }
+        }
+        operators.push({ at: colon.start, name, typed });
+    }
+    return operators;
+}
+
+/**
+ * `source` with each `:=` read as plain assignment, column for column: a
+ * typed binding's `: Type :` blanked, any other `:=` as ` =`.
+ */
+function assignmentText(
+    source: string,
+    operators: readonly Operator[],
+    typed: ReadonlySet<Operator>,
+): string {
+    let text = '';
+    let at = 0;
+    for (const operator of operators) {
+        const from =
+            typed.has(operator) && operator.typed
+                ? operator.typed.name.end
+                : operator.at;
+        text += source.slice(at, from);
+        text += `${' '.repeat(operator.at + 1 - from)}=`;
+        at = operator.at + 2;
+    }
+    return text + source.slice(at);
+}
+
+/** The assignment whose `=` sits at `equals`, if the parse has one. */
+function assignmentAt(
+    ts: typeof TS,
+    file: TS.SourceFile,
+    equals: number,
+): TS.BinaryExpression | undefined {
+    let found: TS.BinaryExpression | undefined;
+    const visit = (node: TS.Node): void => {
+        if (found || node.getStart(file) > equals || node.end <= equals) {
+            return;
+        }
+        if (
+            ts.isBinaryExpression(node) &&
+            node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            node.operatorToken.getStart(file) === equals
+        ) {
+            found = node;
+            return;
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(file);
+    return found;
+}
+
+/** Whether a typed reading of `operator` is a binding, not a label or a key. */
+function readsTyped(
+    ts: typeof TS,
+    file: TS.SourceFile,
+    operator: Operator,
+): boolean {
+    const assignment = assignmentAt(ts, file, operator.at + 1);
+    if (
+        !assignment ||
+        !ts.isIdentifier(assignment.left) ||
+        assignment.left.getStart(file) !== operator.typed!.name.start
+    ) {
+        return false;
+    }
+    // A whole statement's `name:` is a track label; an object's, its key.
+    const parent = assignment.parent;
+    if (
+        (ts.isExpressionStatement(parent) &&
+            parent.expression === assignment) ||
+        ts.isShorthandPropertyAssignment(parent) ||
+        ts.isObjectLiteralExpression(parent)
+    ) {
+        return false;
+    }
+    // The reading parses cleanly across its statement: a ternary's `a : b`
+    // read as `a` typed `b` leaves the ternary without its `:`.
+    let statement: TS.Node = assignment;
+    while (!ts.isSourceFile(statement.parent) && !ts.isStatement(statement)) {
+        statement = statement.parent;
+    }
+    const start = statement.getStart(file);
+    const { parseDiagnostics } = file as unknown as {
+        parseDiagnostics: readonly TS.Diagnostic[];
+    };
+    return !parseDiagnostics.some(
+        (d) => d.start! >= start && d.start! <= statement.end,
+    );
+}
+
+/** The statement `assignment` is hoisted before, or why it cannot be. */
+function hoistTarget(
+    ts: typeof TS,
+    assignment: TS.Node,
+): { statement: TS.Statement } | { error: string } {
+    for (let node = assignment.parent; node; node = node.parent) {
+        if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
+            return { error: UNSUPPORTED_IN_FUNCTION };
+        }
+    }
+    let node: TS.Node = assignment;
+    while (!ts.isStatement(node) || ts.isBlock(node)) {
+        const parent = node.parent;
+        if (
+            (ts.isConditionalExpression(parent) && node !== parent.condition) ||
+            (ts.isBinaryExpression(parent) &&
+                node === parent.right &&
+                (parent.operatorToken.kind ===
+                    ts.SyntaxKind.AmpersandAmpersandToken ||
+                    parent.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+                    parent.operatorToken.kind ===
+                        ts.SyntaxKind.QuestionQuestionToken))
+        ) {
+            return { error: UNSUPPORTED_IN_BRANCH };
+        }
+        if (
+            ts.isIterationStatement(parent, false) &&
+            !(
+                (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) &&
+                node === parent.expression
+            )
+        ) {
+            return { error: UNSUPPORTED_IN_LOOP_HEAD };
+        }
+        node = parent;
+    }
+    // A track label goes with its statement: the binding comes before both.
+    while (ts.isLabeledStatement(node.parent)) {
+        node = node.parent;
+    }
+    const container = node.parent;
+    return ts.isSourceFile(container) ||
+        ts.isBlock(container) ||
+        ts.isCaseOrDefaultClause(container)
+        ? { statement: node as TS.Statement }
+        : { error: UNSUPPORTED_WITHOUT_BRACES };
+}
+
+/** Every inline binding in `source`, and why any `:=` is not one. */
+export function findInlineBindings(
+    ts: typeof TS,
+    source: string,
+): { bindings: InlineBinding[]; errors: BindingError[] } {
+    const operators = operatorsOf(ts, source);
+    if (operators.length === 0) {
+        return { bindings: [], errors: [] };
+    }
+    // Read every `:=` that can be typed as typed, and back off each reading
+    // the parse refuses.
+    const typed = new Set(operators.filter((o) => o.typed));
+    let file: TS.SourceFile;
+    for (;;) {
+        file = ts.createSourceFile(
+            'patch.ts',
+            assignmentText(source, operators, typed),
+            ts.ScriptTarget.Latest,
+            true,
+            ts.ScriptKind.TS,
+        );
+        const refused = [...typed].filter((o) => !readsTyped(ts, file, o));
+        if (refused.length === 0) {
+            break;
+        }
+        for (const operator of refused) {
+            typed.delete(operator);
+        }
+    }
+
+    const bindings: InlineBinding[] = [];
+    const errors: BindingError[] = [];
+    for (const operator of operators) {
+        const assignment = assignmentAt(ts, file, operator.at + 1);
+        const name = typed.has(operator) ? operator.typed!.name : operator.name;
+        if (
+            !assignment ||
+            !name ||
+            !ts.isIdentifier(assignment.left) ||
+            assignment.left.getStart(file) !== name.start
+        ) {
+            errors.push({
+                end: operator.at + 2,
+                message: NOT_A_NAME,
+                start: operator.at,
+                valueStart: null,
+            });
+            continue;
+        }
+        const target = hoistTarget(ts, assignment);
+        if ('error' in target) {
+            errors.push({
+                end: assignment.end,
+                message: target.error,
+                start: name.start,
+                valueStart: assignment.right.getStart(file),
+            });
+            continue;
+        }
+        bindings.push({
+            nameEnd: name.end,
+            nameStart: name.start,
+            statementStart: target.statement.getStart(file),
+            type: typed.has(operator) ? operator.typed!.type : null,
+            valueEnd: assignment.right.end,
+            valueStart: assignment.right.getStart(file),
+        });
+    }
+    return { bindings, errors };
+}
+
+/** The TypeScript `source` means, its bindings hoisted (see the header). */
+export function desugarInlineBindings(
+    ts: typeof TS,
+    source: string,
+): Desugared {
+    const { bindings, errors } = findInlineBindings(ts, source);
+    if (bindings.length === 0 && errors.length === 0) {
+        return {
+            bindings,
+            errors,
+            segments:
+                source.length > 0
+                    ? [{ length: source.length, source: 0, start: 0 }]
+                    : [],
+            text: source,
+        };
+    }
+    let text = '';
+    const segments: Segment[] = [];
+    const write = (written: string) => {
+        if (written.length > 0) {
+            segments.push({
+                length: written.length,
+                source: null,
+                start: text.length,
+            });
+            text += written;
+        }
+    };
+    const copy = (start: number, end: number) => {
+        if (end > start) {
+            const last = segments.at(-1);
+            if (
+                last?.source !== null &&
+                last !== undefined &&
+                last.source + last.length === start &&
+                last.start + last.length === text.length
+            ) {
+                last.length += end - start;
+            } else {
+                segments.push({
+                    length: end - start,
+                    source: start,
+                    start: text.length,
+                });
+            }
+            text += source.slice(start, end);
+        }
+    };
+    // A refused binding reads as its value alone.
+    const refused = errors.filter((e) => e.valueStart !== null);
+    /** `[start, end)` of the patch, each binding in it read as its name. */
+    const render = (start: number, end: number) => {
+        let at = start;
+        const cuts = [
+            ...bindings.map((b) => ({
+                end: b.valueEnd,
+                keep: b.nameEnd,
+                start: b.nameStart,
+            })),
+            ...refused.map((e) => ({
+                end: e.valueStart!,
+                keep: e.start,
+                start: e.start,
+            })),
+        ].sort((a, b) => a.start - b.start);
+        for (const cut of cuts) {
+            if (cut.start < at || cut.end > end) {
+                continue;
+            }
+            copy(at, cut.keep);
+            at = cut.end;
+        }
+        copy(at, end);
+    };
+
+    const byStatement = new Map<number, InlineBinding[]>();
+    for (const binding of bindings) {
+        const group = byStatement.get(binding.statementStart) ?? [];
+        group.push(binding);
+        byStatement.set(binding.statementStart, group);
+    }
+    let at = 0;
+    for (const statementStart of [...byStatement.keys()].sort(
+        (a, b) => a - b,
+    )) {
+        render(at, statementStart);
+        // A value is hoisted once every binding inside it is.
+        const group = byStatement
+            .get(statementStart)!
+            .sort((a, b) => a.valueEnd - b.valueEnd);
+        for (const binding of group) {
+            write('const ');
+            copy(binding.nameStart, binding.nameEnd);
+            if (binding.type) {
+                write(': ');
+                copy(binding.type.start, binding.type.end);
+            }
+            write(' = ');
+            render(binding.valueStart, binding.valueEnd);
+            write(';\n');
+        }
+        at = statementStart;
+    }
+    render(at, source.length);
+    return { bindings, errors, segments, text };
+}
+
+/**
+ * Offsets in desugared text read back as the patch's. A position in a run
+ * written for the patch has no offset of the patch's.
+ */
+export class PatchOffsets {
+    constructor(private readonly segments: readonly Segment[]) {}
+
+    /** The run `offset` falls in; an offset at a run's end is that run's. */
+    private segmentAt(offset: number): Segment | undefined {
+        let low = 0;
+        let high = this.segments.length - 1;
+        while (low <= high) {
+            const mid = (low + high) >> 1;
+            const segment = this.segments[mid];
+            if (offset < segment.start) {
+                high = mid - 1;
+            } else if (offset > segment.start + segment.length) {
+                low = mid + 1;
+            } else {
+                // At a boundary, the copied run of the two.
+                const next = this.segments[mid + 1];
+                return offset === segment.start + segment.length &&
+                    segment.source === null &&
+                    next?.start === offset
+                    ? next
+                    : segment;
+            }
+        }
+        return undefined;
+    }
+
+    /** The patch span `[start, end)` copies, or null unless one run copies it all. */
+    spanToPatch(
+        start: number,
+        end: number,
+    ): { start: number; end: number } | null {
+        const segment = this.segmentAt(start);
+        if (
+            !segment ||
+            segment.source === null ||
+            end > segment.start + segment.length
+        ) {
+            return null;
+        }
+        const from = segment.source + start - segment.start;
+        return { end: from + end - start, start: from };
+    }
+
+    /** The copied runs in `[start, end)`, each with the patch offset it copies. */
+    copiedIn(
+        start: number,
+        end: number,
+    ): { start: number; length: number; source: number }[] {
+        return this.segments.flatMap((segment) => {
+            const from = Math.max(start, segment.start);
+            const to = Math.min(end, segment.start + segment.length);
+            return segment.source !== null && to > from
+                ? [
+                      {
+                          length: to - from,
+                          source: segment.source + from - segment.start,
+                          start: from,
+                      },
+                  ]
+                : [];
+        });
+    }
+}

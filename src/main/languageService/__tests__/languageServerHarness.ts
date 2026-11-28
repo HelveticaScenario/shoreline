@@ -35,6 +35,8 @@ export interface TestServer {
     open(text: string): Promise<string>;
     /** The server's diagnostics for an open buffer. */
     diagnostics(uri: string): Promise<Diagnostic[]>;
+    /** Asks the server `method` with `params`. */
+    request<T>(method: string, params: unknown): Promise<T>;
     close(): Promise<void>;
 }
 
@@ -103,6 +105,7 @@ export async function startServer(): Promise<TestServer> {
             }>('textDocument/diagnostic', { textDocument: { uri } });
             return report.items;
         },
+        request: (method, params) => connection.sendRequest(method, params),
         async close() {
             session.close();
             const exited = new Promise((resolve) => child.on('exit', resolve));
