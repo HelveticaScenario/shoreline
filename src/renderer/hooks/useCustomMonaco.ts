@@ -1,12 +1,10 @@
 import { loader } from '@monaco-editor/react/dist';
-import type * as css from '@codingame/monaco-vscode-standalone-css-language-features';
 import type * as json from '@codingame/monaco-vscode-standalone-json-language-features';
 import type * as monaco_editor from 'monaco-editor';
 import { useEffect, useState } from 'react';
 
 /** The editor API with the language namespaces of their own packages. */
 export type Monaco = typeof monaco_editor & {
-    css: typeof css;
     json: typeof json;
 };
 

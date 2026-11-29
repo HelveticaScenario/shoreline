@@ -97,7 +97,6 @@
     "dependencies": {
         "@codingame/monaco-vscode-api": "37.6.1",
         "@codingame/monaco-vscode-files-service-override": "37.6.1",
-        "@codingame/monaco-vscode-standalone-css-language-features": "37.6.1",
         "@codingame/monaco-vscode-standalone-json-language-features": "37.6.1",
         "@codingame/monaco-vscode-standalone-languages": "37.6.1",
         "@fontsource/anonymous-pro": "^5.3.0",

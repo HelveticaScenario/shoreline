@@ -698,18 +698,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@codingame/monaco-vscode-standalone-css-language-features@npm:37.6.1":
-  version: 37.6.1
-  resolution: "@codingame/monaco-vscode-standalone-css-language-features@npm:37.6.1"
-  dependencies:
-    monaco-editor: "npm:@codingame/monaco-vscode-editor-api@37.6.1"
-    vscode-css-languageservice: "npm:6.2.14"
-    vscode-languageserver-textdocument: "npm:1.0.12"
-    vscode-languageserver-types: "npm:3.17.5"
-  checksum: 10c0/4c92dcafc5bbde7b7834f9f317c31898b8379c337f356a823d6e26615ac8f10c381d25e0d1be44b47f26fe6b9d7194ee2151eca8c51169957a541b853cde16c9
-  languageName: node
-  linkType: hard
-
 "@codingame/monaco-vscode-standalone-json-language-features@npm:37.6.1":
   version: 37.6.1
   resolution: "@codingame/monaco-vscode-standalone-json-language-features@npm:37.6.1"
@@ -2449,7 +2437,6 @@ __metadata:
     "@babel/core": "npm:^7.29.0"
     "@codingame/monaco-vscode-api": "npm:37.6.1"
     "@codingame/monaco-vscode-files-service-override": "npm:37.6.1"
-    "@codingame/monaco-vscode-standalone-css-language-features": "npm:37.6.1"
     "@codingame/monaco-vscode-standalone-json-language-features": "npm:37.6.1"
     "@codingame/monaco-vscode-standalone-languages": "npm:37.6.1"
     "@electron-forge/cli": "npm:^7.10.2"
@@ -12364,18 +12351,6 @@ __metadata:
   bin:
     vitest: ./vitest.mjs
   checksum: 10c0/c3f9ac564025fba9f2d6058e22fb1a97747cd9efaa2fd6f210855d3775654d30e1da55054dddfcf1f788f00d47edd54b8cb7d22f78209510413cf9c84e168141
-  languageName: node
-  linkType: hard
-
-"vscode-css-languageservice@npm:6.2.14":
-  version: 6.2.14
-  resolution: "vscode-css-languageservice@npm:6.2.14"
-  dependencies:
-    "@vscode/l10n": "npm:^0.0.18"
-    vscode-languageserver-textdocument: "npm:^1.0.11"
-    vscode-languageserver-types: "npm:3.17.5"
-    vscode-uri: "npm:^3.0.8"
-  checksum: 10c0/875b4e9e23a97291a5b032dfd33d16a50c1f4594e53059e3af9ceca0a23132c9a123f40ab1c8b2ab379c92b26f47d773d48114d1dbf43b17c7392dd3a73ba317
   languageName: node
   linkType: hard
 
