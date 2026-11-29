@@ -91,7 +91,7 @@ export function FormatterSettingsTab({
                 <label className="settings-toggle">
                     <input
                         type="checkbox"
-                        checked={prettier.wetOnSameLine ?? true}
+                        checked={resolvePrettierOptions(prettier).wetOnSameLine}
                         onChange={(e) =>
                             updatePrettier({ wetOnSameLine: e.target.checked })
                         }
