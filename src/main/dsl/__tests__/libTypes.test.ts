@@ -20,7 +20,7 @@ import {
 } from '../../../renderer/components/monaco/trackLabelBindings';
 
 const LIB_FILE = '/modular/dsl-lib.d.ts';
-const PATCH_FILE = '/modular/patch.js';
+const PATCH_FILE = '/modular/patch.mts';
 
 const libSource = buildLibSource(schemas);
 
@@ -187,7 +187,7 @@ describe('track labels in the editor', () => {
     const labelErrors = (patch: string): string[] => {
         const lines = patch.split('\n').length;
         return patchDiagnostics(trackLabelView(ts, patch).text).filter((d) => {
-            const at = /^\/modular\/patch\.js:(\d+):/.exec(d);
+            const at = /^\/modular\/patch\.mts:(\d+):/.exec(d);
             return at !== null && Number(at[1]) <= lines;
         });
     };

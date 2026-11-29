@@ -9,8 +9,7 @@ export function applyDslLibToMonaco(monaco: Monaco, libSource: string) {
     }
 
     const ts = monaco.typescript;
-    const jsDefaults = ts.typescriptDefaults;
-    const extraLib = jsDefaults.addExtraLib(
+    const extraLib = ts.typescriptDefaults.addExtraLib(
         libSource,
         'file:///modular/dsl-lib.d.ts',
     );

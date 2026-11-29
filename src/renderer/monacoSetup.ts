@@ -21,7 +21,7 @@ import type { Monaco } from './hooks/useCustomMonaco';
 import { registerModelFileSystem } from './modelFileSystem';
 
 function getWorker(_: string, label: string): Worker {
-    if (label === 'typescript' || label === 'javascript') {
+    if (label === 'typescript') {
         return new tsWorker();
     }
     if (label === 'json') {
@@ -43,15 +43,11 @@ export async function startMonaco(): Promise<Monaco> {
     registerModelFileSystem();
     // Prettier formats patches. A second formatter would have the editor ask
     // which to use, through a service this build leaves out.
-    for (const defaults of [
-        typescript.javascriptDefaults,
-        typescript.typescriptDefaults,
-    ]) {
-        defaults.setModeConfiguration({
-            ...defaults.modeConfiguration,
-            documentRangeFormattingEdits: false,
-            onTypeFormattingEdits: false,
-        });
-    }
+    const defaults = typescript.typescriptDefaults;
+    defaults.setModeConfiguration({
+        ...defaults.modeConfiguration,
+        documentRangeFormattingEdits: false,
+        onTypeFormattingEdits: false,
+    });
     return { ...editorApi, json, typescript };
 }

@@ -6,7 +6,7 @@ import electronAPI from '../../electronAPI';
 import { apiIndexFor } from '../../dsl/apiSignatures';
 import { applyMonacoTheme } from '../monaco/theme';
 import { configureJsonBuffers } from '../monaco/jsonBuffers';
-import { setupMonacoJavascript } from '../monaco/monacoLanguage';
+import { setupPatchLanguage } from '../monaco/monacoLanguage';
 import { registerDslFormattingProvider } from '../monaco/formattingProvider';
 import { registerMidiCompletionProvider } from '../monaco/midiCompletionProvider';
 import { registerWorkspacePathCompletionProvider } from '../monaco/workspacePathCompletion';
@@ -64,7 +64,7 @@ export function useMonacoRegistrations({
         if (!monaco || !libSource) {
             return;
         }
-        return setupMonacoJavascript(monaco, libSource, {
+        return setupPatchLanguage(monaco, libSource, {
             quotes: () => currentFormat().options.quotes,
             schemas,
         });

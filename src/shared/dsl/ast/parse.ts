@@ -43,3 +43,15 @@ export function parseTransient(source: string): ts.SourceFile {
         ts.ScriptKind.TS,
     );
 }
+
+/** Parse errors of an already parsed `file`. */
+export function parseErrors(
+    file: ts.SourceFile,
+): readonly ts.DiagnosticWithLocation[] {
+    // The parser's own error list: what a Program's syntactic diagnostics
+    // return, without building a Program.
+    return (
+        (file as unknown as { parseDiagnostics?: ts.DiagnosticWithLocation[] })
+            .parseDiagnostics ?? []
+    );
+}

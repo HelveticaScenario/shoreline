@@ -11,11 +11,9 @@ import type * as TS from 'typescript';
  * stays global.
  */
 export const EDITOR_COMPILER_OPTIONS = {
-    allowJs: true,
     allowNonTsExtensions: true,
     // Top-level labels are track labels, which no statement jumps to.
     allowUnusedLabels: true,
-    checkJs: true,
     // Only syntax the executor can strip to JavaScript in place.
     erasableSyntaxOnly: true,
     lib: ['esnext'],
@@ -23,8 +21,8 @@ export const EDITOR_COMPILER_OPTIONS = {
     moduleDetection: 3 satisfies TS.ModuleDetectionKind.Force,
     moduleResolution: 2 satisfies TS.ModuleResolutionKind.Node10,
     noEmit: true,
-    // An empty array or `let` grows its type from what is assigned to it,
-    // as JavaScript's checking had it; the errors it adds are dropped.
+    // An empty array or `let` takes its type from what is assigned to it.
+    // The errors this adds for untyped names are dropped.
     noImplicitAny: true,
     target: 7 satisfies TS.ScriptTarget.ES2020,
 };
