@@ -41,7 +41,7 @@ export function registerModelFileSystem(): IDisposable {
             return {
                 ctime: 0,
                 mtime: model.getVersionId(),
-                size: model.getValueLength(),
+                size: encoder.encode(model.getValue()).byteLength,
                 type: FileType.File,
             };
         },
@@ -55,5 +55,5 @@ export function registerModelFileSystem(): IDisposable {
         async delete() {},
         async rename() {},
         async writeFile() {},
-    } as never);
+    });
 }
