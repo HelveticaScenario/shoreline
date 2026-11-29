@@ -13,6 +13,7 @@ export const DEFAULT_PRETTIER_OPTIONS = {
     semi: false,
     tabWidth: 2,
     trailingComma: 'all' as const,
+    wetOnSameLine: true,
 };
 
 /** The quote a config asks for. `quotes` decides it; a config without one
@@ -39,6 +40,16 @@ export function resolvePrettierOptions(userConfig: PrettierConfig = {}) {
     };
 }
 
+/** The plugins every DSL format runs with. `quoteStylePlugin` replaces the
+ *  babel parser and `wetChainPlugin` the estree printer, so each comes after
+ *  the plugin it replaces. */
+export const DSL_PRETTIER_PLUGINS = [
+    prettierBabel,
+    prettierEstree as never,
+    quoteStylePlugin,
+    wetChainPlugin,
+];
+
 export type ResolvedPrettierOptions = ReturnType<typeof resolvePrettierOptions>;
 
 /** Format DSL source the way Format Document does. */
@@ -50,12 +61,7 @@ export async function formatDsl(
         ...resolvePrettierOptions(userConfig),
         // Parser and plugins must not be overridden
         parser: 'babel-ts',
-        plugins: [
-            prettierBabel,
-            prettierEstree as never,
-            quoteStylePlugin,
-            wetChainPlugin,
-        ],
+        plugins: DSL_PRETTIER_PLUGINS,
     });
     return formatted.trimEnd();
 }
