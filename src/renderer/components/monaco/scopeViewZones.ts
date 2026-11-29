@@ -2,7 +2,10 @@ import type { ScopeView } from '../../types/editor';
 import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import { PIANOROLL_HEIGHT } from '../../app/pianoroll/drawPianoroll';
+import {
+    PIANOROLL_HEIGHT,
+    createPianorollChrome,
+} from '../../app/pianoroll/pianorollChrome';
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
@@ -170,14 +173,21 @@ export function createScopeViewZones({
         zoneLayouts.push(layout);
 
         for (const spec of canvasSpecs) {
-            const canvas = document.createElement('canvas');
-            if (stacked || count === 1) {
-                canvas.style.width = '100%';
-            } else {
-                canvas.style.flex = '1 1 0';
-                canvas.style.minWidth = '0';
+            // A roll draws its notes on a canvas inside HTML gutters.
+            const chrome = view.pianoroll
+                ? createPianorollChrome(view.pianoroll.lanes)
+                : null;
+            const canvas = chrome?.canvas ?? document.createElement('canvas');
+            // A roll's gutters size its canvas.
+            if (!chrome) {
+                if (stacked || count === 1) {
+                    canvas.style.width = '100%';
+                } else {
+                    canvas.style.flex = '1 1 0';
+                    canvas.style.minWidth = '0';
+                }
+                canvas.style.height = `${canvasHeight}px`;
             }
-            canvas.style.height = `${canvasHeight}px`;
             canvas.dataset.scopeKey = spec.key;
             if (!view.pianoroll) {
                 canvas.dataset.scopeRangeMin = String(view.range[0]);
@@ -190,9 +200,12 @@ export function createScopeViewZones({
             // resizeCanvases() below re-syncs it to the real display size once
             // attached.
             canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
-            canvas.height = Math.max(1, Math.floor(canvasHeight * dpr));
+            canvas.height = Math.max(
+                1,
+                Math.floor((chrome?.gridHeight ?? canvasHeight) * dpr),
+            );
 
-            layout.appendChild(canvas);
+            layout.appendChild(chrome?.root ?? canvas);
 
             scopeCanvasMap.set(spec.key, canvas);
             onRegisterScopeCanvas?.(spec.key, canvas);
