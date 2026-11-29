@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import * as prettier from 'prettier/standalone';
-import * as prettierBabel from 'prettier/plugins/babel';
-import * as prettierEstree from 'prettier/plugins/estree';
 
 import {
+    DSL_PRETTIER_PLUGINS,
     formatDsl,
     resolvePrettierOptions,
 } from '../../components/monaco/formattingProvider';
@@ -52,7 +51,7 @@ describe('formatControlQuickFix — layout', () => {
                 ...options,
                 endOfLine: text.includes('\r\n') ? 'crlf' : 'lf',
                 parser: 'babel',
-                plugins: [prettierBabel, prettierEstree as never],
+                plugins: DSL_PRETTIER_PLUGINS,
             })
         ).trimEnd();
     }
