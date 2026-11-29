@@ -15,6 +15,9 @@ const BAR_LABEL_WIDTH = 28;
 /** Room the ruler keeps clear for `now` at its right end, in CSS px. */
 const NOW_LABEL_WIDTH = 36;
 
+/** A chord name's padding and border inside its chord, in CSS px. */
+const CHORD_NAME_INSET = 5;
+
 /** Black keys by pitch class. */
 const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
 
@@ -176,19 +179,39 @@ export class PianorollChrome {
         sizePool(this.chordPool, chords.length, this.chordStrip, () => {
             const el = document.createElement('div');
             el.className = 'pianoroll-chord';
+            const name = document.createElement('span');
+            name.className = 'pianoroll-chord-name';
+            el.appendChild(name);
             return el;
         });
+        const barWidth = this.chordStrip.clientWidth / frame.length;
         chords.forEach((chord, i) => {
             const el = this.chordPool[i];
-            const start = Math.max(0, chord.start);
-            el.style.left = percent(start, frame.length);
-            el.style.width = percent(
-                Math.min(frame.length, chord.end) - start,
-                frame.length,
-            );
+            const name = el.firstElementChild as HTMLSpanElement;
+            // The chord keeps its whole extent, past the strip's edges if it
+            // runs past them, so its name can slide along it.
+            const left = chord.start * barWidth;
+            const width = (chord.end - chord.start) * barWidth;
+            el.style.left = `${left}px`;
+            el.style.width = `${width}px`;
             el.dataset.time = chord.time;
-            el.textContent = chord.name;
             el.title = chord.name;
+            // Measured again when the text or its weight changes.
+            const look = `${chord.time}:${chord.name}`;
+            if (name.dataset.look !== look) {
+                name.textContent = chord.name;
+                name.dataset.look = look;
+                name.dataset.width = String(name.scrollWidth);
+            }
+            // The name rides the strip's left edge until the chord's end
+            // pushes it off; one longer than the whole chord stays put and
+            // is cut short.
+            const room = width - CHORD_NAME_INSET;
+            const slide = room - Number(name.dataset.width);
+            name.style.transform =
+                slide > 0
+                    ? `translateX(${Math.min(Math.max(0, -left), slide)}px)`
+                    : '';
         });
     }
 }

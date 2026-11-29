@@ -79,8 +79,15 @@
     border-left: 1px solid var(--border-default);
     overflow: hidden;
     white-space: nowrap;
-    text-overflow: ellipsis;
     color: var(--text-muted);
+}
+
+.pianoroll-chord-name {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: top;
 }
 
 .pianoroll-chord[data-time='past'] {
