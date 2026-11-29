@@ -102,6 +102,15 @@
     font-weight: 700;
 }
 
+/* A chord too short for its name draws neither the name nor its edge. */
+.pianoroll-chord[data-cut] {
+    border-left-color: transparent;
+}
+
+.pianoroll-chord[data-cut] .pianoroll-label {
+    visibility: hidden;
+}
+
 .pianoroll-keys {
     grid-column: 1;
     grid-row: 3;

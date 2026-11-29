@@ -61,9 +61,10 @@ function labelCell(className: string): HTMLDivElement {
 /**
  * Lay `cell` from `left` to `left + width` px in its strip and give it
  * `text`. The label rides the strip's left edge until the cell's end pushes
- * it off; one longer than the whole cell is hidden when `hideCut` is set and
- * otherwise stays put and is cut short. `look` names what sets the label's
- * width, so it is measured again only when that changes.
+ * it off; one longer than the whole cell is hidden, cell edge and all, when
+ * `hideCut` is set, and otherwise stays put and is cut short. `look` names
+ * what sets the label's width, so it is measured again only when that
+ * changes.
  */
 function placeLabel(
     cell: HTMLDivElement,
@@ -82,7 +83,7 @@ function placeLabel(
         label.dataset.width = String(label.scrollWidth);
     }
     const slide = width - LABEL_INSET - Number(label.dataset.width);
-    label.style.visibility = hideCut && slide < 0 ? 'hidden' : '';
+    cell.toggleAttribute('data-cut', hideCut && slide < 0);
     label.style.transform =
         slide > 0 ? `translateX(${Math.min(Math.max(0, -left), slide)}px)` : '';
 }
@@ -101,7 +102,7 @@ export class PianorollChrome {
     private readonly keys: HTMLDivElement;
     private readonly ruler: HTMLDivElement;
     private readonly now: HTMLDivElement;
-    private readonly chordStrip: HTMLDivElement | null;
+    private readonly chordStrip: HTMLDivElement;
     private readonly grid: HTMLDivElement;
     private readonly empty: HTMLDivElement;
     private readonly current: HTMLDivElement;
@@ -113,12 +114,8 @@ export class PianorollChrome {
 
     constructor(lanes: number) {
         this.lanes = lanes;
-        const showChords = lanes > 1;
         this.gridHeight =
-            PIANOROLL_HEIGHT -
-            BORDERS -
-            RULER_HEIGHT -
-            (showChords ? CHORD_STRIP_HEIGHT : 0);
+            PIANOROLL_HEIGHT - BORDERS - RULER_HEIGHT - CHORD_STRIP_HEIGHT;
 
         this.root = document.createElement('div');
         this.root.className = 'pianoroll-zone';
@@ -126,7 +123,7 @@ export class PianorollChrome {
         div('pianoroll-corner', roll);
         this.ruler = div('pianoroll-ruler', roll);
         this.now = div('pianoroll-now', this.ruler);
-        this.chordStrip = showChords ? div('pianoroll-chords', roll) : null;
+        this.chordStrip = div('pianoroll-chords', roll);
         this.keys = div('pianoroll-keys', roll);
         this.grid = div('pianoroll-grid', roll);
         this.canvas = document.createElement('canvas');
@@ -221,9 +218,6 @@ export class PianorollChrome {
     }
 
     private updateChords(frame: RollFrame): void {
-        if (!this.chordStrip) {
-            return;
-        }
         const chords = frame.chords.filter(
             (c) => c.end > 0 && c.start < frame.length,
         );
