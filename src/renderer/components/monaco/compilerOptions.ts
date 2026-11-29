@@ -34,9 +34,9 @@ export const EDITOR_COMPILER_OPTIONS = {
  * untyped is `any`, as a patch's JavaScript reads it.
  */
 const IMPLICIT_ANY_CODES = new Set([
-    7005, 7006, 7008, 7010, 7011, 7012, 7013, 7014, 7015, 7016, 7017, 7018,
-    7019, 7020, 7022, 7023, 7024, 7025, 7026, 7031, 7032, 7033, 7034, 7051,
-    7052, 7053, 7055, 7057,
+    7005, 7006, 7008, 7009, 7010, 7011, 7012, 7013, 7014, 7015, 7016, 7017,
+    7018, 7019, 7020, 7022, 7023, 7024, 7025, 7026, 7031, 7032, 7033, 7034,
+    7051, 7052, 7053, 7055, 7057,
 ]);
 
 export function isImplicitAnyError(code: number | string | undefined): boolean {
