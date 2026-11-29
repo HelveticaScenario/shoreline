@@ -34,8 +34,8 @@ pub fn midi_of_volts(volts: f64) -> i32 {
     (volts * 12.0).round() as i32 + 60
 }
 
-/// Name a stack of two or more distinct notes (MIDI numbers, any order,
-/// repeats ignored). `None` for fewer than two.
+/// Name what sounds: a stack of notes (MIDI numbers, any order, repeats
+/// ignored) as a chord, a lone note as itself. `None` for silence.
 pub fn name_stack(midi: &[i32]) -> Option<String> {
     let notes: Vec<i32> = midi
         .iter()
@@ -43,8 +43,10 @@ pub fn name_stack(midi: &[i32]) -> Option<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    if notes.len() < 2 {
-        return None;
+    match notes[..] {
+        [] => return None,
+        [note] => return Some(note_name(note)),
+        _ => {}
     }
     Some(chord_symbol_for(&notes).unwrap_or_else(|| {
         notes
@@ -109,8 +111,8 @@ pub struct ChordSpan {
     pub name: String,
 }
 
-/// The named stacks among `notes` (start, end, MIDI): each stretch where two
-/// or more notes sound together, split wherever a note starts or ends. A note
+/// What sounds among `notes` (start, end, MIDI), named: each stretch where
+/// one or more notes sound, split wherever a note starts or ends. A note
 /// struck again starts a new stretch even when the stack is unchanged.
 pub fn chord_spans(notes: &[(f64, f64, i32)]) -> Vec<ChordSpan> {
     // Each note starts (+1) and ends (-1) its pitch's count; an end sorts
@@ -215,10 +217,10 @@ mod tests {
     }
 
     #[test]
-    fn single_notes_and_unisons_are_not_stacks() {
+    fn a_lone_note_or_unison_is_named_as_the_note() {
         assert_eq!(name_stack(&[]), None);
-        assert_eq!(name_stack(&[60]), None);
-        assert_eq!(name_stack(&[60, 60]), None);
+        assert_eq!(name_stack(&[60]).unwrap(), "c4");
+        assert_eq!(name_stack(&[60, 60]).unwrap(), "c4");
     }
 
     #[test]
@@ -240,6 +242,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_lone_note_between_chords_is_named_as_itself() {
+        let notes = [
+            (0.0, 1.0, 48),
+            (0.0, 1.0, 52),
+            (0.0, 1.0, 55),
+            (1.0, 1.5, 57),
+        ];
+        let names: Vec<_> = chord_spans(&notes).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, vec!["c3:M", "a3"]);
     }
 
     #[test]
