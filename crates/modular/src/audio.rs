@@ -5483,7 +5483,7 @@ mod tests {
 
         let key = |id: &str, lane: u32, trigger| ScopeBufferKey {
             module_id: id.into(),
-            port_name: "output".into(),
+            port_name: if id == "blk" { "sin" } else { "output" }.into(),
             lane,
             side: None,
             ms_per_frame: 10,
@@ -5509,7 +5509,7 @@ mod tests {
         let spec = modular_core::types::VuMeterSpec {
             key: "meter".into(),
             module_id: "blk".into(),
-            port_name: "output".into(),
+            port_name: "sin".into(),
             channels: 2,
             mute_module_id: None,
             control_sources: Some(vec![modular_core::types::ScopeLane {
@@ -5530,8 +5530,10 @@ mod tests {
             processor.process_all_modules_to(BLOCK);
             for range in [0..10, 10..BLOCK] {
                 let sampleables = &processor.patch.sampleables;
-                let read =
-                    |id: &str, ch: usize, i: usize| sampleables[id].get_value_at("output", ch, i);
+                let read = |id: &str, ch: usize, i: usize| {
+                    let port = if id == "blk" { "sin" } else { "output" };
+                    sampleables[id].get_value_at(port, ch, i)
+                };
                 for i in range.clone() {
                     for (k, buffer) in ref_scopes.iter_mut() {
                         buffer.push(read(&k.module_id, k.lane as usize, i));

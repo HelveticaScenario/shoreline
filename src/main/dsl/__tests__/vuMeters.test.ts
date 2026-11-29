@@ -212,7 +212,7 @@ describe('pan lifting', () => {
             sourceIndex: 0,
             value: null,
         });
-        expect(meter.controlSources![0].portName).toBe('output');
+        expect(meter.controlSources![0].portName).toBe('sin');
     });
 
     test('editable pans carry no lock or tap', () => {

@@ -28,6 +28,7 @@ pub mod motion_follower;
 pub mod mul_hz;
 mod operator;
 pub mod percussion_envelope;
+pub mod polar;
 pub mod quantizer;
 pub mod remap;
 pub mod round;
@@ -78,6 +79,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     sample_and_hold::SampleAndHold::install_constructor(map);
     sample_and_hold::TrackAndHold::install_constructor(map);
     percussion_envelope::PercussionEnvelope::install_constructor(map);
+    polar::Polar::install_constructor(map);
     quantizer::Quantizer::install_constructor(map);
     amp::Amp::install_constructor(map);
     crossfade::Crossfade::install_constructor(map);
@@ -122,6 +124,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     sample_and_hold::SampleAndHold::install_params_deserializer(map);
     sample_and_hold::TrackAndHold::install_params_deserializer(map);
     percussion_envelope::PercussionEnvelope::install_params_deserializer(map);
+    polar::Polar::install_params_deserializer(map);
     quantizer::Quantizer::install_params_deserializer(map);
     amp::Amp::install_params_deserializer(map);
     crossfade::Crossfade::install_params_deserializer(map);
@@ -167,6 +170,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         sample_and_hold::SampleAndHold::get_schema(),
         sample_and_hold::TrackAndHold::get_schema(),
         percussion_envelope::PercussionEnvelope::get_schema(),
+        polar::Polar::get_schema(),
         quantizer::Quantizer::get_schema(),
         amp::Amp::get_schema(),
         crossfade::Crossfade::get_schema(),

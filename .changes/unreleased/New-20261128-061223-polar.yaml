@@ -1,0 +1,3 @@
+kind: New
+body: 'New `$polar` reads two signals as a point and gives its distance (`_magnitude`) and angle (`_phase`): the envelope of a `$hilbert` pair, or a harsh waveshaper on unrelated sounds.'
+time: 2026-11-28T06:12:23.950288-05:00

@@ -57,8 +57,10 @@ struct SineOscillatorParams {
 #[derive(Outputs, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SineOscillatorOutputs {
-    #[output("output", "the sine wave", type = cv, default, range = (-5.0, 5.0))]
-    sample: PolyOutput,
+    #[output("sin", "the sine wave", type = cv, default, range = (-5.0, 5.0))]
+    sin: PolyOutput,
+    #[output("cos", "the same wave a quarter cycle ahead, for quadrature pairs", type = cv, range = (-5.0, 5.0))]
+    cos: PolyOutput,
 }
 
 /// Per-lane oscillator state
@@ -66,8 +68,10 @@ struct SineOscillatorOutputs {
 struct LaneState {
     phase: f32,
     resets: Resets,
-    /// PolyBLEP residual carried into the next sample from a reset.
+    /// PolyBLEP residual carried into the next sample from a reset, for the
+    /// sine and the cosine.
     blep_carry: f32,
+    cos_carry: f32,
 }
 
 const SINE_DOCS: ModuleDocs = ModuleDocs {
@@ -106,8 +110,9 @@ pub struct SineOscillator {
 
 impl LaneState {
     /// Advance the phase by `increment` (cycles per sample at the note's
-    /// pitch) and return the next output sample. `restart` is this sample's
-    /// restart input and `sync_ratio` its sync, if connected.
+    /// pitch) and return the next sine and cosine samples. `restart` is this
+    /// sample's restart input and `sync_ratio` its sync, if connected. The
+    /// cosine is computed only when `quadrature` is set, and reads 0 otherwise.
     #[inline(always)]
     fn step(
         &mut self,
@@ -115,7 +120,8 @@ impl LaneState {
         offset: f32,
         restart: Option<f32>,
         sync_ratio: Option<f32>,
-    ) -> f32 {
+        quadrature: bool,
+    ) -> (f32, f32) {
         let (increment, reset) =
             self.resets
                 .step(self.phase, increment, restart, sync_ratio, Landing::Next);
@@ -124,41 +130,55 @@ impl LaneState {
         // Phase offset shifts the read position without altering the
         // accumulator, so it never drifts.
         let read_phase = (self.phase + offset).rem_euclid(1.0);
+        let sine = |phase: f32| interpolate(LUT_SINE, phase.rem_euclid(1.0), LUT_SINE_SIZE);
 
         // Naive sample at the (pre-reset) phase, plus any residual carried
         // from a reset on the previous sample.
-        let body = interpolate(LUT_SINE, read_phase, LUT_SINE_SIZE);
-        let pending = self.blep_carry;
+        let mut sin = sine(read_phase) + self.blep_carry;
+        let mut cos = if quadrature {
+            sine(read_phase + 0.25) + self.cos_carry
+        } else {
+            0.0
+        };
         self.blep_carry = 0.0;
+        self.cos_carry = 0.0;
 
         // A reset restarts the cycle from where the old one reaches it, with
         // a PolyBLEP for the jump and a PolyBLAMP for the change of slope
-        // placed at its subsample point.
-        let mut now = 0.0;
+        // placed at its subsample point. The cosine is the sine read a
+        // quarter cycle ahead, so the same correction applies there.
         if let Some(reset) = reset {
             let frac = reset.frac();
             self.phase = reset.phase(increment);
-            let sine = |phase: f32| interpolate(LUT_SINE, phase.rem_euclid(1.0), LUT_SINE_SIZE);
-            // The slope in output units per sample: the cosine, a quarter
-            // cycle ahead of the sine.
+            // The slope in output units per sample: the wave a quarter cycle
+            // ahead.
             let slope = |phase: f32| TAU * sine(phase + 0.25) * increment;
             let (reached, start) = (read_phase + frac * increment, offset);
-            let (n, carry) = sync_corner(
-                sine(start) - sine(reached),
-                slope(start) - slope(reached),
-                frac,
-                increment,
-            );
-            now = n;
+            let corner = |ahead: f32| {
+                sync_corner(
+                    sine(start + ahead) - sine(reached + ahead),
+                    slope(start + ahead) - slope(reached + ahead),
+                    frac,
+                    increment,
+                )
+            };
+            let (now, carry) = corner(0.0);
+            sin += now;
             self.blep_carry = carry;
+            if quadrature {
+                let (now, carry) = corner(0.25);
+                cos += now;
+                self.cos_carry = carry;
+            }
         }
 
-        (body + pending + now) * 5.0
+        (sin * 5.0, cos * 5.0)
     }
 }
 
 impl SineOscillator {
     fn update(&mut self, sample_rate: f32) {
+        let quadrature = self.connected().cos;
         let p = &self.params;
         for (lane, state) in self.lane_state.iter_mut().enumerate() {
             let pitch = p.freq.get_value(lane);
@@ -169,9 +189,11 @@ impl SineOscillator {
                 .value_or(lane, SineOscillatorParams::PHASE_OFFSET_DEFAULT);
             let restart = p.restart.as_ref().map(|restart| restart.get_value(lane));
             let ratio = p.sync.as_ref().map(|sync| sync_ratio(sync.get_value(lane)));
-            self.outputs
-                .sample
-                .set(lane, state.step(increment, offset, restart, ratio));
+            let (sin, cos) = state.step(increment, offset, restart, ratio, quadrature);
+            self.outputs.sin.set(lane, sin);
+            if quadrature {
+                self.outputs.cos.set(lane, cos);
+            }
         }
     }
 
@@ -182,6 +204,7 @@ impl SineOscillator {
         sample_rate: f32,
     ) -> Option<()> {
         let lanes = self.lane_count();
+        let quadrature = self.connected().cos;
         let p = &self.params;
         let mut scratch = Default::default();
         let SineOscillatorParamsBlockInputs {
@@ -205,23 +228,28 @@ impl SineOscillator {
             let (pitch, fm, offset) = (freq.row(i), fm.row(i), offset.row(i));
             let restart = restart.as_ref().map(|restart| restart.row(i));
             let ratios = ratios.at(i);
-            let slots = outputs
-                .sample
-                .slot_mut(i)
+            let (sin_slot, cos_slot) = (outputs.sin.slot_mut(i), outputs.cos.slot_mut(i));
+            let slots = sin_slot
                 .iter_mut()
+                .zip(cos_slot.iter_mut())
                 .zip(self.lane_state.iter_mut());
-            for (lane, (out, state)) in slots.enumerate() {
+            for (lane, ((sin_out, cos_out), state)) in slots.enumerate() {
                 let increment = if held {
                     held_increments[lane]
                 } else {
                     apply_fm(pitch[lane], fm[lane], p.fm_mode) / sample_rate
                 };
-                *out = sanitize(state.step(
+                let (sin, cos) = state.step(
                     increment,
                     offset[lane],
                     restart.map(|restart| restart[lane]),
                     ratios[lane],
-                ));
+                    quadrature,
+                );
+                *sin_out = sanitize(sin);
+                if quadrature {
+                    *cos_out = sanitize(cos);
+                }
             }
         }
         Some(())
@@ -279,7 +307,7 @@ mod tests {
         // substantial level well within one cycle.
         let recovered = (0..184).any(|_| {
             osc.update(48_000.0);
-            osc.outputs.sample.get(0).abs() > 1.0
+            osc.outputs.sin.get(0).abs() > 1.0
         });
         assert!(recovered, "output must recover within a cycle");
     }
@@ -288,7 +316,7 @@ mod tests {
         (0..n)
             .map(|_| {
                 osc.update(48_000.0);
-                osc.outputs.sample.get(0)
+                osc.outputs.sin.get(0)
             })
             .collect()
     }
@@ -318,7 +346,7 @@ mod tests {
                         osc.params.sync = Some(PolySignal::mono(Signal::Volts(0.0)));
                     }
                     osc.update(48_000.0);
-                    osc.outputs.sample.get(0)
+                    osc.outputs.sin.get(0)
                 })
                 .collect::<Vec<f32>>()
         };
@@ -377,8 +405,8 @@ mod tests {
             ..Default::default()
         };
         // From 0 to 2 V, the trigger crosses its threshold halfway.
-        let first = lane.step(step, 0.0, Some(2.0), None);
-        let second = lane.step(step, 0.0, Some(2.0), None);
+        let (first, _) = lane.step(step, 0.0, Some(2.0), None, false);
+        let (second, _) = lane.step(step, 0.0, Some(2.0), None, false);
         let sine = |phase: f32| 5.0 * interpolate(LUT_SINE, phase, LUT_SINE_SIZE);
         // A sixth of the slope change times half cubed, faded by the step's
         // distance from Nyquist.
@@ -402,9 +430,26 @@ mod tests {
             for i in 0..8000 {
                 osc.params.sync = Some(PolySignal::mono(Signal::Volts(i as f32 / 1000.0)));
                 osc.update(48_000.0);
-                let v = osc.outputs.sample.get(0);
+                let v = osc.outputs.sin.get(0);
                 assert!(v.abs() <= 5.75, "{freq} V, sample {i}: {v}");
             }
+        }
+    }
+
+    #[test]
+    fn cos_runs_a_quarter_cycle_ahead() {
+        // 480 Hz: a 100-sample period, so a quarter cycle is 25 samples.
+        let mut osc = synced((480.0f32 / 261.625_58).log2(), None);
+        let (sin, cos): (Vec<f32>, Vec<f32>) = (0..400)
+            .map(|_| {
+                osc.update(48_000.0);
+                (osc.outputs.sin.get(0), osc.outputs.cos.get(0))
+            })
+            .unzip();
+        for i in 100..375 {
+            assert!((cos[i] - sin[i + 25]).abs() < 2e-3, "sample {i}");
+            let radius = sin[i].hypot(cos[i]);
+            assert!((radius - 5.0).abs() < 2e-3, "sample {i}: {radius}");
         }
     }
 }

@@ -101,9 +101,9 @@ describe('static resolution', () => {
     test('an array built in a loop resolves by its element type', () => {
         expect(
             hints(
-                `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\n$sine(seqs).amp($perc(seqs))`,
+                `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\n$saw(seqs).amp($perc(seqs))`,
             ),
-        ).toEqual(['$sine(seqs‹cv›', 'p($perc(seqs‹trig›']);
+        ).toEqual(['$saw(seqs‹cv›', 'p($perc(seqs‹trig›']);
     });
 
     test('array literal elements resolve one by one', () => {
@@ -119,7 +119,7 @@ describe('static resolution', () => {
     });
 
     test('a chain method argument reads cv', () => {
-        expect(hints(`const seq = $('0 2 5')\n$sine('c').amp(seq)`)).toEqual([
+        expect(hints(`const seq = $('0 2 5')\n$saw('c').amp(seq)`)).toEqual([
             "'c').amp(seq‹cv›",
         ]);
     });
@@ -133,7 +133,7 @@ describe('static resolution', () => {
     test('named outputs, plain signals and pattern params get no site', () => {
         expect(
             hints(
-                `const seq = $('c e g')\nout: $saw(seq._cv).amp($perc(seq._trig))\n$sine('c').amp(2)\n$cycle($('c'))`,
+                `const seq = $('c e g')\nout: $saw(seq._cv).amp($perc(seq._trig))\n$saw('c').amp(2)\n$cycle($('c'))`,
             ),
         ).toEqual([]);
     });
@@ -148,7 +148,7 @@ describe('static resolution', () => {
     test('a mix amount reads cv', () => {
         expect(
             hints(
-                `const seq = $('1 2')\n$sine('c').lpf('c').wet(seq)\n$sine('c').pipeMix((x) => x, seq)`,
+                `const seq = $('1 2')\n$saw('c').lpf('c').wet(seq)\n$saw('c').pipeMix((x) => x, seq)`,
             ),
         ).toEqual([
             "c').lpf('c')‹12db›",
@@ -160,7 +160,7 @@ describe('static resolution', () => {
     test('a chain method option resolves by its own class', () => {
         expect(
             hints(
-                `const seq = $('c e')\nout: $sine('c').erratic(1, { trigger: seq, speed: seq }).track({ gain: seq })`,
+                `const seq = $('c e')\nout: $saw('c').erratic(1, { trigger: seq, speed: seq }).track({ gain: seq })`,
             ),
         ).toEqual([
             'trigger: seq‹trig›',
@@ -172,7 +172,7 @@ describe('static resolution', () => {
     test('$delay resolves its signals as a call and as a chain', () => {
         expect(
             hints(
-                `const seq = $('1 2')\n$delay(seq, seq, { feedback: seq })\n$sine('c').delay(seq)`,
+                `const seq = $('1 2')\n$delay(seq, seq, { feedback: seq })\n$saw('c').delay(seq)`,
             ),
         ).toEqual([
             '$delay(seq‹cv›',

@@ -33,6 +33,17 @@ fn sine_paths_agree() {
 }
 
 #[test]
+fn outputs_render_the_same_whichever_others_are_read() {
+    check_connections_agree(
+        "$sine",
+        json!({ "freq": poly_cable("lfo", LANES), "restart": cable("src", 0), "sync": 0.7 }),
+        &["sin", "cos"],
+        0.0,
+        1,
+    );
+}
+
+#[test]
 fn allocation_free() {
     assert_eq!(
         allocations_while_rendering(

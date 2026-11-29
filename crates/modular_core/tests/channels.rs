@@ -15,6 +15,10 @@ fn cable(module: &str, lane: usize) -> Value {
     json!({ "type": "cable", "module": module, "port": "output", "lane": lane })
 }
 
+fn sine(module: &str, lane: usize) -> Value {
+    json!({ "type": "cable", "module": module, "port": "sin", "lane": lane })
+}
+
 fn build(modules: &[(&str, &str, Value)]) -> Result<Patch, String> {
     build_settled(modules).map(|(patch, _)| patch)
 }
@@ -840,7 +844,7 @@ fn a_buffer_widened_to_stereo_keeps_its_recording_on_both_sides() {
 fn a_wow_flutter_widened_to_stereo_wobbles_both_sides_together() {
     let mono = build(&[
         ("osc", "$sine", json!({ "freq": 0.0 })),
-        ("wow", "$wowFlutter", json!({ "input": cable("osc", 0) })),
+        ("wow", "$wowFlutter", json!({ "input": sine("osc", 0) })),
     ])
     .unwrap();
     for _ in 0..1000 {
@@ -851,7 +855,7 @@ fn a_wow_flutter_widened_to_stereo_wobbles_both_sides_together() {
         (
             "st",
             "$stereo",
-            json!({ "left": cable("osc", 0), "right": cable("osc", 0) }),
+            json!({ "left": sine("osc", 0), "right": sine("osc", 0) }),
         ),
         ("wow", "$wowFlutter", json!({ "input": cable("st", 0) })),
     ])

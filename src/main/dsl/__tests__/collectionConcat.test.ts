@@ -48,7 +48,7 @@ describe('concat', () => {
                     'inputs',
                 ).flat(),
             ),
-        ).toEqual(['0:output:0', '0:output:1', '1:output:0']);
+        ).toEqual(['0:sin:0', '0:sin:1', '1:sin:0']);
     });
 
     test('keeps every output of a multi-output module by name', () => {
@@ -107,8 +107,8 @@ describe('concat', () => {
                     'inputs',
                 ).flat(),
             );
-        expect(joined('._12db')).toEqual(['0:12db:0', '1:output:0']);
-        expect(joined('._24db')).toEqual(['0:24db:0', '1:output:0']);
+        expect(joined('._12db')).toEqual(['0:12db:0', '1:sin:0']);
+        expect(joined('._24db')).toEqual(['0:24db:0', '1:sin:0']);
     });
 
     test('a module with other outputs follows as the signal it stands for', () => {
@@ -132,7 +132,7 @@ describe('concat', () => {
                     'inputs',
                 ).flat(),
             ),
-        ).toEqual(['0:output:0', '1:all:0']);
+        ).toEqual(['0:sin:0', '1:all:0']);
     });
 
     test('joins two delays', () => {

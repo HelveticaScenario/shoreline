@@ -258,7 +258,7 @@ describe('a scoped root', () => {
 describe('a call that throws', () => {
     test('leaves the next call recording as usual', () => {
         const { outputResolutions } = run(
-            `const seq = $('c e')\ntry { $sine('c').amp('nope') } catch {}\nout: $adsr(seq)`,
+            `const seq = $('c e')\ntry { $saw('c').amp('nope') } catch {}\nout: $adsr(seq)`,
         );
         expect(outputResolutions.map((r) => `${r.slot} ${r.output}`)).toEqual([
             'gate gate',
@@ -292,7 +292,7 @@ describe('resolution records', () => {
     test('chain methods record the receiver and argument index', () => {
         expect(
             records(
-                `const seq = $('c e g')\nout: seq.range(0, 1, -5, 5)\nout2: $sine('1hz').range(seq, 5)`,
+                `const seq = $('c e g')\nout: seq.range(0, 1, -5, 5)\nout2: $saw('1hz').range(seq, 5)`,
             ),
         ).toEqual(['2 receiver cv', '3 0 cv']);
     });

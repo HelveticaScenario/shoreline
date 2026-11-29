@@ -374,7 +374,7 @@ fn blend_crossfades_main_into_aux() {
                         let (m, a) = (read("dut", main), read("dut", aux));
                         let volts = match mix.as_f64() {
                             Some(volts) => volts as f32,
-                            None => read("lfo", "output"),
+                            None => read("lfo", "sin"),
                         };
                         let t = volts.clamp(0.0, 5.0) * 0.2;
                         assert_eq!(
