@@ -24,9 +24,9 @@ import type {
     TextChange,
     TextSpan,
 } from 'typescript';
-import { initialize } from 'monaco-editor/esm/vs/common/initialize.js';
-import { typescript as ts } from 'monaco-editor/esm/vs/language/typescript/lib/typescriptServices.js';
-import { TypeScriptWorker } from 'monaco-editor/esm/vs/language/typescript/tsWorker.js';
+import { initialize } from '@codingame/monaco-vscode-standalone-typescript-language-features/internal/common/initialize.js';
+import { typescript as ts } from '@codingame/monaco-vscode-standalone-typescript-language-features/languages/features/typescript/lib/typescriptServices.js';
+import { TypeScriptWorker } from '@codingame/monaco-vscode-standalone-typescript-language-features/languages/features/typescript/tsWorker.js';
 import { trackNameError } from '../../../shared/dsl/trackLabels';
 import { declarationNameAt } from './declarationName';
 import { isImplicitAnyError } from './compilerOptions';

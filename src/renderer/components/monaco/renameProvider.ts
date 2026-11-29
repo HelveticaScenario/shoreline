@@ -16,11 +16,6 @@ interface MessageController extends editor.IEditorContribution {
 }
 
 export function registerRenameProvider(monaco: Monaco): IDisposable {
-    const ts = monaco.typescript;
-    const defaults = ts.typescriptDefaults;
-    const previousModes = defaults.modeConfiguration;
-    defaults.setModeConfiguration({ ...previousModes, rename: false });
-
     const workerFor = (model: editor.ITextModel) =>
         dslWorker(monaco, model.uri);
 
@@ -120,7 +115,6 @@ export function registerRenameProvider(monaco: Monaco): IDisposable {
     return {
         dispose() {
             registration.dispose();
-            defaults.setModeConfiguration(previousModes);
         },
     };
 }

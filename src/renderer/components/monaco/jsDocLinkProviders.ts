@@ -9,8 +9,8 @@ import {
     QuickInfoAdapter,
     SignatureHelpAdapter,
     SuggestAdapter,
-} from 'monaco-editor/esm/vs/language/typescript/languageFeatures.js';
-import { ICommandService } from 'monaco-editor/esm/vs/platform/commands/common/commands.service.js';
+} from '@codingame/monaco-vscode-standalone-typescript-language-features/languages/features/typescript/languageFeatures.js';
+import { ICommandService } from '@codingame/monaco-vscode-api/vscode/vs/platform/commands/common/commands.service';
 import type {
     JSDocTagInfo,
     SignatureHelpItem,
@@ -114,10 +114,11 @@ function openLink(
 }
 
 /**
- * Hover, completion details and signature help for the JavaScript language
+ * Hover, completion details and signature help for patches
  * with working `{@link}`s. They replace the bundled TypeScript providers,
- * which print a link as its raw `{@link Name}` source text. Code examples
- * in the docs follow `quotes`, read each time one is shown.
+ * which print a link as its raw `{@link Name}` source text and which
+ * `disableReplacedProviders` turns off. Code examples in the docs follow
+ * `quotes`, read each time one is shown.
  */
 export function registerJsDocLinkProviders(
     monaco: Monaco,
@@ -126,14 +127,6 @@ export function registerJsDocLinkProviders(
     quotes: () => QuoteStyle,
 ): IDisposable {
     const ts = monaco.typescript;
-    const defaults = ts.typescriptDefaults;
-    const previousModes = defaults.modeConfiguration;
-    defaults.setModeConfiguration({
-        ...previousModes,
-        completionItems: false,
-        hovers: false,
-        signatureHelp: false,
-    });
 
     // Completion labels an experimental module can appear under: its factory
     // name and its chain-method name.
@@ -353,7 +346,6 @@ export function registerJsDocLinkProviders(
             for (const d of disposables) {
                 d.dispose();
             }
-            defaults.setModeConfiguration(previousModes);
         },
     };
 }
