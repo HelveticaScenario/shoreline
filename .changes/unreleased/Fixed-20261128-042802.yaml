@@ -1,3 +1,0 @@
-kind: Fixed
-body: "The \"Add slider\" and other control quick fixes lay out the code they change exactly the way Format Document does, on track lines like `bass: $saw('c2')` too, following the Formatter's quote style (backticks included) and keeping `.wet()` on the line of the effect it mixes."
-time: 2026-11-28T04:28:02.147007-05:00
