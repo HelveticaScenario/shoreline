@@ -39,6 +39,16 @@ In this one the envelope opens the filter on each note rather than shaping
 the level, which gives a plucky sound. Keep in mind that setting `decay`
 without `sustain` drops the sustain to 0.
 
+You can also name a pattern where you first write it, with `:=`, and use the
+name further along:
+
+```js
+melody: $saw(notes := $`c3 eb3 g3 bb3`).amp($perc(notes))
+```
+
+A name made this way belongs to the block it is written in, so inside a
+function or an `if` it stays there.
+
 ## Chord changes
 
 Put chords in angle brackets and they take turns, one per bar, which is all a
