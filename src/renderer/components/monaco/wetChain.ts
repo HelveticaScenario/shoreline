@@ -6,13 +6,13 @@
  *       .lpf('800hz').wet(2)
  *       .plate().wet(1)
  *
- * It wraps an estree printer: the `wet` property prints under a label, and
- * the head of each chain drops the line break Prettier puts before it. A
- * call that ends in a line comment or a blank line keeps its `.wet` on the
- * next line. It matches Prettier's printed docs by shape, which
- * `wetChain.test.ts` checks across Prettier upgrades.
+ * The `wetOnSameLine` option turns it off. It wraps an estree printer: the
+ * `wet` property prints under a label, and the head of each chain drops the
+ * line break Prettier puts before it. A call that ends in a line comment or a
+ * blank line keeps its `.wet` on the next line. It matches Prettier's printed
+ * docs by shape, which `wetChain.test.ts` checks across Prettier upgrades.
  */
-import type { AstPath, Doc, Printer } from 'prettier';
+import type { AstPath, Doc, Printer, SupportOptions } from 'prettier';
 import { builders } from 'prettier/doc';
 
 interface Node {
@@ -214,12 +214,24 @@ function joinWetCalls(doc: Doc): Doc {
     return joined;
 }
 
+export const wetOnSameLineOption: SupportOptions = {
+    wetOnSameLine: {
+        category: 'JavaScript',
+        default: true,
+        description: 'Keep .wet() on the line of the effect it mixes',
+        type: 'boolean',
+    },
+};
+
 /** `printer`, keeping each `.wet(...)` on its chained call's line. */
 export function withWetChains(printer: Printer): Printer {
     return {
         ...printer,
         print(path, options, print, args) {
             const printed = printer.print(path, options, print, args);
+            if (options.wetOnSameLine === false) {
+                return printed;
+            }
             const node = path.node as Node;
             if (isWetProperty(path as AstPath<Node>)) {
                 return builders.label(WET_LABEL, printed);

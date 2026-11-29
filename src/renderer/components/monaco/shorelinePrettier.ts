@@ -15,7 +15,7 @@ import {
     type ReadOperator,
 } from '../../../shared/dsl/inlineBindings';
 import { quotesOption, rewriteQuotes } from './quoteStyle';
-import { withWetChains } from './wetChain';
+import { wetOnSameLineOption, withWetChains } from './wetChain';
 
 interface Node {
     type: string;
@@ -133,7 +133,7 @@ export const shorelinePlugin: Plugin = {
             parsers: [SHORELINE_PARSER],
         },
     ],
-    options: quotesOption,
+    options: { ...quotesOption, ...wetOnSameLineOption },
     parsers: {
         [SHORELINE_PARSER]: {
             ...babelTs,
