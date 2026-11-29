@@ -1,0 +1,73 @@
+.inline-panel {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 0 14px 4px 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    outline: none;
+    user-select: none;
+}
+
+/* Monaco outlines every focused element inside the editor. The panel takes
+   focus only so Delete reaches it, and buttons keep a ring for keyboard
+   focus alone. */
+.monaco-editor .view-zones .inline-panel:focus,
+.monaco-editor .view-zones .inline-panel button:focus:not(:focus-visible) {
+    outline: none;
+}
+
+.inline-panel-graph {
+    position: relative;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.inline-panel-canvas {
+    display: block;
+    width: 100%;
+    cursor: crosshair;
+    touch-action: none;
+}
+
+.inline-panel-badges {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    display: flex;
+    gap: 6px;
+    pointer-events: none;
+}
+
+.inline-panel-badge {
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    pointer-events: auto;
+}
+
+.inline-panel-badge-warn {
+    color: var(--color-warning);
+}
+
+.inline-panel button,
+.inline-panel select {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.inline-panel-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 30px;
+    flex-shrink: 0;
+}

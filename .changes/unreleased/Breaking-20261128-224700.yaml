@@ -1,0 +1,18 @@
+kind: Breaking
+body: |-
+    `$keyframes` drops `interpolationType`: each keyframe shapes the segment after it with its own curve, and a segment without one is straight. A curve is a bend from -5 to 5 (positive starts slowly, negative starts fast), a cubic bezier `[length1, angle1, length2, angle2]` whose handles hang from each keyframe and reach up to 10 V past it, or a quadratic `[length, angle]` hanging from the middle of the line between the keyframes; any number in it can be a signal. A jump is two keyframes at the same position. `$cross` takes a `curve` as its last argument and gives it to every keyframe.
+
+    ```js
+    // before
+    $keyframes([[0, 0], [5, 0.5], [0, 1]], { interpolationType: 'cubicInOut' })
+    $keyframes([[0, 0], [5, 0.5]], { interpolationType: 'step' })
+    // after, close to the same shapes
+    $keyframes([[0, 0, [3.25, 0, 3.25, 0]], [5, 0.5, [3.25, 0, 3.25, 0]], [0, 1]])
+    $keyframes([[0, 0], [0, 0.5], [5, 0.5], [5, 1]])
+
+    // before
+    $cross(4, ramp, [0, 5], 'cubicInOut')
+    // after
+    $cross(4, ramp, [0, 5], [3.25, 0, 3.25, 0])
+    ```
+time: 2026-11-28T22:47:00.000000-05:00

@@ -3,18 +3,41 @@
  * following edits, hiding while another model is shown, and keeping the
  * editor's own mouse handling and context menu off the panel.
  */
-import { createRoot } from 'react-dom/client';
+import { type Root, createRoot } from 'react-dom/client';
 import type { editor } from 'monaco-editor';
 
-import { EQ_PANEL_HEIGHT } from './EqPanel';
-import type { EqPanelSetup } from './eqPanelSetup';
-import type { PanelRuntime, Zone } from './eqPanelRuntime';
+import type { ModelRanges } from '../app/modelAnchors';
+
+export interface Zone {
+    id: string;
+    delegate: editor.IViewZone;
+    root: Root;
+}
+
+/** A panel as the host places it. */
+export interface ZonedPanel {
+    /** Index into the setup's decorations. */
+    index: number;
+    zone: Zone | null;
+}
+
+/** Where a run's panels sit: one tracked call range per panel. */
+export interface AnchoredSetup {
+    model: editor.ITextModel | null;
+    decorations: ModelRanges | null;
+}
+
+export interface ZoneStyle {
+    /** The zone's height; the panel fills exactly this. */
+    height: number;
+    className: string;
+}
 
 /** The after-line for a panel's zone, or null when it has no anchor. */
 function zoneLine(
     ed: editor.IStandaloneCodeEditor,
-    setup: EqPanelSetup | null,
-    panel: PanelRuntime,
+    setup: AnchoredSetup | null,
+    panel: ZonedPanel,
 ): number | null {
     if (
         !setup?.model ||
@@ -27,9 +50,9 @@ function zoneLine(
     return range && !range.isEmpty() ? range.endLineNumber : null;
 }
 
-function createZoneDom(): HTMLElement {
+function createZoneDom(className: string): HTMLElement {
     const dom = document.createElement('div');
-    dom.className = 'eq-view-zone';
+    dom.className = className;
     // Above Monaco's .view-lines layer, or clicks move the cursor.
     Object.assign(dom.style, {
         pointerEvents: 'auto',
@@ -58,11 +81,12 @@ function unmountZone(zone: Zone): void {
  * Add, move, or remove zones to match the anchors. Returns the panels that
  * gained a zone (they need a first render), or null when nothing changed.
  */
-export function syncZones(
+export function syncZones<P extends ZonedPanel>(
     ed: editor.IStandaloneCodeEditor,
-    setup: EqPanelSetup | null,
-    panels: Iterable<PanelRuntime>,
-): PanelRuntime[] | null {
+    setup: AnchoredSetup | null,
+    panels: Iterable<P>,
+    style: ZoneStyle,
+): P[] | null {
     const wanted = [...panels].map((panel) => ({
         line: zoneLine(ed, setup, panel),
         panel,
@@ -75,7 +99,7 @@ export function syncZones(
     if (!changed) {
         return null;
     }
-    const added: PanelRuntime[] = [];
+    const added: P[] = [];
     ed.changeViewZones((accessor) => {
         for (const { line, panel } of wanted) {
             if (line === null) {
@@ -93,11 +117,11 @@ export function syncZones(
                 }
                 continue;
             }
-            const dom = createZoneDom();
+            const dom = createZoneDom(style.className);
             const delegate: editor.IViewZone = {
                 afterLineNumber: line,
                 domNode: dom,
-                heightInPx: EQ_PANEL_HEIGHT,
+                heightInPx: style.height,
                 suppressMouseDown: true,
             };
             panel.zone = {
@@ -120,7 +144,7 @@ export function syncZones(
  */
 export function sizeZones(
     ed: editor.IStandaloneCodeEditor,
-    panels: Iterable<PanelRuntime>,
+    panels: Iterable<ZonedPanel>,
 ): void {
     const layout = ed.getLayoutInfo();
     const width = Math.max(
@@ -136,7 +160,7 @@ export function sizeZones(
 
 export function removeZone(
     ed: editor.IStandaloneCodeEditor | null,
-    panel: PanelRuntime,
+    panel: ZonedPanel,
 ): void {
     if (!panel.zone) {
         return;

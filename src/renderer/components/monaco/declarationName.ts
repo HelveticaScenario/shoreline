@@ -21,7 +21,30 @@ export function declarationNameAt(
     const node = nodeAt(sourceFile);
     const checker = program.getTypeChecker();
     const symbol = node && checker.getSymbolAtLocation(node);
-    return symbol
-        ? checker.getFullyQualifiedName(symbol).replace(/^global\./, '')
-        : null;
+    if (!symbol) {
+        return null;
+    }
+    const qualified = (s: TS.Symbol) =>
+        checker.getFullyQualifiedName(s).replace(/^global\./, '');
+    const name = qualified(symbol);
+    if (!name.startsWith(ANONYMOUS)) {
+        return name;
+    }
+    // A member of an anonymous type literal is named after the type alias or
+    // interface the literal belongs to.
+    let owner = symbol.declarations?.[0]?.parent;
+    while (
+        owner &&
+        !ts.isTypeAliasDeclaration(owner) &&
+        !ts.isInterfaceDeclaration(owner)
+    ) {
+        owner = owner.parent;
+    }
+    const ownerSymbol = owner && checker.getSymbolAtLocation(owner.name);
+    return ownerSymbol
+        ? `${qualified(ownerSymbol)}.${name.slice(ANONYMOUS.length)}`
+        : name;
 }
+
+/** How the checker names a member of an anonymous type literal. */
+const ANONYMOUS = '__type.';

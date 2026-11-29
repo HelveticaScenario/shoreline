@@ -43,6 +43,7 @@ import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
+import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
 import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
 import { createControls } from './controls';
 import { VIDEO_CV_RANGE } from '../../shared/dsl/controlRanges';
@@ -94,8 +95,10 @@ export interface DSLExecutionResult {
     buttons: ButtonDefinition[];
     /** Full call expression spans for DSL methods (.scope(), $slider(), etc.) */
     callSiteSpans: CallSiteSpanRegistry;
-    /** Inline panels requested by `ui: true` EQs */
+    /** Inline panels of the EQs showing one */
     eqPanels: EqPanelDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels: KeyframesPanelDef[];
     /** Shader for the video renderer; null when the patch has no `$v.out` or `$v.preview` */
     video: CompiledVideoShader | null;
     /** One entry per `$v.preview` call, in the order the shader draws them */
@@ -684,21 +687,23 @@ export function executePatchScript(
         count: number,
         playhead: PolySignal,
         range: [number, number] = [0, 5],
-        interpolationType?: string,
+        curve?: unknown,
     ): Collection => {
-        const frames: [Signal[], number][] = [];
+        const frames: unknown[][] = [];
         for (let i = 0; i < count; i++) {
             const frame: Signal[] = Array.from(
                 { length: count },
                 () => range[0],
             );
             frame[i] = range[1];
-            frames.push([frame, count > 1 ? i / (count - 1) : 0]);
+            const position = count > 1 ? i / (count - 1) : 0;
+            frames.push(
+                curve === undefined
+                    ? [frame, position]
+                    : [frame, position, curve],
+            );
         }
-        return $keyframes(frames, {
-            playhead,
-            interpolationType,
-        }) as Collection;
+        return $keyframes(frames, { playhead, ui: false }) as Collection;
     };
 
     if (typeof _smoothControl !== 'function') {
@@ -1074,6 +1079,7 @@ export function executePatchScript(
             buttons: controls.buttons,
             callSiteSpans,
             eqPanels: resultBuilder.getEqPanels(),
+            keyframesPanels: resultBuilder.getKeyframesPanels(),
             interpolationResolutions,
             outputResolutions: resultBuilder.outputResolver.records,
             patch,
