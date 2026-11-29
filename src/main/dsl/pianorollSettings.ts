@@ -1,6 +1,7 @@
-import type {
-    PianorollColor,
-    PianorollConfig,
+import {
+    MIN_PIANOROLL_HISTORY,
+    type PianorollColor,
+    type PianorollConfig,
 } from '../../shared/dsl/pianorollTypes';
 import { parseSliderValue } from '../../shared/dsl/sliderUnits';
 
@@ -34,6 +35,15 @@ function semitoneOf(value: unknown): number {
 
 /** Check a `.pianoroll()` config, throwing on anything it does not take. */
 export function pianorollSettings(config: PianorollConfig): PianorollSettings {
+    if (
+        typeof config !== 'object' ||
+        config === null ||
+        Array.isArray(config)
+    ) {
+        throw new Error(
+            '.pianoroll takes an options object: { gate, color, range, history, trace }',
+        );
+    }
     for (const key of Object.keys(config)) {
         if (!CONFIG_KEYS.has(key)) {
             throw new Error(
@@ -64,9 +74,13 @@ export function pianorollSettings(config: PianorollConfig): PianorollSettings {
         range = [low, high];
     }
     const history = config.history ?? DEFAULT_PIANOROLL_HISTORY;
-    if (typeof history !== 'number' || !(history > 0) || !isFinite(history)) {
+    if (
+        typeof history !== 'number' ||
+        !(history >= MIN_PIANOROLL_HISTORY) ||
+        !isFinite(history)
+    ) {
         throw new Error(
-            `pianoroll history is a number of bars above 0, got ${JSON.stringify(history)}`,
+            `pianoroll history is a number of bars, at least 1/64, got ${JSON.stringify(history)}`,
         );
     }
     const trace = config.trace ?? false;

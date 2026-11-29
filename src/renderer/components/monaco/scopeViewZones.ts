@@ -137,13 +137,14 @@ export function createScopeViewZones({
 
         // A split view draws one canvas per lane, each registered under its
         // own key so the render loop treats it as an independent scope.
+        const laneKeys = view.laneKeys ?? [];
         const canvasSpecs =
-            view.split && view.laneKeys.length > 1
-                ? view.laneKeys.map((laneKey, i) => ({
+            view.split && laneKeys.length > 1
+                ? laneKeys.map((laneKey, i) => ({
                       laneKeys: [laneKey],
                       key: `${view.key}#${i}`,
                   }))
-                : [{ laneKeys: view.laneKeys, key: view.key }];
+                : [{ laneKeys, key: view.key }];
         const stacked = view.split === 'vertical';
         const count = canvasSpecs.length;
         const canvasHeight = view.pianoroll ? PIANOROLL_HEIGHT : scopeHeight;

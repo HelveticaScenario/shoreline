@@ -23,9 +23,10 @@ import {
 import { jsDocComment } from './jsDoc';
 import {
     BUS_TRACK_OPTIONS,
+    PIANOROLL_OPTIONS,
     TRACK_OPTIONS,
-    renderTrackOptionsJsDocList,
-    renderTrackOptionsMembers,
+    renderOptionsJsDocList,
+    renderOptionMembers,
 } from '../../shared/dsl/trackOptions';
 import { EXPERIMENTAL_NOTICE } from '../../shared/dsl/experimental';
 import { ALIGNMENT_MODES } from './alignmentModes';
@@ -681,7 +682,7 @@ type SendLevel = Poly<Signal> & { readonly active?: never };
  * mixer. Its name, mute, solo and channels come from its label.
  */
 interface TrackOptions {
-${renderTrackOptionsMembers(TRACK_OPTIONS)}
+${renderOptionMembers(TRACK_OPTIONS)}
 }
 
 /**
@@ -689,7 +690,7 @@ ${renderTrackOptionsMembers(TRACK_OPTIONS)}
  * \`sends\`, since a bus cannot send to another bus.
  */
 interface BusTrackOptions {
-${renderTrackOptionsMembers(BUS_TRACK_OPTIONS)}
+${renderOptionMembers(BUS_TRACK_OPTIONS)}
 }
 
 /** Options of a scope, from \`.scope()\`. */
@@ -708,16 +709,7 @@ interface ScopeConfig {
 
 /** Options of a piano roll, from \`.pianoroll()\`. */
 interface PianorollConfig {
-  /** High while a note sounds. A sequencer's own gate by default; without one, a note starts whenever the pitch moves to another semitone */
-  gate?: Poly<Signal>;
-  /** 'single' draws every voice in the accent colour, 'rainbow' gives each voice its own hue (default 'single') */
-  color?: 'single' | 'rainbow';
-  /** Lowest and highest note shown, lowest first (default: fits the notes played) */
-  range?: [Note | number, Note | number];
-  /** Bars a signal's roll looks back (default 8) */
-  history?: number;
-  /** Draw the exact pitch as a line over the notes: centred on a key when in tune, below it when flat (default false) */
-  trace?: boolean;
+${renderOptionMembers(PIANOROLL_OPTIONS)}
 }
 
 /**
@@ -814,9 +806,12 @@ class BaseCollection<Plain = Collection, Ranged = CollectionWithRange> {
   /**
    * Draw the notes this signal plays as a piano roll under the call, with
    * the chords it plays named. A pattern's roll scrolls with the playhead in
-   * the middle, its loop long, the notes to come included; any other signal's
-   * scrolls through the last \`history\` bars.
-   * @param config Piano roll options
+   * the middle, the notes to come included; any other signal's scrolls
+   * through the last \`history\` bars.
+   *
+   * Options:
+${renderOptionsJsDocList(PIANOROLL_OPTIONS)}
+   * @param config Piano roll options ({@link PianorollConfig})
    * @example lead: $saw($\`<c3:M7 a2:m7 d3:m9 g2:7^1>\`.pianoroll()).amp(0.3)
    */
   pianoroll(config?: PianorollConfig): this;
@@ -830,7 +825,7 @@ class BaseCollection<Plain = Collection, Ranged = CollectionWithRange> {
    * track's final signal in the rest of the patch.
    *
    * Options:
-${renderTrackOptionsJsDocList(TRACK_OPTIONS)}
+${renderOptionsJsDocList(TRACK_OPTIONS)}
    * @param options Track options ({@link TrackOptions})
    * @example lead: $sine('c4').track({ gain: 2.5, pan: -2 })
    * @example
@@ -1079,7 +1074,7 @@ class BusSignal extends BaseCollection<BusSignal, RangedBusSignal> {
    * How the bus mixes into its track.
    *
    * Options:
-${renderTrackOptionsJsDocList(BUS_TRACK_OPTIONS)}
+${renderOptionsJsDocList(BUS_TRACK_OPTIONS)}
    * @param options Track options ({@link BusTrackOptions})
    * @example
    * verb: $bus().plate().track({ gain: 3 })

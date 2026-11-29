@@ -14,7 +14,6 @@ import { errorSourceLocation, lineSuffix } from './captureSourceLocation';
 import type {
     AnyCollection,
     BufferOutputRef,
-    GrooveTemplate,
     Signal,
     PolySignal,
     SourceLocation,
@@ -34,6 +33,7 @@ import {
     PORT_MAX_LANES,
 } from './GraphBuilder';
 import type { ChainFunction } from './chainModules';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
 import { analyzeSourceSpans } from './analyzeSource';

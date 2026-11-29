@@ -32,6 +32,7 @@ import {
     UNITY_OUT_GAIN,
 } from '../../shared/dsl/vuMeterTypes';
 import type { PianorollConfig } from '../../shared/dsl/pianorollTypes';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import type { PianorollRequest } from './pianoroll';
 import { pianorollSettings } from './pianorollSettings';
 import type { ProcessedModuleSchema } from './paramsSchema';
@@ -108,17 +109,6 @@ export type OrArray<T> = T | T[];
 export type Signal = number | string | ModuleOutput;
 export type AnyCollection = BaseCollection<ModuleOutput>;
 export type PolySignal = OrArray<Signal | AnyCollection>;
-
-/** Groove template; mirrors Rust `GrooveTemplate` (camelCase). */
-export interface GrooveTemplate {
-    timing: number[];
-    velocity?: number[];
-    grid?: number;
-    amount?: number;
-    velocityAmount?: number;
-    random?: number;
-    seed?: number;
-}
 
 /**
  * A buffer output reference — returned by `$buffer()`, passed to readers
@@ -1214,6 +1204,11 @@ export class GraphBuilder implements ChainHost {
         this.groove = template;
     }
 
+    /** The global groove; undefined plays straight. */
+    globalGroove(): GrooveTemplate | undefined {
+        return this.groove;
+    }
+
     setEndOfChainCb(
         cb: (mixed: Collection) => Collection | CollectionWithRange,
     ): void {
@@ -1993,10 +1988,16 @@ export class GraphBuilder implements ChainHost {
         config: PianorollConfig,
         sourceLocation?: { line: number; column: number },
     ): void {
+        const settings = pianorollSettings(config);
+        if (config.gate !== undefined && !isSignalValue(config.gate)) {
+            throw new Error(
+                `pianoroll gate is a signal, got ${JSON.stringify(config.gate)}`,
+            );
+        }
         this.pianorollRequests.push({
             config,
             items,
-            settings: pianorollSettings(config),
+            settings,
             sourceLocation,
         });
     }
@@ -2886,6 +2887,18 @@ function firstLane(value: unknown): Signal {
         return first === undefined ? 0 : firstLane(first);
     }
     return 0;
+}
+
+/** Whether `value` is a signal rather than a config object. */
+export function isSignalValue(value: unknown): boolean {
+    return (
+        value instanceof BaseCollection ||
+        value instanceof ModuleOutput ||
+        isSignalGroupLike(value) ||
+        Array.isArray(value) ||
+        typeof value === 'number' ||
+        typeof value === 'string'
+    );
 }
 
 function valueToSignal(value: unknown): unknown {

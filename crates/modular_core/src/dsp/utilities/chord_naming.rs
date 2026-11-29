@@ -29,14 +29,9 @@ pub fn note_name(midi: i32) -> String {
     )
 }
 
-/// The MIDI note nearest a V/Oct pitch (0 V is `c4`).
-pub fn midi_of_volts(volts: f64) -> i32 {
-    (volts * 12.0).round() as i32 + 60
-}
-
-/// Name what sounds: a stack of notes (MIDI numbers, any order, repeats
-/// ignored) as a chord, a lone note as itself. `None` for silence.
-pub fn name_stack(midi: &[i32]) -> Option<String> {
+/// Name the notes that sound (MIDI numbers, any order, repeats ignored): a
+/// chord by its symbol or notes, a lone note as itself. `None` for silence.
+pub fn name_notes(midi: &[i32]) -> Option<String> {
     let notes: Vec<i32> = midi
         .iter()
         .copied()
@@ -103,7 +98,8 @@ fn chord_symbol_for(notes: &[i32]) -> Option<String> {
     None
 }
 
-/// A stretch of time over which the same stack sounds, named.
+/// A stretch of time over which the same notes sound, a chord or a lone note,
+/// named.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChordSpan {
     pub start: f64,
@@ -113,7 +109,7 @@ pub struct ChordSpan {
 
 /// What sounds among `notes` (start, end, MIDI), named: each stretch where
 /// one or more notes sound, split wherever a note starts or ends. A note
-/// struck again starts a new stretch even when the stack is unchanged.
+/// struck again starts a new stretch even when the notes are unchanged.
 pub fn chord_spans(notes: &[(f64, f64, i32)]) -> Vec<ChordSpan> {
     // Each note starts (+1) and ends (-1) its pitch's count; an end sorts
     // before a start at the same time, though both apply before the stretch
@@ -156,7 +152,7 @@ pub fn chord_spans(notes: &[(f64, f64, i32)]) -> Vec<ChordSpan> {
         }
         let name = names
             .entry(sounding.clone())
-            .or_insert_with(|| name_stack(&sounding))
+            .or_insert_with(|| name_notes(&sounding))
             .clone();
         previous = Some(sounding);
         if let Some(name) = name {
@@ -202,25 +198,25 @@ mod tests {
 
     #[test]
     fn stacks_are_named_in_mini_notation() {
-        assert_eq!(name_stack(&[48, 52, 55, 59]).unwrap(), "c3:M7");
-        assert_eq!(name_stack(&[45, 48, 52, 55]).unwrap(), "a2:m7");
-        assert_eq!(name_stack(&[50, 53, 57, 60, 64]).unwrap(), "d3:m9");
-        assert_eq!(name_stack(&[47, 50, 53, 55]).unwrap(), "g2:7^1");
-        assert_eq!(name_stack(&[55, 48, 52]).unwrap(), "c3:M");
-        assert_eq!(name_stack(&[48, 55]).unwrap(), "c3:5");
+        assert_eq!(name_notes(&[48, 52, 55, 59]).unwrap(), "c3:M7");
+        assert_eq!(name_notes(&[45, 48, 52, 55]).unwrap(), "a2:m7");
+        assert_eq!(name_notes(&[50, 53, 57, 60, 64]).unwrap(), "d3:m9");
+        assert_eq!(name_notes(&[47, 50, 53, 55]).unwrap(), "g2:7^1");
+        assert_eq!(name_notes(&[55, 48, 52]).unwrap(), "c3:M");
+        assert_eq!(name_notes(&[48, 55]).unwrap(), "c3:5");
     }
 
     #[test]
     fn a_stack_no_symbol_voices_lists_its_notes() {
-        assert_eq!(name_stack(&[48, 50, 54]).unwrap(), "c3,d3,f#3");
-        assert_eq!(name_stack(&[48, 60]).unwrap(), "c3,c4");
+        assert_eq!(name_notes(&[48, 50, 54]).unwrap(), "c3,d3,f#3");
+        assert_eq!(name_notes(&[48, 60]).unwrap(), "c3,c4");
     }
 
     #[test]
     fn a_lone_note_or_unison_is_named_as_the_note() {
-        assert_eq!(name_stack(&[]), None);
-        assert_eq!(name_stack(&[60]).unwrap(), "c4");
-        assert_eq!(name_stack(&[60, 60]).unwrap(), "c4");
+        assert_eq!(name_notes(&[]), None);
+        assert_eq!(name_notes(&[60]).unwrap(), "c4");
+        assert_eq!(name_notes(&[60, 60]).unwrap(), "c4");
     }
 
     #[test]
@@ -235,7 +231,7 @@ mod tests {
                         String::new()
                     };
                     let notes = voiced(&format!("{}:{symbol}{inversion}", note_name(root)));
-                    let name = name_stack(&notes).unwrap();
+                    let name = name_notes(&notes).unwrap();
                     if name.contains(':') {
                         assert_eq!(voiced(&name), notes, "{name} for {symbol}{inversion}");
                     }

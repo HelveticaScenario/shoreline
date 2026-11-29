@@ -1,5 +1,10 @@
 import './pianoroll.css';
-import { noteName, type RollFrame } from './pianorollFrame';
+import {
+    isBlackKey,
+    noteName,
+    pitchClass,
+    type RollFrame,
+} from './pianorollFrame';
 
 /** A roll zone's height in CSS px. */
 export const PIANOROLL_HEIGHT = 200;
@@ -20,9 +25,6 @@ const KEY_LABEL_HEIGHT = 11;
 
 /** A label's padding and border inside its cell, in CSS px. */
 const LABEL_INSET = 5;
-
-/** Black keys by pitch class. */
-const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
 
 function div(className: string, parent: HTMLElement): HTMLDivElement {
     const el = document.createElement('div');
@@ -58,21 +60,26 @@ function labelCell(className: string): HTMLDivElement {
     return el;
 }
 
+/** A cell laid this frame, its label still to slide. */
+interface LaidCell {
+    cell: HTMLDivElement;
+    left: number;
+    width: number;
+    /** Hide a label longer than the whole cell, cell edge and all. */
+    hideCut: boolean;
+}
+
 /**
  * Lay `cell` from `left` to `left + width` px in its strip and give it
- * `text`. The label rides the strip's left edge until the cell's end pushes
- * it off; one longer than the whole cell is hidden, cell edge and all, when
- * `hideCut` is set, and otherwise stays put and is cut short. `look` names
- * what sets the label's width, so it is measured again only when that
- * changes.
+ * `text`. `look` names what sets the label's width, so the label is measured
+ * again only when that changes.
  */
-function placeLabel(
+function layCell(
     cell: HTMLDivElement,
     left: number,
     width: number,
     text: string,
     look: string,
-    hideCut = false,
 ): void {
     const label = cell.firstElementChild as HTMLSpanElement;
     cell.style.left = `${left}px`;
@@ -80,12 +87,33 @@ function placeLabel(
     if (label.dataset.look !== look) {
         label.textContent = text;
         label.dataset.look = look;
-        label.dataset.width = String(label.scrollWidth);
+        delete label.dataset.width;
     }
-    const slide = width - LABEL_INSET - Number(label.dataset.width);
-    cell.toggleAttribute('data-cut', hideCut && slide < 0);
-    label.style.transform =
-        slide > 0 ? `translateX(${Math.min(Math.max(0, -left), slide)}px)` : '';
+}
+
+/**
+ * Slide each laid cell's label: it rides the strip's left edge until the
+ * cell's end pushes it off. Labels measured afresh are read together, after
+ * every write, so a frame lays out once.
+ */
+function slideLabels(laid: LaidCell[]): void {
+    const labels = laid.map(
+        ({ cell }) => cell.firstElementChild as HTMLElement,
+    );
+    for (const label of labels) {
+        if (label.dataset.width === undefined && label.scrollWidth > 0) {
+            label.dataset.width = String(label.scrollWidth);
+        }
+    }
+    laid.forEach(({ cell, left, width, hideCut }, i) => {
+        const label = labels[i];
+        const slide = width - LABEL_INSET - Number(label.dataset.width ?? 0);
+        cell.toggleAttribute('data-cut', hideCut && slide < 0);
+        label.style.transform =
+            slide > 0
+                ? `translateX(${Math.min(Math.max(0, -left), slide)}px)`
+                : '';
+    });
 }
 
 /**
@@ -103,7 +131,6 @@ export class PianorollChrome {
     private readonly ruler: HTMLDivElement;
     private readonly now: HTMLDivElement;
     private readonly chordStrip: HTMLDivElement;
-    private readonly grid: HTMLDivElement;
     private readonly empty: HTMLDivElement;
     private readonly current: HTMLDivElement;
     private readonly currentNotes: HTMLDivElement;
@@ -111,6 +138,8 @@ export class PianorollChrome {
     private readonly barPool: HTMLDivElement[] = [];
     private readonly chordPool: HTMLDivElement[] = [];
     private keyRange = '';
+    /** The note grid's width in CSS px, 0 while the zone is not laid out. */
+    private gridWidth = 0;
 
     constructor(lanes: number) {
         this.lanes = lanes;
@@ -120,27 +149,38 @@ export class PianorollChrome {
         this.root = document.createElement('div');
         this.root.className = 'pianoroll-zone';
         const roll = div('pianoroll', this.root);
+        roll.style.setProperty('--pianoroll-ruler', `${RULER_HEIGHT}px`);
+        roll.style.setProperty('--pianoroll-chords', `${CHORD_STRIP_HEIGHT}px`);
         div('pianoroll-corner', roll);
         this.ruler = div('pianoroll-ruler', roll);
         this.now = div('pianoroll-now', this.ruler);
         this.chordStrip = div('pianoroll-chords', roll);
         this.keys = div('pianoroll-keys', roll);
-        this.grid = div('pianoroll-grid', roll);
+        const grid = div('pianoroll-grid', roll);
         this.canvas = document.createElement('canvas');
         this.canvas.style.height = `${this.gridHeight}px`;
-        this.grid.appendChild(this.canvas);
-        this.empty = div('pianoroll-empty', this.grid);
+        grid.appendChild(this.canvas);
+        this.empty = div('pianoroll-empty', grid);
         this.empty.textContent = '~';
         const stats = div('pianoroll-stats', roll);
         this.current = div('pianoroll-current', stats);
         this.currentNotes = div('pianoroll-current-notes', stats);
         this.facts = div('pianoroll-facts', stats);
+        new ResizeObserver(([entry]) => {
+            this.gridWidth = entry.contentRect.width;
+        }).observe(grid);
     }
 
     update(frame: RollFrame): void {
+        if (this.gridWidth === 0) {
+            return;
+        }
         this.updateKeys(frame.low, frame.high);
-        this.updateRuler(frame);
-        this.updateChords(frame);
+        const barWidth = this.gridWidth / frame.length;
+        slideLabels([
+            ...this.layRuler(frame, barWidth),
+            ...this.layChords(frame, barWidth),
+        ]);
         this.empty.hidden = frame.notes.length > 0;
         this.current.textContent = frame.current?.name ?? '';
         this.currentNotes.textContent =
@@ -148,12 +188,11 @@ export class PianorollChrome {
                 ? frame.current.notes.join(' ')
                 : '';
         const { length } = frame;
+        const bars = `${length} ${length === 1 ? 'bar' : 'bars'}`;
         this.facts.innerText = [
             `${this.lanes} ${this.lanes === 1 ? 'voice' : 'voices'}`,
             `${noteName(frame.low)}–${noteName(frame.high)}`,
-            frame.playhead === null
-                ? `${length} bars back`
-                : `${length} ${length === 1 ? 'bar' : 'bars'}`,
+            frame.playhead === null ? `${bars} back` : bars,
         ].join('\n');
     }
 
@@ -166,11 +205,10 @@ export class PianorollChrome {
         this.keys.replaceChildren();
         for (let semitone = high; semitone >= low; semitone--) {
             const key = div('pianoroll-key', this.keys);
-            const pitchClass = ((semitone % 12) + 12) % 12;
-            if (BLACK_KEYS.has(pitchClass)) {
+            if (isBlackKey(semitone)) {
                 key.dataset.black = '';
             }
-            if (pitchClass === 0) {
+            if (pitchClass(semitone) === 0) {
                 key.dataset.c = '';
             }
         }
@@ -195,37 +233,41 @@ export class PianorollChrome {
         }
     }
 
-    private updateRuler(frame: RollFrame): void {
-        const barWidth = this.grid.clientWidth / frame.length;
+    private layRuler(frame: RollFrame, barWidth: number): LaidCell[] {
         // Thinned so each number has room; a number spans the bars up to the
-        // next one.
-        const every = Math.max(1, Math.ceil(BAR_LABEL_WIDTH / (barWidth || 1)));
+        // next one, and the one the window starts inside stays in view.
+        const every = Math.max(1, Math.ceil(BAR_LABEL_WIDTH / barWidth));
         const right =
             frame.length * barWidth -
             (frame.playhead === null ? NOW_LABEL_WIDTH : 0);
-        const bars = frame.bars.filter(
-            (bar) => bar.bar % every === 0 && bar.at * barWidth < right,
-        );
+        const first = Math.floor(Math.max(0, frame.from) / every) * every;
+        const bars: number[] = [];
+        for (
+            let bar = first;
+            (bar - frame.from) * barWidth < right;
+            bar += every
+        ) {
+            bars.push(bar);
+        }
         sizePool(this.barPool, bars.length, this.ruler, () =>
             labelCell('pianoroll-bar'),
         );
-        bars.forEach((bar, i) => {
-            const left = bar.at * barWidth;
-            const width = Math.min(every * barWidth, right - left);
-            placeLabel(this.barPool[i], left, width, bar.label, bar.label);
-        });
         this.now.textContent = frame.playhead === null ? 'now' : '';
+        return bars.map((bar, i) => {
+            const cell = this.barPool[i];
+            const left = (bar - frame.from) * barWidth;
+            const width = Math.min(every * barWidth, right - left);
+            const label = frame.barLabel(bar);
+            layCell(cell, left, width, label, label);
+            return { cell, hideCut: false, left, width };
+        });
     }
 
-    private updateChords(frame: RollFrame): void {
-        const chords = frame.chords.filter(
-            (c) => c.end > 0 && c.start < frame.length,
-        );
-        sizePool(this.chordPool, chords.length, this.chordStrip, () =>
+    private layChords(frame: RollFrame, barWidth: number): LaidCell[] {
+        sizePool(this.chordPool, frame.chords.length, this.chordStrip, () =>
             labelCell('pianoroll-chord'),
         );
-        const barWidth = this.chordStrip.clientWidth / frame.length;
-        chords.forEach((chord, i) => {
+        return frame.chords.map((chord, i) => {
             const cell = this.chordPool[i];
             cell.dataset.time = chord.time;
             cell.title = chord.name;
@@ -233,14 +275,16 @@ export class PianorollChrome {
             // runs past them, so its name can slide along it. Its weight
             // follows its time, so that changes the name's width too. A name
             // cut short reads as noise, so one that cannot fit is hidden.
-            placeLabel(
+            const left = chord.start * barWidth;
+            const width = (chord.end - chord.start) * barWidth;
+            layCell(
                 cell,
-                chord.start * barWidth,
-                (chord.end - chord.start) * barWidth,
+                left,
+                width,
                 chord.name,
                 `${chord.time}:${chord.name}`,
-                true,
             );
+            return { cell, hideCut: true, left, width };
         });
     }
 }

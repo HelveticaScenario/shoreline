@@ -3,7 +3,11 @@
  * Used by both TypeScript lib generator (JSDoc) and the Docs panel (rendered docs).
  */
 
-import { TRACK_OPTIONS, trackOptionsDefinition } from './trackOptions';
+import {
+    optionsDefinition,
+    PIANOROLL_OPTIONS,
+    TRACK_OPTIONS,
+} from './trackOptions';
 
 export interface TypeMethod {
     name: string;
@@ -38,6 +42,7 @@ export const DSL_TYPE_NAMES = [
     'Scale',
     'Track labels',
     'TrackOptions',
+    'PianorollConfig',
 ] as const;
 
 export type DslTypeName = (typeof DSL_TYPE_NAMES)[number];
@@ -74,10 +79,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 name: 'pianoroll',
-                signature:
-                    "pianoroll(config?: { gate?: Poly<Signal>; color?: 'single' | 'rainbow'; range?: [Note | number, Note | number]; history?: number; trace?: boolean }): this",
+                signature: 'pianoroll(config?: PianorollConfig): this',
                 description:
-                    "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern's roll scrolls with the playhead in the middle, its loop long, the notes to come included; any other signal's scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone. `color: 'rainbow'` gives each voice its own hue, `range` pins the keys shown, and `trace: true` draws the exact pitch as a line over the notes.",
+                    "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern's roll scrolls with the playhead in the middle, the notes to come included; any other signal's scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone.",
                 example:
                     "chords: $saw($`<c3:M7 a2:m7 d3:m9 g2:7^1>`.pianoroll({ color: 'rainbow' }))",
             },
@@ -398,7 +402,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     },
 
     TrackOptions: {
-        definition: trackOptionsDefinition(TRACK_OPTIONS),
+        definition: optionsDefinition(TRACK_OPTIONS),
         description:
             'Options of `.track()`: how a track mixes into the mixer. Its name, mute, solo and channels come from its label. ' +
             "The mixer's gain and pan controls rewrite these options.",
@@ -411,6 +415,19 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         ],
         name: 'TrackOptions',
         seeAlso: ['Track labels', 'Collection', 'Poly<Signal>'],
+    },
+
+    PianorollConfig: {
+        definition: optionsDefinition(PIANOROLL_OPTIONS),
+        description:
+            'Options of `.pianoroll()`: what starts and ends notes, how the roll is coloured, which keys it shows, how far it looks back, and whether it draws the exact pitch.',
+        examples: [
+            "lead: $saw($`<c3:M7 a2:m7>`.pianoroll({ color: 'rainbow' }))",
+            "lead: $sine($sine('0.3hz').range('c3', 'c5').pianoroll({ trace: true }))",
+            "lead: $sine($midiCV().pianoroll({ range: ['c2', 'c6'], history: 4 }))",
+        ],
+        name: 'PianorollConfig',
+        seeAlso: ['Collection', 'Note', 'Poly<Signal>'],
     },
 };
 

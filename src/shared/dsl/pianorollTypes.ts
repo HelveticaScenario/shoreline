@@ -1,12 +1,21 @@
+import type { PianorollPattern } from '@modular/core';
+import type { GrooveTemplate } from './grooveTiming';
+
 /** Options accepted by `.pianoroll()`. */
 export interface PianorollConfig {
-    /** High while a note sounds; a sequencer's own gate when unset. */
+    /**
+     * High while a note sounds; a sequencer's own gate when unset. Setting
+     * it on a pattern draws what plays rather than the pattern.
+     */
     gate?: unknown;
     /** One accent colour for every voice, or a hue per voice. */
     color?: PianorollColor;
     /** The lowest and highest note shown, as notes or V/Oct volts. */
     range?: [string | number, string | number];
-    /** How many bars a signal's roll looks back. */
+    /**
+     * Bars a signal's roll looks back, and how wide a pattern's roll is when
+     * the pattern has no repeat short enough to show whole.
+     */
     history?: number;
     /** Draw the exact pitch as a line over the notes. */
     trace?: boolean;
@@ -14,25 +23,22 @@ export interface PianorollConfig {
 
 export type PianorollColor = 'single' | 'rainbow';
 
-/** A stretch over which the same stack sounds, named in mini-notation. */
-export interface PianorollChord {
-    start: number;
-    end: number;
-    name: string;
-}
+/** Voices a roll records; any past these are left out. */
+export const MAX_PIANOROLL_LANES = 16;
 
-/** A pattern's notes, as the engine bakes them, in the pattern's cycles. */
-export interface PianorollPatternData {
-    /** Where the notes start repeating. */
-    loopStart: number;
-    /** How long the repeating stretch is; null when it is too long to show whole. */
-    loopLength: number | null;
-    /** The ribbon the clock folds into. */
-    ribbonOffset: number;
-    ribbonLength: number;
-    notes: { start: number; end: number; semitone: number }[];
-    chords: PianorollChord[];
-}
+/** Longest repeat, in bars, a pattern roll shows whole. */
+export const MAX_SHOWN_REPEAT = 32;
+
+/** Shortest history a roll takes, in bars. */
+export const MIN_PIANOROLL_HISTORY = 1 / 64;
+
+/**
+ * A pattern's notes as the engine bakes them, in the pattern's cycles, with
+ * the groove that moves when they start; null plays straight.
+ */
+export type PianorollPatternData = PianorollPattern & {
+    groove: GrooveTemplate | null;
+};
 
 /** One `.pianoroll()` the editor draws under its call. */
 export interface PianorollDef {
@@ -51,7 +57,10 @@ export interface PianorollDef {
     color: PianorollColor;
     /** Lowest and highest semitone from `c4` shown; null fits the notes. */
     range: [number, number] | null;
-    /** Bars a signal roll looks back, and a pattern roll's page when it has no loop to show. */
+    /**
+     * Bars a signal roll looks back, and how wide a pattern roll is when its
+     * pattern has no repeat short enough to show whole.
+     */
     history: number;
     /** Whether the roll draws the exact pitch over its notes. */
     trace: boolean;
@@ -64,6 +73,7 @@ export interface PianorollLiveState {
     playhead: number | null;
     /** `[lane, semitone, start, end]`, oldest first; a sounding note's end is null. */
     notes: [number, number, number, number | null][];
+    /** `[start, end, name]`: what sounds over each stretch, named. */
     chords: [number, number, string][];
     /** Each voice's lowest and highest exact pitch per bin, when traced. */
     trace?: PianorollTrace;

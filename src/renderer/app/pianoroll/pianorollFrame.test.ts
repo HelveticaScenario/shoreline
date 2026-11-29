@@ -1,11 +1,30 @@
 import { describe, expect, test } from 'vitest';
-import type { PianorollDef } from '../../../shared/dsl/pianorollTypes';
+import type {
+    PianorollDef,
+    PianorollPatternData,
+} from '../../../shared/dsl/pianorollTypes';
 import { noteName, patternFrame, signalFrame } from './pianorollFrame';
 
 const CHORDS = [
     { name: 'c3:M', start: 0, end: 1, notes: [-12, -8, -5] },
     { name: 'a2:m', start: 1, end: 2, notes: [-15, -12, -8] },
 ];
+
+function pattern(
+    overrides: Partial<PianorollPatternData> = {},
+): PianorollPatternData {
+    return {
+        chords: CHORDS.map(({ name, start, end }) => ({ end, name, start })),
+        groove: null,
+        notes: CHORDS.flatMap(({ start, end, notes }) =>
+            notes.map((semitone) => ({ end, semitone, start })),
+        ),
+        period: 2,
+        ribbonLength: 1024,
+        ribbonOffset: 0,
+        ...overrides,
+    };
+}
 
 function patternDef(overrides: Partial<PianorollDef> = {}): PianorollDef {
     return {
@@ -14,20 +33,7 @@ function patternDef(overrides: Partial<PianorollDef> = {}): PianorollDef {
         kind: 'pattern',
         lanes: 3,
         moduleId: '$cycle-1',
-        pattern: {
-            chords: CHORDS.map(({ name, start, end }) => ({
-                end,
-                name,
-                start,
-            })),
-            loopLength: 2,
-            loopStart: 0,
-            notes: CHORDS.flatMap(({ start, end, notes }) =>
-                notes.map((semitone) => ({ end, semitone, start })),
-            ),
-            ribbonLength: 1024,
-            ribbonOffset: 0,
-        },
+        pattern: pattern(),
         range: null,
         trace: false,
         ...overrides,
@@ -43,11 +49,11 @@ describe('noteName', () => {
 });
 
 describe('patternFrame', () => {
-    test('scrolls a loop long with the playhead in the middle', () => {
+    test('scrolls a period wide with the playhead in the middle', () => {
         const frame = patternFrame(patternDef(), 5.5);
         expect(frame.length).toBe(2);
         expect(frame.playhead).toBe(1);
-        expect(frame.phase).toBeCloseTo(0.5);
+        expect(frame.from).toBe(4.5);
         const times = frame.notes.map((n) => n.time);
         expect(times.filter((t) => t === 'past')).toHaveLength(3);
         expect(times.filter((t) => t === 'now')).toHaveLength(3);
@@ -58,19 +64,14 @@ describe('patternFrame', () => {
         });
     });
 
-    test('numbers bar lines by their place in the loop', () => {
+    test('numbers bars by their place in the period', () => {
         const frame = patternFrame(patternDef(), 5.5);
-        expect(frame.bars).toEqual([
-            { at: -0.5, bar: 4, label: '1' },
-            { at: 0.5, bar: 5, label: '2' },
-            { at: 1.5, bar: 6, label: '1' },
-        ]);
+        expect([4, 5, 6].map(frame.barLabel)).toEqual(['1', '2', '1']);
     });
 
-    test('shows the laps either side of the playhead', () => {
+    test('shows nothing before the clock started', () => {
         const frame = patternFrame(patternDef(), 0.5);
         expect(frame.chords.map((c) => [c.name, c.time])).toEqual([
-            ['a2:m', 'past'],
             ['c3:M', 'now'],
             ['a2:m', 'next'],
         ]);
@@ -84,14 +85,105 @@ describe('patternFrame', () => {
         expect(stack.map((n) => n.lane)).toEqual([0, 1, 2]);
     });
 
-    test('spans history bars when the pattern has no loop', () => {
-        const def = patternDef();
-        def.pattern = { ...def.pattern!, loopLength: null };
+    test('spans history bars when the period is too long to show whole', () => {
+        const def = patternDef({ pattern: pattern({ period: 1024 }) });
         const frame = patternFrame(def, 9);
         expect(frame.length).toBe(8);
         expect(frame.playhead).toBe(4);
         expect(frame.notes).toHaveLength(0);
-        expect(frame.bars[0]).toEqual({ at: 0, bar: 5, label: '6' });
+    });
+
+    test('the notes to come carry on across the ribbon wrap', () => {
+        const def = patternDef({ pattern: pattern({ period: 1024 }) });
+        const frame = patternFrame(def, 1023.5);
+        expect(frame.chords.map((c) => [c.name, c.start + frame.from])).toEqual(
+            [
+                ['c3:M', 1024],
+                ['a2:m', 1025],
+            ],
+        );
+        expect(frame.barLabel(1024)).toBe('1');
+    });
+
+    test('a ribbon offset plays from clock 0', () => {
+        const def = patternDef({
+            pattern: pattern({ period: 2, ribbonLength: 2, ribbonOffset: 1 }),
+        });
+        const frame = patternFrame(def, 1.5);
+        expect(frame.chords.map((c) => [c.name, c.start + frame.from])).toEqual(
+            [
+                ['a2:m', 0],
+                ['c3:M', 1],
+                ['a2:m', 2],
+            ],
+        );
+    });
+
+    test('a groove moves when notes start but not how long they last', () => {
+        const def = patternDef({
+            pattern: pattern({
+                chords: [
+                    { end: 1 / 16, name: 'c4', start: 0 },
+                    { end: 2 / 16, name: 'd4', start: 1 / 16 },
+                ],
+                groove: { grid: 16, timing: [0, 0.4] },
+                notes: [
+                    { end: 1 / 16, semitone: 0, start: 0 },
+                    { end: 2 / 16, semitone: 2, start: 1 / 16 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 0.5);
+        const placed = frame.notes.map((n) => [
+            n.semitone,
+            n.start + frame.from,
+            n.end + frame.from,
+        ]);
+        expect(placed[0]).toEqual([0, 0, 1 / 16]);
+        expect(placed[1][1]).toBeCloseTo(1.4 / 16, 12);
+        expect(placed[1][2]).toBeCloseTo(2.4 / 16, 12);
+        const chords = frame.chords.map((c) => [
+            c.start + frame.from,
+            c.end + frame.from,
+        ]);
+        expect(chords[0]).toEqual([0, 1 / 16]);
+        expect(chords[1][0]).toBeCloseTo(1.4 / 16, 12);
+        expect(chords[1][1]).toBeCloseTo(2.4 / 16, 12);
+    });
+
+    test('a late note is cut short where the next takes its voice', () => {
+        const def = patternDef({
+            lanes: 1,
+            pattern: pattern({
+                chords: [
+                    { end: 0.5, name: 'c4', start: 0 },
+                    { end: 1, name: 'd4', start: 0.5 },
+                ],
+                groove: { grid: 2, timing: [0, 0.5] },
+                notes: [
+                    { end: 0.5, semitone: 0, start: 0 },
+                    { end: 1, semitone: 2, start: 0.5 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 1);
+        const at = (t: number) => t + frame.from;
+        expect(
+            frame.notes.map((n) => [n.semitone, at(n.start), at(n.end)]),
+        ).toEqual([
+            [2, 0.75, 1],
+            [0, 1, 1.5],
+        ]);
+        expect(
+            frame.chords.map((c) => [c.name, at(c.start), at(c.end)]),
+        ).toEqual([
+            ['d4', 0.75, 1],
+            ['c4', 1, 1.5],
+        ]);
     });
 
     test('fits the keys to the notes, an octave at least', () => {
@@ -108,19 +200,15 @@ describe('patternFrame', () => {
 });
 
 describe('signalFrame', () => {
-    test('numbers no bar before the clock started', () => {
-        const frame = signalFrame(
-            { ...patternDef(), kind: 'signal', lanes: 1 },
-            { chords: [], notes: [], playhead: 2.5 },
-        );
-        expect(frame.bars.map((b) => b.label)).toEqual(['1', '2', '3']);
-    });
-
     const def: PianorollDef = { ...patternDef(), kind: 'signal', lanes: 1 };
 
     test('looks back history bars from the playhead', () => {
         const frame = signalFrame(def, {
-            chords: [],
+            chords: [
+                [1, 2, 'c4'],
+                [9, 10, 'd4'],
+                [11, 12, 'e4'],
+            ],
             notes: [
                 [0, 0, 1, 2],
                 [0, 2, 9, 10],
@@ -130,7 +218,8 @@ describe('signalFrame', () => {
         });
         expect(frame.length).toBe(8);
         expect(frame.playhead).toBeNull();
-        expect(frame.bars[0]).toEqual({ at: 0, bar: 4, label: '5' });
+        expect(frame.from).toBe(4);
+        expect(frame.barLabel(4)).toBe('5');
         expect(frame.notes.map((n) => [n.start, n.end, n.time])).toEqual([
             [5, 6, 'past'],
             [7, 8, 'now'],
@@ -148,13 +237,13 @@ describe('signalFrame', () => {
         expect(frame.trace).toEqual([
             { spans: [0.1, 0.4, null, null], start: 0, width: 0.5 },
         ]);
-        const pattern = patternFrame(patternDef(), 5.5, {
+        const rolled = patternFrame(patternDef(), 5.5, {
             chords: [],
             notes: [],
             playhead: 5.5,
             trace: { first: 4.5, lanes: [[0, 0]], width: 0.5 },
         });
-        expect(pattern.trace[0].start).toBe(0);
+        expect(rolled.trace[0].start).toBe(0);
     });
 
     test('a sounding stack shows its chord', () => {

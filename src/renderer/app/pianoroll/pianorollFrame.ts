@@ -1,7 +1,11 @@
-import type {
-    PianorollDef,
-    PianorollLiveState,
+import { gridOf, straightTimeOf } from '../../../shared/dsl/grooveTiming';
+import {
+    MAX_SHOWN_REPEAT,
+    type PianorollDef,
+    type PianorollLiveState,
+    type PianorollPatternData,
 } from '../../../shared/dsl/pianorollTypes';
+import { voltsToNoteName } from '../../../shared/dsl/sliderUnits';
 
 /** Where a note or chord stands against the playhead. */
 export type RollTime = 'past' | 'now' | 'next';
@@ -31,56 +35,47 @@ export interface RollTrace {
     spans: (number | null)[];
 }
 
-/** A bar line on the ruler. */
-export interface RollBar {
-    /** Which bar of the clock this is, counted from 0. */
-    bar: number;
-    /** Bars from the window's start; the first may lie before it. */
-    at: number;
-    label: string;
-}
-
 /** Everything one drawing of a roll shows, in bars from the window's start. */
 export interface RollFrame {
     /** Bars the window spans. */
     length: number;
-    /** How far the window's start lies past a bar line, so beats line up. */
-    phase: number;
+    /** Where the window starts on the bar clock. */
+    from: number;
+    /** The number shown over clock bar `bar`. */
+    barLabel: (bar: number) => string;
     /** The playhead, for a pattern roll; a signal roll's now is its right edge. */
     playhead: number | null;
-    bars: RollBar[];
     notes: RollNote[];
     chords: RollChord[];
     trace: RollTrace[];
     /** Lowest and highest semitone from `c4` shown. */
     low: number;
     high: number;
-    /** What sounds at the playhead: a chord or note name, and its notes. */
+    /** What sounds at the playhead: its name, and its notes. */
     current: { name: string; notes: string[] } | null;
 }
 
 /** The smallest stretch of keys an auto-fitted roll shows. */
 const MIN_FITTED_SPAN = 12;
 
-const NOTE_NAMES = [
-    'c',
-    'c#',
-    'd',
-    'd#',
-    'e',
-    'f',
-    'f#',
-    'g',
-    'g#',
-    'a',
-    'a#',
-    'b',
-];
+const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
+
+/** A semitone's place in its octave, 0 for C. */
+export function pitchClass(semitone: number): number {
+    return ((semitone % 12) + 12) % 12;
+}
+
+export function isBlackKey(semitone: number): boolean {
+    return BLACK_KEYS.has(pitchClass(semitone));
+}
 
 /** A semitone from `c4` named as mini-notation writes it (`f#3`). */
 export function noteName(semitone: number): string {
-    const midi = Math.round(semitone) + 60;
-    return `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
+    return voltsToNoteName(semitone / 12);
+}
+
+function mod(x: number, n: number): number {
+    return ((x % n) + n) % n;
 }
 
 function timeOf(start: number, end: number, now: number): RollTime {
@@ -101,8 +96,12 @@ function fitRange(
     if (notes.length === 0) {
         return [-12, 12];
     }
-    let low = Math.min(...notes.map((n) => n.semitone)) - 1;
-    let high = Math.max(...notes.map((n) => n.semitone)) + 1;
+    let low = Infinity;
+    let high = -Infinity;
+    for (const n of notes) {
+        low = Math.min(low, n.semitone - 1);
+        high = Math.max(high, n.semitone + 1);
+    }
     const short = MIN_FITTED_SPAN - (high - low);
     if (short > 0) {
         low -= Math.floor(short / 2);
@@ -116,52 +115,15 @@ function currentAt(
     notes: RollNote[],
     chords: RollChord[],
 ): RollFrame['current'] {
+    const chord = chords.find((c) => c.start <= now && c.end > now);
+    if (!chord) {
+        return null;
+    }
     const sounding = notes
         .filter((n) => n.start <= now && n.end > now)
         .map((n) => n.semitone)
         .sort((a, b) => a - b);
-    if (sounding.length === 0) {
-        return null;
-    }
-    const names = [...new Set(sounding)].map(noteName);
-    const chord = chords.find((c) => c.start <= now && c.end > now);
-    return { name: chord?.name ?? names.join(','), notes: names };
-}
-
-/**
- * The lanes of a pattern's notes: each note's place, lowest first, among the
- * notes that start with it.
- */
-function stackLanes(
-    notes: { start: number; semitone: number }[],
-): Map<object, number> {
-    const lanes = new Map<object, number>();
-    const byStart = new Map<number, { start: number; semitone: number }[]>();
-    for (const n of notes) {
-        const key = Math.round(n.start * 1e6);
-        byStart.set(key, [...(byStart.get(key) ?? []), n]);
-    }
-    for (const stack of byStart.values()) {
-        stack
-            .sort((a, b) => a.semitone - b.semitone)
-            .forEach((n, i) => lanes.set(n, i));
-    }
-    return lanes;
-}
-
-/** The bars of a window from `from` to `from + length`, labelled by `label`. */
-function barLines(
-    from: number,
-    length: number,
-    label: (bar: number) => string,
-): RollBar[] {
-    const bars: RollBar[] = [];
-    // The bar the window starts inside is included, so its number stays in
-    // view; bars before the clock's first have no number.
-    for (let bar = Math.max(0, Math.floor(from)); bar <= from + length; bar++) {
-        bars.push({ at: bar - from, bar, label: label(bar) });
-    }
-    return bars;
+    return { name: chord.name, notes: [...new Set(sounding)].map(noteName) };
 }
 
 /** The voices' traces in a window whose start lies `from` bars into the clock. */
@@ -180,15 +142,114 @@ function tracesOf(
     }));
 }
 
-/** How far `from` lies past the bar line before it. */
-function phaseOf(from: number): number {
-    return from - Math.floor(from);
+type PatternNote = PianorollPatternData['notes'][number];
+type PatternChord = PianorollPatternData['chords'][number];
+
+/** A pattern's notes and chords, sorted by start, ready to lay out. */
+interface Laid {
+    notes: PatternNote[];
+    /** Each note's place, lowest first, among the notes that start with it. */
+    lanes: Map<PatternNote, number>;
+    chords: PatternChord[];
+    /** The longest note and chord, so a window finds those that started before it. */
+    longestNote: number;
+    longestChord: number;
+    /** Note starts, and the note ending at each end, keyed in millionths. */
+    starts: Set<number>;
+    endings: Map<number, PatternNote>;
+}
+
+const laidCache = new WeakMap<PianorollPatternData, Laid>();
+
+const key = (t: number) => Math.round(t * 1e6);
+
+function laidOut(pattern: PianorollPatternData): Laid {
+    const cached = laidCache.get(pattern);
+    if (cached) {
+        return cached;
+    }
+    const notes = [...pattern.notes].sort((a, b) => a.start - b.start);
+    const chords = [...pattern.chords].sort((a, b) => a.start - b.start);
+    const lanes = new Map<PatternNote, number>();
+    const stacks = new Map<number, PatternNote[]>();
+    const starts = new Set<number>();
+    const endings = new Map<number, PatternNote>();
+    for (const n of notes) {
+        const stack = stacks.get(key(n.start));
+        if (stack) {
+            stack.push(n);
+        } else {
+            stacks.set(key(n.start), [n]);
+        }
+        starts.add(key(n.start));
+        endings.set(key(n.end), n);
+    }
+    for (const stack of stacks.values()) {
+        stack
+            .sort((a, b) => a.semitone - b.semitone)
+            .forEach((n, i) => lanes.set(n, i));
+    }
+    const laid: Laid = {
+        chords,
+        endings,
+        lanes,
+        longestChord: chords.reduce((l, c) => Math.max(l, c.end - c.start), 0),
+        longestNote: notes.reduce((l, n) => Math.max(l, n.end - n.start), 0),
+        notes,
+        starts,
+    };
+    laidCache.set(pattern, laid);
+    return laid;
+}
+
+/** The first index in `items`, sorted by start, starting at or after `t`. */
+function firstFrom(items: { start: number }[], t: number): number {
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (items[mid].start < t) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/**
+ * Every lap of `items` that starts on the clock between `from` and `to`
+ * bars, with the shift from where it is written to where it lies on the
+ * clock. The pattern's period repeats from clock 0, which plays the ribbon's
+ * offset, for as long as the clock runs.
+ */
+function* laps<T extends { start: number }>(
+    items: T[],
+    pattern: PianorollPatternData,
+    from: number,
+    to: number,
+): Generator<[T, number]> {
+    const { period, ribbonOffset } = pattern;
+    for (let lap = Math.floor(from / period); lap * period < to; lap++) {
+        const shift = lap * period - ribbonOffset;
+        for (
+            let i = firstFrom(items, from - shift);
+            i < items.length && items[i].start + shift < to;
+            i++
+        ) {
+            if (items[i].start + shift >= 0) {
+                yield [items[i], shift];
+            }
+        }
+    }
 }
 
 /**
  * A pattern roll at clock position `bars`, scrolling with the playhead held
- * in the middle: the loop's length either side when the pattern has one,
- * else `history` bars. `live` holds its trace, when it has one.
+ * in the middle: the pattern's period wide when it repeats within
+ * `MAX_SHOWN_REPEAT` bars, else `history` bars. Each note starts where the
+ * groove brings it round, and lasts as long as it is written. `live` holds
+ * its trace, when it has one.
  */
 export function patternFrame(
     def: PianorollDef,
@@ -196,70 +257,115 @@ export function patternFrame(
     live?: PianorollLiveState,
 ): RollFrame {
     const pattern = def.pattern!;
-    const { ribbonOffset, ribbonLength, loopStart, loopLength } = pattern;
-    const logical =
-        ribbonOffset + (((bars % ribbonLength) + ribbonLength) % ribbonLength);
-    const length = loopLength ?? def.history;
-    const from = logical - length / 2;
+    const { period, groove } = pattern;
+    const laid = laidOut(pattern);
+    const length = period <= MAX_SHOWN_REPEAT ? period : def.history;
+    const from = bars - length / 2;
     const now = length / 2;
-    // A loop's notes are written once, from `loopStart`; every lap repeats
-    // them, so the window gathers each lap it overlaps.
-    const shifts =
-        loopLength === null
-            ? [0]
-            : Array.from(
-                  {
-                      length:
-                          Math.floor((from + length - loopStart) / length) -
-                          Math.floor((from - loopStart) / length) +
-                          1,
-                  },
-                  (_, i) =>
-                      (Math.floor((from - loopStart) / length) + i) * length,
-              );
-    const lanes = stackLanes(pattern.notes);
-    const notes: RollNote[] = shifts
-        .flatMap((shift) =>
-            pattern.notes.map((n) => ({
-                end: n.end + shift - from,
-                lane: lanes.get(n) ?? 0,
-                semitone: n.semitone,
-                start: n.start + shift - from,
-            })),
-        )
-        .filter((n) => n.end > 0 && n.start < length)
-        .map((n) => ({ ...n, time: timeOf(n.start, n.end, now) }));
-    const chords: RollChord[] = shifts
-        .flatMap((shift) =>
-            pattern.chords.map((c) => ({
-                end: c.end + shift - from,
-                name: c.name,
-                start: c.start + shift - from,
-            })),
-        )
-        .filter((c) => c.end > 0 && c.start < length)
-        .map((c) => ({ ...c, time: timeOf(c.start, c.end, now) }));
+    const to = from + length;
+    const straight = (grooved: number) =>
+        groove ? straightTimeOf(groove, grooved) : grooved;
+    // A groove moves a start by under one of its grid steps, so the window
+    // gathers the laps that far either side of it.
+    const reach = groove ? 1 / gridOf(groove) : 0;
+
+    // Notes on the clock, in the order they start. A note starting while
+    // every voice sounds takes the voice of the sounding note nearest in
+    // pitch and cuts it short, as the sequencer does when a groove makes a
+    // late note overlap the next.
+    const placed: { note: PatternNote; start: number; end: number }[] = [];
+    const sounding: typeof placed = [];
+    for (const [note, shift] of laps(
+        laid.notes,
+        pattern,
+        from - laid.longestNote - reach,
+        to + reach,
+    )) {
+        const start = straight(note.start + shift);
+        const here = { end: start + note.end - note.start, note, start };
+        for (let i = sounding.length - 1; i >= 0; i--) {
+            if (sounding[i].end <= start) {
+                sounding.splice(i, 1);
+            }
+        }
+        if (sounding.length >= def.lanes) {
+            let nearest = 0;
+            sounding.forEach((other, i) => {
+                const distance = (o: typeof here) =>
+                    Math.abs(o.note.semitone - note.semitone);
+                if (distance(other) < distance(sounding[nearest])) {
+                    nearest = i;
+                }
+            });
+            sounding.splice(nearest, 1)[0].end = start;
+        }
+        sounding.push(here);
+        placed.push(here);
+    }
+    const notes: RollNote[] = [];
+    for (const { note, start: at, end: until } of placed) {
+        const start = at - from;
+        const end = until - from;
+        if (end > 0 && start < length) {
+            notes.push({
+                end,
+                lane: laid.lanes.get(note) ?? 0,
+                semitone: note.semitone,
+                start,
+                time: timeOf(start, end, now),
+            });
+        }
+    }
+
+    // A chord starts where its notes start, moved by the groove, and ends
+    // where they end, a written length after their start; it ends by the time
+    // the next one starts.
+    const viaEnding = (t: number, shift: number) => {
+        const ending = laid.endings.get(key(t));
+        return ending
+            ? straight(ending.start + shift) + ending.end - ending.start
+            : straight(t + shift);
+    };
+    const startOf = (t: number, shift: number) =>
+        laid.starts.has(key(t)) ? straight(t + shift) : viaEnding(t, shift);
+    const spans = [
+        ...laps(
+            laid.chords,
+            pattern,
+            from - laid.longestChord - reach,
+            to + reach,
+        ),
+    ].map(([c, shift]) => ({
+        end: viaEnding(c.end, shift),
+        name: c.name,
+        start: startOf(c.start, shift),
+    }));
+    const chords: RollChord[] = [];
+    spans.forEach((span, i) => {
+        const start = span.start - from;
+        const end = Math.min(span.end, spans[i + 1]?.start ?? Infinity) - from;
+        if (end > 0 && start < length) {
+            chords.push({
+                end,
+                name: span.name,
+                start,
+                time: timeOf(start, end, now),
+            });
+        }
+    });
+
     const [low, high] = fitRange(def.range, notes);
-    const barNumber = (bar: number) =>
-        loopLength === null
-            ? String(bar + 1)
-            : String(
-                  Math.floor(
-                      (((bar - loopStart) % loopLength) + loopLength) %
-                          loopLength,
-                  ) + 1,
-              );
     return {
-        bars: barLines(from, length, barNumber),
+        barLabel: (bar) => String(Math.floor(mod(bar, period)) + 1),
         chords,
         current: currentAt(now, notes, chords),
+        from,
         high,
         length,
         low,
         notes,
-        phase: phaseOf(from),
         playhead: now,
-        trace: tracesOf(live, bars - now),
+        trace: tracesOf(live, from),
     };
 }
 
@@ -290,14 +396,14 @@ export function signalFrame(
         .filter((c) => c.end > 0);
     const [low, high] = fitRange(def.range, notes);
     return {
-        bars: barLines(from, length, (bar) => String(bar + 1)),
+        barLabel: (bar) => String(bar + 1),
         chords,
         current: currentAt(length - 1e-9, notes, chords),
+        from,
         high,
         length,
         low,
         notes,
-        phase: phaseOf(from),
         playhead: null,
         trace: tracesOf(live, from),
     };

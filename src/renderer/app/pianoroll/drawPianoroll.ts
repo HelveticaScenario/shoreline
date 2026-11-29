@@ -1,8 +1,10 @@
 import type { PianorollColor } from '../../../shared/dsl/pianorollTypes';
-import type { RollFrame, RollTime } from './pianorollFrame';
-
-/** Black keys by pitch class. */
-const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
+import {
+    isBlackKey,
+    pitchClass,
+    type RollFrame,
+    type RollTime,
+} from './pianorollFrame';
 
 /** Bar width (CSS px) from which beats get lines of their own. */
 const MIN_BAR_WIDTH_FOR_BEATS = 40;
@@ -70,12 +72,11 @@ export function drawPianoroll(
 
     // Black-key lanes, and a line under each C.
     for (let s = low; s <= high; s++) {
-        const pitchClass = ((s % 12) + 12) % 12;
-        if (BLACK_KEYS.has(pitchClass)) {
+        if (isBlackKey(s)) {
             ctx.fillStyle = colors.blackKey;
             ctx.fillRect(0, yOf(s), w, rowHeight);
         }
-        if (pitchClass === 0) {
+        if (pitchClass(s) === 0) {
             ctx.fillStyle = colors.barLine;
             ctx.fillRect(0, yOf(s) + rowHeight - px(1), w, px(1));
         }
@@ -83,8 +84,9 @@ export function drawPianoroll(
 
     // Lines sit on the clock's bars and beats, so they travel with the notes.
     const beats = w / length >= px(MIN_BAR_WIDTH_FOR_BEATS) ? 4 : 1;
-    for (let k = 0; k / beats - frame.phase <= length; k++) {
-        const at = k / beats - frame.phase;
+    const phase = frame.from - Math.floor(frame.from);
+    for (let k = 0; k / beats - phase <= length; k++) {
+        const at = k / beats - phase;
         if (at < 0) {
             continue;
         }

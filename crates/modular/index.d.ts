@@ -445,8 +445,8 @@ export interface PatchUpdateResult {
 }
 
 /**
- * A stretch over which a pattern sounds the same stack, named in
- * mini-notation.
+ * A stretch over which the same notes sound, a chord or a lone note, named
+ * in mini-notation.
  */
 export interface PianorollChord {
   start: number
@@ -456,20 +456,25 @@ export interface PianorollChord {
 
 /**
  * The notes a `$cycle` with these params plays, for the editor's piano roll.
- * `None` when the params don't make a `$cycle`.
+ * `None` when the params don't make a `$cycle`, or its ribbon holds more
+ * notes than a roll takes.
  */
 export declare function pianorollPattern(params: any): PianorollPattern | null
 
-/** What a piano roll draws of a `$cycle`'s pattern. */
+/**
+ * What a piano roll draws of a `$cycle`'s pattern: the notes of one period,
+ * which repeats from the ribbon's offset for as long as the ribbon runs.
+ */
 export interface PianorollPattern {
-  /** Where the notes start repeating, in cycles. */
-  loopStart: number
-  /** How long the repeating stretch is, when short enough to show whole. */
-  loopLength?: number
   /** The ribbon the clock folds into: its offset and length in cycles. */
   ribbonOffset: number
   ribbonLength: number
-  /** One loop's notes, or the first cycles' when nothing repeats. */
+  /**
+   * How long the repeating stretch is, in cycles; it fills the ribbon a
+   * whole number of times.
+   */
+  period: number
+  /** The notes starting in the first period. */
   notes: Array<PianorollPatternNote>
   chords: Array<PianorollChord>
 }
@@ -478,7 +483,7 @@ export interface PianorollPattern {
 export interface PianorollPatternNote {
   start: number
   end: number
-  /** Semitones from `c4`. */
+  /** Semitones from `c4`, to the nearest key. */
   semitone: number
 }
 

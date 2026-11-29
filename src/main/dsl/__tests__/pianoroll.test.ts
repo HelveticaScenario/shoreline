@@ -26,7 +26,8 @@ describe('.pianoroll()', () => {
         expect(roll.color).toBe('rainbow');
         expect(roll.lanes).toBe(5);
         expect(moduleOf(result, roll.moduleId).moduleType).toBe('$cycle');
-        expect(roll.pattern!.loopLength).toBe(4);
+        expect(roll.pattern!.period).toBe(4);
+        expect(roll.pattern!.groove).toBeNull();
         expect(roll.pattern!.chords.map((c) => c.name)).toEqual([
             'c3:M7',
             'a2:m7',
@@ -125,6 +126,45 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         expect(exec(source).pianorolls[0].range).toEqual([-12, 12]);
     });
 
+    test('a pattern roll moves with the global groove', () => {
+        const [roll] = exec(
+            'lead: $saw($`c3 e3`.pianoroll())\n$setGroove($swing(0.6))',
+        ).pianorolls;
+        expect(roll.kind).toBe('pattern');
+        expect(roll.pattern!.groove?.timing[1]).toBeCloseTo(0.2, 12);
+    });
+
+    test("a pattern roll moves with the sequencer's own $groove", () => {
+        const source = `const g = $groove({ timing: [0, 0.3], grid: 8 })
+lead: $saw($cycle($\`c3 e3\`, { groove: g }).pianoroll())`;
+        const [roll] = exec(source).pianorolls;
+        expect(roll.kind).toBe('pattern');
+        expect(roll.pattern!.groove).toEqual({ grid: 8, timing: [0, 0.3] });
+    });
+
+    test('a groove that cannot be known ahead draws what plays', () => {
+        const source =
+            "lead: $saw($cycle($`c3 e3`, { groove: $sine('1hz').range(0, 0.01) }).pianoroll())";
+        expect(exec(source).pianorolls[0].kind).toBe('signal');
+    });
+
+    test('some voices of a pattern draw what they play', () => {
+        const chord = '$`<c3:M7 a2:m7>`';
+        expect(
+            exec(`lead: $saw(${chord}[1].pianoroll())`).pianorolls[0].kind,
+        ).toBe('signal');
+        expect(
+            exec(`lead: $saw($cycle(${chord}, { lanes: 2 }).pianoroll())`)
+                .pianorolls[0].kind,
+        ).toBe('signal');
+    });
+
+    test('a signal roll shows at most 16 voices', () => {
+        const source =
+            'lead: $sine($sine(Array.from({ length: 20 }, (_, i) => i / 12)).pianoroll())';
+        expect(exec(source).pianorolls[0].lanes).toBe(16);
+    });
+
     test('rejects options it does not take', () => {
         expect(() =>
             exec("lead: $sine($`c3`.pianoroll({ colour: 'red' }))"),
@@ -138,5 +178,14 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         expect(() =>
             exec("lead: $sine($`c3`.pianoroll({ color: 'blue' }))"),
         ).toThrow(/'single' or 'rainbow'/);
+        expect(() =>
+            exec('lead: $sine($`c3`.pianoroll({ history: 0.001 }))'),
+        ).toThrow(/at least 1\/64/);
+        expect(() => exec("lead: $sine($`c3`.pianoroll('wide'))")).toThrow(
+            /options object/,
+        );
+        expect(() =>
+            exec('lead: $sine($`c3`.pianoroll({ gate: { on: true } }))'),
+        ).toThrow(/gate is a signal.*line 1/s);
     });
 });

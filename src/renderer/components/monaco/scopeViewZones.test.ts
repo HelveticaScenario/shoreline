@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { editor } from 'monaco-editor';
 import { createScopeViewZones } from './scopeViewZones';
+import type { ScopeSplit } from '@modular/core';
 import type { ScopeView } from '../../types/editor';
 
 class FakeRange {
@@ -151,7 +152,7 @@ describe('createScopeViewZones', () => {
     test('a split view registers one canvas per lane in a single zone', () => {
         const { editor, addedZones } = makeEditor();
         const registered: string[] = [];
-        const view = (key: string, split: ScopeView['split']): ScopeView => ({
+        const view = (key: string, split: ScopeSplit | null): ScopeView => ({
             laneKeys: ['lane0', 'lane1', 'lane2'],
             decorationIndex: 0,
             file: 'buf',
