@@ -56,6 +56,63 @@ describe('desugarInlineBindings', () => {
         ).toBe('for (const n of [1]) {\n    const v = n;\n$sine(v)\n}');
     });
 
+    test('a binding inside a function belongs to its body', () => {
+        expect(
+            desugar('function voice(n) {\n    return $sine(v := n).amp(v)\n}')
+                .text,
+        ).toBe(
+            'function voice(n) {\n    const v = n;\nreturn $sine(v).amp(v)\n}',
+        );
+    });
+
+    test("an arrow function's expression body becomes a block that returns it", () => {
+        expect(desugar('const f = (n) => $sine(v := n).amp(v)').text).toBe(
+            'const f = (n) => { const v = n;\nreturn $sine(v).amp(v) }',
+        );
+    });
+
+    test('a body without braces is given them', () => {
+        expect(desugar('if (x) $sine(a := 1)\nelse $saw(a := 2)').text).toBe(
+            'if (x) { const a = 1;\n$sine(a) }\nelse { const a = 2;\n$saw(a) }',
+        );
+        expect(desugar('for (const n of ns) out: $sine(v := n)').text).toBe(
+            'for (const n of ns) { const v = n;\nout: $sine(v) }',
+        );
+    });
+
+    test("an if's condition and a for's start are hoisted before it", () => {
+        expect(desugar('if (c := 1) {}').text).toBe('const c = 1;\nif (c) {}');
+        expect(desugar('for (let i = (n := 3); i < n; i++) {}').text).toBe(
+            'const n = 3;\nfor (let i = (n); i < n; i++) {}',
+        );
+    });
+
+    test('a binding in an arrow inside a hoisted value goes into the arrow', () => {
+        expect(
+            desugar('$mix(vs := ns.map((n) => $saw(v := n).amp(v)))').text,
+        ).toBe(
+            'const vs = ns.map((n) => { const v = n;\nreturn $saw(v).amp(v) });\n$mix(vs)',
+        );
+    });
+
+    test("a binding in an expression's branch belongs to that branch", () => {
+        expect(desugar('x ? $sine(a := 1).amp(a) : $saw(2)').text).toBe(
+            'x ? (() => { const a = 1;\nreturn $sine(a).amp(a) })() : $saw(2)',
+        );
+        expect(desugar('x && $sine(a := 1)').text).toBe(
+            'x && (() => { const a = 1;\nreturn $sine(a) })()',
+        );
+        expect(desugar('x?.amp(a := 1)').text).toBe(
+            'x?.amp((() => { const a = 1;\nreturn a })())',
+        );
+    });
+
+    test("a branch's binding inside a statement's binding", () => {
+        expect(desugar('$sine(f := x ? (a := 1) : 2).amp(f)').text).toBe(
+            'const f = x ? (() => { const a = 1;\nreturn (a) })() : 2;\n$sine(f).amp(f)',
+        );
+    });
+
     test("an object's key stays its key", () => {
         expect(desugar('$sine(1).track({ gain: g := 2 })').text).toBe(
             'const g = 2;\n$sine(1).track({ gain: g })',
@@ -106,30 +163,21 @@ describe('desugarInlineBindings', () => {
 });
 
 describe('unsupported bindings', () => {
-    test('inside a function or arrow function', () => {
-        expect(errorsOf('function f() { return $sine(a := 1) }')).toEqual([
-            ['a := 1', 'Inline bindings (`:=`) are not supported'],
-        ]);
-        expect(errorsOf('const f = () => $sine(a := 1)')).toEqual([
-            ['a := 1', 'Inline bindings (`:=`) are not supported'],
+    test('in a branch of an expression that awaits', () => {
+        expect(
+            errorsOf(
+                'async function f(x) { return x ? $sine(a := await x) : 0 }',
+            ),
+        ).toEqual([
+            ['a := await x', 'Inline bindings (`:=`) are not supported'],
         ]);
     });
 
-    test('in a branch only some runs take', () => {
-        for (const source of [
-            'x ? $sine(a := 1) : 0',
-            'x && $sine(a := 1)',
-            'x ?? (a := 1)',
-        ]) {
-            expect(errorsOf(source)).toEqual([
-                ['a := 1', 'Inline bindings (`:=`) are not supported'],
-            ]);
-        }
-    });
-
-    test("in a loop's header or a statement without braces", () => {
+    test("in a loop's condition, a parameter's default or a class field", () => {
         expect(errorsOf('while (a := 1) {}')).toHaveLength(1);
-        expect(errorsOf('if (x) $sine(a := 1)')).toHaveLength(1);
+        expect(errorsOf('for (;; a := 1) {}')).toHaveLength(1);
+        expect(errorsOf('function f(p = (a := 1)) {}')).toHaveLength(1);
+        expect(errorsOf('class C { x = (a := 1) }')).toHaveLength(1);
     });
 
     test('on anything but a name', () => {
@@ -139,10 +187,7 @@ describe('unsupported bindings', () => {
     });
 
     test('the messages say what is not supported yet', () => {
-        const [error] = findInlineBindings(
-            ts,
-            'const f = () => (a := 1)',
-        ).errors;
+        const [error] = findInlineBindings(ts, 'while (a := 1) {}').errors;
         expect(error.message).toMatch(/not supported .* yet/);
     });
 });

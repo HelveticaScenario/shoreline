@@ -14,8 +14,18 @@
  *     $sine(seq).amp($perc(seq))
  *
  * At the start of a statement, `name:` is a track label, so `out: seq := x`
- * labels a track `out` and binds `seq`. A binding inside a function, or in a
- * branch only some runs take, is reported rather than hoisted.
+ * labels a track `out` and binds `seq`.
+ *
+ * A binding belongs to the block it is written in: a function's body, an `if`
+ * branch, a loop's body. A body written without braces is given them, and an
+ * arrow function's expression body becomes a block that returns it, so
+ * `(n) => $saw(v := n)` reads as `(n) => { const v = n; return $saw(v) }`.
+ * A binding in a branch of an expression (`?:`, `&&`, `||`, `??`, `?.`)
+ * belongs to that branch, which becomes a function called where it stands, so
+ * the value is made only when the branch is taken: `x ? $sine(a := 1) : 0`
+ * reads as `x ? (() => { const a = 1; return $sine(a) })() : 0`. A binding in
+ * a loop's condition, a parameter's default or a class field is reported
+ * rather than hoisted.
  */
 import type * as TS from 'typescript';
 
@@ -28,8 +38,20 @@ export interface InlineBinding {
     /** The span of the bound value. */
     valueStart: number;
     valueEnd: number;
-    /** Offset of the statement the binding is hoisted before. */
-    statementStart: number;
+    /** Where the binding's `const` goes. */
+    hoist: Hoist;
+}
+
+/**
+ * Where a binding is hoisted to: before a statement in a block, or into braces
+ * written around `[start, end)`, a body that has none: a statement, an
+ * arrow function's expression, which the braces return, or a branch of an
+ * expression, which a function written around the braces returns.
+ */
+export interface Hoist {
+    body: 'statement' | 'braceless' | 'arrow' | 'branch';
+    start: number;
+    end: number;
 }
 
 export interface BindingError {
@@ -59,14 +81,12 @@ export interface Desugared {
     errors: BindingError[];
 }
 
-const UNSUPPORTED_IN_FUNCTION =
-    'Inline bindings (`:=`) are not supported inside a function or arrow function yet; bind the value with `const` there.';
-const UNSUPPORTED_IN_BRANCH =
-    'Inline bindings (`:=`) are not supported inside `?:`, `&&`, `||` or `??` yet: the value would be made whichever way the patch goes.';
+const UNSUPPORTED_IN_SUSPENDING_BRANCH =
+    'Inline bindings (`:=`) are not supported in a branch of `?:`, `&&`, `||`, `??` or `?.` that uses `await` or `yield` yet.';
 const UNSUPPORTED_IN_LOOP_HEAD =
-    "Inline bindings (`:=`) are not supported in a loop's header yet.";
-const UNSUPPORTED_WITHOUT_BRACES =
-    'Inline bindings (`:=`) are not supported in a statement without braces around it yet.';
+    "Inline bindings (`:=`) are not supported in a loop's condition or update yet.";
+const UNSUPPORTED_IN_SIGNATURE =
+    "Inline bindings (`:=`) are not supported in a parameter's default or a class field yet.";
 const NOT_A_NAME = '`:=` binds a name: write `name := value`.';
 
 /** A `:=` the scanner found, and the name and type a binding reading gives it. */
@@ -306,52 +326,94 @@ function readsTyped(
     );
 }
 
-/** The statement `assignment` is hoisted before, or why it cannot be. */
+const STATEMENT_CONTAINERS = (ts: typeof TS, node: TS.Node) =>
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isModuleBlock(node) ||
+    ts.isCaseOrDefaultClause(node);
+
+const SHORT_CIRCUITS = new Set<TS.SyntaxKind>();
+
+/** Whether `node` awaits or yields outside any function inside it. */
+function suspends(ts: typeof TS, node: TS.Node): boolean {
+    return (
+        ts.isAwaitExpression(node) ||
+        ts.isYieldExpression(node) ||
+        (!ts.isFunctionLike(node) &&
+            (ts.forEachChild(
+                node,
+                (child) => suspends(ts, child) || undefined,
+            ) ??
+                false))
+    );
+}
+
+/** Where `assignment` is hoisted to, or why it cannot be. */
 function hoistTarget(
     ts: typeof TS,
+    file: TS.SourceFile,
     assignment: TS.Node,
-): { statement: TS.Statement } | { error: string } {
-    for (let node = assignment.parent; node; node = node.parent) {
-        if (ts.isFunctionLike(node) || ts.isClassLike(node)) {
-            return { error: UNSUPPORTED_IN_FUNCTION };
+): Hoist | { error: string } {
+    if (SHORT_CIRCUITS.size === 0) {
+        for (const kind of [
+            ts.SyntaxKind.AmpersandAmpersandToken,
+            ts.SyntaxKind.BarBarToken,
+            ts.SyntaxKind.QuestionQuestionToken,
+            ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+            ts.SyntaxKind.BarBarEqualsToken,
+            ts.SyntaxKind.QuestionQuestionEqualsToken,
+        ]) {
+            SHORT_CIRCUITS.add(kind);
         }
     }
-    let node: TS.Node = assignment;
-    while (!ts.isStatement(node) || ts.isBlock(node)) {
+    for (let node: TS.Node = assignment; ; node = node.parent) {
+        if (ts.isStatement(node)) {
+            // A track label goes with its statement: the binding comes before both.
+            let statement: TS.Node = node;
+            while (ts.isLabeledStatement(statement.parent)) {
+                statement = statement.parent;
+            }
+            return {
+                body: STATEMENT_CONTAINERS(ts, statement.parent)
+                    ? 'statement'
+                    : 'braceless',
+                end: statement.end,
+                start: statement.getStart(file),
+            };
+        }
         const parent = node.parent;
+        if (ts.isArrowFunction(parent) && node === parent.body) {
+            return { body: 'arrow', end: node.end, start: node.getStart(file) };
+        }
+        if (
+            ts.isFunctionLike(parent) ||
+            ts.isClassLike(parent) ||
+            ts.isPropertyDeclaration(parent)
+        ) {
+            return { error: UNSUPPORTED_IN_SIGNATURE };
+        }
         if (
             (ts.isConditionalExpression(parent) && node !== parent.condition) ||
             (ts.isBinaryExpression(parent) &&
                 node === parent.right &&
-                (parent.operatorToken.kind ===
-                    ts.SyntaxKind.AmpersandAmpersandToken ||
-                    parent.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
-                    parent.operatorToken.kind ===
-                        ts.SyntaxKind.QuestionQuestionToken))
+                SHORT_CIRCUITS.has(parent.operatorToken.kind)) ||
+            (ts.isOptionalChain(parent) && node !== parent.expression)
         ) {
-            return { error: UNSUPPORTED_IN_BRANCH };
+            return suspends(ts, node)
+                ? { error: UNSUPPORTED_IN_SUSPENDING_BRANCH }
+                : { body: 'branch', end: node.end, start: node.getStart(file) };
         }
         if (
             ts.isIterationStatement(parent, false) &&
             !(
-                (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) &&
-                node === parent.expression
+                ((ts.isForInStatement(parent) || ts.isForOfStatement(parent)) &&
+                    node === parent.expression) ||
+                (ts.isForStatement(parent) && node === parent.initializer)
             )
         ) {
             return { error: UNSUPPORTED_IN_LOOP_HEAD };
         }
-        node = parent;
     }
-    // A track label goes with its statement: the binding comes before both.
-    while (ts.isLabeledStatement(node.parent)) {
-        node = node.parent;
-    }
-    const container = node.parent;
-    return ts.isSourceFile(container) ||
-        ts.isBlock(container) ||
-        ts.isCaseOrDefaultClause(container)
-        ? { statement: node as TS.Statement }
-        : { error: UNSUPPORTED_WITHOUT_BRACES };
 }
 
 /** Every inline binding in `source`, and why any `:=` is not one. */
@@ -403,7 +465,7 @@ export function findInlineBindings(
             });
             continue;
         }
-        const target = hoistTarget(ts, assignment);
+        const target = hoistTarget(ts, file, assignment);
         if ('error' in target) {
             errors.push({
                 end: assignment.end,
@@ -414,9 +476,9 @@ export function findInlineBindings(
             continue;
         }
         bindings.push({
+            hoist: target,
             nameEnd: name.end,
             nameStart: name.start,
-            statementStart: target.statement.getStart(file),
             type: typed.has(operator) ? operator.typed!.type : null,
             valueEnd: assignment.right.end,
             valueStart: assignment.right.getStart(file),
@@ -474,48 +536,36 @@ export function desugarInlineBindings(
             text += source.slice(start, end);
         }
     };
-    // A refused binding reads as its value alone.
-    const refused = errors.filter((e) => e.valueStart !== null);
-    /** `[start, end)` of the patch, each binding in it read as its name. */
-    const render = (start: number, end: number) => {
-        let at = start;
-        const cuts = [
-            ...bindings.map((b) => ({
-                end: b.valueEnd,
-                keep: b.nameEnd,
-                start: b.nameStart,
-            })),
-            ...refused.map((e) => ({
+    const hoists = new Map<number, { hoist: Hoist; group: InlineBinding[] }>();
+    for (const binding of bindings) {
+        const entry = hoists.get(binding.hoist.start) ?? {
+            group: [],
+            hoist: binding.hoist,
+        };
+        entry.group.push(binding);
+        hoists.set(binding.hoist.start, entry);
+    }
+    // A value is hoisted once every binding inside it is.
+    for (const { group } of hoists.values()) {
+        group.sort((a, b) => a.valueEnd - b.valueEnd);
+    }
+    // Each binding reads as its name, and a refused one as its value alone.
+    const cuts = [
+        ...bindings.map((b) => ({
+            end: b.valueEnd,
+            keep: b.nameEnd,
+            start: b.nameStart,
+        })),
+        ...errors
+            .filter((e) => e.valueStart !== null)
+            .map((e) => ({
                 end: e.valueStart!,
                 keep: e.start,
                 start: e.start,
             })),
-        ].sort((a, b) => a.start - b.start);
-        for (const cut of cuts) {
-            if (cut.start < at || cut.end > end) {
-                continue;
-            }
-            copy(at, cut.keep);
-            at = cut.end;
-        }
-        copy(at, end);
-    };
+    ];
 
-    const byStatement = new Map<number, InlineBinding[]>();
-    for (const binding of bindings) {
-        const group = byStatement.get(binding.statementStart) ?? [];
-        group.push(binding);
-        byStatement.set(binding.statementStart, group);
-    }
-    let at = 0;
-    for (const statementStart of [...byStatement.keys()].sort(
-        (a, b) => a - b,
-    )) {
-        render(at, statementStart);
-        // A value is hoisted once every binding inside it is.
-        const group = byStatement
-            .get(statementStart)!
-            .sort((a, b) => a.valueEnd - b.valueEnd);
+    const hoistGroup = (group: readonly InlineBinding[]) => {
         for (const binding of group) {
             write('const ');
             copy(binding.nameStart, binding.nameEnd);
@@ -527,9 +577,50 @@ export function desugarInlineBindings(
             render(binding.valueStart, binding.valueEnd);
             write(';\n');
         }
-        at = statementStart;
-    }
-    render(at, source.length);
+    };
+    /**
+     * `[start, end)` of the patch as it reads desugared. `inside` is the start
+     * of a braced body being rendered, whose own bindings are already written.
+     */
+    const render = (start: number, end: number, inside?: number) => {
+        // At one offset, hoisted bindings go before the binding that starts there.
+        const events = [
+            ...[...hoists.keys()]
+                .filter((at) => at >= start && at < end && at !== inside)
+                .map((at) => ({ at, cut: null })),
+            ...cuts
+                .filter((cut) => cut.start >= start && cut.end <= end)
+                .map((cut) => ({ at: cut.start, cut })),
+        ].sort((a, b) => a.at - b.at || (a.cut ? 1 : 0) - (b.cut ? 1 : 0));
+        let at = start;
+        for (const event of events) {
+            if (event.at < at) {
+                continue;
+            }
+            if (event.cut) {
+                copy(at, event.cut.keep);
+                at = event.cut.end;
+                continue;
+            }
+            copy(at, event.at);
+            at = event.at;
+            const { group, hoist } = hoists.get(event.at)!;
+            if (hoist.body === 'statement') {
+                hoistGroup(group);
+                continue;
+            }
+            write(hoist.body === 'branch' ? '(() => { ' : '{ ');
+            hoistGroup(group);
+            if (hoist.body !== 'braceless') {
+                write('return ');
+            }
+            render(hoist.start, hoist.end, hoist.start);
+            write(hoist.body === 'branch' ? ' })()' : ' }');
+            at = hoist.end;
+        }
+        copy(at, end);
+    };
+    render(0, source.length);
     return { bindings, errors, segments, text };
 }
 

@@ -63,9 +63,34 @@ describe('checking', () => {
         ).toEqual(['a', 'a']);
     });
 
-    test('a binding inside a function is reported as not supported yet', async () => {
-        const found = await errors('const f = () => $sine(a := 1)');
-        expect(found).toEqual([{ code: 90003, text: 'a := 1' }]);
+    test("a binding in an expression's branch is checked in that branch", async () => {
+        expect(
+            await errors('const x = true\nx ? $sine(a := 1).amp(a) : 0'),
+        ).toEqual([]);
+        expect(
+            await errors('const x = true\nx ? $sine(a := 1) : 0\na'),
+        ).toEqual([{ code: 2304, text: 'a' }]);
+    });
+
+    test('a binding in a loop condition is reported as not supported yet', async () => {
+        expect(await errors('while (a := false) {}')).toEqual([
+            { code: 90003, text: 'a := false' },
+        ]);
+    });
+
+    test('a binding inside an arrow function is checked in its body', async () => {
+        expect(
+            await errors('const f = (n: number) => $sine(v := n).amp(v)\nf(1)'),
+        ).toEqual([]);
+        expect(
+            await errors('const f = (n: number) => $sine(v := n)\nv'),
+        ).toEqual([{ code: 2304, text: 'v' }]);
+    });
+
+    test('a body without braces keeps its binding to itself', async () => {
+        expect(await errors('if (true) $sine(a := 1).amp(a)\na')).toEqual([
+            { code: 2304, text: 'a' },
+        ]);
     });
 
     test('a mistake after a binding is reported where it is written', async () => {
