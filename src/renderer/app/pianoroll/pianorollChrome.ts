@@ -58,9 +58,9 @@ function labelCell(className: string): HTMLDivElement {
 /**
  * Lay `cell` from `left` to `left + width` px in its strip and give it
  * `text`. The label rides the strip's left edge until the cell's end pushes
- * it off; one longer than the whole cell stays put and is cut short.
- * `look` names what sets the label's width, so it is measured again only
- * when that changes.
+ * it off; one longer than the whole cell is hidden when `hideCut` is set and
+ * otherwise stays put and is cut short. `look` names what sets the label's
+ * width, so it is measured again only when that changes.
  */
 function placeLabel(
     cell: HTMLDivElement,
@@ -68,6 +68,7 @@ function placeLabel(
     width: number,
     text: string,
     look: string,
+    hideCut = false,
 ): void {
     const label = cell.firstElementChild as HTMLSpanElement;
     cell.style.left = `${left}px`;
@@ -78,6 +79,7 @@ function placeLabel(
         label.dataset.width = String(label.scrollWidth);
     }
     const slide = width - LABEL_INSET - Number(label.dataset.width);
+    label.style.visibility = hideCut && slide < 0 ? 'hidden' : '';
     label.style.transform =
         slide > 0 ? `translateX(${Math.min(Math.max(0, -left), slide)}px)` : '';
 }
@@ -215,13 +217,15 @@ export class PianorollChrome {
             cell.title = chord.name;
             // A chord keeps its whole extent, past the strip's edges if it
             // runs past them, so its name can slide along it. Its weight
-            // follows its time, so that changes the name's width too.
+            // follows its time, so that changes the name's width too. A name
+            // cut short reads as noise, so one that cannot fit is hidden.
             placeLabel(
                 cell,
                 chord.start * barWidth,
                 (chord.end - chord.start) * barWidth,
                 chord.name,
                 `${chord.time}:${chord.name}`,
+                true,
             );
         });
     }
