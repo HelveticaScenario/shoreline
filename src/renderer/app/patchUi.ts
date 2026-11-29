@@ -101,8 +101,7 @@ function buildScopes(
             ),
         );
         const loc = (scope as any).sourceLocation as
-            | { line: number; column: number }
-            | undefined;
+            { line: number; column: number } | undefined;
         // A scope whose call site cannot be resolved (source edited during
         // the async round-trip) gets no decoration and a null
         // decorationIndex: its zone is hidden.
@@ -124,6 +123,29 @@ function buildScopes(
             laneKeys,
             range: scope.range ?? [-5, 5],
             split: scope.split ?? null,
+        });
+        if (range) {
+            ranges.push(range);
+        }
+    });
+    (result.pianorolls ?? []).forEach((pianoroll, i) => {
+        const loc = pianoroll.sourceLocation;
+        const range =
+            model && loc
+                ? resolveScopeCallRange(
+                      model,
+                      loc,
+                      callSiteSpans?.[`${loc.line}:${loc.column}`],
+                  )
+                : null;
+        scopeViews.push({
+            decorationIndex: range ? ranges.length : null,
+            file,
+            key: `pianoroll:${i}:${pianoroll.moduleId}`,
+            laneKeys: [],
+            pianoroll,
+            range: [-5, 5],
+            split: null,
         });
         if (range) {
             ranges.push(range);

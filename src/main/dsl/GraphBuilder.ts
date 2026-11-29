@@ -31,6 +31,9 @@ import {
     DEFAULT_OUTPUT_GAIN,
     UNITY_OUT_GAIN,
 } from '../../shared/dsl/vuMeterTypes';
+import type { PianorollConfig } from '../../shared/dsl/pianorollTypes';
+import type { PianorollRequest } from './pianoroll';
+import { pianorollSettings } from './pianorollSettings';
 import type { ProcessedModuleSchema } from './paramsSchema';
 import { processSchemas } from './paramsSchema';
 import {
@@ -548,6 +551,22 @@ export class BaseCollection<T extends ModuleOutput> {
     }
 
     /**
+     * Draw the notes this signal plays as a piano roll under the call. A
+     * pattern shows its whole loop, the notes to come included.
+     */
+    pianoroll(config: PianorollConfig = {}): this {
+        if (this.items.length === 0) {
+            return this;
+        }
+        this.items[0].builder.addPianoroll(
+            this.items,
+            config,
+            captureSourceLocation(),
+        );
+        return this;
+    }
+
+    /**
      * How this signal mixes into its track: gain, pan, spread and sends. A
      * track is heard once labelled (`bass: sig.track({ pan: -2 })`).
      */
@@ -626,9 +645,11 @@ function sliceRoot(
     for (const [name, value] of Object.entries(set.values)) {
         values[name] =
             value instanceof BaseCollection && value.length === rootLanes
-                ? new (value.constructor as new (
-                      ...args: ModuleOutput[]
-                  ) => AnyCollection)(...indices.map((i) => value.items[i]))
+                ? new (
+                      value.constructor as new (
+                          ...args: ModuleOutput[]
+                      ) => AnyCollection
+                  )(...indices.map((i) => value.items[i]))
                 : value;
         carrySignalRoot(values[name], value);
     }
@@ -825,6 +846,8 @@ export class GraphBuilder implements ChainHost {
     private scopeRoots = new Map<ScopeWithLocation, OutputSet>();
     /** `ui: true` EQ panels, collected by `toPatch`. */
     private eqPanels: EqPanelDef[] = [];
+    /** The script's `.pianoroll()` calls, resolved once it has run. */
+    private pianorollRequests: PianorollRequest[] = [];
     /** Output groups keyed by baseChannel */
     private outGroups = new Map<number, OutGroup[]>();
     /** Monotonic source-order counter for out groups */
@@ -1964,6 +1987,31 @@ export class GraphBuilder implements ChainHost {
         return this.eqPanels;
     }
 
+    addPianoroll(
+        items: ModuleOutput[],
+        config: PianorollConfig,
+        sourceLocation?: { line: number; column: number },
+    ): void {
+        this.pianorollRequests.push({
+            config,
+            items,
+            settings: pianorollSettings(config),
+            sourceLocation,
+        });
+    }
+
+    /** The `.pianoroll()` calls made so far, emptying the list. */
+    takePianorollRequests(): PianorollRequest[] {
+        const requests = this.pianorollRequests;
+        this.pianorollRequests = [];
+        return requests;
+    }
+
+    /** `output`, or the output a `$deferred` was set to. */
+    resolvedOutput(output: ModuleOutput): ModuleOutput {
+        return this.deferredOutputs.get(output.moduleId)?.resolve() ?? output;
+    }
+
     /**
      * Reset the builder state
      */
@@ -1973,6 +2021,7 @@ export class GraphBuilder implements ChainHost {
         this.scopes = [];
         this.scopeRoots.clear();
         this.eqPanels = [];
+        this.pianorollRequests = [];
         this.counters.clear();
         this.outGroups.clear();
         this.bussesByName.clear();

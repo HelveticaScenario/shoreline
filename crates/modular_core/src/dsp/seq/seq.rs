@@ -171,6 +171,17 @@ pub struct SeqParams {
     pub pattern_source: String,
 }
 
+impl SeqParams {
+    pub(crate) fn pattern(&self) -> &SeqPatternParam {
+        &self.pattern
+    }
+
+    /// `[offset, length]` of the looped stretch, in cycles.
+    pub(crate) fn ribbon(&self) -> (f64, f64) {
+        self.ribbon
+    }
+}
+
 /// Struct-level `deserr` validate hook. Runs after every field (and its
 /// default) is deserialized but before lane-count derivation, so both
 /// `pattern` and `ribbon` are present. Validates the ribbon bounds, then

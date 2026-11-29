@@ -20,6 +20,7 @@ pub mod highlight;
 pub mod interval_value;
 pub mod keyframes;
 mod lower;
+pub mod pianoroll;
 #[expect(
     clippy::module_inception,
     reason = "`$seq` shares the name of its directory"

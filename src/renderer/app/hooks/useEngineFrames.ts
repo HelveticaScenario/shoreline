@@ -10,6 +10,8 @@ export interface EngineFrame {
     scopes: ScopeFrames;
     /** Empty while `pollMeters` is off. */
     meters: VuMeterFrame[];
+    /** Null while `pollModuleStates` is off. */
+    moduleStates: Record<string, unknown> | null;
     transport: TransportSnapshot;
 }
 
@@ -51,11 +53,14 @@ function startFrameLoop(
 export function useEngineFrames({
     running,
     pollMeters,
+    pollModuleStates,
     onFrame,
 }: {
     running: boolean;
     /** Whether to poll the mixer's meters; a hidden mixer costs no IPC. */
     pollMeters: boolean;
+    /** Whether to poll module states, which a signal's piano roll draws from. */
+    pollModuleStates: boolean;
     onFrame: (frame: EngineFrame) => void;
 }): void {
     const linkEnabled = useTransportLinkEnabled();
@@ -67,6 +72,9 @@ export function useEngineFrames({
             pollMeters
                 ? electronAPI.synthesizer.getVuMeters()
                 : Promise.resolve([]),
+            pollModuleStates
+                ? electronAPI.synthesizer.getModuleStates()
+                : Promise.resolve(null),
         ]),
     );
     const deliver = useEffectEvent(onFrame);
@@ -76,7 +84,7 @@ export function useEngineFrames({
             return;
         }
         return startFrameLoop(async (isLive) => {
-            const [scopeData, transport, meters] = await poll();
+            const [scopeData, transport, meters, moduleStates] = await poll();
             if (!isLive()) {
                 return;
             }
@@ -85,7 +93,12 @@ export function useEngineFrames({
                 scopes.set(scopeBufferKeyToString(bufferKey), { data, stats });
             }
             setTransport(transport);
-            deliver({ meters, scopes, transport });
+            deliver({
+                meters,
+                moduleStates: moduleStates as Record<string, unknown> | null,
+                scopes,
+                transport,
+            });
         });
     }, [running]);
 

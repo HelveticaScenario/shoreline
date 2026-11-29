@@ -444,6 +444,44 @@ export interface PatchUpdateResult {
   updateId: number
 }
 
+/**
+ * A stretch over which a pattern sounds the same stack, named in
+ * mini-notation.
+ */
+export interface PianorollChord {
+  start: number
+  end: number
+  name: string
+}
+
+/**
+ * The notes a `$cycle` with these params plays, for the editor's piano roll.
+ * `None` when the params don't make a `$cycle`.
+ */
+export declare function pianorollPattern(params: any): PianorollPattern | null
+
+/** What a piano roll draws of a `$cycle`'s pattern. */
+export interface PianorollPattern {
+  /** Where the notes start repeating, in cycles. */
+  loopStart: number
+  /** How long the repeating stretch is, when short enough to show whole. */
+  loopLength?: number
+  /** The ribbon the clock folds into: its offset and length in cycles. */
+  ribbonOffset: number
+  ribbonLength: number
+  /** One loop's notes, or the first cycles' when nothing repeats. */
+  notes: Array<PianorollPatternNote>
+  chords: Array<PianorollChord>
+}
+
+/** One note of a pattern's piano roll, in the pattern's cycles. */
+export interface PianorollPatternNote {
+  start: number
+  end: number
+  /** Semitones from `c4`. */
+  semitone: number
+}
+
 /** When a queued patch update should be applied. */
 export type QueuedTrigger = /** Apply immediately (no waiting). */
 'Immediate'|

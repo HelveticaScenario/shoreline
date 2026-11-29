@@ -73,6 +73,15 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 example: "mix: $c(osc1, osc2).scope({ split: 'vertical' })",
             },
             {
+                name: 'pianoroll',
+                signature:
+                    "pianoroll(config?: { gate?: Poly<Signal>; color?: 'single' | 'rainbow'; range?: [Note | number, Note | number]; history?: number }): this",
+                description:
+                    "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern shows its whole loop, the notes to come included; any other signal scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone. `color: 'rainbow'` gives each voice its own hue, and `range` pins the keys shown.",
+                example:
+                    "chords: $saw($`<c3:M7 a2:m7 d3:m9 g2:7^1>`.pianoroll({ color: 'rainbow' }))",
+            },
+            {
                 name: 'track',
                 signature: 'track(options?: TrackOptions): Track',
                 description:

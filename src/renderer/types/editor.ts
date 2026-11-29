@@ -1,4 +1,5 @@
 import type { ScopeSplit } from '@modular/core';
+import type { PianorollDef } from '../../shared/dsl/pianorollTypes';
 import type { VideoPreviewView } from '../../shared/video/videoGraph';
 export type EditorBuffer =
     | {
@@ -47,6 +48,8 @@ export interface ScopeView {
     laneKeys: string[];
     /** Draw each lane on its own canvas, arranged this way; null overlays them on one. */
     split: ScopeSplit | null;
+    /** Set for a `.pianoroll()`, which draws notes in place of a trace. */
+    pianoroll?: PianorollDef;
     /**
      * Index of this view's tracked range in the scope decoration collection,
      * or null when the call site could not be resolved — the view then gets

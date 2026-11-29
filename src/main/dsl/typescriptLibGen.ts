@@ -706,6 +706,18 @@ interface ScopeConfig {
   split?: 'vertical' | 'horizontal';
 }
 
+/** Options of a piano roll, from \`.pianoroll()\`. */
+interface PianorollConfig {
+  /** High while a note sounds. A sequencer's own gate by default; without one, a note starts whenever the pitch moves to another semitone */
+  gate?: Poly<Signal>;
+  /** 'single' draws every voice in the accent colour, 'rainbow' gives each voice its own hue (default 'single') */
+  color?: 'single' | 'rainbow';
+  /** Lowest and highest note shown, lowest first (default: fits the notes played) */
+  range?: [Note | number, Note | number];
+  /** Bars a signal's roll looks back (default 8) */
+  history?: number;
+}
+
 /**
  * A signal or bus with how it mixes into the mixer, from \`.track()\`. A
  * track is heard once it is labelled: \`lead: $saw('c3').track({ pan: -2 })\`.
@@ -796,6 +808,15 @@ class BaseCollection<Plain = Collection, Ranged = CollectionWithRange> {
    * @param config.split Draw each lane in its own scope instead of overlaying them: 'vertical' stacks them top to bottom, 'horizontal' fits them side by side
    */
   scope(config?: ScopeConfig): this;
+
+  /**
+   * Draw the notes this signal plays as a piano roll under the call, with
+   * the chords it plays named. A pattern shows its whole loop, the notes to
+   * come included; any other signal scrolls through the last \`history\` bars.
+   * @param config Piano roll options
+   * @example lead: $saw($\`<c3:M7 a2:m7 d3:m9 g2:7^1>\`.pianoroll()).amp(0.3)
+   */
+  pianoroll(config?: PianorollConfig): this;
 
   /**
    * How this signal mixes into its track. A track is heard once its

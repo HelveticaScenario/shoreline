@@ -2,6 +2,7 @@ import type { ScopeView } from '../../types/editor';
 import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import { PIANOROLL_HEIGHT } from '../../app/pianoroll/drawPianoroll';
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
@@ -142,9 +143,10 @@ export function createScopeViewZones({
                 : [{ laneKeys: view.laneKeys, key: view.key }];
         const stacked = view.split === 'vertical';
         const count = canvasSpecs.length;
+        const canvasHeight = view.pianoroll ? PIANOROLL_HEIGHT : scopeHeight;
         const zoneHeight = stacked
-            ? count * scopeHeight + (count - 1) * splitGap
-            : scopeHeight;
+            ? count * canvasHeight + (count - 1) * splitGap
+            : canvasHeight;
         const seedWidth = stacked
             ? layoutInfo.contentWidth
             : (layoutInfo.contentWidth - (count - 1) * splitGap) / count;
@@ -175,18 +177,20 @@ export function createScopeViewZones({
                 canvas.style.flex = '1 1 0';
                 canvas.style.minWidth = '0';
             }
-            canvas.style.height = `${scopeHeight}px`;
+            canvas.style.height = `${canvasHeight}px`;
             canvas.dataset.scopeKey = spec.key;
-            canvas.dataset.scopeRangeMin = String(view.range[0]);
-            canvas.dataset.scopeRangeMax = String(view.range[1]);
-            canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
+            if (!view.pianoroll) {
+                canvas.dataset.scopeRangeMin = String(view.range[0]);
+                canvas.dataset.scopeRangeMax = String(view.range[1]);
+                canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
+            }
 
             // Seed the backing store from the editor content width; the canvas
             // is still detached here so its own clientWidth is 0.
             // resizeCanvases() below re-syncs it to the real display size once
             // attached.
             canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
-            canvas.height = Math.max(1, Math.floor(scopeHeight * dpr));
+            canvas.height = Math.max(1, Math.floor(canvasHeight * dpr));
 
             layout.appendChild(canvas);
 
@@ -284,7 +288,9 @@ export function createScopeViewZones({
             // otherwise every scroll-driven layout event wipes the last frame.
             const displayWidth = canvas.clientWidth || canvas.width / nextDpr;
             const nextWidth = Math.max(1, Math.floor(displayWidth * nextDpr));
-            const nextHeight = Math.max(1, Math.floor(scopeHeight * nextDpr));
+            const displayHeight =
+                parseFloat(canvas.style.height) || scopeHeight;
+            const nextHeight = Math.max(1, Math.floor(displayHeight * nextDpr));
             if (canvas.width !== nextWidth) {
                 canvas.width = nextWidth;
             }

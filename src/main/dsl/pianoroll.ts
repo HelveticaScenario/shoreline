@@ -1,0 +1,105 @@
+import { pianorollPattern } from '@modular/core';
+import type {
+    PianorollConfig,
+    PianorollDef,
+    PianorollPatternData,
+} from '../../shared/dsl/pianorollTypes';
+import type { PianorollSettings } from './pianorollSettings';
+import {
+    type GraphBuilder,
+    ModuleOutput,
+    type PolySignal,
+} from './GraphBuilder';
+
+/** A `.pianoroll()` call, resolved once the script has run. */
+export interface PianorollRequest {
+    items: ModuleOutput[];
+    config: PianorollConfig;
+    settings: PianorollSettings;
+    sourceLocation?: { line: number; column: number };
+}
+
+/**
+ * The pattern a roll of `items` draws, when they are the pitch of one
+ * `$cycle` that follows the global clock: its baked notes are then exactly
+ * what plays.
+ */
+function cyclePattern(
+    builder: GraphBuilder,
+    items: ModuleOutput[],
+): PianorollPatternData | null {
+    const id = items[0].moduleId;
+    const module = builder.getModule(id);
+    if (
+        module?.moduleType !== '$cycle' ||
+        !items.every((o) => o.moduleId === id && o.portName === 'cv')
+    ) {
+        return null;
+    }
+    const params = module.params as Record<string, unknown>;
+    if (params.playhead !== undefined) {
+        return null;
+    }
+    const query: Record<string, unknown> = { pattern: params.pattern };
+    if (params.ribbon !== undefined) {
+        query.ribbon = params.ribbon;
+    }
+    const pattern = pianorollPattern(query);
+    return pattern && { ...pattern, loopLength: pattern.loopLength ?? null };
+}
+
+/** The gate of the module `items` are the pitch of, when it has one. */
+function ownGate(
+    builder: GraphBuilder,
+    items: ModuleOutput[],
+): ModuleOutput[] | undefined {
+    const id = items[0].moduleId;
+    if (!items.every((o) => o.moduleId === id)) {
+        return undefined;
+    }
+    const gate = builder
+        .schemaOf(id)
+        ?.outputs.find((o) => o.name === 'gate' && o.outputType === 'gate');
+    if (!gate || items.some((o) => o.portName === 'gate')) {
+        return undefined;
+    }
+    return items.map((o) => new ModuleOutput(builder, id, 'gate', o.lane));
+}
+
+/**
+ * Turn the script's `.pianoroll()` calls into the rolls the editor draws.
+ * A roll of a plain `$cycle` reads the pattern itself; any other gets a
+ * `_pianoroll` from `record`, which records the notes it plays.
+ */
+export function resolvePianorolls(
+    builder: GraphBuilder,
+    requests: PianorollRequest[],
+    record: (pitch: ModuleOutput[], gate: PolySignal | undefined) => string,
+): PianorollDef[] {
+    return requests.map(({ items, config, settings, sourceLocation }) => {
+        const pitch = items.map((o) => builder.resolvedOutput(o));
+        const base = {
+            ...settings,
+            lanes: pitch.length,
+            sourceLocation,
+        };
+        const pattern =
+            config.gate === undefined ? cyclePattern(builder, pitch) : null;
+        if (pattern) {
+            return {
+                ...base,
+                kind: 'pattern',
+                moduleId: pitch[0].moduleId,
+                pattern,
+            };
+        }
+        const gate =
+            (config.gate as PolySignal | undefined) ?? ownGate(builder, pitch);
+        return {
+            ...base,
+            kind: 'signal',
+            moduleId: record(pitch, gate),
+            pattern: null,
+        };
+    });
+}

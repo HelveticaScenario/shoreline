@@ -1536,6 +1536,78 @@ pub fn validate_patch_graph(
 // Re-export for use in audio.rs
 pub(crate) use params_cache::deserialize_params;
 
+/// One note of a pattern's piano roll, in the pattern's cycles.
+#[napi(object)]
+pub struct PianorollPatternNote {
+    pub start: f64,
+    pub end: f64,
+    /// Semitones from `c4`.
+    pub semitone: f64,
+}
+
+/// A stretch over which a pattern sounds the same stack, named in
+/// mini-notation.
+#[napi(object)]
+pub struct PianorollChord {
+    pub start: f64,
+    pub end: f64,
+    pub name: String,
+}
+
+/// What a piano roll draws of a `$cycle`'s pattern.
+#[napi(object)]
+pub struct PianorollPattern {
+    /// Where the notes start repeating, in cycles.
+    pub loop_start: f64,
+    /// How long the repeating stretch is, when short enough to show whole.
+    pub loop_length: Option<f64>,
+    /// The ribbon the clock folds into: its offset and length in cycles.
+    pub ribbon_offset: f64,
+    pub ribbon_length: f64,
+    /// One loop's notes, or the first cycles' when nothing repeats.
+    pub notes: Vec<PianorollPatternNote>,
+    pub chords: Vec<PianorollChord>,
+}
+
+/// The notes a `$cycle` with these params plays, for the editor's piano roll.
+/// `None` when the params don't make a `$cycle`.
+#[napi]
+pub fn pianoroll_pattern(params: serde_json::Value) -> Option<PianorollPattern> {
+    use modular_core::dsp::seq::{pianoroll::pattern_roll, seq::SeqParams};
+    let deserialized = deserialize_params("$cycle", params, true).ok()?;
+    let params = deserialized
+        .params
+        .clone_box()
+        .into_any()
+        .downcast::<SeqParams>()
+        .ok()?;
+    let roll = pattern_roll(&params);
+    Some(PianorollPattern {
+        loop_start: roll.loop_start,
+        loop_length: roll.loop_length,
+        ribbon_offset: roll.ribbon.0,
+        ribbon_length: roll.ribbon.1,
+        notes: roll
+            .notes
+            .into_iter()
+            .map(|n| PianorollPatternNote {
+                start: n.start,
+                end: n.end,
+                semitone: n.semitone,
+            })
+            .collect(),
+        chords: roll
+            .chords
+            .into_iter()
+            .map(|c| PianorollChord {
+                start: c.start,
+                end: c.end,
+                name: c.name,
+            })
+            .collect(),
+    })
+}
+
 #[napi(object)]
 pub struct DeriveLaneCountResult {
     pub lane_count: Option<u32>,
