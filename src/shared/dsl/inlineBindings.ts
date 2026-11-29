@@ -416,35 +416,78 @@ function hoistTarget(
     }
 }
 
-/** Every inline binding in `source`, and why any `:=` is not one. */
-export function findInlineBindings(
-    ts: typeof TS,
-    source: string,
-): { bindings: InlineBinding[]; errors: BindingError[] } {
+/** `source` read with each `:=` as plain assignment, parsed. */
+interface AssignmentReading {
+    operators: Operator[];
+    /** The operators read as typed bindings. */
+    typed: Set<Operator>;
+    text: string;
+    file: TS.SourceFile;
+}
+
+function readAssignments(ts: typeof TS, source: string): AssignmentReading {
     const operators = operatorsOf(ts, source);
-    if (operators.length === 0) {
-        return { bindings: [], errors: [] };
-    }
     // Read every `:=` that can be typed as typed, and back off each reading
     // the parse refuses.
     const typed = new Set(operators.filter((o) => o.typed));
-    let file: TS.SourceFile;
     for (;;) {
-        file = ts.createSourceFile(
+        const text = assignmentText(source, operators, typed);
+        const file = ts.createSourceFile(
             'patch.ts',
-            assignmentText(source, operators, typed),
+            text,
             ts.ScriptTarget.Latest,
             true,
             ts.ScriptKind.TS,
         );
         const refused = [...typed].filter((o) => !readsTyped(ts, file, o));
         if (refused.length === 0) {
-            break;
+            return { file, operators, text, typed };
         }
         for (const operator of refused) {
             typed.delete(operator);
         }
     }
+}
+
+/** A `:=` in the text `assignmentReading` gives. */
+export interface ReadOperator {
+    /** Offset of the `=` the `:=` reads as. */
+    equals: number;
+    /** The span of a typed binding's type, blanked in the reading. */
+    type: { start: number; end: number } | null;
+}
+
+/**
+ * `source` with each `:=` read as plain assignment, column for column, for
+ * tools that parse JavaScript or TypeScript: a typed binding's `: Type :`
+ * blanked, any other `:=` as ` =`. Returns `source` itself when it has none.
+ */
+export function assignmentReading(
+    ts: typeof TS,
+    source: string,
+): { text: string; operators: ReadOperator[] } {
+    if (!source.includes(':=')) {
+        return { operators: [], text: source };
+    }
+    const { operators, text, typed } = readAssignments(ts, source);
+    return {
+        operators: operators.map((o) => ({
+            equals: o.at + 1,
+            type: typed.has(o) && o.typed ? o.typed.type : null,
+        })),
+        text,
+    };
+}
+
+/** Every inline binding in `source`, and why any `:=` is not one. */
+export function findInlineBindings(
+    ts: typeof TS,
+    source: string,
+): { bindings: InlineBinding[]; errors: BindingError[] } {
+    if (!source.includes(':=')) {
+        return { bindings: [], errors: [] };
+    }
+    const { file, operators, typed } = readAssignments(ts, source);
 
     const bindings: InlineBinding[] = [];
     const errors: BindingError[] = [];

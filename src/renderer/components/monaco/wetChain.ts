@@ -6,15 +6,14 @@
  *       .lpf('800hz').wet(2)
  *       .plate().wet(1)
  *
- * It wraps the estree printer: the `wet` property prints under a label, and
+ * It wraps an estree printer: the `wet` property prints under a label, and
  * the head of each chain drops the line break Prettier puts before it. A
  * call that ends in a line comment or a blank line keeps its `.wet` on the
  * next line. It matches Prettier's printed docs by shape, which
  * `wetChain.test.ts` checks across Prettier upgrades.
  */
-import type { AstPath, Doc, Plugin, Printer } from 'prettier';
+import type { AstPath, Doc, Printer } from 'prettier';
 import { builders } from 'prettier/doc';
-import * as prettierEstree from 'prettier/plugins/estree';
 
 interface Node {
     type: string;
@@ -22,9 +21,6 @@ interface Node {
 }
 
 const WET_LABEL = 'dsl-wet-chain';
-
-const estree = (prettierEstree as unknown as { printers: { estree: Printer } })
-    .printers.estree;
 
 function isWetCallee(node: unknown): boolean {
     const member = node as Node | undefined;
@@ -218,22 +214,21 @@ function joinWetCalls(doc: Doc): Doc {
     return joined;
 }
 
-export const wetChainPlugin: Plugin = {
-    printers: {
-        estree: {
-            ...estree,
-            print(path, options, print, args) {
-                const printed = estree.print(path, options, print, args);
-                const node = path.node as Node;
-                if (isWetProperty(path as AstPath<Node>)) {
-                    return builders.label(WET_LABEL, printed);
-                }
-                return (node.type === 'CallExpression' ||
-                    node.type === 'OptionalCallExpression') &&
-                    chainHasWet(node)
-                    ? joinWetCalls(printed)
-                    : printed;
-            },
+/** `printer`, keeping each `.wet(...)` on its chained call's line. */
+export function withWetChains(printer: Printer): Printer {
+    return {
+        ...printer,
+        print(path, options, print, args) {
+            const printed = printer.print(path, options, print, args);
+            const node = path.node as Node;
+            if (isWetProperty(path as AstPath<Node>)) {
+                return builders.label(WET_LABEL, printed);
+            }
+            return (node.type === 'CallExpression' ||
+                node.type === 'OptionalCallExpression') &&
+                chainHasWet(node)
+                ? joinWetCalls(printed)
+                : printed;
         },
-    },
-};
+    };
+}
