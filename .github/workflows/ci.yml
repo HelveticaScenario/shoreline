@@ -60,9 +60,9 @@ jobs:
             - name: Verify committed parser-parity fixture is in sync
               run: git diff --exit-code crates/modular_core/src/pattern_system/__fixtures__/peggy_parser_parity.json
 
-            # Both read the types the native build generates, so they need it;
-            # `yarn typecheck` would rebuild the module first. They run whatever
-            # the tests' outcome, so one failure never hides the others.
+            # Both read the types the native build generates, so they need it.
+            # They run whatever the tests' outcome, so one failure never hides
+            # the others.
             - name: Lint (oxlint)
               if: ${{ !cancelled() && steps.native.outcome == 'success' }}
               run: yarn lint
