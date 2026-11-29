@@ -31,6 +31,12 @@ struct KeyframesParams {
     #[default_connection(module = RootClock, port = "playhead", lane = 0)]
     #[deserr(default)]
     playhead: Option<LaneSum>,
+    #[input(
+        "curve from the last keyframe across the loop into the first, shaped by the last keyframe's curve; off holds each end"
+    )]
+    #[serde(default = "crate::dsp::utils::default_true")]
+    #[deserr(default = crate::dsp::utils::default_true())]
+    wrap: bool,
     #[input("show a keyframe editor under the call")]
     #[serde(default = "crate::dsp::utils::default_true")]
     #[deserr(default = crate::dsp::utils::default_true())]
@@ -69,19 +75,32 @@ const KEYFRAMES_DOCS: ModuleDocs = ModuleDocs {
                   that rises and falls at set points: a filter that opens over the bar, a \
                   swell into the downbeat.",
     categories: &[ReferenceCategory::Sequencer, ReferenceCategory::Modulation],
-    sections: &[DocSection {
-        title: "Curves",
-        body: "A keyframe's curve shapes the segment after it, which is straight without one. \
+    sections: &[
+        DocSection {
+            title: "Curves",
+            body: "A keyframe's curve shapes the segment after it, which is straight without one. \
                A number from -5 to 5 bends it: positive starts slowly, negative starts fast. \
                `[x, y]` is a quadratic bezier and `[x1, y1, x2, y2]` a cubic, their control \
                points 0 to 5 across the segment: x along its time, y up its rise, which may \
-               reach past the keyframes to overshoot. `'step'` holds until the next keyframe. \
-               Any number in a curve can be a signal. In the editor, drag a curve's handles to \
-               shape it; with link on, neighbouring cubics stay smooth through their keyframe, \
-               and Shift-drag mirrors the handle across it.",
-        table: None,
-        examples: &[],
-    }],
+               reach past the keyframes to overshoot. Two keyframes at the same position jump \
+               from one value to the other. Any number in a curve can be a signal.",
+            table: None,
+            examples: &[],
+        },
+        DocSection {
+            title: "Editing in the keyframe editor",
+            body: "Drag a keyframe to move it (Alt keeps it on one axis, Shift takes it off the \
+               grid), double-click empty space to add one, and double-click a keyframe or \
+               press Delete to remove it. Drag a curve's handles to shape it: Ctrl-drag a \
+               cubic handle to mirror the one across its keyframe, and Ctrl+Shift-drag to keep \
+               the curve smooth but leave that handle's length. Press B for the pen, which \
+               paints each grid cell it crosses as a step, or a ramp up from or down to 0. \
+               Changes play right away and are written into your code; press ? in the editor \
+               for this list.",
+            table: None,
+            examples: &[],
+        },
+    ],
     examples: &[
         DocExample {
             title: "Filter that opens and closes each bar",
@@ -143,18 +162,30 @@ impl Keyframes {
         let (Some(first), Some(last)) = (frames.first(), frames.last()) else {
             return 0.0;
         };
-        if frames.len() == 1 || t <= positions[0] {
+        let (p_first, p_last) = (positions[0], positions[positions.len() - 1]);
+        let (curr, next, start, end, t) = if frames.len() == 1 {
             return first.value.get_value(lane);
-        }
-        if t >= positions[positions.len() - 1] {
-            return last.value.get_value(lane);
-        }
-        // The segment [idx, idx + 1] holds t: positions[idx] <= t < positions[idx + 1].
-        let idx = (positions.partition_point(|&p| p <= t) - 1).min(frames.len() - 2);
-        let curr = &frames[idx];
-        let next = &frames[idx + 1];
-        let span = (positions[idx + 1] - positions[idx]).max(f32::EPSILON);
-        let local_t = ((t - positions[idx]) / span).clamp(0.0, 1.0);
+        } else if t < p_first || t >= p_last {
+            if !self.params.wrap {
+                return if t < p_first { first } else { last }.value.get_value(lane);
+            }
+            // The wrap segment runs from the last keyframe to the first one a
+            // loop later, so before the first keyframe t is a loop on.
+            let t = if t < p_first { t + 1.0 } else { t };
+            (last, first, p_last, p_first + 1.0, t)
+        } else {
+            // The segment [idx, idx + 1] holds t: positions[idx] <= t < positions[idx + 1].
+            let idx = (positions.partition_point(|&p| p <= t) - 1).min(frames.len() - 2);
+            (
+                &frames[idx],
+                &frames[idx + 1],
+                positions[idx],
+                positions[idx + 1],
+                t,
+            )
+        };
+        let span = (end - start).max(f32::EPSILON);
+        let local_t = ((t - start) / span).clamp(0.0, 1.0);
         let ease = curr
             .curve
             .as_ref()

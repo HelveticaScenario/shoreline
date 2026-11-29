@@ -7,9 +7,15 @@
 import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
 import * as writer from '../inlinePanel/codeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
-import { type Curve, resolvePositions } from './keyframesMath';
+import {
+    type Curve,
+    isStraight,
+    resolvePositions,
+    valueAt,
+} from './keyframesMath';
 import {
     type RawKeyframe,
+    decodeKeyframe,
     decodeKeyframes,
     encodeCurve,
     encodeKeyframe,
@@ -19,6 +25,7 @@ import {
     quantizePosition,
     quantizeVolts,
     viewLane,
+    wraps,
 } from './keyframesModel';
 import {
     type KeyframeMove,
@@ -26,6 +33,13 @@ import {
     type KeyframesPanelContext,
     NOTICES,
 } from './keyframesPanelRuntime';
+import {
+    cellAt,
+    mergeStroke,
+    paint,
+    penGrid,
+    strokeKeyframes,
+} from './keyframesPen';
 import {
     type KeyframesSourceOp,
     computeKeyframesSourceEdit,
@@ -53,8 +67,8 @@ function applySourceOp(
     panel: KeyframesPanel,
     op: KeyframesSourceOp,
     closeUndo = true,
+    count = panel.params.keyframes.length,
 ): boolean {
-    const count = panel.params.keyframes.length;
     return writer.applyEdit(
         ctx,
         panel,
@@ -292,9 +306,9 @@ export function setCurve(
     if (!kf) {
         return;
     }
-    // A segment bent back to 0 is straight, written without a curve.
+    // A straight curve is written as no curve at all.
     const q = quantizeCurve(curve);
-    const c = q.kind === 'bend' && q.bend === 0 ? null : q;
+    const c = isStraight(q) ? null : q;
     store(panel, index, { ...kf, curve: c && encodeCurve(c) });
     if (editable(ctx, panel)) {
         panel.pendingCode.set(index, {
@@ -303,6 +317,94 @@ export function setCurve(
         });
     }
     curveEdited(ctx, panel, phase);
+}
+
+export function setWrap(
+    ctx: KeyframesPanelContext,
+    panel: KeyframesPanel,
+    wrap: boolean,
+): void {
+    structural(ctx, panel, { kind: 'wrap', wrap }, () => {
+        panel.params.wrap = wrap;
+    });
+}
+
+/**
+ * Paint the cell under `position` at `volts`. The engine plays each step of
+ * the stroke; its end writes the whole list into the code at once.
+ */
+export function drawStroke(
+    ctx: KeyframesPanelContext,
+    panel: KeyframesPanel,
+    position: number,
+    volts: number,
+    phase: ChangePhase,
+): void {
+    if (!panel.stroke) {
+        flushCode(ctx, panel, false);
+        const base = [...panel.params.keyframes];
+        panel.stroke = {
+            base,
+            cells: new Map(),
+            last: null,
+            positions: resolvePositions(
+                decodeKeyframes(panel.params).map((k) => k.position),
+            ),
+        };
+        panel.selected = null;
+    }
+    const stroke = panel.stroke;
+    const grid = penGrid(panel.grid);
+    if (phase === 'move') {
+        paint(stroke, cellAt(position, grid), quantizeVolts(volts));
+    }
+    const before = viewLane(
+        { ...panel.params, keyframes: stroke.base },
+        panel.lane,
+        panel.live,
+    );
+    const entries = mergeStroke(
+        stroke.positions,
+        strokeKeyframes(stroke, grid, panel.pen.mode),
+        (p) => quantizeVolts(valueAt(before, p, wraps(panel.params))),
+    );
+    panel.params.keyframes = entries.map((e) =>
+        e.keep === undefined
+            ? [e.value, e.position]
+            : encodeKeyframe({
+                  ...decodeKeyframe(stroke.base[e.keep]),
+                  position: e.position,
+              }),
+    );
+    edit(ctx, panel);
+    if (phase === 'commit') {
+        panel.stroke = null;
+        if (editable(ctx, panel)) {
+            applySourceOp(
+                ctx,
+                panel,
+                {
+                    entries: entries.map((e) =>
+                        e.keep === undefined
+                            ? {
+                                  text: `[${formatNumber(e.value)}, ${formatNumber(e.position)}]`,
+                              }
+                            : {
+                                  keep: e.keep,
+                                  position: formatNumber(e.position),
+                              },
+                    ),
+                    kind: 'rewrite',
+                },
+                true,
+                stroke.base.length,
+            );
+        }
+        writer.sendEngineNow(panel, () => sendEngine(ctx, panel));
+    } else {
+        writer.scheduleEngine(panel, () => sendEngine(ctx, panel));
+    }
+    ctx.render(panel);
 }
 
 export function splitKeyframe(

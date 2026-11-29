@@ -3,9 +3,10 @@
  * the axis it first moved along, Shift moves its position off the grid),
  * double-click a keyframe to remove it or empty space to add one, click the
  * curve to pick the segment whose form the toolbar sets, and drag a curve
- * handle to shape its segment. With linking on, a cubic handle turns its
- * neighbour's across the keyframe to keep the curve smooth; Shift also
- * gives the neighbour the same length.
+ * handle to shape its segment. In pen mode a drag paints grid cells
+ * instead. Ctrl- (or Cmd-) dragging a cubic handle
+ * mirrors its neighbour's across the keyframe; Ctrl+Shift-dragging turns
+ * the neighbour to keep the curve smooth but leaves its length.
  */
 import type React from 'react';
 import { useRef } from 'react';
@@ -35,6 +36,7 @@ interface HandleDrag {
     index: number;
     kind: HandleKind;
     pointerId: number;
+    shift: number;
     startX: number;
     startY: number;
     moved: boolean;
@@ -60,7 +62,10 @@ export interface KeyframesGestureProps {
     points: KeyframeView[];
     handles: CurveHandle[];
     grid: number;
-    link: boolean;
+    wrap: boolean;
+    /** Drags paint the grid. */
+    pen: boolean;
+    onDraw: (position: number, volts: number, phase: ChangePhase) => void;
     setHovered: (index: number | null) => void;
     setActiveHandle: (key: string | null) => void;
     onSelect: (index: number | null) => void;
@@ -77,6 +82,8 @@ export function snapPosition(p: number, grid: number, free: boolean): number {
 export function useKeyframesGestures(props: KeyframesGestureProps) {
     const drag = useRef<Drag | null>(null);
     const handleDrag = useRef<HandleDrag | null>(null);
+    /** The pointer painting a pen stroke. */
+    const drawing = useRef<number | null>(null);
 
     const local = (e: React.PointerEvent | React.MouseEvent) => {
         const rect = props.canvasRef.current!.getBoundingClientRect();
@@ -90,6 +97,12 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
         }
         props.rootRef.current?.focus({ preventScroll: true });
         const { x, y } = local(e);
+        if (props.pen) {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drawing.current = e.pointerId;
+            props.onDraw(xToPosition(g, x), yToVolts(g, y), 'move');
+            return;
+        }
         const hit = hitPoint(g, props.points, x, y);
         const handle = hit === null ? hitHandle(props.handles, x, y) : null;
         if (handle) {
@@ -102,13 +115,14 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
                 linked: null,
                 moved: false,
                 pointerId: e.pointerId,
+                shift: handle.shift,
                 startX: x,
                 startY: y,
             };
             return;
         }
         if (hit === null) {
-            props.onSelect(hitSegment(g, props.points, x, y));
+            props.onSelect(hitSegment(g, props.points, props.wrap, x, y));
             return;
         }
         props.onSelect(hit);
@@ -130,6 +144,10 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
             return;
         }
         const { x, y } = local(e);
+        if (drawing.current === e.pointerId) {
+            props.onDraw(xToPosition(g, x), yToVolts(g, y), 'move');
+            return;
+        }
         const h = handleDrag.current;
         if (h && h.pointerId === e.pointerId) {
             if (
@@ -142,8 +160,15 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
                 h.curve = curveForHandle(g, props.points, h, x, y);
                 props.onCurve(h.index, h.curve, 'move');
                 h.linked =
-                    props.link || e.shiftKey
-                        ? linkedCurve(g, props.points, h, h.curve, e.shiftKey)
+                    e.ctrlKey || e.metaKey
+                        ? linkedCurve(
+                              g,
+                              props.points,
+                              props.wrap,
+                              h,
+                              h.curve,
+                              !e.shiftKey,
+                          )
                         : null;
                 if (h.linked) {
                     props.onCurve(h.linked.index, h.linked.curve, 'move');
@@ -192,6 +217,15 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
     };
 
     const endDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const g = props.geometry;
+        if (drawing.current === e.pointerId) {
+            drawing.current = null;
+            if (g) {
+                const { x, y } = local(e);
+                props.onDraw(xToPosition(g, x), yToVolts(g, y), 'commit');
+            }
+            return;
+        }
         const h = handleDrag.current;
         if (h && h.pointerId === e.pointerId) {
             handleDrag.current = null;
@@ -213,7 +247,7 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
 
     const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
         const g = props.geometry;
-        if (!g) {
+        if (!g || props.pen) {
             return;
         }
         const { x, y } = local(e);

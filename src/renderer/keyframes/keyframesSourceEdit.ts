@@ -1,7 +1,7 @@
 /**
  * Source edits for a `$keyframes` call's keyframe list, found by the offset
  * of its callee. Each entry keeps the shortest form that says what it holds:
- * a bare value, `[value]`, `[value, position]`, `[value, 'step']`,
+ * a bare value, `[value]`, `[value, position]`,
  * `[value, null, curve]` or `[value, position, curve]`. Only literal values
  * are rewritten; a value holding any other expression is reported as
  * skipped.
@@ -14,15 +14,20 @@ import {
     type CodeStyle,
     appendArrayElement,
     eolOf,
+    fitsOnLine,
     indentAt,
+    indentUnit,
 } from '../dsl/listEdits';
 import {
     type SourceEditResult,
     type TextEdit,
+    addConfigProperty,
     appendResult,
     applyTextEdit,
     diffEdit,
+    configOf,
     findCallAt,
+    findProperty,
     isRewritableLiteral,
     removeElement,
 } from '../inlinePanel/sourceEdit';
@@ -39,7 +44,15 @@ export type KeyframesSourceOp =
     | { kind: 'add'; index: number; value: string; position: string | null }
     | { kind: 'remove'; index: number }
     /** Turn a shared value into one copy per lane. */
-    | { kind: 'split'; index: number; lanes: number };
+    | { kind: 'split'; index: number; lanes: number }
+    /** The whole list anew: earlier keyframes kept by index, a position
+     *  written into those that had none, and new keyframes as text. */
+    | { kind: 'rewrite'; entries: RewriteEntry[] }
+    /** The config's `wrap`, which defaults to true. */
+    | { kind: 'wrap'; wrap: boolean };
+
+export type RewriteEntry =
+    { keep: number; position: string } | { keep?: undefined; text: string };
 
 export type KeyframesSourceEditResult = SourceEditResult<'value'>;
 
@@ -100,20 +113,14 @@ function entryText(
         return ts.isArrayLiteralExpression(entry.value) ? `[${v}]` : v;
     }
     if (position === null) {
-        return /^['"`]step['"`]$/.test(curve!)
-            ? `[${v}, ${curve}]`
-            : `[${v}, ${entry.spacer}, ${curve}]`;
+        return `[${v}, ${entry.spacer}, ${curve}]`;
     }
     return curve === null
         ? `[${v}, ${position}]`
         : `[${v}, ${position}, ${curve}]`;
 }
 
-function quoted(text: string, quote: string): string {
-    return `${quote}${text}${quote}`;
-}
-
-function curveText(curve: Curve, quote: string): string {
+function curveText(curve: Curve): string {
     switch (curve.kind) {
         case 'bend':
             return formatNumber(curve.bend);
@@ -121,8 +128,6 @@ function curveText(curve: Curve, quote: string): string {
             return `[${formatNumber(curve.x)}, ${formatNumber(curve.y)}]`;
         case 'cubic':
             return `[${[curve.x1, curve.y1, curve.x2, curve.y2].map(formatNumber).join(', ')}]`;
-        case 'step':
-            return quoted('step', quote);
     }
 }
 
@@ -216,6 +221,64 @@ function insertElement(
 }
 
 /**
+ * Replace the list with `entries`, one per line when the list spans lines
+ * or would not fit on one.
+ */
+function rewriteList(
+    source: string,
+    sf: ts.SourceFile,
+    list: ts.ArrayLiteralExpression,
+    entries: RewriteEntry[],
+    layout: CodeStyle,
+): KeyframesSourceEditResult {
+    const texts = entries.map((e) => {
+        if (e.keep === undefined) {
+            return e.text;
+        }
+        const node = list.elements[e.keep];
+        const entry = readEntry(sf, node);
+        return entry.position === null
+            ? entryText(sf, entry, e.position, entry.curve?.getText(sf) ?? null)
+            : node.getText(sf);
+    });
+    const start = list.getStart(sf);
+    const span = { end: list.getEnd(), start };
+    const inline = `[${texts.join(', ')}]`;
+    if (
+        !source.slice(start, list.getEnd()).includes('\n') &&
+        fitsOnLine(source, { newText: inline, span }, layout)
+    ) {
+        return edited({ ...span, text: inline });
+    }
+    const eol = eolOf(source);
+    const outer = indentAt(source, start);
+    const inner = outer + indentUnit(layout);
+    const comma = layout.trailingComma ? ',' : '';
+    const text = `[${eol}${texts.map((t) => inner + t).join(`,${eol}`)}${comma}${eol}${outer}]`;
+    return edited({ ...span, text });
+}
+
+/** Write the config's `wrap`, adding it, or the config, when absent. */
+function setWrap(
+    sf: ts.SourceFile,
+    call: ts.CallExpression,
+    wrap: boolean,
+    layout: CodeStyle,
+): KeyframesSourceEditResult {
+    const config = configOf(call);
+    const prop = config && findProperty(config, 'wrap');
+    if (!prop) {
+        return appendResult(
+            addConfigProperty(sf, call, `wrap: ${wrap}`, layout),
+        );
+    }
+    if (!ts.isPropertyAssignment(prop)) {
+        return { ok: false, reason: 'unsupported' };
+    }
+    return edited(replaceNode(sf, prop.initializer, String(wrap)));
+}
+
+/**
  * Compute the edit for `op` on the keyframe list of the `$keyframes` call
  * anchored at `anchor`, which the panel expects to hold `count` keyframes.
  * A list of another length means the code diverged by hand and indices are
@@ -232,7 +295,13 @@ export function computeKeyframesSourceEdit(
     if (!loc.ok) {
         return loc;
     }
-    const { list, sf } = loc;
+    const { call, list, sf } = loc;
+    if (op.kind === 'wrap') {
+        return setWrap(sf, call, op.wrap, layout);
+    }
+    if (op.kind === 'rewrite') {
+        return rewriteList(source, sf, list, op.entries, layout);
+    }
     if (op.kind === 'add') {
         const text =
             op.position === null ? op.value : `[${op.value}, ${op.position}]`;
@@ -278,10 +347,7 @@ export function computeKeyframesSourceEdit(
             if (entry.curve && !isRewritableCurve(entry.curve)) {
                 return { edit: null, ok: true, skipped: ['value'] };
             }
-            const quote = isStringish(entry.curve ?? undefined)
-                ? source[entry.curve!.getStart(sf)]
-                : layout.quote;
-            const curve = op.curve === null ? null : curveText(op.curve, quote);
+            const curve = op.curve === null ? null : curveText(op.curve);
             return edited(
                 diffEdit(
                     source,

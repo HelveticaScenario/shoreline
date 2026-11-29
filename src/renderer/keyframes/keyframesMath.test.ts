@@ -31,9 +31,9 @@ describe('resolvePositions', () => {
 
 describe('curves', () => {
     // The same cases the engine's track_ tests check.
-    const fullBendHalfway = (1 - Math.sqrt(0.5)) ** 2;
+    const fullBendHalfway = 0.25;
 
-    it('plays a bend as the quadratic on the diagonal', () => {
+    it('plays a bend as a parabola centred in time', () => {
         expect(ease({ bend: 0, kind: 'bend' }, 0.3)).toBeCloseTo(0.3, 6);
         expect(ease({ bend: 5, kind: 'bend' }, 0.5)).toBeCloseTo(
             fullBendHalfway,
@@ -69,24 +69,43 @@ describe('curves', () => {
         expect(convertCurve(cubic, 'quadratic')).toEqual(quad);
         expect(convertCurve({ bend: 3, kind: 'bend' }, 'quadratic')).toEqual({
             kind: 'quadratic',
-            x: 4,
+            x: 2.5,
             y: 1,
         });
         expect(convertCurve(quad, 'bend')).toEqual({ bend: 3, kind: 'bend' });
-        expect(convertCurve({ kind: 'step' }, 'cubic')).toEqual(
-            convertCurve(STRAIGHT, 'cubic'),
-        );
+        const straight = convertCurve({ bend: 0, kind: 'bend' }, 'cubic');
+        for (const t of [0.2, 0.7]) {
+            expect(ease(straight, t)).toBeCloseTo(t, 5);
+        }
     });
 
     it('plays each segment with its curve', () => {
         const points = [
-            { curve: { kind: 'step' } as const, position: 0, value: 0 },
+            { curve: STRAIGHT, position: 0, value: 0 },
+            { curve: STRAIGHT, position: 0.5, value: 0 },
             { curve: STRAIGHT, position: 0.5, value: 4 },
             { curve: STRAIGHT, position: 1, value: 0 },
         ];
-        expect(valueAt(points, 0.25)).toBe(0);
-        expect(valueAt(points, 0.75)).toBeCloseTo(2);
-        expect(valueAt(points, 2)).toBe(0);
-        expect(valueAt([], 0.5)).toBe(0);
+        expect(valueAt(points, 0.25, false)).toBe(0);
+        expect(valueAt(points, 0.5, false)).toBe(4);
+        expect(valueAt(points, 0.75, false)).toBeCloseTo(2);
+        expect(valueAt(points, 2, false)).toBe(0);
+        expect(valueAt([], 0.5, false)).toBe(0);
+    });
+
+    it('wraps from the last keyframe into the first, like the engine', () => {
+        const points = [
+            { curve: STRAIGHT, position: 0.25, value: 4 },
+            { curve: STRAIGHT, position: 0.75, value: 0 },
+        ];
+        expect(valueAt(points, 0, true)).toBeCloseTo(2, 4);
+        expect(valueAt(points, 0.125, true)).toBeCloseTo(3, 4);
+        expect(valueAt(points, 0.875, true)).toBeCloseTo(1, 4);
+        expect(valueAt(points, 0.125, false)).toBe(4);
+        const bent = [
+            points[0],
+            { ...points[1], curve: { bend: 5, kind: 'bend' as const } },
+        ];
+        expect(valueAt(bent, 0, true)).toBeCloseTo(1, 4);
     });
 });

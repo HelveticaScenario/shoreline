@@ -4,6 +4,10 @@
  * a quadratic or cubic, on stalks to the keyframes they pull from. Control
  * points are in 0..5 units across their segment (x its time, y its rise), so
  * a handle dragged to a spot gives the curve that puts it there.
+ *
+ * With wrap on, the last keyframe's segment runs across the loop into the
+ * first keyframe a loop later; its handles past the right edge are drawn a
+ * loop earlier. The view's volts stretch to take every handle in.
  */
 import {
     type KeyframesGeometry,
@@ -15,12 +19,13 @@ import {
     type Curve,
     MAX_BEND,
     SPAN,
+    STRAIGHT,
     bendControl,
     clamp,
     clampX,
     clampY,
 } from './keyframesMath';
-import type { KeyframeView } from './keyframesModel';
+import { type KeyframeView, MAX_VOLTS, MIN_VOLTS } from './keyframesModel';
 
 /** `bend` sits on the curve; `control` is a quadratic's control point;
  *  `start` and `end` are a cubic's, pulling from its start and end. */
@@ -32,6 +37,8 @@ export interface CurveHandle {
     kind: HandleKind;
     x: number;
     y: number;
+    /** Pixels the handle is drawn left of where its segment puts it. */
+    shift: number;
     /** The keyframes the handle is drawn on stalks from. */
     anchors: { x: number; y: number }[];
 }
@@ -46,18 +53,27 @@ interface SegmentFrame {
     dv: number;
 }
 
+/** How many segments `points` has: one more than the gaps when wrapping. */
+export function segmentCount(points: KeyframeView[], wrap: boolean): number {
+    if (points.length < 2) {
+        return 0;
+    }
+    return wrap ? points.length : points.length - 1;
+}
+
 function frameOf(
     g: KeyframesGeometry,
     points: KeyframeView[],
     index: number,
 ): SegmentFrame {
     const from = points[index];
-    const to = points[index + 1];
+    const across = index + 1 >= points.length;
+    const to = across ? points[0] : points[index + 1];
     return {
         dv: to.value - from.value,
         v0: from.value,
         x0: positionToX(g, from.position),
-        x1: positionToX(g, to.position),
+        x1: positionToX(g, to.position + (across ? 1 : 0)),
     };
 }
 
@@ -89,53 +105,91 @@ function toUnits(
     };
 }
 
+/** The point on screen, a loop earlier past the right edge. */
+function inView(
+    g: KeyframesGeometry,
+    p: { x: number; y: number },
+): { x: number; y: number; shift: number } {
+    const shift = p.x > g.right ? g.right - g.left : 0;
+    return { shift, x: p.x - shift, y: p.y };
+}
+
+/**
+ * The volts a view must span to show every lane's curve handles: -5..5,
+ * stretched to whole volts past the highest and lowest control point. A
+ * bezier stays within its control points, so this takes in every curve.
+ */
+export function viewRange(
+    lanes: KeyframeView[][],
+    wrap: boolean,
+): [number, number] {
+    let lo = MIN_VOLTS;
+    let hi = MAX_VOLTS;
+    for (const points of lanes) {
+        for (let i = 0; i < segmentCount(points, wrap); i++) {
+            const from = points[i];
+            const to = points[(i + 1) % points.length];
+            const c = from.curve;
+            const ys =
+                c.kind === 'quadratic'
+                    ? [c.y]
+                    : c.kind === 'cubic'
+                      ? [c.y1, c.y2]
+                      : [];
+            for (const y of ys) {
+                const v =
+                    from.value + ((to.value - from.value) * clampY(y)) / SPAN;
+                lo = Math.min(lo, Math.floor(v));
+                hi = Math.max(hi, Math.ceil(v));
+            }
+        }
+    }
+    return [lo, hi];
+}
+
 /** The handles of every segment the panel may reshape. */
 export function curveHandles(
     g: KeyframesGeometry,
     points: KeyframeView[],
+    wrap: boolean,
 ): CurveHandle[] {
     const handles: CurveHandle[] = [];
-    for (let i = 0; i < points.length - 1; i++) {
+    for (let i = 0; i < segmentCount(points, wrap); i++) {
         const curve = points[i].curve;
-        if (points[i].curveLocked || curve.kind === 'step') {
+        if (points[i].curveLocked) {
             continue;
         }
         const f = frameOf(g, points, i);
+        const at = (
+            kind: HandleKind,
+            ux: number,
+            uy: number,
+            ends: { x: number; y: number }[],
+        ) => {
+            const p = inView(g, toScreen(g, f, ux, uy));
+            handles.push({
+                anchors: ends.map((e) => ({ x: e.x - p.shift, y: e.y })),
+                index: i,
+                kind,
+                ...p,
+            });
+        };
         const start = toScreen(g, f, 0, 0);
         const end = toScreen(g, f, SPAN, SPAN);
-        const at = (kind: HandleKind, ux: number, uy: number) => ({
-            index: i,
-            kind,
-            ...toScreen(g, f, ux, uy),
-        });
         switch (curve.kind) {
             case 'bend': {
                 // Halfway along, a quadratic sits midway between its control
                 // point and its ends' midpoint.
                 const q = bendControl(curve.bend);
-                handles.push({
-                    ...at('bend', q.x / 2 + SPAN / 4, q.y / 2 + SPAN / 4),
-                    anchors: [],
-                });
+                at('bend', q.x / 2 + SPAN / 4, q.y / 2 + SPAN / 4, []);
                 break;
             }
             case 'quadratic':
-                handles.push({
-                    ...at('control', clampX(curve.x), clampY(curve.y)),
-                    anchors: [start, end],
-                });
+                at('control', clampX(curve.x), clampY(curve.y), [start, end]);
                 break;
             case 'cubic':
-                handles.push(
-                    {
-                        ...at('start', clampX(curve.x1), clampY(curve.y1)),
-                        anchors: [start],
-                    },
-                    {
-                        ...at('end', clampX(curve.x2), clampY(curve.y2)),
-                        anchors: [end],
-                    },
-                );
+                at('start', clampX(curve.x1), clampY(curve.y1), [start]);
+                at('end', clampX(curve.x2), clampY(curve.y2), [end]);
                 break;
         }
     }
@@ -168,37 +222,30 @@ export function hitHandle(
 export function curveForHandle(
     g: KeyframesGeometry,
     points: KeyframeView[],
-    handle: Pick<CurveHandle, 'index' | 'kind'>,
+    handle: Pick<CurveHandle, 'index' | 'kind' | 'shift'>,
     x: number,
     y: number,
 ): Curve {
     const curve = points[handle.index].curve;
-    const u = toUnits(g, frameOf(g, points, handle.index), x, y);
+    const u = toUnits(g, frameOf(g, points, handle.index), x + handle.shift, y);
     if (!u) {
         return curve;
     }
     switch (handle.kind) {
         case 'bend':
-            // The control point is twice the way from the ends' midpoint to
-            // the pointer; a bend is how far it sits off the diagonal.
+            // The handle sits at height 2.5 - bend / 4 units.
             return {
-                bend: clamp(2 * (u.x - u.y), -MAX_BEND, MAX_BEND),
+                bend: clamp(SPAN * 2 - 4 * u.y, -MAX_BEND, MAX_BEND),
                 kind: 'bend',
             };
         case 'control':
             return { kind: 'quadratic', x: clampX(u.x), y: clampY(u.y) };
         case 'start':
         case 'end': {
-            const cubic =
-                curve.kind === 'cubic'
-                    ? curve
-                    : {
-                          kind: 'cubic' as const,
-                          x1: SPAN / 3,
-                          x2: (2 * SPAN) / 3,
-                          y1: SPAN / 3,
-                          y2: (2 * SPAN) / 3,
-                      };
+            const cubic = curve.kind === 'cubic' ? curve : STRAIGHT;
+            if (cubic.kind !== 'cubic') {
+                return curve;
+            }
             return handle.kind === 'start'
                 ? { ...cubic, x1: clampX(u.x), y1: clampY(u.y) }
                 : { ...cubic, x2: clampX(u.x), y2: clampY(u.y) };
@@ -215,6 +262,7 @@ export function curveForHandle(
 export function linkedCurve(
     g: KeyframesGeometry,
     points: KeyframeView[],
+    wrap: boolean,
     handle: Pick<CurveHandle, 'index' | 'kind'>,
     curve: Curve,
     mirrored: boolean,
@@ -225,23 +273,27 @@ export function linkedCurve(
     ) {
         return null;
     }
+    const count = segmentCount(points, wrap);
     const atStart = handle.kind === 'start';
-    const other = atStart ? handle.index - 1 : handle.index + 1;
-    const neighbour = points[other];
-    if (
-        other < 0 ||
-        other >= points.length - 1 ||
-        neighbour.curveLocked ||
-        neighbour.curve.kind !== 'cubic'
-    ) {
+    let other = atStart ? handle.index - 1 : handle.index + 1;
+    if (wrap) {
+        other = (other + count) % count;
+    }
+    if (other < 0 || other >= count || other === handle.index) {
         return null;
     }
-    const keyframe = points[atStart ? handle.index : handle.index + 1];
-    const pivot = {
-        x: positionToX(g, keyframe.position),
-        y: voltsToY(g, keyframe.value),
-    };
+    const n = points[other].curve;
+    if (points[other].curveLocked || n.kind !== 'cubic') {
+        return null;
+    }
+    // Each segment's frame places the shared keyframe at its own end: the
+    // start of the later segment, the end of the earlier one.
     const f = frameOf(g, points, handle.index);
+    const nf = frameOf(g, points, other);
+    const pivot = atStart ? toScreen(g, f, 0, 0) : toScreen(g, f, SPAN, SPAN);
+    const npivot = atStart
+        ? toScreen(g, nf, SPAN, SPAN)
+        : toScreen(g, nf, 0, 0);
     const moved = atStart
         ? toScreen(g, f, curve.x1, curve.y1)
         : toScreen(g, f, curve.x2, curve.y2);
@@ -251,19 +303,17 @@ export function linkedCurve(
     if (length < 1e-6) {
         return null;
     }
-    const nf = frameOf(g, points, other);
-    const n = neighbour.curve;
     const current = atStart
         ? toScreen(g, nf, n.x2, n.y2)
         : toScreen(g, nf, n.x1, n.y1);
     const reach = mirrored
         ? length
-        : Math.hypot(current.x - pivot.x, current.y - pivot.y);
+        : Math.hypot(current.x - npivot.x, current.y - npivot.y);
     const u = toUnits(
         g,
         nf,
-        pivot.x - (dx / length) * reach,
-        pivot.y - (dy / length) * reach,
+        npivot.x - (dx / length) * reach,
+        npivot.y - (dy / length) * reach,
     );
     if (!u) {
         return null;

@@ -3,7 +3,10 @@
  * Used by both TypeScript lib generator (JSDoc) and the Docs panel (rendered docs).
  */
 
+import { MIXER_TYPE_DOCS, MIXER_TYPE_NAMES } from './mixerTypeDocs';
 import { TRACK_OPTIONS, trackOptionsDefinition } from './trackOptions';
+import { VALUE_TYPE_DOCS, VALUE_TYPE_NAMES } from './valueTypeDocs';
+import { VIDEO_TYPE_DOCS, VIDEO_TYPE_NAMES } from './videoTypeDocs';
 
 export interface TypeMethod {
     name: string;
@@ -38,6 +41,9 @@ export const DSL_TYPE_NAMES = [
     'Scale',
     'Track labels',
     'TrackOptions',
+    ...MIXER_TYPE_NAMES,
+    ...VALUE_TYPE_NAMES,
+    ...VIDEO_TYPE_NAMES,
 ] as const;
 
 export type DslTypeName = (typeof DSL_TYPE_NAMES)[number];
@@ -46,6 +52,9 @@ export type DslTypeName = (typeof DSL_TYPE_NAMES)[number];
  * Comprehensive documentation for all DSL types.
  */
 export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
+    ...MIXER_TYPE_DOCS,
+    ...VALUE_TYPE_DOCS,
+    ...VIDEO_TYPE_DOCS,
     Collection: {
         definition:
             'class extends Iterable<Collection> { length: number; [index]: Collection; ... }',
@@ -403,6 +412,44 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         name: 'TrackOptions',
         seeAlso: ['Track labels', 'Collection', 'Poly<Signal>'],
     },
+};
+
+/** Where the docs of a name lie in another entry: a type's helper or
+ *  variant, or a helper namespace a type documents. */
+export interface DocsAlias {
+    symbolType: 'type' | 'module' | 'namespace' | 'global';
+    name: string;
+}
+
+const type = (name: DslTypeName): DocsAlias => ({ name, symbolType: 'type' });
+
+/** Lib names documented under another entry. */
+export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
+    $phase: type('PhaseWarp'),
+    '$enosc.scale': type('EnoscScale'),
+    Accidental: type('Note'),
+    AlignmentMode: type('ScalePattern'),
+    BaseCollection: type('Collection'),
+    BusRooted: type('BusSignal'),
+    CaseVariants: type('Scale'),
+    ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
+    DropFirst: type('Pattern'),
+    ElementsOf: { name: '$cartesian', symbolType: 'global' },
+    GlideMode: type('GlideCurve'),
+    GroupRooted: type('GroupSignal'),
+    LaneSum: type('LaneSum<Signal>'),
+    ModeString: type('Scale'),
+    ModuleChain: type('Collection'),
+    NoteNames: type('Note'),
+    OrArray: type('Poly<Signal>'),
+    PatternModule: type('Pattern'),
+    PhaseWarpDescriptor: type('PhaseWarp'),
+    Poly: type('Poly<Signal>'),
+    RangedBusSignal: type('BusSignal'),
+    RangedCollection: type('CollectionWithRange'),
+    RangedGroupSignal: type('GroupSignal'),
+    SendLevel: type('Send'),
+    Transpose: type('ScalePattern'),
 };
 
 /**

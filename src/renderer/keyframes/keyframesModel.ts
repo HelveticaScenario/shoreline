@@ -2,8 +2,8 @@
  * The panel's view of a `$keyframes` call's params, decoded from the
  * `appliedPatch` params, and the canonical form the panel sends back to the
  * engine. The DSL hands every keyframe over as a tuple: `[value]`,
- * `[value, position]`, `[value, position, curve]`, `[value, null, curve]` or
- * `[value, 'step']`. A curve is a bend, `[bend]` with a bend per lane,
+ * `[value, position]`, `[value, position, curve]` or `[value, null, curve]`.
+ * A curve is a bend, `[bend]` with a bend per lane,
  * a quadratic `[x, y]`, a cubic `[x1, y1, x2, y2]`
  * `[in, out]` or `'step'`.
  */
@@ -19,6 +19,7 @@ import {
 
 export interface RawKeyframesParams {
     keyframes: unknown[];
+    wrap?: boolean;
     ui?: boolean;
     [key: string]: unknown;
 }
@@ -41,9 +42,6 @@ export function decodeKeyframe(raw: unknown): RawKeyframe {
         return { curve: null, position: null, value: raw };
     }
     const [value, second, third] = raw as unknown[];
-    if (second === 'step' && raw.length === 2) {
-        return { curve: second, position: null, value };
-    }
     return {
         curve: third ?? null,
         position: typeof second === 'number' ? second : null,
@@ -71,17 +69,12 @@ export function encodeCurve(curve: Curve): unknown {
             return [curve.x, curve.y];
         case 'cubic':
             return [curve.x1, curve.y1, curve.x2, curve.y2];
-        case 'step':
-            return 'step';
     }
 }
 
 /** The signals a written curve reads: a bend, or its control points'
  *  coordinates. */
 function curveControls(raw: unknown): unknown[] {
-    if (raw === 'step') {
-        return [];
-    }
     if (Array.isArray(raw)) {
         return [1, 2, 4].includes(raw.length) ? raw : [];
     }
@@ -107,9 +100,6 @@ export function viewCurve(
     if (raw === null || raw === undefined) {
         return { curve: STRAIGHT, locked: false };
     }
-    if (raw === 'step') {
-        return { curve: { kind: 'step' }, locked: false };
-    }
     const controls = curveControls(raw);
     let locked = false;
     const values = controls.map((c, i) => {
@@ -133,6 +123,11 @@ export function viewCurve(
         return { curve: { kind: 'cubic', x1, x2, y1, y2 }, locked };
     }
     return { curve: { bend: values[0] ?? 0, kind: 'bend' }, locked };
+}
+
+/** Whether the last keyframe curves across the loop into the first. */
+export function wraps(params: RawKeyframesParams): boolean {
+    return params.wrap !== false;
 }
 
 /** A scalar's volts: numbers, and note or frequency strings. */
@@ -246,8 +241,6 @@ export function quantizeCurve(curve: Curve): Curve {
                 y1: round(curve.y1, -OVERSHOOT, SPAN + OVERSHOOT),
                 y2: round(curve.y2, -OVERSHOOT, SPAN + OVERSHOOT),
             };
-        case 'step':
-            return curve;
     }
 }
 

@@ -11,6 +11,7 @@ import {
     curveHandles,
     hitHandle,
     linkedCurve,
+    viewRange,
 } from './keyframesHandles';
 import { type Curve, STRAIGHT, ease } from './keyframesMath';
 import type { KeyframeView } from './keyframesModel';
@@ -35,7 +36,7 @@ describe('curve handles', () => {
     it('puts a bend handle on the curve halfway along', () => {
         for (const bend of [0, 3, -5]) {
             const curve: Curve = { bend, kind: 'bend' };
-            const [h] = curveHandles(g, [point(0, 0, curve), END]);
+            const [h] = curveHandles(g, [point(0, 0, curve), END], false);
             expect(h.kind).toBe('bend');
             expect(h.anchors).toEqual([]);
             // A quadratic passes its handle point at s = 0.5; at that time
@@ -48,18 +49,20 @@ describe('curve handles', () => {
     });
 
     it('puts control points on stalks from their keyframes', () => {
-        const [q] = curveHandles(g, [
-            point(0, 0, { kind: 'quadratic', x: 5, y: 0 }),
-            END,
-        ]);
+        const [q] = curveHandles(
+            g,
+            [point(0, 0, { kind: 'quadratic', x: 5, y: 0 }), END],
+            false,
+        );
         expect(q.kind).toBe('control');
         expect(q.x).toBeCloseTo(positionToX(g, 1));
         expect(yToVolts(g, q.y)).toBeCloseTo(0);
         expect(q.anchors).toHaveLength(2);
-        const [start, end] = curveHandles(g, [
-            point(0, 0, { kind: 'cubic', x1: 1, x2: 4, y1: -2, y2: 7 }),
-            END,
-        ]);
+        const [start, end] = curveHandles(
+            g,
+            [point(0, 0, { kind: 'cubic', x1: 1, x2: 4, y1: -2, y2: 7 }), END],
+            false,
+        );
         expect([start.kind, end.kind]).toEqual(['start', 'end']);
         expect(yToVolts(g, start.y)).toBeCloseTo(-1.6);
         expect(start.anchors).toEqual([
@@ -70,13 +73,10 @@ describe('curve handles', () => {
         ]);
     });
 
-    it('gives step and cable-driven segments no handle', () => {
+    it('gives cable-driven segments no handle', () => {
         const locked = point(0, 0, { bend: 1, kind: 'bend' });
         locked.curveLocked = true;
-        expect(curveHandles(g, [point(0, 0, { kind: 'step' }), END])).toEqual(
-            [],
-        );
-        expect(curveHandles(g, [locked, END])).toEqual([]);
+        expect(curveHandles(g, [locked, END], false)).toEqual([]);
     });
 
     it('drags each handle back to the curve it came from', () => {
@@ -87,7 +87,7 @@ describe('curve handles', () => {
             { kind: 'cubic', x1: 1, x2: 3.5, y1: -2, y2: 4 },
         ] as Curve[]) {
             const points = [point(0, 1, curve), END];
-            for (const h of curveHandles(g, points)) {
+            for (const h of curveHandles(g, points, false)) {
                 const back = curveForHandle(g, points, h, h.x, h.y);
                 for (const [key, value] of Object.entries(curve)) {
                     const got = (back as Record<string, unknown>)[key];
@@ -106,7 +106,7 @@ describe('curve handles', () => {
         const far = curveForHandle(
             g,
             points,
-            { index: 0, kind: 'control' },
+            { index: 0, kind: 'control', shift: 0 },
             positionToX(g, 2),
             voltsToY(g, 5),
         );
@@ -114,10 +114,74 @@ describe('curve handles', () => {
     });
 
     it('finds the nearest handle under the pointer', () => {
-        const handles = curveHandles(g, [point(0, 0, STRAIGHT), END]);
+        const handles = curveHandles(g, [point(0, 0, STRAIGHT), END], false);
         const [h] = handles;
         expect(hitHandle(handles, h.x + 3, h.y - 3)).toBe(h);
         expect(hitHandle(handles, h.x + 30, h.y)).toBeNull();
+    });
+});
+
+describe('handles in view', () => {
+    it('stretches the view to take in handles past -5..5', () => {
+        const curve: Curve = { kind: 'quadratic', x: 2.5, y: 10 };
+        const points = [point(0, 0, curve), END];
+        // y 10 is twice the rise of 4 V: 8 V.
+        expect(viewRange([points], false)).toEqual([-5, 8]);
+        expect(viewRange([[point(0, 0, STRAIGHT), END]], false)).toEqual([
+            -5, 5,
+        ]);
+        const wide = makeGeometry(440, 150, viewRange([points], false));
+        const [h] = curveHandles(wide, points, false);
+        expect(yToVolts(wide, h.y)).toBeCloseTo(8);
+        expect(h.y).toBeGreaterThanOrEqual(wide.top);
+    });
+
+    it("draws the wrap segment's handles a loop earlier", () => {
+        const points = [
+            point(0.2, 0, STRAIGHT),
+            point(0.6, 4, { kind: 'cubic', x1: 1, x2: 4, y1: 1, y2: 4 }),
+        ];
+        const width = g.right - g.left;
+        const wrapped = curveHandles(g, points, true).filter(
+            (h) => h.index === 1,
+        );
+        expect(wrapped).toHaveLength(2);
+        const end = wrapped.find((h) => h.kind === 'end')!;
+        // The wrap segment runs 0.6 → 1.2; its end handle at 4/5 of the way
+        // lands at 1.08, drawn at 0.08.
+        expect(end.shift).toBeCloseTo(width);
+        expect(end.x).toBeCloseTo(positionToX(g, 0.08));
+        expect(end.anchors[0].x).toBeCloseTo(positionToX(g, 0.2));
+        const back = curveForHandle(g, points, end, end.x, end.y);
+        expect(back).toMatchObject({ x2: 4, y2: 4 });
+        expect(curveHandles(g, points, false).some((h) => h.index === 1)).toBe(
+            false,
+        );
+    });
+
+    it('links the first segment to the wrap segment across the loop', () => {
+        const cubic: Curve = { kind: 'cubic', x1: 1, x2: 4, y1: 1, y2: 4 };
+        const points = [point(0.2, 0, cubic), point(0.6, 4, cubic)];
+        const moved: Curve = { ...cubic, x1: 2, y1: 0 } as Curve;
+        const linked = linkedCurve(
+            g,
+            points,
+            true,
+            { index: 0, kind: 'start' },
+            moved,
+            false,
+        );
+        expect(linked?.index).toBe(1);
+        expect(
+            linkedCurve(
+                g,
+                points,
+                false,
+                { index: 0, kind: 'start' },
+                moved,
+                false,
+            ),
+        ).toBeNull();
     });
 });
 
@@ -135,6 +199,7 @@ describe('linked cubic handles', () => {
         curveHandles(
             g,
             points.map((p, i) => (i === index ? { ...p, curve } : p)),
+            false,
         ).find((h) => h.index === index && h.kind === kind)!;
 
     it('turns the neighbour to point straight away, at its own length', () => {
@@ -142,6 +207,7 @@ describe('linked cubic handles', () => {
         const linked = linkedCurve(
             g,
             points,
+            false,
             { index: 1, kind: 'start' },
             moved,
             false,
@@ -168,6 +234,7 @@ describe('linked cubic handles', () => {
         const linked = linkedCurve(
             g,
             points,
+            false,
             { index: 1, kind: 'start' },
             moved,
             true,
@@ -185,10 +252,24 @@ describe('linked cubic handles', () => {
                 : p,
         );
         expect(
-            linkedCurve(g, quad, { index: 1, kind: 'start' }, right, false),
+            linkedCurve(
+                g,
+                quad,
+                false,
+                { index: 1, kind: 'start' },
+                right,
+                false,
+            ),
         ).toBeNull();
         expect(
-            linkedCurve(g, points, { index: 1, kind: 'end' }, right, false),
+            linkedCurve(
+                g,
+                points,
+                false,
+                { index: 1, kind: 'end' },
+                right,
+                false,
+            ),
         ).toBeNull();
     });
 });

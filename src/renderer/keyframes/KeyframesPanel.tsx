@@ -7,11 +7,12 @@ import {
     makeGeometry,
     readKeyframesColors,
 } from './keyframesCanvas';
-import { curveHandles } from './keyframesHandles';
+import { curveHandles, viewRange } from './keyframesHandles';
 import type { Curve } from './keyframesMath';
 import type { KeyframeView } from './keyframesModel';
-import type { KeyframeMove } from './keyframesPanelRuntime';
+import type { KeyframeMove, PenSettings } from './keyframesPanelRuntime';
 import { KeyframesToolbar } from './KeyframesToolbar';
+import { KEYFRAMES_SHORTCUTS } from './keyframesShortcuts';
 import { useKeyframesGestures } from './useKeyframesGestures';
 import './KeyframesPanel.css';
 
@@ -28,7 +29,12 @@ export interface KeyframesPanelProps {
     lane: number;
     selected: number | null;
     grid: number;
-    link: boolean;
+    pen: PenSettings;
+    onPen: (pen: PenSettings) => void;
+    onDraw: (position: number, volts: number, phase: ChangePhase) => void;
+    /** The last keyframe curves across the loop into the first. */
+    wrap: boolean;
+    onWrap: (wrap: boolean) => void;
     playhead: number | null;
     output: number | null;
     /** False when the call site cannot be edited: changes are live-only. */
@@ -37,7 +43,6 @@ export interface KeyframesPanelProps {
     onSelect: (index: number | null) => void;
     onLane: (lane: number) => void;
     onGrid: (division: number) => void;
-    onLink: (link: boolean) => void;
     onMove: (index: number, move: KeyframeMove, phase: ChangePhase) => void;
     onAdd: (position: number, value: number) => void;
     onRemove: (index: number) => void;
@@ -55,16 +60,29 @@ export function KeyframesPanelView(
     const [width, setWidth] = useState(0);
     const [hovered, setHovered] = useState<number | null>(null);
     const [activeHandle, setActiveHandle] = useState<string | null>(null);
+    const [help, setHelp] = useState(false);
     const points = lanes[lane] ?? NO_POINTS;
 
+    const [minVolts, maxVolts] = useMemo(
+        () => viewRange(lanes, props.wrap),
+        [lanes, props.wrap],
+    );
     const geometry: KeyframesGeometry | null = useMemo(
-        () => (width > 0 ? makeGeometry(width, KEYFRAMES_GRAPH_HEIGHT) : null),
-        [width],
+        () =>
+            width > 0
+                ? makeGeometry(width, KEYFRAMES_GRAPH_HEIGHT, [
+                      minVolts,
+                      maxVolts,
+                  ])
+                : null,
+        [width, minVolts, maxVolts],
     );
     const handles = useMemo(
         () =>
-            geometry && props.editable ? curveHandles(geometry, points) : [],
-        [geometry, points, props.editable],
+            geometry && props.editable && !props.pen.on
+                ? curveHandles(geometry, points, props.wrap)
+                : [],
+        [geometry, points, props.editable, props.wrap, props.pen.on],
     );
 
     useEffect(() => {
@@ -105,6 +123,7 @@ export function KeyframesPanelView(
                 output: props.output,
                 playhead: props.playhead,
                 selected,
+                wrap: props.wrap,
             },
             readKeyframesColors(),
         );
@@ -118,6 +137,7 @@ export function KeyframesPanelView(
         props.grid,
         props.output,
         props.playhead,
+        props.wrap,
         selected,
     ]);
 
@@ -126,8 +146,10 @@ export function KeyframesPanelView(
         geometry,
         grid: props.grid,
         handles,
-        link: props.link,
         onAdd: props.onAdd,
+        onDraw: props.onDraw,
+        pen: props.pen.on,
+        wrap: props.wrap,
         onCurve: props.onCurve,
         onMove: props.onMove,
         onRemove,
@@ -139,7 +161,23 @@ export function KeyframesPanelView(
     });
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
-        if (
+        if (e.key === '?') {
+            e.preventDefault();
+            e.stopPropagation();
+            setHelp(!help);
+        } else if (e.key === 'Escape' && help) {
+            e.stopPropagation();
+            setHelp(false);
+        } else if (
+            e.key.toLowerCase() === 'b' &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.altKey
+        ) {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onPen({ ...props.pen, on: !props.pen.on });
+        } else if (
             (e.key === 'Delete' || e.key === 'Backspace') &&
             selected !== null
         ) {
@@ -163,9 +201,11 @@ export function KeyframesPanelView(
                 <canvas
                     ref={canvasRef}
                     className={
-                        hovered !== null || activeHandle !== null
-                            ? 'keyframes-canvas keyframes-canvas-point'
-                            : 'keyframes-canvas'
+                        props.pen.on
+                            ? 'keyframes-canvas keyframes-canvas-pen'
+                            : hovered !== null || activeHandle !== null
+                              ? 'keyframes-canvas keyframes-canvas-point'
+                              : 'keyframes-canvas'
                     }
                     style={{ height: KEYFRAMES_GRAPH_HEIGHT }}
                     onPointerDown={gestures.onPointerDown}
@@ -177,7 +217,32 @@ export function KeyframesPanelView(
                         setActiveHandle(null);
                     }}
                     onDoubleClick={gestures.onDoubleClick}
+                    onContextMenu={(e) => {
+                        // Ctrl-dragging a handle mirrors it; on macOS a
+                        // Ctrl-click would otherwise open the menu.
+                        if (e.ctrlKey) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
+                    }}
                 />
+                {help && (
+                    <div
+                        className="keyframes-help"
+                        role="dialog"
+                        aria-label="Keyframe editor shortcuts"
+                        onClick={() => setHelp(false)}
+                    >
+                        <dl>
+                            {KEYFRAMES_SHORTCUTS.map(({ action, keys }) => (
+                                <React.Fragment key={keys}>
+                                    <dt>{keys}</dt>
+                                    <dd>{action}</dd>
+                                </React.Fragment>
+                            ))}
+                        </dl>
+                    </div>
+                )}
                 <div className="keyframes-badges">
                     {props.notice && (
                         <span className="keyframes-badge keyframes-badge-warn">
@@ -197,14 +262,18 @@ export function KeyframesPanelView(
             <KeyframesToolbar
                 editable={props.editable}
                 grid={props.grid}
+                pen={props.pen}
+                onPen={props.onPen}
+                help={help}
+                onHelp={setHelp}
                 lane={lane}
                 laneCount={lanes.length}
                 points={points}
                 selected={selected}
                 onCurve={props.onCurve}
                 onGrid={props.onGrid}
-                link={props.link}
-                onLink={props.onLink}
+                wrap={props.wrap}
+                onWrap={props.onWrap}
                 onLane={props.onLane}
                 onRemove={onRemove}
                 onSplit={props.onSplit}

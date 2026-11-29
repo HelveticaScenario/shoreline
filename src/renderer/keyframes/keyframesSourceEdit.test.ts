@@ -87,19 +87,12 @@ describe('positions', () => {
             }),
         ).toBe(`$keyframes([0, [3, 0.25], 4])`);
         expect(
-            run(`$keyframes([0, [3, 'step'], 4])`, 3, {
+            run(`$keyframes([0, [3, null, 2], 4])`, 3, {
                 index: 1,
                 kind: 'position',
                 position: '0.25',
             }),
-        ).toBe(`$keyframes([0, [3, 0.25, 'step'], 4])`);
-        expect(
-            run(`$keyframes([0, [3, null, 'step'], 4])`, 3, {
-                index: 1,
-                kind: 'position',
-                position: '0.25',
-            }),
-        ).toBe(`$keyframes([0, [3, 0.25, 'step'], 4])`);
+        ).toBe(`$keyframes([0, [3, 0.25, 2], 4])`);
     });
 
     it('rewrites an existing time', () => {
@@ -127,9 +120,6 @@ describe('curves', () => {
         expect(run(`$keyframes([[0, undefined, 1], 3])`, 2, op(bend))).toBe(
             `$keyframes([[0, undefined, 2.5], 3])`,
         );
-        expect(run(`$keyframes([0, 3])`, 2, op({ kind: 'step' }))).toBe(
-            `$keyframes([[0, 'step'], 3])`,
-        );
         expect(
             run(
                 `$keyframes([[0, 0.2], 3])`,
@@ -144,12 +134,9 @@ describe('curves', () => {
                 op({ kind: 'cubic', x1: 1, x2: 4, y1: -2, y2: 7.5 }),
             ),
         ).toBe(`$keyframes([[0, null, [1, -2, 4, 7.5]], 3])`);
-        expect(run(`$keyframes([[0, 0.2, "step"], 3])`, 2, op(bend))).toBe(
+        expect(run(`$keyframes([[0, 0.2, [1, 2]], 3])`, 2, op(bend))).toBe(
             `$keyframes([[0, 0.2, 2.5], 3])`,
         );
-        expect(
-            run(`$keyframes([[0, 0.2, 2], 3])`, 2, op({ kind: 'step' })),
-        ).toBe(`$keyframes([[0, 0.2, 'step'], 3])`);
     });
 
     it('leaves a curve a cable drives', () => {
@@ -168,16 +155,13 @@ describe('curves', () => {
             index: 0,
             kind: 'curve',
         };
-        expect(run(`$keyframes([[0, 'step'], 3])`, 2, clear)).toBe(
-            `$keyframes([0, 3])`,
-        );
         expect(run(`$keyframes([[0, null, 2], 3])`, 2, clear)).toBe(
             `$keyframes([0, 3])`,
         );
         expect(run(`$keyframes([[0, 0.5, [1, 2]], 3])`, 2, clear)).toBe(
             `$keyframes([[0, 0.5], 3])`,
         );
-        expect(run(`$keyframes([[[0, 1], 'step'], 3])`, 2, clear)).toBe(
+        expect(run(`$keyframes([[[0, 1], null, 2], 3])`, 2, clear)).toBe(
             `$keyframes([[[0, 1]], 3])`,
         );
     });
@@ -190,6 +174,56 @@ describe('curves', () => {
                 position: '0.25',
             }),
         ).toBe(`$keyframes([[0, 0.25, -2], 3])`);
+    });
+});
+
+describe('wrap', () => {
+    it('writes wrap, adding it or the config when absent', () => {
+        const off: KeyframesSourceOp = { kind: 'wrap', wrap: false };
+        expect(run(`$keyframes([0, 1])`, 2, off)).toBe(
+            `$keyframes([0, 1], { wrap: false })`,
+        );
+        expect(run(`$keyframes([0, 1], { ui: true })`, 2, off)).toBe(
+            `$keyframes([0, 1], { ui: true, wrap: false })`,
+        );
+        expect(
+            run(`$keyframes([0, 1], { wrap: false })`, 2, {
+                kind: 'wrap',
+                wrap: true,
+            }),
+        ).toBe(`$keyframes([0, 1], { wrap: true })`);
+    });
+});
+
+describe('rewrite', () => {
+    it('keeps entries as written and gives untimed ones their position', () => {
+        expect(
+            run(`$keyframes([0, ['c3', 0.5, 2], 4])`, 3, {
+                entries: [
+                    { keep: 0, position: '0' },
+                    { text: '[3, 0.25]' },
+                    { keep: 1, position: '0.5' },
+                    { keep: 2, position: '1' },
+                ],
+                kind: 'rewrite',
+            }),
+        ).toBe(`$keyframes([[0, 0], [3, 0.25], ['c3', 0.5, 2], [4, 1]])`);
+    });
+
+    it('writes a list that spans lines one entry per line', () => {
+        const src = `$keyframes([
+    0,
+    4,
+])`;
+        expect(
+            run(src, 2, {
+                entries: [{ text: '[1, 0]' }, { text: '[2, 1]' }],
+                kind: 'rewrite',
+            }),
+        ).toBe(`$keyframes([
+    [1, 0],
+    [2, 1],
+])`);
     });
 });
 

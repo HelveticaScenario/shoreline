@@ -48,6 +48,13 @@ import {
     parseDeclaration,
 } from '../../shared/dsl/tsDeclaration';
 
+import { KEYFRAME_DECLARATIONS } from './keyframeTypes';
+import {
+    CHAINED_SUFFIX,
+    chainedOutputsTypeName,
+    multiOutputInterfaceName,
+} from '../../shared/dsl/libTypeNames';
+
 const BASE_LIB_SOURCE = `
 /** The **\`console\`** object provides access to the debugging console (e.g., the Web console in Firefox). */
 /**
@@ -377,6 +384,7 @@ type PhaseWarp = PhaseWarpDescriptor & {
   pipe<T>(pipeFn: (self: PhaseWarp) => T): T;
 };
 
+${KEYFRAME_DECLARATIONS}
 /**
  * A scale for \`$enosc\`'s \`scale\` param. Create one with a
  * \`$enosc.scale.*\` helper — do not construct directly.
@@ -1406,13 +1414,6 @@ function buildTreeFromSchemas(schemas: Schemas): NamespaceNode {
     return root;
 }
 
-function capitalizeName(name: string): string {
-    if (!name) {
-        return name;
-    }
-    return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
 /**
  * The type of a single output: ranged when its range is declared or set by
  * the module's own params. One whose range follows its inputs is ranged only
@@ -1525,53 +1526,11 @@ function renderRangedChainMethod(
 export const PATTERN_TYPES = ['Pattern', 'ScalePattern'] as const;
 
 /**
- * The multi-output interface of `moduleSchema` as the type checker names it:
- * qualified by the namespaces the module is declared in. `_clock` is declared
- * at the top level.
- */
-export function qualifiedMultiOutputInterfaceName(moduleSchema: {
-    name: string;
-}): string {
-    const namespaces = moduleSchema.name
-        .split('.')
-        .filter((p: string) => p.length > 0)
-        .slice(0, -1);
-    return [...namespaces, getMultiOutputInterfaceName(moduleSchema)].join('.');
-}
-
-/**
  * `type` as a chain from a receiver gives it: the receiver's own plain or
  * ranged type for a collection, anything else unchanged.
  */
 function receiverType(type: string, plain: string, ranged: string): string {
     return { Collection: plain, CollectionWithRange: ranged }[type] ?? type;
-}
-
-/** Appended to a multi-output interface's name for its chained form. */
-const CHAINED_SUFFIX = 'Of';
-
-/**
- * The qualified name of the type a multi-output module's chain method
- * returns: the signal it was chained from with the module's outputs, each
- * typed as that signal too, so a chain from a bus or group stays one
- * through any output.
- */
-export function chainedOutputsTypeName(moduleSchema: { name: string }): string {
-    return `${qualifiedMultiOutputInterfaceName(moduleSchema)}${CHAINED_SUFFIX}`;
-}
-
-/**
- * Generate interface name for multi-output modules
- */
-function getMultiOutputInterfaceName(moduleSchema: { name: string }): string {
-    const parts = moduleSchema.name
-        .split('.')
-        .filter((p: string) => p.length > 0);
-    const baseName = parts[parts.length - 1];
-    const baseNameWithoutPrefix = baseName.startsWith('$')
-        ? baseName.slice(1)
-        : baseName;
-    return `${capitalizeName(baseNameWithoutPrefix)}Outputs`;
 }
 
 /**
@@ -1593,7 +1552,7 @@ function generateMultiOutputInterface(
     const cvOutput = chooseOutput(outputs, 'cv');
     const baseType = getOutputType(outputs.find((o) => o.name === cvOutput)!);
 
-    const interfaceName = getMultiOutputInterfaceName(moduleSchema);
+    const interfaceName = multiOutputInterfaceName(moduleSchema);
     // Chained from a bus or group, the module and each output keep the
     // receiver's own type.
     const chained = (type: string) => receiverType(type, 'Plain', 'Ranged');
@@ -1647,7 +1606,7 @@ function getFactoryReturnType(moduleSchema: Schema): string {
         return getOutputType(outputs[0]);
     }
 
-    return getMultiOutputInterfaceName(moduleSchema);
+    return multiOutputInterfaceName(moduleSchema);
 }
 
 /**
@@ -2115,14 +2074,13 @@ export function generateDSL(schemas: Schemas): string {
     if (signalSchema) {
         lines.push('');
         const signalReturnType = getFactoryReturnType(signalSchema);
-        lines.push(
-            '/** Live audio input in stereo lanes: input channels 1 and 2 are the first lane, 3 and 4 the second, and an odd last channel sits in the centre. */',
-        );
-        lines.push(`export const $input: Readonly<${signalReturnType}>;`);
-        lines.push(
-            '/** Live audio input, one mono lane per input channel on the current device. */',
-        );
-        lines.push(`export const $inputMono: Readonly<${signalReturnType}>;`);
+        for (const name of ['$input', '$inputMono']) {
+            const entry = GLOBAL_ENTRIES.find((e) => e.name === name)!;
+            lines.push(
+                ...jsDocComment(renderDocContentJsDoc(entry.docs, name), ''),
+            );
+            lines.push(`export const ${name}: Readonly<${signalReturnType}>;`);
+        }
     }
 
     lines.push('');

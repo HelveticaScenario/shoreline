@@ -1,8 +1,11 @@
+import { Keyboard, Pencil } from 'lucide-react';
 import React from 'react';
 
 import type { ChangePhase } from '../inlinePanel/gestures';
 import { type Curve, convertCurve } from './keyframesMath';
 import type { KeyframeView } from './keyframesModel';
+import type { PenSettings } from './keyframesPanelRuntime';
+import { PEN_MODES, type PenMode } from './keyframesPen';
 
 /** Grid divisions the toolbar offers; 0 turns snapping off. */
 export const GRID_DIVISIONS = [0, 3, 4, 6, 8, 12, 16, 32];
@@ -13,12 +16,15 @@ export interface KeyframesToolbarProps {
     lane: number;
     selected: number | null;
     grid: number;
-    /** Neighbouring cubics keep their handles in line through a keyframe. */
-    link: boolean;
+    pen: PenSettings;
+    onPen: (pen: PenSettings) => void;
+    help: boolean;
+    onHelp: (help: boolean) => void;
+    wrap: boolean;
     editable: boolean;
     onLane: (lane: number) => void;
     onGrid: (division: number) => void;
-    onLink: (link: boolean) => void;
+    onWrap: (wrap: boolean) => void;
     onCurve: (index: number, curve: Curve, phase: ChangePhase) => void;
     onSplit: (index: number) => void;
     onRemove: (index: number) => void;
@@ -33,7 +39,10 @@ export function KeyframesToolbar(
 ): React.ReactElement {
     const { points, selected } = props;
     const point = selected === null ? null : points[selected];
-    const hasSegment = selected !== null && selected < points.length - 1;
+    const hasSegment =
+        selected !== null &&
+        points.length > 1 &&
+        selected < (props.wrap ? points.length : points.length - 1);
     return (
         <div className="keyframes-toolbar">
             {props.laneCount > 1 && (
@@ -70,16 +79,52 @@ export function KeyframesToolbar(
                     ))}
                 </select>
             </label>
+            <span
+                className="keyframes-field"
+                title="Draw on the grid: each cell a step, or a ramp from or to the centre (B)"
+            >
+                <button
+                    className={
+                        props.pen.on
+                            ? 'keyframes-button keyframes-button-active'
+                            : 'keyframes-button'
+                    }
+                    aria-pressed={props.pen.on}
+                    aria-label="Pen"
+                    title="Pen (B)"
+                    onClick={() =>
+                        props.onPen({ ...props.pen, on: !props.pen.on })
+                    }
+                >
+                    <Pencil size={13} strokeWidth={1.75} aria-hidden />
+                </button>
+                <select
+                    value={props.pen.mode}
+                    onChange={(e) =>
+                        props.onPen({
+                            mode: e.target.value as PenMode,
+                            on: true,
+                        })
+                    }
+                >
+                    {PEN_MODES.map(({ label, mode }) => (
+                        <option key={mode} value={mode}>
+                            {label}
+                        </option>
+                    ))}
+                </select>
+            </span>
             <label
                 className="keyframes-field"
-                title="Keep neighbouring cubic handles in line through their keyframe; Shift-drag a handle to mirror its neighbour"
+                title="Curve from the last keyframe across the loop into the first, shaped by the last keyframe's curve"
             >
                 <input
                     type="checkbox"
-                    checked={props.link}
-                    onChange={(e) => props.onLink(e.target.checked)}
+                    checked={props.wrap}
+                    disabled={!props.editable}
+                    onChange={(e) => props.onWrap(e.target.checked)}
                 />
-                link
+                wrap
             </label>
             {hasSegment && (
                 <label
@@ -104,7 +149,6 @@ export function KeyframesToolbar(
                         <option value="bend">bend</option>
                         <option value="quadratic">quadratic</option>
                         <option value="cubic">cubic</option>
-                        <option value="step">step</option>
                     </select>
                     {point!.curveLocked && (
                         <span className="keyframes-driven">live</span>
@@ -133,6 +177,19 @@ export function KeyframesToolbar(
                 </span>
             )}
             <span className="keyframes-actions">
+                <button
+                    className={
+                        props.help
+                            ? 'keyframes-button keyframes-button-active'
+                            : 'keyframes-button'
+                    }
+                    aria-pressed={props.help}
+                    aria-label="Shortcuts"
+                    title="Mouse and keyboard shortcuts (?)"
+                    onClick={() => props.onHelp(!props.help)}
+                >
+                    <Keyboard size={13} strokeWidth={1.75} aria-hidden />
+                </button>
                 {point && point.shared && props.laneCount > 1 && (
                     <button
                         className="keyframes-button"

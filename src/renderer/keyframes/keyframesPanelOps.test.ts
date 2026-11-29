@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { CodeStyle } from '../dsl/listEdits';
+import { STRAIGHT } from './keyframesMath';
 import { type RawKeyframesParams, viewLane } from './keyframesModel';
 import {
     addKeyframe,
+    drawStroke,
     moveKeyframe,
     removeKeyframe,
     setCurve,
@@ -20,7 +22,6 @@ function makePanel(params: RawKeyframesParams): KeyframesPanel {
         def: { key: 'keyframes:k', moduleId: 'k' },
         engineFrame: null,
         grid: 16,
-        link: true,
         index: 0,
         lane: 0,
         lastCodeWrite: 0,
@@ -28,8 +29,10 @@ function makePanel(params: RawKeyframesParams): KeyframesPanel {
         live: null,
         notice: null,
         params,
+        pen: { mode: 'step', on: false },
         pendingCode: new Map(),
         selected: null,
+        stroke: null,
         zone: null,
     };
 }
@@ -109,8 +112,8 @@ describe('keyframe panel ops', () => {
     it('sets a segment curve and never removes the last keyframe', () => {
         const { ctx } = makeCtx();
         const panel = makePanel({ keyframes: [[0], [4]] });
-        setCurve(ctx, panel, 0, { kind: 'step' }, 'commit');
-        expect(panel.params.keyframes[0]).toEqual([0, null, 'step']);
+        setCurve(ctx, panel, 0, { kind: 'quadratic', x: 1, y: 4 }, 'commit');
+        expect(panel.params.keyframes[0]).toEqual([0, null, [1, 4]]);
         setCurve(ctx, panel, 0, { bend: 1.234, kind: 'bend' }, 'commit');
         expect(panel.params.keyframes[0]).toEqual([0, null, 1.23]);
         setCurve(ctx, panel, 0, { bend: 0, kind: 'bend' }, 'commit');
@@ -153,7 +156,7 @@ describe('curves as each lane plays them', () => {
             [{ bend: -3, kind: 'bend' }, true],
             [{ kind: 'quadratic', x: 0, y: 4 }, true],
             [{ kind: 'cubic', x1: 1, x2: 0, y1: 2, y2: 4 }, true],
-            [{ bend: 0, kind: 'bend' }, false],
+            [STRAIGHT, false],
         ]);
         expect(viewLane(params, 0, live)[2].curve).toEqual({
             kind: 'quadratic',
@@ -167,5 +170,50 @@ describe('curves as each lane plays them', () => {
             y1: 2,
             y2: 4,
         });
+    });
+});
+
+describe('pen strokes', () => {
+    it('paints steps over the cells it crosses, keeping the rest', () => {
+        const { ctx } = makeCtx();
+        const panel = makePanel({
+            keyframes: [
+                [1, 0],
+                [1, 1],
+            ],
+        });
+        panel.grid = 4;
+        drawStroke(ctx, panel, 0.3, 4, 'move');
+        drawStroke(ctx, panel, 0.6, 2, 'move');
+        drawStroke(ctx, panel, 0.6, 2, 'commit');
+        // The line at 1 keeps its shape up to and from the stroke's edges.
+        expect(panel.params.keyframes).toEqual([
+            [1, 0],
+            [1, 0.25],
+            [4, 0.25],
+            [4, 0.5],
+            [2, 0.5],
+            [2, 0.75],
+            [1, 0.75],
+            [1, 1],
+        ]);
+        expect(panel.stroke).toBeNull();
+    });
+
+    it('ramps from the centre in ramp-up mode', () => {
+        const { ctx } = makeCtx();
+        const panel = makePanel({ keyframes: [0, 0] });
+        panel.grid = 2;
+        panel.pen = { mode: 'rampUp', on: true };
+        drawStroke(ctx, panel, 0.1, -3, 'move');
+        drawStroke(ctx, panel, 0.1, -3, 'commit');
+        // Nothing lies before the stroke, so the keyframe at 0 goes; the
+        // one at 1 lies beyond it, so the curve keeps its value at 0.5.
+        expect(panel.params.keyframes).toEqual([
+            [0, 0],
+            [-3, 0.5],
+            [0, 0.5],
+            [0, 1],
+        ]);
     });
 });

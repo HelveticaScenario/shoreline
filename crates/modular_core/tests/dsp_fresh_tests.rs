@@ -2032,24 +2032,12 @@ fn track_untimed_keyframes_spread_between_timed_neighbours() {
 }
 
 #[test]
-fn track_segment_curve_overrides_the_default() {
-    // Halfway along a step segment holds its start; the linear one moves on.
-    let v = track_value_at(0.25, json!([[0.0, 0.0, "step"], [4.0, 0.5], [0.0, 1.0]]));
-    assert!(
-        approx_eq(v, 0.0, 0.01),
-        "step segment: expected 0.0, got {v}"
-    );
-    let v = track_value_at(0.75, json!([[0.0, 0.0, "step"], [4.0, 0.5], [0.0, 1.0]]));
-    assert!(
-        approx_eq(v, 2.0, 0.01),
-        "default segment: expected 2.0, got {v}"
-    );
-    for frames in [
-        json!([[0.0, "step"], 4.0]),
-        json!([[0.0, null, "step"], 4.0]),
-    ] {
-        let v = track_value_at(0.5, frames.clone());
-        assert!(approx_eq(v, 0.0, 0.01), "{frames}: expected 0.0, got {v}");
+fn track_keyframes_at_one_position_jump() {
+    // Hold 1 until 0.5, jump to 4, then ramp to 0.
+    let frames = json!([[1.0, 0.0], [1.0, 0.5], [4.0, 0.5], [0.0, 1.0]]);
+    for (t, want) in [(0.25, 1.0), (0.4999, 1.0), (0.5, 4.0), (0.75, 2.0)] {
+        let v = track_value_at(t, frames.clone());
+        assert!(approx_eq(v, want, 0.01), "at {t}: expected {want}, got {v}");
     }
 }
 
@@ -2063,9 +2051,14 @@ fn track_with(playhead: f32, lanes: usize, params: serde_json::Value) -> Vec<f32
         .collect()
 }
 
-/// Halfway in time along a full bend, whose control point is the corner
-/// (5, 0): x = 2s - s² = 0.5 gives s = 1 - sqrt(0.5), and y = s².
+/// Halfway in time along a full bend, the parabola t².
 fn full_bend_halfway() -> f32 {
+    0.25
+}
+
+/// Halfway in time along the quadratic whose control point is the corner
+/// (5, 0): x = 2s - s² = 0.5 gives s = 1 - sqrt(0.5), and y = s².
+fn corner_quadratic_halfway() -> f32 {
     let s = 1.0 - 0.5f32.sqrt();
     s * s
 }
@@ -2088,8 +2081,8 @@ fn track_bezier_curves_follow_their_control_points() {
         // Control points on the diagonal play straight.
         (json!([2.5, 2.5]), 0.25, 1.0),
         (json!([0.0, 0.0, 5.0, 5.0]), 0.25, 1.0),
-        // The quadratic's corner (5, 0) is a full bend.
-        (json!([5.0, 0.0]), 0.5, 4.0 * full_bend_halfway()),
+        (json!([5.0, 0.0]), 0.5, 4.0 * corner_quadratic_halfway()),
+        (json!([2.5, 0.0]), 0.5, 4.0 * full_bend_halfway()),
         // CSS ease-in-out is symmetric: halfway is halfway.
         (json!([2.1, 0.0, 2.9, 5.0]), 0.5, 2.0),
     ] {
@@ -2099,6 +2092,35 @@ fn track_bezier_curves_follow_their_control_points() {
             "{curve} at {t}: expected {want}, got {v}"
         );
     }
+}
+
+#[test]
+fn track_wrap_curves_from_the_last_keyframe_into_the_first() {
+    // Keyframes 4 at 0.25 and 0 at 0.75: the wrap segment runs 0.75 → 1.25.
+    let frames = json!([[4.0, 0.25], [0.0, 0.75]]);
+    let at = |playhead: f32, wrap: bool| {
+        track_with(
+            playhead,
+            1,
+            json!({ "keyframes": frames.clone(), "wrap": wrap }),
+        )[0]
+    };
+    assert!(
+        approx_eq(at(1.0, true), 2.0, 0.01),
+        "halfway across the loop"
+    );
+    assert!(approx_eq(at(0.125, true), 3.0, 0.01), "before the first");
+    assert!(approx_eq(at(0.125, false), 4.0, 0.01), "holds without wrap");
+    assert!(approx_eq(at(0.875, false), 0.0, 0.01), "holds without wrap");
+    let curved = track_with(
+        1.0,
+        1,
+        json!({ "keyframes": [[4.0, 0.25], [0.0, 0.75, 5.0]], "wrap": true }),
+    )[0];
+    assert!(
+        approx_eq(curved, 1.0, 0.01),
+        "last keyframe's curve shapes it: expected 1.0, got {curved}"
+    );
 }
 
 #[test]
@@ -2161,11 +2183,11 @@ fn track_rejects_malformed_keyframes() {
         "unknown curve"
     );
     assert!(
-        de(json!({ "keyframes": [[1.0, "step", "step"]] })).is_err(),
-        "curve in the position slot"
+        de(json!({ "keyframes": [[1.0, 0.0, "step"]] })).is_err(),
+        "a step curve"
     );
     assert!(
-        de(json!({ "keyframes": [[1.0, 0.0, "step", 4.0]] })).is_err(),
+        de(json!({ "keyframes": [[1.0, 0.0, 2.0, 4.0]] })).is_err(),
         "four elements"
     );
     assert!(de(json!({ "keyframes": [[]] })).is_err(), "empty tuple");

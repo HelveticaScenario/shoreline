@@ -49,6 +49,12 @@ function renderPropertyKey(name: string): string {
     return isValidIdentifier(name) ? name : JSON.stringify(name);
 }
 
+/** Schema defs the DSL declares under a name of their own. */
+const NAMED_DEFS: Record<string, string> = {
+    KeyframeCurve: 'KeyframeCurve',
+    KeyframeSchema: 'Keyframe',
+};
+
 /**
  * Resolve a `$ref` pointer against the root schema's `$defs`.
  * Returns the well-known Signal/Poly<Signal>/LaneSum<Signal>/Buffer sentinel strings
@@ -304,6 +310,10 @@ export function schemaToTypeExpr(
     }
 
     if (schema.$ref) {
+        const named = NAMED_DEFS[schema.$ref.replace('#/$defs/', '')];
+        if (named) {
+            return named;
+        }
         const resolved = resolveRef(schema.$ref, rootSchema);
         if (resolved === 'Signal') {
             return 'Signal';

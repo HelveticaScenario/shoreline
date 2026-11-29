@@ -4,7 +4,7 @@
 use deserr::{DeserializeError, Deserr, ErrorKind, IntoValue, Sequence, ValuePointerRef};
 use schemars::JsonSchema;
 
-use super::curve::{KeyframeCurve, StepCurve};
+use super::curve::KeyframeCurve;
 use crate::poly::PolySignal;
 
 /// One keyframe. `curve` shapes the segment that starts here.
@@ -61,7 +61,7 @@ pub(super) fn unexpected<V: IntoValue, E: DeserializeError>(
 }
 
 /// Any array entry is a tuple: `[value]`, `[value, position]`,
-/// `[value, position, curve]`, `[value, null, curve]` or `[value, 'step']`.
+/// `[value, position, curve]` or `[value, null, curve]`.
 /// Anything else is a bare value with no position and the default curve.
 impl<E: DeserializeError> Deserr<E> for Keyframe {
     fn deserialize_from_value<V: IntoValue>(
@@ -96,12 +96,9 @@ impl<E: DeserializeError> Deserr<E> for Keyframe {
             let at = location.push_index(1);
             match second {
                 deserr::Value::Null => {}
-                deserr::Value::String(ref s) if len == 2 && s == "step" => {
-                    curve = Some(KeyframeCurve::Step);
-                }
                 deserr::Value::String(_) => {
                     return Err(unexpected::<V, E>(
-                        "a keyframe's position is a number, or null to space it evenly; a curve after a value with no position is 'step', or write [value, null, curve]".into(),
+                        "a keyframe's position is a number, or null to space it evenly; for a curve with no position, write [value, null, curve]".into(),
                         at,
                     ));
                 }
@@ -159,7 +156,6 @@ impl JsonSchema for KeyframeList {
             Timed((PolySignal, f32)),
             Curved((PolySignal, f32, KeyframeCurve)),
             SpacedCurved((PolySignal, (), KeyframeCurve)),
-            SpacedStep((PolySignal, StepCurve)),
             // A bare value is never an array: an array is a tuple.
             Bare(crate::types::Signal),
         }

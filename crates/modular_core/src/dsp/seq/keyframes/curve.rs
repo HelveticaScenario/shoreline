@@ -1,5 +1,6 @@
 //! The curve a `$keyframes` segment takes to the next keyframe: a quadratic
-//! or cubic bezier, a bend that is a symmetric quadratic, or a hold.
+//! or cubic bezier, or a bend that is a quadratic centred in time. A jump is
+//! two keyframes at one position, not a curve.
 //!
 //! Control points are in 0..5 units across the segment: x spans its time and
 //! y its rise, so `[0, 0, 5, 5]` is straight. y may reach past the keyframes
@@ -18,15 +19,14 @@ use crate::poly::PolySignal;
     reason = "one curve per keyframe, built on the main thread; boxing the cubic saves little"
 )]
 pub enum KeyframeCurve {
-    /// −5..5: a quadratic whose control point slides along the diagonal, so
-    /// 0 is straight, positive starts slowly and negative starts fast.
+    /// −5..5: a parabola whose control point sits halfway along the
+    /// segment's time, so 0 is straight, positive starts slowly and negative
+    /// starts fast.
     Bend(PolySignal),
     /// One control point `(x, y)`.
     Quadratic(PolySignal, PolySignal),
     /// Control points `(x1, y1)` and `(x2, y2)`.
     Cubic(PolySignal, PolySignal, PolySignal, PolySignal),
-    /// Holds the keyframe's value until the next.
-    Step,
 }
 
 /// Bends past this many volts bend no further.
@@ -52,10 +52,11 @@ fn unit_y(y: f32) -> f32 {
     finite_or_zero(y).clamp(-OVERSHOOT, SPAN + OVERSHOOT) / SPAN
 }
 
-/// The control point of a bend, in units.
+/// The control point of a bend, in units: halfway along the time, at height
+/// 2.5 - bend / 2, so a bend of 5 leaves its keyframe flat.
 pub fn bend_control(bend: f32) -> (f32, f32) {
     let b = finite_or_zero(bend).clamp(-MAX_BEND, MAX_BEND);
-    (SPAN / 2.0 + b / 2.0, SPAN / 2.0 - b / 2.0)
+    (SPAN / 2.0, SPAN / 2.0 - b / 2.0)
 }
 
 /// A quadratic with control point `(x, y)` in units, at time `t` in 0..1.
@@ -128,7 +129,6 @@ impl KeyframeCurve {
                 y2.get_value(lane),
                 t,
             ),
-            KeyframeCurve::Step => 0.0,
         }
     }
 
@@ -144,7 +144,6 @@ impl KeyframeCurve {
                 x2.get_value(lane),
                 y2.get_value(lane),
             ],
-            KeyframeCurve::Step => [0.0; 4],
         }
     }
 
@@ -155,20 +154,22 @@ impl KeyframeCurve {
             KeyframeCurve::Cubic(x1, y1, x2, y2) => {
                 x1.lanes().max(y1.lanes()).max(x2.lanes()).max(y2.lanes())
             }
-            KeyframeCurve::Step => 0,
         }
     }
 }
 
 /// A bare value or `[bend]` bends; `[x, y]` is a quadratic and
-/// `[x1, y1, x2, y2]` a cubic; `'step'` holds.
+/// `[x1, y1, x2, y2]` a cubic.
 impl<E: DeserializeError> Deserr<E> for KeyframeCurve {
     fn deserialize_from_value<V: IntoValue>(
         value: deserr::Value<V>,
         location: ValuePointerRef<'_>,
     ) -> Result<Self, E> {
         match value {
-            deserr::Value::String(ref s) if s == "step" => Ok(KeyframeCurve::Step),
+            deserr::Value::String(ref s) if s == "step" => Err(unexpected::<V, E>(
+                "a curve is a bend, [x, y] or [x1, y1, x2, y2]; for a jump, write two keyframes at the same position".into(),
+                location,
+            )),
             deserr::Value::Sequence(seq) => {
                 let items: Vec<deserr::Value<V>> =
                     seq.into_iter().map(IntoValue::into_value).collect();
@@ -176,7 +177,7 @@ impl<E: DeserializeError> Deserr<E> for KeyframeCurve {
                 if ![1, 2, 4].contains(&len) {
                     return Err(unexpected::<V, E>(
                         format!(
-                            "a curve is a bend, [x, y], [x1, y1, x2, y2] or 'step', not an array of {len}; wrap a bend for each lane in its own array, like [[1, -2]]"
+                            "a curve is a bend, [x, y] or [x1, y1, x2, y2], not an array of {len}; wrap a bend for each lane in its own array, like [[1, -2]]"
                         ),
                         location,
                     ));
@@ -201,13 +202,6 @@ impl<E: DeserializeError> Deserr<E> for KeyframeCurve {
     }
 }
 
-#[derive(JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-pub(super) enum StepCurve {
-    Step,
-}
-
 impl JsonSchema for KeyframeCurve {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         std::borrow::Cow::Borrowed("KeyframeCurve")
@@ -222,7 +216,6 @@ impl JsonSchema for KeyframeCurve {
             Lanes((PolySignal,)),
             Quadratic((PolySignal, PolySignal)),
             Cubic((PolySignal, PolySignal, PolySignal, PolySignal)),
-            Step(StepCurve),
             // A bare bend is never an array: an array is a tuple.
             Bend(crate::types::Signal),
         }
@@ -244,15 +237,15 @@ mod tests {
     }
 
     #[test]
-    fn a_full_bend_is_the_corner_quadratic() {
-        // Control point (5, 0): x = 2s - s², y = s², so halfway along time
-        // s = 1 - sqrt(0.5).
-        let s = 1.0 - 0.5f32.sqrt();
+    fn a_full_bend_is_a_parabola() {
+        // Control point (2.5, 0): time runs evenly and the curve is t².
         let (x, y) = bend_control(5.0);
-        assert_eq!((x, y), (5.0, 0.0));
-        assert!((quadratic_ease(x, y, 0.5) - s * s).abs() < 1e-5);
+        assert_eq!((x, y), (2.5, 0.0));
+        for t in [0.2, 0.5, 0.9] {
+            assert!((quadratic_ease(x, y, t) - t * t).abs() < 1e-5);
+        }
         let (x, y) = bend_control(-5.0);
-        assert!((quadratic_ease(x, y, 0.5) - (1.0 - s * s)).abs() < 1e-5);
+        assert!((quadratic_ease(x, y, 0.5) - 0.75).abs() < 1e-5);
     }
 
     #[test]

@@ -11,9 +11,9 @@ import { processModuleSchema, qualifiesForChain } from './paramsSchema';
 import { signalParamsOf } from './signalParams';
 import {
     chainedOutputsTypeName,
-    PATTERN_TYPES,
     qualifiedMultiOutputInterfaceName,
-} from './typescriptLibGen';
+} from '../../shared/dsl/libTypeNames';
+import { PATTERN_TYPES } from './typescriptLibGen';
 
 /** A module the DSL builds from others; its docs say whether it chains. */
 type BuiltSiteInfo = Omit<ModuleSiteInfo, 'chainable'>;

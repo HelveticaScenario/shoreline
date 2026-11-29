@@ -1,3 +1,4 @@
 kind: New
-body: '`$keyframes` shows an editor under the call: drag keyframes, double-click to add or remove one, drag a segment's bezier handles to shape its curve, with neighbouring handles kept smooth through a keyframe, and watch the playhead move; `ui: false` hides it. Each keyframe can also shape the segment after it, `[value, position, curve]`, and keyframes without a position are spaced evenly, so `$keyframes([0, 3, 4, 2])` spreads four values across the bar.'
+body: |-
+    `$keyframes` shows an editor under the call: drag keyframes, double-click to add or remove one, drag a segment's bezier handles to shape its curve (Ctrl-drag to mirror the handle across its keyframe, Ctrl+Shift-drag to keep the curve smooth but leave that handle's length), draw steps or ramps on the grid with the pen (B), and watch the playhead move; press ? in the editor for every shortcut, and `ui: false` hides it. Each keyframe can also shape the segment after it, `[value, position, curve]`, and keyframes without a position are spaced evenly, so `$keyframes([0, 3, 4, 2])` spreads four values across the bar.
 time: 2026-11-28T05:14:54.465244-05:00

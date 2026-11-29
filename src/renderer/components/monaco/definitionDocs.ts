@@ -8,18 +8,37 @@ import type { ModuleSchema } from '@modular/core';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { type DocsTarget, SHOW_DOCS_COMMAND } from '../docsCommand';
 import { executeCommand } from '../../keybindings/commands';
-import { isDslType } from '../../../shared/dsl/typeDocs';
+import { DOCS_ALIASES, isDslType } from '../../../shared/dsl/typeDocs';
 import { GLOBAL_ENTRIES } from '../../../shared/dsl/globalDocs';
+import {
+    chainedOutputsTypeName,
+    qualifiedMultiOutputInterfaceName,
+} from '../../../shared/dsl/libTypeNames';
+import { VIDEO_CHAIN, VIDEO_DOCS } from '../../../shared/dsl/videoDocs';
 import { dslModules } from '../../../shared/dsl/dslModuleDocs';
 import { functionName } from '../../../shared/dsl/referenceDocs';
 import { dslWorker } from './dslWorker';
+import { CLOCK_GLOBAL, CLOCK_MODULE } from '../../../shared/dsl/libTypeNames';
 
 /** The names the Docs panel has a page or card for. */
 export interface DocsNames {
     modules: ReadonlySet<string>;
     /** Module namespaces, such as `$mi` and `$unstable.shape`. */
     namespaces: ReadonlySet<string>;
+    /** Each multi-output module's interfaces, plain and chained, by name. */
+    outputTypes: ReadonlyMap<string, string>;
 }
+
+/** The Video page's entries: `$v`, each `$v.*` and each chain method. */
+const VIDEO_NAMES: ReadonlySet<string> = new Set([
+    '$v',
+    ...VIDEO_DOCS.map((d) => `$v.${d.name}`),
+]);
+const VIDEO_CHAIN_NAMES: ReadonlySet<string> = new Set(
+    VIDEO_CHAIN.map((m) => m.name),
+);
+/** Video types whose members the Video page's chain methods document. */
+const VIDEO_RECEIVERS = new Set(['VideoSignal', 'VideoFile']);
 
 const GLOBAL_NAMES: ReadonlySet<string> = new Set(
     GLOBAL_ENTRIES.map((e) => e.name),
@@ -30,6 +49,9 @@ export function docsNames(schemas: readonly ModuleSchema[]): DocsNames {
         modules: new Set([
             ...schemas.map((s) => s.name),
             ...dslModules(schemas).map(functionName),
+            ...(schemas.some((s) => s.name === CLOCK_MODULE)
+                ? [CLOCK_GLOBAL]
+                : []),
         ]),
         namespaces: new Set(
             schemas.flatMap((s) => {
@@ -39,8 +61,25 @@ export function docsNames(schemas: readonly ModuleSchema[]): DocsNames {
                     .map((_, i) => segments.slice(0, i + 1).join('.'));
             }),
         ),
+        outputTypes: new Map(
+            schemas.flatMap((s) => {
+                const plain = qualifiedMultiOutputInterfaceName(s);
+                const chained = chainedOutputsTypeName(s);
+                // The checker may name a namespaced interface with or
+                // without its namespaces.
+                return [plain, chained, ...[plain, chained].map(unqualified)]
+                    .filter((n, i, all) => all.indexOf(n) === i)
+                    .map((n): [string, string] => [
+                        n,
+                        s.name === CLOCK_MODULE ? CLOCK_GLOBAL : s.name,
+                    ]);
+            }),
+        ),
     };
 }
+
+const unqualified = (name: string): string =>
+    name.slice(name.lastIndexOf('.') + 1);
 
 /** The docs of `name` as the DSL writes it (`$sine`, `$mi`, `Pattern`). */
 export function docsTargetForName(
@@ -50,8 +89,31 @@ export function docsTargetForName(
     if (isDslType(name)) {
         return { name, symbolType: 'type' };
     }
+    const alias = DOCS_ALIASES[name];
+    if (alias) {
+        return alias;
+    }
     if (names.modules.has(name)) {
         return { name, symbolType: 'module' };
+    }
+    const outputsOf = names.outputTypes.get(name);
+    if (outputsOf) {
+        return docsTargetForName(outputsOf, names);
+    }
+    if (name === '$scopeXY') {
+        return { name: '$v.scopeXY', symbolType: 'video' };
+    }
+    if (VIDEO_NAMES.has(name)) {
+        return { name, symbolType: 'video' };
+    }
+    if (name.startsWith(CHAIN) && name !== CHAIN) {
+        const path = name.slice(CHAIN.length);
+        const namespace = [...names.namespaces].find(
+            (ns) => pascal(ns) === path,
+        );
+        if (namespace) {
+            return { name: namespace, symbolType: 'namespace' };
+        }
     }
     if (names.namespaces.has(name)) {
         return { name, symbolType: 'namespace' };
@@ -91,6 +153,9 @@ export function docsTargetForDeclaration(
     }
     const container = qualified.slice(0, dot);
     const member = qualified.slice(dot + 1);
+    if (VIDEO_RECEIVERS.has(container) && VIDEO_CHAIN_NAMES.has(member)) {
+        return { name: `.${member}`, symbolType: 'video' };
+    }
     if (container.startsWith(CHAIN)) {
         const path = container.slice(CHAIN.length);
         const namespace =

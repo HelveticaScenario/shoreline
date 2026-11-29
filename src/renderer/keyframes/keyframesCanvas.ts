@@ -12,13 +12,23 @@ export interface KeyframesGeometry {
     right: number;
     top: number;
     bottom: number;
+    /** The volts at the bottom and top: the keyframes' -5..5, stretched to
+     *  take in curve handles beyond it. */
+    minVolts: number;
+    maxVolts: number;
 }
 
-export function makeGeometry(width: number, height: number): KeyframesGeometry {
+export function makeGeometry(
+    width: number,
+    height: number,
+    [minVolts, maxVolts]: readonly [number, number] = [MIN_VOLTS, MAX_VOLTS],
+): KeyframesGeometry {
     return {
         bottom: height - 8,
         height,
         left: 30,
+        maxVolts,
+        minVolts,
         right: width - 10,
         top: 8,
         width,
@@ -35,15 +45,17 @@ export function xToPosition(g: KeyframesGeometry, x: number): number {
 
 export function voltsToY(g: KeyframesGeometry, v: number): number {
     return (
-        g.top + ((MAX_VOLTS - v) / (MAX_VOLTS - MIN_VOLTS)) * (g.bottom - g.top)
+        g.top +
+        ((g.maxVolts - v) / (g.maxVolts - g.minVolts)) * (g.bottom - g.top)
     );
 }
 
+/** The volts at `y`, past -5..5 where the view stretches beyond it. */
 export function yToVolts(g: KeyframesGeometry, y: number): number {
-    const v =
-        MAX_VOLTS -
-        ((y - g.top) / (g.bottom - g.top)) * (MAX_VOLTS - MIN_VOLTS);
-    return Math.min(MAX_VOLTS, Math.max(MIN_VOLTS, v));
+    return (
+        g.maxVolts -
+        ((y - g.top) / (g.bottom - g.top)) * (g.maxVolts - g.minVolts)
+    );
 }
 
 /** The keyframe under `(x, y)`, nearest first, or null. */
@@ -71,6 +83,7 @@ export function hitPoint(
 export function hitSegment(
     g: KeyframesGeometry,
     points: KeyframeView[],
+    wrap: boolean,
     x: number,
     y: number,
 ): number | null {
@@ -78,8 +91,12 @@ export function hitSegment(
         return null;
     }
     const p = xToPosition(g, x);
-    if (Math.abs(voltsToY(g, valueAt(points, p)) - y) > 6) {
+    if (Math.abs(voltsToY(g, valueAt(points, p, wrap)) - y) > 6) {
         return null;
+    }
+    const last = points.length - 1;
+    if (wrap && (p < points[0].position || p >= points[last].position)) {
+        return last;
     }
     for (let i = points.length - 2; i >= 0; i--) {
         if (points[i].position <= p) {
@@ -116,6 +133,8 @@ export interface KeyframesDrawState {
     /** Every lane's keyframes; `lane` is the edited one. */
     lanes: KeyframeView[][];
     lane: number;
+    /** The last keyframe curves across the loop into the first. */
+    wrap: boolean;
     /** The edited lane's curve handles. */
     handles: CurveHandle[];
     /** `index:kind` of the hovered or dragged handle. */
@@ -142,7 +161,13 @@ function drawGrid(
         ctx.moveTo(x, g.top);
         ctx.lineTo(x, g.bottom);
     }
-    for (let v = MIN_VOLTS; v <= MAX_VOLTS; v++) {
+    // A line every volt, or every few once the view stretches far.
+    const step = Math.max(1, Math.ceil((g.maxVolts - g.minVolts) / 20));
+    for (
+        let v = Math.ceil(g.minVolts / step) * step;
+        v <= g.maxVolts;
+        v += step
+    ) {
         const y = Math.round(voltsToY(g, v)) + 0.5;
         ctx.moveTo(g.left, y);
         ctx.lineTo(g.right, y);
@@ -162,22 +187,33 @@ function drawGrid(
     ctx.font = `10px ${colors.font}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    for (const v of [MAX_VOLTS, 0, MIN_VOLTS]) {
+    const labels = new Set([g.maxVolts, MAX_VOLTS, 0, MIN_VOLTS, g.minVolts]);
+    for (const v of labels) {
         ctx.fillText(`${v}`, g.left - 6, voltsToY(g, v));
     }
+
+    // Keyframes stay within -5..5; only curve handles reach the bands past it.
+    ctx.fillStyle = colors.text;
+    ctx.globalAlpha = 0.06;
+    const top = voltsToY(g, MAX_VOLTS);
+    const bottom = voltsToY(g, MIN_VOLTS);
+    ctx.fillRect(g.left, g.top, g.right - g.left, top - g.top);
+    ctx.fillRect(g.left, bottom, g.right - g.left, g.bottom - bottom);
+    ctx.globalAlpha = 1;
 }
 
 function drawCurve(
     ctx: CanvasRenderingContext2D,
     g: KeyframesGeometry,
     points: KeyframeView[],
+    wrap: boolean,
 ): void {
     if (points.length === 0) {
         return;
     }
     ctx.beginPath();
     for (let x = Math.floor(g.left); x <= Math.ceil(g.right); x++) {
-        const y = voltsToY(g, valueAt(points, xToPosition(g, x)));
+        const y = voltsToY(g, valueAt(points, xToPosition(g, x), wrap));
         if (x === Math.floor(g.left)) {
             ctx.moveTo(x, y);
         } else {
@@ -290,11 +326,11 @@ export function drawKeyframes(
     ctx.globalAlpha = 0.25;
     state.lanes.forEach((points, l) => {
         if (l !== state.lane) {
-            drawCurve(ctx, g, points);
+            drawCurve(ctx, g, points, state.wrap);
         }
     });
     ctx.globalAlpha = 1;
-    drawCurve(ctx, g, state.lanes[state.lane] ?? []);
+    drawCurve(ctx, g, state.lanes[state.lane] ?? [], state.wrap);
 
     if (state.playhead !== null) {
         const x = Math.round(positionToX(g, state.playhead)) + 0.5;

@@ -73,16 +73,16 @@ describe('keyframe curves', () => {
 out: $sine('c4').amp($keyframes([
   [0, null, 2],
   [1, undefined, [lfo, 4]],
-  [2, 0.5, 'step'],
-  [3, 'step'],
+  [2, 0.5, [1, 2]],
+  [3, 0.5],
   [4, 0.9, lfo],
   5,
 ]))`);
         const frames = params.keyframes as unknown[][];
         expect(frames[0]).toEqual([0, null, [2]]);
         expect(frames[1][1]).toBeNull();
-        expect(frames[2]).toEqual([2, 0.5, 'step']);
-        expect(frames[3]).toEqual([3, 'step']);
+        expect(frames[2]).toEqual([2, 0.5, [1, 2]]);
+        expect(frames[3]).toEqual([3, 0.5]);
     });
 
     test('a many-lane bend wraps so it reads as a bend per lane', () => {

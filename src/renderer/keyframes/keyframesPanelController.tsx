@@ -27,15 +27,18 @@ import {
     decodeKeyframes,
     laneCount,
     viewLane,
+    wraps,
 } from './keyframesModel';
 import {
     addKeyframe,
+    drawStroke,
     editable,
     flushCode,
     moveKeyframe,
     removeKeyframe,
     selectLane,
     setCurve,
+    setWrap,
     splitKeyframe,
 } from './keyframesPanelOps';
 import {
@@ -167,6 +170,7 @@ export class KeyframesPanelController
                         : null,
             });
             panel.pendingCode.clear();
+            panel.stroke = null;
             next.set(def.key, panel);
         });
         this.replacePanels(next, previous.values());
@@ -213,11 +217,17 @@ export class KeyframesPanelController
                     this.ifCurrent(panel, () =>
                         setCurve(this, panel, index, curve, phase),
                     ),
-                onLink: (link) =>
+                onDraw: (position, volts, phase) =>
+                    this.ifCurrent(panel, () =>
+                        drawStroke(this, panel, position, volts, phase),
+                    ),
+                onPen: (pen) =>
                     this.ifCurrent(panel, () => {
-                        panel.link = link;
+                        panel.pen = pen;
                         this.render(panel);
                     }),
+                onWrap: (wrap) =>
+                    this.ifCurrent(panel, () => setWrap(this, panel, wrap)),
                 onGrid: (division) =>
                     this.ifCurrent(panel, () => {
                         panel.grid = division;
@@ -247,7 +257,6 @@ export class KeyframesPanelController
             def,
             engineFrame: null,
             grid: 16,
-            link: true,
             index: 0,
             lane: 0,
             lastCodeWrite: 0,
@@ -255,8 +264,10 @@ export class KeyframesPanelController
             live: null,
             notice: null,
             params: { keyframes: [] },
+            pen: { mode: 'step', on: false },
             pendingCode: new Map(),
             selected: null,
+            stroke: null,
             zone: null,
         };
         return panel;
@@ -272,7 +283,8 @@ export class KeyframesPanelController
             <KeyframesPanelView
                 editable={editable(this, panel)}
                 grid={panel.grid}
-                link={panel.link}
+                pen={panel.pen}
+                wrap={wraps(panel.params)}
                 lane={panel.lane}
                 lanes={Array.from({ length: lanes }, (_, l) =>
                     viewLane(panel.params, l, panel.live),
