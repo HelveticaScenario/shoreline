@@ -1,5 +1,6 @@
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import ts from 'typescript';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
     DSLContext,
@@ -71,6 +72,8 @@ import {
     prepareTrackLabels,
     type TrackLabelProgram,
 } from './trackLabelRuntime';
+import { desugarInlineBindings } from '../../shared/dsl/inlineBindings';
+import { messageAsPatch, PatchPositions, readAsPatch } from './patchPositions';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -235,11 +238,44 @@ const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
 
 /**
  * Execute a DSL script and return the resulting PatchGraph with source locations.
+ * The patch runs as the TypeScript its inline bindings mean, and every
+ * position the result and its errors report is read back as the patch's own.
  */
 export function executePatchScript(
     source: string,
     schemas: ModuleSchema[],
     options: DSLExecutionOptions = {},
+): DSLExecutionResult {
+    const desugared = desugarInlineBindings(ts, source);
+    const [refused] = desugared.errors;
+    if (refused) {
+        const line = source.slice(0, refused.start).split('\n').length;
+        throw new Error(
+            `DSL execution error: ${refused.message}${lineSuffix({ line })}`,
+        );
+    }
+    const positions = new PatchPositions(desugared, source);
+    try {
+        return readAsPatch(
+            runPatchText(desugared.text, schemas, options),
+            positions,
+        );
+    } catch (error) {
+        if (error instanceof Error) {
+            error.message = messageAsPatch(error.message, positions);
+        }
+        throw error;
+    }
+}
+
+/**
+ * Run `source`, a patch's text as it runs, every position the result reports
+ * in that text.
+ */
+function runPatchText(
+    source: string,
+    schemas: ModuleSchema[],
+    options: DSLExecutionOptions,
 ): DSLExecutionResult {
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
