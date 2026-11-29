@@ -11,7 +11,8 @@ import ts from 'typescript';
 import { parseTransient } from '../../shared/dsl/ast/parse';
 import { DSL_PRETTIER_PLUGINS } from '../components/monaco/formattingProvider';
 import type { PrettierConfig } from '../../shared/ipcTypes';
-import { introducesSyntaxErrors, parseErrors } from './syntaxCheck';
+import { parseErrors } from '../../shared/dsl/ast/parse';
+import { introducesSyntaxErrors } from './syntaxCheck';
 import type { ControlQuickFix } from './controlQuickFix';
 import { indentAt } from './listEdits';
 
@@ -71,7 +72,7 @@ async function formatStatement(
         await prettier.format(unitText, {
             ...options,
             endOfLine: edited.includes('\r\n') ? 'crlf' : 'lf',
-            parser: 'babel',
+            parser: 'babel-ts',
             plugins: DSL_PRETTIER_PLUGINS,
             printWidth: Math.max((options.printWidth ?? 80) - indentWidth, 20),
         })

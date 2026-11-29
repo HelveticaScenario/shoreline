@@ -101,7 +101,7 @@ import { ThemeProvider } from './themes/ThemeContext';
 
 import { startMonaco } from './monacoSetup';
 import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
-import { disableReplacedJavascriptProviders } from './components/monaco/bundledProviders';
+import { disableReplacedProviders } from './components/monaco/bundledProviders';
 
 // The editor rejects with a harmless "Canceled" during normal operations, such
 // as dismissing Go to Symbol with Escape. These capture-phase listeners swallow
@@ -157,8 +157,8 @@ const monaco = await startMonaco().catch((error: unknown) => {
 // the next suggest/hover. monaco-editor#4612.
 installHoverDelegateAnchor(monaco);
 
-// Before any model exists: see disableReplacedJavascriptProviders.
-disableReplacedJavascriptProviders(monaco);
+// Before any model exists: see disableReplacedProviders.
+disableReplacedProviders(monaco);
 
 // Set up main process log forwarding to renderer console
 // This allows viewing main process logs in the renderer's DevTools

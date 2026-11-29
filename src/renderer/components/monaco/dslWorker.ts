@@ -5,7 +5,7 @@ import type { DslTypeScriptWorkerApi } from './dslTsWorker';
 /** The TypeScript worker serving `resource`, with the DSL's own requests. */
 export async function dslWorker(monaco: Monaco, resource: Uri) {
     const worker = await (
-        await monaco.typescript.getJavaScriptWorker()
+        await monaco.typescript.getTypeScriptWorker()
     )(resource);
     return worker as typeof worker & DslTypeScriptWorkerApi;
 }

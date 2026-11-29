@@ -29,6 +29,7 @@ import {
 } from './jsDocMarkdown';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
 import { requoteMarkdown } from '../../dsl/requote';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 function plainText(parts: readonly SymbolDisplayPart[] | undefined): string {
     return parts?.map((p) => p.text).join('') ?? '';
@@ -113,11 +114,11 @@ function openLink(
 }
 
 /**
- * Hover, completion details and signature help for the JavaScript language
+ * Hover, completion details and signature help for patches
  * with working `{@link}`s. They replace the bundled TypeScript providers,
  * which print a link as its raw `{@link Name}` source text and which
- * `disableReplacedJavascriptProviders` turns off. Code examples
- * in the docs follow `quotes`, read each time one is shown.
+ * `disableReplacedProviders` turns off. Code examples in the docs follow
+ * `quotes`, read each time one is shown.
  */
 export function registerJsDocLinkProviders(
     monaco: Monaco,
@@ -145,7 +146,7 @@ export function registerJsDocLinkProviders(
     });
 
     const worker = async (...uris: Uri[]) =>
-        (await ts.getJavaScriptWorker())(...uris);
+        (await ts.getTypeScriptWorker())(...uris);
 
     class LinkedQuickInfoAdapter extends QuickInfoAdapter {
         override async provideHover(
@@ -327,15 +328,15 @@ export function registerJsDocLinkProviders(
                 openLink(monaco, accessor.get(ICommandService), action),
         ),
         monaco.languages.registerHoverProvider(
-            'javascript',
+            PATCH_LANGUAGE,
             new LinkedQuickInfoAdapter(worker),
         ),
         monaco.languages.registerCompletionItemProvider(
-            'javascript',
+            PATCH_LANGUAGE,
             new LinkedSuggestAdapter(worker),
         ),
         monaco.languages.registerSignatureHelpProvider(
-            'javascript',
+            PATCH_LANGUAGE,
             new LinkedSignatureHelpAdapter(worker),
         ),
     ];

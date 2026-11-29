@@ -3,6 +3,7 @@ import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { useTheme } from '../themes/ThemeContext';
 import type { AppTheme } from '../themes/types';
 import { applyMonacoTheme } from './monaco/theme';
+import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
 /** Colorized HTML by theme and source, so code scrolled or opened
  *  back into view keeps its colours without a flash of plain text. Monaco's
@@ -44,7 +45,7 @@ export const ColorizedCode: React.FC<ColorizedCodeProps> = ({
                 appliedTheme = theme;
             }
             monaco.editor
-                .colorize(code, 'javascript', { tabSize: 2 })
+                .colorize(code, PATCH_LANGUAGE, { tabSize: 2 })
                 .then((result) => {
                     // Plain spaces, so copied code parses as it reads. Every
                     // line ends in a `<br/>`; the last one would break an

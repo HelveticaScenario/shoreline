@@ -8,7 +8,7 @@ import { DOCS_EXAMPLE_ROOT } from '../src/renderer/components/monaco/docsExample
 
 const HOVER = '.monaco-hover:not(.hidden)';
 /** A plain `.js` buffer reads as a script unless the editor makes it a module. */
-const SCRIPT_PATCH = 'file:///e2e-workspace/patch.js';
+const SCRIPT_PATCH = 'file:///e2e-workspace/patch.js.mts';
 
 test('a guide example hovers like the patch editor', async ({ window }) => {
     await openUntitledBuffer(window);
@@ -75,7 +75,7 @@ test("a patch's diagnostics are its own while examples show", async ({
     await window.evaluate((uri) => {
         window.monaco.editor.createModel(
             "const tone = $saw('c3')\ntone.notAMethod()\n",
-            'javascript',
+            'typescript',
             window.monaco.Uri.parse(uri),
         );
     }, SCRIPT_PATCH);

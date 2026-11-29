@@ -2,9 +2,10 @@
  * A Prettier plugin for the editor's `quotes` option. With `backtick` it
  * prints every string literal that can be a template literal as one;
  * otherwise it prints every template literal without interpolation, tag or
- * line break as a quoted string. It wraps the babel parser
- * and rewrites the tree before printing, so it must be listed after
- * Prettier's own babel plugin to replace its `babel` parser.
+ * line break as a quoted string. It wraps the babel-ts parser, which reads
+ * patches as the TypeScript they are, and rewrites the tree before printing,
+ * so it must be listed after Prettier's own babel plugin to replace its
+ * `babel-ts` parser.
  */
 import type { Plugin } from 'prettier';
 import * as prettierBabel from 'prettier/plugins/babel';
@@ -199,7 +200,7 @@ function rewrite(node: Node, toBackticks: boolean): void {
     }
 }
 
-const babel = prettierBabel.parsers.babel;
+const babelTs = prettierBabel.parsers['babel-ts'];
 
 export const quoteStylePlugin: Plugin = {
     options: {
@@ -220,10 +221,10 @@ export const quoteStylePlugin: Plugin = {
         },
     },
     parsers: {
-        babel: {
-            ...babel,
+        'babel-ts': {
+            ...babelTs,
             async parse(text, options) {
-                const ast = await babel.parse(text, options);
+                const ast = await babelTs.parse(text, options);
                 rewrite(ast as Node, options.quotes === 'backtick');
                 return ast;
             },

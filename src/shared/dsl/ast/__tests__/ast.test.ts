@@ -44,11 +44,11 @@ describe('parseDsl', () => {
         expect(parseDsl(buffer)).toBe(tree);
     });
 
-    test('parses as JavaScript with parent pointers', () => {
-        const file = parseDsl('const a = <b>1</b>');
-        const call = file.statements[0];
-        expect(call.parent).toBe(file);
-        expect(file.languageVariant).toBe(ts.LanguageVariant.JSX);
+    test('parses as TypeScript with parent pointers', () => {
+        const file = parseDsl('const a: number = 1');
+        const statement = file.statements[0];
+        expect(statement.parent).toBe(file);
+        expect(file.languageVariant).toBe(ts.LanguageVariant.Standard);
     });
 });
 

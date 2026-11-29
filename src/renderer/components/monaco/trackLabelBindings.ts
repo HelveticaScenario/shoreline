@@ -72,11 +72,11 @@ export interface TrackLabelView {
 /** The language service's view of `source`. */
 export function trackLabelView(ts: typeof TS, source: string): TrackLabelView {
     const file = ts.createSourceFile(
-        'patch.js',
+        'patch.ts',
         source,
         ts.ScriptTarget.Latest,
         true,
-        ts.ScriptKind.JS,
+        ts.ScriptKind.TS,
     );
     const analysis = analyzeTrackLabels(ts, file);
     const parseDiagnostics = (
@@ -128,11 +128,11 @@ export function trackLabelView(ts: typeof TS, source: string): TrackLabelView {
     // appended text, which then binds nothing and would only add errors.
     if (parseDiagnostics.length > 0) {
         const viewFile = ts.createSourceFile(
-            'patch.js',
+            'patch.ts',
             text,
             ts.ScriptTarget.Latest,
             false,
-            ts.ScriptKind.JS,
+            ts.ScriptKind.TS,
         );
         const declared = new Set(
             viewFile.statements

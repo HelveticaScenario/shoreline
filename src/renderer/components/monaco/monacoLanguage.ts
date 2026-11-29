@@ -8,6 +8,7 @@ import { registerRenameProvider } from './renameProvider';
 import { registerOutputResolutionHints } from './outputResolutionHints';
 import type { ModuleSchema } from '@modular/core';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 export interface MonacoSetupOptions {
     /** Module schemas for building symbol sets */
@@ -29,8 +30,8 @@ export interface MonacoSetupOptions {
  * keep the operator color. Configuring the field opts them in — which is why
  * VS Code colorizes angle brackets in TypeScript but not in JavaScript.
  */
-function configureJavascriptPairs(monaco: Monaco) {
-    return monaco.languages.setLanguageConfiguration('javascript', {
+function configurePatchPairs(monaco: Monaco) {
+    return monaco.languages.setLanguageConfiguration(PATCH_LANGUAGE, {
         autoCloseBefore: ';:.,=}])>` \n\t',
         autoClosingPairs: [
             { close: '}', open: '${' },
@@ -59,25 +60,25 @@ function configureJavascriptPairs(monaco: Monaco) {
     });
 }
 
-export function setupMonacoJavascript(
+export function setupPatchLanguage(
     monaco: Monaco,
     libSource: string,
     options: MonacoSetupOptions,
 ) {
     const ts = monaco.typescript;
     console.log('Monaco TS version:', ts);
-    const jsDefaults = ts.javascriptDefaults;
+    const defaults = ts.typescriptDefaults;
 
-    jsDefaults.setCompilerOptions(EDITOR_COMPILER_OPTIONS);
+    defaults.setCompilerOptions(EDITOR_COMPILER_OPTIONS);
 
-    jsDefaults.setDiagnosticsOptions({
+    defaults.setDiagnosticsOptions({
         noSemanticValidation: false,
         noSyntaxValidation: false,
     });
 
-    jsDefaults.setEagerModelSync(true);
+    defaults.setEagerModelSync(true);
 
-    const languageConfiguration = configureJavascriptPairs(monaco);
+    const languageConfiguration = configurePatchPairs(monaco);
     const { extraLib, extraLibModel } = applyDslLibToMonaco(monaco, libSource);
     const names = docsNames(options.schemas ?? []);
     const jsDocLinks = registerJsDocLinkProviders(

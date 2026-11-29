@@ -1,0 +1,3 @@
+kind: New
+body: 'Patches can be written in TypeScript: type annotations, `as` casts and generics are checked in the editor and stripped before the patch runs, so `const level: number = 0.5` just works. Syntax that would need converting rather than stripping, such as `enum`, is marked as an error.'
+time: 2026-11-28T00:55:45.720907-05:00

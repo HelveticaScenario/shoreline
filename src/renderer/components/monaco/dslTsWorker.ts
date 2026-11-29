@@ -29,6 +29,7 @@ import { typescript as ts } from '@codingame/monaco-vscode-standalone-typescript
 import { TypeScriptWorker } from '@codingame/monaco-vscode-standalone-typescript-language-features/languages/features/typescript/tsWorker.js';
 import { trackNameError } from '../../../shared/dsl/trackLabels';
 import { declarationNameAt } from './declarationName';
+import { isImplicitAnyError } from './compilerOptions';
 import { isDocsExample, isVisibleFrom } from './docsExampleFiles';
 import {
     collectSignalSites,
@@ -70,6 +71,13 @@ class DslTypeScriptWorker extends TypeScriptWorker {
         string,
         { version: number; view: TrackLabelView }
     >();
+
+    /** Patches are `.mts` models, which Monaco's worker would read as JavaScript. */
+    override getScriptKind(fileName: string) {
+        return fileName.endsWith('.mts')
+            ? ts.ScriptKind.TS
+            : super.getScriptKind(fileName);
+    }
 
     /** The track label view of a patch model, or undefined for a lib. */
     private view(fileName: string): TrackLabelView | undefined {
@@ -124,7 +132,9 @@ class DslTypeScriptWorker extends TypeScriptWorker {
         }
         const program = this.getLanguageService().getProgram();
         const sourceFile = program?.getSourceFile(fileName);
-        const diagnostics = await super.getSemanticDiagnostics(fileName);
+        const diagnostics = (
+            await super.getSemanticDiagnostics(fileName)
+        ).filter((d) => !isImplicitAnyError(d.code));
         const view = this.view(fileName);
         if (!program || !sourceFile || !view) {
             return diagnostics;

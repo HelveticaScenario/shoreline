@@ -94,7 +94,7 @@ test.describe('output resolution hints', () => {
             ).monaco;
             const patchEditor = monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
             patchEditor.executeEdits('test', [
                 { range: new monaco.Range(1, 1, 1, 1), text: '// a voice\n' },
             ]);

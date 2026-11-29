@@ -19,7 +19,7 @@ function source(window: Page): Promise<string> {
         return (
             window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')
                 ?.getModel()
                 ?.getValue() ?? ''
         );
@@ -31,7 +31,7 @@ async function requestRename(window: Page, offset: number): Promise<void> {
     await window.evaluate((at) => {
         const editor = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         editor.setPosition(editor.getModel()!.getPositionAt(at));
         editor.focus();
         editor.trigger('test', 'editor.action.rename', null);

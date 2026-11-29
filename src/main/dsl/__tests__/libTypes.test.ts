@@ -8,7 +8,10 @@ import { describe, expect, test } from 'vitest';
 import ts from 'typescript';
 import schemas from '@modular/core/schemas.json';
 import { buildLibSource } from '../typescriptLibGen';
-import { EDITOR_COMPILER_OPTIONS } from '../../../renderer/components/monaco/compilerOptions';
+import {
+    EDITOR_COMPILER_OPTIONS,
+    isImplicitAnyError,
+} from '../../../renderer/components/monaco/compilerOptions';
 import {
     busSoloDiagnostics,
     groupSuffixDiagnostics,
@@ -17,7 +20,7 @@ import {
 } from '../../../renderer/components/monaco/trackLabelBindings';
 
 const LIB_FILE = '/modular/dsl-lib.d.ts';
-const PATCH_FILE = '/modular/patch.js';
+const PATCH_FILE = '/modular/patch.mts';
 
 const libSource = buildLibSource(schemas);
 
@@ -81,7 +84,9 @@ function patchDiagnostics(patch: string): string[] {
     const file = program.getSourceFile(PATCH_FILE);
     return format([
         ...program.getSyntacticDiagnostics(file),
-        ...program.getSemanticDiagnostics(file),
+        ...program
+            .getSemanticDiagnostics(file)
+            .filter((d) => !isImplicitAnyError(d.code)),
     ]);
 }
 
@@ -161,6 +166,20 @@ describe('generated DSL lib', () => {
         const patchErrors = patchDiagnostics(`out: $sine('c3').add();`);
         expect(patchErrors).toHaveLength(1);
     });
+
+    test('an empty array takes the type of what it is given, and untyped names are any', () => {
+        expect(
+            patchDiagnostics(`
+                const seqs = [];
+                for (let i = 0; i < 3; i++) seqs.push($('c e g'));
+                out: $sine(seqs).amp($perc(seqs));
+                seqs[0].notAMethod();
+                function voice(s) { return $saw(s); }
+                let later;
+                later = voice('c3');
+            `),
+        ).toEqual([expect.stringContaining("'notAMethod' does not exist")]);
+    });
 });
 
 describe('track labels in the editor', () => {
@@ -168,7 +187,7 @@ describe('track labels in the editor', () => {
     const labelErrors = (patch: string): string[] => {
         const lines = patch.split('\n').length;
         return patchDiagnostics(trackLabelView(ts, patch).text).filter((d) => {
-            const at = /^\/modular\/patch\.js:(\d+):/.exec(d);
+            const at = /^\/modular\/patch\.mts:(\d+):/.exec(d);
             return at !== null && Number(at[1]) <= lines;
         });
     };

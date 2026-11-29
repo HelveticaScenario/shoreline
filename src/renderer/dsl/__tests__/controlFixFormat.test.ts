@@ -50,7 +50,7 @@ describe('formatControlQuickFix — layout', () => {
                 ...PRETTIER,
                 ...options,
                 endOfLine: text.includes('\r\n') ? 'crlf' : 'lf',
-                parser: 'babel',
+                parser: 'babel-ts',
                 plugins: DSL_PRETTIER_PLUGINS,
             })
         ).trimEnd();

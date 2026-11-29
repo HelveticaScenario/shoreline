@@ -43,7 +43,7 @@ async function patchDiagnostics(window: Page): Promise<string> {
                         .getEditors()
                         .find(
                             (e) =>
-                                e.getModel()?.getLanguageId() === 'javascript',
+                                e.getModel()?.getLanguageId() === 'typescript',
                         )!
                         .getModel()!;
                     return JSON.stringify(

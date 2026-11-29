@@ -9,8 +9,7 @@ export function applyDslLibToMonaco(monaco: Monaco, libSource: string) {
     }
 
     const ts = monaco.typescript;
-    const jsDefaults = ts.javascriptDefaults;
-    const extraLib = jsDefaults.addExtraLib(
+    const extraLib = ts.typescriptDefaults.addExtraLib(
         libSource,
         'file:///modular/dsl-lib.d.ts',
     );
@@ -29,16 +28,16 @@ export function formatPath(currentFile: string) {
     if (!currentFile.startsWith('/')) {
         currentFile = '/' + currentFile;
     }
-    // Append .mjs so untitled buffers and .sl patches are treated as ES
-    // modules by Monaco's TypeScript tooling, exactly as .mjs patches are.
-    // .js, .mjs and .json keep their own URI, so keybindings.json and
-    // config.json stay JSON models.
-    if (
-        !currentFile.endsWith('.js') &&
-        !currentFile.endsWith('.mjs') &&
-        !currentFile.endsWith('.json')
-    ) {
-        currentFile += '.mjs';
+    // Patches are TypeScript, and the worker reads a model's syntax from its
+    // extension, so every patch gets .mts; .json keeps its own URI, so
+    // keybindings.json and config.json stay JSON models.
+    if (!currentFile.endsWith('.json')) {
+        currentFile += '.mts';
     }
     return `file://${currentFile}`;
+}
+
+/** Whether a model is a patch: a buffer or docs example, never the DSL lib. */
+export function isPatchModel(model: { uri: { path: string } }): boolean {
+    return model.uri.path.endsWith('.mts');
 }

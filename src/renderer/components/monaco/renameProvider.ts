@@ -8,6 +8,7 @@ import type { editor, IDisposable, IPosition, languages } from 'monaco-editor';
 
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { dslWorker } from './dslWorker';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 /** The editor contribution that shows a short message at a position. */
 interface MessageController extends editor.IEditorContribution {
@@ -108,7 +109,7 @@ export function registerRenameProvider(monaco: Monaco): IDisposable {
     };
 
     const registration = monaco.languages.registerRenameProvider(
-        'javascript',
+        PATCH_LANGUAGE,
         provider,
     );
     return {
