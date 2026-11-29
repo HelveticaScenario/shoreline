@@ -208,14 +208,27 @@ describe('computeEqSourceEdit call forms', () => {
         ).toBe(`$saw('c2').eq({ sections: [{ freq: 0, gain: 2 }], ui: true })`);
     });
 
-    it('needs the config holding ui', () => {
+    it('edits a config that leaves ui at its default', () => {
         expect(
-            result(`$eq(x, { sections: [{ freq: 0 }] })`, shared(1), {
+            run(`$eq(x, { sections: [{ freq: 0 }] })`, 1, {
                 fields: { gain: num('1') },
                 index: 0,
                 kind: 'set',
             }),
-        ).toEqual({ ok: false, reason: 'unsupported' });
+        ).toBe(`$eq(x, { sections: [{ freq: 0, gain: 1 }] })`);
+    });
+
+    it('writes a config into a call without one', () => {
+        const add = {
+            fields: { freq: str('1000hz') },
+            kind: 'add' as const,
+        };
+        expect(run(`$eq(x)`, 0, add)).toBe(
+            `$eq(x, { sections: [{ freq: '1000hz' }] })`,
+        );
+        expect(run(`$saw('c2').eq()`, 0, add)).toBe(
+            `$saw('c2').eq({ sections: [{ freq: '1000hz' }] })`,
+        );
     });
 });
 

@@ -2,6 +2,7 @@
  * The EQ graph's painted layers that don't depend on the response: theme
  * colors, the frequency/gain grid, the spectrum fill, and section nodes.
  */
+import { readCssColor } from '../inlinePanel/canvas';
 import {
     type EqGeometry,
     NODE_RADIUS,
@@ -27,7 +28,7 @@ export interface EqColors {
 export function readEqColors(): EqColors {
     const s = getComputedStyle(document.documentElement);
     const v = (name: string, fallback: string) =>
-        s.getPropertyValue(name).trim() || fallback;
+        readCssColor(s, name, fallback);
     return {
         bg: v('--bg-primary', '#0a0a0a'),
         curve: v('--text-primary', '#e6e6e6'),
