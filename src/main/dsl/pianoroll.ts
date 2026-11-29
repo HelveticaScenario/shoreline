@@ -40,11 +40,8 @@ function cyclePattern(
     if (params.playhead !== undefined) {
         return null;
     }
-    const query: Record<string, unknown> = { pattern: params.pattern };
-    if (params.ribbon !== undefined) {
-        query.ribbon = params.ribbon;
-    }
-    const pattern = pianorollPattern(query);
+    // The params `deriveLaneCount` already read, so the bake is cached.
+    const pattern = pianorollPattern(params);
     return pattern && { ...pattern, loopLength: pattern.loopLength ?? null };
 }
 

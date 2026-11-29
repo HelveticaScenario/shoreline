@@ -6,7 +6,7 @@ import type {
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 import type { ScopeView } from '../types/editor';
 import { drawOscilloscope, readScopeColors } from './oscilloscope';
-import { drawPianoroll } from './pianoroll/drawPianoroll';
+import { drawPianoroll, readRollColors } from './pianoroll/drawPianoroll';
 import { patternFrame, signalFrame } from './pianoroll/pianorollFrame';
 
 /** One poll of the engine's scope buffers, by buffer key. */
@@ -41,6 +41,10 @@ export class ScopeCanvases {
         transport: TransportSnapshot,
         moduleStates: Record<string, unknown> | null,
     ): void {
+        if (this.pianorolls.size === 0) {
+            return;
+        }
+        const colors = readRollColors();
         for (const [key, def] of this.pianorolls) {
             const canvas = this.canvases.get(key);
             if (!canvas) {
@@ -59,6 +63,7 @@ export class ScopeCanvases {
             }
             drawPianoroll(canvas, frame, {
                 color: def.color,
+                colors,
                 lanes: def.lanes,
             });
         }

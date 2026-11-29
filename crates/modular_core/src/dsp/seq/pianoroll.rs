@@ -8,8 +8,12 @@ use crate::dsp::utilities::chord_naming::{ChordSpan, chord_spans, midi_of_volts}
 /// Longest loop, in cycles, a roll shows whole.
 pub const MAX_ROLL_LOOP: f64 = 32.0;
 
-/// Most cycles searched for a repeat, and returned when none is found.
-const MAX_ROLL_CYCLES: usize = 256;
+/// Most cycles searched for a repeat.
+const MAX_SEARCHED_CYCLES: usize = 256;
+
+/// Most notes returned for a pattern that does not repeat; the roll pages
+/// through the baked window up to the cycle where they run out.
+const MAX_ROLL_NOTES: usize = 16_384;
 
 /// One note of a pattern, in the pattern's own cycles.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,7 +35,7 @@ pub struct PatternRoll {
     pub loop_length: Option<f64>,
     /// The ribbon `[offset, length]` the clock folds into.
     pub ribbon: (f64, f64),
-    /// The notes of one loop, or of the first cycles when nothing repeats.
+    /// The notes of one loop, or of the baked window when nothing repeats.
     pub notes: Vec<PatternNote>,
     pub chords: Vec<ChordSpan>,
 }
@@ -51,7 +55,7 @@ pub fn pattern_roll(params: &SeqParams) -> PatternRoll {
     let cached = params.pattern().cached_haps();
 
     let mut by_cycle: Vec<Vec<PatternNote>> = Vec::with_capacity(cached.len());
-    for storage in cached.iter().take(MAX_ROLL_CYCLES) {
+    for storage in cached {
         by_cycle.push(
             storage
                 .haps
@@ -72,14 +76,26 @@ pub fn pattern_roll(params: &SeqParams) -> PatternRoll {
     let (loop_start, loop_length) = if length <= MAX_ROLL_LOOP {
         (offset, Some(length))
     } else {
-        (base, repeat_length(&by_cycle, base))
+        let searched = &by_cycle[..by_cycle.len().min(MAX_SEARCHED_CYCLES)];
+        (base, repeat_length(searched, base))
     };
-    let window_end = loop_start + loop_length.unwrap_or(by_cycle.len() as f64);
-    let notes: Vec<PatternNote> = by_cycle
-        .into_iter()
-        .flatten()
-        .filter(|n| n.start >= loop_start - 1e-9 && n.start < window_end - 1e-9)
-        .collect();
+    let notes: Vec<PatternNote> = match loop_length {
+        Some(length) => by_cycle
+            .into_iter()
+            .flatten()
+            .filter(|n| n.start >= loop_start - 1e-9 && n.start < loop_start + length - 1e-9)
+            .collect(),
+        None => {
+            let mut notes = Vec::new();
+            for cycle in by_cycle {
+                if notes.len() + cycle.len() > MAX_ROLL_NOTES {
+                    break;
+                }
+                notes.extend(cycle);
+            }
+            notes
+        }
+    };
     let chords = chord_spans(
         &notes
             .iter()
@@ -181,9 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn a_pattern_that_never_repeats_returns_its_first_cycles() {
+    fn a_pattern_that_never_repeats_returns_its_whole_window() {
         let got = roll("c3*4?", None);
         assert_eq!(got.loop_length, None);
-        assert!(got.notes.iter().all(|n| n.start < MAX_ROLL_CYCLES as f64));
+        assert!(got.notes.iter().any(|n| n.start >= 1000.0));
     }
 }

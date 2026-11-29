@@ -3,7 +3,8 @@
 //! symbol voices exactly, its notes joined by commas (`c3,d3,f#3`). Every
 //! chord name parses back to the same notes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 use super::chord_symbol;
 
@@ -54,24 +55,37 @@ pub fn name_stack(midi: &[i32]) -> Option<String> {
     }))
 }
 
+/// Each of [`SYMBOLS`] with its voicing in semitones above the root, parsed
+/// once.
+fn shapes() -> &'static [(&'static str, Vec<i32>)] {
+    static SHAPES: OnceLock<Vec<(&'static str, Vec<i32>)>> = OnceLock::new();
+    SHAPES.get_or_init(|| {
+        SYMBOLS
+            .iter()
+            .filter_map(|&symbol| {
+                let parsed = chord_symbol::parse(symbol).ok()?;
+                Some((
+                    symbol,
+                    parsed.voicing.iter().map(|&i| i32::from(i)).collect(),
+                ))
+            })
+            .collect()
+    })
+}
+
 /// The chord symbol voicing `notes` (ascending, distinct) exactly, preferring
 /// fewer raised notes, then the simpler symbol.
 fn chord_symbol_for(notes: &[i32]) -> Option<String> {
-    let shapes: Vec<(&str, Vec<i32>)> = SYMBOLS
-        .iter()
-        .filter_map(|&symbol| {
-            let parsed = chord_symbol::parse(symbol).ok()?;
-            (parsed.voicing.len() == notes.len())
-                .then(|| (symbol, parsed.voicing.iter().map(|&i| i as i32).collect()))
-        })
-        .collect();
+    let mut shape: Vec<i32> = Vec::with_capacity(notes.len());
     for raised in 0..notes.len() {
-        for (symbol, voicing) in &shapes {
-            let mut shape: Vec<i32> = voicing
-                .iter()
-                .enumerate()
-                .map(|(i, &step)| if i < raised { step + 12 } else { step })
-                .collect();
+        for (symbol, voicing) in shapes().iter().filter(|(_, v)| v.len() == notes.len()) {
+            shape.clear();
+            shape.extend(
+                voicing
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &step)| if i < raised { step + 12 } else { step }),
+            );
             shape.sort_unstable();
             let root = notes[0] - shape[0];
             if shape.iter().zip(notes).all(|(&s, &n)| root + s == n) {
@@ -99,34 +113,51 @@ pub struct ChordSpan {
 /// or more notes sound together, split wherever a note starts or ends. A note
 /// struck again starts a new stretch even when the stack is unchanged.
 pub fn chord_spans(notes: &[(f64, f64, i32)]) -> Vec<ChordSpan> {
-    let mut edges: Vec<f64> = notes
+    // Each note starts (+1) and ends (-1) its pitch's count; an end sorts
+    // before a start at the same time, though both apply before the stretch
+    // that follows.
+    let mut events: Vec<(f64, i32, i32)> = notes
         .iter()
-        .flat_map(|&(start, end, _)| [start, end])
-        .filter(|t| t.is_finite())
+        .filter(|&&(start, end, _)| start.is_finite() && end.is_finite() && end > start)
+        .flat_map(|&(start, end, midi)| [(start, 1, midi), (end, -1, midi)])
         .collect();
-    edges.sort_by(f64::total_cmp);
-    edges.dedup();
+    events.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut counts: BTreeMap<i32, i32> = BTreeMap::new();
+    let mut names: HashMap<Vec<i32>, Option<String>> = HashMap::new();
     let mut spans: Vec<ChordSpan> = Vec::new();
     let mut previous: Option<Vec<i32>> = None;
-    for pair in edges.windows(2) {
-        let (from, to) = (pair[0], pair[1]);
-        let mut sounding: Vec<i32> = notes
-            .iter()
-            .filter(|&&(start, end, _)| start <= from && end >= to)
-            .map(|&(_, _, midi)| midi)
-            .collect();
-        sounding.sort_unstable();
-        sounding.dedup();
-        let struck = notes.iter().any(|&(start, _, _)| start == from);
-        match spans.last_mut() {
-            Some(last) if last.end == from && !struck && previous.as_ref() == Some(&sounding) => {
-                last.end = to;
-                continue;
+    let mut i = 0;
+    while i < events.len() {
+        let from = events[i].0;
+        let mut struck = false;
+        while i < events.len() && events[i].0 == from {
+            let (_, change, midi) = events[i];
+            struck |= change > 0;
+            let count = counts.entry(midi).or_insert(0);
+            *count += change;
+            if *count == 0 {
+                counts.remove(&midi);
             }
-            _ => {}
+            i += 1;
         }
-        previous = Some(sounding.clone());
-        if let Some(name) = name_stack(&sounding) {
+        let Some(&(to, _, _)) = events.get(i) else {
+            break;
+        };
+        let sounding: Vec<i32> = counts.keys().copied().collect();
+        if let Some(last) = spans.last_mut()
+            && last.end == from
+            && !struck
+            && previous.as_ref() == Some(&sounding)
+        {
+            last.end = to;
+            continue;
+        }
+        let name = names
+            .entry(sounding.clone())
+            .or_insert_with(|| name_stack(&sounding))
+            .clone();
+        previous = Some(sounding);
+        if let Some(name) = name {
             spans.push(ChordSpan {
                 start: from,
                 end: to,

@@ -28,7 +28,7 @@ const RAINBOW = [
     'oklch(0.78 0.14 140)',
 ];
 
-interface RollColors {
+export interface RollColors {
     bg: string;
     keyWhite: string;
     keyBlack: string;
@@ -41,7 +41,8 @@ interface RollColors {
     font: string;
 }
 
-function readRollColors(): RollColors {
+/** The theme's colours for rolls, read once per frame. */
+export function readRollColors(): RollColors {
     const styles = getComputedStyle(document.documentElement);
     const read = (name: string, fallback: string) =>
         styles.getPropertyValue(name).trim() || fallback;
@@ -67,7 +68,7 @@ function noteOpacity(time: RollTime): number {
 export function drawPianoroll(
     canvas: HTMLCanvasElement,
     frame: RollFrame,
-    options: { color: PianorollColor; lanes: number },
+    options: { color: PianorollColor; lanes: number; colors: RollColors },
 ): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -76,7 +77,7 @@ export function drawPianoroll(
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.width;
     const h = canvas.height;
-    const colors = readRollColors();
+    const { colors } = options;
     const px = (n: number) => n * dpr;
     const font = (size: number, weight = 400) =>
         `${weight} ${px(size)}px ${colors.font}`;
