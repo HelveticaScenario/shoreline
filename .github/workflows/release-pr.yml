@@ -16,6 +16,12 @@ jobs:
     release-pr:
         name: Open or update the release PR
         runs-on: ubuntu-latest
+        # Keeps husky from installing the repo's git hooks, which would run
+        # on the release commit. Their `lint:fix` pass reads the native
+        # module's generated types, which this job never builds, and rewrites
+        # source files that need them.
+        env:
+            HUSKY: 0
         steps:
             # PRs and commits made with GITHUB_TOKEN do not trigger workflows,
             # so the release PR would never get its required CI checks. The
@@ -69,5 +75,10 @@ jobs:
                   delete-branch: true
                   title: Release v${{ steps.prepare.outputs.version }}
                   commit-message: Release v${{ steps.prepare.outputs.version }}
+                  # Only what prepare.mjs writes goes in the release commit.
+                  add-paths: |
+                      .changes
+                      CHANGELOG.md
+                      package.json
                   body-path: ${{ runner.temp }}/release-pr-body.md
                   labels: release

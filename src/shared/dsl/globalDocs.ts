@@ -13,26 +13,26 @@ const CONTROL_GROUP =
 export const GLOBALS: FunctionDoc[] = [
     {
         declarations: [
-            '$hz(frequency: number): number',
-            '$hz(frequency: number[]): number[]',
-            '$hz(frequency: Poly<number>): Collection',
-            '$hz(frequency: number | Poly<number>): number | number[] | Collection',
+            '$hzToV(frequency: number): number',
+            '$hzToV(frequency: number[]): number[]',
+            '$hzToV(frequency: Poly<number>): Collection',
+            '$hzToV(frequency: number | Poly<number>): number | number[] | Collection',
         ],
         docs: {
             categories: ['pitch'],
             description:
-                'Converts a frequency in Hz to a V/Oct pitch. A number converts as the patch builds, and a frequency that includes a signal converts sample by sample, reading 0 Hz and below as 0.0001 Hz. Note and Hz strings are already pitches, so `$hz` rejects them.',
+                'Converts a frequency in Hz to a V/Oct pitch. A number converts as the patch builds, and a frequency that includes a signal converts sample by sample, reading 0 Hz and below as 0.0001 Hz. Note and Hz strings are already pitches, so `$hzToV` rejects them.',
             examples: [
                 {
-                    code: 'tone: $sine($hz(440))',
+                    code: 'tone: $sine($hzToV(440))',
                     title: 'A4 from its frequency',
                 },
                 {
-                    code: 'chord: $saw($hz([220, 330, 440]))',
+                    code: 'chord: $saw($hzToV([220, 330, 440]))',
                     title: 'Three voices in Hz',
                 },
                 {
-                    code: "tone: $sine($hz($slider('Pitch', 220, 100, 500)))",
+                    code: "tone: $sine($hzToV($slider('Pitch', 220, 100, 500)))",
                     title: 'A slider in Hz',
                 },
             ],
@@ -120,7 +120,7 @@ export const GLOBALS: FunctionDoc[] = [
                 'Every combination of one element from each array, as typed tuples, for fanning voices across several dimensions at once.',
             examples: [
                 {
-                    code: "voices: $mix(\n  $cartesian([220, 440], ['sine', 'saw']).map(\n    ([freq, shape]) =>\n      shape === 'sine' ? $sine($hz(freq)) : $saw($hz(freq)),\n  ),\n)",
+                    code: "voices: $mix(\n  $cartesian([220, 440], ['sine', 'saw']).map(\n    ([freq, shape]) =>\n      shape === 'sine'\n        ? $sine($hzToV(freq))\n        : $saw($hzToV(freq)),\n  ),\n)",
                     title: 'Every pitch on every waveform',
                 },
             ],

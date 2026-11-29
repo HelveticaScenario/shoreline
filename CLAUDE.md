@@ -19,7 +19,10 @@ git submodule update --init --recursive
 ```bash
 yarn install               # Install dependencies
 yarn start                 # Build native Rust module + launch Electron app (watches Rust changes)
-yarn build-native          # Build native Rust module only
+yarn start:release         # Same, on shipping (fat LTO) builds of the native module
+yarn build-native          # Build native Rust module only (dev-opt profile: release speed within a few percent, incremental)
+yarn build-native-test     # Quickest native build, for vitest/e2e when nothing is being measured
+yarn build-native-release  # Shipping native build (fat LTO); package/make use it
 yarn generate-lib          # Regenerate DSL TypeScript types after Rust N-API type changes
 yarn typecheck             # TypeScript type checking
 yarn lint                  # oxlint on src (also runs on pre-commit via husky)
@@ -37,6 +40,8 @@ yarn lint:fix              # oxlint --fix
 | Everything             | `yarn test:all`                                  |
 
 E2E tests require the Vite main/preload bundles (`.vite/build`) to exist — run `yarn start` once first.
+
+Tests use whichever native module was built last: build one with `yarn build-native-test` when none is current. Measure performance only on `yarn build-native-release` or `cargo bench` (which builds with the release profile), never on a dev or test build.
 
 ### Launching the app as an agent
 
