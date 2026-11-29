@@ -200,7 +200,7 @@ function App() {
         },
         pollMeters: isMixerVisible,
         pollModuleStates: patchUi.scopeViews.some(
-            (view) => view.pianoroll?.kind === 'signal',
+            (view) => view.pianoroll !== undefined,
         ),
         running: isClockRunning,
     });

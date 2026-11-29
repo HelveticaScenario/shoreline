@@ -36,7 +36,8 @@ export class ScopeCanvases {
 
     /**
      * Draw the piano rolls: a pattern's at the clock's position, a signal's
-     * from what its `_pianoroll` last published.
+     * from what its `_pianoroll` last published; both take velocities from
+     * there.
      */
     drawPianorolls(
         transport: TransportSnapshot,
@@ -51,12 +52,16 @@ export class ScopeCanvases {
             if (!canvas) {
                 continue;
             }
+            const live = moduleStates?.[def.moduleId] as
+                PianorollLiveState | undefined;
             let frame;
             if (def.kind === 'pattern') {
-                frame = patternFrame(def, transport.bar + transport.barPhase);
+                frame = patternFrame(
+                    def,
+                    transport.bar + transport.barPhase,
+                    live,
+                );
             } else {
-                const live = moduleStates?.[def.moduleId] as
-                    PianorollLiveState | undefined;
                 if (!live) {
                     continue;
                 }

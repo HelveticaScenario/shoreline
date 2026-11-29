@@ -10,7 +10,7 @@ use deserr::Deserr;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
-use crate::dsp::utils::SchmittTrigger;
+use crate::dsp::utils::{GATE_HIGH_VOLTAGE, SchmittTrigger};
 use crate::module_docs::{DocExample, ModuleDocs};
 use crate::module_state::{ModuleLiveState, ModuleStateMeta};
 use crate::poly::{LaneSum, PolySignal};
@@ -49,6 +49,9 @@ struct PianorollParams {
     )]
     #[deserr(default)]
     gate: Option<PolySignal>,
+    #[input("velocity each note starts with; unset, every note is full velocity", type = control, range = (0.0, 5.0))]
+    #[deserr(default)]
+    velocity: Option<PolySignal>,
     #[input(
         "position in bars; follows the global clock by default",
         type = control,
@@ -91,6 +94,8 @@ struct Bin {
     index: i64,
     /// Semitones from `c4`.
     semitone: i16,
+    /// The sounding note's velocity, 0 to [`FULL_VELOCITY`].
+    velocity: u8,
     flags: u8,
 }
 
@@ -98,14 +103,25 @@ impl Bin {
     const EMPTY: Self = Self {
         index: i64::MIN,
         semitone: 0,
+        velocity: 0,
         flags: 0,
     };
 }
 
+/// A velocity of 5 V.
+const FULL_VELOCITY: u8 = u8::MAX;
+
+/// `volts` of velocity, 0–5 V, as a bin holds it.
+fn quantize_velocity(volts: f32) -> u8 {
+    (volts / GATE_HIGH_VOLTAGE * f32::from(FULL_VELOCITY))
+        .round()
+        .clamp(0.0, f32::from(FULL_VELOCITY)) as u8
+}
+
 struct PianorollLane {
     gate: SchmittTrigger,
-    /// The semitone of the note the voice is sounding.
-    open: Option<i16>,
+    /// The semitone and velocity of the note the voice is sounding.
+    open: Option<(i16, u8)>,
     /// A ring of bins indexed by slice modulo [`ROLL_BINS`]. Boxed and built
     /// on the main thread, so the audio thread never allocates.
     bins: Box<[Bin; ROLL_BINS]>,
@@ -219,11 +235,12 @@ impl Pianoroll {
         self.state.index = index;
         let lanes = self.lanes();
         for (voice, lane) in self.lane_state.iter_mut().take(lanes).enumerate() {
-            if let Some(open) = lane.open {
+            if let Some((semitone, velocity)) = lane.open {
                 for held in skipped.clone() {
                     lane.bins[held.rem_euclid(ROLL_BINS as i64) as usize] = Bin {
                         index: held,
-                        semitone: open,
+                        semitone,
+                        velocity,
                         flags: SOUNDING,
                     };
                 }
@@ -238,9 +255,16 @@ impl Pianoroll {
                     lane.open = None;
                     false
                 }
-                Some(open) if (semitones - f64::from(open)).abs() <= NEW_NOTE_DISTANCE => false,
+                Some((open, _)) if (semitones - f64::from(open)).abs() <= NEW_NOTE_DISTANCE => {
+                    false
+                }
                 _ if sounding => {
-                    lane.open = Some(semitones.round().clamp(-128.0, 127.0) as i16);
+                    let velocity = self
+                        .params
+                        .velocity
+                        .as_ref()
+                        .map_or(FULL_VELOCITY, |v| quantize_velocity(v.get_value(voice)));
+                    lane.open = Some((semitones.round().clamp(-128.0, 127.0) as i16, velocity));
                     true
                 }
                 _ => false,
@@ -249,13 +273,13 @@ impl Pianoroll {
             if bin.index != index {
                 *bin = Bin {
                     index,
-                    semitone: 0,
-                    flags: 0,
+                    ..Bin::EMPTY
                 };
             }
-            if let Some(open) = lane.open {
+            if let Some((semitone, velocity)) = lane.open {
                 if started || bin.flags & SOUNDING == 0 {
-                    bin.semitone = open;
+                    bin.semitone = semitone;
+                    bin.velocity = velocity;
                 }
                 bin.flags |= SOUNDING | if started { ONSET } else { 0 };
             }
@@ -298,6 +322,7 @@ impl crate::types::StatefulModule for Pianoroll {
                 *slot = if bin.index == index {
                     LiveBin {
                         semitone: bin.semitone,
+                        velocity: bin.velocity,
                         flags: bin.flags,
                     }
                 } else {
@@ -313,12 +338,14 @@ message_handlers!(impl Pianoroll {});
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LiveBin {
     semitone: i16,
+    velocity: u8,
     flags: u8,
 }
 
 impl LiveBin {
     const EMPTY: Self = Self {
         semitone: 0,
+        velocity: 0,
         flags: 0,
     };
 }
@@ -366,9 +393,9 @@ impl ModuleLiveState for PianorollLive {
     }
 }
 
-/// A note read back from the bins: lane, semitone, start, and end (`None`
-/// while it still sounds), in bars.
-type BinnedNote = (usize, i16, f64, Option<f64>);
+/// A note read back from the bins: lane, semitone, start, end (`None` while
+/// it still sounds) in bars, and velocity from 0 to 1.
+type BinnedNote = (usize, i16, f64, Option<f64>, f64);
 
 /// Turn each voice's bins into notes: a note starts where a bin marks an
 /// onset or a voice starts sounding, and ends where the voice falls silent
@@ -377,22 +404,23 @@ fn notes_of(live: &PianorollLive) -> Vec<BinnedNote> {
     let mut notes = Vec::new();
     let time = |i: usize| (live.first + i as i64) as f64 * live.width;
     for (lane, row) in live.bins.iter().take(live.lanes).enumerate() {
-        let mut open: Option<(i16, f64)> = None;
+        let mut open: Option<(i16, f64, f64)> = None;
         for (i, bin) in row.iter().enumerate() {
             let sounding = bin.flags & SOUNDING != 0;
             let onset = bin.flags & ONSET != 0;
-            if let Some((semitone, start)) = open
+            if let Some((semitone, start, velocity)) = open
                 && (!sounding || onset)
             {
-                notes.push((lane, semitone, start, Some(time(i))));
+                notes.push((lane, semitone, start, Some(time(i)), velocity));
                 open = None;
             }
             if sounding && open.is_none() {
-                open = Some((bin.semitone, time(i)));
+                let velocity = f64::from(bin.velocity) / f64::from(FULL_VELOCITY);
+                open = Some((bin.semitone, time(i), velocity));
             }
         }
-        if let Some((semitone, start)) = open {
-            notes.push((lane, semitone, start, None));
+        if let Some((semitone, start, velocity)) = open {
+            notes.push((lane, semitone, start, None, velocity));
         }
     }
     notes.sort_by(|a, b| a.2.total_cmp(&b.2));
@@ -402,7 +430,7 @@ fn notes_of(live: &PianorollLive) -> Vec<BinnedNote> {
 struct PianorollMeta;
 
 impl ModuleStateMeta for PianorollMeta {
-    /// `{ playhead, notes: [[lane, semitone, start, end | null]], chords:
+    /// `{ playhead, notes: [[lane, semitone, start, end | null, velocity]], chords:
     /// [[start, end, name]] }`, times in bars; a note still sounding has a
     /// null end and its stack runs to the playhead.
     fn build_json(&self, live: &dyn ModuleLiveState) -> Value {
@@ -415,7 +443,7 @@ impl ModuleStateMeta for PianorollMeta {
         let notes = notes_of(live);
         let spans: Vec<(f64, f64, i32)> = notes
             .iter()
-            .map(|&(_, semitone, start, end)| {
+            .map(|&(_, semitone, start, end, _)| {
                 let end = end.unwrap_or(live.playhead);
                 (start, end, midi_of_volts(f64::from(semitone) / 12.0))
             })
@@ -426,7 +454,9 @@ impl ModuleStateMeta for PianorollMeta {
             .collect();
         let notes: Vec<Value> = notes
             .into_iter()
-            .map(|(lane, semitone, start, end)| json!([lane, semitone, start, end]))
+            .map(|(lane, semitone, start, end, velocity)| {
+                json!([lane, semitone, start, end, velocity])
+            })
             .collect();
         json!({
             "playhead": live.playhead,
@@ -459,6 +489,7 @@ mod tests {
             params: PianorollParams {
                 pitch: PolySignal::mono(Signal::Volts(0.0)),
                 gate: gated.then(|| PolySignal::mono(Signal::Volts(0.0))),
+                velocity: None,
                 playhead: Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(0.0)))),
                 history: HISTORY,
             },
@@ -535,6 +566,27 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0], (0, 0.0, Some(0.5)));
         assert_eq!((got[1].0, got[1].1), (0, 0.5));
+    }
+
+    #[test]
+    fn each_note_keeps_the_velocity_it_started_with() {
+        let mut roll = make(1, true);
+        roll.params.velocity = Some(PolySignal::mono(Signal::Volts(1.25)));
+        step(&mut roll, 0.0, 0.0, 5.0);
+        roll.params.velocity = Some(PolySignal::mono(Signal::Volts(5.0)));
+        step(&mut roll, 0.25, 0.0, 5.0);
+        step(&mut roll, 0.5, 0.0, 0.0);
+        step(&mut roll, 0.75, 0.0, 5.0);
+        let velocities: Vec<f64> = published(&roll)["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n[4].as_f64().unwrap())
+            .collect();
+        assert_eq!(
+            velocities,
+            vec![f64::from(quantize_velocity(1.25)) / 255.0, 1.0]
+        );
     }
 
     #[test]

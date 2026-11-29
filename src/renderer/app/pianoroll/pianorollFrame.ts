@@ -1,6 +1,7 @@
 import type {
     PianorollDef,
     PianorollLiveState,
+    PianorollPatternData,
 } from '../../../shared/dsl/pianorollTypes';
 
 /** Where a note or chord stands against the playhead. */
@@ -13,6 +14,8 @@ export interface RollNote {
     start: number;
     end: number;
     time: RollTime;
+    /** How hard the note starts, from 0 to 1. */
+    velocity: number;
 }
 
 export interface RollChord {
@@ -51,6 +54,12 @@ export interface RollFrame {
 
 /** The smallest stretch of keys an auto-fitted roll shows. */
 const MIN_FITTED_SPAN = 12;
+
+/**
+ * How far, in bars, a heard note may start from the pattern note it plays:
+ * a groove moves a note by less than one step of its grid.
+ */
+const HEARD_NOTE_DISTANCE = 1 / 8;
 
 const NOTE_NAMES = [
     'c',
@@ -139,6 +148,61 @@ function stackLanes(
     return lanes;
 }
 
+type PatternNote = PianorollPatternData['notes'][number];
+
+const heardCache = new WeakMap<PianorollLiveState, Map<PatternNote, number>>();
+
+/**
+ * The velocity each of a pattern's notes was last heard at, matching what
+ * its `_pianoroll` recorded to the note at the same place in the pattern.
+ */
+function heardVelocities(
+    pattern: PianorollPatternData,
+    live: PianorollLiveState,
+): Map<PatternNote, number> {
+    const cached = heardCache.get(live);
+    if (cached) {
+        return cached;
+    }
+    const { ribbonOffset, ribbonLength, loopStart, loopLength } = pattern;
+    const wrap = (x: number, length: number) =>
+        ((x % length) + length) % length;
+    const placeOf = (clock: number) => {
+        const logical = ribbonOffset + wrap(clock, ribbonLength);
+        return loopLength === null
+            ? logical
+            : loopStart + wrap(logical - loopStart, loopLength);
+    };
+    const distance = (a: number, b: number) => {
+        const d = Math.abs(a - b);
+        return loopLength === null ? d : Math.min(d, loopLength - d);
+    };
+    const bySemitone = new Map<number, PatternNote[]>();
+    for (const n of pattern.notes) {
+        const key = Math.round(n.semitone);
+        bySemitone.set(key, [...(bySemitone.get(key) ?? []), n]);
+    }
+    const heard = new Map<PatternNote, number>();
+    // Oldest first, so each note keeps the last velocity it was heard at.
+    for (const [, semitone, start, , velocity] of live.notes) {
+        const place = placeOf(start);
+        let nearest: PatternNote | undefined;
+        let nearestDistance = HEARD_NOTE_DISTANCE;
+        for (const n of bySemitone.get(semitone) ?? []) {
+            const d = distance(n.start, place);
+            if (d <= nearestDistance) {
+                nearest = n;
+                nearestDistance = d;
+            }
+        }
+        if (nearest) {
+            heard.set(nearest, velocity);
+        }
+    }
+    heardCache.set(live, heard);
+    return heard;
+}
+
 /** The bars of a window from `from` to `from + length`, labelled by `label`. */
 function barLines(
     from: number,
@@ -162,9 +226,14 @@ function phaseOf(from: number): number {
 /**
  * A pattern roll at clock position `bars`, scrolling with the playhead held
  * in the middle: the loop's length either side when the pattern has one,
- * else `history` bars.
+ * else `history` bars. Each note is as loud as `live` last heard it, and
+ * full until then.
  */
-export function patternFrame(def: PianorollDef, bars: number): RollFrame {
+export function patternFrame(
+    def: PianorollDef,
+    bars: number,
+    live?: PianorollLiveState,
+): RollFrame {
     const pattern = def.pattern!;
     const { ribbonOffset, ribbonLength, loopStart, loopLength } = pattern;
     const logical =
@@ -188,6 +257,7 @@ export function patternFrame(def: PianorollDef, bars: number): RollFrame {
                       (Math.floor((from - loopStart) / length) + i) * length,
               );
     const lanes = stackLanes(pattern.notes);
+    const heard = live && heardVelocities(pattern, live);
     const notes: RollNote[] = shifts
         .flatMap((shift) =>
             pattern.notes.map((n) => ({
@@ -195,6 +265,7 @@ export function patternFrame(def: PianorollDef, bars: number): RollFrame {
                 lane: lanes.get(n) ?? 0,
                 semitone: n.semitone,
                 start: n.start + shift - from,
+                velocity: heard?.get(n) ?? 1,
             })),
         )
         .filter((n) => n.end > 0 && n.start < length)
@@ -241,12 +312,13 @@ export function signalFrame(
     const now = live.playhead ?? 0;
     const from = now - length;
     const notes: RollNote[] = live.notes
-        .map(([lane, semitone, start, end]) => ({
+        .map(([lane, semitone, start, end, velocity]) => ({
             lane,
             semitone,
             start: start - from,
             end: (end ?? now) - from,
             time: end === null ? ('now' as const) : ('past' as const),
+            velocity,
         }))
         .filter((n) => n.end > 0 && n.end > n.start);
     const chords: RollChord[] = live.chords

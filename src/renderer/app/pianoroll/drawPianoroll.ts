@@ -40,8 +40,12 @@ export function readRollColors(): RollColors {
     };
 }
 
-function noteOpacity(time: RollTime): number {
-    return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
+/** How much of its colour a note at velocity 0 keeps. */
+const SOFTEST = 0.2;
+
+function noteOpacity(time: RollTime, velocity: number): number {
+    const shown = time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
+    return shown * (SOFTEST + (1 - SOFTEST) * velocity);
 }
 
 /** Draw `frame`'s grid and notes on a roll canvas. */
@@ -109,7 +113,7 @@ export function drawPianoroll(
             y = h - px(3);
             height = px(3);
         }
-        ctx.globalAlpha = noteOpacity(note.time);
+        ctx.globalAlpha = noteOpacity(note.time, note.velocity);
         if (note.time === 'next') {
             ctx.strokeStyle = color;
             ctx.lineWidth = px(1);

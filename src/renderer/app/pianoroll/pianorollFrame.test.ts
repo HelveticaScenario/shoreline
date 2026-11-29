@@ -57,6 +57,30 @@ describe('patternFrame', () => {
         });
     });
 
+    test('draws each note as loud as it was last heard', () => {
+        // The loop's a2 was heard soft two laps ago, then loud a lap ago,
+        // a groove's swing late; c3:M has not been heard yet.
+        const frame = patternDef();
+        const live = {
+            chords: [],
+            notes: [
+                [0, -15, 1.0, 2.0, 0.25],
+                [0, -15, 3.05, 4.0, 0.75],
+                [1, 7, 3.0, 4.0, 0.5],
+            ] as [number, number, number, number, number][],
+            playhead: 4.5,
+        };
+        const notes = patternFrame(frame, 4.5, live).notes;
+        const velocity = (semitone: number) =>
+            new Set(
+                notes
+                    .filter((n) => n.semitone === semitone)
+                    .map((n) => n.velocity),
+            );
+        expect(velocity(-15)).toEqual(new Set([0.75]));
+        expect(velocity(-5)).toEqual(new Set([1]));
+    });
+
     test('numbers bar lines by their place in the loop', () => {
         const frame = patternFrame(patternDef(), 5.5);
         expect(frame.bars).toEqual([
@@ -121,9 +145,9 @@ describe('signalFrame', () => {
         const frame = signalFrame(def, {
             chords: [],
             notes: [
-                [0, 0, 1, 2],
-                [0, 2, 9, 10],
-                [0, 4, 11, null],
+                [0, 0, 1, 2, 1],
+                [0, 2, 9, 10, 1],
+                [0, 4, 11, null, 1],
             ],
             playhead: 12,
         });
@@ -143,9 +167,9 @@ describe('signalFrame', () => {
             {
                 chords: [[0, 1, 'c3:M']],
                 notes: [
-                    [0, -12, 0, null],
-                    [1, -8, 0, null],
-                    [2, -5, 0, null],
+                    [0, -12, 0, null, 1],
+                    [1, -8, 0, null, 1],
+                    [2, -5, 0, null, 1],
                 ],
                 playhead: 1,
             },

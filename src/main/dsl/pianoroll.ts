@@ -45,66 +45,80 @@ function cyclePattern(
     return pattern && { ...pattern, loopLength: pattern.loopLength ?? null };
 }
 
-/** The gate of the module `items` are the pitch of, when it has one. */
-function ownGate(
+/**
+ * Output `port` of the module `items` are the pitch of, lane for lane, when
+ * it has one of type `outputType` (any type when unset).
+ */
+function ownOutput(
     builder: GraphBuilder,
     items: ModuleOutput[],
+    port: string,
+    outputType?: string,
 ): ModuleOutput[] | undefined {
     const id = items[0].moduleId;
-    if (!items.every((o) => o.moduleId === id)) {
+    if (
+        !items.every((o) => o.moduleId === id) ||
+        items.some((o) => o.portName === port)
+    ) {
         return undefined;
     }
-    const gate = builder
+    const output = builder
         .schemaOf(id)
-        ?.outputs.find((o) => o.name === 'gate' && o.outputType === 'gate');
-    if (!gate || items.some((o) => o.portName === 'gate')) {
-        return undefined;
-    }
-    return items.map((o) => new ModuleOutput(builder, id, 'gate', o.lane));
+        ?.outputs.find(
+            (o) =>
+                o.name === port &&
+                (outputType === undefined || o.outputType === outputType),
+        );
+    return (
+        output && items.map((o) => new ModuleOutput(builder, id, port, o.lane))
+    );
+}
+
+/** What a `_pianoroll` records besides the pitch. */
+export interface RecordOptions {
+    gate?: PolySignal;
+    velocity?: PolySignal;
+    history: number;
 }
 
 /**
  * Turn the script's `.pianoroll()` calls into the rolls the editor draws.
- * A roll of a plain `$cycle` reads the pattern itself; any other gets a
- * `_pianoroll` from `record`, which records the notes it plays.
+ * Every roll gets a `_pianoroll` from `record`, which records the notes it
+ * plays; a roll of a plain `$cycle` draws the pattern itself and takes only
+ * the velocities from what was recorded.
  */
 export function resolvePianorolls(
     builder: GraphBuilder,
     requests: PianorollRequest[],
-    record: (
-        pitch: ModuleOutput[],
-        options: { gate?: PolySignal; history: number },
-    ) => string,
+    record: (pitch: ModuleOutput[], options: RecordOptions) => string,
 ): PianorollDef[] {
     return requests.map(({ items, config, settings, sourceLocation }) => {
         const pitch = items.map((o) => builder.resolvedOutput(o));
-        const base = {
-            ...settings,
-            lanes: pitch.length,
-            sourceLocation,
-        };
+        const gate =
+            (config.gate as PolySignal | undefined) ??
+            ownOutput(builder, pitch, 'gate', 'gate');
+        const velocity =
+            (config.velocity as PolySignal | undefined) ??
+            ownOutput(builder, pitch, 'velocity');
         const pattern =
             config.gate === undefined ? cyclePattern(builder, pitch) : null;
-        if (pattern) {
-            return {
-                ...base,
-                kind: 'pattern',
-                moduleId: pitch[0].moduleId,
-                pattern,
-            };
+        // A pattern roll's recorder spans a whole loop, so every note in it
+        // has been heard once the loop has played through.
+        const history = pattern?.loopLength ?? settings.history;
+        const options: RecordOptions = { history };
+        if (gate !== undefined) {
+            options.gate = gate;
         }
-        const gate =
-            (config.gate as PolySignal | undefined) ?? ownGate(builder, pitch);
+        if (velocity !== undefined) {
+            options.velocity = velocity;
+        }
         return {
-            ...base,
-            kind: 'signal',
-            moduleId: record(
-                pitch,
-                gate === undefined
-                    ? { history: settings.history }
-                    : { gate, history: settings.history },
-            ),
-            pattern: null,
+            ...settings,
+            kind: pattern ? 'pattern' : 'signal',
+            lanes: pitch.length,
+            moduleId: record(pitch, options),
+            pattern,
+            sourceLocation,
         };
     });
 }

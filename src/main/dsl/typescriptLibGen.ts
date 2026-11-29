@@ -710,6 +710,8 @@ interface ScopeConfig {
 interface PianorollConfig {
   /** High while a note sounds. A sequencer's own gate by default; without one, a note starts whenever the pitch moves to another semitone */
   gate?: Poly<Signal>;
+  /** How hard each note starts, 0–5, drawn as its brightness. A sequencer's own velocity by default; without one, every note is full */
+  velocity?: Poly<Signal>;
   /** 'single' draws every voice in the accent colour, 'rainbow' gives each voice its own hue (default 'single') */
   color?: 'single' | 'rainbow';
   /** Lowest and highest note shown, lowest first (default: fits the notes played) */
