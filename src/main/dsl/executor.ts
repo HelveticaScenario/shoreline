@@ -68,11 +68,8 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import {
-    prepareTrackLabels,
-    type TrackLabelProgram,
-} from './trackLabelRuntime';
-import { desugarInlineBindings } from '../../shared/dsl/inlineBindings';
+import { trackLabelProgram } from './trackLabelRuntime';
+import { type LoweredTrack, lowerPatch } from '../../shared/dsl/lowerPatch';
 import { messageAsPatch, PatchPositions, readAsPatch } from './patchPositions';
 
 // Augment Array.prototype with pipe() for TypeScript
@@ -246,18 +243,23 @@ export function executePatchScript(
     schemas: ModuleSchema[],
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
-    const desugared = desugarInlineBindings(ts, source);
-    const [refused] = desugared.errors;
+    const lowered = lowerPatch(ts, source);
+    const [refused] = lowered.errors;
     if (refused) {
         const line = source.slice(0, refused.start).split('\n').length;
         throw new Error(
             `DSL execution error: ${refused.message}${lineSuffix({ line })}`,
         );
     }
-    const positions = new PatchPositions(desugared, source);
+    const positions = new PatchPositions(lowered, source);
     try {
         return readAsPatch(
-            runPatchText(desugared.text, schemas, options),
+            runPatchText(
+                lowered.text.slice(0, lowered.bodyLength),
+                lowered.tracks,
+                schemas,
+                options,
+            ),
             positions,
         );
     } catch (error) {
@@ -269,11 +271,12 @@ export function executePatchScript(
 }
 
 /**
- * Run `source`, a patch's text as it runs, every position the result reports
- * in that text.
+ * Run `source`, a patch's lowered body, whose labels declare `tracks`; every
+ * position the result reports is in that text.
  */
 function runPatchText(
     source: string,
+    tracks: readonly LoweredTrack[],
     schemas: ModuleSchema[],
     options: DSLExecutionOptions,
 ): DSLExecutionResult {
@@ -1061,21 +1064,14 @@ function runPatchText(
     setActiveInterpolationResolutions(interpolationResolutions);
     setActiveCycleFactory($cycle);
 
-    let trackLabels: TrackLabelProgram;
-    try {
-        trackLabels = prepareTrackLabels(patchJavaScript(source));
-    } catch (error) {
-        throw new Error(`DSL execution error: ${(error as Error).message}`, {
-            cause: error,
-        });
-    }
+    const trackLabels = trackLabelProgram(source, tracks);
 
     // The user source runs as a function body (an IIFE), not at the script's
     // top level, so top-level `return` is legal in a patch script.
     const scriptBody = `
     'use strict';
     (function () {
-    ${trackLabels.runSource}
+    ${patchJavaScript(source)}
     })();
   `;
 

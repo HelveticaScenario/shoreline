@@ -10,6 +10,7 @@
  */
 
 import type * as TS from 'typescript';
+import { TRACK_CALL } from './lowerPatch';
 import {
     argumentSlot,
     arraySlotOf,
@@ -174,6 +175,40 @@ export interface SignalSiteTypes {
      * `'elsewhere'` for one in another file, or undefined for none.
      */
     declarationOf(name: TS.Identifier): TS.Node | 'elsewhere' | undefined;
+}
+
+/**
+ * The signal a lowered track label plays: the expression its statement hands
+ * to `__track` (lowerPatch.ts).
+ */
+function labelledSignal(
+    ts: typeof TS,
+    statement: TS.LabeledStatement,
+): TS.Expression | undefined {
+    const inner = statement.statement;
+    if (!ts.isExpressionStatement(inner)) {
+        return undefined;
+    }
+    const call = inner.expression;
+    return ts.isCallExpression(call) &&
+        ts.isIdentifier(call.expression) &&
+        call.expression.text === TRACK_CALL &&
+        call.arguments.length === 2
+        ? call.arguments[1]
+        : undefined;
+}
+
+/** The label whose track plays `node`, when it is a label's whole signal. */
+function labelOfSignal(
+    ts: typeof TS,
+    node: TS.Node,
+): TS.LabeledStatement | undefined {
+    const statement = node.parent?.parent?.parent;
+    return statement &&
+        ts.isLabeledStatement(statement) &&
+        labelledSignal(ts, statement) === node
+        ? statement
+        : undefined;
 }
 
 /**
@@ -822,11 +857,9 @@ export function collectSignalSites(
             break;
         }
         const parent = value.parent;
-        if (
-            ts.isExpressionStatement(parent) &&
-            ts.isLabeledStatement(parent.parent)
-        ) {
-            const track = parseTrackLabel(parent.parent.label.text);
+        const label = labelOfSignal(ts, value);
+        if (label) {
+            const track = parseTrackLabel(label.label.text);
             return !('error' in track) && track.mono;
         }
         if (
@@ -941,19 +974,16 @@ export function collectSignalSites(
         }
         ts.forEachChild(node, visit);
     };
-    // A track label reads its expression as the track's signal; the run
-    // records it where the label's `=` stands once overwritten, one past the
-    // label's start. A mono track folds it.
+    // A track label reads its expression as the track's signal, which the
+    // run records where the signal is written. A mono track folds it.
     for (const statement of sourceFile.statements) {
-        if (
-            !ts.isLabeledStatement(statement) ||
-            !ts.isExpressionStatement(statement.statement)
-        ) {
+        const labelled =
+            ts.isLabeledStatement(statement) && labelledSignal(ts, statement);
+        if (!labelled) {
             continue;
         }
         const track = parseTrackLabel(statement.label.text);
         // A `.track(...)` reads its receiver itself, as a chain method.
-        const labelled = statement.statement.expression;
         const typeName = types.typeOf(labelled).symbol;
         if (
             'error' in track ||
@@ -963,12 +993,12 @@ export function collectSignalSites(
             continue;
         }
         const { line, character } = sourceFile.getLineAndCharacterOfPosition(
-            statement.label.getStart(sourceFile) + 1,
+            labelled.getStart(sourceFile),
         );
         emitValue(
             { column: character + 1, line: line + 1 },
             RECEIVER_SLOT,
-            statement.statement.expression,
+            labelled,
             'cv',
             track.mono,
         );

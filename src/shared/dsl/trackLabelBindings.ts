@@ -1,35 +1,21 @@
 /**
- * Track labels as TypeScript reads them. A label binds its track's name,
- * which TypeScript knows nothing of, so a patch is read with one declaration
- * per track appended after the patch's own text:
- *
- *     function __tracks(bass, lead) {
- *         return { bass: (<bass's expression>), lead: (<lead's expression>) };
- *     }
- *     var bass = __trackBinding(__tracks().bass)
- *
- * The declarations sit in the patch's own module, so each name gets the type
- * of what it is bound to (the track's final signal, a send target when the
- * track is a bus) and the patch's hover, completion and checking see it.
- * Inside `__tracks` every track name is a parameter typed as a plain track,
- * so no name's type waits on another's and tracks may read each other. Every
- * position in the patch's text is untouched. The content mapper writes the
- * same declarations for the language server (slContentMapper.ts); this view
- * serves main's refactors and the label checks that read the checker's
- * answers.
+ * Track labels as TypeScript reads them, in the patch's lowering
+ * (lowerPatch.ts): each track's name declared after the patch's body, typed by
+ * what it is bound to (the track's final signal, a send target when the track
+ * is a bus). This view serves the rename rules and label checks that read the
+ * labels where the patch writes them.
  */
 import type * as TS from 'typescript';
 
-import { analyzeTrackLabels, type TrackLabelAnalysis } from './trackLabels';
+import {
+    type LoweredPatch,
+    type LoweredTrack,
+    lowerPatch,
+    TRACKS,
+} from './lowerPatch';
 
 /** The track label diagnostic's code; outside TypeScript's own range. */
 export const TRACK_LABEL_CODE = 90002;
-
-/** The appended function whose result holds every track's value. */
-export const TRACKS = '__tracks';
-
-/** The lib function a track's appended declaration binds its name with. */
-export const TRACK_BINDING = '__trackBinding';
 
 /**
  * Whether a name is one of the editor's own, which a patch never writes: the
@@ -42,96 +28,16 @@ export function editorInternalNames(
     return (name) => names.has(name);
 }
 
-/** One appended declaration and the label name it stands for. */
-interface Binding {
-    /** Span of the declared name in the appended text. */
-    declStart: number;
-    declEnd: number;
-    /** Span of the name inside the label (without prefix or suffix). */
-    nameStart: number;
-    nameEnd: number;
-}
-
 export interface TrackLabelView {
-    /** The patch's own text length; offsets past it are appended text. */
-    length: number;
-    /** The text the language service reads: the patch, then its bindings. */
-    text: string;
-    analysis: TrackLabelAnalysis;
-    bindings: Binding[];
+    source: string;
+    lowered: LoweredPatch;
+    tracks: LoweredTrack[];
 }
 
-/** The language service's view of `source`. */
+/** The track labels of `source`, read through its lowering. */
 export function trackLabelView(ts: typeof TS, source: string): TrackLabelView {
-    const file = ts.createSourceFile(
-        'patch.ts',
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        ts.ScriptKind.TS,
-    );
-    const analysis = analyzeTrackLabels(ts, file);
-    const parseDiagnostics = (
-        file as unknown as { parseDiagnostics: TS.DiagnosticWithLocation[] }
-    ).parseDiagnostics;
-    let text = source;
-    const bindings: Binding[] = [];
-    const { tracks } = analysis;
-    if (tracks.length > 0) {
-        const parameters = tracks
-            .map(({ track }) => `${track.name}: TrackTap`)
-            .join(', ');
-        const values = tracks
-            .map(({ track, expression }) => {
-                const value = source.slice(
-                    expression.getStart(file),
-                    expression.end,
-                );
-                return `${track.name}: (${value})`;
-            })
-            .join(',\n');
-        text += `\n;function ${TRACKS}(${parameters}) { return {\n${values}\n}; }`;
-    }
-    for (const { track, labelStart } of tracks) {
-        const head = `\n;var `;
-        const declStart = text.length + head.length;
-        text += `${head}${track.name} = ${TRACK_BINDING}(${TRACKS}().${track.name});`;
-        const nameStart = labelStart + track.prefixLength;
-        bindings.push({
-            declEnd: declStart + track.name.length,
-            declStart,
-            nameEnd: nameStart + track.name.length,
-            nameStart,
-        });
-    }
-    if (bindings.length === 0) {
-        return { analysis, bindings, length: source.length, text };
-    }
-    // A construct the patch leaves open (a block, a string) swallows the
-    // appended text, which then binds nothing and would only add errors.
-    if (parseDiagnostics.length > 0) {
-        const viewFile = ts.createSourceFile(
-            'patch.ts',
-            text,
-            ts.ScriptTarget.Latest,
-            false,
-            ts.ScriptKind.TS,
-        );
-        const declared = new Set(
-            viewFile.statements
-                .filter(ts.isVariableStatement)
-                .map((st) => st.declarationList.declarations[0]?.name.pos),
-        );
-        if (!bindings.every((b) => declared.has(b.declStart - 1))) {
-            return {
-                analysis,
-                bindings: [],
-                length: source.length,
-                text: source,
-            };
-        }
-    }
-    return { analysis, bindings, length: source.length, text };
+    const lowered = lowerPatch(ts, source);
+    return { lowered, source, tracks: lowered.tracks };
 }
 
 /** The span of the group name in the label suffix `position` is on. */
@@ -139,7 +45,7 @@ export function groupSuffixAt(
     view: TrackLabelView,
     position: number,
 ): TS.TextSpan | null {
-    for (const { track, labelStart } of view.analysis.tracks) {
+    for (const { track, labelStart } of view.tracks) {
         const start = labelStart + track.groupStart;
         if (
             track.group !== null &&
@@ -152,11 +58,12 @@ export function groupSuffixAt(
     return null;
 }
 
-/** The binding of the track named `name`. */
-function bindingNamed(view: TrackLabelView, name: string): Binding | undefined {
-    return view.bindings[
-        view.analysis.tracks.findIndex((t) => t.track.name === name)
-    ];
+/** The track named `name`. */
+function trackNamed(
+    view: TrackLabelView,
+    name: string,
+): LoweredTrack | undefined {
+    return view.tracks.find((t) => t.track.name === name);
 }
 
 /**
@@ -165,12 +72,12 @@ function bindingNamed(view: TrackLabelView, name: string): Binding | undefined {
  */
 function namePosition(view: TrackLabelView, position: number): number {
     const suffix = groupSuffixAt(view, position);
-    const group =
+    const owner =
         suffix &&
-        bindingNamed(
-            view,
-            view.text.slice(suffix.start, suffix.start + suffix.length),
+        view.tracks.find(
+            (t) => t.labelStart + t.track.groupStart === suffix.start,
         );
+    const group = owner && trackNamed(view, owner.track.group!);
     return suffix && group
         ? group.nameStart + position - suffix.start
         : position;
@@ -181,11 +88,10 @@ function namePosition(view: TrackLabelView, position: number): number {
  * so a rename asked anywhere before the name's end is the name's.
  */
 export function renamePosition(view: TrackLabelView, position: number): number {
-    const index = view.analysis.tracks.findIndex(
+    const track = view.tracks.find(
         (t) => position >= t.labelStart && position <= t.labelEnd,
     );
-    const nameStart = view.bindings[index]?.nameStart ?? position;
-    return Math.max(position, nameStart);
+    return Math.max(position, track?.nameStart ?? position);
 }
 
 /**
@@ -198,14 +104,11 @@ export function onLabelOutsideName(
 ): boolean {
     return (
         namePosition(view, position) === position &&
-        view.analysis.tracks.some(
-            (t, i) =>
+        view.tracks.some(
+            (t) =>
                 position >= t.labelStart &&
                 position <= t.labelEnd &&
-                !(
-                    position >= (view.bindings[i]?.nameStart ?? -1) &&
-                    position <= (view.bindings[i]?.nameEnd ?? -1)
-                ),
+                !(position >= t.nameStart && position <= t.nameEnd),
         )
     );
 }
@@ -225,7 +128,7 @@ export function groupSuffixDiagnostics(
 ): TS.Diagnostic[] {
     const types = kinds;
     const diagnostics: TS.Diagnostic[] = [];
-    for (const { track, labelStart, labelEnd } of view.analysis.tracks) {
+    for (const { track, labelStart, labelEnd } of view.tracks) {
         if (track.group === null || !types.has(track.group)) {
             continue;
         }
@@ -262,22 +165,23 @@ export function globalNameDiagnostics(
     sourceFile: TS.SourceFile,
     view: TrackLabelView,
 ): TS.Diagnostic[] {
-    return view.analysis.tracks.flatMap(({ track }, i): TS.Diagnostic[] => {
-        if (!isGlobal(track.name)) {
-            return [];
-        }
-        const { nameStart, nameEnd } = view.bindings[i];
-        return [
-            {
-                category: ts.DiagnosticCategory.Error,
-                code: TRACK_LABEL_CODE,
-                file: sourceFile,
-                length: nameEnd - nameStart,
-                messageText: `${track.name} is already taken, so this track label cannot bind it`,
-                start: nameStart,
-            },
-        ];
-    });
+    return view.tracks.flatMap(
+        ({ track, nameStart, nameEnd }): TS.Diagnostic[] => {
+            if (!isGlobal(track.name)) {
+                return [];
+            }
+            return [
+                {
+                    category: ts.DiagnosticCategory.Error,
+                    code: TRACK_LABEL_CODE,
+                    file: sourceFile,
+                    length: nameEnd - nameStart,
+                    messageText: `${track.name} is already taken, so this track label cannot bind it`,
+                    start: nameStart,
+                },
+            ];
+        },
+    );
 }
 
 /** One diagnostic per bus track whose label solos it, on the label's prefix. */
@@ -288,20 +192,19 @@ export function busSoloDiagnostics(
     view: TrackLabelView,
 ): TS.Diagnostic[] {
     const types = kinds;
-    return view.analysis.tracks.flatMap(
-        ({ track, labelStart }): TS.Diagnostic[] =>
-            track.state.solo && types.get(track.name) === 'bus'
-                ? [
-                      {
-                          category: ts.DiagnosticCategory.Error,
-                          code: TRACK_LABEL_CODE,
-                          file: sourceFile,
-                          length: track.prefixLength,
-                          messageText: `${track.name} is a bus, and a bus cannot be soloed`,
-                          start: labelStart,
-                      },
-                  ]
-                : [],
+    return view.tracks.flatMap(({ track, labelStart }): TS.Diagnostic[] =>
+        track.state.solo && types.get(track.name) === 'bus'
+            ? [
+                  {
+                      category: ts.DiagnosticCategory.Error,
+                      code: TRACK_LABEL_CODE,
+                      file: sourceFile,
+                      length: track.prefixLength,
+                      messageText: `${track.name} is a bus, and a bus cannot be soloed`,
+                      start: labelStart,
+                  },
+              ]
+            : [],
     );
 }
 
@@ -317,7 +220,7 @@ export function trackLabelChecks(
 ): TS.Diagnostic[] {
     const file = ts.createSourceFile(
         'patch.ts',
-        view.text,
+        view.source,
         ts.ScriptTarget.Latest,
     );
     return [

@@ -47,7 +47,7 @@ import {
     chainDeclaration,
     parseDeclaration,
 } from '../../shared/dsl/tsDeclaration';
-import { TRACK_BINDING } from '../../shared/dsl/trackLabelBindings';
+import { TRACK_BINDING, TRACK_CALL } from '../../shared/dsl/lowerPatch';
 
 const BASE_LIB_SOURCE = `
 /** The **\`console\`** object provides access to the debugging console (e.g., the Web console in Firefox). */
@@ -733,6 +733,12 @@ class Track<S = Collection> {
  * @internal
  */
 declare function ${TRACK_BINDING}<T>(value: T): 0 extends 1 & T ? TrackTap : [T] extends [BusRooted | Track<BusRooted>] ? BusTap : [T] extends [GroupRooted | Track<GroupRooted>] ? GroupTap : TrackTap;
+
+/**
+ * Plays a track label's signal as its track.
+ * @internal
+ */
+declare function ${TRACK_CALL}(index: number, value: unknown): void;
 
 /**
  * Every signal in a patch: an ordered set of lanes, one voice each, with

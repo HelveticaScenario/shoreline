@@ -715,6 +715,24 @@ export class PatchOffsets {
         return { end: from + end - start, start: from };
     }
 
+    /**
+     * The offset at which `patchOffset` is copied, before `limit`; null when
+     * no run copies it there.
+     */
+    fromPatch(patchOffset: number, limit = Infinity): number | null {
+        for (const segment of this.segments) {
+            if (
+                segment.source !== null &&
+                segment.start < limit &&
+                patchOffset >= segment.source &&
+                patchOffset <= segment.source + segment.length
+            ) {
+                return segment.start + patchOffset - segment.source;
+            }
+        }
+        return null;
+    }
+
     /** The copied runs in `[start, end)`, each with the patch offset it copies. */
     copiedIn(
         start: number,

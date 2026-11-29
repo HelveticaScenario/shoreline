@@ -98,7 +98,7 @@ async function labelChecks(patch: string): Promise<ts.Diagnostic[]> {
     const view = trackLabelView(ts, patch);
     const { kinds, taken } = await server.session.trackKinds(
         uri,
-        view.analysis.tracks.map(({ track }) => track.name),
+        view.tracks.map(({ track }) => track.name),
     );
     return trackLabelChecks(
         ts,

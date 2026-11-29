@@ -103,12 +103,12 @@ async function trackDiagnostics(
     serverUri: string,
 ): Promise<vscode.Diagnostic[]> {
     const view = trackLabelView(ts, document.getText());
-    if (view.bindings.length === 0) {
+    if (view.tracks.length === 0) {
         return [];
     }
     const { kinds, taken } = await electronAPI.languageServer.trackKinds(
         serverUri,
-        view.analysis.tracks.map(({ track }) => track.name),
+        view.tracks.map(({ track }) => track.name),
     );
     const kindOf = new Map(Object.entries(kinds) as [string, TrackKind][]);
     return trackLabelChecks(ts, view, kindOf, (name) =>
@@ -287,7 +287,7 @@ const middleware = (
         // A track's name is written in its label, which takes only a track
         // name.
         const view = trackLabelView(ts, document.getText());
-        const names = new Set(view.bindings.map((b) => b.nameStart));
+        const names = new Set(view.tracks.map((t) => t.nameStart));
         const renamesTrack = edit
             .get(document.uri)
             .some((e) => names.has(document.offsetAt(e.range.start)));

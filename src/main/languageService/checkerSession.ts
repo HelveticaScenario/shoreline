@@ -16,7 +16,7 @@ import {
 } from 'typescript-7/ast/is';
 import type { TrackKinds } from '../../shared/ipcTypes';
 import { patchReading, type PatchReading } from './slContentMapper';
-import { TRACK_BINDING } from '../../shared/dsl/trackLabelBindings';
+import { TRACK_BINDING } from '../../shared/dsl/lowerPatch';
 import {
     type SignalSite,
     type SignalSiteTables,
