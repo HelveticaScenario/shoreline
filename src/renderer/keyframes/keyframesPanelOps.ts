@@ -6,13 +6,10 @@
  */
 import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
 import * as writer from '../inlinePanel/codeWriter';
+import { editable } from '../inlinePanel/codeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
-import {
-    type Curve,
-    isStraight,
-    resolvePositions,
-    valueAt,
-} from './keyframesMath';
+import { type Curve, isStraight } from './keyframesCurve';
+import { resolvePositions, valueAt } from './keyframesMath';
 import {
     type RawKeyframe,
     decodeKeyframe,
@@ -44,13 +41,6 @@ import {
     type KeyframesSourceOp,
     computeKeyframesSourceEdit,
 } from './keyframesSourceEdit';
-
-export function editable(
-    ctx: KeyframesPanelContext,
-    panel: KeyframesPanel,
-): boolean {
-    return panel.def.sourceLocation !== undefined && ctx.setup?.model != null;
-}
 
 function sendEngine(ctx: KeyframesPanelContext, panel: KeyframesPanel): void {
     ctx.setModuleParam(
@@ -185,20 +175,11 @@ export function moveKeyframe(
     }
     if (changed) {
         store(panel, index, kf);
-        edit(ctx, panel);
-        writer.scheduleEngine(panel, () => sendEngine(ctx, panel));
         if (editable(ctx, panel)) {
             panel.pendingCode.set(index, pending);
         }
     }
-    if (editable(ctx, panel)) {
-        if (phase === 'commit') {
-            flushCode(ctx, panel, true);
-        } else {
-            writer.scheduleCode(panel, () => flushCode(ctx, panel, false));
-        }
-    }
-    ctx.render(panel);
+    gestureEdited(ctx, panel, phase, changed);
 }
 
 /**
@@ -277,14 +258,20 @@ export function removeKeyframe(
     });
 }
 
-/** Code for a curve change: written on a throttle, or now on `commit`. */
-function curveEdited(
+/**
+ * After a drag's change: the engine on a throttle when it changed something,
+ * and the code on a throttle, or now on `commit`.
+ */
+function gestureEdited(
     ctx: KeyframesPanelContext,
     panel: KeyframesPanel,
     phase: ChangePhase,
+    changed = true,
 ): void {
-    edit(ctx, panel);
-    writer.scheduleEngine(panel, () => sendEngine(ctx, panel));
+    if (changed) {
+        edit(ctx, panel);
+        writer.scheduleEngine(panel, () => sendEngine(ctx, panel));
+    }
     if (editable(ctx, panel)) {
         if (phase === 'commit') {
             flushCode(ctx, panel, true);
@@ -316,7 +303,7 @@ export function setCurve(
             curve: c,
         });
     }
-    curveEdited(ctx, panel, phase);
+    gestureEdited(ctx, panel, phase);
 }
 
 export function setWrap(

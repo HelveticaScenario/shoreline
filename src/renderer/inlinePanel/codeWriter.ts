@@ -35,6 +35,28 @@ export interface EditNotices {
     unsupported: string;
 }
 
+/** Every panel kind's notices; only what `unsupported` code is differs. */
+export function panelNotices(
+    unsupported: string,
+): EditNotices & { queued: string } {
+    return {
+        missing: 'call not found in the code — run to resync',
+        queued: 'edited while the patch was queued — run to resync',
+        skipped: 'non-literal values stay live only',
+        stale: 'code changed by hand — run to resync',
+        unsupported,
+    };
+}
+
+/** Whether the panel can write its call's code: the call is its own, and
+ *  the editor shows a model. */
+export function editable(
+    ctx: WriterContext,
+    panel: { def: { sourceLocation?: unknown } },
+): boolean {
+    return panel.def.sourceLocation !== undefined && ctx.setup?.model != null;
+}
+
 export function scheduleEngine(panel: WritablePanel, send: () => void): void {
     if (panel.engineFrame !== null) {
         return;

@@ -9,7 +9,7 @@ import {
     typeHasGain,
 } from './eqMath';
 import { SECTION_COLORS } from './eqGeometry';
-import { isCodeOnly } from '../inlinePanel/gestures';
+import { isCodeOnly } from './eqGestures';
 import { FREQ_FIELD, GAIN_FIELD, Q_FIELD, Readout } from './EqReadout';
 import type { EqPanelProps } from './EqPanel';
 
@@ -85,7 +85,7 @@ export function EqToolbar({
     };
 
     return (
-        <div className="eq-panel-toolbar">
+        <div className="inline-panel-toolbar eq-panel-toolbar">
             <div className="eq-lanes" role="tablist">
                 {laneLists ? (
                     laneLists.map((_, i) => (

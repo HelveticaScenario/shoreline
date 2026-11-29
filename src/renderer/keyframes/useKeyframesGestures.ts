@@ -13,6 +13,7 @@ import { useRef } from 'react';
 
 import {
     type KeyframesGeometry,
+    handleKey,
     hitPoint,
     hitSegment,
     xToPosition,
@@ -23,9 +24,9 @@ import {
     type HandleKind,
     curveForHandle,
     hitHandle,
-    linkedCurve,
+    neighbourCurve,
 } from './keyframesHandles';
-import type { Curve } from './keyframesMath';
+import type { Curve } from './keyframesCurve';
 import type { KeyframeView } from './keyframesModel';
 import type { KeyframeMove } from './keyframesPanelRuntime';
 import type { ChangePhase } from '../inlinePanel/gestures';
@@ -41,8 +42,8 @@ interface HandleDrag {
     startY: number;
     moved: boolean;
     curve: Curve | null;
-    /** The neighbour's curve the link last turned. */
-    linked: { index: number; curve: Curve } | null;
+    /** The neighbour's curve the last Ctrl-drag turned. */
+    neighbour: { index: number; curve: Curve } | null;
 }
 
 interface Drag {
@@ -112,7 +113,7 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
                 curve: null,
                 index: handle.index,
                 kind: handle.kind,
-                linked: null,
+                neighbour: null,
                 moved: false,
                 pointerId: e.pointerId,
                 shift: handle.shift,
@@ -159,9 +160,9 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
             if (h.moved) {
                 h.curve = curveForHandle(g, props.points, h, x, y);
                 props.onCurve(h.index, h.curve, 'move');
-                h.linked =
+                h.neighbour =
                     e.ctrlKey || e.metaKey
-                        ? linkedCurve(
+                        ? neighbourCurve(
                               g,
                               props.points,
                               props.wrap,
@@ -170,8 +171,8 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
                               !e.shiftKey,
                           )
                         : null;
-                if (h.linked) {
-                    props.onCurve(h.linked.index, h.linked.curve, 'move');
+                if (h.neighbour) {
+                    props.onCurve(h.neighbour.index, h.neighbour.curve, 'move');
                 }
             }
             return;
@@ -182,9 +183,7 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
             const handle =
                 point === null ? hitHandle(props.handles, x, y) : null;
             props.setHovered(point);
-            props.setActiveHandle(
-                handle ? `${handle.index}:${handle.kind}` : null,
-            );
+            props.setActiveHandle(handle ? handleKey(handle) : null);
             return;
         }
         const dx = Math.abs(x - d.startX);
@@ -229,9 +228,6 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
         const h = handleDrag.current;
         if (h && h.pointerId === e.pointerId) {
             handleDrag.current = null;
-            if (h.linked) {
-                props.onCurve(h.linked.index, h.linked.curve, 'move');
-            }
             if (h.curve) {
                 props.onCurve(h.index, h.curve, 'commit');
             }
@@ -254,7 +250,7 @@ export function useKeyframesGestures(props: KeyframesGestureProps) {
         const hit = hitPoint(g, props.points, x, y);
         if (hit !== null) {
             props.onRemove(hit);
-        } else {
+        } else if (!hitHandle(props.handles, x, y)) {
             props.onAdd(
                 snapPosition(xToPosition(g, x), props.grid, e.shiftKey),
                 yToVolts(g, y),

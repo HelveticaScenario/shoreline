@@ -8,7 +8,7 @@ import {
 } from '../../shared/dsl/spanTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../eq/eqPanelController';
-import { type EqPanelSetup, disposeEqPanelSetup } from '../eq/eqPanelSetup';
+import type { EqPanelSetup } from '../eq/eqPanelSetup';
 import { disposeAnchors } from '../inlinePanel/panelSetup';
 import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
 import type { KeyframesPanelSetup } from '../keyframes/keyframesPanelRuntime';
@@ -233,6 +233,6 @@ export function disposePatchUi(ui: PatchUi | null): void {
     }
     releaseRunningPatchUi(ui);
     ui.vuAnchors?.clear();
-    disposeEqPanelSetup(ui.eqPanels);
+    disposeAnchors(ui.eqPanels);
     disposeAnchors(ui.keyframesPanels);
 }

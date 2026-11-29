@@ -21,6 +21,9 @@ pub struct KeyframeList {
     pub frames: Vec<Keyframe>,
     /// Ascending, one per frame.
     pub positions: Vec<f32>,
+    /// Some keyframe value or curve control is a cable, so its live value
+    /// changes as the patch plays.
+    pub cabled: bool,
 }
 
 /// Positions for keyframes written without one, like gradient stops: an
@@ -62,7 +65,8 @@ pub(super) fn unexpected<V: IntoValue, E: DeserializeError>(
 
 /// Any array entry is a tuple: `[value]`, `[value, position]`,
 /// `[value, position, curve]` or `[value, null, curve]`.
-/// Anything else is a bare value with no position and the default curve.
+/// Anything else is a bare value with no position and no curve, so its
+/// segment is straight.
 impl<E: DeserializeError> Deserr<E> for Keyframe {
     fn deserialize_from_value<V: IntoValue>(
         value: deserr::Value<V>,
@@ -98,7 +102,7 @@ impl<E: DeserializeError> Deserr<E> for Keyframe {
                 deserr::Value::Null => {}
                 deserr::Value::String(_) => {
                     return Err(unexpected::<V, E>(
-                        "a keyframe's position is a number, or null to space it evenly; for a curve with no position, write [value, null, curve]".into(),
+                        "a keyframe's position is a number, or null to space it evenly".into(),
                         at,
                     ));
                 }
@@ -126,19 +130,44 @@ impl<E: DeserializeError> Deserr<E> for KeyframeList {
     ) -> Result<Self, E> {
         let frames = <Vec<Keyframe> as Deserr<E>>::deserialize_from_value(value, location)?;
         let times: Vec<Option<f32>> = frames.iter().map(|f| f.position).collect();
-        let positions = resolve_positions(&times);
-        if let Some(i) = positions.windows(2).position(|w| w[1] < w[0]) {
-            return Err(unexpected::<V, E>(
-                format!(
-                    "keyframe positions must ascend: keyframe {} at {} comes after {}",
-                    i + 1,
-                    positions[i + 1],
-                    positions[i]
-                ),
-                location.push_index(i + 1),
-            ));
+        // Untimed keyframes between two written positions always fall in
+        // order, so only the written positions, and the 0 and 1 an untimed
+        // first or last keyframe takes, can be out of order.
+        let last = times.len().saturating_sub(1);
+        let anchors = times.iter().enumerate().filter_map(|(i, t)| match t {
+            Some(p) => Some((i, *p)),
+            None if i == 0 => Some((i, 0.0)),
+            None if i == last => Some((i, 1.0)),
+            None => None,
+        });
+        let mut prev: Option<(usize, f32)> = None;
+        for (i, p) in anchors {
+            if let Some((j, q)) = prev
+                && p < q
+            {
+                return Err(unexpected::<V, E>(
+                    format!(
+                        "keyframe positions must ascend: keyframe {i} at {p} comes after keyframe {j} at {q}{}",
+                        if times[i].is_none() {
+                            " (an untimed last keyframe sits at 1)"
+                        } else {
+                            ""
+                        }
+                    ),
+                    location.push_index(i),
+                ));
+            }
+            prev = Some((i, p));
         }
-        Ok(KeyframeList { frames, positions })
+        let positions = resolve_positions(&times);
+        let cabled = frames
+            .iter()
+            .any(|f| !f.value.is_constant() || f.curve.as_ref().is_some_and(|c| !c.is_constant()));
+        Ok(KeyframeList {
+            frames,
+            positions,
+            cabled,
+        })
     }
 }
 

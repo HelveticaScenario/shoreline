@@ -2051,21 +2051,12 @@ fn track_with(playhead: f32, lanes: usize, params: serde_json::Value) -> Vec<f32
         .collect()
 }
 
-/// Halfway in time along a full bend, the parabola t².
-fn full_bend_halfway() -> f32 {
-    0.25
-}
-
-/// Halfway in time along the quadratic whose control point is the corner
-/// (5, 0): x = 2s - s² = 0.5 gives s = 1 - sqrt(0.5), and y = s².
-fn corner_quadratic_halfway() -> f32 {
-    let s = 1.0 - 0.5f32.sqrt();
-    s * s
-}
+/// A full bend over a 0 → 4 V segment, halfway in time: the parabola t².
+const FULL_BEND_HALFWAY: f32 = 4.0 * 0.25;
 
 #[test]
 fn track_bend_starts_slowly_when_positive_and_fast_when_negative() {
-    let full = 4.0 * full_bend_halfway();
+    let full = FULL_BEND_HALFWAY;
     for (bend, want) in [(0.0, 2.0), (5.0, full), (-5.0, 4.0 - full), (9.0, full)] {
         let v = track_value_at(0.25, json!([[0.0, 0.0, bend], [4.0, 0.5], [4.0, 1.0]]));
         assert!(
@@ -2075,16 +2066,23 @@ fn track_bend_starts_slowly_when_positive_and_fast_when_negative() {
     }
 }
 
+/// The cubic `[5, 5, 0, 0]` over 0 → 4 V a quarter of the way in time.
+const CUBIC_UP_QUARTER: f32 = 5.44;
+
 #[test]
-fn track_bezier_curves_follow_their_control_points() {
+fn track_bezier_curves_follow_their_handles() {
     for (curve, t, want) in [
-        // Control points on the diagonal play straight.
-        (json!([2.5, 2.5]), 0.25, 1.0),
-        (json!([0.0, 0.0, 5.0, 5.0]), 0.25, 1.0),
-        (json!([5.0, 0.0]), 0.5, 4.0 * corner_quadratic_halfway()),
-        (json!([2.5, 0.0]), 0.5, 4.0 * full_bend_halfway()),
-        // CSS ease-in-out is symmetric: halfway is halfway.
-        (json!([2.1, 0.0, 2.9, 5.0]), 0.5, 2.0),
+        // A zero-length quadratic control point sits on the line.
+        (json!([0.0, 3.0]), 0.25, 1.0),
+        // Straight up from the line's middle by 10 V, at s = 0.5 halfway
+        // in time: 2 + 10 / 2.
+        (json!([5.0, 0.0]), 0.5, 7.0),
+        // Flat handles 0.42 of the segment long are CSS ease-in-out:
+        // halfway is halfway.
+        (json!([2.1, 0.0, 2.1, 0.0]), 0.5, 2.0),
+        // A start handle straight up 10 V, the end handle on its keyframe:
+        // far above the line's 1 V a quarter of the way along.
+        (json!([5.0, 5.0, 0.0, 0.0]), 0.25, CUBIC_UP_QUARTER),
     ] {
         let v = track_value_at(t, json!([[0.0, 0.0, curve], [4.0, 1.0]]));
         assert!(
@@ -2124,14 +2122,24 @@ fn track_wrap_curves_from_the_last_keyframe_into_the_first() {
 }
 
 #[test]
-fn track_control_points_past_the_rise_overshoot() {
-    let v = track_value_at(0.5, json!([[0.0, 0.0, [2.5, 9.0, 2.5, 9.0]], [4.0, 1.0]]));
-    assert!(v > 4.0, "expected past 4, got {v}");
+fn track_handles_bulge_a_flat_segment_and_overshoot() {
+    // Both handles straight up 10 V over a flat 2 V segment peak at
+    // 2 + 0.75 × 10 halfway.
+    let v = track_value_at(0.5, json!([[2.0, 0.0, [5.0, 5.0, 5.0, 5.0]], [2.0, 1.0]]));
+    assert!(approx_eq(v, 9.5, 0.01), "expected 9.5, got {v}");
+    // The end handle points up and back, so the curve rises past 4 V before
+    // it lands.
+    let frames = json!([[0.0, 0.0, [0.0, 0.0, 5.0, 2.5]], [4.0, 1.0]]);
+    let peak = [0.7, 0.8, 0.9]
+        .map(|t| track_value_at(t, frames.clone()))
+        .into_iter()
+        .fold(f32::MIN, f32::max);
+    assert!(peak > 4.0, "expected past 4, got {peak}");
 }
 
 #[test]
 fn track_wrapped_bend_is_a_bend_per_lane() {
-    let full = 4.0 * full_bend_halfway();
+    let full = FULL_BEND_HALFWAY;
     let de = get_params_deserializers();
     let frames = json!([[0.0, null, [[0.0, 5.0]]], 4.0]);
     let parsed = de["$keyframes"](json!({ "keyframes": frames })).expect("a wrapped bend");
@@ -2143,16 +2151,34 @@ fn track_wrapped_bend_is_a_bend_per_lane() {
 
 #[test]
 fn track_every_curve_control_takes_a_signal() {
-    let de = get_params_deserializers();
-    let cable = json!({ "type": "cable", "module": "lfo", "port": "output", "lane": 0 });
-    for curve in [
-        cable.clone(),
-        json!([cable, 2.0]),
-        json!([0.0, cable, [1.0, 2.0, 3.0], 5.0]),
+    // A cable carrying 5 V shapes each curve as the constant 5 would.
+    let cable = json!({ "type": "cable", "module": "five", "port": "output", "lane": 0 });
+    for (cabled, constant) in [
+        (cable.clone(), json!(5.0)),
+        (json!([cable, 0.0]), json!([5.0, 0.0])),
+        (json!([0.0, 0.0, 5.0, cable]), json!([0.0, 0.0, 5.0, 5.0])),
     ] {
+        let read = |curve: Value| {
+            let graph = make_graph(vec![
+                ("five", "$signal", json!({ "value": 5.0 })),
+                (
+                    "kf",
+                    "$keyframes",
+                    json!({ "playhead": 0.25, "keyframes": [[0.0, 0.0, curve], [4.0, 0.5], [4.0, 1.0]] }),
+                ),
+            ]);
+            let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
+                .expect("from_graph failed");
+            let kf = patch.sampleables.get("kf").unwrap();
+            for _ in 0..10 {
+                process_frame(&patch);
+            }
+            kf.get_value_at(DEFAULT_PORT, 0, 0)
+        };
+        let (got, want) = (read(cabled.clone()), read(constant));
         assert!(
-            de["$keyframes"](json!({ "keyframes": [[0.0, 0.0, curve], 1.0] })).is_ok(),
-            "{curve}"
+            approx_eq(got, want, 1e-4) && !approx_eq(want, 2.0, 0.1),
+            "{cabled}: expected {want}, got {got}"
         );
     }
 }
@@ -2180,11 +2206,7 @@ fn track_rejects_malformed_keyframes() {
     );
     assert!(
         de(json!({ "keyframes": [[1.0, "wobble"]] })).is_err(),
-        "unknown curve"
-    );
-    assert!(
-        de(json!({ "keyframes": [[1.0, 0.0, "step"]] })).is_err(),
-        "a step curve"
+        "a string position"
     );
     assert!(
         de(json!({ "keyframes": [[1.0, 0.0, 2.0, 4.0]] })).is_err(),
@@ -2201,7 +2223,7 @@ fn track_rejects_malformed_keyframes() {
     );
     assert!(
         de(json!({ "keyframes": [[1.0, 0.0, "cubicIn"]] })).is_err(),
-        "named curve"
+        "a string curve"
     );
 }
 
@@ -2210,12 +2232,11 @@ fn track_publishes_playhead_output_and_keyframe_values() {
     let params = json!({
         "playhead": 0.0,
         "keyframes": [[[0.0, 2.0], null, [[1.0, 2.0], 3.0, 4.0, 5.0]], [[4.0, 6.0]]],
-        "ui": true,
     });
     let m = make_module("$keyframes", "track-ui", params.clone());
     settle_and_read(m.as_ref(), 10);
     let builders = modular_core::dsp::get_module_state_builders();
-    let (mut live, meta) = builders["$keyframes"](&params).expect("ui: true publishes state");
+    let (mut live, meta) = builders["$keyframes"](&params).expect("the editor shows by default");
     m.write_module_state(&mut *live);
     assert_eq!(
         meta.build_json(&*live),

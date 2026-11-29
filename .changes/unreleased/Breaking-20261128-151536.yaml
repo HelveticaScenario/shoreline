@@ -6,6 +6,6 @@ body: |-
     // before
     $keyframes(frames, { playhead: ramp })
     // after
-    $keyframes(frames, { playhead: $clamp(ramp, { max: 0.999 }), wrap: false })
+    $keyframes(frames, { playhead: $clamp(ramp, { min: 0, max: 0.999 }), wrap: false })
     ```
 time: 2026-11-28T15:15:36.475811-05:00

@@ -5,6 +5,7 @@ import type { editor } from 'monaco-editor';
 
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
 import type { CodeStyle } from '../dsl/listEdits';
+import { panelNotices } from '../inlinePanel/codeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
 import { quantizeGain, quantizeHz, quantizeQ } from './eqMath';
 import {
@@ -107,13 +108,9 @@ export interface EqPanelContext {
     nextEditSeq(): number;
 }
 
-export const NOTICES = {
-    missing: 'call not found in the code — run to resync',
-    queued: 'edited while the patch was queued — run to resync',
-    skipped: 'non-literal values stay live only',
-    stale: 'code changed by hand — run to resync',
-    unsupported: 'sections are not an array literal — live only',
-};
+export const NOTICES = panelNotices(
+    'sections are not an array literal — live only',
+);
 
 export function sectionKey(list: number, index: number): string {
     return `${list}:${index}`;

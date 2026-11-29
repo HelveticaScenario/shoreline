@@ -28,6 +28,9 @@ export interface EqListTarget {
 
 export type EqSourceEditResult = SourceEditResult<EqField>;
 
+/** `$eq`'s positional arguments before its config: the input. */
+export const EQ_POSITIONALS = 1;
+
 export type Located =
     | { ok: true; sf: ts.SourceFile; sections: ts.ArrayLiteralExpression }
     /** No `sections` yet: an empty shared list, added on the first append. */
@@ -59,7 +62,7 @@ export function locateSections(
     if (!call) {
         return { ok: false, reason: 'stale' };
     }
-    const config = configOf(call);
+    const config = configOf(call, EQ_POSITIONALS);
     const prop = config && findProperty(config, 'sections');
     if (!prop) {
         return { call, ok: true, outer: null, sf };

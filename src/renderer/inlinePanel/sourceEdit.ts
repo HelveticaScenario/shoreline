@@ -131,25 +131,42 @@ export function appendResult<Skipped>(
         : { ok: false, reason: 'unsupported' };
 }
 
-/** The call's config: its last argument, when that is an object literal. */
-export function configOf(
-    call: ts.CallExpression,
-): ts.ObjectLiteralExpression | null {
-    const last = call.arguments[call.arguments.length - 1];
-    return last && ts.isObjectLiteralExpression(last) ? last : null;
+/**
+ * Where a module call's config goes: after its `positionals`, less the one
+ * a chain call's receiver fills (`sig.eq({...})`).
+ */
+function configSlot(call: ts.CallExpression, positionals: number): number {
+    return ts.isPropertyAccessExpression(call.expression)
+        ? positionals - 1
+        : positionals;
 }
 
-/** Add `prop` to the call's config, writing a config when it has none. */
+/** The call's config, when it is an object literal. */
+export function configOf(
+    call: ts.CallExpression,
+    positionals: number,
+): ts.ObjectLiteralExpression | null {
+    const arg = call.arguments[configSlot(call, positionals)];
+    return arg && ts.isObjectLiteralExpression(arg) ? arg : null;
+}
+
+/**
+ * Add `prop` to the call's config, writing a config when the call has none.
+ * Null when the config is not an object literal, or positionals are missing.
+ */
 export function addConfigProperty(
     sf: ts.SourceFile,
     call: ts.CallExpression,
+    positionals: number,
     prop: string,
     layout: CodeStyle,
 ): ListEdit | null {
-    const config = configOf(call);
-    return config
-        ? appendObjectProperty(sf, config, prop, layout)
-        : appendObjectArgument(sf, call, prop, layout);
+    const slot = configSlot(call, positionals);
+    if (call.arguments.length === slot) {
+        return appendObjectArgument(sf, call, prop, layout);
+    }
+    const config = configOf(call, positionals);
+    return config ? appendObjectProperty(sf, config, prop, layout) : null;
 }
 
 /**

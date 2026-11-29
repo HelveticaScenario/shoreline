@@ -3,19 +3,12 @@
  * `appliedPatch` params, and the canonical form the panel sends back to the
  * engine. The DSL hands every keyframe over as a tuple: `[value]`,
  * `[value, position]`, `[value, position, curve]` or `[value, null, curve]`.
- * A curve is a bend, `[bend]` with a bend per lane,
- * a quadratic `[x, y]`, a cubic `[x1, y1, x2, y2]`
- * `[in, out]` or `'step'`.
+ * A curve is a bend, `[bend]` with a bend per lane, a quadratic
+ * `[length, angle]` or a cubic `[length1, angle1, length2, angle2]`.
  */
 import { parseSliderValue } from '../../shared/dsl/sliderUnits';
-import {
-    type Curve,
-    type CurvePoint,
-    OVERSHOOT,
-    SPAN,
-    STRAIGHT,
-    resolvePositions,
-} from './keyframesMath';
+import { type Curve, KNOB, MAX_BEND, straightCubic } from './keyframesCurve';
+import { type CurvePoint, resolvePositions } from './keyframesMath';
 
 export interface RawKeyframesParams {
     keyframes: unknown[];
@@ -66,14 +59,14 @@ export function encodeCurve(curve: Curve): unknown {
         case 'bend':
             return curve.bend;
         case 'quadratic':
-            return [curve.x, curve.y];
+            return [curve.length, curve.angle];
         case 'cubic':
-            return [curve.x1, curve.y1, curve.x2, curve.y2];
+            return [curve.l1, curve.a1, curve.l2, curve.a2];
     }
 }
 
-/** The signals a written curve reads: a bend, or its control points'
- *  coordinates. */
+/** The signals a written curve reads: a bend, or its handles' lengths and
+ *  angles. */
 function curveControls(raw: unknown): unknown[] {
     if (Array.isArray(raw)) {
         return [1, 2, 4].includes(raw.length) ? raw : [];
@@ -96,9 +89,10 @@ export function viewCurve(
     raw: unknown,
     lane: number,
     reported: number[] | undefined,
+    straight: Curve,
 ): CurveView {
     if (raw === null || raw === undefined) {
-        return { curve: STRAIGHT, locked: false };
+        return { curve: straight, locked: false };
     }
     const controls = curveControls(raw);
     let locked = false;
@@ -114,13 +108,13 @@ export function viewCurve(
     });
     if (Array.isArray(raw) && raw.length === 2) {
         return {
-            curve: { kind: 'quadratic', x: values[0], y: values[1] },
+            curve: { angle: values[1], kind: 'quadratic', length: values[0] },
             locked,
         };
     }
     if (Array.isArray(raw) && raw.length === 4) {
-        const [x1, y1, x2, y2] = values;
-        return { curve: { kind: 'cubic', x1, x2, y1, y2 }, locked };
+        const [l1, a1, l2, a2] = values;
+        return { curve: { a1, a2, kind: 'cubic', l1, l2 }, locked };
     }
     return { curve: { bend: values[0] ?? 0, kind: 'bend' }, locked };
 }
@@ -189,6 +183,8 @@ export interface KeyframeView extends CurvePoint {
     shared: boolean;
     /** The segment's curve is a cable or a value per lane. */
     curveLocked: boolean;
+    /** The keyframe writes a curve; without one its segment is straight. */
+    curveWritten: boolean;
 }
 
 export function viewLane(
@@ -198,19 +194,30 @@ export function viewLane(
 ): KeyframeView[] {
     const keyframes = decodeKeyframes(params);
     const positions = resolvePositions(keyframes.map((k) => k.position));
+    const values = keyframes.map((kf, i) => {
+        const constant = constantVolts(laneValue(kf.value, lane));
+        const reported = live?.values[lane]?.[i];
+        return constant ?? (Number.isFinite(reported) ? reported! : 0);
+    });
     return keyframes.map((kf, i) => {
         const raw = laneValue(kf.value, lane);
-        const constant = constantVolts(raw);
-        const reported = live?.values[lane]?.[i];
-        const curve = viewCurve(kf.curve, lane, live?.curves[lane]?.[i]);
+        // The last keyframe's segment is the wrap's, into the first.
+        const next = values[(i + 1) % values.length];
+        const curve = viewCurve(
+            kf.curve,
+            lane,
+            live?.curves[lane]?.[i],
+            straightCubic(values[i], next),
+        );
         return {
             curve: curve.curve,
             curveLocked: curve.locked,
-            driven: constant === null && typeof raw !== 'string',
+            curveWritten: kf.curve !== null && kf.curve !== undefined,
+            driven: constantVolts(raw) === null && typeof raw !== 'string',
             position: positions[i],
             shared: !Array.isArray(kf.value),
             timed: kf.position !== null,
-            value: constant ?? (Number.isFinite(reported) ? reported! : 0),
+            value: values[i],
         };
     });
 }
@@ -226,20 +233,23 @@ export function quantizeCurve(curve: Curve): Curve {
         Math.round(Math.min(hi, Math.max(lo, v)) * 100) / 100;
     switch (curve.kind) {
         case 'bend':
-            return { bend: round(curve.bend, -5, 5), kind: 'bend' };
+            return {
+                bend: round(curve.bend, -MAX_BEND, MAX_BEND),
+                kind: 'bend',
+            };
         case 'quadratic':
             return {
+                angle: round(curve.angle, -KNOB, KNOB),
                 kind: 'quadratic',
-                x: round(curve.x, 0, SPAN),
-                y: round(curve.y, -OVERSHOOT, SPAN + OVERSHOOT),
+                length: round(curve.length, 0, KNOB),
             };
         case 'cubic':
             return {
+                a1: round(curve.a1, -KNOB, KNOB),
+                a2: round(curve.a2, -KNOB, KNOB),
                 kind: 'cubic',
-                x1: round(curve.x1, 0, SPAN),
-                x2: round(curve.x2, 0, SPAN),
-                y1: round(curve.y1, -OVERSHOOT, SPAN + OVERSHOOT),
-                y2: round(curve.y2, -OVERSHOOT, SPAN + OVERSHOOT),
+                l1: round(curve.l1, 0, KNOB),
+                l2: round(curve.l2, 0, KNOB),
             };
     }
 }

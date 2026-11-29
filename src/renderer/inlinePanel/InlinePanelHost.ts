@@ -7,18 +7,18 @@
 import type { editor } from 'monaco-editor';
 
 import type { CodeStyle } from '../dsl/listEdits';
-import type { WritablePanel } from './codeWriter';
+import { type WritablePanel, cancelTimers } from './codeWriter';
 import { LivePoller } from './livePoller';
 import {
-    type AnchoredSetup,
-    type ZoneStyle,
-    removeZone,
-    sizeZones,
-    syncZones,
-} from './zoneHost';
+    type PanelDef,
+    type PanelSetup,
+    disposeAnchors,
+    previousModuleId,
+} from './panelSetup';
+import { type ZoneStyle, removeZone, sizeZones, syncZones } from './zoneHost';
 
 export interface HostedPanel extends WritablePanel {
-    def: { key: string };
+    def: PanelDef;
 }
 
 export interface InlinePanelHostDeps {
@@ -32,7 +32,7 @@ export interface InlinePanelHostDeps {
 
 export abstract class InlinePanelHost<
     P extends HostedPanel,
-    S extends AnchoredSetup,
+    S extends PanelSetup<P['def'], unknown>,
 > {
     protected readonly panels = new Map<string, P>();
     protected editSeq = 0;
@@ -58,6 +58,12 @@ export abstract class InlinePanelHost<
     protected abstract wantsLive(panel: P): boolean;
 
     abstract render(panel: P): void;
+
+    /** Write a panel's pending code now and close its undo step. */
+    protected abstract flushPanel(panel: P): void;
+
+    /** A panel for a def no committed panel carries over to. */
+    protected abstract newPanel(def: P['def']): P;
 
     setModuleParam(
         moduleId: string,
@@ -101,11 +107,66 @@ export abstract class InlinePanelHost<
         this.updateLivePolling();
     }
 
-    /** Stop polling and drop every zone. */
-    protected disposeHost(): void {
+    /** Flush every panel, stop polling, and drop every zone and anchor. */
+    dispose(): void {
+        this.settlePanels();
         this.livePoller.setActive(false);
         this.attachEditor(null);
         this.panels.clear();
+        disposeAnchors(this.setup);
+        this.setup = null;
+    }
+
+    private settlePanels(): void {
+        for (const panel of this.panels.values()) {
+            this.flushPanel(panel);
+            cancelTimers(panel);
+        }
+    }
+
+    /**
+     * Make `setup` the live panel set (its patch run has applied). Each def's
+     * panel carries over from the previous run's panel for the same engine
+     * instance, or is new, and `reconcile` fits it to the def's params.
+     */
+    protected commitPanels(
+        setup: S,
+        reconcile: (
+            panel: P,
+            def: S['defs'][number],
+            index: number,
+            params: NonNullable<ReturnType<S['params']['get']>>,
+        ) => void,
+    ): void {
+        this.settlePanels();
+        if (this.setup && this.setup !== setup) {
+            disposeAnchors(this.setup);
+        }
+        this.setup = setup;
+        const previous = new Map(
+            [...this.panels.values()].map((p) => [p.def.moduleId, p]),
+        );
+        const next = new Map<string, P>();
+        setup.defs.forEach((def, index) => {
+            const params = setup.params.get(def.moduleId);
+            if (!params) {
+                return;
+            }
+            const prevId = previousModuleId(setup, def.moduleId);
+            const prev = prevId === null ? undefined : previous.get(prevId);
+            if (prevId !== null) {
+                previous.delete(prevId);
+            }
+            const panel = prev ?? this.newPanel(def);
+            reconcile(
+                panel,
+                def,
+                index,
+                params as NonNullable<ReturnType<S['params']['get']>>,
+            );
+            next.set(def.key, panel);
+        });
+        this.replacePanels(next, previous.values());
     }
 
     protected syncZones(): void {
@@ -137,7 +198,7 @@ export abstract class InlinePanelHost<
     }
 
     /** Swap in the committed run's panels, dropping the zones of the rest. */
-    protected replacePanels(next: Map<string, P>, stale: Iterable<P>): void {
+    private replacePanels(next: Map<string, P>, stale: Iterable<P>): void {
         for (const panel of stale) {
             removeZone(this.editor, panel);
         }

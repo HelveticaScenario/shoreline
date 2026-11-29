@@ -5,6 +5,7 @@
  * changes the engine only once the code holds the change too, so code and
  * panel indices stay aligned.
  */
+import { editable } from '../inlinePanel/codeWriter';
 import { MAX_EQ_SECTIONS, quantizeGain, quantizeHz, quantizeQ } from './eqMath';
 import {
     type EqField,
@@ -36,10 +37,6 @@ import {
 } from './eqCodeWriter';
 import type { EqListTarget } from './eqSourceLocate';
 import type { ChangePhase } from '../inlinePanel/gestures';
-
-export function editable(ctx: EqPanelContext, panel: PanelRuntime): boolean {
-    return panel.def.sourceLocation !== undefined && ctx.setup?.model != null;
-}
 
 /** The list being edited — the params' own array. */
 function editedList(panel: PanelRuntime): RawEqSection[] {

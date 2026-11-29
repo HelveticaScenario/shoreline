@@ -6,7 +6,7 @@ import {
     type KeyframesSourceOp,
     computeKeyframesSourceEdit,
 } from './keyframesSourceEdit';
-import type { Curve } from './keyframesMath';
+import type { Curve } from './keyframesCurve';
 
 const layout: CodeStyle = {
     bracketSpacing: true,
@@ -78,7 +78,7 @@ describe('keyframe values', () => {
 });
 
 describe('positions', () => {
-    it('adds a time to a bare value and keeps a named curve', () => {
+    it('adds a time to a bare value and keeps its curve', () => {
         expect(
             run(`$keyframes([0, 3, 4])`, 3, {
                 index: 1,
@@ -124,16 +124,16 @@ describe('curves', () => {
             run(
                 `$keyframes([[0, 0.2], 3])`,
                 2,
-                op({ kind: 'quadratic', x: 1, y: 4.5 }),
+                op({ angle: 4.5, kind: 'quadratic', length: 1 }),
             ),
         ).toBe(`$keyframes([[0, 0.2, [1, 4.5]], 3])`);
         expect(
             run(
                 `$keyframes([[0, null, [1, 2]], 3])`,
                 2,
-                op({ kind: 'cubic', x1: 1, x2: 4, y1: -2, y2: 7.5 }),
+                op({ a1: -2, a2: 5, kind: 'cubic', l1: 1, l2: 4 }),
             ),
-        ).toBe(`$keyframes([[0, null, [1, -2, 4, 7.5]], 3])`);
+        ).toBe(`$keyframes([[0, null, [1, -2, 4, 5]], 3])`);
         expect(run(`$keyframes([[0, 0.2, [1, 2]], 3])`, 2, op(bend))).toBe(
             `$keyframes([[0, 0.2, 2.5], 3])`,
         );
@@ -164,6 +164,13 @@ describe('curves', () => {
         expect(run(`$keyframes([[[0, 1], null, 2], 3])`, 2, clear)).toBe(
             `$keyframes([[[0, 1]], 3])`,
         );
+        // An expression may hold an array, so it stays wrapped.
+        expect(run(`$keyframes([[lanes, null, 2], 3])`, 2, clear)).toBe(
+            `$keyframes([[lanes], 3])`,
+        );
+        expect(run(`$keyframes([['c3', null, 2], 3])`, 2, clear)).toBe(
+            `$keyframes(['c3', 3])`,
+        );
     });
 
     it('keeps a curve when the position moves', () => {
@@ -192,6 +199,13 @@ describe('wrap', () => {
                 wrap: true,
             }),
         ).toBe(`$keyframes([0, 1], { wrap: true })`);
+    });
+
+    it('refuses a config that is not an object literal', () => {
+        expect(
+            editOf(`$keyframes([0, 1], opts)`, 2, { kind: 'wrap', wrap: false })
+                .ok,
+        ).toBe(false);
     });
 });
 

@@ -1,19 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
+import { fitCanvas } from '../inlinePanel/canvas';
 import type { ChangePhase } from '../inlinePanel/gestures';
+import { PanelBadges } from '../inlinePanel/PanelBadges';
+import { useElementWidth } from '../inlinePanel/useElementWidth';
 import {
     type KeyframesGeometry,
     drawKeyframes,
     makeGeometry,
     readKeyframesColors,
 } from './keyframesCanvas';
-import { curveHandles, viewRange } from './keyframesHandles';
-import type { Curve } from './keyframesMath';
+import { curveHandles } from './keyframesHandles';
+import type { Curve } from './keyframesCurve';
 import type { KeyframeView } from './keyframesModel';
 import type { KeyframeMove, PenSettings } from './keyframesPanelRuntime';
 import { KeyframesToolbar } from './KeyframesToolbar';
 import { KEYFRAMES_SHORTCUTS } from './keyframesShortcuts';
 import { useKeyframesGestures } from './useKeyframesGestures';
+import '../inlinePanel/InlinePanel.css';
 import './KeyframesPanel.css';
 
 export const KEYFRAMES_GRAPH_HEIGHT = 150;
@@ -57,59 +61,30 @@ export function KeyframesPanelView(
     const rootRef = useRef<HTMLDivElement>(null);
     const wrapRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const [width, setWidth] = useState(0);
+    const width = useElementWidth(wrapRef);
     const [hovered, setHovered] = useState<number | null>(null);
     const [activeHandle, setActiveHandle] = useState<string | null>(null);
     const [help, setHelp] = useState(false);
     const points = lanes[lane] ?? NO_POINTS;
 
-    const [minVolts, maxVolts] = useMemo(
-        () => viewRange(lanes, props.wrap),
-        [lanes, props.wrap],
-    );
     const geometry: KeyframesGeometry | null = useMemo(
-        () =>
-            width > 0
-                ? makeGeometry(width, KEYFRAMES_GRAPH_HEIGHT, [
-                      minVolts,
-                      maxVolts,
-                  ])
-                : null,
-        [width, minVolts, maxVolts],
+        () => (width > 0 ? makeGeometry(width, KEYFRAMES_GRAPH_HEIGHT) : null),
+        [width],
     );
     const handles = useMemo(
         () =>
-            geometry && props.editable && !props.pen.on
+            geometry && !props.pen.on
                 ? curveHandles(geometry, points, props.wrap)
                 : [],
-        [geometry, points, props.editable, props.wrap, props.pen.on],
+        [geometry, points, props.wrap, props.pen.on],
     );
-
-    useEffect(() => {
-        const wrap = wrapRef.current;
-        if (!wrap) {
-            return;
-        }
-        const observer = new ResizeObserver(() => {
-            setWidth(Math.floor(wrap.clientWidth));
-        });
-        observer.observe(wrap);
-        return () => observer.disconnect();
-    }, []);
 
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas || !geometry) {
             return;
         }
-        const dpr = window.devicePixelRatio || 1;
-        const w = Math.max(1, Math.floor(geometry.width * dpr));
-        const h = Math.floor(geometry.height * dpr);
-        // Assigning a canvas dimension clears it, even to the value it holds.
-        if (canvas.width !== w || canvas.height !== h) {
-            canvas.width = w;
-            canvas.height = h;
-        }
+        fitCanvas(canvas, geometry.width, geometry.height);
         drawKeyframes(
             canvas,
             geometry,
@@ -169,15 +144,6 @@ export function KeyframesPanelView(
             e.stopPropagation();
             setHelp(false);
         } else if (
-            e.key.toLowerCase() === 'b' &&
-            !e.metaKey &&
-            !e.ctrlKey &&
-            !e.altKey
-        ) {
-            e.preventDefault();
-            e.stopPropagation();
-            props.onPen({ ...props.pen, on: !props.pen.on });
-        } else if (
             (e.key === 'Delete' || e.key === 'Backspace') &&
             selected !== null
         ) {
@@ -192,20 +158,19 @@ export function KeyframesPanelView(
 
     return (
         <div
-            className="keyframes-panel"
+            className="inline-panel keyframes-panel"
             ref={rootRef}
             tabIndex={-1}
             onKeyDown={handleKeyDown}
         >
-            <div className="keyframes-graph" ref={wrapRef}>
+            <div className="inline-panel-graph keyframes-graph" ref={wrapRef}>
                 <canvas
                     ref={canvasRef}
                     className={
-                        props.pen.on
-                            ? 'keyframes-canvas keyframes-canvas-pen'
-                            : hovered !== null || activeHandle !== null
-                              ? 'keyframes-canvas keyframes-canvas-point'
-                              : 'keyframes-canvas'
+                        !props.pen.on &&
+                        (hovered !== null || activeHandle !== null)
+                            ? 'inline-panel-canvas keyframes-canvas keyframes-canvas-point'
+                            : 'inline-panel-canvas keyframes-canvas'
                     }
                     style={{ height: KEYFRAMES_GRAPH_HEIGHT }}
                     onPointerDown={gestures.onPointerDown}
@@ -217,14 +182,6 @@ export function KeyframesPanelView(
                         setActiveHandle(null);
                     }}
                     onDoubleClick={gestures.onDoubleClick}
-                    onContextMenu={(e) => {
-                        // Ctrl-dragging a handle mirrors it; on macOS a
-                        // Ctrl-click would otherwise open the menu.
-                        if (e.ctrlKey) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                        }
-                    }}
                 />
                 {help && (
                     <div
@@ -243,21 +200,7 @@ export function KeyframesPanelView(
                         </dl>
                     </div>
                 )}
-                <div className="keyframes-badges">
-                    {props.notice && (
-                        <span className="keyframes-badge keyframes-badge-warn">
-                            {props.notice}
-                        </span>
-                    )}
-                    {!props.editable && (
-                        <span
-                            className="keyframes-badge"
-                            title="This call runs several times (a loop or helper), so the panel cannot write one set of values into the code"
-                        >
-                            live only
-                        </span>
-                    )}
-                </div>
+                <PanelBadges notice={props.notice} editable={props.editable} />
             </div>
             <KeyframesToolbar
                 editable={props.editable}

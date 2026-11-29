@@ -15,6 +15,61 @@ export interface PanelLocation {
     zoneLocation?: { line: number; column: number };
 }
 
+/** What every panel kind's def carries. */
+export interface PanelDef extends PanelLocation {
+    key: string;
+    moduleId: string;
+    sourceLocation?: { line: number; column: number };
+}
+
+/**
+ * The panels of one patch run, built when the run is submitted and
+ * committed when the engine applies it (immediately, or at a queued
+ * bar/beat).
+ */
+export interface PanelSetup<
+    Def extends PanelDef,
+    Params,
+> extends AnchoredSetup {
+    defs: Def[];
+    params: Map<string, Params>;
+    /**
+     * Old module id → new module id for instances the engine carried over
+     * under a new id; panels follow these so their state stays with the same
+     * engine instance.
+     */
+    moduleIdRemap: Record<string, string>;
+    /** The panel edit sequence when the run was submitted; edits after it are
+     *  missing from this setup's params. */
+    stagedSeq: number;
+}
+
+/**
+ * The setup for a patch run, anchored in the editor's model: each def's
+ * module params as the run applied them, through `normalize`.
+ */
+export function createPanelSetup<Def extends PanelDef, Params>(
+    result: DSLExecuteResult,
+    defs: Def[],
+    editorInstance: editor.IStandaloneCodeEditor | null,
+    stagedSeq: number,
+    normalize: (raw: unknown) => Params,
+): PanelSetup<Def, Params> {
+    const params = new Map<string, Params>();
+    for (const m of result.appliedPatch?.modules ?? []) {
+        if (defs.some((d) => d.moduleId === m.id)) {
+            params.set(m.id, normalize(structuredClone(m.params)));
+        }
+    }
+    return {
+        defs,
+        moduleIdRemap: result.moduleIdRemap ?? {},
+        params,
+        stagedSeq,
+        ...anchorPanels(result, defs, editorInstance),
+    };
+}
+
 /** One tracked range per def, in the order given. */
 export function anchorPanels(
     result: DSLExecuteResult,

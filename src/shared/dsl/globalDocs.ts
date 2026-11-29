@@ -176,7 +176,7 @@ export const GLOBALS: FunctionDoc[] = [
             count: 'How many weights, one lane each',
             curve: {
                 description:
-                    "Curve between neighbouring weights, as a `$keyframes` keyframe takes it: a bend or a bezier's control points",
+                    "Curve between neighbouring weights, as a `$keyframes` keyframe takes it: a bend or a bezier's handles",
                 meta: 'default straight',
             },
             playhead: {
@@ -644,7 +644,6 @@ export const GLOBALS: FunctionDoc[] = [
     },
 ];
 
-/** Every global's reference entry, in `GLOBALS` order. */
 /** Global values the DSL lib declares from module schemas, not as functions. */
 const GLOBAL_CONSTANTS: ReferenceEntry[] = [
     {
@@ -690,6 +689,8 @@ const GLOBAL_CONSTANTS: ReferenceEntry[] = [
     },
 ];
 
+/** Every global's reference entry: the functions in `GLOBALS` order, then
+ *  the values. */
 export const GLOBAL_ENTRIES: ReferenceEntry[] = [
     ...GLOBALS.map(functionToReferenceEntry),
     ...GLOBAL_CONSTANTS,

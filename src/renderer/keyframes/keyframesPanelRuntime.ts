@@ -1,20 +1,17 @@
 /** Per-panel state of an inline keyframe editor and what its operations need. */
 import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
-import type { WriterContext } from '../inlinePanel/codeWriter';
+import { type WriterContext, panelNotices } from '../inlinePanel/codeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
 import type { HostedPanel } from '../inlinePanel/InlinePanelHost';
-import type { AnchoredSetup } from '../inlinePanel/zoneHost';
-import type { Curve } from './keyframesMath';
+import type { PanelSetup } from '../inlinePanel/panelSetup';
+import type { Curve } from './keyframesCurve';
 import type { PenMode, PenStroke } from './keyframesPen';
 import type { KeyframesLive, RawKeyframesParams } from './keyframesModel';
 
-export interface KeyframesPanelSetup extends AnchoredSetup {
-    defs: KeyframesPanelDef[];
-    params: Map<string, RawKeyframesParams>;
-    moduleIdRemap: Record<string, string>;
-    /** The panel edit sequence when the run was submitted. */
-    stagedSeq: number;
-}
+export type KeyframesPanelSetup = PanelSetup<
+    KeyframesPanelDef,
+    RawKeyframesParams
+>;
 
 /** A dragged keyframe's new place; an absent axis is left as it is. */
 export interface KeyframeMove {
@@ -88,10 +85,6 @@ export interface KeyframesPanelContext extends WriterContext {
     nextEditSeq(): number;
 }
 
-export const NOTICES = {
-    missing: 'call not found in the code — run to resync',
-    queued: 'edited while the patch was queued — run to resync',
-    skipped: 'non-literal values stay live only',
-    stale: 'code changed by hand — run to resync',
-    unsupported: 'keyframes are not an array literal — live only',
-};
+export const NOTICES = panelNotices(
+    'not a literal the panel can rewrite — live only',
+);

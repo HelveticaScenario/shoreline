@@ -22,6 +22,7 @@ import {
     type EqSourceEditResult,
     isPerLaneLiteral,
     locateSections,
+    EQ_POSITIONALS,
 } from './eqSourceLocate';
 
 /** A change to the lane lists themselves. */
@@ -68,7 +69,13 @@ export function computeEqLaneEdit(
         }
         if (!outer) {
             return appendResult(
-                addConfigProperty(sf, call, 'sections: [[], []]', layout),
+                addConfigProperty(
+                    sf,
+                    call,
+                    EQ_POSITIONALS,
+                    'sections: [[], []]',
+                    layout,
+                ),
             );
         }
         const start = outer.getStart(sf);

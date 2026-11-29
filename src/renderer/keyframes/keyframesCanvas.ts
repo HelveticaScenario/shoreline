@@ -1,4 +1,5 @@
 /** Geometry and drawing of the keyframe editor's graph. */
+import { readCssColor } from '../inlinePanel/canvas';
 import type { CurveHandle } from './keyframesHandles';
 import { valueAt } from './keyframesMath';
 import { type KeyframeView, MAX_VOLTS, MIN_VOLTS } from './keyframesModel';
@@ -12,17 +13,19 @@ export interface KeyframesGeometry {
     right: number;
     top: number;
     bottom: number;
-    /** The volts at the bottom and top: the keyframes' -5..5, stretched to
-     *  take in curve handles beyond it. */
+    /** The volts at the bottom and top: the keyframes' -5..5, with room
+     *  past each for a handle at full reach. */
     minVolts: number;
     maxVolts: number;
 }
 
-export function makeGeometry(
-    width: number,
-    height: number,
-    [minVolts, maxVolts]: readonly [number, number] = [MIN_VOLTS, MAX_VOLTS],
-): KeyframesGeometry {
+/** Volts of room past -5..5 the graph leaves for a curve handle drawn at
+ *  full length straight up or down. */
+export const HANDLE_ROOM = 2.5;
+
+export function makeGeometry(width: number, height: number): KeyframesGeometry {
+    const minVolts = MIN_VOLTS - HANDLE_ROOM;
+    const maxVolts = MAX_VOLTS + HANDLE_ROOM;
     return {
         bottom: height - 8,
         height,
@@ -50,7 +53,7 @@ export function voltsToY(g: KeyframesGeometry, v: number): number {
     );
 }
 
-/** The volts at `y`, past -5..5 where the view stretches beyond it. */
+/** The volts at `y`, past -5..5 in the room left for handles. */
 export function yToVolts(g: KeyframesGeometry, y: number): number {
     return (
         g.maxVolts -
@@ -118,7 +121,7 @@ export interface KeyframesColors {
 export function readKeyframesColors(): KeyframesColors {
     const s = getComputedStyle(document.documentElement);
     const v = (name: string, fallback: string) =>
-        s.getPropertyValue(name).trim() || fallback;
+        readCssColor(s, name, fallback);
     return {
         accent: v('--accent-primary', '#4fc3f7'),
         curve: v('--text-primary', '#e6e6e6'),
@@ -156,18 +159,16 @@ function drawGrid(
     ctx.strokeStyle = colors.grid;
     ctx.beginPath();
     const divisions = grid > 0 ? grid : 4;
+    const top = voltsToY(g, MAX_VOLTS);
+    const bottom = voltsToY(g, MIN_VOLTS);
     for (let i = 0; i <= divisions; i++) {
         const x = Math.round(positionToX(g, i / divisions)) + 0.5;
-        ctx.moveTo(x, g.top);
-        ctx.lineTo(x, g.bottom);
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
     }
-    // A line every volt, or every few once the view stretches far.
-    const step = Math.max(1, Math.ceil((g.maxVolts - g.minVolts) / 20));
-    for (
-        let v = Math.ceil(g.minVolts / step) * step;
-        v <= g.maxVolts;
-        v += step
-    ) {
+    // A line every volt of the keyframes' range; past it lies only the room
+    // handles reach into.
+    for (let v = MIN_VOLTS; v <= MAX_VOLTS; v++) {
         const y = Math.round(voltsToY(g, v)) + 0.5;
         ctx.moveTo(g.left, y);
         ctx.lineTo(g.right, y);
@@ -187,19 +188,9 @@ function drawGrid(
     ctx.font = `10px ${colors.font}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const labels = new Set([g.maxVolts, MAX_VOLTS, 0, MIN_VOLTS, g.minVolts]);
-    for (const v of labels) {
+    for (const v of [MAX_VOLTS, 0, MIN_VOLTS]) {
         ctx.fillText(`${v}`, g.left - 6, voltsToY(g, v));
     }
-
-    // Keyframes stay within -5..5; only curve handles reach the bands past it.
-    ctx.fillStyle = colors.text;
-    ctx.globalAlpha = 0.06;
-    const top = voltsToY(g, MAX_VOLTS);
-    const bottom = voltsToY(g, MIN_VOLTS);
-    ctx.fillRect(g.left, g.top, g.right - g.left, top - g.top);
-    ctx.fillRect(g.left, bottom, g.right - g.left, g.bottom - bottom);
-    ctx.globalAlpha = 1;
 }
 
 function drawCurve(
@@ -236,8 +227,9 @@ function drawHandles(
     state: KeyframesDrawState,
     colors: KeyframesColors,
 ): void {
-    ctx.strokeStyle = colors.curve;
     for (const h of state.handles) {
+        // A handle a cable moves wears the accent, like a driven keyframe.
+        ctx.strokeStyle = h.locked ? colors.accent : colors.curve;
         const size =
             handleKey(h) === state.activeHandle
                 ? HANDLE_SIZE + 1.5

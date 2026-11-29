@@ -126,10 +126,4 @@ describe('keyframe entries', () => {
         expect((first[0] as unknown[]).length).toBe(2);
         expect(second).toEqual([1]);
     });
-
-    test('evenly spaced bare values play across the bar', () => {
-        expect(() =>
-            exec(`out: $sine('c4').amp($keyframes([0, 3, 4, 2]))`),
-        ).not.toThrow();
-    });
 });

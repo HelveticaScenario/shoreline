@@ -2,10 +2,24 @@ import { Keyboard, Pencil } from 'lucide-react';
 import React from 'react';
 
 import type { ChangePhase } from '../inlinePanel/gestures';
-import { type Curve, convertCurve } from './keyframesMath';
+import { type Curve, convertCurve } from './keyframesCurve';
 import type { KeyframeView } from './keyframesModel';
 import type { PenSettings } from './keyframesPanelRuntime';
 import { PEN_MODES, type PenMode } from './keyframesPen';
+
+/**
+ * The curve the picker gives a segment: its shape carried into `kind`, or,
+ * for a straight segment, a visible bend or quadratic to start from.
+ */
+function pickCurve(point: KeyframeView, kind: Curve['kind'], next: number) {
+    if (!point.curveWritten && kind === 'bend') {
+        return { bend: 2.5, kind } as const;
+    }
+    if (!point.curveWritten && kind === 'quadratic') {
+        return { angle: 0, kind, length: 2.5 } as const;
+    }
+    return convertCurve(point.curve, kind, point.value, next);
+}
 
 /** Grid divisions the toolbar offers; 0 turns snapping off. */
 export const GRID_DIVISIONS = [0, 3, 4, 6, 8, 12, 16, 32];
@@ -44,7 +58,7 @@ export function KeyframesToolbar(
         points.length > 1 &&
         selected < (props.wrap ? points.length : points.length - 1);
     return (
-        <div className="keyframes-toolbar">
+        <div className="inline-panel-toolbar keyframes-toolbar">
             {props.laneCount > 1 && (
                 <div className="keyframes-lanes">
                     {Array.from({ length: props.laneCount }, (_, l) => (
@@ -81,7 +95,7 @@ export function KeyframesToolbar(
             </label>
             <span
                 className="keyframes-field"
-                title="Draw on the grid: each cell a step, or a ramp from or to the centre (B)"
+                title="Draw on the grid: each cell a step, or a ramp from or to the centre"
             >
                 <button
                     className={
@@ -91,7 +105,7 @@ export function KeyframesToolbar(
                     }
                     aria-pressed={props.pen.on}
                     aria-label="Pen"
-                    title="Pen (B)"
+                    title="Pen"
                     onClick={() =>
                         props.onPen({ ...props.pen, on: !props.pen.on })
                     }
@@ -121,7 +135,6 @@ export function KeyframesToolbar(
                 <input
                     type="checkbox"
                     checked={props.wrap}
-                    disabled={!props.editable}
                     onChange={(e) => props.onWrap(e.target.checked)}
                 />
                 wrap
@@ -138,9 +151,11 @@ export function KeyframesToolbar(
                         onChange={(e) =>
                             props.onCurve(
                                 selected,
-                                convertCurve(
-                                    point!.curve,
+                                pickCurve(
+                                    point!,
                                     e.target.value as Curve['kind'],
+                                    points[(selected + 1) % points.length]
+                                        .value,
                                 ),
                                 'commit',
                             )

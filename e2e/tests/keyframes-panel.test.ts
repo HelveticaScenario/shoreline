@@ -51,7 +51,9 @@ test.describe('keyframes panel', () => {
         const top = box.y + 8;
         const bottom = box.y + box.height - 8;
         const x = left + (right - left) / 3;
-        const y = (v: number) => top + ((5 - v) / 10) * (bottom - top);
+        // The graph spans -7.5..7.5 V: the keyframes' -5..5 and the room
+        // past them for curve handles.
+        const y = (v: number) => top + ((7.5 - v) / 15) * (bottom - top);
         await window.mouse.move(x, y(5));
         await window.mouse.down();
         for (let i = 1; i <= 8; i++) {

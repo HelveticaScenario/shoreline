@@ -14,11 +14,15 @@ import {
 } from './eqCanvas';
 import { readEqColors } from './eqCanvasLayers';
 import { type EqGeometry, makeGeometry } from './eqGeometry';
+import { fitCanvas } from '../inlinePanel/canvas';
 import type { ChangePhase } from '../inlinePanel/gestures';
+import { PanelBadges } from '../inlinePanel/PanelBadges';
+import { useElementWidth } from '../inlinePanel/useElementWidth';
 import type { EqSectionChange, EqSectionView } from './eqPanelModel';
 import { EqToolbar } from './EqToolbar';
 import { useEqGraphGestures } from './useEqGraphGestures';
 import type { SpectrumAnalyzer } from './eqSpectrum';
+import '../inlinePanel/InlinePanel.css';
 import './EqPanel.css';
 
 export const EQ_GRAPH_HEIGHT = 170;
@@ -78,14 +82,7 @@ function paint(canvas: HTMLCanvasElement | null, scene: EqScene | null): void {
     if (!canvas || !scene) {
         return;
     }
-    const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.floor(scene.geometry.width * dpr));
-    const height = Math.floor(scene.geometry.height * dpr);
-    // Assigning a canvas dimension clears it, even to the value it holds.
-    if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-    }
+    fitCanvas(canvas, scene.geometry.width, scene.geometry.height);
     drawEq(canvas, scene.geometry, scene.scratch, scene.state, readEqColors());
 }
 
@@ -115,7 +112,7 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
     const rootRef = useRef<HTMLDivElement>(null);
     const wrapRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const [width, setWidth] = useState(0);
+    const width = useElementWidth(wrapRef);
     const [hovered, setHovered] = useState<number | null>(null);
     const [overHandle, setOverHandle] = useState(false);
 
@@ -157,18 +154,6 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
     );
 
     useEffect(() => {
-        const wrap = wrapRef.current;
-        if (!wrap) {
-            return;
-        }
-        const observer = new ResizeObserver(() => {
-            setWidth(Math.floor(wrap.clientWidth));
-        });
-        observer.observe(wrap);
-        return () => observer.disconnect();
-    }, []);
-
-    useEffect(() => {
         paint(canvasRef.current, scene);
     }, [scene]);
 
@@ -208,20 +193,20 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
 
     return (
         <div
-            className="eq-panel"
+            className="inline-panel eq-panel"
             ref={rootRef}
             tabIndex={-1}
             onKeyDown={handleKeyDown}
         >
-            <div className="eq-panel-graph" ref={wrapRef}>
+            <div className="inline-panel-graph eq-panel-graph" ref={wrapRef}>
                 <canvas
                     ref={canvasRef}
                     className={
                         overHandle
-                            ? 'eq-canvas eq-canvas-handle'
+                            ? 'inline-panel-canvas eq-canvas eq-canvas-handle'
                             : hovered !== null
-                              ? 'eq-canvas eq-canvas-node'
-                              : 'eq-canvas'
+                              ? 'inline-panel-canvas eq-canvas eq-canvas-node'
+                              : 'inline-panel-canvas eq-canvas'
                     }
                     style={{ height: EQ_GRAPH_HEIGHT }}
                     onPointerDown={gestures.onPointerDown}
@@ -235,19 +220,7 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
                     onDoubleClick={gestures.onDoubleClick}
                     onContextMenu={gestures.onContextMenu}
                 />
-                <div className="eq-panel-badges">
-                    {notice && (
-                        <span className="eq-badge eq-badge-warn">{notice}</span>
-                    )}
-                    {!editable && (
-                        <span
-                            className="eq-badge"
-                            title="This call runs several times (a loop or helper), so the panel cannot write one set of values into the code"
-                        >
-                            live only
-                        </span>
-                    )}
-                </div>
+                <PanelBadges notice={notice} editable={editable} />
             </div>
             <EqToolbar
                 lane={lane}

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { CodeStyle } from '../dsl/listEdits';
-import { STRAIGHT } from './keyframesMath';
+import { straightCubic } from './keyframesCurve';
 import { type RawKeyframesParams, viewLane } from './keyframesModel';
 import {
     addKeyframe,
@@ -112,7 +112,13 @@ describe('keyframe panel ops', () => {
     it('sets a segment curve and never removes the last keyframe', () => {
         const { ctx } = makeCtx();
         const panel = makePanel({ keyframes: [[0], [4]] });
-        setCurve(ctx, panel, 0, { kind: 'quadratic', x: 1, y: 4 }, 'commit');
+        setCurve(
+            ctx,
+            panel,
+            0,
+            { angle: 4, kind: 'quadratic', length: 1 },
+            'commit',
+        );
         expect(panel.params.keyframes[0]).toEqual([0, null, [1, 4]]);
         setCurve(ctx, panel, 0, { bend: 1.234, kind: 'bend' }, 'commit');
         expect(panel.params.keyframes[0]).toEqual([0, null, 1.23]);
@@ -154,21 +160,21 @@ describe('curves as each lane plays them', () => {
         expect(lane1.map((k) => [k.curve, k.curveLocked])).toEqual([
             [{ bend: 2, kind: 'bend' }, false],
             [{ bend: -3, kind: 'bend' }, true],
-            [{ kind: 'quadratic', x: 0, y: 4 }, true],
-            [{ kind: 'cubic', x1: 1, x2: 0, y1: 2, y2: 4 }, true],
-            [STRAIGHT, false],
+            [{ angle: 4, kind: 'quadratic', length: 0 }, true],
+            [{ a1: 2, a2: 4, kind: 'cubic', l1: 1, l2: 0 }, true],
+            [straightCubic(4, 0), false],
         ]);
         expect(viewLane(params, 0, live)[2].curve).toEqual({
+            angle: 4,
             kind: 'quadratic',
-            x: 1.5,
-            y: 4,
+            length: 1.5,
         });
         expect(viewLane(params, 0, live)[3].curve).toEqual({
+            a1: 2,
+            a2: 4,
             kind: 'cubic',
-            x1: 1,
-            x2: 3.5,
-            y1: 2,
-            y2: 4,
+            l1: 1,
+            l2: 3.5,
         });
     });
 });
@@ -200,20 +206,84 @@ describe('pen strokes', () => {
         expect(panel.stroke).toBeNull();
     });
 
-    it('ramps from the centre in ramp-up mode', () => {
+    it('writes a stroke into the code as one undo step', () => {
+        const code = fakeModel(`$keyframes([[1, 0, 2], [1, 1]])`);
         const { ctx } = makeCtx();
-        const panel = makePanel({ keyframes: [0, 0] });
+        const panel = makePanel({
+            keyframes: [
+                [1, 0, [2]],
+                [1, 1],
+            ],
+        });
+        panel.def = { ...panel.def, sourceLocation: { column: 1, line: 1 } };
         panel.grid = 2;
-        panel.pen = { mode: 'rampUp', on: true };
-        drawStroke(ctx, panel, 0.1, -3, 'move');
-        drawStroke(ctx, panel, 0.1, -3, 'commit');
-        // Nothing lies before the stroke, so the keyframe at 0 goes; the
-        // one at 1 lies beyond it, so the curve keeps its value at 0.5.
-        expect(panel.params.keyframes).toEqual([
-            [0, 0],
-            [-3, 0.5],
-            [0, 0.5],
-            [0, 1],
-        ]);
+        const withModel: KeyframesPanelContext = {
+            ...ctx,
+            codeStyle: { ...layout },
+            setup: { decorations: code.decorations, model: code.model },
+        } as unknown as KeyframesPanelContext;
+        drawStroke(withModel, panel, 0.6, 3, 'move');
+        drawStroke(withModel, panel, 0.6, 3, 'commit');
+        // The kept keyframe keeps its curve.
+        expect(code.text()).toBe(
+            `$keyframes([[1, 0, 2], [1, 0.5], [3, 0.5], [3, 1]])`,
+        );
+        expect(code.edits).toBe(1);
+        expect(code.undoMarks).toEqual([0, 1]);
     });
 });
+
+/** A one-line Monaco model: enough for the code writer. */
+function fakeModel(initial: string) {
+    let text = initial;
+    let edits = 0;
+    const undoMarks: number[] = [];
+    const pos = (offset: number) => ({ column: offset + 1, lineNumber: 1 });
+    const model = {
+        getOffsetAt: (p: { column: number }) => p.column - 1,
+        getPositionAt: pos,
+        getValue: () => text,
+        isDisposed: () => false,
+        pushEditOperations: (
+            _sel: unknown,
+            ops: {
+                range: { startColumn: number; endColumn: number };
+                text: string;
+            }[],
+        ) => {
+            for (const op of ops) {
+                text =
+                    text.slice(0, op.range.startColumn - 1) +
+                    op.text +
+                    text.slice(op.range.endColumn - 1);
+            }
+            edits++;
+            return null;
+        },
+        pushStackElement: () => undoMarks.push(edits),
+    };
+    const decorations = {
+        getRange: () => ({
+            getStartPosition: () => pos(0),
+            isEmpty: () => false,
+        }),
+    };
+    return {
+        decorations,
+        get edits() {
+            return edits;
+        },
+        model,
+        text: () => text,
+        undoMarks,
+    };
+}
+
+const layout: CodeStyle = {
+    bracketSpacing: true,
+    printWidth: 80,
+    quote: "'",
+    tabWidth: 4,
+    trailingComma: true,
+    useTabs: false,
+};

@@ -24,6 +24,7 @@ import {
     addConfigProperty,
     appendResult,
     applyTextEdit,
+    asTextEdit,
     diffEdit,
     configOf,
     findCallAt,
@@ -31,8 +32,11 @@ import {
     isRewritableLiteral,
     removeElement,
 } from '../inlinePanel/sourceEdit';
-import type { Curve } from './keyframesMath';
+import type { Curve } from './keyframesCurve';
 import { formatNumber } from './keyframesModel';
+
+/** `$keyframes`' positional arguments before its config: the list. */
+const KEYFRAMES_POSITIONALS = 1;
 
 export type KeyframesSourceOp =
     /** `lane` picks one element of a per-lane value; a shared value moves
@@ -67,13 +71,6 @@ interface Entry {
     curve: ts.Expression | null;
 }
 
-function isStringish(node: ts.Expression | undefined): boolean {
-    return (
-        node !== undefined &&
-        (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-    );
-}
-
 function isEmptySlot(node: ts.Expression): boolean {
     return (
         node.kind === ts.SyntaxKind.NullKeyword ||
@@ -87,9 +84,6 @@ function readEntry(sf: ts.SourceFile, node: ts.Expression): Entry {
         return { curve: null, node, position: null, spacer, value: node };
     }
     const [value, second, third] = node.elements;
-    if (node.elements.length === 2 && isStringish(second)) {
-        return { curve: second, node, position: null, spacer, value };
-    }
     const empty = !second || isEmptySlot(second);
     return {
         curve: third ?? null,
@@ -109,8 +103,9 @@ function entryText(
 ): string {
     const v = entry.value.getText(sf);
     if (position === null && curve === null) {
-        // A bare array would read as a tuple.
-        return ts.isArrayLiteralExpression(entry.value) ? `[${v}]` : v;
+        // Only a literal number or note stands bare: any other expression
+        // may hold an array, which would read as a tuple.
+        return isRewritableLiteral(entry.value) ? v : `[${v}]`;
     }
     if (position === null) {
         return `[${v}, ${entry.spacer}, ${curve}]`;
@@ -125,9 +120,9 @@ function curveText(curve: Curve): string {
         case 'bend':
             return formatNumber(curve.bend);
         case 'quadratic':
-            return `[${formatNumber(curve.x)}, ${formatNumber(curve.y)}]`;
+            return `[${formatNumber(curve.length)}, ${formatNumber(curve.angle)}]`;
         case 'cubic':
-            return `[${[curve.x1, curve.y1, curve.x2, curve.y2].map(formatNumber).join(', ')}]`;
+            return `[${[curve.l1, curve.a1, curve.l2, curve.a2].map(formatNumber).join(', ')}]`;
     }
 }
 
@@ -201,9 +196,7 @@ function insertElement(
     const elements = list.elements;
     if (index >= elements.length) {
         const edit = appendArrayElement(sf, list, text);
-        return edit
-            ? { end: edit.span.end, start: edit.span.start, text: edit.newText }
-            : null;
+        return edit && asTextEdit(edit);
     }
     const at = elements[index].getStart(sf);
     let separator: string;
@@ -265,11 +258,17 @@ function setWrap(
     wrap: boolean,
     layout: CodeStyle,
 ): KeyframesSourceEditResult {
-    const config = configOf(call);
+    const config = configOf(call, KEYFRAMES_POSITIONALS);
     const prop = config && findProperty(config, 'wrap');
     if (!prop) {
         return appendResult(
-            addConfigProperty(sf, call, `wrap: ${wrap}`, layout),
+            addConfigProperty(
+                sf,
+                call,
+                KEYFRAMES_POSITIONALS,
+                `wrap: ${wrap}`,
+                layout,
+            ),
         );
     }
     if (!ts.isPropertyAssignment(prop)) {
@@ -306,7 +305,7 @@ export function computeKeyframesSourceEdit(
         const text =
             op.position === null ? op.value : `[${op.value}, ${op.position}]`;
         const edit = insertElement(source, sf, list, op.index, text);
-        return edit ? edited(edit) : appendResult(null);
+        return edit ? edited(edit) : { ok: false, reason: 'unsupported' };
     }
     if (op.kind === 'remove') {
         return edited(removeElement(sf, list, op.index));
@@ -317,30 +316,23 @@ export function computeKeyframesSourceEdit(
     }
     const entry = readEntry(sf, node);
     const writtenCurve = entry.curve?.getText(sf) ?? null;
+    // Only the characters that change, and no edit at all when none do.
+    const minimal = (edit: TextEdit) =>
+        edited(diffEdit(source, applyTextEdit(source, edit)));
     switch (op.kind) {
         case 'value': {
             const literal = valueLiteral(entry.value, op.lane);
             if (!literal) {
                 return { edit: null, ok: true, skipped: ['value'] };
             }
-            const after = applyTextEdit(
-                source,
-                replaceNode(sf, literal, op.value),
-            );
-            return edited(diffEdit(source, after));
+            return minimal(replaceNode(sf, literal, op.value));
         }
         case 'position':
-            return edited(
-                diffEdit(
-                    source,
-                    applyTextEdit(
-                        source,
-                        replaceNode(
-                            sf,
-                            node,
-                            entryText(sf, entry, op.position, writtenCurve),
-                        ),
-                    ),
+            return minimal(
+                replaceNode(
+                    sf,
+                    node,
+                    entryText(sf, entry, op.position, writtenCurve),
                 ),
             );
         case 'curve': {
@@ -348,17 +340,11 @@ export function computeKeyframesSourceEdit(
                 return { edit: null, ok: true, skipped: ['value'] };
             }
             const curve = op.curve === null ? null : curveText(op.curve);
-            return edited(
-                diffEdit(
-                    source,
-                    applyTextEdit(
-                        source,
-                        replaceNode(
-                            sf,
-                            node,
-                            entryText(sf, entry, entry.position, curve),
-                        ),
-                    ),
+            return minimal(
+                replaceNode(
+                    sf,
+                    node,
+                    entryText(sf, entry, entry.position, curve),
                 ),
             );
         }

@@ -11,6 +11,8 @@ import { executeCommand } from '../../keybindings/commands';
 import { DOCS_ALIASES, isDslType } from '../../../shared/dsl/typeDocs';
 import { GLOBAL_ENTRIES } from '../../../shared/dsl/globalDocs';
 import {
+    CLOCK_GLOBAL,
+    CLOCK_MODULE,
     chainedOutputsTypeName,
     qualifiedMultiOutputInterfaceName,
 } from '../../../shared/dsl/libTypeNames';
@@ -18,14 +20,14 @@ import { VIDEO_CHAIN, VIDEO_DOCS } from '../../../shared/dsl/videoDocs';
 import { dslModules } from '../../../shared/dsl/dslModuleDocs';
 import { functionName } from '../../../shared/dsl/referenceDocs';
 import { dslWorker } from './dslWorker';
-import { CLOCK_GLOBAL, CLOCK_MODULE } from '../../../shared/dsl/libTypeNames';
 
 /** The names the Docs panel has a page or card for. */
 export interface DocsNames {
     modules: ReadonlySet<string>;
     /** Module namespaces, such as `$mi` and `$unstable.shape`. */
     namespaces: ReadonlySet<string>;
-    /** Each multi-output module's interfaces, plain and chained, by name. */
+    /** Each multi-output module's interfaces, plain and chained, by their
+     *  qualified names. */
     outputTypes: ReadonlyMap<string, string>;
 }
 
@@ -63,23 +65,15 @@ export function docsNames(schemas: readonly ModuleSchema[]): DocsNames {
         ),
         outputTypes: new Map(
             schemas.flatMap((s) => {
-                const plain = qualifiedMultiOutputInterfaceName(s);
-                const chained = chainedOutputsTypeName(s);
-                // The checker may name a namespaced interface with or
-                // without its namespaces.
-                return [plain, chained, ...[plain, chained].map(unqualified)]
-                    .filter((n, i, all) => all.indexOf(n) === i)
-                    .map((n): [string, string] => [
-                        n,
-                        s.name === CLOCK_MODULE ? CLOCK_GLOBAL : s.name,
-                    ]);
+                const module = s.name === CLOCK_MODULE ? CLOCK_GLOBAL : s.name;
+                return [
+                    qualifiedMultiOutputInterfaceName(s),
+                    chainedOutputsTypeName(s),
+                ].map((n): [string, string] => [n, module]);
             }),
         ),
     };
 }
-
-const unqualified = (name: string): string =>
-    name.slice(name.lastIndexOf('.') + 1);
 
 /** The docs of `name` as the DSL writes it (`$sine`, `$mi`, `Pattern`). */
 export function docsTargetForName(
@@ -100,17 +94,11 @@ export function docsTargetForName(
     if (outputsOf) {
         return docsTargetForName(outputsOf, names);
     }
-    if (name === '$scopeXY') {
-        return { name: '$v.scopeXY', symbolType: 'video' };
-    }
     if (VIDEO_NAMES.has(name)) {
         return { name, symbolType: 'video' };
     }
     if (name.startsWith(CHAIN) && name !== CHAIN) {
-        const path = name.slice(CHAIN.length);
-        const namespace = [...names.namespaces].find(
-            (ns) => pascal(ns) === path,
-        );
+        const namespace = chainNamespace(name.slice(CHAIN.length), names);
         if (namespace) {
             return { name: namespace, symbolType: 'namespace' };
         }
@@ -133,6 +121,10 @@ const pascal = (path: string): string =>
         .join('');
 
 const CHAIN = 'ModuleChain';
+
+/** The namespace whose chain interface is `ModuleChain` + `path`. */
+const chainNamespace = (path: string, names: DocsNames): string | undefined =>
+    [...names.namespaces].find((ns) => pascal(ns) === path);
 
 /**
  * The docs of the lib declaration TypeScript names `qualified`
@@ -158,10 +150,7 @@ export function docsTargetForDeclaration(
     }
     if (container.startsWith(CHAIN)) {
         const path = container.slice(CHAIN.length);
-        const namespace =
-            path === ''
-                ? ''
-                : [...names.namespaces].find((ns) => pascal(ns) === path);
+        const namespace = path === '' ? '' : chainNamespace(path, names);
         return namespace === undefined
             ? null
             : docsTargetForName(

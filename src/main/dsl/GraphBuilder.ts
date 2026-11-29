@@ -2686,10 +2686,9 @@ export function replaceValues(input: unknown, replacer: Replacer): unknown {
         }
 
         // A pattern payload is returned verbatim, with the payloads nested in
-        // it: walking it would collapse the nulls in its `accidental`,
-        // `octave` and weight slots to 0 via valueToSignal, producing
-        // zero-duration haps and silence. A SignalGroup wrapper is walked, so
-        // its outputs become cables; expandSignalGroups later erases it.
+        // it: its slots are pattern data, not signals. A SignalGroup wrapper
+        // is walked, so its outputs become cables; expandSignalGroups later
+        // erases it.
         if (isPatternPayload(replaced)) {
             return replaced;
         }
@@ -2859,6 +2858,7 @@ function valueToSignal(value: unknown): unknown {
         // Silence: 0 becomes Signal::Volts(0.0) in Rust
         return 0;
     }
-    // It's a number
+    // A number, or null, which leaves an optional slot unset (a keyframe's
+    // position).
     return value;
 }

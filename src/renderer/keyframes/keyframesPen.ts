@@ -89,9 +89,11 @@ export type StrokeEntry =
 /**
  * The keyframe list after drawing `drawn` over keyframes at `positions`.
  * Keyframes inside the drawn span go. Where keyframes lie beyond an edge of
- * the span, the curve leading in or out keeps its shape: the keyframe at the
- * edge stays, or one is added there at `valueAt` that position. Where
- * nothing lies beyond an edge, nothing is kept at it.
+ * the span, the keyframe at the edge stays, or one is added there at
+ * `valueAt` that position, so the value leading in or out meets the old
+ * curve at the edge; a segment that was curved keeps its curve on a shorter
+ * span, so its shape changes. Where nothing lies beyond an edge, nothing is
+ * kept at it.
  */
 export function mergeStroke(
     positions: number[],

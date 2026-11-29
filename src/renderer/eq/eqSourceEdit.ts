@@ -27,6 +27,7 @@ import {
     type EqListTarget,
     type EqSourceEditResult,
     locate,
+    EQ_POSITIONALS,
 } from './eqSourceLocate';
 
 export type EqSourceOp =
@@ -159,6 +160,7 @@ export function computeEqSourceEdit(
                 addConfigProperty(
                     loc.sf,
                     loc.call,
+                    EQ_POSITIONALS,
                     `sections: [${text}]`,
                     layout,
                 ),

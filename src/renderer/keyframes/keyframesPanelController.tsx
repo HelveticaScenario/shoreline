@@ -9,16 +9,12 @@ import type { editor } from 'monaco-editor';
 
 import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
-import { cancelTimers } from '../inlinePanel/codeWriter';
+import { editable } from '../inlinePanel/codeWriter';
 import {
     InlinePanelHost,
     type InlinePanelHostDeps,
 } from '../inlinePanel/InlinePanelHost';
-import {
-    anchorPanels,
-    disposeAnchors,
-    previousModuleId,
-} from '../inlinePanel/panelSetup';
+import { createPanelSetup } from '../inlinePanel/panelSetup';
 import { KEYFRAMES_PANEL_HEIGHT, KeyframesPanelView } from './KeyframesPanel';
 import {
     type KeyframesLive,
@@ -32,7 +28,6 @@ import {
 import {
     addKeyframe,
     drawStroke,
-    editable,
     flushCode,
     moveKeyframe,
     removeKeyframe,
@@ -54,24 +49,19 @@ export function createKeyframesPanelSetup(
     editorInstance: editor.IStandaloneCodeEditor | null,
     stagedSeq: number,
 ): KeyframesPanelSetup {
-    const defs = result.keyframesPanels ?? [];
-    const params = new Map<string, RawKeyframesParams>();
-    for (const m of result.appliedPatch?.modules ?? []) {
-        if (defs.some((d) => d.moduleId === m.id)) {
-            const p = structuredClone(m.params) as RawKeyframesParams;
+    return createPanelSetup(
+        result,
+        result.keyframesPanels ?? [],
+        editorInstance,
+        stagedSeq,
+        (raw) => {
+            const p = raw as RawKeyframesParams;
             if (!Array.isArray(p.keyframes)) {
                 p.keyframes = [];
             }
-            params.set(m.id, p);
-        }
-    }
-    return {
-        defs,
-        moduleIdRemap: result.moduleIdRemap ?? {},
-        params,
-        stagedSeq,
-        ...anchorPanels(result, defs, editorInstance),
-    };
+            return p;
+        },
+    );
 }
 
 export class KeyframesPanelController
@@ -131,30 +121,7 @@ export class KeyframesPanelController
 
     /** Make `setup` the live panel set (its patch run has applied). */
     commit(setup: KeyframesPanelSetup): void {
-        for (const panel of this.panels.values()) {
-            flushCode(this, panel, true);
-            cancelTimers(panel);
-        }
-        if (this.setup && this.setup !== setup) {
-            disposeAnchors(this.setup);
-        }
-        this.setup = setup;
-
-        const previous = new Map(
-            [...this.panels.values()].map((p) => [p.def.moduleId, p]),
-        );
-        const next = new Map<string, KeyframesPanel>();
-        setup.defs.forEach((def, index) => {
-            const params = setup.params.get(def.moduleId);
-            if (!params) {
-                return;
-            }
-            const prevId = previousModuleId(setup, def.moduleId);
-            const prev = prevId === null ? undefined : previous.get(prevId);
-            if (prev) {
-                previous.delete(prevId!);
-            }
-            const panel = prev ?? this.newPanel(def);
+        this.commitPanels(setup, (panel, def, index, params) => {
             const editedSince = panel.lastEditSeq > setup.stagedSeq;
             const lanes = laneCount(decodeKeyframes(params), null);
             Object.assign(panel, {
@@ -171,9 +138,7 @@ export class KeyframesPanelController
             });
             panel.pendingCode.clear();
             panel.stroke = null;
-            next.set(def.key, panel);
         });
-        this.replacePanels(next, previous.values());
         this.syncZones();
         this.updateLivePolling();
         this.renderAll();
@@ -196,17 +161,11 @@ export class KeyframesPanelController
         }));
     }
 
-    dispose(): void {
-        for (const panel of this.panels.values()) {
-            flushCode(this, panel, true);
-            cancelTimers(panel);
-        }
-        this.disposeHost();
-        disposeAnchors(this.setup);
-        this.setup = null;
+    protected flushPanel(panel: KeyframesPanel): void {
+        flushCode(this, panel, true);
     }
 
-    private newPanel(def: KeyframesPanelDef): KeyframesPanel {
+    protected newPanel(def: KeyframesPanelDef): KeyframesPanel {
         const panel: KeyframesPanel = {
             callbacks: {
                 onAdd: (position, value) =>

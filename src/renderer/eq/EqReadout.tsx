@@ -1,11 +1,8 @@
 import React, { useRef, useState } from 'react';
 
 import { formatGain, formatHz } from './eqMath';
-import {
-    type ChangePhase,
-    FINE_SCALE,
-    isCodeOnly,
-} from '../inlinePanel/gestures';
+import type { ChangePhase } from '../inlinePanel/gestures';
+import { FINE_SCALE, isCodeOnly } from './eqGestures';
 
 /** Readout scrub sensitivities; right and up raise the value. */
 const SCRUB_FREQ_PER_PIXEL = 0.005;

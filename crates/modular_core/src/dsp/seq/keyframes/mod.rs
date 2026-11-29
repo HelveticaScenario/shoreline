@@ -25,7 +25,6 @@ struct KeyframesParams {
     #[input(
         "position along the keyframes; they start again at each whole number, so by default they loop every bar",
         type = control,
-        range = (0.0, ..),
         control_range = (0.0, 1.0)
     )]
     #[default_connection(module = RootClock, port = "playhead", lane = 0)]
@@ -80,10 +79,13 @@ const KEYFRAMES_DOCS: ModuleDocs = ModuleDocs {
             title: "Curves",
             body: "A keyframe's curve shapes the segment after it, which is straight without one. \
                A number from -5 to 5 bends it: positive starts slowly, negative starts fast. \
-               `[x, y]` is a quadratic bezier and `[x1, y1, x2, y2]` a cubic, their control \
-               points 0 to 5 across the segment: x along its time, y up its rise, which may \
-               reach past the keyframes to overshoot. Two keyframes at the same position jump \
-               from one value to the other. Any number in a curve can be a signal.",
+               `[length1, angle1, length2, angle2]` is a cubic bezier whose handles hang from \
+               each keyframe: length 0 to 5 reaches across the whole segment flat, or 10 V \
+               straight up or down, and angle -5 to 5 points from straight down through along \
+               the segment (0) to straight up. `[length, angle]` is a quadratic whose one \
+               control point hangs from the middle of the line between the keyframes, angle 0 \
+               straight up and 5 straight down. Two keyframes at the same position jump from \
+               one value to the other. Any number in a curve can be a signal.",
             table: None,
             examples: &[],
         },
@@ -93,8 +95,8 @@ const KEYFRAMES_DOCS: ModuleDocs = ModuleDocs {
                grid), double-click empty space to add one, and double-click a keyframe or \
                press Delete to remove it. Drag a curve's handles to shape it: Ctrl-drag a \
                cubic handle to mirror the one across its keyframe, and Ctrl+Shift-drag to keep \
-               the curve smooth but leave that handle's length. Press B for the pen, which \
-               paints each grid cell it crosses as a step, or a ramp up from or down to 0. \
+               the curve smooth but leave the other handle's length. With the pen button on, a \
+               drag paints each grid cell it crosses as a step, or a ramp up from or down to 0. \
                Changes play right away and are written into your code; press ? in the editor \
                for this list.",
             table: None,
@@ -107,7 +109,7 @@ const KEYFRAMES_DOCS: ModuleDocs = ModuleDocs {
             code: r#"
             const cutoff = $keyframes([
               ['c3', 0, 3],
-              ['c6', 0.75, [0, 0, 2.5, 7]],
+              ['c6', 0.75, [4, 0, 2, 4]],
               ['c3', 1],
             ])
             bass: $saw('c2').lpf(cutoff, 3)
@@ -186,12 +188,13 @@ impl Keyframes {
         };
         let span = (end - start).max(f32::EPSILON);
         let local_t = ((t - start) / span).clamp(0.0, 1.0);
-        let ease = curr
-            .curve
-            .as_ref()
-            .map_or(local_t, |c| c.ease(lane, local_t));
         let from = curr.value.get_value(lane);
-        from + (next.value.get_value(lane) - from) * ease
+        let to = next.value.get_value(lane);
+        curr.curve
+            .as_ref()
+            .map_or(from + (to - from) * local_t, |c| {
+                c.value(lane, local_t, from, to)
+            })
     }
 
     fn update(&mut self, _sample_rate: f32) {
@@ -204,6 +207,10 @@ impl Keyframes {
             {
                 ls.playhead = t;
                 ls.value = value;
+                // Constant keyframes are read from the params when published.
+                if !self.params.keyframes.cabled {
+                    continue;
+                }
                 for ((value, controls), kf) in ls
                     .keyframe_values
                     .iter_mut()
@@ -226,14 +233,27 @@ impl crate::types::StatefulModule for Keyframes {
         };
         crate::module_state::ModuleLiveState::reset(out);
         let n = self.params.keyframes.frames.len().min(MAX_LIVE_KEYFRAMES);
+        let frames = &self.params.keyframes.frames[..n];
         for (lane, ls) in self.lane_state.iter().take(PORT_MAX_LANES).enumerate() {
-            out.write_lane(
-                lane,
-                ls.playhead,
-                ls.value,
-                ls.keyframe_values[..n].iter().copied(),
-                ls.curve_controls[..n].iter().copied(),
-            );
+            if self.params.keyframes.cabled {
+                out.write_lane(
+                    lane,
+                    ls.playhead,
+                    ls.value,
+                    ls.keyframe_values[..n].iter().copied(),
+                    ls.curve_controls[..n].iter().copied(),
+                );
+            } else {
+                out.write_lane(
+                    lane,
+                    ls.playhead,
+                    ls.value,
+                    frames.iter().map(|kf| kf.value.get_value(lane)),
+                    frames
+                        .iter()
+                        .map(|kf| kf.curve.as_ref().map_or([0.0; 4], |c| c.controls(lane))),
+                );
+            }
         }
     }
 }

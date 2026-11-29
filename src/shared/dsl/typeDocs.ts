@@ -48,6 +48,11 @@ export const DSL_TYPE_NAMES = [
 
 export type DslTypeName = (typeof DSL_TYPE_NAMES)[number];
 
+/** A type's docs whose see-also names are checked against the DSL types. */
+export type CheckedTypeDocumentation = TypeDocumentation & {
+    seeAlso: DslTypeName[];
+};
+
 /**
  * Comprehensive documentation for all DSL types.
  */
@@ -415,9 +420,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
 };
 
 /** Where the docs of a name lie in another entry: a type's helper or
- *  variant, or a helper namespace a type documents. */
+ *  variant, a helper namespace a type documents, or a video name's alias. */
 export interface DocsAlias {
-    symbolType: 'type' | 'module' | 'namespace' | 'global';
+    symbolType: 'type' | 'module' | 'namespace' | 'global' | 'video';
     name: string;
 }
 
@@ -426,6 +431,7 @@ const type = (name: DslTypeName): DocsAlias => ({ name, symbolType: 'type' });
 /** Lib names documented under another entry. */
 export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     $phase: type('PhaseWarp'),
+    $scopeXY: { name: '$v.scopeXY', symbolType: 'video' },
     '$enosc.scale': type('EnoscScale'),
     Accidental: type('Note'),
     AlignmentMode: type('ScalePattern'),

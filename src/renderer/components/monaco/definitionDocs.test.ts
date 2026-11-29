@@ -79,6 +79,33 @@ describe('every DSL name has docs', () => {
         expect(undocumented).toEqual([]);
     });
 
+    test("each member of the DSL lib's namespaces opens a docs entry", () => {
+        const lib = buildLibSource(schemas);
+        const declared: string[] = [];
+        let namespace: string | null = null;
+        for (const line of lib.split('\n')) {
+            const opened = /^export namespace ([$\w]+) \{/.exec(line);
+            if (opened) {
+                namespace = opened[1];
+            } else if (line.startsWith('}')) {
+                namespace = null;
+            } else if (namespace) {
+                const member =
+                    /^ {2}(?:export )?(?:function|const|let|type|interface|class) ([$\w]+)/.exec(
+                        line,
+                    );
+                if (member) {
+                    declared.push(`${namespace}.${member[1]}`);
+                }
+            }
+        }
+        expect(declared.length).toBeGreaterThan(0);
+        const undocumented = [...new Set(declared)].filter(
+            (name) => target(name) === null,
+        );
+        expect(undocumented).toEqual([]);
+    });
+
     test('a type entry exists for every target an alias names', () => {
         for (const alias of Object.values(DOCS_ALIASES)) {
             expect(target(alias.name), alias.name).not.toBeNull();
@@ -98,9 +125,14 @@ describe('every DSL name has docs', () => {
             name: '$lpf',
             symbolType: 'module',
         });
-        expect(target('$mi.ChorusOutputsOf')).toEqual(
-            target('ChorusOutputsOf'),
-        );
+        expect(target('$mi.ChorusOutputsOf')).toEqual({
+            name: '$mi.chorus',
+            symbolType: 'module',
+        });
+        expect(target('$tr808.HiHatOutputs')).toEqual({
+            name: '$tr808.hiHat',
+            symbolType: 'module',
+        });
         expect(target('_clockOutputs')).toEqual({
             name: '$clock',
             symbolType: 'module',

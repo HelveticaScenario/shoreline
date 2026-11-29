@@ -12,10 +12,9 @@ export const KEYFRAMES_SHORTCUTS: { keys: string; action: string }[] = [
         keys: 'Ctrl-drag a handle',
     },
     {
-        action: "Smooth, keeping that handle's length",
+        action: "Keep the curve smooth, leaving the other handle's length",
         keys: 'Ctrl+Shift-drag a handle',
     },
-    { action: 'Pen mode on or off', keys: 'B' },
     { action: 'Paint steps or ramps', keys: 'Drag in pen mode' },
     { action: 'Deselect, or close this help', keys: 'Esc' },
 ];

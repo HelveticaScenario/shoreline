@@ -14,15 +14,13 @@ import { scopeBufferKeyFromLane } from '../app/oscilloscope';
 import { InlinePanelHost } from '../inlinePanel/InlinePanelHost';
 import { EQ_PANEL_HEIGHT } from './EqPanel';
 import { renderEqPanel } from './eqPanelRender';
-import { cancelTimers } from '../inlinePanel/codeWriter';
-import { previousModuleId } from '../inlinePanel/panelSetup';
+import { editable } from '../inlinePanel/codeWriter';
 import { flushCode } from './eqCodeWriter';
 import { type EqSectionView, isPerLane, sectionLists } from './eqPanelModel';
 import { addLane, removeLane, selectLane } from './eqLaneOps';
 import {
     addSection,
     changeSection,
-    editable,
     removeSection,
     replayChanges,
     revertSection,
@@ -37,11 +35,7 @@ import {
     shapeOf,
     shownLists,
 } from './eqPanelRuntime';
-import {
-    type EqPanelSetup,
-    createEqPanelSetup,
-    disposeEqPanelSetup,
-} from './eqPanelSetup';
+import { type EqPanelSetup, createEqPanelSetup } from './eqPanelSetup';
 import { SpectrumAnalyzer } from './eqSpectrum';
 
 export interface EqPanelControllerDeps {
@@ -102,30 +96,7 @@ export class EqPanelController
 
     /** Make `setup` the live panel set (its patch run has applied). */
     commit(setup: EqPanelSetup): void {
-        for (const panel of this.panels.values()) {
-            flushCode(this, panel, true);
-            cancelTimers(panel);
-        }
-        if (this.setup && this.setup !== setup) {
-            disposeEqPanelSetup(this.setup);
-        }
-        this.setup = setup;
-
-        const previous = new Map(
-            [...this.panels.values()].map((p) => [p.def.moduleId, p]),
-        );
-        const next = new Map<string, PanelRuntime>();
-        setup.defs.forEach((def, index) => {
-            const params = setup.params.get(def.moduleId);
-            if (!params) {
-                return;
-            }
-            const prevId = previousModuleId(setup, def.moduleId);
-            const prev = prevId === null ? undefined : previous.get(prevId);
-            if (prev) {
-                previous.delete(prevId!);
-            }
-            const panel = prev ?? this.newPanel(def);
+        this.commitPanels(setup, (panel, def, index, params) => {
             const lists = sectionLists(params);
             const lane = panel.lane < lists.length ? panel.lane : 0;
             const sameShape = shapeOf(panel.params) === shapeOf(params);
@@ -165,9 +136,7 @@ export class EqPanelController
                 replayChanges(this, panel, since);
             }
             panel.changeLog.clear();
-            next.set(def.key, panel);
         });
-        this.replacePanels(next, previous.values());
 
         void this.deps
             .getSampleRate()
@@ -230,17 +199,11 @@ export class EqPanelController
         }));
     }
 
-    dispose(): void {
-        for (const panel of this.panels.values()) {
-            flushCode(this, panel, true);
-            cancelTimers(panel);
-        }
-        this.disposeHost();
-        disposeEqPanelSetup(this.setup);
-        this.setup = null;
+    protected flushPanel(panel: PanelRuntime): void {
+        flushCode(this, panel, true);
     }
 
-    private newPanel(def: EqPanelDef): PanelRuntime {
+    protected newPanel(def: EqPanelDef): PanelRuntime {
         const frameListeners = new Set<() => void>();
         const panel: PanelRuntime = {
             callbacks: {

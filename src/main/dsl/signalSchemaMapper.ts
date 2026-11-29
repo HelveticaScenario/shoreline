@@ -74,9 +74,6 @@ export function buildSignalMapper(
                 mapper: build(branch, depth + 1),
                 tuple: isTuple(branch) ? branch : null,
             }));
-            const literals = union.flatMap((branch) =>
-                literalsOf(branch, defs),
-            );
             if (branches.every((b) => b.mapper === null)) {
                 return null;
             }
@@ -86,10 +83,6 @@ export function buildSignalMapper(
                     1,
             );
             return (value, path, map) => {
-                // A branch naming the value, like `'step'`, takes it as is.
-                if (literals.includes(value)) {
-                    return value;
-                }
                 // A tuple branch applies to an array of exactly its length
                 // whose array-typed slots hold arrays; any other value is a
                 // plain signal.
@@ -116,24 +109,6 @@ export function buildSignalMapper(
         return null;
     };
     return build(schema, 0);
-}
-
-/** The values an enum or const branch names. */
-function literalsOf(
-    branch: JsonSchema,
-    defs: Record<string, JsonSchema> | undefined,
-): unknown[] {
-    const node =
-        typeof branch.$ref === 'string'
-            ? defs?.[branch.$ref.replace('#/$defs/', '')]
-            : branch;
-    if (!node) {
-        return [];
-    }
-    if (Array.isArray(node.enum)) {
-        return node.enum as unknown[];
-    }
-    return 'const' in node ? [node.const] : [];
 }
 
 function tupleFits(tuple: JsonSchema, value: unknown): boolean {
