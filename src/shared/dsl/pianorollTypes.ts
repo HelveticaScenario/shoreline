@@ -10,6 +10,8 @@ export interface PianorollConfig {
     range?: [string | number, string | number];
     /** How many bars a signal's roll looks back. */
     history?: number;
+    /** Draw the exact pitch as a line over the notes. */
+    trace?: boolean;
 }
 
 export type PianorollColor = 'single' | 'rainbow';
@@ -51,6 +53,8 @@ export interface PianorollDef {
     range: [number, number] | null;
     /** Bars a signal roll looks back, and a pattern roll's page when it has no loop to show. */
     history: number;
+    /** Whether the roll draws the exact pitch over its notes. */
+    trace: boolean;
     pattern: PianorollPatternData | null;
     sourceLocation?: { line: number; column: number };
 }
@@ -64,4 +68,16 @@ export interface PianorollLiveState {
      */
     notes: [number, number, number, number | null, number][];
     chords: [number, number, string][];
+    /** Each voice's lowest and highest exact pitch per bin, when traced. */
+    trace?: PianorollTrace;
+}
+
+/** A roll's exact pitch, binned like its notes. */
+export interface PianorollTrace {
+    /** Where the first bin starts, in bars. */
+    first: number;
+    /** Bars each bin spans. */
+    width: number;
+    /** Per voice, `low, high` semitones from `c4` per bin, oldest first; null where a bin has none. */
+    lanes: (number | null)[][];
 }

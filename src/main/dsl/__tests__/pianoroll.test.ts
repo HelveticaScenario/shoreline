@@ -96,6 +96,21 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         ]);
     });
 
+    test('traces the exact pitch when asked', () => {
+        const traced = exec(
+            "lead: $sine($sine('c3').pianoroll({ trace: true }))",
+        );
+        const plain = exec("lead: $sine($sine('c3').pianoroll())");
+        const recorderOf = (result: DSLExecutionResult) =>
+            moduleOf(result, result.pianorolls[0].moduleId);
+        expect(traced.pianorolls[0].trace).toBe(true);
+        expect(recorderOf(traced).params.trace).toBe(true);
+        expect(recorderOf(plain).params.trace).toBeUndefined();
+        expect(() =>
+            exec("lead: $sine($sine('c3').pianoroll({ trace: 'yes' }))"),
+        ).toThrow(/trace is true or false/);
+    });
+
     test('takes a velocity of its own', () => {
         const result = exec(
             "lead: $sine($sine('c3').pianoroll({ velocity: $sine('1hz').range(0, 5) }))",

@@ -12,9 +12,17 @@ export interface PianorollSettings {
     color: PianorollColor;
     range: [number, number] | null;
     history: number;
+    trace: boolean;
 }
 
-const CONFIG_KEYS = new Set(['gate', 'velocity', 'color', 'range', 'history']);
+const CONFIG_KEYS = new Set([
+    'gate',
+    'velocity',
+    'color',
+    'range',
+    'history',
+    'trace',
+]);
 
 function semitoneOf(value: unknown): number {
     if (typeof value !== 'number' && typeof value !== 'string') {
@@ -36,7 +44,7 @@ export function pianorollSettings(config: PianorollConfig): PianorollSettings {
     for (const key of Object.keys(config)) {
         if (!CONFIG_KEYS.has(key)) {
             throw new Error(
-                `.pianoroll has no \`${key}\` option: it takes gate, velocity, color, range and history`,
+                `.pianoroll has no \`${key}\` option: it takes gate, velocity, color, range, history and trace`,
             );
         }
     }
@@ -68,5 +76,11 @@ export function pianorollSettings(config: PianorollConfig): PianorollSettings {
             `pianoroll history is a number of bars above 0, got ${JSON.stringify(history)}`,
         );
     }
-    return { color, history, range };
+    const trace = config.trace ?? false;
+    if (typeof trace !== 'boolean') {
+        throw new Error(
+            `pianoroll trace is true or false, got ${JSON.stringify(trace)}`,
+        );
+    }
+    return { color, history, range, trace };
 }

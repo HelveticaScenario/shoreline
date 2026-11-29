@@ -25,6 +25,15 @@ export interface RollChord {
     time: RollTime;
 }
 
+/** One voice's exact pitch, a `low, high` pair of semitones per bin. */
+export interface RollTrace {
+    /** Where the first bin starts, in bars from the window's start. */
+    start: number;
+    /** Bars each bin spans. */
+    width: number;
+    spans: (number | null)[];
+}
+
 /** A bar line on the ruler. */
 export interface RollBar {
     /** Which bar of the clock this is, counted from 0. */
@@ -45,6 +54,7 @@ export interface RollFrame {
     bars: RollBar[];
     notes: RollNote[];
     chords: RollChord[];
+    trace: RollTrace[];
     /** Lowest and highest semitone from `c4` shown. */
     low: number;
     high: number;
@@ -218,6 +228,22 @@ function barLines(
     return bars;
 }
 
+/** The voices' traces in a window whose start lies `from` bars into the clock. */
+function tracesOf(
+    live: PianorollLiveState | undefined,
+    from: number,
+): RollTrace[] {
+    const trace = live?.trace;
+    if (!trace) {
+        return [];
+    }
+    return trace.lanes.map((spans) => ({
+        spans,
+        start: trace.first - from,
+        width: trace.width,
+    }));
+}
+
 /** How far `from` lies past the bar line before it. */
 function phaseOf(from: number): number {
     return from - Math.floor(from);
@@ -300,6 +326,7 @@ export function patternFrame(
         notes,
         phase: phaseOf(from),
         playhead: now,
+        trace: tracesOf(live, bars - now),
     };
 }
 
@@ -340,5 +367,6 @@ export function signalFrame(
         notes,
         phase: phaseOf(from),
         playhead: null,
+        trace: tracesOf(live, from),
     };
 }

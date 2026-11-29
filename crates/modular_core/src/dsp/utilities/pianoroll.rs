@@ -65,6 +65,10 @@ struct PianorollParams {
     #[serde(default = "default_history")]
     #[deserr(default = default_history())]
     history: f64,
+    #[input("record the exact pitch too, for the line drawn over the notes")]
+    #[serde(default)]
+    #[deserr(default)]
+    trace: bool,
 }
 
 impl PianorollParams {
@@ -118,6 +122,30 @@ fn quantize_velocity(volts: f32) -> u8 {
         .clamp(0.0, f32::from(FULL_VELOCITY)) as u8
 }
 
+/// The lowest and highest exact pitch in a bin, in semitones from `c4`;
+/// NaN when the bin has none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Span {
+    low: f32,
+    high: f32,
+}
+
+impl Span {
+    const EMPTY: Self = Self {
+        low: f32::NAN,
+        high: f32::NAN,
+    };
+
+    fn include(&mut self, semitones: f32) {
+        if self.low.is_nan() || semitones < self.low {
+            self.low = semitones;
+        }
+        if self.high.is_nan() || semitones > self.high {
+            self.high = semitones;
+        }
+    }
+}
+
 struct PianorollLane {
     gate: SchmittTrigger,
     /// The semitone and velocity of the note the voice is sounding.
@@ -125,6 +153,9 @@ struct PianorollLane {
     /// A ring of bins indexed by slice modulo [`ROLL_BINS`]. Boxed and built
     /// on the main thread, so the audio thread never allocates.
     bins: Box<[Bin; ROLL_BINS]>,
+    /// The exact pitch through each bin, slot for slot with `bins`, when the
+    /// roll traces it.
+    trace: Box<[Span; ROLL_BINS]>,
 }
 
 impl Default for PianorollLane {
@@ -133,6 +164,7 @@ impl Default for PianorollLane {
             gate: SchmittTrigger::default(),
             open: None,
             bins: Box::new([Bin::EMPTY; ROLL_BINS]),
+            trace: Box::new([Span::EMPTY; ROLL_BINS]),
         }
     }
 }
@@ -141,6 +173,7 @@ impl PianorollLane {
     fn clear(&mut self) {
         self.open = None;
         self.bins.fill(Bin::EMPTY);
+        self.trace.fill(Span::EMPTY);
     }
 }
 
@@ -235,9 +268,11 @@ impl Pianoroll {
         self.state.index = index;
         let lanes = self.lanes();
         for (voice, lane) in self.lane_state.iter_mut().take(lanes).enumerate() {
-            if let Some((semitone, velocity)) = lane.open {
-                for held in skipped.clone() {
-                    lane.bins[held.rem_euclid(ROLL_BINS as i64) as usize] = Bin {
+            for held in skipped.clone() {
+                let slot = held.rem_euclid(ROLL_BINS as i64) as usize;
+                lane.trace[slot] = Span::EMPTY;
+                if let Some((semitone, velocity)) = lane.open {
+                    lane.bins[slot] = Bin {
                         index: held,
                         semitone,
                         velocity,
@@ -269,12 +304,17 @@ impl Pianoroll {
                 }
                 _ => false,
             };
-            let bin = &mut lane.bins[index.rem_euclid(ROLL_BINS as i64) as usize];
+            let slot = index.rem_euclid(ROLL_BINS as i64) as usize;
+            let bin = &mut lane.bins[slot];
             if bin.index != index {
                 *bin = Bin {
                     index,
                     ..Bin::EMPTY
                 };
+                lane.trace[slot] = Span::EMPTY;
+            }
+            if self.params.trace {
+                lane.trace[slot].include(semitones as f32);
             }
             if let Some((semitone, velocity)) = lane.open {
                 if started || bin.flags & SOUNDING == 0 {
@@ -310,15 +350,23 @@ impl crate::types::StatefulModule for Pianoroll {
         out.playhead = self.state.playhead;
         out.width = width;
         out.first = first;
-        for (lane, row) in self
+        out.traced = self.params.trace;
+        for ((lane, row), spans) in self
             .lane_state
             .iter()
             .zip(out.bins.iter_mut())
+            .zip(out.trace.iter_mut())
             .take(out.lanes)
         {
-            for (i, slot) in row.iter_mut().enumerate() {
+            for (i, (slot, span)) in row.iter_mut().zip(spans.iter_mut()).enumerate() {
                 let index = first + i as i64;
-                let bin = lane.bins[index.rem_euclid(ROLL_BINS as i64) as usize];
+                let at = index.rem_euclid(ROLL_BINS as i64) as usize;
+                let bin = lane.bins[at];
+                *span = if bin.index == index && out.traced {
+                    lane.trace[at]
+                } else {
+                    Span::EMPTY
+                };
                 *slot = if bin.index == index {
                     LiveBin {
                         semitone: bin.semitone,
@@ -360,6 +408,9 @@ pub struct PianorollLive {
     first: i64,
     /// Built on the main thread with room for every voice.
     bins: Box<[[LiveBin; ROLL_BINS]; MAX_ROLL_LANES]>,
+    /// Whether the roll traces the exact pitch into `trace`.
+    traced: bool,
+    trace: Box<[[Span; ROLL_BINS]; MAX_ROLL_LANES]>,
 }
 
 impl Default for PianorollLive {
@@ -370,6 +421,8 @@ impl Default for PianorollLive {
             width: 0.0,
             first: 0,
             bins: Box::new([[LiveBin::EMPTY; ROLL_BINS]; MAX_ROLL_LANES]),
+            traced: false,
+            trace: Box::new([[Span::EMPTY; ROLL_BINS]; MAX_ROLL_LANES]),
         }
     }
 }
@@ -427,6 +480,39 @@ fn notes_of(live: &PianorollLive) -> Vec<BinnedNote> {
     notes
 }
 
+/// Hundredths of a semitone, the finest a trace is drawn at.
+fn cents(semitones: f32) -> Value {
+    if semitones.is_nan() {
+        Value::Null
+    } else {
+        json!((f64::from(semitones) * 100.0).round() / 100.0)
+    }
+}
+
+/// `{ first, width, lanes: [[low, high, …]] }`: each voice's lowest and
+/// highest pitch per bin, oldest first, null where it has none; the first
+/// bin starts at `first` bars and each spans `width`.
+fn trace_json(live: &PianorollLive) -> Value {
+    let lanes: Vec<Value> = live
+        .trace
+        .iter()
+        .take(live.lanes)
+        .map(|spans| {
+            Value::Array(
+                spans
+                    .iter()
+                    .flat_map(|span| [cents(span.low), cents(span.high)])
+                    .collect(),
+            )
+        })
+        .collect();
+    json!({
+        "first": live.first as f64 * live.width,
+        "width": live.width,
+        "lanes": lanes,
+    })
+}
+
 struct PianorollMeta;
 
 impl ModuleStateMeta for PianorollMeta {
@@ -458,11 +544,15 @@ impl ModuleStateMeta for PianorollMeta {
                 json!([lane, semitone, start, end, velocity])
             })
             .collect();
-        json!({
+        let mut json = json!({
             "playhead": live.playhead,
             "notes": notes,
             "chords": chords,
-        })
+        });
+        if live.traced {
+            json["trace"] = trace_json(live);
+        }
+        json
     }
 }
 
@@ -492,6 +582,7 @@ mod tests {
                 velocity: None,
                 playhead: Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(0.0)))),
                 history: HISTORY,
+                trace: false,
             },
             outputs,
             state: PianorollState::default(),
@@ -587,6 +678,32 @@ mod tests {
             velocities,
             vec![f64::from(quantize_velocity(1.25)) / 255.0, 1.0]
         );
+    }
+
+    #[test]
+    fn a_trace_keeps_each_bins_lowest_and_highest_pitch() {
+        let mut roll = make(1, false);
+        roll.params.trace = true;
+        // A pitch wavering inside the first bin, then holding in the next.
+        for (bar, semis) in [(0.0, 0.0), (0.01, 0.3), (0.02, -0.2), (0.0625, 1.0)] {
+            step(&mut roll, bar, semis / 12.0, 0.0);
+        }
+        let trace = &published(&roll)["trace"];
+        let row = trace["lanes"][0].as_array().unwrap();
+        let newest = row.len() - 2;
+        assert_eq!(
+            row[newest - 2..],
+            [json!(-0.2), json!(0.3), json!(1.0), json!(1.0)]
+        );
+        assert_eq!(row[0], Value::Null);
+        assert_eq!(trace["width"], json!(1.0 / 16.0));
+    }
+
+    #[test]
+    fn without_a_trace_the_poll_sends_none() {
+        let mut roll = make(1, false);
+        step(&mut roll, 0.0, 0.0, 0.0);
+        assert_eq!(published(&roll).get("trace"), None);
     }
 
     #[test]

@@ -29,6 +29,7 @@ function patternDef(overrides: Partial<PianorollDef> = {}): PianorollDef {
             ribbonOffset: 0,
         },
         range: null,
+        trace: false,
         ...overrides,
     };
 }
@@ -159,6 +160,25 @@ describe('signalFrame', () => {
             [7, 8, 'now'],
         ]);
         expect(frame.current).toEqual({ name: 'e4', notes: ['e4'] });
+    });
+
+    test('places the trace in the window', () => {
+        const frame = signalFrame(def, {
+            chords: [],
+            notes: [],
+            playhead: 12,
+            trace: { first: 4, lanes: [[0.1, 0.4, null, null]], width: 0.5 },
+        });
+        expect(frame.trace).toEqual([
+            { spans: [0.1, 0.4, null, null], start: 0, width: 0.5 },
+        ]);
+        const pattern = patternFrame(patternDef(), 5.5, {
+            chords: [],
+            notes: [],
+            playhead: 5.5,
+            trace: { first: 4.5, lanes: [[0, 0]], width: 0.5 },
+        });
+        expect(pattern.trace[0].start).toBe(0);
     });
 
     test('a sounding stack shows its chord', () => {

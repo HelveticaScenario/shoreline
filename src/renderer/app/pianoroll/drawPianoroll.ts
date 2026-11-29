@@ -25,6 +25,7 @@ export interface RollColors {
     line: string;
     barLine: string;
     accent: string;
+    trace: string;
 }
 
 /** The theme's colours for rolls, read once per frame. */
@@ -37,6 +38,7 @@ export function readRollColors(): RollColors {
         barLine: read('--border-default', '#2a2a2a'),
         blackKey: read('--bg-secondary', '#111111'),
         line: read('--border-subtle', '#222222'),
+        trace: read('--text-bright', '#ffffff'),
     };
 }
 
@@ -128,6 +130,37 @@ export function drawPianoroll(
         } else {
             ctx.fillStyle = color;
             ctx.fillRect(x, y, width, height);
+        }
+    }
+    ctx.globalAlpha = 1;
+
+    // The exact pitch: centred on a key's row when in tune. Each bin spans
+    // its lowest to highest pitch, stretched to meet the bin before it, so a
+    // pitch moving faster than a bin still draws one unbroken line.
+    const pitchY = (semitone: number) =>
+        Math.min(h, Math.max(0, (high - semitone + 0.5) * rowHeight));
+    const thickness = px(1.5);
+    ctx.fillStyle = colors.trace;
+    ctx.globalAlpha = 0.85;
+    for (const trace of frame.trace) {
+        const binWidth = Math.max(px(1), xOf(trace.width));
+        let previous: [number, number] | null = null;
+        for (let i = 0; i * 2 < trace.spans.length; i++) {
+            const lowest = trace.spans[i * 2];
+            const highest = trace.spans[i * 2 + 1];
+            if (lowest === null || highest === null) {
+                previous = null;
+                continue;
+            }
+            const x = xOf(trace.start + i * trace.width);
+            const top = Math.max(highest, previous?.[0] ?? highest);
+            const bottom = Math.min(lowest, previous?.[1] ?? lowest);
+            previous = [lowest, highest];
+            if (x + binWidth < 0 || x > w) {
+                continue;
+            }
+            const y = pitchY(top) - thickness / 2;
+            ctx.fillRect(x, y, binWidth, pitchY(bottom) - y + thickness / 2);
         }
     }
     ctx.globalAlpha = 1;

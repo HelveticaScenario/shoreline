@@ -79,6 +79,7 @@ export interface RecordOptions {
     gate?: PolySignal;
     velocity?: PolySignal;
     history: number;
+    trace?: true;
 }
 
 /**
@@ -106,6 +107,9 @@ export function resolvePianorolls(
         // has been heard once the loop has played through.
         const history = pattern?.loopLength ?? settings.history;
         const options: RecordOptions = { history };
+        if (settings.trace) {
+            options.trace = true;
+        }
         if (gate !== undefined) {
             options.gate = gate;
         }

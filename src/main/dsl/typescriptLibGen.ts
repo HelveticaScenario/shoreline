@@ -718,6 +718,8 @@ interface PianorollConfig {
   range?: [Note | number, Note | number];
   /** Bars a signal's roll looks back (default 8) */
   history?: number;
+  /** Draw the exact pitch as a line over the notes: centred on a key when in tune, below it when flat (default false) */
+  trace?: boolean;
 }
 
 /**
