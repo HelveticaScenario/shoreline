@@ -272,6 +272,9 @@ export interface CurrentAudioState {
   fallbackWarning?: string
 }
 
+/** Bars a piano roll looks back when `history` is unset. */
+export const DEFAULT_PIANOROLL_HISTORY: number
+
 /**
  * Derive the output lane count for a module from its params JSON.
  *
@@ -392,6 +395,12 @@ export interface HostInfo {
   name: string
 }
 
+/** Voices a piano roll records. */
+export const MAX_PIANOROLL_LANES: number
+
+/** Longest repeat, in bars, a pattern's piano roll shows whole. */
+export const MAX_SHOWN_REPEAT: number
+
 /** Number of video tap slots the engine publishes. */
 export const MAX_VIDEO_TAPS: number
 
@@ -400,6 +409,9 @@ export interface MidiInputInfo {
   name: string
   index: number
 }
+
+/** Shortest history a piano roll takes, in bars. */
+export const MIN_PIANOROLL_HISTORY: number
 
 /**
  * Per-module audio-thread profile sample. `self_ns` excludes time spent

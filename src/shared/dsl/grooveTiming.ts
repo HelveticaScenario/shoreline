@@ -1,3 +1,5 @@
+import { mod } from './sliderUnits';
+
 /** Groove template; mirrors Rust `GrooveTemplate` (camelCase). */
 export interface GrooveTemplate {
     timing: number[];
@@ -31,8 +33,7 @@ function hashBipolar(seed: bigint, index: bigint): number {
 /** Where grid step `k` of `template` sits, in steps of straight time. */
 function breakpoint(template: GrooveTemplate, k: number): number {
     const { timing, amount = 1, random = 0, seed = 0 } = template;
-    const n = timing.length;
-    let offset = amount * timing[((k % n) + n) % n];
+    let offset = amount * timing[mod(k, timing.length)];
     if (random !== 0) {
         const salted = (BigInt(seed) << 32n) | 0x5eedn;
         offset += random * hashBipolar(salted, BigInt.asUintN(64, BigInt(k)));

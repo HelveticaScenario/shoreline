@@ -105,9 +105,24 @@ export function snapVoltsToSemitone(volts: number): number {
  * same midi rounding as snapVoltsToSemitone, so parsing the returned name
  * yields exactly the snapped volts.
  */
+/** `x` wrapped into `[0, n)`. */
+export function mod(x: number, n: number): number {
+    return ((x % n) + n) % n;
+}
+
+/** A semitone's place in its octave, 0 for C. */
+export function pitchClass(semitone: number): number {
+    return mod(semitone, 12);
+}
+
+/** Whether a semitone falls on a black key: one spelled with a sharp. */
+export function isBlackKey(semitone: number): boolean {
+    return SHARP_NAMES[pitchClass(semitone)].endsWith('#');
+}
+
 export function voltsToNoteName(volts: number): string {
     const midi = Math.round(volts * 12 + 60);
-    const name = SHARP_NAMES[((midi % 12) + 12) % 12];
+    const name = SHARP_NAMES[pitchClass(midi)];
     const octave = Math.floor(midi / 12) - 1;
     return `${name}${octave}`;
 }

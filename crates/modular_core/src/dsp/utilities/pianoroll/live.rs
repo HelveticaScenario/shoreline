@@ -14,36 +14,43 @@ use crate::dsp::utilities::chord_naming::chord_spans;
 /// as it stands, the newest bin holding slice `newest`.
 #[derive(Clone)]
 pub struct PianorollLive {
-    pub(super) lanes: usize,
     pub(super) playhead: f64,
     /// Bars each bin spans.
     pub(super) width: f64,
     pub(super) newest: i64,
-    /// Built on the main thread with room for every voice.
-    pub(super) bins: Box<[[Bin; ROLL_BINS]; MAX_ROLL_LANES]>,
-    /// Whether `trace` holds the exact pitch.
+    /// The recorder's clear count the rings were copied under.
+    pub(super) generation: u64,
+    /// One ring per voice, with room built on the main thread for every voice
+    /// a roll records, so the audio thread resizes without allocating.
+    pub(super) bins: Vec<[Bin; ROLL_BINS]>,
+    /// Whether `trace` holds the exact pitch, a ring per voice.
     pub(super) traced: bool,
-    pub(super) trace: Box<[[Span; ROLL_BINS]; MAX_ROLL_LANES]>,
+    pub(super) trace: Vec<[Span; ROLL_BINS]>,
+    /// Whether the poll names notes and chords.
+    pub(super) notes: bool,
 }
 
 impl Default for PianorollLive {
     fn default() -> Self {
         Self {
-            lanes: 0,
             playhead: f64::NAN,
             width: 0.0,
             newest: 0,
-            bins: Box::new([[Bin::EMPTY; ROLL_BINS]; MAX_ROLL_LANES]),
+            generation: u64::MAX,
+            bins: Vec::with_capacity(MAX_ROLL_LANES),
             traced: false,
-            trace: Box::new([[Span::EMPTY; ROLL_BINS]; MAX_ROLL_LANES]),
+            trace: Vec::with_capacity(MAX_ROLL_LANES),
+            notes: true,
         }
     }
 }
 
 impl ModuleLiveState for PianorollLive {
     fn reset(&mut self) {
-        self.lanes = 0;
+        self.bins.clear();
+        self.trace.clear();
         self.playhead = f64::NAN;
+        self.generation = u64::MAX;
     }
 
     fn clone_box(&self) -> Box<dyn ModuleLiveState> {
@@ -79,7 +86,8 @@ impl PianorollLive {
             let slot = Self::slot(index);
             let bin = self.bins[lane][slot];
             if bin.index == index {
-                (bin, self.trace[lane][slot])
+                let span = self.trace.get(lane).map_or(Span::EMPTY, |t| t[slot]);
+                (bin, span)
             } else {
                 (Bin::EMPTY, Span::EMPTY)
             }
@@ -98,7 +106,7 @@ fn notes_of(live: &PianorollLive) -> Vec<BinnedNote> {
     let mut notes = Vec::new();
     let first = live.first();
     let time = |i: usize| (first + i as i64) as f64 * live.width;
-    for lane in 0..live.lanes {
+    for lane in 0..live.bins.len() {
         let mut open: Option<(i16, f64)> = None;
         for (i, (bin, _)) in live.window(lane).enumerate() {
             let sounding = bin.flags & SOUNDING != 0;
@@ -123,24 +131,34 @@ fn notes_of(live: &PianorollLive) -> Vec<BinnedNote> {
 
 /// Hundredths of a semitone, the finest a trace is drawn at.
 fn cents(semitones: f32) -> Value {
-    if semitones.is_nan() {
-        Value::Null
-    } else {
-        json!((f64::from(semitones) * 100.0).round() / 100.0)
-    }
+    json!((f64::from(semitones) * 100.0).round() / 100.0)
 }
 
-/// `{ first, width, lanes: [[low, high, …]] }`: each voice's lowest and
-/// highest pitch per bin, oldest first, null where it has none; the first
-/// bin starts at `first` bars and each spans `width`.
+/// `{ first, width, lanes }`: each voice's exact pitch as runs of bins that
+/// hold one, `[bin, low, high, low, high, …]` from bin `bin` of the window;
+/// the window's first bin starts at `first` bars and each spans `width`.
 fn trace_json(live: &PianorollLive) -> Value {
-    let lanes: Vec<Value> = (0..live.lanes)
+    let lanes: Vec<Value> = (0..live.trace.len())
         .map(|lane| {
-            Value::Array(
-                live.window(lane)
-                    .flat_map(|(_, span)| [cents(span.low), cents(span.high)])
-                    .collect(),
-            )
+            let mut runs: Vec<Value> = Vec::new();
+            let mut run: Vec<Value> = Vec::new();
+            for (i, (_, span)) in live.window(lane).enumerate() {
+                if span.low.is_nan() {
+                    if !run.is_empty() {
+                        runs.push(Value::Array(std::mem::take(&mut run)));
+                    }
+                    continue;
+                }
+                if run.is_empty() {
+                    run.push(json!(i));
+                }
+                run.push(cents(span.low));
+                run.push(cents(span.high));
+            }
+            if !run.is_empty() {
+                runs.push(Value::Array(run));
+            }
+            Value::Array(runs)
         })
         .collect();
     json!({
@@ -163,7 +181,11 @@ impl ModuleStateMeta for PianorollMeta {
         if !live.playhead.is_finite() {
             return json!({ "playhead": null, "notes": [], "chords": [] });
         }
-        let notes = notes_of(live);
+        let notes = if live.notes {
+            notes_of(live)
+        } else {
+            Vec::new()
+        };
         let spans: Vec<(f64, f64, i32)> = notes
             .iter()
             .map(|&(_, semitone, start, end)| {

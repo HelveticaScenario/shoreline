@@ -63,7 +63,7 @@
     top: 0;
     bottom: 0;
     box-sizing: border-box;
-    padding-left: 4px;
+    padding-left: var(--pianoroll-cell-padding);
     border-left: 1px solid var(--border-default);
     overflow: hidden;
     white-space: nowrap;
@@ -72,7 +72,11 @@
 .pianoroll-now {
     position: absolute;
     top: 0;
-    right: 4px;
+    right: 0;
+    box-sizing: border-box;
+    width: var(--pianoroll-now-width);
+    padding-right: var(--pianoroll-cell-padding);
+    text-align: right;
 }
 
 .pianoroll-chord {
@@ -179,23 +183,20 @@
     overflow: hidden;
 }
 
+/* A long name or note list wraps rather than being cut short. */
 .pianoroll-current {
     color: var(--text-bright);
     font-size: 18px;
     font-weight: 700;
     line-height: 1.2;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
 .pianoroll-current-notes {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
 .pianoroll-facts {
     margin-top: auto;
-    white-space: nowrap;
+    white-space: pre;
 }
