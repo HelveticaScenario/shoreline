@@ -60,8 +60,9 @@ describe('patternFrame', () => {
     test('numbers bar lines by their place in the loop', () => {
         const frame = patternFrame(patternDef(), 5.5);
         expect(frame.bars).toEqual([
-            { at: 0.5, label: '2' },
-            { at: 1.5, label: '1' },
+            { at: -0.5, bar: 4, label: '1' },
+            { at: 0.5, bar: 5, label: '2' },
+            { at: 1.5, bar: 6, label: '1' },
         ]);
     });
 
@@ -89,7 +90,7 @@ describe('patternFrame', () => {
         expect(frame.length).toBe(8);
         expect(frame.playhead).toBe(4);
         expect(frame.notes).toHaveLength(0);
-        expect(frame.bars[0]).toEqual({ at: 0, label: '6' });
+        expect(frame.bars[0]).toEqual({ at: 0, bar: 5, label: '6' });
     });
 
     test('fits the keys to the notes, an octave at least', () => {
@@ -128,7 +129,7 @@ describe('signalFrame', () => {
         });
         expect(frame.length).toBe(8);
         expect(frame.playhead).toBeNull();
-        expect(frame.bars[0]).toEqual({ at: 0, label: '5' });
+        expect(frame.bars[0]).toEqual({ at: 0, bar: 4, label: '5' });
         expect(frame.notes.map((n) => [n.start, n.end, n.time])).toEqual([
             [5, 6, 'past'],
             [7, 8, 'now'],

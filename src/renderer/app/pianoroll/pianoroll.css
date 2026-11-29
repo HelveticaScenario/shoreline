@@ -59,8 +59,10 @@
     position: absolute;
     top: 0;
     bottom: 0;
+    box-sizing: border-box;
     padding-left: 4px;
     border-left: 1px solid var(--border-default);
+    overflow: hidden;
     white-space: nowrap;
 }
 
@@ -82,7 +84,7 @@
     color: var(--text-muted);
 }
 
-.pianoroll-chord-name {
+.pianoroll-label {
     display: inline-block;
     max-width: 100%;
     overflow: hidden;

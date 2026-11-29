@@ -24,7 +24,9 @@ export interface RollChord {
 
 /** A bar line on the ruler. */
 export interface RollBar {
-    /** Bars from the window's start. */
+    /** Which bar of the clock this is, counted from 0. */
+    bar: number;
+    /** Bars from the window's start; the first may lie before it. */
     at: number;
     label: string;
 }
@@ -137,16 +139,17 @@ function stackLanes(
     return lanes;
 }
 
-/** The bar lines of a window from `from` to `from + length`, labelled by `label`. */
+/** The bars of a window from `from` to `from + length`, labelled by `label`. */
 function barLines(
     from: number,
     length: number,
     label: (bar: number) => string,
 ): RollBar[] {
     const bars: RollBar[] = [];
-    // Bars before the clock's first have no number.
-    for (let bar = Math.max(0, Math.ceil(from)); bar <= from + length; bar++) {
-        bars.push({ at: bar - from, label: label(bar) });
+    // The bar the window starts inside is included, so its number stays in
+    // view; bars before the clock's first have no number.
+    for (let bar = Math.max(0, Math.floor(from)); bar <= from + length; bar++) {
+        bars.push({ at: bar - from, bar, label: label(bar) });
     }
     return bars;
 }

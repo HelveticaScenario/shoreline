@@ -15,8 +15,8 @@ const BAR_LABEL_WIDTH = 28;
 /** Room the ruler keeps clear for `now` at its right end, in CSS px. */
 const NOW_LABEL_WIDTH = 36;
 
-/** A chord name's padding and border inside its chord, in CSS px. */
-const CHORD_NAME_INSET = 5;
+/** A label's padding and border inside its cell, in CSS px. */
+const LABEL_INSET = 5;
 
 /** Black keys by pitch class. */
 const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
@@ -45,8 +45,41 @@ function sizePool<T extends HTMLElement>(
     }
 }
 
-function percent(at: number, length: number): string {
-    return `${(at / length) * 100}%`;
+/** A strip cell holding a label that can slide along it. */
+function labelCell(className: string): HTMLDivElement {
+    const el = document.createElement('div');
+    el.className = className;
+    const label = document.createElement('span');
+    label.className = 'pianoroll-label';
+    el.appendChild(label);
+    return el;
+}
+
+/**
+ * Lay `cell` from `left` to `left + width` px in its strip and give it
+ * `text`. The label rides the strip's left edge until the cell's end pushes
+ * it off; one longer than the whole cell stays put and is cut short.
+ * `look` names what sets the label's width, so it is measured again only
+ * when that changes.
+ */
+function placeLabel(
+    cell: HTMLDivElement,
+    left: number,
+    width: number,
+    text: string,
+    look: string,
+): void {
+    const label = cell.firstElementChild as HTMLSpanElement;
+    cell.style.left = `${left}px`;
+    cell.style.width = `${width}px`;
+    if (label.dataset.look !== look) {
+        label.textContent = text;
+        label.dataset.look = look;
+        label.dataset.width = String(label.scrollWidth);
+    }
+    const slide = width - LABEL_INSET - Number(label.dataset.width);
+    label.style.transform =
+        slide > 0 ? `translateX(${Math.min(Math.max(0, -left), slide)}px)` : '';
 }
 
 /**
@@ -144,27 +177,23 @@ export class PianorollChrome {
     }
 
     private updateRuler(frame: RollFrame): void {
-        const width = this.grid.clientWidth;
-        const every = Math.max(
-            1,
-            Math.ceil(BAR_LABEL_WIDTH / (width / frame.length || 1)),
-        );
-        const barWidth = width / frame.length;
+        const barWidth = this.grid.clientWidth / frame.length;
+        // Thinned so each number has room; a number spans the bars up to the
+        // next one.
+        const every = Math.max(1, Math.ceil(BAR_LABEL_WIDTH / (barWidth || 1)));
+        const right =
+            frame.length * barWidth -
+            (frame.playhead === null ? NOW_LABEL_WIDTH : 0);
         const bars = frame.bars.filter(
-            (bar, i) =>
-                i % every === 0 &&
-                (frame.playhead !== null ||
-                    (frame.length - bar.at) * barWidth >= NOW_LABEL_WIDTH),
+            (bar) => bar.bar % every === 0 && bar.at * barWidth < right,
         );
-        sizePool(this.barPool, bars.length, this.ruler, () => {
-            const el = document.createElement('div');
-            el.className = 'pianoroll-bar';
-            return el;
-        });
+        sizePool(this.barPool, bars.length, this.ruler, () =>
+            labelCell('pianoroll-bar'),
+        );
         bars.forEach((bar, i) => {
-            const el = this.barPool[i];
-            el.style.left = percent(bar.at, frame.length);
-            el.textContent = bar.label;
+            const left = bar.at * barWidth;
+            const width = Math.min(every * barWidth, right - left);
+            placeLabel(this.barPool[i], left, width, bar.label, bar.label);
         });
         this.now.textContent = frame.playhead === null ? 'now' : '';
     }
@@ -176,42 +205,24 @@ export class PianorollChrome {
         const chords = frame.chords.filter(
             (c) => c.end > 0 && c.start < frame.length,
         );
-        sizePool(this.chordPool, chords.length, this.chordStrip, () => {
-            const el = document.createElement('div');
-            el.className = 'pianoroll-chord';
-            const name = document.createElement('span');
-            name.className = 'pianoroll-chord-name';
-            el.appendChild(name);
-            return el;
-        });
+        sizePool(this.chordPool, chords.length, this.chordStrip, () =>
+            labelCell('pianoroll-chord'),
+        );
         const barWidth = this.chordStrip.clientWidth / frame.length;
         chords.forEach((chord, i) => {
-            const el = this.chordPool[i];
-            const name = el.firstElementChild as HTMLSpanElement;
-            // The chord keeps its whole extent, past the strip's edges if it
-            // runs past them, so its name can slide along it.
-            const left = chord.start * barWidth;
-            const width = (chord.end - chord.start) * barWidth;
-            el.style.left = `${left}px`;
-            el.style.width = `${width}px`;
-            el.dataset.time = chord.time;
-            el.title = chord.name;
-            // Measured again when the text or its weight changes.
-            const look = `${chord.time}:${chord.name}`;
-            if (name.dataset.look !== look) {
-                name.textContent = chord.name;
-                name.dataset.look = look;
-                name.dataset.width = String(name.scrollWidth);
-            }
-            // The name rides the strip's left edge until the chord's end
-            // pushes it off; one longer than the whole chord stays put and
-            // is cut short.
-            const room = width - CHORD_NAME_INSET;
-            const slide = room - Number(name.dataset.width);
-            name.style.transform =
-                slide > 0
-                    ? `translateX(${Math.min(Math.max(0, -left), slide)}px)`
-                    : '';
+            const cell = this.chordPool[i];
+            cell.dataset.time = chord.time;
+            cell.title = chord.name;
+            // A chord keeps its whole extent, past the strip's edges if it
+            // runs past them, so its name can slide along it. Its weight
+            // follows its time, so that changes the name's width too.
+            placeLabel(
+                cell,
+                chord.start * barWidth,
+                (chord.end - chord.start) * barWidth,
+                chord.name,
+                `${chord.time}:${chord.name}`,
+            );
         });
     }
 }
