@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.5.2 — November 29, 2026
+
+### Improved
+
+- Keeping `.wet(...)` on the line of the effect it mixes can be turned off with **Keep .wet() on the line of the effect it mixes** in the Formatter settings.
+
+### Fixed
+
+- The "Add slider" and other control quick fixes lay out the code they change exactly the way Format Document does, on track lines like `bass: $saw('c2')` too, following the Formatter's quote style (backticks included) and keeping `.wet()` on the line of the effect it mixes.
+
+## v0.5.1 — November 29, 2026
+
+### New
+
+- New `$comb` filter: a delay tuned to a pitch that rings at it and its harmonics. Use it to tune noise and drums to notes, pluck strings from clicks, or flange; `feedback` sets how long it rings (negative for a hollow, odd-harmonic tone), `damp` darkens each repeat, and `evenRing: true` makes every note ring for the same time.
+
+### Fixed
+
+- Autocomplete suggestions, hover docs and signature help no longer sometimes show every entry twice until the app is restarted.
+
 ## v0.5.0 — November 28, 2026
 
 ### Breaking
