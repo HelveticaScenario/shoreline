@@ -9,8 +9,8 @@ import {
     QuickInfoAdapter,
     SignatureHelpAdapter,
     SuggestAdapter,
-} from 'monaco-editor/esm/vs/language/typescript/languageFeatures.js';
-import { ICommandService } from 'monaco-editor/esm/vs/platform/commands/common/commands.service.js';
+} from '@codingame/monaco-vscode-standalone-typescript-language-features/languages/features/typescript/languageFeatures.js';
+import { ICommandService } from '@codingame/monaco-vscode-api/vscode/vs/platform/commands/common/commands.service';
 import type {
     JSDocTagInfo,
     SignatureHelpItem,

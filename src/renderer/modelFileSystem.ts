@@ -55,5 +55,5 @@ export function registerModelFileSystem(): IDisposable {
         async delete() {},
         async rename() {},
         async writeFile() {},
-    } as never);
+    });
 }

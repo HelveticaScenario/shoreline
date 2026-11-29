@@ -103,9 +103,9 @@ import { startMonaco } from './monacoSetup';
 import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
 import { disableReplacedJavascriptProviders } from './components/monaco/bundledProviders';
 
-// Suppress Monaco Editor's harmless "Canceled" errors that occur during
-// Normal operations like dismissing the "Go to Symbol" dialog with Escape.
-// These must be registered early before React/webpack error overlays catch them.
+// The editor rejects with a harmless "Canceled" during normal operations, such
+// as dismissing Go to Symbol with Escape. These capture-phase listeners swallow
+// it before any other error handler sees it.
 window.addEventListener(
     'error',
     (event) => {
@@ -116,7 +116,7 @@ window.addEventListener(
         }
     },
     true,
-); // Use capture phase to intercept before other handlers
+);
 
 window.addEventListener(
     'unhandledrejection',

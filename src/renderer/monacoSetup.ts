@@ -58,7 +58,5 @@ export async function startMonaco(): Promise<Monaco> {
             onTypeFormattingEdits: false,
         });
     }
-    // The language namespaces live in their own packages; plain Monaco
-    // exposes them on its root.
     return { ...editorApi, css, json, typescript };
 }
