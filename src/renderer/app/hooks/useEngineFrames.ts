@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent } from 'react';
 import type { VuMeterFrame } from '@modular/core';
 import type { TransportSnapshot } from '../../../shared/ipcTypes';
 import electronAPI from '../../electronAPI';
+import { fetchModuleStates } from '../moduleStates';
 import { scopeBufferKeyToString } from '../oscilloscope';
 import type { ScopeFrames } from '../scopeCanvases';
 import { setTransport, useTransportLinkEnabled } from '../transportStore';
@@ -72,9 +73,7 @@ export function useEngineFrames({
             pollMeters
                 ? electronAPI.synthesizer.getVuMeters()
                 : Promise.resolve([]),
-            pollModuleStates
-                ? electronAPI.synthesizer.getModuleStates()
-                : Promise.resolve(null),
+            pollModuleStates ? fetchModuleStates() : Promise.resolve(null),
         ]),
     );
     const deliver = useEffectEvent(onFrame);

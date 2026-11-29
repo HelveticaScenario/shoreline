@@ -1551,6 +1551,22 @@ pub fn validate_patch_graph(
 // Re-export for use in audio.rs
 pub(crate) use params_cache::deserialize_params;
 
+/// Voices a piano roll records.
+#[napi]
+pub const MAX_PIANOROLL_LANES: u32 = modular_core::dsp::utilities::pianoroll::MAX_ROLL_LANES as u32;
+
+/// Shortest history a piano roll takes, in bars.
+#[napi]
+pub const MIN_PIANOROLL_HISTORY: f64 = modular_core::dsp::utilities::pianoroll::MIN_HISTORY;
+
+/// Bars a piano roll looks back when `history` is unset.
+#[napi]
+pub const DEFAULT_PIANOROLL_HISTORY: f64 = modular_core::dsp::utilities::pianoroll::DEFAULT_HISTORY;
+
+/// Longest repeat, in bars, a pattern's piano roll shows whole.
+#[napi]
+pub const MAX_SHOWN_REPEAT: u32 = modular_core::dsp::seq::pianoroll::MAX_REPEAT as u32;
+
 /// One note of a pattern's piano roll, in the pattern's cycles.
 #[napi(object)]
 pub struct PianorollPatternNote {

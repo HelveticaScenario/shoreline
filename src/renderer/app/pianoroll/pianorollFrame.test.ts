@@ -186,6 +186,19 @@ describe('patternFrame', () => {
         ]);
     });
 
+    test('a note whose voice is taken as it starts is not drawn', () => {
+        const def = patternDef({ lanes: 2 });
+        const frame = patternFrame(def, 0.5);
+        const now = frame.notes.filter((n) => n.time === 'now');
+        expect(now).toHaveLength(2);
+    });
+
+    test('fits the keys to every note of the period, so they hold still', () => {
+        const early = patternFrame(patternDef(), 0.25);
+        const later = patternFrame(patternDef(), 1.75);
+        expect([early.low, early.high]).toEqual([later.low, later.high]);
+    });
+
     test('fits the keys to the notes, an octave at least', () => {
         const frame = patternFrame(patternDef(), 0.5);
         expect(frame.high - frame.low).toBeGreaterThanOrEqual(12);
@@ -232,16 +245,16 @@ describe('signalFrame', () => {
             chords: [],
             notes: [],
             playhead: 12,
-            trace: { first: 4, lanes: [[0.1, 0.4, null, null]], width: 0.5 },
+            trace: { first: 4, lanes: [[[0, 0.1, 0.4]]], width: 0.5 },
         });
         expect(frame.trace).toEqual([
-            { spans: [0.1, 0.4, null, null], start: 0, width: 0.5 },
+            { runs: [[0, 0.1, 0.4]], start: 0, width: 0.5 },
         ]);
         const rolled = patternFrame(patternDef(), 5.5, {
             chords: [],
             notes: [],
             playhead: 5.5,
-            trace: { first: 4.5, lanes: [[0, 0]], width: 0.5 },
+            trace: { first: 4.5, lanes: [[[0, 0, 0]]], width: 0.5 },
         });
         expect(rolled.trace[0].start).toBe(0);
     });

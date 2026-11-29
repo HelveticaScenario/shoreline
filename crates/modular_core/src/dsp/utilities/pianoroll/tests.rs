@@ -19,6 +19,7 @@ fn make(lanes: usize, gated: bool) -> Pianoroll {
             playhead: Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(0.0)))),
             history: HISTORY,
             trace: false,
+            notes: true,
         },
         outputs,
         state: PianorollState::default(),
@@ -104,14 +105,80 @@ fn a_trace_keeps_each_bins_lowest_and_highest_pitch() {
         step(&mut roll, bar, semis / 12.0, 0.0);
     }
     let trace = &published(&roll)["trace"];
-    let row = trace["lanes"][0].as_array().unwrap();
-    let newest = row.len() - 2;
-    assert_eq!(
-        row[newest - 2..],
-        [json!(-0.2), json!(0.3), json!(1.0), json!(1.0)]
-    );
-    assert_eq!(row[0], Value::Null);
+    let first = ROLL_BINS - 2;
+    assert_eq!(trace["lanes"][0], json!([[first, -0.2, 0.3, 1.0, 1.0]]));
     assert_eq!(trace["width"], json!(1.0 / 16.0));
+}
+
+#[test]
+fn the_trace_follows_only_sounding_notes() {
+    let mut roll = make(1, true);
+    roll.params.trace = true;
+    step(&mut roll, 0.0, 0.0, 5.0);
+    step(&mut roll, 0.0625, 0.0, 0.0);
+    step(&mut roll, 0.125, 0.0, 5.0);
+    let first = ROLL_BINS - 3;
+    assert_eq!(
+        published(&roll)["trace"]["lanes"][0],
+        json!([[first, 0.0, 0.0], [first + 2, 0.0, 0.0]])
+    );
+}
+
+#[test]
+fn a_small_rewind_keeps_what_was_recorded() {
+    let mut roll = make(1, true);
+    step(&mut roll, 3.0, 0.0, 5.0);
+    step(&mut roll, 3.5, 0.0, 5.0);
+    step(&mut roll, 3.499, 0.0, 5.0);
+    step(&mut roll, 3.75, 0.0, 0.0);
+    assert_eq!(notes(&roll), vec![(0, 3.0, Some(3.75))]);
+}
+
+#[test]
+fn publishing_bit_by_bit_matches_publishing_whole() {
+    let mut roll = make(2, true);
+    roll.params.trace = true;
+    let mut live = PianorollLive::default();
+    for i in 0..4000 {
+        let bar = f64::from(i) * 0.01;
+        let restart: f64 = if i == 2500 { -24.0 } else { 0.0 };
+        let gate = if i % 7 < 4 { 5.0 } else { 0.0 };
+        step(
+            &mut roll,
+            bar + restart.max(-bar),
+            (i % 5) as f32 / 12.0,
+            gate,
+        );
+        roll.write_module_state(&mut live);
+    }
+    assert_eq!(PianorollMeta.build_json(&live), published(&roll));
+}
+
+#[test]
+fn a_trace_only_roll_names_no_notes() {
+    let mut roll = make(1, true);
+    roll.params.trace = true;
+    roll.params.notes = false;
+    step(&mut roll, 0.0, 0.0, 5.0);
+    step(&mut roll, 0.5, 0.0, 5.0);
+    let json = published(&roll);
+    assert_eq!(json["notes"], json!([]));
+    assert_eq!(json["chords"], json!([]));
+    assert!(!json["trace"]["lanes"][0].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_wide_gate_records_only_the_pitchs_voices() {
+    let mut roll = make(3, true);
+    roll.params.gate = Some(PolySignal::poly(&[
+        Signal::Volts(5.0),
+        Signal::Volts(5.0),
+        Signal::Volts(5.0),
+    ]));
+    roll.update(48_000.0);
+    let mut live = PianorollLive::default();
+    roll.write_module_state(&mut live);
+    assert_eq!(live.bins.len(), 1);
 }
 
 #[test]

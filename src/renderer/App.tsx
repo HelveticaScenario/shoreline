@@ -47,13 +47,14 @@ import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
 import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
+import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import { useTheme } from './themes/ThemeContext';
 import type { EditorBuffer } from './types/editor';
 
 const createEqController = () =>
     new EqPanelController({
-        getModuleStates: () => electronAPI.synthesizer.getModuleStates(),
+        getModuleStates: fetchModuleStates,
         getSampleRate: () => electronAPI.synthesizer.getSampleRate(),
         setModuleParam: (moduleId, moduleType, params) =>
             electronAPI.synthesizer.setModuleParam(
@@ -65,7 +66,7 @@ const createEqController = () =>
 
 const createKeyframesController = () =>
     new KeyframesPanelController({
-        getModuleStates: () => electronAPI.synthesizer.getModuleStates(),
+        getModuleStates: fetchModuleStates,
         setModuleParam: (moduleId, moduleType, params) =>
             electronAPI.synthesizer.setModuleParam(
                 moduleId,
@@ -218,9 +219,12 @@ function App() {
             patch.settleQueuedUpdate(transport);
         },
         pollMeters: isMixerVisible,
+        // Only a roll shown in the open file draws module states.
         pollModuleStates: patchUi.scopeViews.some(
             (view) =>
-                view.pianoroll?.kind === 'signal' || view.pianoroll?.trace,
+                view.file === activeBufferId &&
+                view.decorationIndex !== null &&
+                (view.pianoroll?.kind === 'signal' || view.pianoroll?.trace),
         ),
         running: isClockRunning,
     });

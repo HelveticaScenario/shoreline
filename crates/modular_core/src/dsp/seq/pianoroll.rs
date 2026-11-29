@@ -5,8 +5,9 @@ use super::seq::SeqParams;
 use super::seq_value::SeqValue;
 use crate::dsp::utilities::chord_naming::{ChordSpan, chord_spans};
 
-/// Longest repeat, in cycles, searched for in a ribbon longer than it.
-const MAX_REPEAT: usize = 32;
+/// Longest repeat, in cycles, searched for in a ribbon; a roll shows a
+/// repeat this long or shorter whole.
+pub const MAX_REPEAT: usize = 32;
 
 /// Most notes a roll takes from one ribbon; a pattern with more is drawn from
 /// what it plays instead.
@@ -96,16 +97,12 @@ pub fn pattern_roll(params: &SeqParams) -> Option<PatternRoll> {
     })
 }
 
-/// The fewest whole cycles after which every baked cycle repeats, when the
-/// ribbon is longer than [`MAX_REPEAT`] cycles, starts on a cycle and holds a
-/// whole number of repeats, so the repeat runs unbroken across its wrap.
+/// The fewest whole cycles, at most [`MAX_REPEAT`], after which every baked
+/// cycle repeats, when the ribbon starts on a cycle and holds a whole number
+/// of repeats, so the repeat runs unbroken across its wrap.
 fn repeat_length(by_cycle: &[Vec<PatternNote>], offset: f64, length: f64) -> Option<f64> {
     let cycles = length as usize;
-    if length <= MAX_REPEAT as f64
-        || offset.fract() != 0.0
-        || length.fract() != 0.0
-        || by_cycle.len() < cycles
-    {
+    if offset.fract() != 0.0 || length.fract() != 0.0 || by_cycle.len() < cycles {
         return None;
     }
     let keys: Vec<CycleKey> = by_cycle[..cycles]
@@ -171,6 +168,14 @@ mod tests {
         let got = roll("<c3:M7 a2:m7 d3:m9 g2:7^1>", None).unwrap();
         let names: Vec<_> = got.chords.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, vec!["c3:M7", "a2:m7", "d3:m9", "g2:7^1"]);
+    }
+
+    #[test]
+    fn a_short_ribbon_holds_its_shortest_repeat() {
+        let got = roll("c3 e3", Some((0.0, 8.0))).unwrap();
+        assert_eq!(got.period, 1.0);
+        let got = roll("<c3 e3 g3>", Some((0.0, 8.0))).unwrap();
+        assert_eq!(got.period, 8.0);
     }
 
     #[test]

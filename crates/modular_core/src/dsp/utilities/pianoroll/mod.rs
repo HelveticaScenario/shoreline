@@ -3,6 +3,9 @@
 //! bars, one per slice of the bar clock, so what it holds is bounded however
 //! fast the signal moves. The main thread turns the bins into notes and names
 //! what sounds on poll.
+//!
+//! The DSL inserts one for each `.pianoroll()` that records what plays, and
+//! for a pattern's roll that traces its pitch.
 
 mod live;
 #[cfg(test)]
@@ -32,10 +35,21 @@ pub const MAX_ROLL_LANES: usize = 16;
 const NEW_NOTE_DISTANCE: f64 = 0.6;
 
 /// Shortest history, in bars, so a bin always has a width.
-const MIN_HISTORY: f64 = 1.0 / 64.0;
+pub const MIN_HISTORY: f64 = 1.0 / 64.0;
+
+/// Bars a roll looks back when `history` is unset.
+pub const DEFAULT_HISTORY: f64 = 8.0;
+
+/// How far, in bars, the playhead may step back without the clock having
+/// started over: clock sync and patch swaps nudge it back by less.
+const REWIND_TOLERANCE: f64 = 1.0 / 16.0;
 
 fn default_history() -> f64 {
-    8.0
+    DEFAULT_HISTORY
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[params]
@@ -68,6 +82,10 @@ struct PianorollParams {
     #[serde(default)]
     #[deserr(default)]
     trace: bool,
+    #[input("publish the notes and chords; off when only the trace is drawn")]
+    #[serde(default = "default_true")]
+    #[deserr(default = default_true())]
+    notes: bool,
 }
 
 #[derive(Outputs, JsonSchema)]
@@ -164,6 +182,9 @@ struct PianorollState {
     history: f64,
     /// Bins per bar, from `history`.
     bins_per_bar: f64,
+    /// Counts the times the bins were cleared, so a publish knows to copy
+    /// them whole.
+    generation: u64,
 }
 
 impl Default for PianorollState {
@@ -172,7 +193,8 @@ impl Default for PianorollState {
             playhead: f64::NAN,
             index: i64::MIN,
             history: f64::NAN,
-            bins_per_bar: ROLL_BINS as f64 / default_history(),
+            bins_per_bar: ROLL_BINS as f64 / DEFAULT_HISTORY,
+            generation: 0,
         }
     }
 }
@@ -180,6 +202,7 @@ impl Default for PianorollState {
 impl PianorollState {
     fn clear(&mut self, lanes: &mut [PianorollLane]) {
         self.index = i64::MIN;
+        self.generation += 1;
         for lane in lanes {
             lane.clear();
         }
@@ -189,7 +212,7 @@ impl PianorollState {
 const PIANOROLL_DOCS: ModuleDocs = ModuleDocs {
     summary: "Notes for the piano roll",
     description: "Records the notes a pitch signal plays for the editor's piano roll. The DSL \
-                  inserts one for each `.pianoroll()` on a signal.",
+                  inserts one for each `.pianoroll()` that records what plays or traces its pitch.",
     categories: &[ReferenceCategory::Utility],
     sections: &[],
     examples: &[DocExample {
@@ -220,8 +243,11 @@ pub struct Pianoroll {
 }
 
 impl Pianoroll {
+    /// The voices recorded: the pitch's, however wide the gate.
     fn lanes(&self) -> usize {
-        self.lane_count()
+        self.params
+            .pitch
+            .lanes()
             .min(self.lane_state.len())
             .min(MAX_ROLL_LANES)
     }
@@ -233,7 +259,7 @@ impl Pianoroll {
             .as_ref()
             .map_or(0.0, LaneSum::get_value_f64);
         // The clock started over: what came before no longer lines up.
-        if now < self.state.playhead {
+        if now < self.state.playhead - REWIND_TOLERANCE {
             self.state.clear(&mut self.lane_state);
         }
         self.state.playhead = now;
@@ -289,7 +315,7 @@ impl Pianoroll {
                 };
                 lane.trace[slot] = Span::EMPTY;
             }
-            if self.params.trace && semitones.is_finite() {
+            if self.params.trace && sounding {
                 lane.trace[slot].include(semitones as f32);
             }
             if let Some(open) = lane.open {
@@ -315,32 +341,44 @@ impl crate::types::PatchUpdateHandler for Pianoroll {
 
 impl crate::types::StatefulModule for Pianoroll {
     /// Publish each voice's ring of bins as it stands; the main thread reads
-    /// them oldest first.
+    /// them oldest first. Only the bins written since the last publish are
+    /// copied, unless the rings were cleared or the clock stepped back.
     fn write_module_state(&self, out: &mut dyn ModuleLiveState) {
         let Some(out) = out.as_any_mut().downcast_mut::<PianorollLive>() else {
             return;
         };
-        out.lanes = self.lanes();
+        let lanes = self.lanes();
+        let traced = self.params.trace;
+        let newest = (self.state.playhead * self.state.bins_per_bar).floor() as i64;
+        let whole = out.generation != self.state.generation
+            || out.bins.len() != lanes
+            || out.traced != traced
+            || newest < out.newest
+            || newest - out.newest >= ROLL_BINS as i64;
+        let since = out.newest;
         out.playhead = self.state.playhead;
         out.width = 1.0 / self.state.bins_per_bar;
-        out.newest = (self.state.playhead * self.state.bins_per_bar).floor() as i64;
-        out.traced = self.params.trace;
-        for (lane, row) in self
-            .lane_state
-            .iter()
-            .zip(out.bins.iter_mut())
-            .take(out.lanes)
-        {
-            row.copy_from_slice(&lane.bins[..]);
-        }
-        if out.traced {
-            for (lane, row) in self
-                .lane_state
-                .iter()
-                .zip(out.trace.iter_mut())
-                .take(out.lanes)
-            {
-                row.copy_from_slice(&lane.trace[..]);
+        out.newest = newest;
+        out.generation = self.state.generation;
+        out.traced = traced;
+        out.notes = self.params.notes;
+        out.bins.resize(lanes, [Bin::EMPTY; ROLL_BINS]);
+        out.trace
+            .resize(if traced { lanes } else { 0 }, [Span::EMPTY; ROLL_BINS]);
+        let slots = |index: i64| index.rem_euclid(ROLL_BINS as i64) as usize;
+        for (voice, lane) in self.lane_state.iter().take(lanes).enumerate() {
+            if whole {
+                out.bins[voice].copy_from_slice(&lane.bins[..]);
+                if traced {
+                    out.trace[voice].copy_from_slice(&lane.trace[..]);
+                }
+                continue;
+            }
+            for slot in (since..=newest).map(slots) {
+                out.bins[voice][slot] = lane.bins[slot];
+                if traced {
+                    out.trace[voice][slot] = lane.trace[slot];
+                }
             }
         }
     }

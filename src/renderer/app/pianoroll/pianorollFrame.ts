@@ -5,7 +5,7 @@ import {
     type PianorollLiveState,
     type PianorollPatternData,
 } from '../../../shared/dsl/pianorollTypes';
-import { voltsToNoteName } from '../../../shared/dsl/sliderUnits';
+import { mod, voltsToNoteName } from '../../../shared/dsl/sliderUnits';
 
 /** Where a note or chord stands against the playhead. */
 export type RollTime = 'past' | 'now' | 'next';
@@ -26,13 +26,14 @@ export interface RollChord {
     time: RollTime;
 }
 
-/** One voice's exact pitch, a `low, high` pair of semitones per bin. */
+/** One voice's exact pitch, binned. */
 export interface RollTrace {
     /** Where the first bin starts, in bars from the window's start. */
     start: number;
     /** Bars each bin spans. */
     width: number;
-    spans: (number | null)[];
+    /** Runs of bins with a pitch: `[bin, low, high, low, high, …]`. */
+    runs: number[][];
 }
 
 /** Everything one drawing of a roll shows, in bars from the window's start. */
@@ -43,6 +44,8 @@ export interface RollFrame {
     from: number;
     /** The number shown over clock bar `bar`. */
     barLabel: (bar: number) => string;
+    /** The bars the numbers count over before starting again, if they do. */
+    barPeriod: number | null;
     /** The playhead, for a pattern roll; a signal roll's now is its right edge. */
     playhead: number | null;
     notes: RollNote[];
@@ -58,24 +61,9 @@ export interface RollFrame {
 /** The smallest stretch of keys an auto-fitted roll shows. */
 const MIN_FITTED_SPAN = 12;
 
-const BLACK_KEYS = new Set([1, 3, 6, 8, 10]);
-
-/** A semitone's place in its octave, 0 for C. */
-export function pitchClass(semitone: number): number {
-    return ((semitone % 12) + 12) % 12;
-}
-
-export function isBlackKey(semitone: number): boolean {
-    return BLACK_KEYS.has(pitchClass(semitone));
-}
-
 /** A semitone from `c4` named as mini-notation writes it (`f#3`). */
 export function noteName(semitone: number): string {
     return voltsToNoteName(semitone / 12);
-}
-
-function mod(x: number, n: number): number {
-    return ((x % n) + n) % n;
 }
 
 function timeOf(start: number, end: number, now: number): RollTime {
@@ -88,7 +76,7 @@ function timeOf(start: number, end: number, now: number): RollTime {
 /** The keys a roll shows: its pinned range, or the notes' with a key spare each side. */
 function fitRange(
     pinned: [number, number] | null,
-    notes: RollNote[],
+    notes: { semitone: number }[],
 ): [number, number] {
     if (pinned) {
         return pinned;
@@ -135,8 +123,8 @@ function tracesOf(
     if (!trace) {
         return [];
     }
-    return trace.lanes.map((spans) => ({
-        spans,
+    return trace.lanes.map((runs) => ({
+        runs,
         start: trace.first - from,
         width: trace.width,
     }));
@@ -306,7 +294,8 @@ export function patternFrame(
     for (const { note, start: at, end: until } of placed) {
         const start = at - from;
         const end = until - from;
-        if (end > 0 && start < length) {
+        // A note whose voice was taken as it started never sounds.
+        if (end > start && end > 0 && start < length) {
             notes.push({
                 end,
                 lane: laid.lanes.get(note) ?? 0,
@@ -354,9 +343,11 @@ export function patternFrame(
         }
     });
 
-    const [low, high] = fitRange(def.range, notes);
+    // Every note of the period is known, so the keys hold still as it scrolls.
+    const [low, high] = fitRange(def.range, laid.notes);
     return {
         barLabel: (bar) => String(Math.floor(mod(bar, period)) + 1),
+        barPeriod: period,
         chords,
         current: currentAt(now, notes, chords),
         from,
@@ -397,6 +388,7 @@ export function signalFrame(
     const [low, high] = fitRange(def.range, notes);
     return {
         barLabel: (bar) => String(bar + 1),
+        barPeriod: null,
         chords,
         current: currentAt(length - 1e-9, notes, chords),
         from,

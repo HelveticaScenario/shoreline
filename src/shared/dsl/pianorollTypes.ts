@@ -1,36 +1,22 @@
 import type { PianorollPattern } from '@modular/core';
 import type { GrooveTemplate } from './grooveTiming';
 
-/** Options accepted by `.pianoroll()`. */
+/** Options accepted by `.pianoroll()`, documented in `PIANOROLL_OPTIONS`. */
 export interface PianorollConfig {
-    /**
-     * High while a note sounds; a sequencer's own gate when unset. Setting
-     * it on a pattern draws what plays rather than the pattern.
-     */
     gate?: unknown;
-    /** One accent colour for every voice, or a hue per voice. */
     color?: PianorollColor;
-    /** The lowest and highest note shown, as notes or V/Oct volts. */
     range?: [string | number, string | number];
-    /**
-     * Bars a signal's roll looks back, and how wide a pattern's roll is when
-     * the pattern has no repeat short enough to show whole.
-     */
     history?: number;
-    /** Draw the exact pitch as a line over the notes. */
     trace?: boolean;
 }
 
 export type PianorollColor = 'single' | 'rainbow';
 
-/** Voices a roll records; any past these are left out. */
-export const MAX_PIANOROLL_LANES = 16;
-
-/** Longest repeat, in bars, a pattern roll shows whole. */
+/**
+ * Longest repeat, in bars, a pattern roll shows whole. The renderer bundles
+ * this module, so it mirrors the engine's limit rather than loading it.
+ */
 export const MAX_SHOWN_REPEAT = 32;
-
-/** Shortest history a roll takes, in bars. */
-export const MIN_PIANOROLL_HISTORY = 1 / 64;
 
 /**
  * A pattern's notes as the engine bakes them, in the pattern's cycles, with
@@ -85,6 +71,9 @@ export interface PianorollTrace {
     first: number;
     /** Bars each bin spans. */
     width: number;
-    /** Per voice, `low, high` semitones from `c4` per bin, oldest first; null where a bin has none. */
-    lanes: (number | null)[][];
+    /**
+     * Per voice, runs of bins with a pitch, oldest first: `[bin, low, high,
+     * low, high, …]`, semitones from `c4` from window bin `bin` on.
+     */
+    lanes: number[][][];
 }

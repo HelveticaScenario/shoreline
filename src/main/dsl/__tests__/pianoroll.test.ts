@@ -103,7 +103,7 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         ).toThrow(/trace is true or false/);
     });
 
-    test("a traced pattern's roll records its pitch over the loop", () => {
+    test("a traced pattern's roll traces the past half of its window, gated", () => {
         const result = exec(
             'lead: $saw($`<c3 e3>`.pianoroll({ trace: true }))',
         );
@@ -111,7 +111,34 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         expect(roll.kind).toBe('pattern');
         const recorder = moduleOf(result, roll.moduleId);
         expect(recorder.moduleType).toBe('_pianoroll');
-        expect(recorder.params.history).toBe(2);
+        expect(recorder.params.history).toBe(1);
+        expect(recorder.params.notes).toBe(false);
+        expect([recorder.params.gate].flat()).toEqual([
+            expect.objectContaining({ port: 'gate' }),
+        ]);
+    });
+
+    test("each voice takes its own module's gate", () => {
+        const source = `const a = $cycle($\`c3 c3\`, { playhead: $ramp('1hz') })
+const b = $cycle($\`e3 e3\`, { playhead: $ramp('1hz') })
+lead: $sine($c(a, b).pianoroll())`;
+        const result = exec(source);
+        const recorder = moduleOf(result, result.pianorolls[0].moduleId);
+        const gates = [recorder.params.gate].flat() as { module: string }[];
+        expect(gates.map((g) => g.module)).toEqual(
+            ([recorder.params.pitch].flat() as { module: string }[]).map(
+                (p) => p.module,
+            ),
+        );
+    });
+
+    test('errors in a gate name the call and its line', () => {
+        expect(() =>
+            exec("\n\nlead: $saw($`c3`.pianoroll({ gate: 'nope' }))"),
+        ).toThrow(/\.pianoroll: .*line 3/);
+        expect(() =>
+            exec("lead: $sine($sine('c3').pianoroll($sine('1hz')))"),
+        ).toThrow(/options object, not a signal/);
     });
 
     test('reads no single output of a sequencer', () => {

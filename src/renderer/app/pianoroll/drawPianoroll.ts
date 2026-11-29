@@ -1,10 +1,7 @@
 import type { PianorollColor } from '../../../shared/dsl/pianorollTypes';
-import {
-    isBlackKey,
-    pitchClass,
-    type RollFrame,
-    type RollTime,
-} from './pianorollFrame';
+import { isBlackKey, pitchClass } from '../../../shared/dsl/sliderUnits';
+import { readCssColor } from '../../inlinePanel/canvas';
+import type { RollFrame, RollTime } from './pianorollFrame';
 
 /** Bar width (CSS px) from which beats get lines of their own. */
 const MIN_BAR_WIDTH_FOR_BEATS = 40;
@@ -33,14 +30,12 @@ export interface RollColors {
 /** The theme's colours for rolls, read once per frame. */
 export function readRollColors(): RollColors {
     const styles = getComputedStyle(document.documentElement);
-    const read = (name: string, fallback: string) =>
-        styles.getPropertyValue(name).trim() || fallback;
     return {
-        accent: read('--accent-primary', '#4ec9b0'),
-        barLine: read('--border-default', '#2a2a2a'),
-        blackKey: read('--bg-secondary', '#111111'),
-        line: read('--border-subtle', '#222222'),
-        trace: read('--text-bright', '#ffffff'),
+        accent: readCssColor(styles, '--accent-primary', '#4ec9b0'),
+        barLine: readCssColor(styles, '--border-default', '#2a2a2a'),
+        blackKey: readCssColor(styles, '--bg-secondary', '#111111'),
+        line: readCssColor(styles, '--border-subtle', '#222222'),
+        trace: readCssColor(styles, '--text-bright', '#ffffff'),
     };
 }
 
@@ -48,11 +43,11 @@ function noteOpacity(time: RollTime): number {
     return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
 }
 
-/** Draw `frame`'s grid and notes on a roll canvas. */
+/** Draw `frame`'s grid and notes on a roll canvas, a line on each beat of a `beatsPerBar` bar. */
 export function drawPianoroll(
     canvas: HTMLCanvasElement,
     frame: RollFrame,
-    options: { color: PianorollColor; colors: RollColors },
+    options: { color: PianorollColor; colors: RollColors; beatsPerBar: number },
 ): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -83,7 +78,8 @@ export function drawPianoroll(
     }
 
     // Lines sit on the clock's bars and beats, so they travel with the notes.
-    const beats = w / length >= px(MIN_BAR_WIDTH_FOR_BEATS) ? 4 : 1;
+    const beats =
+        w / length >= px(MIN_BAR_WIDTH_FOR_BEATS) ? options.beatsPerBar : 1;
     const phase = frame.from - Math.floor(frame.from);
     for (let k = 0; k / beats - phase <= length; k++) {
         const at = k / beats - phase;
@@ -142,23 +138,26 @@ export function drawPianoroll(
     ctx.globalAlpha = 0.85;
     for (const trace of frame.trace) {
         const binWidth = Math.max(px(1), xOf(trace.width));
-        let previous: [number, number] | null = null;
-        for (let i = 0; i * 2 < trace.spans.length; i++) {
-            const lowest = trace.spans[i * 2];
-            const highest = trace.spans[i * 2 + 1];
-            if (lowest === null || highest === null) {
-                previous = null;
-                continue;
+        for (const [first, ...spans] of trace.runs) {
+            for (let i = 0; i * 2 < spans.length; i++) {
+                const lowest = spans[i * 2];
+                const highest = spans[i * 2 + 1];
+                const x = xOf(trace.start + (first + i) * trace.width);
+                const top =
+                    i > 0 ? Math.max(highest, spans[i * 2 - 2]) : highest;
+                const bottom =
+                    i > 0 ? Math.min(lowest, spans[i * 2 - 1]) : lowest;
+                if (x + binWidth < 0 || x > w) {
+                    continue;
+                }
+                const y = pitchY(top) - thickness / 2;
+                ctx.fillRect(
+                    x,
+                    y,
+                    binWidth,
+                    pitchY(bottom) - y + thickness / 2,
+                );
             }
-            const x = xOf(trace.start + i * trace.width);
-            const top = Math.max(highest, previous?.[0] ?? highest);
-            const bottom = Math.min(lowest, previous?.[1] ?? lowest);
-            previous = [lowest, highest];
-            if (x + binWidth < 0 || x > w) {
-                continue;
-            }
-            const y = pitchY(top) - thickness / 2;
-            ctx.fillRect(x, y, binWidth, pitchY(bottom) - y + thickness / 2);
         }
     }
     ctx.globalAlpha = 1;

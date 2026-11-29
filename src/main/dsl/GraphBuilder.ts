@@ -1994,6 +1994,11 @@ export class GraphBuilder implements ChainHost {
         config: PianorollConfig,
         sourceLocation?: { line: number; column: number },
     ): void {
+        if (isSignalValue(config)) {
+            throw new Error(
+                '.pianoroll takes an options object, not a signal: pass a gate as { gate: ... }',
+            );
+        }
         const settings = pianorollSettings(config);
         if (config.gate !== undefined && !isSignalValue(config.gate)) {
             throw new Error(

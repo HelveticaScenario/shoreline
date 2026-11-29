@@ -1,12 +1,17 @@
-import { deriveLaneCount, pianorollPattern } from '@modular/core';
-import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import {
+    deriveLaneCount,
     MAX_PIANOROLL_LANES,
     MAX_SHOWN_REPEAT,
-    type PianorollConfig,
-    type PianorollDef,
-    type PianorollPatternData,
+    pianorollPattern,
+} from '@modular/core';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
+import type {
+    PianorollConfig,
+    PianorollDef,
+    PianorollPatternData,
 } from '../../shared/dsl/pianorollTypes';
+import { isCableRef } from '../patchSimilarityRemap';
+import { lineSuffix } from './captureSourceLocation';
 import type { PianorollSettings } from './pianorollSettings';
 import {
     type GraphBuilder,
@@ -22,26 +27,16 @@ export interface PianorollRequest {
     sourceLocation?: { line: number; column: number };
 }
 
-/** A param holding one cable, as the patch stores it. */
-interface Cable {
-    type: 'cable';
-    module: string;
-    port: string;
-}
-
-function cableOf(param: unknown): Cable | null {
+/** The one cable a param holds, alone or as a one-lane array. */
+function cableOf(param: unknown) {
     const value = Array.isArray(param) && param.length === 1 ? param[0] : param;
-    return typeof value === 'object' &&
-        value !== null &&
-        (value as { type?: unknown }).type === 'cable'
-        ? (value as Cable)
-        : null;
+    return isCableRef(value) ? value : null;
 }
 
 /**
  * The groove a `$cycle` follows, when it can be known ahead: the global one
  * unless it takes a `$groove` of its own. Undefined when its groove comes
- * from anything else.
+ * from anything else, or from a `$groove` with a playhead of its own.
  */
 function grooveOf(
     builder: GraphBuilder,
@@ -93,22 +88,23 @@ function cyclePattern(
     return pattern && { ...pattern, groove };
 }
 
-/** The gate of the module `items` are the pitch of, when it has one. */
+/**
+ * The gate of the module each of `items` is the pitch of, lane for lane, when
+ * every one of those modules has a gate.
+ */
 function ownGate(
     builder: GraphBuilder,
     items: ModuleOutput[],
 ): ModuleOutput[] | undefined {
-    const id = items[0].moduleId;
-    if (!items.every((o) => o.moduleId === id)) {
-        return undefined;
-    }
-    const gate = builder
-        .schemaOf(id)
-        ?.outputs.find((o) => o.name === 'gate' && o.outputType === 'gate');
-    if (!gate || items.some((o) => o.portName === 'gate')) {
-        return undefined;
-    }
-    return items.map((o) => new ModuleOutput(builder, id, 'gate', o.lane));
+    const gates = items.map((o) =>
+        o.portName !== 'gate' &&
+        builder
+            .schemaOf(o.moduleId)
+            ?.outputs.some((g) => g.name === 'gate' && g.outputType === 'gate')
+            ? new ModuleOutput(builder, o.moduleId, 'gate', o.lane)
+            : undefined,
+    );
+    return gates.every((g) => g !== undefined) ? gates : undefined;
 }
 
 /** What a `_pianoroll` records besides the pitch. */
@@ -116,6 +112,7 @@ export interface RecordOptions {
     gate?: PolySignal;
     history: number;
     trace?: true;
+    notes?: false;
 }
 
 /**
@@ -131,38 +128,57 @@ export function resolvePianorolls(
 ): PianorollDef[] {
     return requests.map(({ items, config, settings, sourceLocation }) => {
         const pitch = items.map((o) => builder.resolvedOutput(o));
-        const options = (history: number): RecordOptions =>
-            settings.trace ? { history, trace: true } : { history };
+        // Built after the script has run, so an error names the call's line.
+        const recorder = (voices: ModuleOutput[], options: RecordOptions) => {
+            try {
+                return record(voices, options);
+            } catch (error) {
+                throw new Error(
+                    `.pianoroll: ${(error as Error).message}${lineSuffix(sourceLocation)}`,
+                    { cause: error },
+                );
+            }
+        };
         const pattern =
             config.gate === undefined ? cyclePattern(builder, pitch) : null;
         if (pattern) {
-            // The trace spans the window's past half.
             const shown =
                 pattern.period <= MAX_SHOWN_REPEAT
                     ? pattern.period
                     : settings.history;
+            // The trace spans the window's past half, and stops where the
+            // sequencer's gate does.
+            const trace = (): string =>
+                recorder(pitch, {
+                    gate: ownGate(builder, pitch),
+                    history: shown / 2,
+                    notes: false,
+                    trace: true,
+                });
             return {
                 ...settings,
                 kind: 'pattern',
                 lanes: pitch.length,
-                moduleId: settings.trace
-                    ? record(pitch, options(shown))
-                    : pitch[0].moduleId,
+                moduleId: settings.trace ? trace() : pitch[0].moduleId,
                 pattern,
                 sourceLocation,
             };
         }
+        const voices = pitch.slice(0, MAX_PIANOROLL_LANES);
         const gate =
-            (config.gate as PolySignal | undefined) ?? ownGate(builder, pitch);
-        const signalOptions = options(settings.history);
+            (config.gate as PolySignal | undefined) ?? ownGate(builder, voices);
+        const options: RecordOptions = { history: settings.history };
         if (gate !== undefined) {
-            signalOptions.gate = gate;
+            options.gate = gate;
+        }
+        if (settings.trace) {
+            options.trace = true;
         }
         return {
             ...settings,
             kind: 'signal',
-            lanes: Math.min(pitch.length, MAX_PIANOROLL_LANES),
-            moduleId: record(pitch, signalOptions),
+            lanes: voices.length,
+            moduleId: recorder(voices, options),
             pattern: null,
             sourceLocation,
         };
