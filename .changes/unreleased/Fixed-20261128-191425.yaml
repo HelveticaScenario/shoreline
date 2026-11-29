@@ -1,0 +1,3 @@
+kind: Fixed
+body: Autocomplete suggestions, hover docs and signature help no longer sometimes show every entry twice until the app is restarted.
+time: 2026-11-28T19:14:25.915563-05:00
