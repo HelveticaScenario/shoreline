@@ -1,3 +1,0 @@
-kind: Improved
-body: Keeping `.wet(...)` on the line of the effect it mixes can be turned off with **Keep .wet() on the line of the effect it mixes** in the Formatter settings.
-time: 2026-11-29T00:44:23.575371-05:00
