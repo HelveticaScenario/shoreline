@@ -20,13 +20,13 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => server.close());
 
-/** The sites in `source`; the server's text runs on past it, where none belong. */
+/** The sites in `source`. */
 async function collect(source: string): Promise<SignalSite[]> {
-    const sites = await server.session.signalSites(
+    return server.session.signalSites(
         await server.open(source),
+        source,
         tables,
     );
-    return sites.filter((site) => site.start < source.length);
 }
 
 /** Each site as `<text before the anchor>‹output›`, in source order. */
@@ -41,6 +41,17 @@ async function hints(source: string): Promise<string[]> {
 }
 
 describe('static resolution', () => {
+    test('a hint lands in the patch, past its inline bindings', async () => {
+        expect(
+            await hints('lead: $sine(seq := $`c e g`).amp($perc(seq))'),
+        ).toEqual([' := $`c e g`‹cv›', 'mp($perc(seq‹trig›']);
+    });
+
+    test('a binding is no place to write an output', async () => {
+        const [site] = await collect("$sine(seq := $('c e')).amp($perc(seq))");
+        expect(site).toMatchObject({ end: 21, insertable: false, start: 6 });
+    });
+
     test('a root variable resolves per input', async () => {
         expect(
             await hints(`const seq = $('c e g')\n$saw(seq).amp($perc(seq))`),
@@ -266,6 +277,9 @@ describe('agreement with the runtime', () => {
         `function f(s) {\n    return $delay(s, s, { feedback: s, feedbackCb: (m) => m.lpf(s) })\n}\nf($('0 1'))`,
         `function f(s) {\n    return $sine('c').delay(s).wet(s)\n}\nf($('0 1'))`,
         `const seq = $('[c,e] [g,b]')\nout: $perc(seq.slice(1))\nout2: $saw(seq.chunk(1)).amp($perc(seq[1]))\nout3: seq.slice(1).perc()`,
+        'lead: $sine(seq := $`c e g`).amp($perc(seq))',
+        "out: $saw(seq := $('c e'))\nout2: $sine(n: Pattern := $('g')).amp($perc(seq)).lpf(n)",
+        "function f(s) {\n    return $saw(v := s).amp($perc(v))\n}\nout: f($('c e'))",
     ];
 
     test.each(sources)('%s', async (source) => {

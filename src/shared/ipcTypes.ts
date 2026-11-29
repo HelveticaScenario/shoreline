@@ -545,8 +545,10 @@ export interface IPCHandlers {
         names: string[],
     ) => Promise<TrackKinds>;
     /** The signal sites of the server document at `uri`, as it has it. */
+    /** The signal sites of the patch `text`, open in the server at `uri`. */
     [IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]: (
         uri: string,
+        text: string,
     ) => Promise<SignalSite[]>;
 
     // Synthesizer operations

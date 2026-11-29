@@ -978,10 +978,12 @@ registerIPCHandler(
     (text, start, end, refactor, action, style) =>
         refactorService().edits(text, start, end, refactor, action, style),
 );
-registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri) => {
+registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri, text) => {
     const checker = await currentChecker();
     cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
-    return checker ? checker.signalSites(uri, cachedSignalSiteTables) : [];
+    return checker
+        ? checker.signalSites(uri, text, cachedSignalSiteTables)
+        : [];
 });
 registerIPCHandler('LANGUAGE_SERVICE_TRACK_KINDS', async (uri, names) => {
     const checker = await currentChecker();

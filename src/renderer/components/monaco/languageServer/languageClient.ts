@@ -349,7 +349,7 @@ export function startLanguageClient({
         getLocalRefactors: (fileName, ...rest) =>
             electronAPI.languageServer.refactors(textOf(fileName), ...rest),
         getSignalSites: async (fileName) => {
-            const length = textOf(fileName).length;
+            const text = textOf(fileName);
             const { client: running, toServer } = await ready;
             const uri = toServer(vscode.Uri.parse(fileName));
             // Main reads the server's checker over a connection of its own,
@@ -358,10 +358,7 @@ export function startLanguageClient({
             await running.sendRequest(DocumentSymbolRequest.type, {
                 textDocument: { uri },
             });
-            const sites = await electronAPI.languageServer.signalSites(uri);
-            // The server's text runs on past the patch with its
-            // declarations, where no site belongs.
-            return sites.filter((site) => site.start < length);
+            return electronAPI.languageServer.signalSites(uri, text);
         },
     });
 

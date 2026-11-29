@@ -26,7 +26,9 @@ import {
     templateBody,
 } from '../../shared/dsl/dollarQuotes';
 import {
+    type Desugared,
     desugarInlineBindings,
+    type InlineBinding,
     PatchOffsets,
 } from '../../shared/dsl/inlineBindings';
 import { analyzeTrackLabels } from '../../shared/dsl/trackLabels';
@@ -239,7 +241,10 @@ const INLINE_BINDING_CODE = 90003;
  * bindings hoisted (see inlineBindings.ts), then its labels and quotes read.
  */
 export function mapPatch(source: string) {
-    const desugared = desugarInlineBindings(ts, source);
+    return mapDesugaredPatch(source, desugarInlineBindings(ts, source));
+}
+
+function mapDesugaredPatch(source: string, desugared: Desugared) {
     const mapped = mapDesugared(desugared.text);
     const offsets = new PatchOffsets(desugared.segments);
     return {
@@ -298,4 +303,41 @@ export function runContentMapper(exit: (code: number) => void): void {
                 return null;
         }
     });
+}
+
+/** The TypeScript the server checks for a patch, and its offsets read back. */
+export interface PatchReading {
+    text: string;
+    /** The patch offset `offset` in `text` copies, or null for written text. */
+    toPatch(offset: number): number | null;
+    /** The patch itself. */
+    source: string;
+    bindings: InlineBinding[];
+}
+
+export function patchReading(source: string): PatchReading {
+    const desugared = desugarInlineBindings(ts, source);
+    const { mappings, text } = mapDesugaredPatch(source, desugared);
+    const ordered = [...mappings].sort((a, b) => a[0] - b[0]);
+    return {
+        bindings: desugared.bindings,
+        source,
+        text,
+        toPatch(offset) {
+            let low = 0;
+            let high = ordered.length - 1;
+            while (low <= high) {
+                const mid = (low + high) >> 1;
+                const [start, length, original] = ordered[mid];
+                if (offset < start) {
+                    high = mid - 1;
+                } else if (offset >= start + length) {
+                    low = mid + 1;
+                } else {
+                    return original + offset - start;
+                }
+            }
+            return null;
+        },
+    };
 }

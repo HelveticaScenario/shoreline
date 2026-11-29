@@ -15,6 +15,7 @@ import {
     isVariableStatement,
 } from 'typescript-7/ast/is';
 import type { TrackKinds } from '../../shared/ipcTypes';
+import { patchReading, type PatchReading } from './slContentMapper';
 import { TRACK_BINDING } from '../../shared/dsl/trackLabelBindings';
 import {
     type SignalSite,
@@ -156,13 +157,16 @@ export class CheckerSession {
     }
 
     /**
-     * The signal sites of the server document at `uri`, walked on a local
-     * parse of the text the server checks. The walk asks its questions of
-     * answers fetched so far; what it could not yet ask is fetched, and the
-     * walk runs again until it asks nothing new.
+     * The signal sites of the patch `text`, open in the server at `uri`,
+     * walked on a local parse of the TypeScript the server checks and read
+     * back as positions in `text`. The walk asks its questions of answers
+     * fetched so far; what it could not yet ask is fetched, and the walk runs
+     * again until it asks nothing new. A server that has not yet taken in
+     * `text` has no sites for it.
      */
     async signalSites(
         uri: string,
+        text: string,
         tables: SignalSiteTables,
     ): Promise<SignalSite[]> {
         const file = fileURLToPath(uri);
@@ -170,10 +174,14 @@ export class CheckerSession {
         try {
             const project = await snapshot.getDefaultProjectForFile(file);
             const remote = await project?.program.getSourceFile(file);
-            if (!project || !remote) {
+            const patch = patchReading(text);
+            if (!project || !remote || remote.text !== patch.text) {
                 return [];
             }
-            return await walkSignalSites(project, file, remote, tables);
+            return sitesInPatch(
+                await walkSignalSites(project, file, remote, tables),
+                patch,
+            );
         } finally {
             await snapshot.dispose();
         }
@@ -231,6 +239,57 @@ export class CheckerSession {
             await snapshot.dispose();
         }
     }
+}
+
+/** Offsets at which each line of `text` starts. */
+function lineStarts(text: string): number[] {
+    const starts = [0];
+    for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) {
+        starts.push(i + 1);
+    }
+    return starts;
+}
+
+/**
+ * `sites`, walked on the server's text, as positions in the patch; a site in
+ * text written for the patch has none.
+ */
+function sitesInPatch(
+    sites: SignalSite[],
+    reading: PatchReading,
+): SignalSite[] {
+    const serverLines = lineStarts(reading.text);
+    const patchLines = lineStarts(reading.source);
+    return sites.flatMap((site) => {
+        const start = reading.toPatch(site.start);
+        const last = reading.toPatch(site.end - 1);
+        const call = reading.toPatch(
+            serverLines[site.line - 1] + site.column - 1,
+        );
+        if (start === null || last === null || call === null) {
+            return [];
+        }
+        let line = 0;
+        while (line + 1 < patchLines.length && patchLines[line + 1] <= call) {
+            line++;
+        }
+        // A binding read where it is written stands for all of `name := value`,
+        // and nothing can be written after it without changing what the name
+        // binds.
+        const binding = reading.bindings.find(
+            (b) => b.nameStart === start && b.nameEnd === last + 1,
+        );
+        return [
+            {
+                ...site,
+                column: call - patchLines[line] + 1,
+                end: binding ? binding.valueEnd : last + 1,
+                line: line + 1,
+                start,
+                ...(binding && { insertable: false }),
+            },
+        ];
+    });
 }
 
 async function walkSignalSites(
