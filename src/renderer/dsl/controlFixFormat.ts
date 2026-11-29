@@ -119,7 +119,7 @@ function formatUnit(
         controlEnd,
     );
     for (; node; node = node.parent) {
-        if (!isStatement(node)) {
+        if (!ts.isStatement(node)) {
             continue;
         }
         const start = node.getStart(file);
@@ -163,21 +163,6 @@ function findInnermost(
         }
         node = child;
     }
-}
-
-function isStatement(node: ts.Node): node is ts.Statement {
-    return (
-        ts.isExpressionStatement(node) ||
-        ts.isLabeledStatement(node) ||
-        ts.isVariableStatement(node) ||
-        ts.isReturnStatement(node) ||
-        ts.isFunctionDeclaration(node) ||
-        ts.isIfStatement(node) ||
-        ts.isForStatement(node) ||
-        ts.isForOfStatement(node) ||
-        ts.isForInStatement(node) ||
-        ts.isWhileStatement(node)
-    );
 }
 
 function hasMultilineTemplate(node: ts.Node, file: ts.SourceFile): boolean {

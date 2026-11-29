@@ -157,6 +157,21 @@ describe('formatControlQuickFix — layout', () => {
         );
     });
 
+    test.each([
+        `do { $pulse('a3', {width: 2|}).track() } while (false)`,
+        `switch (1) { case 1: $pulse('a3', {width: 2|}).track() }`,
+        `throw $pulse('a3', {width: 2|})`,
+    ])('any statement kind matches Format Document: %s', async (text) => {
+        const { out, fix } = await formattedAdd(text, 'pwm');
+        expect(out).toBe(await documentFormat(out));
+        expect(
+            out.slice(
+                fix.span.start + fix.controlOffset,
+                fix.span.start + fix.caretOffset,
+            ),
+        ).toBe(`$slider('pwm', 0, -5, 5)`);
+    });
+
     test('CRLF sources keep CRLF and an exact caret', async () => {
         const { out, fix } = await formattedAdd(
             `$pulse('a3', {\r\n  width: 2 // note|\r\n}).track();\r\n`,
