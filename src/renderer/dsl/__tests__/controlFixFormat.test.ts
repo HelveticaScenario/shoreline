@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import * as prettier from 'prettier/standalone';
-import * as prettierBabel from 'prettier/plugins/babel';
-import * as prettierEstree from 'prettier/plugins/estree';
 
 import {
+    DSL_PRETTIER_PLUGINS,
     formatDsl,
     resolvePrettierOptions,
 } from '../../components/monaco/formattingProvider';
@@ -52,7 +51,7 @@ describe('formatControlQuickFix — layout', () => {
                 ...options,
                 endOfLine: text.includes('\r\n') ? 'crlf' : 'lf',
                 parser: 'babel',
-                plugins: [prettierBabel, prettierEstree as never],
+                plugins: DSL_PRETTIER_PLUGINS,
             })
         ).trimEnd();
     }
@@ -123,6 +122,54 @@ describe('formatControlQuickFix — layout', () => {
         expect(out).toBe(
             `const   a  =  1\n$pulse('a3', { width: 2.5, pwm: $slider('pwm', 0, -5, 5) }).track();\nconst   b  =  2`,
         );
+    });
+
+    test.each(['out', 'bass$2'])(
+        'a statement under the %s: track label matches Format Document',
+        async (label) => {
+            const { out, fix } = await formattedAdd(
+                `${label}: $saw('c3').lpf($pulse('a3', { width: 2| })).delay('1/8', { feedback: 3 }).wet(2).plate().wet(1)`,
+                'pwm',
+            );
+            expect(out).toBe(await documentFormat(out));
+            expect(out.startsWith(`${label}: $saw('c3')`)).toBe(true);
+            const control = `$slider('pwm', 0, -5, 5)`;
+            expect(
+                out.slice(
+                    fix.span.start + fix.controlOffset,
+                    fix.span.start + fix.caretOffset,
+                ),
+            ).toBe(control);
+        },
+    );
+
+    test('a labelled statement inside a block keeps its indentation', async () => {
+        const { out } = await formattedAdd(
+            `{
+  out: $pulse('a3', {width: 2.5|}).track()
+}`,
+            'pwm',
+        );
+        expect(out).toBe(
+            `{
+  out: $pulse('a3', { width: 2.5, pwm: $slider('pwm', 0, -5, 5) }).track();
+}`,
+        );
+    });
+
+    test.each([
+        `do { $pulse('a3', {width: 2|}).track() } while (false)`,
+        `switch (1) { case 1: $pulse('a3', {width: 2|}).track() }`,
+        `throw $pulse('a3', {width: 2|})`,
+    ])('any statement kind matches Format Document: %s', async (text) => {
+        const { out, fix } = await formattedAdd(text, 'pwm');
+        expect(out).toBe(await documentFormat(out));
+        expect(
+            out.slice(
+                fix.span.start + fix.controlOffset,
+                fix.span.start + fix.caretOffset,
+            ),
+        ).toBe(`$slider('pwm', 0, -5, 5)`);
     });
 
     test('CRLF sources keep CRLF and an exact caret', async () => {
