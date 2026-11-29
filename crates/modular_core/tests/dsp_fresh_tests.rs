@@ -438,13 +438,14 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$pSine" | "$pSaw" | "$pPulse" => json!({ "phase": 0.0 }),
         "$lpf" | "$hpf" | "$jup6f" | "$multimode" | "$apf" | "$lpfSk" | "$hpfSk" | "$lpfLadder"
         | "$hpfLadder" | "$apfLadder" | "$lpfDiode" | "$hpfDiode" | "$lpfOta" | "$hpfOta"
-        | "$apfOta" | "$lpfWasp" | "$hpfWasp" | "$apfWasp" => {
+        | "$apfOta" | "$lpfWasp" | "$hpfWasp" | "$apfWasp" | "$lpfLeapfrog" => {
             json!({ "input": 0.0, "cutoff": 0.0 })
         }
         "$bpf" | "$bpfSk" | "$bpfLadder" | "$bpfDiode" | "$bpfOta" | "$notch" | "$notchSk"
         | "$notchLadder" | "$notchDiode" | "$notchOta" | "$bpfWasp" | "$notchWasp" => {
             json!({ "input": 0.0, "center": 0.0 })
         }
+        "$comb" => json!({ "input": 0.0, "freq": 0.0 }),
         "$xover" => json!({ "input": 0.0, "lowMidFreq": 0.0, "midHighFreq": 0.0 }),
         "$comp" => json!({ "input": 0.0, "threshold": 0.0 }),
         "$erratic" => json!({ "input": 0.0, "amount": 1.0 }),
@@ -452,7 +453,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$mul" => json!({ "input": 0.0, "factor": 1.0 }),
         "$div" => json!({ "input": 0.0, "divisor": 1.0 }),
         "$exp" => json!({ "input": 0.0, "exponent": 1.0 }),
-        "$round" | "$floor" | "$ceil" | "_hz" => json!({ "input": 0.0 }),
+        "$round" | "$floor" | "$ceil" | "_hz" | "$vToHz" => json!({ "input": 0.0 }),
         "$wrap" | "$clamp" => json!({ "input": 0.0, "min": -5.0, "max": 5.0 }),
         "$addHz" => json!({ "input": 0.0, "offset": 0.0 }),
         "$mulHz" => json!({ "input": 0.0, "factor": 1.0 }),

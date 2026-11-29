@@ -115,7 +115,8 @@ function openLink(
 /**
  * Hover, completion details and signature help for the JavaScript language
  * with working `{@link}`s. They replace the bundled TypeScript providers,
- * which print a link as its raw `{@link Name}` source text. Code examples
+ * which print a link as its raw `{@link Name}` source text and which
+ * `disableReplacedJavascriptProviders` turns off. Code examples
  * in the docs follow `quotes`, read each time one is shown.
  */
 export function registerJsDocLinkProviders(
@@ -125,14 +126,6 @@ export function registerJsDocLinkProviders(
     quotes: () => QuoteStyle,
 ): IDisposable {
     const ts = monaco.typescript;
-    const defaults = ts.javascriptDefaults;
-    const previousModes = defaults.modeConfiguration;
-    defaults.setModeConfiguration({
-        ...previousModes,
-        completionItems: false,
-        hovers: false,
-        signatureHelp: false,
-    });
 
     // Completion labels an experimental module can appear under: its factory
     // name and its chain-method name.
@@ -352,7 +345,6 @@ export function registerJsDocLinkProviders(
             for (const d of disposables) {
                 d.dispose();
             }
-            defaults.setModeConfiguration(previousModes);
         },
     };
 }
