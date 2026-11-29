@@ -35,6 +35,10 @@ import {
     DEFAULT_OUTPUT_GAIN,
     UNITY_OUT_GAIN,
 } from '../../shared/dsl/vuMeterTypes';
+import type { PianorollConfig } from '../../shared/dsl/pianorollTypes';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
+import type { PianorollRequest } from './pianoroll';
+import { pianorollSettings } from './pianorollSettings';
 import type { ProcessedModuleSchema } from './paramsSchema';
 import { panelSites } from './inlinePanelSites';
 import { processSchemas } from './paramsSchema';
@@ -110,17 +114,6 @@ export type OrArray<T> = T | T[];
 export type Signal = number | string | ModuleOutput;
 export type AnyCollection = BaseCollection<ModuleOutput>;
 export type PolySignal = OrArray<Signal | AnyCollection>;
-
-/** Groove template; mirrors Rust `GrooveTemplate` (camelCase). */
-export interface GrooveTemplate {
-    timing: number[];
-    velocity?: number[];
-    grid?: number;
-    amount?: number;
-    velocityAmount?: number;
-    random?: number;
-    seed?: number;
-}
 
 /**
  * A buffer output reference — returned by `$buffer()`, passed to readers
@@ -553,6 +546,23 @@ export class BaseCollection<T extends ModuleOutput> {
     }
 
     /**
+     * Draw the notes this signal plays as a piano roll under the call. A
+     * pattern's roll scrolls with the playhead in the middle, the notes to
+     * come included.
+     */
+    pianoroll(config: PianorollConfig = {}): this {
+        if (this.items.length === 0) {
+            return this;
+        }
+        this.items[0].builder.addPianoroll(
+            this.items,
+            config,
+            captureSourceLocation(),
+        );
+        return this;
+    }
+
+    /**
      * How this signal mixes into its track: gain, pan, spread and sends. A
      * track is heard once labelled (`bass: sig.track({ pan: -2 })`).
      */
@@ -832,6 +842,8 @@ export class GraphBuilder implements ChainHost {
     private scopeRoots = new Map<ScopeWithLocation, OutputSet>();
     /** EQ panels, collected by `toPatch`. */
     private eqPanels: EqPanelDef[] = [];
+    /** The script's `.pianoroll()` calls, resolved once it has run. */
+    private pianorollRequests: PianorollRequest[] = [];
     private keyframesPanels: KeyframesPanelDef[] = [];
     /** Output groups keyed by baseChannel */
     private outGroups = new Map<number, OutGroup[]>();
@@ -1196,6 +1208,11 @@ export class GraphBuilder implements ChainHost {
      */
     setGroove(template: GrooveTemplate): void {
         this.groove = template;
+    }
+
+    /** The global groove; undefined plays straight. */
+    globalGroove(): GrooveTemplate | undefined {
+        return this.groove;
     }
 
     setEndOfChainCb(
@@ -1972,6 +1989,37 @@ export class GraphBuilder implements ChainHost {
         return this.eqPanels;
     }
 
+    addPianoroll(
+        items: ModuleOutput[],
+        config: PianorollConfig,
+        sourceLocation?: { line: number; column: number },
+    ): void {
+        const settings = pianorollSettings(config);
+        if (config.gate !== undefined && !isSignalValue(config.gate)) {
+            throw new Error(
+                `pianoroll gate is a signal, got ${JSON.stringify(config.gate)}`,
+            );
+        }
+        this.pianorollRequests.push({
+            config,
+            items,
+            settings,
+            sourceLocation,
+        });
+    }
+
+    /** The `.pianoroll()` calls made so far, emptying the list. */
+    takePianorollRequests(): PianorollRequest[] {
+        const requests = this.pianorollRequests;
+        this.pianorollRequests = [];
+        return requests;
+    }
+
+    /** `output`, or the output a `$deferred` was set to. */
+    resolvedOutput(output: ModuleOutput): ModuleOutput {
+        return this.deferredOutputs.get(output.moduleId)?.resolve() ?? output;
+    }
+
     /**
      * Reset the builder state
      */
@@ -1981,6 +2029,7 @@ export class GraphBuilder implements ChainHost {
         this.scopes = [];
         this.scopeRoots.clear();
         this.eqPanels = [];
+        this.pianorollRequests = [];
         this.keyframesPanels = [];
         this.counters.clear();
         this.outGroups.clear();
@@ -2844,6 +2893,18 @@ function firstLane(value: unknown): Signal {
         return first === undefined ? 0 : firstLane(first);
     }
     return 0;
+}
+
+/** Whether `value` is a signal rather than a config object. */
+export function isSignalValue(value: unknown): boolean {
+    return (
+        value instanceof BaseCollection ||
+        value instanceof ModuleOutput ||
+        isSignalGroupLike(value) ||
+        Array.isArray(value) ||
+        typeof value === 'number' ||
+        typeof value === 'string'
+    );
 }
 
 function valueToSignal(value: unknown): unknown {

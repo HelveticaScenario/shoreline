@@ -1,5 +1,14 @@
 import type { ScopeStats } from '@modular/core';
+import type {
+    PianorollDef,
+    PianorollLiveState,
+} from '../../shared/dsl/pianorollTypes';
+import type { TransportSnapshot } from '../../shared/ipcTypes';
+import type { ScopeView } from '../types/editor';
 import { drawOscilloscope, readScopeColors } from './oscilloscope';
+import { drawPianoroll, readRollColors } from './pianoroll/drawPianoroll';
+import { chromeOf } from './pianoroll/pianorollChrome';
+import { patternFrame, signalFrame } from './pianoroll/pianorollFrame';
 
 /** One poll of the engine's scope buffers, by buffer key. */
 export type ScopeFrames = Map<
@@ -13,6 +22,54 @@ export type ScopeFrames = Map<
  */
 export class ScopeCanvases {
     private readonly canvases = new Map<string, HTMLCanvasElement>();
+    /** The piano rolls among the views, by canvas key. */
+    private pianorolls = new Map<string, PianorollDef>();
+
+    /** Take the running patch's views, so its piano roll canvases draw notes. */
+    setViews(views: ScopeView[]): void {
+        this.pianorolls = new Map(
+            views.flatMap((view) =>
+                view.pianoroll ? [[view.key, view.pianoroll] as const] : [],
+            ),
+        );
+    }
+
+    /**
+     * Draw the piano rolls: a pattern's at the clock's position, a signal's
+     * from what its `_pianoroll` last published.
+     */
+    drawPianorolls(
+        transport: TransportSnapshot,
+        moduleStates: Record<string, unknown> | null,
+    ): void {
+        if (this.pianorolls.size === 0) {
+            return;
+        }
+        const colors = readRollColors();
+        for (const [key, def] of this.pianorolls) {
+            const canvas = this.canvases.get(key);
+            if (!canvas) {
+                continue;
+            }
+            const live = moduleStates?.[def.moduleId] as
+                PianorollLiveState | undefined;
+            let frame;
+            if (def.kind === 'pattern') {
+                frame = patternFrame(
+                    def,
+                    transport.bar + transport.barPhase,
+                    live,
+                );
+            } else {
+                if (!live) {
+                    continue;
+                }
+                frame = signalFrame(def, live);
+            }
+            chromeOf(canvas)?.update(frame);
+            drawPianoroll(canvas, frame, { color: def.color, colors });
+        }
+    }
 
     readonly register = (key: string, canvas: HTMLCanvasElement): void => {
         this.canvases.set(key, canvas);

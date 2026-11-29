@@ -158,6 +158,9 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
+    useEffect(() => {
+        scopeCanvases.setViews(patchUi.scopeViews);
+    }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
@@ -207,13 +210,18 @@ function App() {
     });
 
     useEngineFrames({
-        onFrame: ({ scopes, meters, transport }: EngineFrame) => {
+        onFrame: ({ scopes, meters, moduleStates, transport }: EngineFrame) => {
             eqController.onScopeFrames(scopes, performance.now());
             scopeCanvases.draw(scopes);
+            scopeCanvases.drawPianorolls(transport, moduleStates);
             mixer.meters.drawFrames(meters);
             patch.settleQueuedUpdate(transport);
         },
         pollMeters: isMixerVisible,
+        pollModuleStates: patchUi.scopeViews.some(
+            (view) =>
+                view.pianoroll?.kind === 'signal' || view.pianoroll?.trace,
+        ),
         running: isClockRunning,
     });
 

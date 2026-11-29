@@ -31,6 +31,7 @@ import type schemas from '@modular/core/schemas.json';
 import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
 import type { EqPanelDef } from './dsl/eqPanelTypes';
+import type { PianorollDef } from './dsl/pianorollTypes';
 import type { KeyframesPanelDef } from './dsl/keyframesPanelTypes';
 import type {
     VideoCvValue,
@@ -254,6 +255,8 @@ export interface DSLExecuteResult {
     callSiteSpans?: Record<string, { startLine: number; endLine: number }>;
     /** Inline panels of the EQs showing one */
     eqPanels?: EqPanelDef[];
+    /** One piano roll per `.pianoroll()` call */
+    pianorolls?: PianorollDef[];
     /** Inline panels of the keyframes showing one */
     keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */

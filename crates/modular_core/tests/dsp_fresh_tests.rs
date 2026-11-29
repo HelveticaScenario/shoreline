@@ -467,7 +467,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$stereo" => json!({ "left": 0.0, "right": 0.0 }),
         "$fromMidSide" => json!({ "mid": 0.0, "side": 0.0 }),
         "$pWarp" => json!({ "input": 0.0, "phase": { "type": "identity" } }),
-        "$enosc" => json!({ "pitch": 0.0 }),
+        "$enosc" | "_pianoroll" => json!({ "pitch": 0.0 }),
         "$keyframes" => json!({ "keyframes": [] }),
         "$math" => json!({ "expression": "1+1" }),
         "$spread" => json!({ "min": -1.0, "max": 1.0, "count": 3 }),

@@ -1,16 +1,16 @@
 /**
- * Fields of the option object taken by `.track()`. The generated DSL lib
- * declares the interface from these and lists them in the method's own
- * JSDoc, and the Docs panel renders the same fields.
+ * Fields of the option objects taken by `.track()` and `.pianoroll()`. The
+ * generated DSL lib declares each interface from these and lists them in the
+ * method's own JSDoc, and the Docs panel renders the same fields.
  */
 
-export interface TrackOptionField {
+export interface OptionField {
     name: string;
     type: string;
     doc: string;
 }
 
-export const TRACK_OPTIONS: readonly TrackOptionField[] = [
+export const TRACK_OPTIONS: readonly OptionField[] = [
     {
         doc: 'Gain on the `.gain()` scale (5 = unity, 12 dB per step of 1), applied after the mixdown',
         name: 'gain',
@@ -33,21 +33,46 @@ export const TRACK_OPTIONS: readonly TrackOptionField[] = [
     },
 ];
 
+export const PIANOROLL_OPTIONS: readonly OptionField[] = [
+    {
+        doc: "High while a note sounds. A sequencer's own gate by default; without one, a note starts whenever the pitch moves to another semitone. Setting it on a pattern draws what plays rather than the pattern",
+        name: 'gate',
+        type: 'Poly<Signal>',
+    },
+    {
+        doc: "'single' draws every voice in the accent colour, 'rainbow' gives each voice its own hue (default 'single')",
+        name: 'color',
+        type: "'single' | 'rainbow'",
+    },
+    {
+        doc: 'Lowest and highest note shown, lowest first (default: fits the notes played)',
+        name: 'range',
+        type: '[Note | number, Note | number]',
+    },
+    {
+        doc: "Bars a signal's roll looks back, and how wide a pattern's roll is when the pattern has no repeat of 32 bars or less (default 8)",
+        name: 'history',
+        type: 'number',
+    },
+    {
+        doc: 'Draw the exact pitch as a line over the notes: centred on a key when in tune, below it when flat (default false)',
+        name: 'trace',
+        type: 'boolean',
+    },
+];
+
 /** The fields a bus's own track takes: a bus cannot send to another bus. */
-export const BUS_TRACK_OPTIONS: readonly TrackOptionField[] =
-    TRACK_OPTIONS.filter((f) => f.name !== 'sends');
+export const BUS_TRACK_OPTIONS: readonly OptionField[] = TRACK_OPTIONS.filter(
+    (f) => f.name !== 'sends',
+);
 
 /** One-line type expression, e.g. `interface { gain?: Poly<Signal>; ... }`. */
-export function trackOptionsDefinition(
-    fields: readonly TrackOptionField[],
-): string {
+export function optionsDefinition(fields: readonly OptionField[]): string {
     return `interface { ${fields.map((f) => `${f.name}?: ${f.type};`).join(' ')} }`;
 }
 
 /** Interface members with JSDoc, indented for the generated lib. */
-export function renderTrackOptionsMembers(
-    fields: readonly TrackOptionField[],
-): string {
+export function renderOptionMembers(fields: readonly OptionField[]): string {
     return fields
         .map((f) => `  /** ${f.doc} */\n  ${f.name}?: ${f.type};`)
         .join('\n');
@@ -57,9 +82,7 @@ export function renderTrackOptionsMembers(
  * Markdown list of the fields as JSDoc body lines, for a method whose hover
  * should show the options without following the interface.
  */
-export function renderTrackOptionsJsDocList(
-    fields: readonly TrackOptionField[],
-): string {
+export function renderOptionsJsDocList(fields: readonly OptionField[]): string {
     return fields
         .map((f) => `   * - \`${f.name}\` (\`${f.type}\`): ${f.doc}`)
         .join('\n');
