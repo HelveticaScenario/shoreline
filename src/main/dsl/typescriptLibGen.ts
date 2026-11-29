@@ -811,8 +811,9 @@ class BaseCollection<Plain = Collection, Ranged = CollectionWithRange> {
 
   /**
    * Draw the notes this signal plays as a piano roll under the call, with
-   * the chords it plays named. A pattern shows its whole loop, the notes to
-   * come included; any other signal scrolls through the last \`history\` bars.
+   * the chords it plays named. A pattern's roll scrolls with the playhead in
+   * the middle, its loop long, the notes to come included; any other signal's
+   * scrolls through the last \`history\` bars.
    * @param config Piano roll options
    * @example lead: $saw($\`<c3:M7 a2:m7 d3:m9 g2:7^1>\`.pianoroll()).amp(0.3)
    */

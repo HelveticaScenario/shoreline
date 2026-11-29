@@ -22,14 +22,22 @@ export interface RollChord {
     time: RollTime;
 }
 
+/** A bar line on the ruler. */
+export interface RollBar {
+    /** Bars from the window's start. */
+    at: number;
+    label: string;
+}
+
 /** Everything one drawing of a roll shows, in bars from the window's start. */
 export interface RollFrame {
     /** Bars the window spans. */
     length: number;
+    /** How far the window's start lies past a bar line, so beats line up. */
+    phase: number;
     /** The playhead, for a pattern roll; a signal roll's now is its right edge. */
     playhead: number | null;
-    /** The first bar's number on the ruler, or null for a signal roll's bars-ago ruler. */
-    firstBar: number | null;
+    bars: RollBar[];
     notes: RollNote[];
     chords: RollChord[];
     /** Lowest and highest semitone from `c4` shown. */
@@ -129,9 +137,29 @@ function stackLanes(
     return lanes;
 }
 
+/** The bar lines of a window from `from` to `from + length`, labelled by `label`. */
+function barLines(
+    from: number,
+    length: number,
+    label: (bar: number) => string,
+): RollBar[] {
+    const bars: RollBar[] = [];
+    // Bars before the clock's first have no number.
+    for (let bar = Math.max(0, Math.ceil(from)); bar <= from + length; bar++) {
+        bars.push({ at: bar - from, label: label(bar) });
+    }
+    return bars;
+}
+
+/** How far `from` lies past the bar line before it. */
+function phaseOf(from: number): number {
+    return from - Math.floor(from);
+}
+
 /**
- * A pattern roll at clock position `bars`: the loop the playhead is in, or
- * the `history`-bar page when the pattern has no loop short enough to show.
+ * A pattern roll at clock position `bars`, scrolling with the playhead held
+ * in the middle: the loop's length either side when the pattern has one,
+ * else `history` bars.
  */
 export function patternFrame(def: PianorollDef, bars: number): RollFrame {
     const pattern = def.pattern!;
@@ -139,41 +167,64 @@ export function patternFrame(def: PianorollDef, bars: number): RollFrame {
     const logical =
         ribbonOffset + (((bars % ribbonLength) + ribbonLength) % ribbonLength);
     const length = loopLength ?? def.history;
-    const windowStart =
+    const from = logical - length / 2;
+    const now = length / 2;
+    // A loop's notes are written once, from `loopStart`; every lap repeats
+    // them, so the window gathers each lap it overlaps.
+    const shifts =
         loopLength === null
-            ? Math.floor(logical / length) * length
-            : loopStart + Math.floor((logical - loopStart) / length) * length;
-    // A loop's notes are written once, from `loopStart`; every lap of the
-    // window repeats them.
-    const shift = loopLength === null ? 0 : windowStart - loopStart;
-    const now = logical - windowStart;
+            ? [0]
+            : Array.from(
+                  {
+                      length:
+                          Math.floor((from + length - loopStart) / length) -
+                          Math.floor((from - loopStart) / length) +
+                          1,
+                  },
+                  (_, i) =>
+                      (Math.floor((from - loopStart) / length) + i) * length,
+              );
     const lanes = stackLanes(pattern.notes);
-    const notes: RollNote[] = pattern.notes
-        .map((n) => ({
-            lane: lanes.get(n) ?? 0,
-            semitone: n.semitone,
-            start: n.start + shift - windowStart,
-            end: n.end + shift - windowStart,
-        }))
+    const notes: RollNote[] = shifts
+        .flatMap((shift) =>
+            pattern.notes.map((n) => ({
+                end: n.end + shift - from,
+                lane: lanes.get(n) ?? 0,
+                semitone: n.semitone,
+                start: n.start + shift - from,
+            })),
+        )
         .filter((n) => n.end > 0 && n.start < length)
         .map((n) => ({ ...n, time: timeOf(n.start, n.end, now) }));
-    const chords: RollChord[] = pattern.chords
-        .map((c) => ({
-            end: c.end + shift - windowStart,
-            name: c.name,
-            start: c.start + shift - windowStart,
-        }))
+    const chords: RollChord[] = shifts
+        .flatMap((shift) =>
+            pattern.chords.map((c) => ({
+                end: c.end + shift - from,
+                name: c.name,
+                start: c.start + shift - from,
+            })),
+        )
         .filter((c) => c.end > 0 && c.start < length)
         .map((c) => ({ ...c, time: timeOf(c.start, c.end, now) }));
     const [low, high] = fitRange(def.range, notes);
+    const barNumber = (bar: number) =>
+        loopLength === null
+            ? String(bar + 1)
+            : String(
+                  Math.floor(
+                      (((bar - loopStart) % loopLength) + loopLength) %
+                          loopLength,
+                  ) + 1,
+              );
     return {
+        bars: barLines(from, length, barNumber),
         chords,
         current: currentAt(now, notes, chords),
-        firstBar: Math.floor(windowStart - loopStart) + 1,
         high,
         length,
         low,
         notes,
+        phase: phaseOf(from),
         playhead: now,
     };
 }
@@ -205,13 +256,14 @@ export function signalFrame(
         .filter((c) => c.end > 0);
     const [low, high] = fitRange(def.range, notes);
     return {
+        bars: barLines(from, length, (bar) => String(bar + 1)),
         chords,
         current: currentAt(length - 1e-9, notes, chords),
-        firstBar: null,
         high,
         length,
         low,
         notes,
+        phase: phaseOf(from),
         playhead: null,
     };
 }

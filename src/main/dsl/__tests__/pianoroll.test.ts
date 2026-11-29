@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import schemas from '@modular/core/schemas.json';
 import { FIRST_LINE_COLUMN_OFFSET } from '../../../shared/dsl/spanTypes';
+import { RECEIVER_SLOT } from '../../../shared/dsl/outputResolutionRule';
 import { type DSLExecutionResult, executePatchScript } from '../executor';
 
 function exec(source: string): DSLExecutionResult {
@@ -58,6 +59,7 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         const recorder = moduleOf(result, result.pianorolls[0].moduleId);
         expect(recorder.moduleType).toBe('_pianoroll');
         expect(recorder.params.gate).toBeUndefined();
+        expect(recorder.params.history).toBe(4);
     });
 
     test("a sequencer's roll takes its own gate", () => {
@@ -75,6 +77,12 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
             expect(cable.port).toBe('gate');
             expect(cable.module).toBe(pitch[0].module);
         }
+    });
+
+    test('reads no single output of a sequencer', () => {
+        const source = 'lead: $saw($`c3 e3`.pianoroll())';
+        const records = exec(source).outputResolutions;
+        expect(records.filter((r) => r.slot === RECEIVER_SLOT)).toEqual([]);
     });
 
     test('a range pins the keys, in semitones from c4', () => {

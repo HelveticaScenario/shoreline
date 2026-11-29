@@ -71,7 +71,10 @@ function ownGate(
 export function resolvePianorolls(
     builder: GraphBuilder,
     requests: PianorollRequest[],
-    record: (pitch: ModuleOutput[], gate: PolySignal | undefined) => string,
+    record: (
+        pitch: ModuleOutput[],
+        options: { gate?: PolySignal; history: number },
+    ) => string,
 ): PianorollDef[] {
     return requests.map(({ items, config, settings, sourceLocation }) => {
         const pitch = items.map((o) => builder.resolvedOutput(o));
@@ -95,7 +98,12 @@ export function resolvePianorolls(
         return {
             ...base,
             kind: 'signal',
-            moduleId: record(pitch, gate),
+            moduleId: record(
+                pitch,
+                gate === undefined
+                    ? { history: settings.history }
+                    : { gate, history: settings.history },
+            ),
             pattern: null,
         };
     });

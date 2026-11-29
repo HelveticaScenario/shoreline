@@ -136,26 +136,31 @@ export function drawPianoroll(
     ctx.font = font(10);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    for (let i = 0; i <= length * beats; i++) {
-        const bars = i / beats;
-        const x = Math.round(xOf(bars));
-        const onBar = i % beats === 0;
-        ctx.fillStyle = onBar ? colors.barLine : colors.line;
-        ctx.fillRect(x, rulerBottom, px(1), h - rulerBottom);
-        const bar = Math.round(bars);
-        if (onBar && bar < length && bar % labelEvery === 0) {
-            const label =
-                frame.firstBar === null
-                    ? `−${length - bar}`
-                    : String(frame.firstBar + bar);
-            ctx.fillStyle = colors.text;
-            ctx.fillText(label, x + px(4), rulerBottom / 2);
+    // Lines sit on the clock's bars and beats, so they travel with the notes.
+    for (let k = 0; k / beats - frame.phase <= length; k++) {
+        const at = k / beats - frame.phase;
+        if (at < 0) {
+            continue;
         }
+        ctx.fillStyle = k % beats === 0 ? colors.barLine : colors.line;
+        ctx.fillRect(Math.round(xOf(at)), rulerBottom, px(1), h - rulerBottom);
     }
-    if (frame.firstBar === null) {
+    ctx.fillStyle = colors.text;
+    const nowLabel = frame.playhead === null ? 'now' : null;
+    const labelRight =
+        gridRight - (nowLabel ? ctx.measureText(nowLabel).width + px(8) : 0);
+    frame.bars.forEach((bar, i) => {
+        const x = Math.round(xOf(bar.at)) + px(4);
+        if (
+            i % labelEvery === 0 &&
+            x + ctx.measureText(bar.label).width <= labelRight
+        ) {
+            ctx.fillText(bar.label, x, rulerBottom / 2);
+        }
+    });
+    if (nowLabel) {
         ctx.textAlign = 'right';
-        ctx.fillStyle = colors.text;
-        ctx.fillText('now', gridRight - px(4), rulerBottom / 2);
+        ctx.fillText(nowLabel, gridRight - px(4), rulerBottom / 2);
     }
     ctx.fillStyle = colors.line;
     ctx.fillRect(0, rulerBottom - px(1), w, px(1));
@@ -287,7 +292,7 @@ export function drawPianoroll(
         const lines = [
             `${options.lanes} ${options.lanes === 1 ? 'voice' : 'voices'}`,
             `${noteName(low)}–${noteName(high)}`,
-            frame.firstBar === null
+            frame.playhead === null
                 ? `${length} bars back`
                 : `${length} ${length === 1 ? 'bar' : 'bars'}`,
         ];

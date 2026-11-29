@@ -552,7 +552,8 @@ export class BaseCollection<T extends ModuleOutput> {
 
     /**
      * Draw the notes this signal plays as a piano roll under the call. A
-     * pattern shows its whole loop, the notes to come included.
+     * pattern's roll scrolls with the playhead in the middle, the notes to
+     * come included.
      */
     pianoroll(config: PianorollConfig = {}): this {
         if (this.items.length === 0) {

@@ -58,10 +58,14 @@ export type ChainMethods = Readonly<
 >;
 
 /**
- * Chain methods whose receiver stands for the output it is first resolved
- * to elsewhere, so the call itself reads no output of it.
+ * Chain methods that read no single output of their receiver: `scope` draws
+ * the output its receiver is first resolved to elsewhere, and `pianoroll`
+ * reads a sequencer whole, its pattern or its pitch and gate.
  */
-export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set(['scope']);
+export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set([
+    'scope',
+    'pianoroll',
+]);
 
 /** Everything about the DSL the collector needs; plain data, built in main. */
 export interface SignalSiteTables {
@@ -416,8 +420,7 @@ export function collectSignalSites(
     ): { receiver: TS.Expression; module: ModuleSiteInfo } | undefined => {
         const names: string[] = [];
         let found:
-            | { receiver: TS.Expression; module: ModuleSiteInfo }
-            | undefined;
+            { receiver: TS.Expression; module: ModuleSiteInfo } | undefined;
         let node: TS.Expression = callee;
         while (ts.isPropertyAccessExpression(node)) {
             names.unshift(node.name.text);

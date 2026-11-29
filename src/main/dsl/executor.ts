@@ -1076,9 +1076,9 @@ export function executePatchScript(
         const pianorolls = resolvePianorolls(
             builder,
             builder.takePianorollRequests(),
-            (pitch, gate) =>
+            (pitch, rollOptions) =>
                 (
-                    _pianoroll(pitch, gate === undefined ? {} : { gate }) as {
+                    _pianoroll(pitch, rollOptions) as {
                         items: { moduleId: string }[];
                     }
                 ).items[0].moduleId,

@@ -42,44 +42,58 @@ describe('noteName', () => {
 });
 
 describe('patternFrame', () => {
-    test('shows the loop the playhead is in, repeating it each lap', () => {
+    test('scrolls a loop long with the playhead in the middle', () => {
         const frame = patternFrame(patternDef(), 5.5);
         expect(frame.length).toBe(2);
-        expect(frame.firstBar).toBe(5);
-        expect(frame.playhead).toBeCloseTo(1.5);
+        expect(frame.playhead).toBe(1);
+        expect(frame.phase).toBeCloseTo(0.5);
         const times = frame.notes.map((n) => n.time);
         expect(times.filter((t) => t === 'past')).toHaveLength(3);
         expect(times.filter((t) => t === 'now')).toHaveLength(3);
+        expect(times.filter((t) => t === 'next')).toHaveLength(3);
         expect(frame.current).toEqual({
             name: 'a2:m',
             notes: ['a2', 'c3', 'e3'],
         });
     });
 
-    test('marks the notes still to come', () => {
+    test('numbers bar lines by their place in the loop', () => {
+        const frame = patternFrame(patternDef(), 5.5);
+        expect(frame.bars).toEqual([
+            { at: 0.5, label: '2' },
+            { at: 1.5, label: '1' },
+        ]);
+    });
+
+    test('shows the laps either side of the playhead', () => {
         const frame = patternFrame(patternDef(), 0.5);
-        expect(frame.notes.filter((n) => n.time === 'next')).toHaveLength(3);
-        expect(frame.chords.map((c) => c.time)).toEqual(['now', 'next']);
+        expect(frame.chords.map((c) => [c.name, c.time])).toEqual([
+            ['a2:m', 'past'],
+            ['c3:M', 'now'],
+            ['a2:m', 'next'],
+        ]);
     });
 
     test('gives each note of a stack its place, lowest first', () => {
-        const frame = patternFrame(patternDef(), 0);
-        const first = frame.notes
-            .filter((n) => n.start === 0)
+        const frame = patternFrame(patternDef(), 0.5);
+        const stack = frame.notes
+            .filter((n) => n.time === 'now')
             .sort((a, b) => a.semitone - b.semitone);
-        expect(first.map((n) => n.lane)).toEqual([0, 1, 2]);
+        expect(stack.map((n) => n.lane)).toEqual([0, 1, 2]);
     });
 
-    test('pages by history when the pattern has no loop', () => {
+    test('spans history bars when the pattern has no loop', () => {
         const def = patternDef();
         def.pattern = { ...def.pattern!, loopLength: null };
         const frame = patternFrame(def, 9);
         expect(frame.length).toBe(8);
+        expect(frame.playhead).toBe(4);
         expect(frame.notes).toHaveLength(0);
+        expect(frame.bars[0]).toEqual({ at: 0, label: '6' });
     });
 
     test('fits the keys to the notes, an octave at least', () => {
-        const frame = patternFrame(patternDef(), 0);
+        const frame = patternFrame(patternDef(), 0.5);
         expect(frame.high - frame.low).toBeGreaterThanOrEqual(12);
         expect(frame.low).toBeLessThan(-15);
         expect(frame.high).toBeGreaterThan(-5);
@@ -92,6 +106,14 @@ describe('patternFrame', () => {
 });
 
 describe('signalFrame', () => {
+    test('numbers no bar before the clock started', () => {
+        const frame = signalFrame(
+            { ...patternDef(), kind: 'signal', lanes: 1 },
+            { chords: [], notes: [], playhead: 2.5 },
+        );
+        expect(frame.bars.map((b) => b.label)).toEqual(['1', '2', '3']);
+    });
+
     const def: PianorollDef = { ...patternDef(), kind: 'signal', lanes: 1 };
 
     test('looks back history bars from the playhead', () => {
@@ -106,6 +128,7 @@ describe('signalFrame', () => {
         });
         expect(frame.length).toBe(8);
         expect(frame.playhead).toBeNull();
+        expect(frame.bars[0]).toEqual({ at: 0, label: '5' });
         expect(frame.notes.map((n) => [n.start, n.end, n.time])).toEqual([
             [5, 6, 'past'],
             [7, 8, 'now'],
