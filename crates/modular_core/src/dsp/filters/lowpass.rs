@@ -14,8 +14,7 @@ const LPF_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Plucky acid bass",
             code: r#"
-                const seq = $`c2 c2 [eb2 c3] g1`
-                melody: $saw(seq)
+                melody: $saw(seq := $`c2 c2 [eb2 c3] g1`)
                   .lpf($perc(seq, { decay: 0.2 }).range('c3', 'c7'), 4)
                   .gain(4.5)
             "#,

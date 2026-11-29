@@ -55,8 +55,9 @@ const PERC_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Plucked bass",
             code: r#"
-                const notes = $`c2 c2 eb2 g1`
-                melody: $saw(notes).amp($perc(notes, { decay: 0.2 }))
+                melody: $saw(notes := $`c2 c2 eb2 g1`).amp(
+                  $perc(notes, { decay: 0.2 }),
+                )
             "#,
         },
     ],
