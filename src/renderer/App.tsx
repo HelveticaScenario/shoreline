@@ -40,6 +40,7 @@ import { resolvePrettierOptions } from './components/monaco/formattingProvider';
 import { codeStyleFromPrettier } from './dsl/listEdits';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
+import { KeyframesPanelController } from './keyframes/keyframesPanelController';
 import { useBottomPanel } from './hooks/useBottomPanel';
 import { useEditableConfig } from './hooks/useEditableConfig';
 import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
@@ -54,6 +55,17 @@ const createEqController = () =>
     new EqPanelController({
         getModuleStates: () => electronAPI.synthesizer.getModuleStates(),
         getSampleRate: () => electronAPI.synthesizer.getSampleRate(),
+        setModuleParam: (moduleId, moduleType, params) =>
+            electronAPI.synthesizer.setModuleParam(
+                moduleId,
+                moduleType,
+                params as object,
+            ),
+    });
+
+const createKeyframesController = () =>
+    new KeyframesPanelController({
+        getModuleStates: () => electronAPI.synthesizer.getModuleStates(),
         setModuleParam: (moduleId, moduleType, params) =>
             electronAPI.synthesizer.setModuleParam(
                 moduleId,
@@ -90,8 +102,10 @@ function App() {
 
     const [editorInstance, setEditorInstance] =
         useState<editor.IStandaloneCodeEditor | null>(null);
-    /** Inline `ui: true` EQ panels of the running patch. */
+    /** Inline EQ panels of the running patch. */
     const [eqController] = useState(createEqController);
+    /** Inline keyframe editors of the running patch. */
+    const [keyframesController] = useState(createKeyframesController);
     const [mixer] = useState(createMixer);
     const [scopeCanvases] = useState(() => new ScopeCanvases());
     const [isEngineHealthOpen, setIsEngineHealthOpen] = useState(false);
@@ -140,6 +154,7 @@ function App() {
         eqController,
         errors,
         getCode,
+        keyframesController,
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
@@ -166,18 +181,22 @@ function App() {
 
     useEffect(() => {
         eqController.attachEditor(editorInstance);
+        keyframesController.attachEditor(editorInstance);
         mixer.edits.attachEditor(editorInstance);
-    }, [eqController, mixer, editorInstance]);
+    }, [eqController, keyframesController, mixer, editorInstance]);
     useEffect(() => {
         eqController.setCodeStyle(codeStyle);
-    }, [eqController, codeStyle]);
+        keyframesController.setCodeStyle(codeStyle);
+    }, [eqController, keyframesController, codeStyle]);
     useEffect(() => {
+        keyframesController.setPlaying(isClockRunning);
         if (!isClockRunning) {
             eqController.onStopped();
             mixer.meters.silence();
         }
-    }, [eqController, mixer, isClockRunning]);
+    }, [eqController, keyframesController, mixer, isClockRunning]);
     useEffect(() => () => eqController.dispose(), [eqController]);
+    useEffect(() => () => keyframesController.dispose(), [keyframesController]);
 
     const jumpToTrack = useMixerJump({
         buffers,
@@ -236,6 +255,7 @@ function App() {
     useReservedCtrlEnter();
     useTestApi({
         eqController,
+        keyframesController,
         getLastResult: patch.getLastResult,
         isClockRunning,
         mixer,

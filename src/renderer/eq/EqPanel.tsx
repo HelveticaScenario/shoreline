@@ -14,7 +14,7 @@ import {
 } from './eqCanvas';
 import { readEqColors } from './eqCanvasLayers';
 import { type EqGeometry, makeGeometry } from './eqGeometry';
-import type { EqChangePhase } from './eqGestures';
+import type { ChangePhase } from '../inlinePanel/gestures';
 import type { EqSectionChange, EqSectionView } from './eqPanelModel';
 import { EqToolbar } from './EqToolbar';
 import { useEqGraphGestures } from './useEqGraphGestures';
@@ -50,7 +50,7 @@ export interface EqPanelProps {
     onChange: (
         index: number,
         change: EqSectionChange,
-        phase: EqChangePhase,
+        phase: ChangePhase,
         codeOnly: boolean,
     ) => void;
     onAdd: (freqHz: number, gainDb: number) => void;

@@ -12,14 +12,16 @@ import {
     indentAt,
     indentUnit,
     appendArrayElement,
-    appendObjectProperty,
 } from '../dsl/listEdits';
 import {
-    type EqSourceEditResult,
+    addConfigProperty,
     appendResult,
+    removeElement,
+} from '../inlinePanel/sourceEdit';
+import {
+    type EqSourceEditResult,
     isPerLaneLiteral,
     locateSections,
-    removeElement,
 } from './eqSourceLocate';
 
 /** A change to the lane lists themselves. */
@@ -55,7 +57,7 @@ export function computeEqLaneEdit(
     if (!found.ok) {
         return found;
     }
-    const { config, outer, sf } = found;
+    const { call, outer, sf } = found;
     const perLane = outer !== null && isPerLaneLiteral(outer);
     const unit = indentUnit(layout);
     const nl = eolOf(source);
@@ -66,7 +68,7 @@ export function computeEqLaneEdit(
         }
         if (!outer) {
             return appendResult(
-                appendObjectProperty(sf, config, 'sections: [[], []]', layout),
+                addConfigProperty(sf, call, 'sections: [[], []]', layout),
             );
         }
         const start = outer.getStart(sf);

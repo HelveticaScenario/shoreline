@@ -45,7 +45,7 @@ const CROSS_SITE: ModuleSiteInfo = {
     folds: [],
     inputs: { playhead: 'cv' },
     monoOutputs: [],
-    positional: ['count', 'playhead', 'range', 'interpolationType'],
+    positional: ['count', 'playhead', 'range', 'curve'],
     stereo: 'lift',
 };
 

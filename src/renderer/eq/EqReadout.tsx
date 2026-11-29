@@ -1,7 +1,11 @@
 import React, { useRef, useState } from 'react';
 
 import { formatGain, formatHz } from './eqMath';
-import { type EqChangePhase, FINE_SCALE, isCodeOnly } from './eqGestures';
+import {
+    type ChangePhase,
+    FINE_SCALE,
+    isCodeOnly,
+} from '../inlinePanel/gestures';
 
 /** Readout scrub sensitivities; right and up raise the value. */
 const SCRUB_FREQ_PER_PIXEL = 0.005;
@@ -87,11 +91,7 @@ export function Readout({
     driven: boolean;
     editable: boolean;
     /** `v` null ends the gesture without changing the value. */
-    onChange: (
-        v: number | null,
-        phase: EqChangePhase,
-        codeOnly: boolean,
-    ) => void;
+    onChange: (v: number | null, phase: ChangePhase, codeOnly: boolean) => void;
     /** Right-click: back to the param's default; absent when it has none. */
     onReset?: () => void;
     /** Ctrl/Cmd right-click: write the audio's value over the code's. */

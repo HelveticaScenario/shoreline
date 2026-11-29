@@ -3,13 +3,12 @@
  * committed when the engine applies it (immediately, or at a queued
  * bar/beat).
  */
-import type { editor, IRange } from 'monaco-editor';
+import type { editor } from 'monaco-editor';
 
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
-import { FIRST_LINE_COLUMN_OFFSET } from '../../shared/dsl/spanTypes';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
-import { type ModelRanges, createModelRanges } from '../app/modelAnchors';
-import { resolveScopeCallRange } from '../app/scopeCallRange';
+import type { ModelRanges } from '../app/modelAnchors';
+import { anchorPanels, disposeAnchors } from '../inlinePanel/panelSetup';
 import type { RawEqParams } from './eqPanelModel';
 
 export interface EqPanelSetup {
@@ -36,7 +35,6 @@ export function createEqPanelSetup(
     stagedSeq: number,
 ): EqPanelSetup {
     const defs = result.eqPanels ?? [];
-    const model = editorInstance?.getModel() ?? null;
     const params = new Map<string, RawEqParams>();
     for (const m of result.appliedPatch?.modules ?? []) {
         if (defs.some((d) => d.moduleId === m.id)) {
@@ -47,46 +45,15 @@ export function createEqPanelSetup(
             params.set(m.id, p);
         }
     }
-    const base = {
+    return {
         defs,
-        model,
         moduleIdRemap: result.moduleIdRemap ?? {},
         params,
         stagedSeq,
-    };
-    if (!editorInstance || !model || defs.length === 0) {
-        return { ...base, decorations: null };
-    }
-    const ranges: IRange[] = defs.map((def) => {
-        const loc = def.zoneLocation;
-        const range = loc
-            ? resolveScopeCallRange(
-                  model,
-                  {
-                      column:
-                          loc.line === 1
-                              ? loc.column - FIRST_LINE_COLUMN_OFFSET
-                              : loc.column,
-                      line: loc.line,
-                  },
-                  result.callSiteSpans?.[`${loc.line}:${loc.column}`],
-              )
-            : null;
-        return (
-            range ?? {
-                endColumn: 1,
-                endLineNumber: 1,
-                startColumn: 1,
-                startLineNumber: 1,
-            }
-        );
-    });
-    return {
-        ...base,
-        decorations: createModelRanges(model, ranges),
+        ...anchorPanels(result, defs, editorInstance),
     };
 }
 
 export function disposeEqPanelSetup(setup: EqPanelSetup | null): void {
-    setup?.decorations?.clear();
+    disposeAnchors(setup);
 }

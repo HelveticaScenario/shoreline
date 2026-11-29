@@ -1,0 +1,11 @@
+kind: Breaking
+body: |-
+    `$keyframes` now plays its keyframes once every bar instead of only during the first bar, and any `playhead` loops back to the start at each whole number rather than holding the last keyframe past 1. To hold the last keyframe, clamp your playhead:
+
+    ```js
+    // before
+    $keyframes(frames, { playhead: ramp })
+    // after
+    $keyframes(frames, { playhead: $clamp(ramp, { max: 0.999 }) })
+    ```
+time: 2026-11-28T15:15:36.475811-05:00

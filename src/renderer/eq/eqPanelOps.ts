@@ -35,7 +35,7 @@ import {
     sendEngineNow,
 } from './eqCodeWriter';
 import type { EqListTarget } from './eqSourceLocate';
-import type { EqChangePhase } from './eqGestures';
+import type { ChangePhase } from '../inlinePanel/gestures';
 
 export function editable(ctx: EqPanelContext, panel: PanelRuntime): boolean {
     return panel.def.sourceLocation !== undefined && ctx.setup?.model != null;
@@ -173,7 +173,7 @@ export function changeSection(
     panel: PanelRuntime,
     index: number,
     change: EqSectionChange,
-    phase: EqChangePhase,
+    phase: ChangePhase,
     codeOnly: boolean,
 ): void {
     const raw = editedList(panel)[index];

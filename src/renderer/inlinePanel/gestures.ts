@@ -12,4 +12,4 @@ export function isCodeOnly(e: { ctrlKey: boolean; metaKey: boolean }): boolean {
 export const FINE_SCALE = 0.1;
 
 /** A gesture step, or its end (which flushes the code write). */
-export type EqChangePhase = 'move' | 'commit';
+export type ChangePhase = 'move' | 'commit';

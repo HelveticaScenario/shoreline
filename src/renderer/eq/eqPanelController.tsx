@@ -11,10 +11,12 @@ import type { editor } from 'monaco-editor';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { scopeBufferKeyFromLane } from '../app/oscilloscope';
-import type { CodeStyle } from '../dsl/listEdits';
-import { EqLivePoller } from './eqLivePoller';
+import { InlinePanelHost } from '../inlinePanel/InlinePanelHost';
+import { EQ_PANEL_HEIGHT } from './EqPanel';
 import { renderEqPanel } from './eqPanelRender';
-import { cancelTimers, flushCode } from './eqCodeWriter';
+import { cancelTimers } from '../inlinePanel/codeWriter';
+import { previousModuleId } from '../inlinePanel/panelSetup';
+import { flushCode } from './eqCodeWriter';
 import { type EqSectionView, isPerLane, sectionLists } from './eqPanelModel';
 import { addLane, removeLane, selectLane } from './eqLaneOps';
 import {
@@ -32,7 +34,6 @@ import {
     type PanelRuntime,
     mergeLive,
     paramsAreModulated,
-    previousModuleId,
     shapeOf,
     shownLists,
 } from './eqPanelRuntime';
@@ -42,7 +43,6 @@ import {
     disposeEqPanelSetup,
 } from './eqPanelSetup';
 import { SpectrumAnalyzer } from './eqSpectrum';
-import { removeZone, sizeZones, syncZones } from './eqZoneHost';
 
 export interface EqPanelControllerDeps {
     setModuleParam: (
@@ -59,77 +59,37 @@ type ScopeFrames = Map<
     { data: Float32Array; stats: { readOffset: number } }
 >;
 
-export class EqPanelController implements EqPanelContext {
+export class EqPanelController
+    extends InlinePanelHost<PanelRuntime, EqPanelSetup>
+    implements EqPanelContext
+{
     private readonly deps: EqPanelControllerDeps;
-    private editorSubs: { dispose(): void }[] = [];
-    private readonly panels = new Map<string, PanelRuntime>();
     private sampleRate = 48000;
-    private readonly livePoller: EqLivePoller;
-    private editSeq = 0;
-    editor: editor.IStandaloneCodeEditor | null = null;
-    setup: EqPanelSetup | null = null;
-    codeStyle: CodeStyle | null = null;
 
     constructor(deps: EqPanelControllerDeps) {
+        super(deps, { className: 'eq-view-zone', height: EQ_PANEL_HEIGHT });
         this.deps = deps;
-        this.livePoller = new EqLivePoller(deps.getModuleStates, (states) => {
-            for (const panel of this.panels.values()) {
-                const live = mergeLive(
-                    panel,
-                    (
-                        states[panel.def.moduleId] as
-                            | { eqLive?: LiveValues }
-                            | undefined
-                    )?.eqLive ?? null,
-                );
-                if (live || panel.live) {
-                    panel.live = live;
-                    this.render(panel);
-                }
-            }
-        });
     }
 
-    setModuleParam(
-        moduleId: string,
-        moduleType: string,
-        params: unknown,
-    ): Promise<unknown> {
-        return this.deps.setModuleParam(moduleId, moduleType, params);
-    }
-
-    nextEditSeq(): number {
-        return ++this.editSeq;
-    }
-
-    /** Formatting for inserted code (the user's Prettier options). */
-    setCodeStyle(style: CodeStyle): void {
-        this.codeStyle = style;
-    }
-
-    attachEditor(next: editor.IStandaloneCodeEditor | null): void {
-        if (next === this.editor) {
-            return;
-        }
+    protected onModuleStates(states: Record<string, unknown>): void {
         for (const panel of this.panels.values()) {
-            removeZone(this.editor, panel);
+            const live = mergeLive(
+                panel,
+                (
+                    states[panel.def.moduleId] as
+                        { eqLive?: LiveValues } | undefined
+                )?.eqLive ?? null,
+            );
+            if (live || panel.live) {
+                panel.live = live;
+                this.render(panel);
+            }
         }
-        for (const sub of this.editorSubs) {
-            sub.dispose();
-        }
-        this.editorSubs = [];
-        this.editor = next;
-        if (next) {
-            this.editorSubs = [
-                next.onDidChangeModelContent(() => this.syncZones()),
-                next.onDidChangeModel(() => this.syncZones()),
-                next.onDidLayoutChange(() =>
-                    sizeZones(next, this.panels.values()),
-                ),
-            ];
-        }
-        this.syncZones();
-        this.updateLivePolling();
+    }
+
+    /** Signal-driven section params are drawn at the engine's values. */
+    protected wantsLive(panel: PanelRuntime): boolean {
+        return panel.modulated;
     }
 
     /** Build the panels of a submitted patch run, to commit when it applies. */
@@ -207,13 +167,7 @@ export class EqPanelController implements EqPanelContext {
             panel.changeLog.clear();
             next.set(def.key, panel);
         });
-        for (const stale of previous.values()) {
-            removeZone(this.editor, stale);
-        }
-        this.panels.clear();
-        for (const [key, panel] of next) {
-            this.panels.set(key, panel);
-        }
+        this.replacePanels(next, previous.values());
 
         void this.deps
             .getSampleRate()
@@ -281,37 +235,9 @@ export class EqPanelController implements EqPanelContext {
             flushCode(this, panel, true);
             cancelTimers(panel);
         }
-        this.livePoller.setActive(false);
-        this.attachEditor(null);
-        this.panels.clear();
+        this.disposeHost();
         disposeEqPanelSetup(this.setup);
         this.setup = null;
-    }
-
-    private syncZones(): void {
-        if (!this.editor) {
-            return;
-        }
-        const added = syncZones(this.editor, this.setup, this.panels.values());
-        if (added === null) {
-            return;
-        }
-        for (const panel of added) {
-            this.render(panel);
-        }
-        this.updateLivePolling();
-    }
-
-    /**
-     * Poll the engine's live section values while a shown panel has a
-     * signal-driven param, and only then.
-     */
-    private updateLivePolling(): void {
-        this.livePoller.setActive(
-            [...this.panels.values()].some(
-                (p) => p.zone !== null && p.modulated,
-            ),
-        );
     }
 
     private newPanel(def: EqPanelDef): PanelRuntime {
@@ -378,19 +304,6 @@ export class EqPanelController implements EqPanelContext {
             zone: null,
         };
         return panel;
-    }
-
-    /** Run a control's action only while its panel is still committed. */
-    private ifCurrent(panel: PanelRuntime, action: () => void): void {
-        if (this.panels.get(panel.def.key) === panel) {
-            action();
-        }
-    }
-
-    private renderAll(): void {
-        for (const panel of this.panels.values()) {
-            this.render(panel);
-        }
     }
 
     render(panel: PanelRuntime): void {

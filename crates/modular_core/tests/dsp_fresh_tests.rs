@@ -1977,14 +1977,6 @@ fn track_value_at(playhead: f32, keyframes: serde_json::Value) -> f32 {
 }
 
 #[test]
-fn track_last_keyframe_at_time_1_reachable_with_playhead_1() {
-    // Regression: previously `fract(1.0) == 0.0` mapped playhead=1 to t=0,
-    // clamping to the first keyframe and making the time=1 keyframe unreachable.
-    let v = track_value_at(1.0, json!([[1.0, 0.0], [5.0, 1.0]]));
-    assert!(approx_eq(v, 5.0, 0.01), "expected 5.0, got {v}");
-}
-
-#[test]
 fn track_first_keyframe_at_time_0_with_playhead_0() {
     let v = track_value_at(0.0, json!([[1.0, 0.0], [5.0, 1.0]]));
     assert!(approx_eq(v, 1.0, 0.01), "expected 1.0, got {v}");
@@ -1997,15 +1989,230 @@ fn track_midpoint_interpolates_linearly() {
 }
 
 #[test]
-fn track_clamps_playhead_above_one() {
-    let v = track_value_at(1.5, json!([[1.0, 0.0], [5.0, 1.0]]));
-    assert!(approx_eq(v, 5.0, 0.01), "expected 5.0 (clamped), got {v}");
+fn track_nears_the_last_keyframe_at_the_end_of_a_pass() {
+    let v = track_value_at(0.999, json!([[1.0, 0.0], [5.0, 1.0]]));
+    assert!(approx_eq(v, 5.0, 0.01), "expected ~5.0, got {v}");
 }
 
 #[test]
-fn track_clamps_playhead_below_zero() {
-    let v = track_value_at(-0.1, json!([[1.0, 0.0], [5.0, 1.0]]));
-    assert!(approx_eq(v, 1.0, 0.01), "expected 1.0 (clamped), got {v}");
+fn track_starts_again_at_each_whole_number() {
+    let frames = json!([[1.0, 0.0], [5.0, 1.0]]);
+    for (playhead, want) in [(1.0, 1.0), (1.5, 3.0), (2.25, 2.0), (-0.25, 4.0)] {
+        let v = track_value_at(playhead, frames.clone());
+        assert!(
+            approx_eq(v, want, 0.01),
+            "at {playhead}: expected {want}, got {v}"
+        );
+    }
+}
+
+#[test]
+fn track_bare_values_spread_evenly() {
+    let frames = json!([0.0, 3.0, 4.0, 2.0]);
+    for (t, want) in [
+        (0.0, 0.0),
+        (1.0 / 3.0, 3.0),
+        (0.5, 3.5),
+        (2.0 / 3.0, 4.0),
+        (0.9995, 2.0),
+    ] {
+        let v = track_value_at(t, frames.clone());
+        assert!(approx_eq(v, want, 0.01), "at {t}: expected {want}, got {v}");
+    }
+}
+
+#[test]
+fn track_untimed_keyframes_spread_between_timed_neighbours() {
+    // Positions resolve to 0, 0.5, 0.75, 1.
+    let frames = json!([0.0, [4.0, 0.5], 2.0, [0.0]]);
+    let v = track_value_at(0.75, frames.clone());
+    assert!(approx_eq(v, 2.0, 0.01), "expected 2.0, got {v}");
+    let v = track_value_at(0.625, frames);
+    assert!(approx_eq(v, 3.0, 0.01), "expected 3.0, got {v}");
+}
+
+#[test]
+fn track_segment_curve_overrides_the_default() {
+    // Halfway along a step segment holds its start; the linear one moves on.
+    let v = track_value_at(0.25, json!([[0.0, 0.0, "step"], [4.0, 0.5], [0.0, 1.0]]));
+    assert!(
+        approx_eq(v, 0.0, 0.01),
+        "step segment: expected 0.0, got {v}"
+    );
+    let v = track_value_at(0.75, json!([[0.0, 0.0, "step"], [4.0, 0.5], [0.0, 1.0]]));
+    assert!(
+        approx_eq(v, 2.0, 0.01),
+        "default segment: expected 2.0, got {v}"
+    );
+    for frames in [
+        json!([[0.0, "step"], 4.0]),
+        json!([[0.0, null, "step"], 4.0]),
+    ] {
+        let v = track_value_at(0.5, frames.clone());
+        assert!(approx_eq(v, 0.0, 0.01), "{frames}: expected 0.0, got {v}");
+    }
+}
+
+/// Each of `lanes` lanes' value at `playhead`.
+fn track_with(playhead: f32, lanes: usize, params: serde_json::Value) -> Vec<f32> {
+    let mut params = params;
+    params["playhead"] = json!(playhead);
+    let m = make_module("$keyframes", "track-curve", params);
+    (0..lanes)
+        .map(|l| *collect_lane(m.as_ref(), l, 10).last().unwrap())
+        .collect()
+}
+
+/// Halfway in time along a full bend, whose control point is the corner
+/// (5, 0): x = 2s - s² = 0.5 gives s = 1 - sqrt(0.5), and y = s².
+fn full_bend_halfway() -> f32 {
+    let s = 1.0 - 0.5f32.sqrt();
+    s * s
+}
+
+#[test]
+fn track_bend_starts_slowly_when_positive_and_fast_when_negative() {
+    let full = 4.0 * full_bend_halfway();
+    for (bend, want) in [(0.0, 2.0), (5.0, full), (-5.0, 4.0 - full), (9.0, full)] {
+        let v = track_value_at(0.25, json!([[0.0, 0.0, bend], [4.0, 0.5], [4.0, 1.0]]));
+        assert!(
+            approx_eq(v, want, 0.01),
+            "bend {bend}: expected {want}, got {v}"
+        );
+    }
+}
+
+#[test]
+fn track_bezier_curves_follow_their_control_points() {
+    for (curve, t, want) in [
+        // Control points on the diagonal play straight.
+        (json!([2.5, 2.5]), 0.25, 1.0),
+        (json!([0.0, 0.0, 5.0, 5.0]), 0.25, 1.0),
+        // The quadratic's corner (5, 0) is a full bend.
+        (json!([5.0, 0.0]), 0.5, 4.0 * full_bend_halfway()),
+        // CSS ease-in-out is symmetric: halfway is halfway.
+        (json!([2.1, 0.0, 2.9, 5.0]), 0.5, 2.0),
+    ] {
+        let v = track_value_at(t, json!([[0.0, 0.0, curve], [4.0, 1.0]]));
+        assert!(
+            approx_eq(v, want, 0.01),
+            "{curve} at {t}: expected {want}, got {v}"
+        );
+    }
+}
+
+#[test]
+fn track_control_points_past_the_rise_overshoot() {
+    let v = track_value_at(0.5, json!([[0.0, 0.0, [2.5, 9.0, 2.5, 9.0]], [4.0, 1.0]]));
+    assert!(v > 4.0, "expected past 4, got {v}");
+}
+
+#[test]
+fn track_wrapped_bend_is_a_bend_per_lane() {
+    let full = 4.0 * full_bend_halfway();
+    let de = get_params_deserializers();
+    let frames = json!([[0.0, null, [[0.0, 5.0]]], 4.0]);
+    let parsed = de["$keyframes"](json!({ "keyframes": frames })).expect("a wrapped bend");
+    assert_eq!(parsed.lane_count, 2);
+    let v = track_with(0.5, 2, json!({ "keyframes": frames }));
+    assert!(approx_eq(v[0], 2.0, 0.01), "lane 0: got {}", v[0]);
+    assert!(approx_eq(v[1], full, 0.01), "lane 1: got {}", v[1]);
+}
+
+#[test]
+fn track_every_curve_control_takes_a_signal() {
+    let de = get_params_deserializers();
+    let cable = json!({ "type": "cable", "module": "lfo", "port": "output", "lane": 0 });
+    for curve in [
+        cable.clone(),
+        json!([cable, 2.0]),
+        json!([0.0, cable, [1.0, 2.0, 3.0], 5.0]),
+    ] {
+        assert!(
+            de["$keyframes"](json!({ "keyframes": [[0.0, 0.0, curve], 1.0] })).is_ok(),
+            "{curve}"
+        );
+    }
+}
+
+#[test]
+fn track_wrapped_array_is_a_value_per_lane() {
+    let deserializers = get_params_deserializers();
+    let de = deserializers.get("$keyframes").unwrap();
+    let poly = de(json!({ "keyframes": [[[0.0, 3.0]], [[1.0, 2.0, 5.0], 1.0]] }))
+        .expect("wrapped per-lane values");
+    assert_eq!(poly.lane_count, 3);
+}
+
+#[test]
+fn track_rejects_malformed_keyframes() {
+    let deserializers = get_params_deserializers();
+    let de = deserializers.get("$keyframes").unwrap();
+    assert!(
+        de(json!({ "keyframes": [[1.0, 0.8], [2.0, 0.2]] })).is_err(),
+        "descending"
+    );
+    assert!(
+        de(json!({ "keyframes": [[1.0, 0.8], 2.0, [3.0, 0.2]] })).is_err(),
+        "descending around a spaced keyframe"
+    );
+    assert!(
+        de(json!({ "keyframes": [[1.0, "wobble"]] })).is_err(),
+        "unknown curve"
+    );
+    assert!(
+        de(json!({ "keyframes": [[1.0, "step", "step"]] })).is_err(),
+        "curve in the position slot"
+    );
+    assert!(
+        de(json!({ "keyframes": [[1.0, 0.0, "step", 4.0]] })).is_err(),
+        "four elements"
+    );
+    assert!(de(json!({ "keyframes": [[]] })).is_err(), "empty tuple");
+    assert!(
+        de(json!({ "keyframes": [[1.0, 0.0, [1.0, 2.0, 3.0]]] })).is_err(),
+        "three-element curve"
+    );
+    assert!(
+        de(json!({ "keyframes": [[1.0, 0.0, [1.0, 2.0, 3.0, 4.0, 5.0]]] })).is_err(),
+        "five-element curve"
+    );
+    assert!(
+        de(json!({ "keyframes": [[1.0, 0.0, "cubicIn"]] })).is_err(),
+        "named curve"
+    );
+}
+
+#[test]
+fn track_publishes_playhead_output_and_keyframe_values() {
+    let params = json!({
+        "playhead": 0.0,
+        "keyframes": [[[0.0, 2.0], null, [[1.0, 2.0], 3.0, 4.0, 5.0]], [[4.0, 6.0]]],
+        "ui": true,
+    });
+    let m = make_module("$keyframes", "track-ui", params.clone());
+    settle_and_read(m.as_ref(), 10);
+    let builders = modular_core::dsp::get_module_state_builders();
+    let (mut live, meta) = builders["$keyframes"](&params).expect("ui: true publishes state");
+    m.write_module_state(&mut *live);
+    assert_eq!(
+        meta.build_json(&*live),
+        json!({ "keyframesLive": {
+            "playhead": [0.0, 0.0],
+            "value": [0.0, 2.0],
+            "values": [[0.0, 4.0], [2.0, 6.0]],
+            "curves": [
+                [[1.0, 3.0, 4.0, 5.0], [0.0, 0.0, 0.0, 0.0]],
+                [[2.0, 3.0, 4.0, 5.0], [0.0, 0.0, 0.0, 0.0]],
+            ],
+        } })
+    );
+}
+
+#[test]
+fn track_with_no_keyframes_outputs_zero() {
+    let v = track_value_at(0.5, json!([]));
+    assert!(approx_eq(v, 0.0, 0.001), "expected 0.0, got {v}");
 }
 
 // ─── $cycle ribbon loop window ────────────────────────────────────────────────

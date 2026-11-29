@@ -9,7 +9,7 @@ import {
     typeHasGain,
 } from './eqMath';
 import { SECTION_COLORS } from './eqGeometry';
-import { isCodeOnly } from './eqGestures';
+import { isCodeOnly } from '../inlinePanel/gestures';
 import { FREQ_FIELD, GAIN_FIELD, Q_FIELD, Readout } from './EqReadout';
 import type { EqPanelProps } from './EqPanel';
 

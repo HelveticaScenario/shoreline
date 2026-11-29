@@ -59,6 +59,10 @@ pub fn install_module_state_builders(map: &mut HashMap<String, ModuleStateBuilde
         <seq::Seq as Module>::MODULE_TYPE.to_string(),
         highlight::seq_state_builder,
     );
+    map.insert(
+        <keyframes::Keyframes as Module>::MODULE_TYPE.to_string(),
+        keyframes::keyframes_state_builder,
+    );
 }
 
 pub fn schemas() -> Vec<ModuleSchema> {

@@ -13,17 +13,20 @@ import {
     appendObjectProperty,
 } from '../dsl/listEdits';
 import {
-    type EqListTarget,
-    type EqSourceEditResult,
     type FieldLiteral,
+    addConfigProperty,
     applyTextEdit,
     appendResult,
     asTextEdit,
     diffEdit,
     findProperty,
     isRewritableLiteral,
-    locate,
     removeElement,
+} from '../inlinePanel/sourceEdit';
+import {
+    type EqListTarget,
+    type EqSourceEditResult,
+    locate,
 } from './eqSourceLocate';
 
 export type EqSourceOp =
@@ -153,9 +156,9 @@ export function computeEqSourceEdit(
         const text = sectionText(op.fields, layout);
         if (!loc.sections) {
             return appendResult(
-                appendObjectProperty(
+                addConfigProperty(
                     loc.sf,
-                    loc.config,
+                    loc.call,
                     `sections: [${text}]`,
                     layout,
                 ),

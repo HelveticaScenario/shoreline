@@ -387,7 +387,8 @@ export function schemaToTypeExpr(
             return `[${tuple}]`;
         }
         if (schema.items) {
-            return `${schemaToTypeExpr(schema.items, rootSchema)}[]`;
+            const item = schemaToTypeExpr(schema.items, rootSchema);
+            return item.includes(' | ') ? `(${item})[]` : `${item}[]`;
         }
         throw new Error('Unsupported array schema: missing items/prefixItems');
     }
@@ -402,6 +403,11 @@ export function schemaToTypeExpr(
             JSON.stringify(schema, null, 2),
         );
         throw new Error('Unsupported schema: missing type');
+    }
+
+    // A tuple slot that holds no value, like a keyframe's `[value, null, curve]`.
+    if (type === 'null') {
+        return 'null | undefined';
     }
 
     throw new Error(`Unsupported scalar type: ${type}`);

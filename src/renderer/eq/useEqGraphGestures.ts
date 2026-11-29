@@ -16,7 +16,7 @@ import {
     xToFreq,
     yToGain,
 } from './eqGeometry';
-import { FINE_SCALE, isCodeOnly } from './eqGestures';
+import { FINE_SCALE, isCodeOnly } from '../inlinePanel/gestures';
 import type { EqPanelProps } from './EqPanel';
 
 /** Scroll-to-Q sensitivity: Q multiplies by e^(−deltaY·k). */
