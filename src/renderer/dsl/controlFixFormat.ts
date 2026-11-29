@@ -14,7 +14,8 @@ import ts from 'typescript';
 
 import { parseTransient } from '../../shared/dsl/ast/parse';
 import type { PrettierConfig } from '../../shared/ipcTypes';
-import { introducesSyntaxErrors, parseErrors } from './syntaxCheck';
+import { parseErrors } from '../../shared/dsl/ast/parse';
+import { introducesSyntaxErrors } from './syntaxCheck';
 import type { ControlQuickFix } from './controlQuickFix';
 import { indentAt } from './listEdits';
 

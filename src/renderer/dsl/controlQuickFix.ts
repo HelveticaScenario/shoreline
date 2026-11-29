@@ -35,7 +35,8 @@ import {
     singleLiteralSignal,
     unwrapFixes,
 } from './controlSwap';
-import { introducesSyntaxErrors, parseErrors } from './syntaxCheck';
+import { parseErrors } from '../../shared/dsl/ast/parse';
+import { introducesSyntaxErrors } from './syntaxCheck';
 import { asLiteral, createCallResolver } from './paramCallResolver';
 import { wrapChoices } from './paramControls';
 import type { ParamLiteral } from './paramControls';

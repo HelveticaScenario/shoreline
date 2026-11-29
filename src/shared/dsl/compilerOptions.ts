@@ -6,10 +6,8 @@ import type * as TS from 'typescript';
  * TypeScript 5.9 language service converts them.
  */
 export const PATCH_COMPILER_OPTIONS = {
-    allowJs: true,
     // Top-level labels are track labels, which no statement jumps to.
     allowUnusedLabels: true,
-    checkJs: true,
     // Only syntax the executor can strip to JavaScript in place.
     erasableSyntaxOnly: true,
     lib: ['esnext'],
@@ -19,8 +17,8 @@ export const PATCH_COMPILER_OPTIONS = {
     moduleDetection: 'force',
     moduleResolution: 'bundler',
     noEmit: true,
-    // An empty array or `let` grows its type from what is assigned to it,
-    // as JavaScript's checking had it; the errors it adds are dropped.
+    // An empty array or `let` takes its type from what is assigned to it.
+    // The errors this adds for untyped names are dropped.
     noImplicitAny: true,
     skipLibCheck: true,
     strict: false,
