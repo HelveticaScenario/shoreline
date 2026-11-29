@@ -15,6 +15,9 @@ const BAR_LABEL_WIDTH = 28;
 /** Room the ruler keeps clear for `now` at its right end, in CSS px. */
 const NOW_LABEL_WIDTH = 36;
 
+/** A key name's height, in CSS px. */
+const KEY_LABEL_HEIGHT = 11;
+
 /** A label's padding and border inside its cell, in CSS px. */
 const LABEL_INSET = 5;
 
@@ -172,9 +175,26 @@ export class PianorollChrome {
             }
             if (pitchClass === 0) {
                 key.dataset.c = '';
-                div('pianoroll-key-label', key).textContent =
-                    noteName(semitone);
             }
+        }
+        // Each C's name sits on top of its line, centred on its row when the
+        // row is tall enough to hold it, and only every few octaves when
+        // octaves are too short to hold one each.
+        const rowHeight = this.gridHeight / (high - low + 1);
+        const octaves = Math.ceil(KEY_LABEL_HEIGHT / (rowHeight * 12));
+        const height = Math.max(rowHeight, KEY_LABEL_HEIGHT);
+        for (let c = Math.ceil(low / 12) * 12; c <= high; c += 12) {
+            const bottom = this.gridHeight - (c - low) * rowHeight;
+            if (
+                (((c / 12) % octaves) + octaves) % octaves !== 0 ||
+                bottom - height < 0
+            ) {
+                continue;
+            }
+            const label = div('pianoroll-key-label', this.keys);
+            label.textContent = noteName(c);
+            label.style.top = `${bottom - height}px`;
+            label.style.height = `${height}px`;
         }
     }
 
