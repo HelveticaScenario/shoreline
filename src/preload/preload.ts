@@ -259,7 +259,6 @@ export interface ElectronAPI {
 
     // Config operations
     config: {
-        getPath: () => Promise<string>;
         read: () => Promise<AppConfig>;
         write: (config: Partial<AppConfig>) => Promise<void>;
         onChange: (callback: (config: AppConfig) => void) => () => void;
@@ -526,7 +525,6 @@ const electronAPI: ElectronAPI = {
 
     // Config operations
     config: {
-        getPath: () => invokeIPC('CONFIG_GET_PATH'),
         onChange: menuEventHandler(IPC_CHANNELS.CONFIG_ON_CHANGE),
         read: () => invokeIPC('CONFIG_READ'),
         write: (config) => invokeIPC('CONFIG_WRITE', config),

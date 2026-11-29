@@ -5,7 +5,6 @@
  * language features from the language server (see languageClient).
  */
 import { LogLevel } from '@codingame/monaco-vscode-api';
-import * as css from '@codingame/monaco-vscode-standalone-css-language-features';
 // Monaco's Monarch languages, which the VS Code API's editor leaves out.
 import '@codingame/monaco-vscode-standalone-languages';
 import * as json from '@codingame/monaco-vscode-standalone-json-language-features';
@@ -15,7 +14,6 @@ import {
     MonacoVscodeApiWrapper,
 } from 'monaco-languageclient/vscodeApiWrapper';
 // Local entries, so the dependency optimizer leaves the workers to Vite.
-import cssWorker from './monacoWorkers/css?worker';
 import editorWorker from './monacoWorkers/editor?worker';
 import jsonWorker from './monacoWorkers/json?worker';
 import type { Monaco } from './hooks/useCustomMonaco';
@@ -24,9 +22,6 @@ import { registerModelFileSystem } from './modelFileSystem';
 function getWorker(_: string, label: string): Worker {
     if (label === 'json') {
         return new jsonWorker();
-    }
-    if (label === 'css' || label === 'scss' || label === 'less') {
-        return new cssWorker();
     }
     return new editorWorker();
 }
@@ -42,5 +37,5 @@ export async function startMonaco(): Promise<Monaco> {
     });
     await wrapper.start();
     registerModelFileSystem();
-    return { ...editorApi, css, json };
+    return { ...editorApi, json };
 }
