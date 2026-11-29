@@ -1118,6 +1118,7 @@ registerIPCHandler(
                 callSiteSpans,
                 eqPanels,
                 pianorolls,
+                keyframesPanels,
                 video,
                 videoPreviews,
                 outputResolutions,
@@ -1174,6 +1175,7 @@ registerIPCHandler(
                     eqPanels,
                     errors,
                     pianorolls,
+                    keyframesPanels,
                     interpolationResolutions: interpolationResolutionsRecord,
                     moduleIdRemap,
                     sliders,
@@ -1192,6 +1194,7 @@ registerIPCHandler(
                 eqPanels,
                 errors: [],
                 pianorolls,
+                keyframesPanels,
                 interpolationResolutions: interpolationResolutionsRecord,
                 moduleIdRemap,
                 outputResolutions,
@@ -1950,11 +1953,6 @@ registerIPCHandler('SHOW_UNSAVED_CHANGES_DIALOG', async (fileName: string) => {
 });
 
 // Config IPC handlers
-registerIPCHandler('CONFIG_GET_PATH', () => {
-    configStore.ensureExists();
-    return CONFIG_FILE;
-});
-
 registerIPCHandler('CONFIG_READ', () => {
     configStore.ensureExists();
     return configStore.load();

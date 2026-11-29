@@ -83,6 +83,21 @@ pub fn get_reserved_member_names() -> Vec<String> {
         .collect()
 }
 
+/// Every module's schema as pretty JSON. The native build writes it to
+/// `schemas.json`, which the renderer and the DSL types import.
+#[napi]
+pub fn schemas_json() -> String {
+    serde_json::to_string_pretty(&schema()).expect("module schemas serialize")
+}
+
+/// The Docs panel's reference categories as pretty JSON. The native build
+/// writes it to `referenceCategories.json`.
+#[napi]
+pub fn reference_categories_json() -> String {
+    serde_json::to_string_pretty(&modular_core::reference_category::reference_categories())
+        .expect("reference categories serialize")
+}
+
 /// The V/Oct voltage of each note of a chord or scale signal literal like
 /// `c3:M7` or `d(dorian)`, lowest first.
 #[napi]

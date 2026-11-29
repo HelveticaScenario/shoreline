@@ -80,7 +80,7 @@ const EQ_DOCS: ModuleDocs = ModuleDocs {
     summary: "Parametric EQ",
     description: "Shapes tone with up to 8 bands of peaks, shelves, cuts and notches, any of \
                   which can be modulated. Give `sections` one list of bands per lane to EQ \
-                  left and right differently, or set `ui: true` to shape it by hand.",
+                  left and right differently, and shape it by hand in the editor under the call.",
     categories: &[ReferenceCategory::Filter],
     sections: &[DocSection {
         title: "Editing in the EQ editor",
@@ -91,7 +91,7 @@ const EQ_DOCS: ModuleDocs = ModuleDocs {
         table: None,
         examples: &[DocExample {
             title: "Start empty and build the EQ by hand",
-            code: "bass: $saw('c2').eq({ ui: true })",
+            code: "bass: $saw('c2').eq()",
         }],
     }],
     examples: &[

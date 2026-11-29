@@ -8,7 +8,10 @@ import {
 } from '../../shared/dsl/spanTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../eq/eqPanelController';
-import { type EqPanelSetup, disposeEqPanelSetup } from '../eq/eqPanelSetup';
+import type { EqPanelSetup } from '../eq/eqPanelSetup';
+import { disposeAnchors } from '../inlinePanel/panelSetup';
+import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
+import type { KeyframesPanelSetup } from '../keyframes/keyframesPanelRuntime';
 import type { ScopeView } from '../types/editor';
 import { type ControlAnchors, createControlAnchors } from './controlAnchors';
 import {
@@ -51,6 +54,7 @@ export interface PatchUi extends RunningPatchUi {
      *  with `vuOutputs`; the main meter has none. */
     vuAnchors: ModelAnchors | null;
     eqPanels: EqPanelSetup;
+    keyframesPanels: KeyframesPanelSetup;
     interpolationResolutions: ReturnType<typeof interpolationMap>;
 }
 
@@ -181,6 +185,7 @@ export function buildPatchUi(
     result: DSLExecuteResult,
     editorInstance: CodeEditor | null,
     eqController: EqPanelController,
+    keyframesController: KeyframesPanelController,
     file: string,
     sourceId: string | null,
 ): PatchUi {
@@ -208,6 +213,7 @@ export function buildPatchUi(
             : null,
         eqPanels: eqController.stage(result, editorInstance),
         interpolationResolutions: interpolationMap(result),
+        keyframesPanels: keyframesController.stage(result, editorInstance),
         sliderDefs,
         sourceId,
         videoPreviews: editorInstance
@@ -237,5 +243,6 @@ export function disposePatchUi(ui: PatchUi | null): void {
     }
     releaseRunningPatchUi(ui);
     ui.vuAnchors?.clear();
-    disposeEqPanelSetup(ui.eqPanels);
+    disposeAnchors(ui.eqPanels);
+    disposeAnchors(ui.keyframesPanels);
 }

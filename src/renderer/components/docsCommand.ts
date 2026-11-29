@@ -1,4 +1,10 @@
-const SYMBOL_TYPES = ['type', 'module', 'namespace', 'global'] as const;
+const SYMBOL_TYPES = [
+    'type',
+    'module',
+    'namespace',
+    'global',
+    'video',
+] as const;
 
 type SymbolType = (typeof SYMBOL_TYPES)[number];
 

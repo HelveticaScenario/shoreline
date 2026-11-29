@@ -32,6 +32,7 @@ import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
 import type { EqPanelDef } from './dsl/eqPanelTypes';
 import type { PianorollDef } from './dsl/pianorollTypes';
+import type { KeyframesPanelDef } from './dsl/keyframesPanelTypes';
 import type {
     VideoCvValue,
     VideoPreviewSite,
@@ -76,6 +77,8 @@ export interface PrettierConfig {
     semi?: boolean;
     tabWidth?: number;
     printWidth?: number;
+    /** Keep `.wet()` on the line of the effect it mixes. */
+    wetOnSameLine?: boolean;
     [key: string]: unknown;
 }
 
@@ -250,10 +253,12 @@ export interface DSLExecuteResult {
     updateId?: number;
     /** Full call expression spans for DSL methods, keyed by "line:column" */
     callSiteSpans?: Record<string, { startLine: number; endLine: number }>;
-    /** Inline panels requested by `ui: true` EQs */
+    /** Inline panels of the EQs showing one */
     eqPanels?: EqPanelDef[];
     /** One piano roll per `.pianoroll()` call */
     pianorolls?: PianorollDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
     /** Every contextual output choice made while the script ran */
@@ -437,7 +442,6 @@ export const IPC_CHANNELS = {
     SHOW_UNSAVED_CHANGES_DIALOG: 'ui:show-unsaved-changes-dialog',
 
     // Config operations
-    CONFIG_GET_PATH: 'modular:config:get-path',
     CONFIG_READ: 'modular:config:read',
     CONFIG_WRITE: 'modular:config:write',
     CONFIG_ON_CHANGE: 'modular:config:on-change',
@@ -634,7 +638,6 @@ export interface IPCHandlers {
     ) => Promise<number>;
 
     // Config operations
-    [IPC_CHANNELS.CONFIG_GET_PATH]: () => string;
     [IPC_CHANNELS.CONFIG_READ]: () => AppConfig;
     [IPC_CHANNELS.CONFIG_WRITE]: (config: Partial<AppConfig>) => void;
     [IPC_CHANNELS.CONFIG_ON_CHANGE]: (config: AppConfig) => void;
