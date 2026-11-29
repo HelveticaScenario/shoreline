@@ -462,6 +462,18 @@ export interface RecordingResult {
   droppedSamples: number
 }
 
+/**
+ * The Docs panel's reference categories as pretty JSON. The native build
+ * writes it to `referenceCategories.json`.
+ */
+export declare function referenceCategoriesJson(): string
+
+/**
+ * Every module's schema as pretty JSON. The native build writes it to
+ * `schemas.json`, which the renderer and the DSL types import.
+ */
+export declare function schemasJson(): string
+
 /** What replacing the streams did to the engine. */
 export interface StreamsChange {
   /** A fresh engine, stopped and empty, replaced the one holding the patch. */

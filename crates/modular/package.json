@@ -2,6 +2,7 @@
     "name": "@modular/core",
     "version": "0.0.1-0",
     "description": "Native Rust DSP engine for Shoreline",
+    "type": "module",
     "main": "index.js",
     "repository": {
         "type": "git",
@@ -42,9 +43,9 @@
     },
     "scripts": {
         "artifacts": "napi artifacts",
-        "build": "node ../../scripts/napi-build.mjs --platform --release --esm && node ../../scripts/copy-debuginfo.mjs && cargo run -p modular_core --bin generate-schemas --release -- schemas.json referenceCategories.json",
-        "build:debug": "node ../../scripts/napi-build.mjs --platform --esm && cargo run -p modular_core --bin generate-schemas -- schemas.json referenceCategories.json",
-        "build:alloc": "node ../../scripts/napi-build.mjs --platform --release --esm --features=alloc-detector && node ../../scripts/copy-debuginfo.mjs && cargo run -p modular_core --bin generate-schemas --release -- schemas.json referenceCategories.json",
+        "build": "node ../../scripts/build-native.mjs release",
+        "build:debug": "node ../../scripts/build-native.mjs debug",
+        "build:alloc": "node ../../scripts/build-native.mjs dev --features=alloc-detector",
         "format": "run-p format:rs format:toml",
         "format:toml": "taplo format",
         "format:rs": "cargo fmt",

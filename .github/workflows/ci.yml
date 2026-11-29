@@ -42,12 +42,9 @@ jobs:
             - name: Install dependencies
               run: yarn install --frozen-lockfile
 
-            # The tests need a working binding, not a shipping one, so the
-            # build skips link-time optimisation.
+            # The tests need a working binding, not a shipping one.
             - name: Build native module
-              run: yarn build-native
-              env:
-                  CARGO_PROFILE_RELEASE_LTO: 'off'
+              run: yarn build-native-test
 
             - name: Verify generated grammar is in sync
               run: |
