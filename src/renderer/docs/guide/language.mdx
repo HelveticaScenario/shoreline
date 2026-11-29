@@ -34,10 +34,18 @@ const notes = $`c3 eb3 g3 bb3`
 lead: $saw(notes).amp($perc(notes))
 ```
 
-Give the name a type with `name: Type := value`:
+A name takes its type from its value, so `notes` above is a pattern without
+saying so. Where the value has no type of its own, give the name one with
+`name: Type := value`. Here `arp` leaves its `pattern` untyped, so what it
+plays twice as fast has no type either, and `n` would accept anything. Typed
+as a `Pattern`, `n` gets a pattern's completions and its uses are checked:
 
 ```ts
-bass: $saw(seq: Pattern := $`c2 ~ eb2 g2`).lpf($adsr(seq).range('c3', 'c6'))
+function arp(pattern) {
+  return $saw(n: Pattern := pattern.fast(2)).amp($perc(n, { decay: 0.2 }))
+}
+
+lead: arp($`c4 eb4 g4 bb4`)
 ```
 
 ## Where a name can be used
