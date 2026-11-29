@@ -2,11 +2,10 @@ import { useEffect, useEffectEvent } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
 import type { AppTheme } from '../../themes/types';
-import { configSchema } from '../../configSchema';
 import electronAPI from '../../electronAPI';
 import { apiIndexFor } from '../../dsl/apiSignatures';
 import { applyMonacoTheme } from '../monaco/theme';
-import { registerConfigSchema } from '../monaco/jsonSchema';
+import { configureJsonBuffers } from '../monaco/jsonBuffers';
 import { setupMonacoJavascript } from '../monaco/monacoLanguage';
 import { registerDslFormattingProvider } from '../monaco/formattingProvider';
 import { registerMidiCompletionProvider } from '../monaco/midiCompletionProvider';
@@ -58,7 +57,7 @@ export function useMonacoRegistrations({
         if (!monaco) {
             return;
         }
-        registerConfigSchema(monaco, configSchema);
+        configureJsonBuffers(monaco);
     }, [monaco]);
 
     useEffect(() => {
