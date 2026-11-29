@@ -25,15 +25,7 @@ describe('.pianoroll()', () => {
         expect(roll.kind).toBe('pattern');
         expect(roll.color).toBe('rainbow');
         expect(roll.lanes).toBe(5);
-        const recorder = moduleOf(result, roll.moduleId);
-        expect(recorder.moduleType).toBe('_pianoroll');
-        // It spans the loop, and hears the sequencer's own velocity.
-        expect(recorder.params.history).toBe(4);
-        expect(recorder.params.velocity).toEqual(
-            Array.from({ length: 5 }, (_, lane) =>
-                expect.objectContaining({ lane, port: 'velocity' }),
-            ),
-        );
+        expect(moduleOf(result, roll.moduleId).moduleType).toBe('$cycle');
         expect(roll.pattern!.loopLength).toBe(4);
         expect(roll.pattern!.chords.map((c) => c.name)).toEqual([
             'c3:M7',
@@ -41,6 +33,9 @@ describe('.pianoroll()', () => {
             'd3:m9',
             'g2:7^1',
         ]);
+        expect(
+            result.patch.modules.some((m) => m.moduleType === '_pianoroll'),
+        ).toBe(false);
     });
 
     test('is anchored at the call', () => {
@@ -64,7 +59,6 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         const recorder = moduleOf(result, result.pianorolls[0].moduleId);
         expect(recorder.moduleType).toBe('_pianoroll');
         expect(recorder.params.gate).toBeUndefined();
-        expect(recorder.params.velocity).toBeUndefined();
         expect(recorder.params.history).toBe(4);
     });
 
@@ -85,14 +79,11 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         }
     });
 
-    test('any module with gate and velocity outputs lends them to its roll', () => {
+    test('any module with a gate output lends it to its roll', () => {
         const result = exec('lead: $sine($midiCV().pianoroll())');
         const recorder = moduleOf(result, result.pianorolls[0].moduleId);
         expect(recorder.params.gate).toEqual([
             { lane: 0, module: '$midiCV-1', port: 'gate', type: 'cable' },
-        ]);
-        expect(recorder.params.velocity).toEqual([
-            { lane: 0, module: '$midiCV-1', port: 'velocity', type: 'cable' },
         ]);
     });
 
@@ -111,14 +102,15 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         ).toThrow(/trace is true or false/);
     });
 
-    test('takes a velocity of its own', () => {
+    test("a traced pattern's roll records its pitch over the loop", () => {
         const result = exec(
-            "lead: $sine($sine('c3').pianoroll({ velocity: $sine('1hz').range(0, 5) }))",
+            'lead: $saw($`<c3 e3>`.pianoroll({ trace: true }))',
         );
-        const recorder = moduleOf(result, result.pianorolls[0].moduleId);
-        expect([recorder.params.velocity].flat()).toEqual([
-            expect.objectContaining({ port: 'output' }),
-        ]);
+        const [roll] = result.pianorolls;
+        expect(roll.kind).toBe('pattern');
+        const recorder = moduleOf(result, roll.moduleId);
+        expect(recorder.moduleType).toBe('_pianoroll');
+        expect(recorder.params.history).toBe(2);
     });
 
     test('reads no single output of a sequencer', () => {

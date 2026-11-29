@@ -42,9 +42,6 @@ export function readRollColors(): RollColors {
     };
 }
 
-/** Width of the tick at a note's start that shows its velocity, in CSS px. */
-const VELOCITY_TICK_WIDTH = 3;
-
 function noteOpacity(time: RollTime): number {
     return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
 }
@@ -96,7 +93,6 @@ export function drawPianoroll(
     }
 
     // Notes; one beyond a pinned range sits as a stub on the edge it left by.
-    // A tick at a note's start rises from its foot as high as its velocity.
     const noteHeight = Math.max(px(2), rowHeight - px(2));
     for (const note of frame.notes) {
         const x = xOf(Math.max(0, note.start));
@@ -130,17 +126,6 @@ export function drawPianoroll(
         } else {
             ctx.fillStyle = color;
             ctx.fillRect(x, y, width, height);
-        }
-        const inRange = note.semitone >= low && note.semitone <= high;
-        if (inRange && note.start >= 0) {
-            const tick = Math.max(px(1), height * note.velocity);
-            ctx.fillStyle = colors.trace;
-            ctx.fillRect(
-                x,
-                y + height - tick,
-                Math.min(px(VELOCITY_TICK_WIDTH), width),
-                tick,
-            );
         }
     }
     ctx.globalAlpha = 1;

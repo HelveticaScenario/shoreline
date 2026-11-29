@@ -2,8 +2,6 @@
 export interface PianorollConfig {
     /** High while a note sounds; a sequencer's own gate when unset. */
     gate?: unknown;
-    /** How hard each note starts; a sequencer's own velocity when unset. */
-    velocity?: unknown;
     /** One accent colour for every voice, or a hue per voice. */
     color?: PianorollColor;
     /** The lowest and highest note shown, as notes or V/Oct volts. */
@@ -39,12 +37,14 @@ export interface PianorollPatternData {
 /** One `.pianoroll()` the editor draws under its call. */
 export interface PianorollDef {
     /**
-     * `pattern` draws a `$cycle`'s baked notes against the transport, with
-     * the velocities its `_pianoroll` heard them at; `signal` draws the notes
-     * the `_pianoroll` records.
+     * `pattern` draws a `$cycle`'s baked notes against the transport;
+     * `signal` draws the notes the `_pianoroll` module `moduleId` records.
      */
     kind: 'pattern' | 'signal';
-    /** The roll's `_pianoroll`. */
+    /**
+     * The roll's `_pianoroll`, which a traced pattern roll also has for its
+     * trace; an untraced pattern roll's `$cycle`.
+     */
     moduleId: string;
     /** Voices the roll can show at once. */
     lanes: number;
@@ -62,11 +62,8 @@ export interface PianorollDef {
 /** The live state a `_pianoroll` publishes; times in bars. */
 export interface PianorollLiveState {
     playhead: number | null;
-    /**
-     * `[lane, semitone, start, end, velocity]`, oldest first; a sounding
-     * note's end is null, and velocity runs from 0 to 1.
-     */
-    notes: [number, number, number, number | null, number][];
+    /** `[lane, semitone, start, end]`, oldest first; a sounding note's end is null. */
+    notes: [number, number, number, number | null][];
     chords: [number, number, string][];
     /** Each voice's lowest and highest exact pitch per bin, when traced. */
     trace?: PianorollTrace;

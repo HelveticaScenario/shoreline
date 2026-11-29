@@ -36,8 +36,7 @@ export class ScopeCanvases {
 
     /**
      * Draw the piano rolls: a pattern's at the clock's position, a signal's
-     * from what its `_pianoroll` last published; both take velocities from
-     * there.
+     * from what its `_pianoroll` last published.
      */
     drawPianorolls(
         transport: TransportSnapshot,

@@ -15,14 +15,7 @@ export interface PianorollSettings {
     trace: boolean;
 }
 
-const CONFIG_KEYS = new Set([
-    'gate',
-    'velocity',
-    'color',
-    'range',
-    'history',
-    'trace',
-]);
+const CONFIG_KEYS = new Set(['gate', 'color', 'range', 'history', 'trace']);
 
 function semitoneOf(value: unknown): number {
     if (typeof value !== 'number' && typeof value !== 'string') {
@@ -44,7 +37,7 @@ export function pianorollSettings(config: PianorollConfig): PianorollSettings {
     for (const key of Object.keys(config)) {
         if (!CONFIG_KEYS.has(key)) {
             throw new Error(
-                `.pianoroll has no \`${key}\` option: it takes gate, velocity, color, range, history and trace`,
+                `.pianoroll has no \`${key}\` option: it takes gate, color, range, history and trace`,
             );
         }
     }

@@ -29,7 +29,7 @@ import { isSignalGroupLike } from './signalGroups';
  * separate call sites.
  */
 export const CHAIN_METHODS: ChainMethods = {
-    pianoroll: { gate: 'gate', velocity: 'cv' },
+    pianoroll: { gate: 'gate' },
     range: {},
     scope: {},
     track: {},
