@@ -1,3 +1,0 @@
-kind: Improved
-body: '`$eq` shows its editor under the call without `ui: true`; set `ui: false` to hide it.'
-time: 2026-11-28T22:46:06.000000-05:00
