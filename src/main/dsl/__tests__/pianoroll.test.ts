@@ -79,6 +79,14 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         }
     });
 
+    test('any module with a gate output lends it to its roll', () => {
+        const result = exec('lead: $sine($midiCV().pianoroll())');
+        const recorder = moduleOf(result, result.pianorolls[0].moduleId);
+        expect(recorder.params.gate).toEqual([
+            { lane: 0, module: '$midiCV-1', port: 'gate', type: 'cable' },
+        ]);
+    });
+
     test('reads no single output of a sequencer', () => {
         const source = 'lead: $saw($`c3 e3`.pianoroll())';
         const records = exec(source).outputResolutions;
