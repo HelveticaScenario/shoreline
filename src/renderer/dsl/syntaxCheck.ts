@@ -4,26 +4,18 @@
  */
 import ts from 'typescript';
 
-import { parseDsl, parseTransient } from '../../shared/dsl/ast/parse';
+import {
+    parseDsl,
+    parseErrors,
+    parseTransient,
+} from '../../shared/dsl/ast/parse';
 import type { TextEdit } from './listEdits';
 
-/** Parse errors of `source` read as a JavaScript patch. */
+/** Parse errors of `source`. */
 export function syntaxErrors(
     source: string,
 ): readonly ts.DiagnosticWithLocation[] {
     return parseErrors(parseDsl(source));
-}
-
-/** Parse errors of an already parsed `file`. */
-export function parseErrors(
-    file: ts.SourceFile,
-): readonly ts.DiagnosticWithLocation[] {
-    // The parser's own error list: what a Program's syntactic diagnostics
-    // return, without building a Program.
-    return (
-        (file as unknown as { parseDiagnostics?: ts.DiagnosticWithLocation[] })
-            .parseDiagnostics ?? []
-    );
 }
 
 /**

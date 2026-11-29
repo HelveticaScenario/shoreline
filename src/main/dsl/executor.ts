@@ -1,5 +1,6 @@
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import ts from 'typescript';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
     DSLContext,
@@ -38,6 +39,7 @@ import type { ChainFunction } from './chainModules';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
 import { analyzeSourceSpans } from './analyzeSource';
+import { parseDsl, parseErrors } from '../../shared/dsl/ast/parse';
 import type { CallSiteSpanRegistry } from './analyzeSource';
 import type { InterpolationResolutionMap } from '../../shared/dsl/spanTypes';
 import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
@@ -206,27 +208,44 @@ if (typeof Array.prototype.pipe !== 'function') {
     });
 }
 
+/** Opens the function a patch is stripped as, on a line of its own. */
+const STRIPPED_BODY_OPEN = 'function patch() {\n';
+const STRIPPED_BODY_CLOSE = '\n}';
+
 /**
  * The JavaScript a patch runs as: its TypeScript types blanked out with
- * whitespace, so every line and column stays where the editor shows it.
+ * whitespace, so every line and column stays where the editor shows it. It
+ * is stripped as a function body, as it runs, so a top-level `return` reads
+ * as the patch's own. A syntax error is reported as the editor's parser reads
+ * it, naming its line unless it sits at the end of the input, where an
+ * unclosed bracket or string is found.
  */
 function patchJavaScript(source: string): string {
     try {
-        return stripTypeScriptTypes(source);
+        return stripTypeScriptTypes(
+            `${STRIPPED_BODY_OPEN}${source}${STRIPPED_BODY_CLOSE}`,
+        ).slice(STRIPPED_BODY_OPEN.length, -STRIPPED_BODY_CLOSE.length);
     } catch (error) {
-        if (
+        const [first] =
             (error as { code?: string }).code ===
-            'ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX'
-        ) {
-            throw new Error(
-                `DSL execution error: ${(error as Error).message}`,
-                {
-                    cause: error,
-                },
-            );
+            'ERR_INVALID_TYPESCRIPT_SYNTAX'
+                ? parseErrors(parseDsl(source))
+                : [];
+        if (!first) {
+            throw error;
         }
-        // A syntax error, which compiling the script reports with its line.
-        return source;
+        const location =
+            first.start < source.trimEnd().length
+                ? {
+                      line:
+                          first.file.getLineAndCharacterOfPosition(first.start)
+                              .line + 1,
+                  }
+                : undefined;
+        throw new Error(
+            `${ts.flattenDiagnosticMessageText(first.messageText, ' ')}${lineSuffix(location)}`,
+            { cause: error },
+        );
     }
 }
 

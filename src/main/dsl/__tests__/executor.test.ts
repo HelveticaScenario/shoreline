@@ -1455,8 +1455,16 @@ describe('TypeScript syntax', () => {
 
     test('syntax that cannot be stripped is an error', () => {
         expect(() => execPatch('enum Note { C }\nout: $sine("C4")')).toThrow(
-            /enum is not supported/,
+            /^DSL execution error: TypeScript enum is not supported/,
         );
+    });
+
+    test('a syntax error in a typed patch names its own line', () => {
+        expect(() =>
+            execPatch(
+                'const level: number = 0.5\nout: $sine("c3"))\nconst b: number = 1',
+            ),
+        ).toThrow(/^DSL execution error: [^(]+ \(line 2\)$/);
     });
 });
 
