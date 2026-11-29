@@ -3,7 +3,7 @@
  * in the Docs panel, any other declaration in a peek.
  */
 import type { IDisposable, IPosition, Uri } from 'monaco-editor';
-import { ICommandService } from 'monaco-editor/esm/vs/platform/commands/common/commands.service.js';
+import { ICommandService } from '@codingame/monaco-vscode-api/vscode/vs/platform/commands/common/commands.service';
 import type { ModuleSchema } from '@modular/core';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { type DocsTarget, SHOW_DOCS_COMMAND } from '../docsCommand';

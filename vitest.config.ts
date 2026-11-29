@@ -1,6 +1,5 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
-import { monacoAliases } from './monacoAliases';
 
 export default defineConfig({
     test: {
@@ -17,15 +16,11 @@ export default defineConfig({
         testTimeout: 30_000,
         // Transformed rather than loaded by Node, so resetting modules gives a
         // test fresh copies of the editor's process-wide singletons.
-        server: { deps: { inline: [/@codingame\/monaco-vscode-api/] } },
+        server: { deps: { inline: [/@codingame\//] } },
     },
     resolve: {
-        alias: [
-            ...monacoAliases,
-            {
-                find: '@modular/core',
-                replacement: path.resolve(__dirname, 'crates/modular'),
-            },
-        ],
+        alias: {
+            '@modular/core': path.resolve(__dirname, 'crates/modular'),
+        },
     },
 });

@@ -32,6 +32,36 @@ import { Component, StrictMode } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import App from './App';
 
+/** What the renderer shows when it cannot go on: the error and a way out. */
+function CrashReport({
+    title,
+    error,
+    retry,
+}: {
+    title: string;
+    error: Error;
+    retry: { label: string; onClick: () => void };
+}) {
+    return (
+        <div
+            style={{
+                color: '#ff6b6b',
+                fontFamily: 'monospace',
+                padding: 24,
+                whiteSpace: 'pre-wrap',
+            }}
+        >
+            <strong>{title}</strong>
+            {'\n\n'}
+            {error.message}
+            {'\n\n'}
+            {error.stack}
+            {'\n\n'}
+            <button onClick={retry.onClick}>{retry.label}</button>
+        </div>
+    );
+}
+
 class ErrorBoundary extends Component<
     { children: ReactNode },
     { error: Error | null }
@@ -54,24 +84,14 @@ class ErrorBoundary extends Component<
         const { error } = this.state;
         if (error) {
             return (
-                <div
-                    style={{
-                        color: '#ff6b6b',
-                        fontFamily: 'monospace',
-                        padding: 24,
-                        whiteSpace: 'pre-wrap',
+                <CrashReport
+                    title="Renderer crashed"
+                    error={error}
+                    retry={{
+                        label: 'Retry',
+                        onClick: () => this.setState({ error: null }),
                     }}
-                >
-                    <strong>Renderer crashed</strong>
-                    {'\n\n'}
-                    {error.message}
-                    {'\n\n'}
-                    {error.stack}
-                    {'\n\n'}
-                    <button onClick={() => this.setState({ error: null })}>
-                        Retry
-                    </button>
-                </div>
+                />
             );
         }
         return this.props.children;
@@ -82,9 +102,9 @@ import { ThemeProvider } from './themes/ThemeContext';
 import { startMonaco } from './monacoSetup';
 import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
 
-// Suppress Monaco Editor's harmless "Canceled" errors that occur during
-// Normal operations like dismissing the "Go to Symbol" dialog with Escape.
-// These must be registered early before React/webpack error overlays catch them.
+// The editor rejects with a harmless "Canceled" during normal operations, such
+// as dismissing Go to Symbol with Escape. These capture-phase listeners swallow
+// it before any other error handler sees it.
 window.addEventListener(
     'error',
     (event) => {
@@ -95,7 +115,7 @@ window.addEventListener(
         }
     },
     true,
-); // Use capture phase to intercept before other handlers
+);
 
 window.addEventListener(
     'unhandledrejection',
@@ -109,7 +129,24 @@ window.addEventListener(
     true,
 );
 
-const monaco = await startMonaco();
+const root = document.getElementById('root');
+if (!root) {
+    throw new Error('Failed to find the root element');
+}
+
+// No editor can exist before the editor's services start, so a failure here
+// leaves the app nothing to show but the error.
+const monaco = await startMonaco().catch((error: unknown) => {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    createRoot(root).render(
+        <CrashReport
+            title="The editor could not start"
+            error={failure}
+            retry={{ label: 'Reload', onClick: () => location.reload() }}
+        />,
+    );
+    throw failure;
+});
 // The editor's loader takes the instance it finds here.
 (window as any).monaco = monaco;
 
@@ -159,11 +196,6 @@ window.electronAPI.onMainLog((entry) => {
             break;
     }
 });
-
-const root = document.getElementById('root');
-if (!root) {
-    throw new Error('Failed to find the root element');
-}
 
 createRoot(root).render(
     <StrictMode>
