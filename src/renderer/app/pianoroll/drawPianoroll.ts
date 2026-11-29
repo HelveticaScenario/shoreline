@@ -42,12 +42,11 @@ export function readRollColors(): RollColors {
     };
 }
 
-/** How much of its colour a note at velocity 0 keeps. */
-const SOFTEST = 0.2;
+/** Width of the tick at a note's start that shows its velocity, in CSS px. */
+const VELOCITY_TICK_WIDTH = 3;
 
-function noteOpacity(time: RollTime, velocity: number): number {
-    const shown = time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
-    return shown * (SOFTEST + (1 - SOFTEST) * velocity);
+function noteOpacity(time: RollTime): number {
+    return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
 }
 
 /** Draw `frame`'s grid and notes on a roll canvas. */
@@ -97,6 +96,7 @@ export function drawPianoroll(
     }
 
     // Notes; one beyond a pinned range sits as a stub on the edge it left by.
+    // A tick at a note's start rises from its foot as high as its velocity.
     const noteHeight = Math.max(px(2), rowHeight - px(2));
     for (const note of frame.notes) {
         const x = xOf(Math.max(0, note.start));
@@ -115,7 +115,7 @@ export function drawPianoroll(
             y = h - px(3);
             height = px(3);
         }
-        ctx.globalAlpha = noteOpacity(note.time, note.velocity);
+        ctx.globalAlpha = noteOpacity(note.time);
         if (note.time === 'next') {
             ctx.strokeStyle = color;
             ctx.lineWidth = px(1);
@@ -130,6 +130,17 @@ export function drawPianoroll(
         } else {
             ctx.fillStyle = color;
             ctx.fillRect(x, y, width, height);
+        }
+        const inRange = note.semitone >= low && note.semitone <= high;
+        if (inRange && note.start >= 0) {
+            const tick = Math.max(px(1), height * note.velocity);
+            ctx.fillStyle = colors.trace;
+            ctx.fillRect(
+                x,
+                y + height - tick,
+                Math.min(px(VELOCITY_TICK_WIDTH), width),
+                tick,
+            );
         }
     }
     ctx.globalAlpha = 1;
