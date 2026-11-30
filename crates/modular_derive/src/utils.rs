@@ -1,7 +1,7 @@
 use proc_macro2::TokenStream as TokenStream2;
 use syn::{Attribute, Type};
 
-pub fn unwrap_attr(attrs: &[Attribute], ident: &str) -> Option<TokenStream2> {
+pub(crate) fn unwrap_attr(attrs: &[Attribute], ident: &str) -> Option<TokenStream2> {
     attrs
         .iter()
         .find(|attr| attr.path().is_ident(ident))
@@ -14,7 +14,7 @@ pub fn unwrap_attr(attrs: &[Attribute], ident: &str) -> Option<TokenStream2> {
         })
 }
 
-pub fn is_type(ty: &Type, is_type_fn: fn(&Type) -> bool) -> bool {
+pub(crate) fn is_type(ty: &Type, is_type_fn: fn(&Type) -> bool) -> bool {
     if let Type::Path(type_path) = ty {
         let segments = &type_path.path.segments;
         if let Some(last) = segments.last()
@@ -29,7 +29,7 @@ pub fn is_type(ty: &Type, is_type_fn: fn(&Type) -> bool) -> bool {
 }
 
 /// The `T` of an `Option<T>`.
-pub fn option_inner(ty: &Type) -> Option<&Type> {
+pub(crate) fn option_inner(ty: &Type) -> Option<&Type> {
     if let Type::Path(type_path) = ty
         && let Some(last) = type_path.path.segments.last()
         && last.ident == "Option"
@@ -42,7 +42,7 @@ pub fn option_inner(ty: &Type) -> Option<&Type> {
 }
 
 /// Check if a type is exactly PolySignal (for default_connection code generation)
-pub fn is_poly_signal_type(ty: &Type) -> bool {
+pub(crate) fn is_poly_signal_type(ty: &Type) -> bool {
     match ty {
         Type::Path(tp) => tp
             .path
@@ -55,12 +55,12 @@ pub fn is_poly_signal_type(ty: &Type) -> bool {
 }
 
 /// Check if a type is Option<PolySignal>
-pub fn is_option_poly_signal_type(ty: &Type) -> bool {
+pub(crate) fn is_option_poly_signal_type(ty: &Type) -> bool {
     is_type(ty, is_poly_signal_type)
 }
 
 /// Check if a type is exactly LaneSum (for default_connection code generation)
-pub fn is_mono_signal_type(ty: &Type) -> bool {
+pub(crate) fn is_mono_signal_type(ty: &Type) -> bool {
     match ty {
         Type::Path(tp) => tp
             .path
@@ -73,17 +73,17 @@ pub fn is_mono_signal_type(ty: &Type) -> bool {
 }
 
 /// Check if a type is Option<LaneSum>
-pub fn is_option_mono_signal_type(ty: &Type) -> bool {
+pub(crate) fn is_option_mono_signal_type(ty: &Type) -> bool {
     is_type(ty, is_mono_signal_type)
 }
 
 /// Check if a type is Option<Signal>
-pub fn is_option_signal_type(ty: &Type) -> bool {
+pub(crate) fn is_option_signal_type(ty: &Type) -> bool {
     is_type(ty, is_signal_type)
 }
 
 /// Check if a type is exactly Signal
-pub fn is_signal_type(ty: &Type) -> bool {
+pub(crate) fn is_signal_type(ty: &Type) -> bool {
     match ty {
         Type::Path(tp) => tp
             .path
@@ -96,7 +96,7 @@ pub fn is_signal_type(ty: &Type) -> bool {
 }
 
 /// A `PairSignal`, the input type that reads a stereo producer side by side.
-pub fn is_pair_signal_type(ty: &Type) -> bool {
+pub(crate) fn is_pair_signal_type(ty: &Type) -> bool {
     if let Type::Path(type_path) = ty {
         return type_path
             .path

@@ -110,7 +110,7 @@ use crate::tap::Tap;
 /// Information about an audio host
 #[derive(Debug, Clone)]
 #[napi(object)]
-pub struct HostInfo {
+pub(crate) struct HostInfo {
     /// Host identifier (e.g., "CoreAudio", "WASAPI", "ALSA")
     pub id: String,
     /// Human-readable host name
@@ -172,7 +172,7 @@ pub(crate) const PREFERRED_DEFAULT_BUFFER_SIZE: u32 = 256;
 /// otherwise the device's own default (`device_default`) if it is lower,
 /// otherwise the highest supported rate below it. A device that supports
 /// none of those runs at its own default.
-pub fn preferred_default_sample_rate(device_default: u32, supported_rates: &[u32]) -> u32 {
+pub(crate) fn preferred_default_sample_rate(device_default: u32, supported_rates: &[u32]) -> u32 {
     if supported_rates.contains(&PREFERRED_DEFAULT_SAMPLE_RATE) {
         return PREFERRED_DEFAULT_SAMPLE_RATE;
     }
@@ -193,7 +193,7 @@ pub fn preferred_default_sample_rate(device_default: u32, supported_rates: &[u32
 
 /// Cache of all available audio hosts and devices
 #[derive(Default)]
-pub struct AudioDeviceCache {
+pub(crate) struct AudioDeviceCache {
     /// All available hosts
     pub hosts: Vec<HostInfo>,
     /// Output devices keyed by host_id
@@ -203,7 +203,7 @@ pub struct AudioDeviceCache {
 }
 
 impl AudioDeviceCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut cache = Self::default();
         cache.refresh(&[], true);
         cache
@@ -215,7 +215,7 @@ impl AudioDeviceCache {
     /// `hw:` device (it answers busy), so a kept ALSA device keeps its previous
     /// entry. JACK is re-read only with `rescan_jack`, since listing it
     /// registers two JACK clients that patchbays show appearing and vanishing.
-    pub fn refresh(&mut self, keep: &[&str], rescan_jack: bool) {
+    pub(crate) fn refresh(&mut self, keep: &[&str], rescan_jack: bool) {
         let previous_outputs = std::mem::take(&mut self.output_devices);
         let previous_inputs = std::mem::take(&mut self.input_devices);
         self.hosts.clear();
@@ -285,7 +285,7 @@ impl AudioDeviceCache {
     }
 
     /// Find an output device by ID
-    pub fn find_output_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
+    pub(crate) fn find_output_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
         self.output_devices
             .values()
             .flatten()
@@ -293,7 +293,7 @@ impl AudioDeviceCache {
     }
 
     /// Find an input device by ID
-    pub fn find_input_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
+    pub(crate) fn find_input_device(&self, device_id: &str) -> Option<&AudioDeviceInfo> {
         self.input_devices
             .values()
             .flatten()
@@ -301,17 +301,17 @@ impl AudioDeviceCache {
     }
 
     /// The name of the listed output device `device_id`.
-    pub fn output_name(&self, device_id: &str) -> Option<String> {
+    pub(crate) fn output_name(&self, device_id: &str) -> Option<String> {
         self.find_output_device(device_id).map(|d| d.name.clone())
     }
 
     /// The name of the listed input device `device_id`.
-    pub fn input_name(&self, device_id: &str) -> Option<String> {
+    pub(crate) fn input_name(&self, device_id: &str) -> Option<String> {
         self.find_input_device(device_id).map(|d| d.name.clone())
     }
 
     /// Get output devices for a specific host
-    pub fn output_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
+    pub(crate) fn output_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
         self.output_devices
             .get(host_id)
             .cloned()
@@ -319,7 +319,7 @@ impl AudioDeviceCache {
     }
 
     /// Get input devices for a specific host
-    pub fn input_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
+    pub(crate) fn input_devices_for_host(&self, host_id: &str) -> Vec<AudioDeviceInfo> {
         self.input_devices.get(host_id).cloned().unwrap_or_default()
     }
 }
@@ -568,11 +568,11 @@ fn find_device_in_host(host: &Host, id: &str, direction: Direction) -> Option<cp
         .filter(|d| direction.default_config(d, &target).is_some())
 }
 
-pub fn find_output_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
+pub(crate) fn find_output_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
     find_device_in_host(host, id, Direction::Output)
 }
 
-pub fn find_input_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
+pub(crate) fn find_input_device_in_host(host: &Host, id: &str) -> Option<cpal::Device> {
     find_device_in_host(host, id, Direction::Input)
 }
 
@@ -587,19 +587,19 @@ const INPUT_RING_BUFFER_FRAMES: usize = 4096;
 const INPUT_RING_BUFFER_SIZE: usize = INPUT_RING_BUFFER_FRAMES * PORT_MAX_LANES;
 
 /// Producer half of the input ring buffer (used by input stream callback)
-pub type InputBufferProducer = ringbuf::HeapProd<f32>;
+pub(crate) type InputBufferProducer = ringbuf::HeapProd<f32>;
 
 /// Consumer half of the input ring buffer (used by output stream callback)
-pub type InputBufferConsumer = ringbuf::HeapCons<f32>;
+pub(crate) type InputBufferConsumer = ringbuf::HeapCons<f32>;
 
 /// Writer for input audio - owns the producer, moved into input stream closure
-pub struct InputBufferWriter {
+pub(crate) struct InputBufferWriter {
     producer: InputBufferProducer,
 }
 
 impl InputBufferWriter {
     /// Write interleaved samples to the ring buffer
-    pub fn write(&mut self, data: &[f32]) {
+    pub(crate) fn write(&mut self, data: &[f32]) {
         for &sample in data {
             // Drop samples if buffer is full (better than blocking)
             let _ = self.producer.try_push(sample);
@@ -608,14 +608,14 @@ impl InputBufferWriter {
 }
 
 /// Reader for input audio - owns the consumer + channel count, moved into output stream closure
-pub struct InputBufferReader {
+pub(crate) struct InputBufferReader {
     consumer: InputBufferConsumer,
     channels: usize,
 }
 
 impl InputBufferReader {
     /// Read one frame of input audio (up to PORT_MAX_LANES samples)
-    pub fn read_frame(&mut self) -> [f32; PORT_MAX_LANES] {
+    pub(crate) fn read_frame(&mut self) -> [f32; PORT_MAX_LANES] {
         let mut result = [0.0f32; PORT_MAX_LANES];
 
         if self.channels == 0 {
@@ -641,7 +641,7 @@ impl InputBufferReader {
 
 /// Create input ring buffer writer and reader
 /// Pass writer to input stream, reader to output stream
-pub fn create_input_ring_buffer(channels: usize) -> (InputBufferWriter, InputBufferReader) {
+pub(crate) fn create_input_ring_buffer(channels: usize) -> (InputBufferWriter, InputBufferReader) {
     let rb = HeapRb::<f32>::new(INPUT_RING_BUFFER_SIZE);
     let (producer, consumer) = rb.split();
     (
@@ -652,7 +652,7 @@ pub fn create_input_ring_buffer(channels: usize) -> (InputBufferWriter, InputBuf
 
 /// A patch graph to build on the main thread, with how and when the audio
 /// thread applies it.
-pub struct PatchSubmission {
+pub(crate) struct PatchSubmission {
     pub graph: PatchGraph,
     pub sample_rate: f32,
     pub trigger: QueuedTrigger,
@@ -711,7 +711,7 @@ const SCOPE_CAPACITY: u32 = 1024;
 use modular_core::types::ScopeStats;
 
 // Adapted from https://github.com/VCVRack/Fundamental/blob/e819498fd388755efcb876b37d1e33fddf4a29ac/src/Scope.cpp
-pub struct ScopeBuffer {
+pub(crate) struct ScopeBuffer {
     sample_counter: u32,
     skip_rate: u32,
     trigger_threshold: Option<(f32, ScopeMode)>,
@@ -743,7 +743,7 @@ fn calculate_skip_rate(total_samples: u32) -> u32 {
 }
 
 impl ScopeBuffer {
-    pub fn new(
+    pub(crate) fn new(
         ms_per_frame: u32,
         trigger_threshold: Option<(i32, ScopeMode)>,
         sample_rate: f32,
@@ -769,7 +769,7 @@ impl ScopeBuffer {
     /// Called when samples were dropped since the last push. A triggered scope
     /// abandons its capture in progress so the gap never splices two stretches
     /// of signal into one trace; it re-arms on the next real crossing.
-    pub fn resync(&mut self) {
+    pub(crate) fn resync(&mut self) {
         if self.trigger_threshold.is_some() {
             self.recording = false;
             self.trigger.reset();
@@ -777,7 +777,7 @@ impl ScopeBuffer {
         }
     }
 
-    pub fn push(&mut self, value: f32) {
+    pub(crate) fn push(&mut self, value: f32) {
         let write_buf = if self.buffer_select { 1 } else { 0 };
         match self.trigger_threshold {
             None => {
@@ -839,7 +839,11 @@ impl ScopeBuffer {
     /// each. A free-running scope keeps its cursor in locals across the block;
     /// a triggered one goes through `push` because the trigger sees every
     /// sample.
-    pub fn push_block(&mut self, range: std::ops::Range<usize>, sample: impl Fn(usize) -> f32) {
+    pub(crate) fn push_block(
+        &mut self,
+        range: std::ops::Range<usize>,
+        sample: impl Fn(usize) -> f32,
+    ) {
         if self.trigger_threshold.is_some() {
             for i in range {
                 self.push(sample(i));
@@ -885,11 +889,11 @@ impl ScopeBuffer {
         }
     }
 
-    pub fn get_buffer(&self) -> Float32Array {
+    pub(crate) fn get_buffer(&self) -> Float32Array {
         Float32Array::new(self.buffer[self.read_buffer_idx()].to_vec())
     }
 
-    pub fn compute_stats(&self) -> ScopeStats {
+    pub(crate) fn compute_stats(&self) -> ScopeStats {
         let buf = &self.buffer[self.read_buffer_idx()];
         let mut min = f32::MAX;
         let mut max = f32::MIN;
@@ -922,7 +926,7 @@ impl ScopeBuffer {
 /// instead of leaving a gap. Built on the main thread with room for one block
 /// per tap; the audio thread only writes into it.
 #[derive(Default)]
-pub struct ScopeStash {
+pub(crate) struct ScopeStash {
     /// Scope keys in a fixed order: `samples` holds one block per key, in turn.
     taps: Vec<ScopeBufferKey>,
     samples: Vec<f32>,
@@ -934,7 +938,7 @@ pub struct ScopeStash {
 }
 
 impl ScopeStash {
-    pub fn new(taps: Vec<ScopeBufferKey>, block_size: usize) -> Self {
+    pub(crate) fn new(taps: Vec<ScopeBufferKey>, block_size: usize) -> Self {
         Self {
             samples: vec![0.0; taps.len() * block_size],
             taps,
@@ -946,7 +950,7 @@ impl ScopeStash {
 
     /// Record block slots `range` while the collection is locked elsewhere.
     /// `value` reads a tap at a block slot, or `None` if its module is gone.
-    pub fn stash(
+    pub(crate) fn stash(
         &mut self,
         range: std::ops::Range<usize>,
         mut value: impl FnMut(&ScopeBufferKey, usize) -> Option<f32>,
@@ -979,7 +983,7 @@ impl ScopeStash {
 
     /// Push whatever was stashed into `scopes`, which the caller holds locked.
     /// If samples were lost outright, every buffer resyncs instead.
-    pub fn settle(&mut self, scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>) {
+    pub(crate) fn settle(&mut self, scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>) {
         if std::mem::take(&mut self.overflowed) {
             for buffer in scopes.values_mut() {
                 buffer.resync();
@@ -1004,7 +1008,7 @@ impl ScopeStash {
 /// Per-out-group loudness accumulator. Constructed on the main thread (the
 /// strings allocate there); `accumulate` runs on the audio thread and must
 /// not allocate.
-pub struct VuMeterState {
+pub(crate) struct VuMeterState {
     pub module_id: String,
     pub port_name: String,
     /// 1 (mono) or 2 (stereo).
@@ -1053,7 +1057,7 @@ impl VuLevels {
 }
 
 impl VuMeterState {
-    pub fn new(spec: &modular_core::types::VuMeterSpec, sample_rate: f32) -> Self {
+    pub(crate) fn new(spec: &modular_core::types::VuMeterSpec, sample_rate: f32) -> Self {
         Self {
             module_id: spec.module_id.clone(),
             port_name: spec.port_name.clone(),
@@ -1070,13 +1074,13 @@ impl VuMeterState {
 
     /// Carry running levels over from this meter's predecessor so a patch
     /// update doesn't blink the display.
-    pub fn transfer_levels_from(&mut self, prev: &VuMeterState) {
+    pub(crate) fn transfer_levels_from(&mut self, prev: &VuMeterState) {
         self.levels.rms_sq = prev.levels.rms_sq;
         self.levels.window_peak = prev.levels.window_peak;
     }
 
     /// Snapshot the current levels and reset the peak window. Main thread only.
-    pub fn take_frame(&mut self) -> modular_core::types::VuMeterFrame {
+    pub(crate) fn take_frame(&mut self) -> modular_core::types::VuMeterFrame {
         let frame = modular_core::types::VuMeterFrame {
             module_id: self.module_id.clone(),
             rms: (0..self.channels)
@@ -1321,22 +1325,22 @@ mod vu_meter_state_tests {
 // ============================================================================
 
 /// Producer end of the command queue (main thread → audio thread)
-pub type CommandProducer = RtrbProducer<GraphCommand>;
+pub(crate) type CommandProducer = RtrbProducer<GraphCommand>;
 /// Consumer end of the command queue (audio thread ← main thread)
-pub type CommandConsumer = RtrbConsumer<GraphCommand>;
+pub(crate) type CommandConsumer = RtrbConsumer<GraphCommand>;
 
 /// Producer end of the error queue (audio thread → main thread)
-pub type ErrorProducer = RtrbProducer<AudioError>;
+pub(crate) type ErrorProducer = RtrbProducer<AudioError>;
 /// Consumer end of the error queue (main thread ← audio thread)
-pub type ErrorConsumer = RtrbConsumer<AudioError>;
+pub(crate) type ErrorConsumer = RtrbConsumer<AudioError>;
 
 /// Producer end of the garbage queue (audio thread → main thread)
-pub type GarbageProducer = RtrbProducer<GarbageItem>;
+pub(crate) type GarbageProducer = RtrbProducer<GarbageItem>;
 /// Consumer end of the garbage queue (main thread ← audio thread)
-pub type GarbageConsumer = RtrbConsumer<GarbageItem>;
+pub(crate) type GarbageConsumer = RtrbConsumer<GarbageItem>;
 
 /// Create the command, error, and garbage queues for audio thread communication
-pub fn create_audio_channels() -> (
+pub(crate) fn create_audio_channels() -> (
     CommandProducer,
     CommandConsumer,
     ErrorProducer,
@@ -1362,7 +1366,7 @@ pub fn create_audio_channels() -> (
 // ============================================================================
 
 /// Main thread handle for audio state. Sends commands to audio thread.
-pub struct AudioState {
+pub(crate) struct AudioState {
     commands: Mutex<CommandSender>,
     /// Error queue consumer (main thread ← audio thread)
     error_rx: Mutex<ErrorConsumer>,
@@ -1431,11 +1435,11 @@ pub struct AudioState {
 
 /// A module rebuilt on its own, with the update id of the patch it was
 /// settled for.
-pub type RebuiltModule = (Box<dyn modular_core::types::Sampleable>, u64);
+pub(crate) type RebuiltModule = (Box<dyn modular_core::types::Sampleable>, u64);
 
 impl AudioState {
     /// Create a new AudioState with command queue channels
-    pub fn new_with_channels(
+    pub(crate) fn new_with_channels(
         command_tx: CommandProducer,
         error_rx: ErrorConsumer,
         garbage_rx: GarbageConsumer,
@@ -1493,7 +1497,7 @@ impl AudioState {
     /// paired with its update id: the one a module sent now lands in, and the
     /// newest still waiting for its bar or beat, so the edit outlives that
     /// swap. Empty before any patch is built. Main thread.
-    pub fn rebuild_module(
+    pub(crate) fn rebuild_module(
         &self,
         id: &str,
         module_type: &str,
@@ -1519,7 +1523,7 @@ impl AudioState {
             let mut deserialized =
                 crate::params_cache::deserialize_params(module_type, params.clone(), false)
                     .map_err(|e| format!("Failed to deserialize params for {module_type}: {e}"))?;
-            let mode = settlement.prepare_rebuilt(id, &mut deserialized)?;
+            let mode = modular_core::prepare_rebuilt(settlement, id, &mut deserialized)?;
             let module = constructor(id, sample_rate, deserialized, self.block_size, mode)
                 .map_err(|e| format!("Failed to create module {id}: {e}"))?;
             if let Some(cable) = settlement.disconnected_read(module.as_ref()) {
@@ -1541,7 +1545,7 @@ impl AudioState {
 
     /// True if the audio callback has caught a panic and is now emitting silence.
     /// Recovery requires recreating the Synthesizer.
-    pub fn is_audio_thread_panicked(&self) -> bool {
+    pub(crate) fn is_audio_thread_panicked(&self) -> bool {
         self.audio_thread_panicked.load(Ordering::SeqCst)
     }
 
@@ -1575,7 +1579,7 @@ impl AudioState {
     /// Also drains the error queue: an error's payload can carry a garbage item
     /// that overflowed the garbage queue, so dropping it here (with a log line)
     /// is part of the same off-audio-thread deallocation contract.
-    pub fn drain_garbage(&self) {
+    pub(crate) fn drain_garbage(&self) {
         let mut rx = self.garbage_rx.lock();
         while let Ok(_item) = rx.pop() {
             // Item is dropped here on the main thread - this is the whole point
@@ -1587,7 +1591,7 @@ impl AudioState {
         }
     }
 
-    pub fn take_audio_thread_budget_snapshot_and_reset(&self) -> AudioBudgetSnapshot {
+    pub(crate) fn take_audio_thread_budget_snapshot_and_reset(&self) -> AudioBudgetSnapshot {
         self.audio_budget_meter.take_snapshot(
             self.sample_rate as f64,
             self.channels.load(Ordering::Relaxed) as f64,
@@ -1597,7 +1601,7 @@ impl AudioState {
     /// Stop transport. Flips the atomic immediately (stop is synchronous by
     /// design — no quantize) and notifies the audio thread so it can tear down
     /// pending_start and propagate to Link.
-    pub fn request_stop(&self) {
+    pub(crate) fn request_stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.send_command(GraphCommand::Stop);
     }
@@ -1607,27 +1611,27 @@ impl AudioState {
     /// boundary when Link is enabled. This avoids a one-buffer leak window
     /// where the main thread's flip could be observed before the Start handler
     /// re-armed the quantize.
-    pub fn request_start(&self) {
+    pub(crate) fn request_start(&self) {
         let _ = self.send_command(GraphCommand::Start);
     }
 
-    pub fn is_stopped(&self) -> bool {
+    pub(crate) fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
     }
 
     /// Read the current transport state snapshot (lock-free)
-    pub fn get_transport_state(&self) -> TransportSnapshot {
+    pub(crate) fn get_transport_state(&self) -> TransportSnapshot {
         self.transport_meter.snapshot()
     }
 
     /// The output channel count of the stream the engine plays on.
-    pub fn set_channels(&self, channels: u16) {
+    pub(crate) fn set_channels(&self, channels: u16) {
         self.channels.store(channels, Ordering::Relaxed);
     }
 
     /// What a new output stream's callback needs to play `engine`, which
     /// this state's queues and meters belong to.
-    pub fn stream_endpoints(
+    pub(crate) fn stream_endpoints(
         &self,
         engine: EngineSlot,
         input_reader: InputBufferReader,
@@ -1645,7 +1649,7 @@ impl AudioState {
 
     /// The engine's shared state that the main thread reads, beside the
     /// per-stream endpoints of `stream_endpoints`.
-    pub fn get_shared_state(&self) -> AudioSharedState {
+    pub(crate) fn get_shared_state(&self) -> AudioSharedState {
         AudioSharedState {
             stopped: self.stopped.clone(),
             scope_collection: self.scope_collection.clone(),
@@ -1661,7 +1665,7 @@ impl AudioState {
     /// be balanced by a `false`. The underlying profiling global is on iff
     /// the refcount is > 0, so multiple consumers (UI panel + future
     /// telemetry, etc.) can coexist without one clobbering another's state.
-    pub fn set_module_profiling_enabled(&self, on: bool) {
+    pub(crate) fn set_module_profiling_enabled(&self, on: bool) {
         if on {
             let prev = self
                 .module_profiling_enable_count
@@ -1685,17 +1689,17 @@ impl AudioState {
     }
 
     /// Profile 1-of-N audio callbacks. 1 = every callback.
-    pub fn set_module_profiling_sample_rate(&self, rate: u32) {
+    pub(crate) fn set_module_profiling_sample_rate(&self, rate: u32) {
         modular_core::profiling::set_sample_rate(rate);
     }
 
     /// Drain the accumulated per-module profile data. Returns one entry per
     /// module that had activity since the last drain.
-    pub fn get_module_profile(&self) -> Vec<(String, ModuleProfileAccum)> {
+    pub(crate) fn get_module_profile(&self) -> Vec<(String, ModuleProfileAccum)> {
         modular_core::profiling::drain_collection(&self.module_profile_collection)
     }
 
-    pub fn start_recording(&self, filename: Option<String>) -> Result<String> {
+    pub(crate) fn start_recording(&self, filename: Option<String>) -> Result<String> {
         let filename =
             filename.unwrap_or_else(|| format!("recording_{}.wav", chrono_simple_timestamp()));
         let path = PathBuf::from(&filename);
@@ -1708,7 +1712,7 @@ impl AudioState {
         Ok(filename)
     }
 
-    pub fn stop_recording(&self) -> Result<Option<crate::recording::FinishedRecording>> {
+    pub(crate) fn stop_recording(&self) -> Result<Option<crate::recording::FinishedRecording>> {
         // Remove the callback's feed first: dropping it closes the ring's write
         // side, so the writer thread's final drain sees every pushed sample.
         drop(self.recording_feed.lock().take());
@@ -1725,7 +1729,7 @@ impl AudioState {
         }
     }
 
-    pub fn get_audio_buffers(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
+    pub(crate) fn get_audio_buffers(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
         // Skip emitting audio buffers entirely when stopped
         if self.is_stopped() {
             return Vec::new();
@@ -1748,7 +1752,7 @@ impl AudioState {
     /// Snapshot every VU meter's current levels, resetting each peak window.
     /// Mirrors `get_audio_buffers` — skipped while stopped, never blocks on
     /// the audio-thread mutex.
-    pub fn get_vu_meter_frames(&self) -> Vec<modular_core::types::VuMeterFrame> {
+    pub(crate) fn get_vu_meter_frames(&self) -> Vec<modular_core::types::VuMeterFrame> {
         if self.is_stopped() {
             return Vec::new();
         }
@@ -1759,7 +1763,7 @@ impl AudioState {
         vu_collection.iter_mut().map(|m| m.take_frame()).collect()
     }
 
-    pub fn get_module_states(&self) -> Arc<HashMap<String, serde_json::Value>> {
+    pub(crate) fn get_module_states(&self) -> Arc<HashMap<String, serde_json::Value>> {
         // Snapshot under the lock, then build JSON after releasing it, so the audio
         // thread's `try_lock` never fails across JSON construction.
         let mut states_guard = match self.module_states.try_lock() {
@@ -1826,7 +1830,7 @@ impl AudioState {
 
     /// Build a PatchUpdate from desired graph and send to audio thread.
     /// This computes the diff using the shadow state and constructs new modules on the main thread.
-    pub fn apply_patch(
+    pub(crate) fn apply_patch(
         &self,
         submission: PatchSubmission,
     ) -> std::result::Result<(), ApplyPatchError> {
@@ -2020,10 +2024,13 @@ impl AudioState {
             }
             to_construct.push((id, module_type, deserialized, mode));
         }
-        let mut settlement = update
-            .new_patch
-            .insert_modules(to_construct, sample_rate, self.block_size)
-            .map_err(napi::Error::from_reason)?;
+        let mut settlement = modular_core::insert_modules(
+            &mut update.new_patch,
+            to_construct,
+            sample_rate,
+            self.block_size,
+        )
+        .map_err(napi::Error::from_reason)?;
         let scope_taps = update
             .scope_next
             .keys()
@@ -2111,7 +2118,7 @@ impl AudioState {
         Ok(sent?)
     }
 
-    pub fn handle_set_patch(&self, submission: PatchSubmission) -> Vec<ApplyPatchError> {
+    pub(crate) fn handle_set_patch(&self, submission: PatchSubmission) -> Vec<ApplyPatchError> {
         // Validate patch
         let schemas = schema();
         if let Err(errors) = validate_patch(&submission.graph, &schemas) {
@@ -2142,7 +2149,7 @@ impl AudioState {
 }
 
 /// Shared state that both AudioState (main thread) and AudioProcessor (audio thread) can access
-pub struct AudioSharedState {
+pub(crate) struct AudioSharedState {
     pub stopped: Arc<AtomicBool>,
     pub scope_collection: Arc<Mutex<HashMap<ScopeBufferKey, ScopeBuffer>>>,
     pub vu_collection: Arc<Mutex<Vec<VuMeterState>>>,
@@ -2899,13 +2906,13 @@ impl AudioProcessor {
 /// The part of the audio callback that plays the patch. It outlives any one
 /// output stream, so moving to another device at the same sample rate and
 /// buffer size keeps the patch, its state and anything recording it.
-pub struct Engine {
+pub(crate) struct Engine {
     processor: AudioProcessor,
     final_state: FinalStateProcessor,
 }
 
 impl Engine {
-    pub fn new(
+    pub(crate) fn new(
         command_rx: CommandConsumer,
         error_tx: ErrorProducer,
         garbage_tx: GarbageProducer,
@@ -2929,7 +2936,7 @@ impl Engine {
     /// Ready the engine for a new output stream, whose first sample follows
     /// the last one the old stream played after a gap. Main thread only: it
     /// allocates.
-    pub fn resume_on_new_stream(&mut self) {
+    pub(crate) fn resume_on_new_stream(&mut self) {
         self.processor.link.reset_timing();
         self.processor.seed_profile_records_for_new_thread();
         self.final_state.resume_gain = 0.0;
@@ -2938,7 +2945,7 @@ impl Engine {
 
 /// Where an output stream's callback finds its [`Engine`], and where the
 /// engine goes back when the stream is dropped.
-pub type EngineSlot = Arc<Mutex<Option<Box<Engine>>>>;
+pub(crate) type EngineSlot = Arc<Mutex<Option<Box<Engine>>>>;
 
 /// The callback's hold on its [`Engine`]. The callback takes the engine from
 /// the slot without blocking, so a stream can start before its engine is
@@ -2970,7 +2977,7 @@ impl Drop for EngineLease {
 /// What an output stream's callback shares with the main thread besides its
 /// engine: the input ring buffer it reads, the recording feed it writes, its
 /// load meter and its panic flag.
-pub struct AudioThreadEndpoints {
+pub(crate) struct AudioThreadEndpoints {
     pub engine: EngineSlot,
     pub input_reader: InputBufferReader,
     pub recording_feed: Arc<Mutex<Option<RecordingFeed>>>,
@@ -2979,7 +2986,7 @@ pub struct AudioThreadEndpoints {
     pub health: Arc<StreamHealth>,
 }
 
-pub fn make_stream<T>(
+pub(crate) fn make_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     endpoints: AudioThreadEndpoints,
@@ -3409,7 +3416,7 @@ where
 }
 
 /// Build an input stream that writes to the input buffer
-pub fn make_input_stream<T>(
+pub(crate) fn make_input_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut input_writer: InputBufferWriter,
@@ -3442,7 +3449,7 @@ where
 /// The host a synthesizer opens on when none is asked for: JACK where a
 /// server answers on Linux, so a session's patchbay sees Shoreline, and
 /// otherwise cpal's default (PipeWire, then PulseAudio, then ALSA on Linux).
-pub fn get_host_by_preference() -> Host {
+pub(crate) fn get_host_by_preference() -> Host {
     #[cfg(target_os = "linux")]
     if let Ok(jack_host) = cpal::host_from_id(HostId::Jack)
         && jack_host.default_output_device().is_some()
@@ -3577,7 +3584,7 @@ pub struct AudioBudgetSnapshot {
 }
 
 #[derive(Debug, Default)]
-pub struct AudioBudgetMeter {
+pub(crate) struct AudioBudgetMeter {
     total_samples: AtomicU64,
     total_time_ns: AtomicU64,
 
@@ -3588,7 +3595,7 @@ pub struct AudioBudgetMeter {
 impl AudioBudgetMeter {
     /// Call from audio callback
     #[inline(always)]
-    pub fn record_chunk(&self, samples: u64, time_ns: u64) {
+    pub(crate) fn record_chunk(&self, samples: u64, time_ns: u64) {
         if samples == 0 {
             return;
         }
@@ -3614,7 +3621,7 @@ impl AudioBudgetMeter {
     }
 
     /// Call from non-audio thread
-    pub fn take_snapshot(&self, sample_rate: f64, channels: f64) -> AudioBudgetSnapshot {
+    pub(crate) fn take_snapshot(&self, sample_rate: f64, channels: f64) -> AudioBudgetSnapshot {
         let total_samples = self.total_samples.swap(0, Ordering::Relaxed);
         let total_time_ns = self.total_time_ns.swap(0, Ordering::Relaxed);
         let max_q32 = self.max_ns_per_sample_q32.swap(0, Ordering::Relaxed);
@@ -3649,7 +3656,7 @@ impl AudioBudgetMeter {
 /// Lock-free transport state shared between audio thread and main thread.
 /// Audio thread writes each frame, main thread reads for UI display.
 #[derive(Debug)]
-pub struct TransportMeter {
+pub(crate) struct TransportMeter {
     /// Current bar phase (0..1), stored as f64 bits
     bar_phase_bits: AtomicU64,
     /// Completed bar count (0-indexed)
@@ -3706,7 +3713,7 @@ impl TransportMeter {
     /// Write transport state from the audio thread.
     /// Called once per frame after ROOT_CLOCK update.
     #[inline]
-    pub fn write_from_audio(
+    pub(crate) fn write_from_audio(
         &self,
         bar_phase: f64,
         bar_count: u64,
@@ -3726,7 +3733,7 @@ impl TransportMeter {
 
     /// Write tempo and time signature. Called when params change (less frequently).
     #[inline]
-    pub fn write_tempo(&self, bpm: f64, numerator: u32, denominator: u32) {
+    pub(crate) fn write_tempo(&self, bpm: f64, numerator: u32, denominator: u32) {
         self.bpm_bits.store(bpm.to_bits(), Ordering::Relaxed);
         self.time_sig_numerator
             .store(numerator as u64, Ordering::Relaxed);
@@ -3736,14 +3743,14 @@ impl TransportMeter {
 
     /// Record that the audio thread applied a patch update with this ID.
     #[inline]
-    pub fn write_applied_update_id(&self, update_id: u64) {
+    pub(crate) fn write_applied_update_id(&self, update_id: u64) {
         self.last_applied_update_id
             .store(update_id, Ordering::Relaxed);
     }
 
     /// Record that the audio thread discarded a queued patch update with this ID.
     #[inline]
-    pub fn write_cancelled_update_id(&self, update_id: u64) {
+    pub(crate) fn write_cancelled_update_id(&self, update_id: u64) {
         self.last_cancelled_update_id
             .store(update_id, Ordering::Relaxed);
     }
@@ -3751,40 +3758,40 @@ impl TransportMeter {
     /// Read the ID of the most recently applied patch update (used by the main
     /// thread to prune deferred MIDI disconnects once their update has applied).
     #[inline]
-    pub fn read_applied_update_id(&self) -> u64 {
+    pub(crate) fn read_applied_update_id(&self) -> u64 {
         self.last_applied_update_id.load(Ordering::Relaxed)
     }
 
     /// Write just the BPM (e.g. when Link tempo changes externally).
     #[inline]
-    pub fn write_bpm(&self, bpm: f64) {
+    pub(crate) fn write_bpm(&self, bpm: f64) {
         self.bpm_bits.store(bpm.to_bits(), Ordering::Relaxed);
     }
 
     /// Write Link enabled state and peer count (called from audio thread or main thread).
     #[inline]
-    pub fn write_link_state(&self, enabled: bool, peers: u32) {
+    pub(crate) fn write_link_state(&self, enabled: bool, peers: u32) {
         self.link_enabled.store(enabled, Ordering::Relaxed);
         self.link_peers.store(peers, Ordering::Relaxed);
     }
 
     /// Write the free-running Link bar phase (0..1), always updated when Link is enabled.
     #[inline]
-    pub fn write_link_phase(&self, phase: f64) {
+    pub(crate) fn write_link_phase(&self, phase: f64) {
         self.link_phase_bits
             .store(phase.to_bits(), Ordering::Relaxed);
     }
 
     /// Write the pending-start flag (armed, waiting for bar boundary).
     #[inline]
-    pub fn write_link_pending_start(&self, armed: bool) {
+    pub(crate) fn write_link_pending_start(&self, armed: bool) {
         self.link_pending_start.store(armed, Ordering::Relaxed);
     }
 
     /// Read the current Link enabled flag (used by the main thread for
     /// idempotency checks before constructing/destroying Link resources).
     #[inline]
-    pub fn read_link_enabled(&self) -> bool {
+    pub(crate) fn read_link_enabled(&self) -> bool {
         self.link_enabled.load(Ordering::Relaxed)
     }
 
@@ -3792,12 +3799,12 @@ impl TransportMeter {
     /// `AblLink` so we initialise the session at the user's last known tempo
     /// rather than always 120).
     #[inline]
-    pub fn read_bpm(&self) -> f64 {
+    pub(crate) fn read_bpm(&self) -> f64 {
         f64::from_bits(self.bpm_bits.load(Ordering::Relaxed))
     }
 
     /// Read transport snapshot from the main thread.
-    pub fn snapshot(&self) -> TransportSnapshot {
+    pub(crate) fn snapshot(&self) -> TransportSnapshot {
         TransportSnapshot {
             bar_phase: f64::from_bits(self.bar_phase_bits.load(Ordering::Relaxed)),
             bar: self.bar_count.load(Ordering::Relaxed) as i64,
@@ -5460,27 +5467,26 @@ mod tests {
             )
         };
         let mut update = PatchUpdate::default();
-        update
-            .new_patch
-            .insert_modules(
-                [
-                    module(
-                        "blk",
-                        "$sine",
-                        serde_json::json!({ "freq": [0.0, 1.0] }),
-                        modular_core::types::ProcessingMode::Block,
-                    ),
-                    module(
-                        "smp",
-                        "$saw",
-                        serde_json::json!({ "freq": -2.0 }),
-                        modular_core::types::ProcessingMode::Sample,
-                    ),
-                ],
-                SR,
-                BLOCK,
-            )
-            .unwrap();
+        modular_core::insert_modules(
+            &mut update.new_patch,
+            [
+                module(
+                    "blk",
+                    "$sine",
+                    serde_json::json!({ "freq": [0.0, 1.0] }),
+                    modular_core::types::ProcessingMode::Block,
+                ),
+                module(
+                    "smp",
+                    "$saw",
+                    serde_json::json!({ "freq": -2.0 }),
+                    modular_core::types::ProcessingMode::Sample,
+                ),
+            ],
+            SR,
+            BLOCK,
+        )
+        .unwrap();
         update.process_order_ids = vec!["blk".into(), "smp".into()];
         processor.apply_patch_update(Box::new(update), 0);
 
@@ -5993,7 +5999,7 @@ mod tests {
             .unwrap();
             let mut patches = state.patch_settlements.lock();
             assert!(state.prune_settlements(&mut patches));
-            patches[0].2.prepare_rebuilt(id, &mut deserialized).unwrap()
+            modular_core::prepare_rebuilt(&patches[0].2, id, &mut deserialized).unwrap()
         };
         assert_eq!(mode("a"), modular_core::types::ProcessingMode::Sample);
         assert_eq!(mode("tail"), modular_core::types::ProcessingMode::Block);

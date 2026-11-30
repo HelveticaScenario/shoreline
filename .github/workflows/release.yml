@@ -185,6 +185,16 @@ jobs:
                   APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
                   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
+            # Manual workflow_dispatch runs exercise packaging, signing, and
+            # every platform's makers without uploading or notarizing.
+            - name: Build distributables (dry-run)
+              if: needs.draft.outputs.release != 'true'
+              run: yarn make
+              env:
+                  NODE_OPTIONS: '--max-old-space-size=6144'
+                  NO_COLOR: 1
+                  CARGO_TERM_COLOR: never
+
             # macOS-specific: Cleanup keychain
             - name: Cleanup Keychain
               if: runner.os == 'macOS' && always()

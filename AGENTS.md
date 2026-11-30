@@ -31,13 +31,13 @@ yarn lint:fix              # oxlint --fix
 
 ### Testing
 
-| Change type            | Test command                                     |
-| ---------------------- | ------------------------------------------------ |
-| Rust DSP modules       | `cargo test -p modular_core` or `yarn test:rust` |
-| DSL factories/executor | `yarn test:unit`                                 |
-| N-API bindings         | `yarn test:unit`                                 |
-| Renderer UI/UX         | `yarn test:e2e`                                  |
-| Everything             | `yarn test:all`                                  |
+| Change type            | Test command                                 |
+| ---------------------- | -------------------------------------------- |
+| Rust DSP modules       | `yarn test:rust:changed` or `yarn test:rust` |
+| DSL factories/executor | `yarn test:unit`                             |
+| N-API bindings         | `yarn test:unit`                             |
+| Renderer UI/UX         | `yarn test:e2e`                              |
+| Everything             | `yarn test:all`                              |
 
 E2E tests require the Vite main/preload bundles (`.vite/build`) to exist — run `yarn start` once first.
 
@@ -59,9 +59,10 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`yarn start`, P
 
 ### Crate Structure
 
-- **`crates/modular_core/`** — Pure Rust DSP library: module trait (`Sampleable`), types (`types.rs`), patch graph (`patch.rs`), all DSP modules (`dsp/`), pattern system.
-- **`crates/modular/`** — N-API bindings (`lib.rs`), audio callback (`audio.rs`), validation (`validation.rs`), MIDI input (`midi.rs`), command queue (`commands.rs`).
-- **`crates/modular_derive/`** — Proc macros for the module output system.
+- **Layer 0 — Pure DSP & Patterns** (no `modular_derive` or `modular_runtime` dependency): `crates/modular_dsp_common/` (shared utilities, LUTs, scales/chords, unison), `crates/modular_pattern/` (mini-notation & pattern system), `crates/modular_drums_dsp/` (TR-808/909 circuit & SIMD DSP), `crates/modular_mi_dsp/` (Mutable Instruments DSP engines), `crates/modular_filters_fx_dsp/` (SVF, analog filters, APF, multimode core, Beads DSP).
+- **Layer 1 — Runtime & Proc-Macros**: `crates/modular_runtime/` (`Sampleable`, `types.rs`, `poly`, `block_port`, `block_input`, `bounds`, `params`, `patch.rs`, `module_docs.rs`) and `crates/modular_derive/` (proc macros for modules and outputs).
+- **Layer 2 — Shoreline Module Crates**: `crates/modular_mod_core/`, `crates/modular_mod_drums/`, `crates/modular_mod_filters/`, `crates/modular_mod_fx/`, `crates/modular_mod_mi/`, `crates/modular_mod_utilities/`.
+- **Layer 3 — Facade & Bindings**: `crates/modular_core/` (thin re-export facade, schema registration, benches, cross-category integration tests) and `crates/modular/` (N-API bindings `lib.rs`, audio callback `audio.rs`, validation `validation.rs`, MIDI `midi.rs`, command queue `commands.rs`).
 
 ### Frontend Structure
 
@@ -118,7 +119,7 @@ Examples: `supersaw` — `init` seeds phases + `inv_sample_rate` (sr-only); `on_
 ```
 [alloc-detector] AUDIO-THREAD ALLOC in module "osc_3" — 48 bytes (×127 since last report). Move allocation out of process()/update() into init()/on_patch_update() (see AGENTS.md lifecycle rules).
 [alloc-detector]     at with_capacity<f32> (library/alloc/src/vec/mod.rs:524)
-[alloc-detector]     at update (crates/modular_core/src/dsp/<category>/<module>.rs:<line>)
+[alloc-detector]     at update (crates/modular_mod_<category>/src/<module>.rs:<line>)
 [alloc-detector]     at process_all_modules_to (crates/modular/src/audio.rs:<line>)
 ```
 
@@ -134,13 +135,13 @@ Use it to verify the "no heap allocation on the audio thread" rule above. Notes:
 ### Voltage Standards
 
 - **V/Oct pitch**: 1V/oct, 0V = C4 (~261.63 Hz).
-- **Gates/triggers**: `GATE_HIGH_VOLTAGE` (5V) high, `GATE_LOW_VOLTAGE` (0V) low. Constants in `crates/modular_core/src/dsp/utils/` (module directory).
+- **Gates/triggers**: `GATE_HIGH_VOLTAGE` (5V) high, `GATE_LOW_VOLTAGE` (0V) low. Constants in `crates/modular_dsp_common/src/utils/` (module directory).
 - **Gate detection**: Schmitt trigger with hysteresis — high threshold 1.0V, low threshold 0.1V. Use `SchmittTrigger::default()`.
 - **Output attenuation**: `AUDIO_OUTPUT_ATTENUATION` in `crates/modular/src/audio.rs`.
 
 ### Adding/Changing Module Params
 
-1. Update param structs + DSP in `crates/modular_core/src/dsp/**/*.rs`.
+1. Update param structs + DSP in `crates/modular_mod_*/src/**/*.rs` (and Layer 0 `crates/modular_*_dsp/src/**/*.rs` for pure DSP kernels).
     - Put `#[params]` above the params struct's `#[derive(...)]` and document every field with `#[input("description", …)]` (never `///`). Signal fields need `type` (`audio`, `control`, `pitch`, `frequency`, `gate`, `trig`). `range` is the usable range shown in the docs: values past it are clamped, rejected or do nothing more, and either side may be open (`(0.0, ..)`). `control_range` is a control's slider span, required when `range` is open. A default that depends on other params adds `default_doc`, the default in words (`"0 if decay is set, otherwise 5"`), which the docs show in place of the number. Outputs are documented only in `#[output("name", "description", type = …)]`, where `type` is `cv`, `gate` or `trig`.
     - The docs list params and outputs in declaration order, so declare them in the order a musician reads them, positional params first in call order (`tests/input_metadata.rs` checks the positionals).
     - Descriptions are short and musical. They don't restate what the editor already shows beside them: the range, the default or the V/Oct unit.
@@ -154,7 +155,7 @@ A param whose edits would click (a gain, a cutoff, a mix amount) glides across p
 
 ### Module Docs
 
-A module's reference docs are one `const NAME_DOCS: ModuleDocs` beside it (`crates/modular_core/src/module_docs.rs`), named in `#[module(name = …, docs = NAME_DOCS)]`. A `///` on a `#[module]` struct is a compile error. It holds:
+A module's reference docs are one `const NAME_DOCS: ModuleDocs` beside it (`crates/modular_runtime/src/module_docs.rs`), named in `#[module(name = …, docs = NAME_DOCS)]`. A `///` on a `#[module]` struct is a compile error. It holds:
 
 - `summary`: 1–6 words;
 - `description`: 1–3 sentences of inline markdown, never explaining individual params, except to flag a param behaviour surprising enough to need a prominent note (`$adsr`'s sustain);
@@ -183,7 +184,7 @@ The list limits module names. Every module whose first argument is a signal is a
 ### Code Organization
 
 - Break files over ~400 lines into smaller domain-specific modules.
-- Patch graphs are the contract — update Rust types in `modular_core::types`, not TypeScript.
+- Patch graphs are the contract — update Rust types in `modular_runtime::types` (re-exported as `modular_core::types`), not TypeScript.
 - Prefer Electron APIs over web/React APIs when either could solve a task.
 
 ### Comments
@@ -201,7 +202,7 @@ Within that invariant, comment well:
 - **Don't over-comment.** Match the surrounding file's density. Spend comments on safety/thread-safety/real-time rules and boundary semantics (IPC, DSL, Electron quirks).
 - **Leave nothing dead.** No commented-out code; no unowned `TODO`/`FIXME`.
 
-Models to emulate: `crates/modular_core/src/types.rs` (safety invariants), `src/main/bufferSwitch.ts` (boundary semantics).
+Models to emulate: `crates/modular_runtime/src/types.rs` (safety invariants), `src/main/bufferSwitch.ts` (boundary semantics).
 
 ### Changelog
 

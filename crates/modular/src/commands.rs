@@ -28,7 +28,7 @@ pub enum QueuedTrigger {
 /// Transport/meter values extracted from the patch's ROOT_CLOCK, carried to the
 /// audio thread so the meter write and the Link tempo push happen at apply time,
 /// atomically with the module swap. `None` when the patch has no ROOT_CLOCK.
-pub struct TransportMeta {
+pub(crate) struct TransportMeta {
     /// Tempo in BPM.
     pub tempo: f64,
     /// Time signature numerator (beats per bar).
@@ -44,7 +44,7 @@ pub struct TransportMeta {
 /// This struct ensures the audio thread receives a complete, consistent batch of changes.
 /// The main thread computes the entire diff and sends it as one unit.
 #[derive(Default)]
-pub struct PatchUpdate {
+pub(crate) struct PatchUpdate {
     /// Unique ID for this update, used to track apply/discard on the audio thread.
     pub update_id: u64,
 
@@ -112,7 +112,7 @@ pub struct PatchUpdate {
 }
 
 impl PatchUpdate {
-    pub fn set_remaps(&mut self, remaps: &[ModuleIdRemap]) {
+    pub(crate) fn set_remaps(&mut self, remaps: &[ModuleIdRemap]) {
         self.transfer_sources.clear();
         for remap in remaps {
             self.transfer_sources
@@ -129,7 +129,7 @@ impl PatchUpdate {
 /// [`PatchUpdate::transfer_sources`] read as a [`PreviousIds`]: each incoming
 /// module id resolves to the live module it takes state from — its remap
 /// source, nothing when flagged fresh, else itself.
-pub struct TransferSourceIds<'a>(pub &'a HashMap<String, Option<String>>);
+pub(crate) struct TransferSourceIds<'a>(pub &'a HashMap<String, Option<String>>);
 
 impl PreviousIds for TransferSourceIds<'_> {
     fn previous<'b>(&'b self, id: &'b str) -> Option<&'b str> {
@@ -142,7 +142,7 @@ impl PreviousIds for TransferSourceIds<'_> {
 }
 
 /// Commands sent to audio thread via the command queue.
-pub enum GraphCommand {
+pub(crate) enum GraphCommand {
     /// Queued patch update - stored and applied when the trigger condition is met.
     /// `Immediate` applies on the next frame; `NextBar`/`NextBeat` wait for
     /// ROOT_CLOCK's bar_trigger or beat_trigger output respectively.
@@ -194,7 +194,7 @@ pub enum GraphCommand {
 
 /// Error types that can be reported from the audio thread back to the main thread.
 #[derive(Debug)]
-pub enum AudioError {
+pub(crate) enum AudioError {
     GarbageQueueFull { message: PushError<GarbageItem> },
     MessageDispatchFailed { message: Error },
 }
@@ -219,7 +219,7 @@ impl std::fmt::Display for AudioError {
 impl std::error::Error for AudioError {}
 
 /// Capacity for the command queue (main → audio)
-pub const COMMAND_QUEUE_CAPACITY: usize = 1024;
+pub(crate) const COMMAND_QUEUE_CAPACITY: usize = 1024;
 
 /// Queue slots single-module updates leave free, so patch, transport and
 /// Link commands still fit while the engine is not draining the queue, as
@@ -303,13 +303,13 @@ impl CommandSender {
 }
 
 /// Capacity for the error queue (audio → main)
-pub const ERROR_QUEUE_CAPACITY: usize = 256;
+pub(crate) const ERROR_QUEUE_CAPACITY: usize = 256;
 
 /// Items to be deallocated on the main thread instead of the audio thread.
 /// The audio thread pushes removed modules here; the main thread drains and drops them.
 /// Fields are intentionally never read — the value of this type is in its `Drop`.
 #[allow(dead_code)]
-pub enum GarbageItem {
+pub(crate) enum GarbageItem {
     /// A module replaced by `SingleModuleUpdate`, paired with the command's id
     /// string so both heap owners drop together on the main thread.
     Module((String, Box<dyn Sampleable>)),
@@ -329,4 +329,4 @@ pub enum GarbageItem {
 
 /// Capacity for the garbage queue (audio → main).
 /// Generous to avoid blocking the audio thread if main thread is slow to drain.
-pub const GARBAGE_QUEUE_CAPACITY: usize = 4096;
+pub(crate) const GARBAGE_QUEUE_CAPACITY: usize = 4096;

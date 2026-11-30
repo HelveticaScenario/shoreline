@@ -120,23 +120,23 @@ mod tests {
             ),
         ];
         let mut patch = Patch::new();
-        patch
-            .insert_modules(
-                modules.iter().map(|(id, module_type, params)| {
-                    let params =
-                        crate::params_cache::deserialize_params(module_type, params.clone(), false)
-                            .unwrap();
-                    (
-                        id.to_string(),
-                        module_type.to_string(),
-                        params,
-                        ProcessingMode::Sample,
-                    )
-                }),
-                48_000.0,
-                1,
-            )
-            .unwrap();
+        modular_core::insert_modules(
+            &mut patch,
+            modules.iter().map(|(id, module_type, params)| {
+                let params =
+                    crate::params_cache::deserialize_params(module_type, params.clone(), false)
+                        .unwrap();
+                (
+                    id.to_string(),
+                    module_type.to_string(),
+                    params,
+                    ProcessingMode::Sample,
+                )
+            }),
+            48_000.0,
+            1,
+        )
+        .unwrap();
         patch.connect_all();
         for module in patch.sampleables.values() {
             module.start_block();

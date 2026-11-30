@@ -1,0 +1,21 @@
+[package]
+name = "modular_mod_drums"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+modular_derive = { path = "../modular_derive" }
+modular_drums_dsp = { path = "../modular_drums_dsp" }
+modular_dsp_common = { path = "../modular_dsp_common" }
+modular_runtime = { path = "../modular_runtime" }
+deserr = { version = "0.6", features = ["serde-json"] }
+paste = "1.0"
+schemars = { version = "1.1.0", features = ["preserve_order"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.147"
+
+[dev-dependencies]
+modular_drums_dsp = { path = "../modular_drums_dsp", features = ["test-hooks"] }
+
+[lints]
+workspace = true

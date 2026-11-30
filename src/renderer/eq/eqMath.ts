@@ -1,7 +1,7 @@
 /**
  * EQ section maths for the panel: param decoding, quantization, and the
  * magnitude response of one section. The response mirrors the engine's
- * trapezoidal SVF (`crates/modular_core/src/dsp/filters/eq/`) exactly —
+ * trapezoidal SVF (`crates/modular_mod_filters/src/eq/`) exactly —
  * including its param clamps and `effective_q` — so the drawn curve is the
  * filter that plays.
  */
