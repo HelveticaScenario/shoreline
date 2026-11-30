@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent } from 'react';
 import electronAPI from '../../electronAPI';
 import type { EqPanelController } from '../../eq/eqPanelController';
+import type { KeyframesPanelController } from '../../keyframes/keyframesPanelController';
 import { executeCommand } from '../../keybindings/commands';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { MixerController } from '../../mixer/MixerController';
@@ -8,6 +9,7 @@ import type { MixerController } from '../../mixer/MixerController';
 /** Exposes `window.__TEST_API__`, which the E2E tests drive the app through. */
 export function useTestApi(app: {
     eqController: EqPanelController;
+    keyframesController: KeyframesPanelController;
     mixer: MixerController;
     isEngineRunning: boolean;
     submit: () => void;
@@ -32,6 +34,7 @@ export function useTestApi(app: {
             },
             getEditorValue: () => getActiveEditor()?.getValue() ?? '',
             getEqPanels: () => latest().eqController.snapshot(),
+            getKeyframesPanels: () => latest().keyframesController.snapshot(),
             getLastPatchResult: () => latest().getLastResult(),
             getScopeData: () => electronAPI.synthesizer.getScopes(),
             getVuMeterData: () => electronAPI.synthesizer.getVuMeters(),

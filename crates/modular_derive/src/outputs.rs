@@ -7,10 +7,7 @@ use syn::{Data, DeriveInput, Fields, LitStr, Token, Type};
 
 use crate::utils::unwrap_attr;
 
-include!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../reserved_member_names.rs"
-));
+include!("../../reserved_member_names.rs");
 
 /// Why `name` cannot name a module, if it cannot. A module the DSL exposes
 /// starts with `$` and an internal one with `_`. The first segment after the

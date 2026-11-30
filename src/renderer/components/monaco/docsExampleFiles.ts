@@ -1,7 +1,7 @@
 /**
- * Docs examples are models in the same TypeScript program as the patch
- * buffers, so the worker answers for both. A name the DSL lib declares is
- * shared by every model; an answer about it keeps each example to itself.
+ * Docs examples are models the language server reads beside the patch
+ * buffers, each a module of its own; what it answers about a name the DSL lib
+ * declares keeps each example to itself.
  */
 
 /** The folder every docs example's model lives in, apart from any buffer. */

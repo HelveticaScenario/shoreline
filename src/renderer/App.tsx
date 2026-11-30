@@ -40,20 +40,33 @@ import { resolvePrettierOptions } from './components/monaco/formattingProvider';
 import { codeStyleFromPrettier } from './dsl/listEdits';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
+import { KeyframesPanelController } from './keyframes/keyframesPanelController';
 import { useBottomPanel } from './hooks/useBottomPanel';
 import { useEditableConfig } from './hooks/useEditableConfig';
 import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
 import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
+import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
 import { useTheme } from './themes/ThemeContext';
 import type { EditorBuffer } from './types/editor';
 
 const createEqController = () =>
     new EqPanelController({
-        getModuleStates: () => electronAPI.synthesizer.getModuleStates(),
+        getModuleStates: fetchModuleStates,
         getSampleRate: () => electronAPI.synthesizer.getSampleRate(),
+        setModuleParam: (moduleId, moduleType, params) =>
+            electronAPI.synthesizer.setModuleParam(
+                moduleId,
+                moduleType,
+                params as object,
+            ),
+    });
+
+const createKeyframesController = () =>
+    new KeyframesPanelController({
+        getModuleStates: fetchModuleStates,
         setModuleParam: (moduleId, moduleType, params) =>
             electronAPI.synthesizer.setModuleParam(
                 moduleId,
@@ -90,8 +103,10 @@ function App() {
 
     const [editorInstance, setEditorInstance] =
         useState<editor.IStandaloneCodeEditor | null>(null);
-    /** Inline `ui: true` EQ panels of the running patch. */
+    /** Inline EQ panels of the running patch. */
     const [eqController] = useState(createEqController);
+    /** Inline keyframe editors of the running patch. */
+    const [keyframesController] = useState(createKeyframesController);
     const [mixer] = useState(createMixer);
     const [scopeCanvases] = useState(() => new ScopeCanvases());
     const [isEngineHealthOpen, setIsEngineHealthOpen] = useState(false);
@@ -140,9 +155,13 @@ function App() {
         eqController,
         errors,
         getCode,
+        keyframesController,
         mixer,
     });
     const { isEngineRunning, patchUi } = patch;
+    useEffect(() => {
+        scopeCanvases.setViews(patchUi.scopeViews);
+    }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
@@ -166,18 +185,22 @@ function App() {
 
     useEffect(() => {
         eqController.attachEditor(editorInstance);
+        keyframesController.attachEditor(editorInstance);
         mixer.edits.attachEditor(editorInstance);
-    }, [eqController, mixer, editorInstance]);
+    }, [eqController, keyframesController, mixer, editorInstance]);
     useEffect(() => {
         eqController.setCodeStyle(codeStyle);
-    }, [eqController, codeStyle]);
+        keyframesController.setCodeStyle(codeStyle);
+    }, [eqController, keyframesController, codeStyle]);
     useEffect(() => {
+        keyframesController.setPlaying(isEngineRunning);
         if (!isEngineRunning) {
             eqController.onStopped();
             mixer.meters.silence();
         }
-    }, [eqController, mixer, isEngineRunning]);
+    }, [eqController, keyframesController, mixer, isEngineRunning]);
     useEffect(() => () => eqController.dispose(), [eqController]);
+    useEffect(() => () => keyframesController.dispose(), [keyframesController]);
 
     const jumpToTrack = useMixerJump({
         buffers,
@@ -188,13 +211,21 @@ function App() {
     });
 
     useEngineFrames({
-        onFrame: ({ scopes, meters, transport }: EngineFrame) => {
+        onFrame: ({ scopes, meters, moduleStates, transport }: EngineFrame) => {
             eqController.onScopeFrames(scopes, performance.now());
             scopeCanvases.draw(scopes);
+            scopeCanvases.drawPianorolls(transport, moduleStates);
             mixer.meters.drawFrames(meters);
             patch.settleQueuedUpdate(transport);
         },
         pollMeters: isMixerVisible,
+        // Only a roll shown in the open file draws module states.
+        pollModuleStates: patchUi.scopeViews.some(
+            (view) =>
+                view.file === activeBufferId &&
+                view.decorationIndex !== null &&
+                (view.pianoroll?.kind === 'signal' || view.pianoroll?.trace),
+        ),
         running: isEngineRunning,
     });
 
@@ -236,6 +267,7 @@ function App() {
     useReservedCtrlEnter();
     useTestApi({
         eqController,
+        keyframesController,
         getLastResult: patch.getLastResult,
         isEngineRunning,
         mixer,

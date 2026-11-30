@@ -342,8 +342,9 @@ const HT909_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Tuned tom melody",
         code: r#"
-            const toms = $`c3 ~ eb3 f3 ~ c3 bb2 ~`
-            highTom: $tr909.highTom(toms, { freq: toms })
+            highTom: $tr909.highTom(toms := $`c3 ~ eb3 f3 ~ c3 bb2 ~`, {
+              freq: toms,
+            })
         "#,
     }],
 };

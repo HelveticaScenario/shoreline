@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // module-level Lazy that resolves exactly once. Reset the module registry
 // between cases so each test gets a fresh, unresolved Lazy.
 const FACTORY_PATH =
-    'monaco-editor/esm/vs/base/browser/ui/hover/hoverDelegateFactory.js';
+    '@codingame/monaco-vscode-api/vscode/vs/base/browser/ui/hover/hoverDelegateFactory';
 
 type HoverFactoryModule = {
     setHoverDelegateFactory: (

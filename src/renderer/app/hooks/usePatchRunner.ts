@@ -9,6 +9,7 @@ import { applyRuntimeResolutions } from '../../components/monaco/outputResolutio
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { EqPanelController } from '../../eq/eqPanelController';
+import type { KeyframesPanelController } from '../../keyframes/keyframesPanelController';
 import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
@@ -45,6 +46,7 @@ export function usePatchRunner({
     activeSourceId,
     getCode,
     eqController,
+    keyframesController,
     mixer,
     errors,
 }: {
@@ -56,6 +58,7 @@ export function usePatchRunner({
     /** The active buffer's text as the editor has it. */
     getCode: () => string;
     eqController: EqPanelController;
+    keyframesController: KeyframesPanelController;
     mixer: MixerController;
     errors: PatchErrors;
 }) {
@@ -94,6 +97,7 @@ export function usePatchRunner({
 
     const show = (ui: PatchUi) => {
         eqController.commit(ui.eqPanels);
+        keyframesController.commit(ui.keyframesPanels);
         mixer.commit(ui.vuOutputs, ui.vuAnchors, ui.sourceId);
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
@@ -144,6 +148,7 @@ export function usePatchRunner({
             result,
             editorNow,
             eqController,
+            keyframesController,
             activeBufferId,
             sourceId,
         );

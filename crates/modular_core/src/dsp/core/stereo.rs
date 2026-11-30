@@ -138,8 +138,10 @@ const LEFT_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Swap the sides",
         code: r#"
-            const pair = $stereo($sine('c3'), $saw('c3'))
-            keys: $stereo($right(pair), $left(pair))
+            keys: $stereo(
+              $right(pair := $stereo($sine('c3'), $saw('c3'))),
+              $left(pair),
+            )
         "#,
     }],
 };
@@ -213,8 +215,10 @@ const MID_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Narrow a stereo signal",
         code: r#"
-            const wide = $stereo($saw('c3'), $saw('g3'))
-            keys: $fromMidSide($mid(wide), $side(wide).mul(0.5))
+            keys: $fromMidSide(
+              $mid(wide := $stereo($saw('c3'), $saw('g3'))),
+              $side(wide).mul(0.5),
+            )
         "#,
     }],
 };
@@ -298,8 +302,10 @@ const FROM_MID_SIDE_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Widen a stereo signal",
         code: r#"
-            const pair = $stereo($saw('c3'), $saw('c3').mul(0.8))
-            keys: $fromMidSide($mid(pair), $side(pair).mul(2))
+            keys: $fromMidSide(
+              $mid(pair := $stereo($saw('c3'), $saw('c3').mul(0.8))),
+              $side(pair).mul(2),
+            )
         "#,
     }],
 };

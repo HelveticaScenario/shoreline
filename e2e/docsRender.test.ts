@@ -84,7 +84,7 @@ async function setCode(page: Page, code: string, column: number) {
         (at) => {
             const ed = window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
             ed.setValue(at.code);
             ed.setPosition({ column: at.column, lineNumber: 1 });
             ed.focus();
@@ -97,7 +97,7 @@ async function trigger(page: Page, action: string) {
     await page.evaluate((id) => {
         const ed = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         ed.trigger('e2e', id, {});
     }, action);
 }

@@ -280,6 +280,9 @@ export interface CurrentAudioState {
   fallbackWarning?: string
 }
 
+/** Bars a piano roll looks back when `history` is unset. */
+export const DEFAULT_PIANOROLL_HISTORY: number
+
 /**
  * Derive the output lane count for a module from its params JSON.
  *
@@ -400,6 +403,12 @@ export interface HostInfo {
   name: string
 }
 
+/** Voices a piano roll records. */
+export const MAX_PIANOROLL_LANES: number
+
+/** Longest repeat, in bars, a pattern's piano roll shows whole. */
+export const MAX_SHOWN_REPEAT: number
+
 /** Number of video tap slots the engine publishes. */
 export const MAX_VIDEO_TAPS: number
 
@@ -408,6 +417,9 @@ export interface MidiInputInfo {
   name: string
   index: number
 }
+
+/** Shortest history a piano roll takes, in bars. */
+export const MIN_PIANOROLL_HISTORY: number
 
 /**
  * Per-module audio-thread profile sample. `self_ns` excludes time spent
@@ -452,6 +464,49 @@ export interface PatchUpdateResult {
   updateId: number
 }
 
+/**
+ * A stretch over which the same notes sound, a chord or a lone note, named
+ * in mini-notation.
+ */
+export interface PianorollChord {
+  start: number
+  end: number
+  name: string
+}
+
+/**
+ * The notes a `$cycle` with these params plays, for the editor's piano roll.
+ * `None` when the params don't make a `$cycle`, or its ribbon holds more
+ * notes than a roll takes.
+ */
+export declare function pianorollPattern(params: any): PianorollPattern | null
+
+/**
+ * What a piano roll draws of a `$cycle`'s pattern: the notes of one period,
+ * which repeats from the ribbon's offset for as long as the ribbon runs.
+ */
+export interface PianorollPattern {
+  /** The ribbon the clock folds into: its offset and length in cycles. */
+  ribbonOffset: number
+  ribbonLength: number
+  /**
+   * How long the repeating stretch is, in cycles; it fills the ribbon a
+   * whole number of times.
+   */
+  period: number
+  /** The notes starting in the first period. */
+  notes: Array<PianorollPatternNote>
+  chords: Array<PianorollChord>
+}
+
+/** One note of a pattern's piano roll, in the pattern's cycles. */
+export interface PianorollPatternNote {
+  start: number
+  end: number
+  /** Semitones from `c4`, to the nearest key. */
+  semitone: number
+}
+
 /** When a queued patch update should be applied. */
 export type QueuedTrigger = /** Apply immediately (no waiting). */
 'Immediate'|
@@ -469,6 +524,18 @@ export interface RecordingResult {
   /** Samples lost to a full ring buffer (as f64: exact up to 2^53). */
   droppedSamples: number
 }
+
+/**
+ * The Docs panel's reference categories as pretty JSON. The native build
+ * writes it to `referenceCategories.json`.
+ */
+export declare function referenceCategoriesJson(): string
+
+/**
+ * Every module's schema as pretty JSON. The native build writes it to
+ * `schemas.json`, which the renderer and the DSL types import.
+ */
+export declare function schemasJson(): string
 
 /** What a press of the Stop control did. */
 export type StopOutcome = /** The clock halts at the next bar or beat; the engine plays on. */
