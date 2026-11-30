@@ -2031,7 +2031,7 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 [[package]]
 name = "rusty_link"
 version = "0.5.0"
-source = "git+https://github.com/HelveticaScenario/rusty_link?rev=0a4d4ba5ed45a74a6769a67beda3dc1852adb816#0a4d4ba5ed45a74a6769a67beda3dc1852adb816"
+source = "git+https://github.com/HelveticaScenario/rusty_link?rev=4e9934becdfd6eea2714da612e8aaf304d228981#4e9934becdfd6eea2714da612e8aaf304d228981"
 dependencies = [
  "bindgen 0.72.1",
  "cmake",
