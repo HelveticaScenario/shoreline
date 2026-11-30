@@ -145,8 +145,9 @@ const STRING_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Plucked arpeggio",
             code: r#"
-                const seq = $`c3 g3 e4 <b3 a3>`
-                melody: $mi.string(seq, { trigger: seq })
+                melody: $mi.string(seq := $`c3 g3 e4 <b3 a3>`, {
+                  trigger: seq,
+                })
             "#,
         },
         DocExample {

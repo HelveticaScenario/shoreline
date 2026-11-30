@@ -72,10 +72,9 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import {
-    prepareTrackLabels,
-    type TrackLabelProgram,
-} from './trackLabelRuntime';
+import { trackLabelProgram } from './trackLabelRuntime';
+import { type LoweredTrack, lowerPatch } from '../../shared/dsl/lowerPatch';
+import { messageAsPatch, PatchPositions, readAsPatch } from './patchPositions';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -261,11 +260,50 @@ const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
 
 /**
  * Execute a DSL script and return the resulting PatchGraph with source locations.
+ * The patch runs as the TypeScript its inline bindings mean, and every
+ * position the result and its errors report is read back as the patch's own.
  */
 export function executePatchScript(
     source: string,
     schemas: ModuleSchema[],
     options: DSLExecutionOptions = {},
+): DSLExecutionResult {
+    const lowered = lowerPatch(ts, source);
+    const [refused] = lowered.errors;
+    if (refused) {
+        const line = source.slice(0, refused.start).split('\n').length;
+        throw new Error(
+            `DSL execution error: ${refused.message}${lineSuffix({ line })}`,
+        );
+    }
+    const positions = new PatchPositions(lowered, source);
+    try {
+        return readAsPatch(
+            runPatchText(
+                lowered.text.slice(0, lowered.bodyLength),
+                lowered.tracks,
+                schemas,
+                options,
+            ),
+            positions,
+        );
+    } catch (error) {
+        if (error instanceof Error) {
+            error.message = messageAsPatch(error.message, positions);
+        }
+        throw error;
+    }
+}
+
+/**
+ * Run `source`, a patch's lowered body, whose labels declare `tracks`; every
+ * position the result reports is in that text.
+ */
+function runPatchText(
+    source: string,
+    tracks: readonly LoweredTrack[],
+    schemas: ModuleSchema[],
+    options: DSLExecutionOptions,
 ): DSLExecutionResult {
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
@@ -1059,9 +1097,11 @@ export function executePatchScript(
     setActiveInterpolationResolutions(interpolationResolutions);
     setActiveCycleFactory($cycle);
 
-    let trackLabels: TrackLabelProgram;
+    const trackLabels = trackLabelProgram(source, tracks);
+
+    let runnable: string;
     try {
-        trackLabels = prepareTrackLabels(patchJavaScript(source));
+        runnable = patchJavaScript(source);
     } catch (error) {
         throw new Error(`DSL execution error: ${(error as Error).message}`, {
             cause: error,
@@ -1073,7 +1113,7 @@ export function executePatchScript(
     const scriptBody = `
     'use strict';
     (function () {
-    ${trackLabels.runSource}
+    ${runnable}
     })();
   `;
 

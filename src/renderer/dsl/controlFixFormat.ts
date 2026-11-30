@@ -6,10 +6,13 @@
  * stays as the raw edit computeControlQuickFixes checked.
  */
 import * as prettier from 'prettier/standalone';
+import {
+    SHORELINE_PARSER,
+    SHORELINE_PLUGINS,
+} from '../components/monaco/shorelinePrettier';
 import ts from 'typescript';
 
 import { parseTransient } from '../../shared/dsl/ast/parse';
-import { DSL_PRETTIER_PLUGINS } from '../components/monaco/formattingProvider';
 import type { PrettierConfig } from '../../shared/ipcTypes';
 import { parseErrors } from '../../shared/dsl/ast/parse';
 import { introducesSyntaxErrors } from './syntaxCheck';
@@ -72,8 +75,8 @@ async function formatStatement(
         await prettier.format(unitText, {
             ...options,
             endOfLine: edited.includes('\r\n') ? 'crlf' : 'lf',
-            parser: 'babel-ts',
-            plugins: DSL_PRETTIER_PLUGINS,
+            parser: SHORELINE_PARSER,
+            plugins: SHORELINE_PLUGINS,
             printWidth: Math.max((options.printWidth ?? 80) - indentWidth, 20),
         })
     ).trimEnd();

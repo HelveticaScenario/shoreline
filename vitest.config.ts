@@ -1,6 +1,5 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
-import { monacoAliases } from './monacoAliases';
 
 export default defineConfig({
     test: {
@@ -20,12 +19,8 @@ export default defineConfig({
         server: { deps: { inline: [/@codingame\//] } },
     },
     resolve: {
-        alias: [
-            ...monacoAliases,
-            {
-                find: '@modular/core',
-                replacement: path.resolve(__dirname, 'crates/modular'),
-            },
-        ],
+        alias: {
+            '@modular/core': path.resolve(__dirname, 'crates/modular'),
+        },
     },
 });

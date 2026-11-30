@@ -742,14 +742,6 @@ class Track<S = Collection> {
 }
 
 /**
- * What a track label's name reads as in the rest of the patch: the track's
- * final signal, which \`sends\` also takes when the track is a bus, and
- * label suffixes name when it is a group.
- * @internal
- */
-declare function __trackBinding<T>(value: T): 0 extends 1 & T ? TrackTap : [T] extends [BusRooted | Track<BusRooted>] ? BusTap : [T] extends [GroupRooted | Track<GroupRooted>] ? GroupTap : TrackTap;
-
-/**
  * Every signal in a patch: an ordered set of lanes, one voice each, with
  * chainable DSP methods. Indexing and iteration give one-lane collections
  * of the same type, so \`osc[0]\` is still a signal with every method.

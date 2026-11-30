@@ -1,11 +1,8 @@
 import * as prettier from 'prettier/standalone';
-import * as prettierBabel from 'prettier/plugins/babel';
-import * as prettierEstree from 'prettier/plugins/estree';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { PrettierConfig, QuoteStyle } from '../../../shared/ipcTypes';
-import { quoteStylePlugin } from './quoteStyle';
 import { PATCH_LANGUAGE } from './patchLanguage';
-import { wetChainPlugin } from './wetChain';
+import { SHORELINE_PARSER, SHORELINE_PLUGINS } from './shorelinePrettier';
 
 export const DEFAULT_PRETTIER_OPTIONS = {
     printWidth: 60,
@@ -40,16 +37,6 @@ export function resolvePrettierOptions(userConfig: PrettierConfig = {}) {
     };
 }
 
-/** The plugins every DSL format runs with. `quoteStylePlugin` replaces the
- *  babel parser and `wetChainPlugin` the estree printer, so each comes after
- *  the plugin it replaces. */
-export const DSL_PRETTIER_PLUGINS = [
-    prettierBabel,
-    prettierEstree as never,
-    quoteStylePlugin,
-    wetChainPlugin,
-];
-
 export type ResolvedPrettierOptions = ReturnType<typeof resolvePrettierOptions>;
 
 /** Format DSL source the way Format Document does. */
@@ -60,8 +47,8 @@ export async function formatDsl(
     const formatted = await prettier.format(code, {
         ...resolvePrettierOptions(userConfig),
         // Parser and plugins must not be overridden
-        parser: 'babel-ts',
-        plugins: DSL_PRETTIER_PLUGINS,
+        parser: SHORELINE_PARSER,
+        plugins: SHORELINE_PLUGINS,
     });
     return formatted.trimEnd();
 }

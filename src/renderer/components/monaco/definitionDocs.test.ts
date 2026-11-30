@@ -53,7 +53,7 @@ describe('docsTargetForDeclaration', () => {
     });
 
     test('a name no docs cover opens nothing', () => {
-        expect(target('__trackBinding')).toBeNull();
+        expect(target('__TrackBinding')).toBeNull();
         expect(target('ModuleChainNowhere.chorus')).toBeNull();
         expect(target('Internal.thing')).toBeNull();
     });

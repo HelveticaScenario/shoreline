@@ -276,8 +276,9 @@ const HT808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Tuned tom melody",
         code: r#"
-            const toms = $`g3 ~ bb3 c4 ~ g3 f3 ~`
-            highTom: $tr808.highTom(toms, { freq: toms })
+            highTom: $tr808.highTom(toms := $`g3 ~ bb3 c4 ~ g3 f3 ~`, {
+              freq: toms,
+            })
         "#,
     }],
 };

@@ -1,6 +1,9 @@
 import type { IDisposable, languages } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import { backtickedPattern, DOLLAR_QUOTE_CODE } from './dollarQuotes';
+import {
+    backtickedPattern,
+    DOLLAR_QUOTE_CODE,
+} from '../../../shared/dsl/dollarQuotes';
 import { PATCH_LANGUAGE } from './patchLanguage';
 
 /** A quick fix rewriting each `$'…'` diagnostic's text with backticks. */

@@ -10,8 +10,8 @@ interface Shared {
 
 /**
  * One model per example text in use, shared by every editor showing it. A
- * model lives only while an editor shows it, so the worker's program holds
- * the examples on screen and no others.
+ * model lives only while an editor shows it, so the language server holds the
+ * examples on screen and no others.
  */
 const shared = new Map<string, Shared>();
 let nextId = 0;

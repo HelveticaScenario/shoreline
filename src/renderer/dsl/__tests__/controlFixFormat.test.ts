@@ -3,10 +3,13 @@ import { describe, expect, test } from 'vitest';
 import * as prettier from 'prettier/standalone';
 
 import {
-    DSL_PRETTIER_PLUGINS,
     formatDsl,
     resolvePrettierOptions,
 } from '../../components/monaco/formattingProvider';
+import {
+    SHORELINE_PARSER,
+    SHORELINE_PLUGINS,
+} from '../../components/monaco/shorelinePrettier';
 import { codeStyleFromPrettier } from '../listEdits';
 import { formatControlQuickFix } from '../controlFixFormat';
 import {
@@ -50,8 +53,8 @@ describe('formatControlQuickFix — layout', () => {
                 ...PRETTIER,
                 ...options,
                 endOfLine: text.includes('\r\n') ? 'crlf' : 'lf',
-                parser: 'babel-ts',
-                plugins: DSL_PRETTIER_PLUGINS,
+                parser: SHORELINE_PARSER,
+                plugins: SHORELINE_PLUGINS,
             })
         ).trimEnd();
     }

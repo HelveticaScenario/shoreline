@@ -1,7 +1,7 @@
 /**
  * TypeScript's extract and inline refactors, limited to those that edit only
- * the buffer they run in. Runs in the TypeScript worker (dslTsWorker.ts)
- * against the language service the editor keeps warm.
+ * the buffer they run in. Main runs them on its TypeScript 5.9 language
+ * service (patchRefactors.ts).
  */
 import type * as TS from 'typescript';
 

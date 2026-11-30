@@ -8,7 +8,12 @@
 import type { AssetKind } from './assetFiles';
 import type { CursorStyle } from './cursorStyle';
 import type { OutputResolutionRecord } from './dsl/outputResolutionRule';
-import type { SignalSiteTables } from './dsl/signalSites';
+import type { SignalSite, SignalSiteTables } from './dsl/signalSites';
+import type {
+    LocalRefactor,
+    LocalRefactorEdits,
+    RefactorStyle,
+} from './dsl/localRefactors';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
 import type {
@@ -374,6 +379,12 @@ export const IPC_CHANNELS = {
     GET_DSL_LIB_SOURCE: 'modular:dsl:get-lib-source',
     GET_SIGNAL_SITE_TABLES: 'modular:dsl:get-signal-site-tables',
 
+    // Language server
+    LANGUAGE_SERVICE_REFACTORS: 'modular:language-service:refactors',
+    LANGUAGE_SERVICE_REFACTOR_EDITS: 'modular:language-service:refactor-edits',
+    LANGUAGE_SERVICE_TRACK_KINDS: 'modular:language-service:track-kinds',
+    LANGUAGE_SERVICE_SIGNAL_SITES: 'modular:language-service:signal-sites',
+
     // Synthesizer operations
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
     SYNTH_GET_CHANNELS: 'modular:synth:get-channels',
@@ -519,6 +530,33 @@ export interface IPCHandlers {
     ) => DSLExecuteResult;
     [IPC_CHANNELS.GET_DSL_LIB_SOURCE]: () => string;
     [IPC_CHANNELS.GET_SIGNAL_SITE_TABLES]: () => SignalSiteTables;
+
+    // Language server
+    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]: (
+        text: string,
+        start: number,
+        end: number,
+        invoked: boolean,
+    ) => LocalRefactor[];
+    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]: (
+        text: string,
+        start: number,
+        end: number,
+        refactor: string,
+        action: string,
+        style: RefactorStyle,
+    ) => LocalRefactorEdits | null;
+    /** Asked of the server document at `uri` once the server has its text. */
+    [IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]: (
+        uri: string,
+        names: string[],
+    ) => Promise<TrackKinds>;
+    /** The signal sites of the server document at `uri`, as it has it. */
+    /** The signal sites of the patch `text`, open in the server at `uri`. */
+    [IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]: (
+        uri: string,
+        text: string,
+    ) => Promise<SignalSite[]>;
 
     // Synthesizer operations
     [IPC_CHANNELS.SYNTH_GET_SAMPLE_RATE]: typeof Synthesizer.prototype.sampleRate;
@@ -714,3 +752,25 @@ export type Promisify<T> = T extends (...args: any[]) => Promise<any>
     : T extends (...args: infer P) => infer R
       ? (...args: P) => Promise<R>
       : never;
+
+/** Where the language server's documents live; null when the editor does not use it. */
+export interface LanguageServerInfo {
+    /** `file://` URI of the directory virtual buffers live in. */
+    buffersUri: string;
+    /** `file://` URI of the DSL's declarations. */
+    libUri: string;
+}
+
+/** Sent to start a server for the renderer's language client; the reply on
+ *  the same channel carries its port. */
+export const LANGUAGE_SERVER_CONNECT_CHANNEL =
+    'modular:language-server:connect';
+
+/** The `type` of the window message carrying the language server's port. */
+export const LANGUAGE_SERVER_PORT_MESSAGE = 'modular:language-server-port';
+
+/** What each track of a patch is bound as, and which track names a global has. */
+export interface TrackKinds {
+    kinds: Record<string, 'group' | 'bus' | 'track' | 'unknown'>;
+    taken: string[];
+}

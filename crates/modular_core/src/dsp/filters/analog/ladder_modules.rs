@@ -17,8 +17,7 @@ const LPF_LADDER_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Fat swept bass",
             code: r#"
-                const seq = $`c1 c2 c1 [eb2 g1]`
-                bass: $saw(seq).lpfLadder(
+                bass: $saw(seq := $`c1 c2 c1 [eb2 g1]`).lpfLadder(
                   $perc(seq, { decay: 0.3 }).range('c3', 'c6'),
                   3,
                 )
