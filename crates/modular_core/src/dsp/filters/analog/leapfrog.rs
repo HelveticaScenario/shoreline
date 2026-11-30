@@ -189,8 +189,7 @@ const LPF_LEAPFROG_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Ringing bass",
             code: r#"
-                const seq = $`c2 c2 [eb2 c3] g1`
-                bass: $pulse(seq).lpfLeapfrog(
+                bass: $pulse(seq := $`c2 c2 [eb2 c3] g1`).lpfLeapfrog(
                   $perc(seq, { decay: 0.25 }).range('c3', 'c6'),
                   3.5,
                 )

@@ -4,6 +4,7 @@
         ".": {
             "entry": [
                 "src/main/main.ts",
+                "src/main/languageService/__tests__/contentMapperEntry.ts",
                 "src/preload/preload.ts",
                 "vite.main.config.ts",
                 "vite.preload.config.ts",

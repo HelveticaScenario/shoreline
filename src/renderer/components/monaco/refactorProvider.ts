@@ -7,9 +7,9 @@ import type { editor, languages } from 'monaco-editor';
 
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { ResolvedPrettierOptions } from './formattingProvider';
-import { dslWorker } from './dslWorker';
-import { LOCAL_REFACTOR_KINDS } from './localRefactors';
-import type { LocalRefactor } from './localRefactors';
+import { dslAnalysis } from './dslAnalysis';
+import { LOCAL_REFACTOR_KINDS } from '../../../shared/dsl/localRefactors';
+import type { LocalRefactor } from '../../../shared/dsl/localRefactors';
 import { isPatchModel } from './monacoHelpers';
 import { PATCH_LANGUAGE } from './patchLanguage';
 
@@ -33,9 +33,6 @@ export function registerRefactorProvider(
     monaco: Monaco,
     getFormatOptions: () => ResolvedPrettierOptions,
 ): { dispose: () => void } {
-    const workerFor = (model: editor.ITextModel) =>
-        dslWorker(monaco, model.uri);
-
     // Runs after Monaco applies the edit: start renaming the new name.
     const commandDisposable = monaco.editor.registerCommand(
         RENAME_CMD,
@@ -67,8 +64,11 @@ export function registerRefactorProvider(
             const start = model.getOffsetAt(range.getStartPosition());
             const end = model.getOffsetAt(range.getEndPosition());
             const versionId = model.getVersionId();
-            const worker = await workerFor(model);
-            const refactors = await worker.getLocalRefactors(
+            const analysis = dslAnalysis();
+            if (!analysis) {
+                return empty;
+            }
+            const refactors = await analysis.getLocalRefactors(
                 model.uri.toString(),
                 start,
                 end,
@@ -115,8 +115,8 @@ export function registerRefactorProvider(
             }
             const options = model.getOptions();
             const format = getFormatOptions();
-            const worker = await workerFor(model);
-            const result = await worker.getLocalRefactorEdits(
+            const analysis = dslAnalysis();
+            const result = await analysis?.getLocalRefactorEdits(
                 model.uri.toString(),
                 refactor.start,
                 refactor.end,

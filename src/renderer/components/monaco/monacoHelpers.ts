@@ -1,35 +1,23 @@
+import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 
-// Apply the generated DSL .d.ts library to Monaco and expose some
-// Debug handles on window so we can inspect schemas and lib source
-// From the browser console.
-export function applyDslLibToMonaco(monaco: Monaco, libSource: string) {
-    if (!monaco || !libSource) {
-        return {};
-    }
-
-    const ts = monaco.typescript;
-    const extraLib = ts.typescriptDefaults.addExtraLib(
-        libSource,
-        'file:///modular/dsl-lib.d.ts',
-    );
-    const extraLibModel = monaco.editor.createModel(
+/** The DSL's declarations as a model, which definitions and docs open. */
+export function createDslLibModel(
+    monaco: Monaco,
+    libSource: string,
+): editor.ITextModel {
+    return monaco.editor.createModel(
         libSource,
         'typescript',
         monaco.Uri.parse('file:///modular/dsl-lib.d.ts'),
     );
-    extraLibModel.onDidChangeContent((_e) => {
-        // TODO: Make this model read-only
-    });
-    return { extraLib, extraLibModel };
 }
 
 export function formatPath(currentFile: string) {
     if (!currentFile.startsWith('/')) {
         currentFile = '/' + currentFile;
     }
-    // Patches are TypeScript, and the worker reads a model's syntax from its
-    // extension, so every patch gets .mts; .json keeps its own URI, so
+    // Every patch is a TypeScript model, .mts; .json keeps its own URI, so
     // keybindings.json and config.json stay JSON models.
     if (!currentFile.endsWith('.json')) {
         currentFile += '.mts';

@@ -61,13 +61,15 @@ export function useMonacoRegistrations({
     }, [monaco]);
 
     useEffect(() => {
-        if (!monaco || !libSource) {
+        // Every input is loaded first, so the language client starts once.
+        if (!monaco || !libSource || schemas.length === 0) {
             return;
         }
-        return setupPatchLanguage(monaco, libSource, {
+        const language = setupPatchLanguage(monaco, libSource, {
             quotes: () => currentFormat().options.quotes,
             schemas,
         });
+        return () => language.dispose();
     }, [monaco, libSource, schemas]);
 
     useEffect(() => {

@@ -1,14 +1,10 @@
 /**
- * A Prettier plugin for the editor's `quotes` option. With `backtick` it
- * prints every string literal that can be a template literal as one;
- * otherwise it prints every template literal without interpolation, tag or
- * line break as a quoted string. It wraps the babel-ts parser, which reads
- * patches as the TypeScript they are, and rewrites the tree before printing,
- * so it must be listed after Prettier's own babel plugin to replace its
- * `babel-ts` parser.
+ * The editor's `quotes` option for formatting. With `backtick` every string
+ * literal that can be a template literal prints as one; otherwise every
+ * template literal without interpolation, tag or line break prints as a
+ * quoted string. The Shoreline parser rewrites the tree before printing.
  */
-import type { Plugin } from 'prettier';
-import * as prettierBabel from 'prettier/plugins/babel';
+import type { SupportOptions } from 'prettier';
 
 interface Node {
     type: string;
@@ -177,7 +173,7 @@ function convert(child: Node, parent: Node, key: string, toBackticks: boolean) {
         : null;
 }
 
-function rewrite(node: Node, toBackticks: boolean): void {
+function rewriteNode(node: Node, toBackticks: boolean): void {
     for (const key of Object.keys(node)) {
         if (NON_CHILD_KEYS.has(key)) {
             continue;
@@ -190,7 +186,7 @@ function rewrite(node: Node, toBackticks: boolean): void {
             }
             const replacement = convert(child, node, key, toBackticks);
             if (replacement === null) {
-                rewrite(child, toBackticks);
+                rewriteNode(child, toBackticks);
             } else if (Array.isArray(value)) {
                 value[index] = replacement;
             } else {
@@ -200,34 +196,24 @@ function rewrite(node: Node, toBackticks: boolean): void {
     }
 }
 
-const babelTs = prettierBabel.parsers['babel-ts'];
+/** Rewrites `ast`'s strings and templates in place for the `quotes` option. */
+export function rewriteQuotes(ast: unknown, quotes: unknown): void {
+    rewriteNode(ast as Node, quotes === 'backtick');
+}
 
-export const quoteStylePlugin: Plugin = {
-    options: {
-        quotes: {
-            category: 'JavaScript',
-            choices: [
-                { description: 'Single quotes.', value: 'single' },
-                { description: 'Double quotes.', value: 'double' },
-                {
-                    description:
-                        'Template literals wherever the syntax allows.',
-                    value: 'backtick',
-                },
-            ],
-            default: 'single',
-            description: 'How strings are quoted.',
-            type: 'choice',
-        },
-    },
-    parsers: {
-        'babel-ts': {
-            ...babelTs,
-            async parse(text, options) {
-                const ast = await babelTs.parse(text, options);
-                rewrite(ast as Node, options.quotes === 'backtick');
-                return ast;
+export const quotesOption: SupportOptions = {
+    quotes: {
+        category: 'JavaScript',
+        choices: [
+            { description: 'Single quotes.', value: 'single' },
+            { description: 'Double quotes.', value: 'double' },
+            {
+                description: 'Template literals wherever the syntax allows.',
+                value: 'backtick',
             },
-        },
+        ],
+        default: 'single',
+        description: 'How strings are quoted.',
+        type: 'choice',
     },
 };

@@ -90,8 +90,9 @@ const UNISON_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Copies that start apart",
             code: r#"
-                const voices = $unison('c3', 7)
-                melody: $saw(voices, { phaseOffset: voices._phase })
+                melody: $saw(voices := $unison('c3', 7), {
+                  phaseOffset: voices._phase,
+                })
             "#,
         },
         DocExample {

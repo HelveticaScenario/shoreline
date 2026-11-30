@@ -44,6 +44,15 @@ out: $sine('c4').amp(level).amp(other)`;
         );
     });
 
+    test('a panel on a track sits at its $keyframes callee', () => {
+        const source = `out: $sine('c4').amp($keyframes([0, 5, 2]))`;
+        const [panel] = exec(source).keyframesPanels;
+        expect(textAt(source, panel.sourceLocation!)).toMatch(
+            /^\$keyframes\(\[0, 5, 2\]/,
+        );
+        expect(textAt(source, panel.zoneLocation!)).toMatch(/^\$keyframes/);
+    });
+
     test('a shared call site keeps its zone but edits no code', () => {
         const source = `const make = () => $keyframes([0, 1])
 out: $sine('c4').amp(make()).amp(make())`;

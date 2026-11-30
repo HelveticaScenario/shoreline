@@ -73,8 +73,7 @@ const LPF_WASP_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Buzzing bass",
             code: r#"
-                const seq = $`c2 c2 [eb2 c3] g1`
-                bass: $saw(seq).lpfWasp(
+                bass: $saw(seq := $`c2 c2 [eb2 c3] g1`).lpfWasp(
                   $perc(seq, { decay: 0.25 }).range('c3', 'c7'),
                   4,
                 )

@@ -142,8 +142,10 @@ const MODAL_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Marimba melody",
             code: r#"
-                const seq = $`c3 e3 g3 <a3 b3>`
-                melody: $mi.modal(seq, { trigger: seq, structure: 1.4 })
+                melody: $mi.modal(seq := $`c3 e3 g3 <a3 b3>`, {
+                  trigger: seq,
+                  structure: 1.4,
+                })
             "#,
         },
         DocExample {

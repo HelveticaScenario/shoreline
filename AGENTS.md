@@ -51,7 +51,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`yarn start`, P
 
 ### Data Flow
 
-1. **DSL execution** — JavaScript code runs in a `node:vm` context with an execution timeout in `src/main/dsl/executor.ts`, producing a `PatchGraph` JSON structure. A top-level label (`bass$2: $saw('c2')`) declares a mixer track; `src/shared/dsl/trackLabels.ts` reads labels for the executor (`trackLabelRuntime.ts`, which overwrites each label in place so no source column moves), the editor's TypeScript worker (`trackLabelBindings.ts`, which appends a declaration per track name after the patch text) and the mixer's source edits (`trackSourceEdit.ts`).
+1. **DSL execution** — A patch is Shoreline: TypeScript plus track labels (`bass$2: $saw('c2')`, which declare mixer tracks) and inline bindings (`$sine(seq := $`c e`)`). `src/shared/dsl/lowerPatch.ts` lowers it to the one TypeScript text it both runs and is checked as, with a segment map from every run of that text back to the patch; new syntax goes there. `src/main/dsl/executor.ts` runs the lowered body (types stripped in place) in a `node:vm` context with an execution timeout, producing a `PatchGraph` JSON structure, and reads every position it reports back as the patch's (`patchPositions.ts`). The language server's content mapper (`slContentMapper.ts`), main's refactors and the label checks read the lowering too; the mixer's source edits (`trackSourceEdit.ts`) read labels where the patch writes them.
 2. **IPC transport** — PatchGraph sent from renderer to main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which calls `synthesizer.updatePatch(graph)`.
 3. **Validation** — Rust validates the graph on the main thread (`crates/modular/src/validation.rs`).
 4. **Audio thread** — Applied via lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`). Modules instantiated and processed here.
@@ -67,6 +67,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`yarn start`, P
 
 - **`src/main/`** — Electron main process (`main.ts` checks the CPU can run the addon, then loads `app.ts`), DSL runtime (`dsl/executor.ts`, `dsl/factories.ts`, `dsl/GraphBuilder.ts`).
 - **`src/renderer/`** — React app (`App.tsx`), Monaco editor (`components/MonacoPatchEditor.tsx`, `components/monaco/`), UI components.
+- **Editor language features** — The TypeScript 7 language server (`tsc --lsp`, hosted by `src/main/languageService/`) answers for patches through monaco-languageclient (`components/monaco/languageServer/`). Each buffer is a virtual `.sl` document that a content mapper, run as the app itself, turns into TypeScript; main opens the server's API session for checker questions (`checkerSession.ts`). Tests run a real server through `src/main/languageService/__tests__/languageServerHarness.ts`.
 - **`src/preload/`** — Electron context isolation bridge.
 - **`src/shared/`** — Shared IPC types.
 
