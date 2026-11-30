@@ -61,7 +61,7 @@ test("completion leaves out the editor's own names and keeps a patch's", () => {
     expect(isInternal('__libOnly')).toBe(true);
     expect(isInternal('__track')).toBe(true);
     expect(isInternal('__tracks')).toBe(true);
-    expect(isInternal('__trackBinding')).toBe(true);
+    expect(isInternal('__TrackBinding')).toBe(true);
     expect(isInternal('__mine')).toBe(false);
     expect(isInternal('$sine')).toBe(false);
 });

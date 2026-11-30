@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { API, SymbolFlags, TypeFlags } from 'typescript-7/async';
 import type { Checker, Project, Type } from 'typescript-7/async';
-import type { Node as RemoteNode } from 'typescript-7/ast';
+import type { Node as RemoteNode, TypeNode } from 'typescript-7/ast';
 import {
-    isCallExpression,
     isIdentifier,
+    isTypeReferenceNode,
     isVariableStatement,
 } from 'typescript-7/ast/is';
 import type { TrackKinds } from '../../shared/ipcTypes';
@@ -102,27 +102,30 @@ const spanKey = (node: { pos: number; end: number }) =>
 /** The lib type a track's name is bound as. */
 export type TrackKind = TrackKinds['kinds'][string];
 
-/** The track name and value a mapper declaration binds, if `statement` is one. */
+/**
+ * The track name a mapper declaration binds and the type of the track's value
+ * it is bound from, if `statement` is one.
+ */
 function trackBinding(
     statement: RemoteNode,
-): { name: string; value: RemoteNode } | null {
+): { name: string; value: TypeNode } | null {
     if (!isVariableStatement(statement)) {
         return null;
     }
     const [declaration] = statement.declarationList.declarations;
-    const value = declaration?.initializer;
+    const type = declaration?.type;
     if (
         !declaration ||
         !isIdentifier(declaration.name) ||
-        !value ||
-        !isCallExpression(value) ||
-        !isIdentifier(value.expression) ||
-        value.expression.text !== TRACK_BINDING ||
-        value.arguments.length !== 1
+        !type ||
+        !isTypeReferenceNode(type) ||
+        !isIdentifier(type.typeName) ||
+        type.typeName.text !== TRACK_BINDING ||
+        type.typeArguments?.length !== 1
     ) {
         return null;
     }
-    return { name: declaration.name.text, value: value.arguments[0] };
+    return { name: declaration.name.text, value: type.typeArguments[0] };
 }
 
 async function kindOf(checker: Checker, type: Type): Promise<TrackKind> {
@@ -207,14 +210,14 @@ export class CheckerSession {
             const { checker } = project;
             const wanted = new Set(names);
             const kinds: TrackKinds['kinds'] = {};
-            // The mapper's declarations, `var name = __trackBinding(value)`;
+            // The mapper's declarations, `declare const name: __TrackBinding<…>`;
             // the patch's own statements may be half written.
             for (const statement of sourceFile.statements) {
                 const binding = trackBinding(statement);
                 if (binding && wanted.has(binding.name)) {
                     kinds[binding.name] = await kindOf(
                         checker,
-                        await checker.getTypeAtLocation(binding.value),
+                        await checker.getTypeFromTypeNode(binding.value),
                     );
                 }
             }

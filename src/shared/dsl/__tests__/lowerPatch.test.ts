@@ -35,11 +35,11 @@ describe('lowerPatch', () => {
         const declarations = lowered.text.slice(lowered.bodyLength);
         expect(declarations).toContain("kick: ($sine('c1'))");
         expect(declarations).toContain(
-            'var kick = __trackBinding(__tracks().kick);',
+            "declare const kick: __TrackBinding<ReturnType<typeof __tracks>['kick']>;",
         );
         expect(declarations).toContain('\n;drums;');
         expect(declarations).toContain('declare function __track(');
-        expect(declarations).toContain('declare function __trackBinding<T>(');
+        expect(declarations).toContain('type __TrackBinding<T> =');
     });
 
     test('a patch without tracks declares nothing after its body', () => {

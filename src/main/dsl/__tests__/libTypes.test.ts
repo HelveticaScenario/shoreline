@@ -224,6 +224,26 @@ pad: $sine('c4').amp(verb.active).gain(verb.level)
         ).toEqual([]);
     });
 
+    test('a track name reads above its label and holds its track', async () => {
+        expect(
+            await labelErrors(`
+pad: $saw('c3').comp({ sidechain: kick })
+const level = () => kick.level
+kick: $sine('c1')
+`),
+        ).toEqual([]);
+        expect(
+            await labelErrors(`
+bass: $saw('c2')
+bass = $sine('c3')
+`),
+        ).toEqual([
+            expect.stringContaining(
+                "3: Cannot assign to 'bass' because it is a constant",
+            ),
+        ]);
+    });
+
     test("a bus track's name plays no audio", async () => {
         expect(
             await labelErrors(`

@@ -11,9 +11,9 @@
  *     ;function __tracks(bass: TrackTap) { return {
  *     bass: ($saw(n).amp($perc(n)))
  *     }; }
- *     ;var bass = __trackBinding(__tracks().bass);
+ *     ;declare const bass: __TrackBinding<ReturnType<typeof __tracks>['bass']>;
  *
- * followed by the declarations of `__track` and `__trackBinding`.
+ * followed by the declarations of `__track` and `__TrackBinding`.
  *
  * Inline bindings are hoisted first (inlineBindings.ts). Each track label
  * stays a label and hands its expression to `__track` with the track's index,
@@ -39,18 +39,18 @@ export const TRACK_CALL = '__track';
 /** The declared function whose result holds every track's value. */
 export const TRACKS = '__tracks';
 
-/** The function a track's declaration binds its name with. */
-export const TRACK_BINDING = '__trackBinding';
+/** The type a track's declaration gives its name, from the track's value. */
+export const TRACK_BINDING = '__TrackBinding';
 
 /**
- * The checker's declarations of the functions the lowering calls. The run
- * defines `__track` itself (trackLabelRuntime.ts). `__trackBinding` gives a
- * track's name the track's final signal, which `sends` also takes when the
- * track is a bus, and label suffixes name when it is a group.
+ * The checker's declarations of what the lowering names. The run defines
+ * `__track` itself (trackLabelRuntime.ts). `__TrackBinding` is a track's name
+ * as the track's final signal, which `sends` also takes when the track is a
+ * bus, and label suffixes name when it is a group.
  */
 const TRACK_DECLARATIONS =
     `\n;declare function ${TRACK_CALL}(index: number, value: unknown): void;` +
-    `\n;declare function ${TRACK_BINDING}<T>(value: T): 0 extends 1 & T ? TrackTap : [T] extends [BusRooted | Track<BusRooted>] ? BusTap : [T] extends [GroupRooted | Track<GroupRooted>] ? GroupTap : TrackTap;`;
+    `\n;type ${TRACK_BINDING}<T> = 0 extends 1 & T ? TrackTap : [T] extends [BusRooted | Track<BusRooted>] ? BusTap : [T] extends [GroupRooted | Track<GroupRooted>] ? GroupTap : TrackTap;`;
 
 /** A track a label declares, as the patch writes it and as it is lowered. */
 export interface LoweredTrack {
@@ -213,9 +213,13 @@ export function lowerPatch(ts: typeof TS, source: string): LoweredPatch {
         const byName = new Map(analysis.tracks.map((t) => [t.track.name, t]));
         for (const { track, labelStart } of analysis.tracks) {
             const nameStart = labelStart + track.prefixLength;
-            writer.write('\n;var ');
+            // Ambient, so the body reads the name above its declaration, as
+            // the run does, and constant, so the body cannot assign it.
+            writer.write('\n;declare const ');
             writer.copy(nameStart, nameStart + track.name.length);
-            writer.write(` = ${TRACK_BINDING}(${TRACKS}().${track.name});`);
+            writer.write(
+                `: ${TRACK_BINDING}<ReturnType<typeof ${TRACKS}>['${track.name}']>;`,
+            );
         }
         for (const { track, labelStart } of analysis.tracks) {
             if (track.group !== null && byName.has(track.group)) {
