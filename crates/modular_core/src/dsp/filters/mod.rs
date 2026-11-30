@@ -17,6 +17,7 @@ pub mod notch;
 pub mod resonant_svf;
 pub mod svf_core;
 mod svf_module;
+pub mod vbf;
 
 pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     lowpass::LowpassFilter::install_constructor(map);
@@ -27,6 +28,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     notch::NotchFilter::install_constructor(map);
     jup6f::Jup6f::install_constructor(map);
     lpg::Lpg::install_constructor(map);
+    vbf::Vbf::install_constructor(map);
     multimode::Multimode::install_constructor(map);
     eq::ParametricEq::install_constructor(map);
     analog::install_constructors(map);
@@ -49,6 +51,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     notch::NotchFilter::install_params_deserializer(map);
     jup6f::Jup6f::install_params_deserializer(map);
     lpg::Lpg::install_params_deserializer(map);
+    vbf::Vbf::install_params_deserializer(map);
     multimode::Multimode::install_params_deserializer(map);
     eq::ParametricEq::install_params_deserializer(map);
     analog::install_params_deserializers(map);
@@ -64,6 +67,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         notch::NotchFilter::get_schema(),
         jup6f::Jup6f::get_schema(),
         lpg::Lpg::get_schema(),
+        vbf::Vbf::get_schema(),
         multimode::Multimode::get_schema(),
         eq::ParametricEq::get_schema(),
     ];

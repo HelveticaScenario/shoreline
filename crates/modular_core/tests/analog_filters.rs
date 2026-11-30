@@ -21,6 +21,10 @@ fn cable(module: &str) -> Value {
     block_common::cable(module, 0)
 }
 
+fn sine(module: &str) -> Value {
+    block_common::port_cable(module, "sin", 0)
+}
+
 fn freq_is_center(module_type: &str) -> bool {
     module_type.starts_with("$bpf") || module_type.starts_with("$notch")
 }
@@ -75,7 +79,7 @@ fn render_with(
         (
             "level",
             "$mul",
-            json!({ "input": cable("src"), "factor": level / 5.0 }),
+            json!({ "input": sine("src"), "factor": level / 5.0 }),
         ),
         ("filt", module_type, params),
     ];
@@ -389,7 +393,7 @@ fn wasp_filters_never_self_oscillate() {
 fn wasp_filters_stay_bounded_under_audio_rate_modulation() {
     for module_type in WASP {
         for (resonance, level) in [(0.0, 5.0), (5.0, 5.0), (2.5, 20.0), (5.0, 20.0)] {
-            let out = render(module_type, 110.0, level, cable("mod"), resonance, 24_000);
+            let out = render(module_type, 110.0, level, sine("mod"), resonance, 24_000);
             let peak = finite_peak(&out[0].1);
             assert!(
                 peak < 40.0,
@@ -446,7 +450,7 @@ fn a_driven_sallen_key_passes_a_loud_input_unlimited_and_stays_bounded() {
             module_type,
             110.0,
             5.0,
-            cable("mod"),
+            sine("mod"),
             5.0,
             24_000,
             json!({ "drive": 5.0 }),
@@ -476,7 +480,7 @@ fn clean_filters_never_self_oscillate() {
 fn analog_filters_stay_bounded_under_audio_rate_modulation() {
     for module_type in ANALOG.into_iter().chain([LEAPFROG]) {
         for resonance in [0.0, 4.0, 5.0] {
-            let out = render(module_type, 110.0, 5.0, cable("mod"), resonance, 24_000);
+            let out = render(module_type, 110.0, 5.0, sine("mod"), resonance, 24_000);
             for (port, samples) in out {
                 let peak = finite_peak(&samples);
                 assert!(

@@ -1,0 +1,3 @@
+kind: New
+body: New `$hilbert` splits a sound into two copies 90° apart (`_real` and `_imag`), and `$sine` has a `_cos` output a quarter cycle ahead of its sine. Multiply one pair by the other for a frequency shifter.
+time: 2026-11-28T06:12:45.618694-05:00

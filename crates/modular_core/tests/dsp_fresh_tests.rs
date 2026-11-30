@@ -27,6 +27,7 @@ fn mini_payload(source: &str) -> Value {
 
 const SAMPLE_RATE: f32 = 48000.0;
 const DEFAULT_PORT: &str = "output";
+const SINE_PORT: &str = "sin";
 /// Block size used at construction by every test in this file (direct-module
 /// and patch-level). Bumping this exercises the wrapper's per-block dispatch
 /// — the collect helpers walk all `TEST_BLOCK_SIZE` slots between
@@ -101,11 +102,16 @@ impl Stepper {
 
 /// Advance N samples and collect the first lane of `output`.
 fn collect_samples(module: &dyn Sampleable, n: usize) -> Vec<f32> {
+    collect_port(module, DEFAULT_PORT, n)
+}
+
+/// Advance N samples and collect the first lane of `port`.
+fn collect_port(module: &dyn Sampleable, port: &str, n: usize) -> Vec<f32> {
     let mut out = Vec::with_capacity(n);
     let mut s = Stepper::new();
     for _ in 0..n {
         let slot = s.tick(module);
-        out.push(module.get_value_at(DEFAULT_PORT, 0, slot));
+        out.push(module.get_value_at(port, 0, slot));
     }
     out
 }
@@ -152,7 +158,7 @@ fn sine_produces_bipolar_output() {
     let osc = make_module("$sine", "sine-1", json!({ "freq": 0.0 }));
     // 0 V/oct ≈ C4 (261.63 Hz)
 
-    let samples = collect_samples(osc.as_ref(), 1000);
+    let samples = collect_port(osc.as_ref(), SINE_PORT, 1000);
     let (mn, mx) = min_max(&samples);
 
     // Sine output should swing ±5 V
@@ -165,7 +171,7 @@ fn sine_zero_frequency_is_dc() {
     let osc = make_module("$sine", "sine-1", json!({ "freq": -10.0 }));
     // Very low frequency → nearly DC over 100 samples
 
-    let samples = collect_samples(osc.as_ref(), 100);
+    let samples = collect_port(osc.as_ref(), SINE_PORT, 100);
     let (mn, mx) = min_max(&samples);
 
     // At such a low frequency the output barely moves
@@ -194,8 +200,8 @@ fn sine_polyphonic() {
     let mut s = Stepper::new();
     for _ in 0..500 {
         let slot = s.tick(osc2.as_ref());
-        ch0_samples.push(osc2.get_value_at(DEFAULT_PORT, 0, slot));
-        ch1_samples.push(osc2.get_value_at(DEFAULT_PORT, 1, slot));
+        ch0_samples.push(osc2.get_value_at(SINE_PORT, 0, slot));
+        ch1_samples.push(osc2.get_value_at(SINE_PORT, 1, slot));
     }
 
     let (mn0, mx0) = min_max(&ch0_samples);
@@ -525,7 +531,9 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$wowFlutter" => json!({ "input": 0.0 }),
         "$clockedDelay" => json!({ "input": 0.0 }),
         "$eq" => json!({ "input": 0.0 }),
-        "$filterDC" | "$softClip" => json!({ "input": 0.0 }),
+        "$filterDC" | "$softClip" | "$hilbert" => json!({ "input": 0.0 }),
+        "$polar" => json!({ "x": 0.0, "y": 0.0 }),
+        "$vbf" => json!({ "input": 0.0, "freq": 0.0 }),
         "$quantNoise" => json!({ "input": 0.0, "amount": 1.0 }),
         "$groove" => json!({ "template": { "timing": [0.0, 0.2] } }),
         "$step" => json!({ "steps": [0.0], "next": 0.0 }),
@@ -754,7 +762,7 @@ fn from_graph_cable_routing_sine_to_signal() {
             "sig",
             "$signal",
             json!({
-                "value": { "type": "cable", "module": "osc", "port": "output", "lane": 0 }
+                "value": { "type": "cable", "module": "osc", "port": "sin", "lane": 0 }
             }),
         ),
     ]);
@@ -770,7 +778,7 @@ fn from_graph_cable_routing_sine_to_signal() {
     for _ in 0..1000 {
         process_frame(&patch);
         sig_samples.push(sig_module.get_value_at(DEFAULT_PORT, 0, 0));
-        osc_samples.push(osc_module.get_value_at(DEFAULT_PORT, 0, 0));
+        osc_samples.push(osc_module.get_value_at(SINE_PORT, 0, 0));
     }
 
     // The $signal output should match the oscillator's output exactly
@@ -797,7 +805,7 @@ fn from_graph_multi_module_osc_to_filter_to_mix() {
             "filt",
             "$lpf",
             json!({
-                "input": { "type": "cable", "module": "osc", "port": "output", "lane": 0 },
+                "input": { "type": "cable", "module": "osc", "port": "sin", "lane": 0 },
                 "cutoff": -2.0  // very low cutoff ≈ 65 Hz — should heavily attenuate
             }),
         ),
@@ -822,7 +830,7 @@ fn from_graph_multi_module_osc_to_filter_to_mix() {
             "$mix",
             json!({
                 "inputs": [
-                    [{ "type": "cable", "module": "osc", "port": "output", "lane": 0 }]
+                    [{ "type": "cable", "module": "osc", "port": "sin", "lane": 0 }]
                 ]
             }),
         ),
@@ -887,8 +895,8 @@ fn from_graph_process_frame_advances_all_modules() {
     let mut slow_samples = Vec::new();
     for _ in 0..2000 {
         process_frame(&patch);
-        fast_samples.push(fast.get_value_at(DEFAULT_PORT, 0, 0));
-        slow_samples.push(slow.get_value_at(DEFAULT_PORT, 0, 0));
+        fast_samples.push(fast.get_value_at(SINE_PORT, 0, 0));
+        slow_samples.push(slow.get_value_at(SINE_PORT, 0, 0));
     }
 
     let (fast_mn, fast_mx) = min_max(&fast_samples);
@@ -1115,8 +1123,14 @@ fn delay_reads_do_not_depend_on_block_size() {
     // A fractional, modulated delay reads between buffer frames, so it rounds
     // alike only if every block size puts each sample at the same absolute
     // write position.
-    let cable =
-        |module: &str| json!({ "type": "cable", "module": module, "port": "output", "lane": 0 });
+    let cable = |module: &str| {
+        let port = if module == "lfo" {
+            SINE_PORT
+        } else {
+            DEFAULT_PORT
+        };
+        json!({ "type": "cable", "module": module, "port": port, "lane": 0 })
+    };
     let graph = make_graph(vec![
         ("src", "$saw", json!({ "freq": 0.0 })),
         ("lfo", "$sine", json!({ "freq": -4.0 })),
@@ -3844,7 +3858,7 @@ fn lpg_color_brightens_a_half_open_gate() {
                 "lpg",
                 "$lpg",
                 json!({
-                    "input": { "type": "cable", "module": "osc", "port": "output", "lane": 0 },
+                    "input": { "type": "cable", "module": "osc", "port": "sin", "lane": 0 },
                     "level": 1.0,
                     "color": color,
                 }),

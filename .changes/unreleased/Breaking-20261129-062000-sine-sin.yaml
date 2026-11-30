@@ -1,0 +1,11 @@
+kind: Breaking
+body: |-
+    `$sine`'s main output is named `_sin`, beside its new `_cos`. Patches that use `$sine` as a plain signal are unchanged; only ones that name `_output` need renaming.
+
+    ```js
+    // before
+    lfo: $sine('1hz')._output
+    // after
+    lfo: $sine('1hz')._sin
+    ```
+time: 2026-11-29T06:20:00.000000-05:00

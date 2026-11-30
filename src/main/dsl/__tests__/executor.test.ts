@@ -2825,7 +2825,7 @@ describe('$phase helpers', () => {
             : [phase.amount];
         expect(cables[0]).toMatchObject({
             type: 'cable',
-            port: 'output',
+            port: 'sin',
         });
     });
 
