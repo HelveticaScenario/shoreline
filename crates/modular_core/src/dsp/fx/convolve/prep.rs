@@ -3,6 +3,7 @@
 //! [`Convolver`](super::engine::Convolver) reads. Allocates freely.
 
 use std::f64::consts::PI;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use rustfft::num_complex::Complex;
@@ -58,13 +59,13 @@ pub(super) struct PreparedIr {
     /// Per side, the first [`HEAD`] taps, reversed, convolved directly.
     pub head: [[f32; HEAD]; 2],
     pub stages: Vec<StageIr>,
+    /// Taps per side: how long the response rings after its last input.
+    pub len: usize,
+    /// Fingerprint of the taps; equal responses have equal keys.
+    pub key: u64,
 }
 
 impl PreparedIr {
-    pub fn layouts(&self) -> impl Iterator<Item = StageLayout> + '_ {
-        self.stages.iter().map(|s| s.layout)
-    }
-
     /// Shape `wav`'s response for an engine running at `sample_rate`. A mono
     /// file serves both sides; a file with more channels uses its first two.
     /// Only the file's first [`MAX_IR_SECONDS`] are read, and non-finite
@@ -112,6 +113,13 @@ impl PreparedIr {
     pub fn from_taps(taps: &[Vec<f32>; 2]) -> Self {
         let len = taps[0].len().max(taps[1].len());
         let tap = |side: usize, i: usize| taps[side].get(i).copied().unwrap_or(0.0);
+        let mut hasher = DefaultHasher::new();
+        for side in taps {
+            side.len().hash(&mut hasher);
+            for x in side {
+                x.to_bits().hash(&mut hasher);
+            }
+        }
 
         let mut head = [[0.0; HEAD]; 2];
         for (side, head) in head.iter_mut().enumerate() {
@@ -164,7 +172,12 @@ impl PreparedIr {
                 active,
             });
         }
-        Self { head, stages }
+        Self {
+            head,
+            stages,
+            len,
+            key: hasher.finish(),
+        }
     }
 }
 
@@ -307,7 +320,7 @@ mod tests {
     fn partitions_cover_the_response() {
         let taps = vec![1.0; 20000];
         let ir = PreparedIr::from_taps(&[taps.clone(), taps]);
-        let layouts: Vec<_> = ir.layouts().collect();
+        let layouts: Vec<_> = ir.stages.iter().map(|s| s.layout).collect();
         assert_eq!(layouts.len(), 3);
         let last = layouts[2];
         assert!(last.start + last.partitions * last.block >= 20000);

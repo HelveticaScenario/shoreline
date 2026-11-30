@@ -1,5 +1,6 @@
 //! `$convolve` in a patch: it renders a long response through every stage
-//! without allocating, and carries its tail across a patch update.
+//! without allocating, carries its tail across a patch update, and rings
+//! the old response out when an update changes it.
 
 mod block_common;
 
@@ -59,13 +60,21 @@ fn hall() -> Arc<WavData> {
 }
 
 fn patch(input: serde_json::Value, ir: &Arc<WavData>) -> Patch {
+    patch_with(input, ir, false)
+}
+
+fn patch_with(input: serde_json::Value, ir: &Arc<WavData>, reverse: bool) -> Patch {
     assemble(
         [
             ("src", "$saw", json!({ "freq": 0.0 }), ProcessingMode::Block),
             (
                 "dut",
                 "$convolve",
-                json!({ "input": input, "ir": { "type": "wav_ref", "path": "hall", "channels": 2 } }),
+                json!({
+                    "input": input,
+                    "ir": { "type": "wav_ref", "path": "hall", "channels": 2 },
+                    "reverse": reverse,
+                }),
                 ProcessingMode::Block,
             ),
         ],
@@ -75,8 +84,15 @@ fn patch(input: serde_json::Value, ir: &Arc<WavData>) -> Patch {
 
 /// `blocks` blocks of `dut`'s output, left then right per sample.
 fn render(patch: &Patch, blocks: usize) -> Vec<f32> {
-    let dut = &patch.sampleables["dut"];
     let mut out = Vec::with_capacity(blocks * BLOCK_SIZE * 2);
+    render_to(patch, blocks, &mut out);
+    out
+}
+
+/// Appends `blocks` blocks of `dut`'s output to `out`, which has room for
+/// them, so rendering allocates nothing.
+fn render_to(patch: &Patch, blocks: usize, out: &mut Vec<f32>) {
+    let dut = &patch.sampleables["dut"];
     for _ in 0..blocks {
         for module in patch.sampleables.values() {
             module.start_block();
@@ -87,7 +103,6 @@ fn render(patch: &Patch, blocks: usize) -> Vec<f32> {
             out.push(dut.get_value_at("output", 1, i));
         }
     }
-    out
 }
 
 #[test]
@@ -128,6 +143,34 @@ fn tail_carries_across_a_patch_update() {
     }
     new.connect_all();
     let out = render(&new, 20_000 / BLOCK_SIZE);
+    let late = &out[2 * 10_000..];
+    assert!(late.iter().any(|&v| v.abs() > 1e-3));
+}
+
+/// A patch update that changes the response rings the old tail out beside
+/// the new one, allocating nothing on the way.
+#[test]
+fn a_changed_response_rings_out_without_allocating() {
+    let ir = hall();
+    let old = patch_with(json!(5.0), &ir, false);
+    render(&old, 1);
+    let new = patch_with(json!(0.0), &ir, true);
+    // `patch_with` settles the new patch on its own; prepare it afresh so
+    // the transfer meets it as the engine hands it over.
+    for module in new.sampleables.values() {
+        module.prepare_resources(&new.wav_data);
+    }
+    for (id, module) in &new.sampleables {
+        module.transfer_state_from(old.sampleables[id].as_ref(), &SameIds);
+    }
+    new.connect_all();
+    let blocks = 20_000 / BLOCK_SIZE;
+    let mut out = Vec::with_capacity(blocks * BLOCK_SIZE * 2);
+    ALLOCATIONS.with(|n| n.set(0));
+    COUNTING.with(|c| c.set(true));
+    render_to(&new, blocks, &mut out);
+    COUNTING.with(|c| c.set(false));
+    assert_eq!(ALLOCATIONS.with(Cell::get), 0);
     let late = &out[2 * 10_000..];
     assert!(late.iter().any(|&v| v.abs() > 1e-3));
 }

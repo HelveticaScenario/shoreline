@@ -2,10 +2,13 @@
 //! impulse response loaded from a WAV file.
 //!
 //! `prepare_resources` shapes the response and builds its partition spectra
-//! on the main thread, along with a spare set of runtime buffers sized for
-//! it. The runtime buffers live in `state`, so a patch update carries the
-//! tail across; `on_patch_update` swaps in the spare only when the carried
-//! buffers no longer fit the response's layout.
+//! on the main thread, along with a fresh set of runtime buffers sized for
+//! it. The runtime buffers live in `state`, so a patch update that keeps the
+//! response carries its tail across. When the response changes,
+//! `on_patch_update` sets the playing buffers ringing out with no further
+//! input and starts the fresh ones, so the old tail decays under the new
+//! response. Buffers leave `state` only into the params, which are dropped
+//! off the audio thread.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -62,6 +65,10 @@ struct ConvolveParams {
     #[deserr(skip)]
     #[schemars(skip)]
     prepared: Option<Prepared>,
+    #[serde(skip)]
+    #[deserr(skip)]
+    #[schemars(skip)]
+    retired: Retired,
 }
 
 fn convolve_validate_params(
@@ -88,6 +95,35 @@ struct Prepared {
     spare: Convolver,
 }
 
+/// Responses ringing out at once after the response changes. A change while
+/// every slot rings cuts the one nearest its end.
+const TAILS: usize = 2;
+
+/// A response ringing out after the module moved on from it.
+#[derive(Clone)]
+struct Tail {
+    engine: Convolver,
+    ir: Arc<PreparedIr>,
+    /// Samples until it is silent.
+    remaining: usize,
+}
+
+/// Tails `on_patch_update` takes out of `state`, held so they are dropped
+/// off the audio thread with the params.
+#[derive(Clone, Default)]
+struct Retired([Option<Tail>; TAILS]);
+
+/// Holds no cables.
+impl Connect for Retired {
+    fn apply_default_connections(&mut self) {}
+    fn connect(&mut self, _patch: &Patch) {}
+    fn collect_cables(&self, _sink: &mut Vec<CableSource>) {}
+    fn collect_lane_cables(&self, _sink: &mut Vec<CableSource>) {}
+    fn inject_index_ptr(&mut self, _ptr: *const std::cell::Cell<usize>) {}
+    fn expand_lanes(&mut self, _expansion: &LaneExpansion) {}
+    fn mark_glides(&mut self, _old: Option<&Self>, _generation: u64, _ids: &dyn PreviousIds) {}
+}
+
 /// Holds no cables.
 impl Connect for Prepared {
     fn apply_default_connections(&mut self) {}
@@ -112,10 +148,12 @@ struct ConvolveState {
     /// [`MAX_PREDELAY_SECONDS`].
     predelay: [DelayLine; 2],
     predelay_glide: SwapGlide,
+    /// Buffers for `current`, which takes the input.
     engine: Convolver,
-    /// Whether `engine` fits the prepared response. Settled in
+    /// The response `engine` plays; None plays silence. Settled in
     /// `on_patch_update`, after `state` is carried across.
-    ready: bool,
+    current: Option<Arc<PreparedIr>>,
+    tails: [Option<Tail>; TAILS],
 }
 
 const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
@@ -187,10 +225,18 @@ impl Convolve {
             line.write(x);
             *y = line.read_linear(delay);
         }
-        let y = match &self.params.prepared {
-            Some(prepared) if self.state.ready => self.state.engine.process(delayed, &prepared.ir),
-            _ => [0.0; 2],
+        let mut y = match &self.state.current {
+            Some(ir) => self.state.engine.process(delayed, ir),
+            None => [0.0; 2],
         };
+        for tail in self.state.tails.iter_mut().flatten() {
+            if tail.remaining > 0 {
+                tail.remaining -= 1;
+                let [l, r] = tail.engine.process([0.0; 2], &tail.ir);
+                y[0] += l;
+                y[1] += r;
+            }
+        }
         self.outputs.sample.set(0, sanitize(y[0]));
         self.outputs.sample.set(1, sanitize(y[1]));
     }
@@ -218,16 +264,51 @@ impl Convolve {
 
 impl crate::types::PatchUpdateHandler for Convolve {
     fn on_patch_update(&mut self) {
-        let Some(prepared) = self.params.prepared.as_mut() else {
-            self.state.ready = false;
-            return;
-        };
-        if !self.state.engine.fits(&prepared.ir) {
-            // The carried buffers go to the params, which are dropped off the
-            // audio thread with the rest of this module.
-            std::mem::swap(&mut self.state.engine, &mut prepared.spare);
+        let state = &mut self.state;
+        let retired = &mut self.params.retired.0;
+        // This runs on every patch update, also for unchanged params, so a
+        // retired entry may already be filled; filling it again would drop
+        // what it holds here.
+        for (slot, out) in state.tails.iter_mut().zip(retired.iter_mut()) {
+            if out.is_none() && slot.as_ref().is_some_and(|tail| tail.remaining == 0) {
+                *out = slot.take();
+            }
         }
-        self.state.ready = self.state.engine.fits(&prepared.ir);
+
+        let prepared = self.params.prepared.as_mut();
+        let key = prepared.as_ref().map(|p| p.ir.key);
+        if key.is_some() && key == state.current.as_ref().map(|ir| ir.key) {
+            return;
+        }
+        // The fresh buffers went to an earlier call on these params whose
+        // state was then carried away: keep playing what plays.
+        if prepared.as_ref().is_some_and(|p| p.spare.is_empty()) {
+            return;
+        }
+        if let Some(ir) = state.current.take() {
+            let slot = state
+                .tails
+                .iter()
+                .position(Option::is_none)
+                .or_else(|| {
+                    (0..TAILS).min_by_key(|&i| state.tails[i].as_ref().map_or(0, |t| t.remaining))
+                })
+                .unwrap_or(0);
+            // A free slot leaves its retired entry alone: that may hold a
+            // finished tail moved there above.
+            if let Some(evicted) = state.tails[slot].take() {
+                retired[slot] = Some(evicted);
+            }
+            state.tails[slot] = Some(Tail {
+                engine: std::mem::take(&mut state.engine),
+                remaining: ir.len,
+                ir,
+            });
+        }
+        if let Some(prepared) = prepared {
+            state.engine = std::mem::take(&mut prepared.spare);
+            state.current = Some(Arc::clone(&prepared.ir));
+        }
     }
 }
 

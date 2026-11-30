@@ -24,6 +24,7 @@ fn params(channels: usize) -> ConvolveParams {
         length: None,
         reverse: false,
         prepared: None,
+        retired: Retired::default(),
     }
 }
 
@@ -152,11 +153,81 @@ fn tail_survives_a_patch_update() {
     let mut new = build(params(1), &wavs);
     std::mem::swap(&mut new.state, &mut old.state);
     new.on_patch_update();
+    assert!(new.state.tails.iter().all(Option::is_none));
     let after: Vec<_> = (100..16000).map(|_| step(&mut new, 0.0)[0]).collect();
     assert!((after[15000 - 100] - FLAT).abs() < 1e-4);
 }
 
-/// A response with a different layout replaces the carried buffers.
+/// `new` carrying `old`'s state, as a patch update leaves it.
+fn update(old: &mut Convolve, mut new: Convolve) -> Convolve {
+    std::mem::swap(&mut new.state, &mut old.state);
+    new.on_patch_update();
+    new
+}
+
+fn delayed_impulse(delay: usize) -> Vec<Vec<f32>> {
+    let mut taps = vec![0.0; delay + 1];
+    taps[delay] = 1.0;
+    vec![taps]
+}
+
+/// A changed response rings out what the old one was playing while the
+/// input goes to the new one.
+#[test]
+fn a_changed_response_lets_the_old_tail_ring_out() {
+    let mut old = make(params(1), &wav_data(delayed_impulse(15000)));
+    step(&mut old, 1.0);
+    let mut new = update(&mut old, build(params(1), &wav_data(delayed_impulse(10))));
+    let out: Vec<_> = (1..15100)
+        .map(|n| step(&mut new, if n == 1 { 1.0 } else { 0.0 })[0])
+        .collect();
+    let at = |n: usize| out[n - 1];
+    assert!((at(11) - FLAT).abs() < 1e-4, "new response: {}", at(11));
+    assert!((at(15000) - FLAT).abs() < 1e-4, "old tail: {}", at(15000));
+    let loud = out.iter().filter(|y| y.abs() > 1e-4).count();
+    assert_eq!(loud, 2);
+}
+
+/// A tail that has rung out leaves `state` at the next patch update, into
+/// the params that are dropped off the audio thread.
+#[test]
+fn a_silent_tail_is_retired() {
+    let wavs = wav_data(delayed_impulse(100));
+    let mut first = make(params(1), &wavs);
+    let mut second = update(&mut first, build(params(1), &wav_data(vec![vec![1.0]])));
+    for _ in 0..200 {
+        step(&mut second, 0.0);
+    }
+    let third = update(&mut second, build(params(1), &wav_data(vec![vec![1.0]])));
+    assert!(third.state.tails.iter().all(Option::is_none));
+    assert_eq!(third.params.retired.0.iter().flatten().count(), 1);
+}
+
+/// With every slot ringing, another change cuts the tail closest to silence
+/// and keeps the rest.
+#[test]
+fn a_change_with_every_tail_ringing_cuts_the_quietest() {
+    let mut module = make(params(1), &wav_data(delayed_impulse(30000)));
+    for delay in [20000, 10000, 5000] {
+        step(&mut module, 0.0);
+        module = update(
+            &mut module,
+            build(params(1), &wav_data(delayed_impulse(delay))),
+        );
+    }
+    let remaining: Vec<_> = module
+        .state
+        .tails
+        .iter()
+        .flatten()
+        .map(|t| t.remaining)
+        .collect();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.iter().all(|&r| r > 10000), "{remaining:?}");
+    assert_eq!(module.params.retired.0.iter().flatten().count(), 1);
+}
+
+/// A response with a different layout plays from fresh buffers.
 #[test]
 fn longer_response_after_a_patch_update_plays() {
     let mut old = make(params(1), &wav_data(vec![vec![1.0]]));

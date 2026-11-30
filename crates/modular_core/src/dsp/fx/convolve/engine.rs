@@ -133,14 +133,13 @@ impl Convolver {
         }
     }
 
-    /// Whether these buffers fit `ir`'s layout.
-    pub fn fits(&self, ir: &PreparedIr) -> bool {
-        self.stages.len() == ir.stages.len()
-            && self.stages.iter().map(|s| s.layout).eq(ir.layouts())
-            && !self.history[0].is_empty()
+    /// Whether these are the buffer-less default, which plays nothing.
+    pub fn is_empty(&self) -> bool {
+        self.history[0].is_empty()
     }
 
-    /// Convolve one stereo input sample with `ir`, which must [`fit`](Self::fits).
+    /// Convolve one stereo input sample with `ir`, the response these
+    /// buffers were built for.
     pub fn process(&mut self, input: [f32; 2], ir: &PreparedIr) -> [f32; 2] {
         let t = self.time;
         let h = t % HEAD;
@@ -302,7 +301,6 @@ mod tests {
         let ir = PreparedIr::from_taps(&h);
         assert_eq!(ir.stages.len(), 3);
         let mut conv = Convolver::new(&ir);
-        assert!(conv.fits(&ir));
 
         let len = 30_000;
         let x = [noise(len, 3), noise(len, 4)];
