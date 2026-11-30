@@ -154,8 +154,8 @@ pub struct ParametricEqParams {
     #[deserr(default)]
     pub adaptive_q: bool,
     #[input("show an EQ editor under the call")]
-    #[serde(default)]
-    #[deserr(default)]
+    #[serde(default = "crate::dsp::utils::default_true")]
+    #[deserr(default = crate::dsp::utils::default_true())]
     pub ui: bool,
 }
 

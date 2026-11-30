@@ -8,18 +8,38 @@ import type { ModuleSchema } from '@modular/core';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { type DocsTarget, SHOW_DOCS_COMMAND } from '../docsCommand';
 import { executeCommand } from '../../keybindings/commands';
-import { isDslType } from '../../../shared/dsl/typeDocs';
+import { DOCS_ALIASES, isDslType } from '../../../shared/dsl/typeDocs';
 import { GLOBAL_ENTRIES } from '../../../shared/dsl/globalDocs';
+import {
+    CLOCK_GLOBAL,
+    CLOCK_MODULE,
+    chainedOutputsTypeName,
+    qualifiedMultiOutputInterfaceName,
+} from '../../../shared/dsl/libTypeNames';
+import { VIDEO_CHAIN, VIDEO_DOCS } from '../../../shared/dsl/videoDocs';
 import { dslModules } from '../../../shared/dsl/dslModuleDocs';
 import { functionName } from '../../../shared/dsl/referenceDocs';
-import { dslWorker } from './dslWorker';
 
 /** The names the Docs panel has a page or card for. */
 export interface DocsNames {
     modules: ReadonlySet<string>;
     /** Module namespaces, such as `$mi` and `$unstable.shape`. */
     namespaces: ReadonlySet<string>;
+    /** Each multi-output module's interfaces, plain and chained, by their
+     *  qualified names. */
+    outputTypes: ReadonlyMap<string, string>;
 }
+
+/** The Video page's entries: `$v`, each `$v.*` and each chain method. */
+const VIDEO_NAMES: ReadonlySet<string> = new Set([
+    '$v',
+    ...VIDEO_DOCS.map((d) => `$v.${d.name}`),
+]);
+const VIDEO_CHAIN_NAMES: ReadonlySet<string> = new Set(
+    VIDEO_CHAIN.map((m) => m.name),
+);
+/** Video types whose members the Video page's chain methods document. */
+const VIDEO_RECEIVERS = new Set(['VideoSignal', 'VideoFile']);
 
 const GLOBAL_NAMES: ReadonlySet<string> = new Set(
     GLOBAL_ENTRIES.map((e) => e.name),
@@ -30,6 +50,9 @@ export function docsNames(schemas: readonly ModuleSchema[]): DocsNames {
         modules: new Set([
             ...schemas.map((s) => s.name),
             ...dslModules(schemas).map(functionName),
+            ...(schemas.some((s) => s.name === CLOCK_MODULE)
+                ? [CLOCK_GLOBAL]
+                : []),
         ]),
         namespaces: new Set(
             schemas.flatMap((s) => {
@@ -37,6 +60,15 @@ export function docsNames(schemas: readonly ModuleSchema[]): DocsNames {
                 return segments
                     .slice(1)
                     .map((_, i) => segments.slice(0, i + 1).join('.'));
+            }),
+        ),
+        outputTypes: new Map(
+            schemas.flatMap((s) => {
+                const module = s.name === CLOCK_MODULE ? CLOCK_GLOBAL : s.name;
+                return [
+                    qualifiedMultiOutputInterfaceName(s),
+                    chainedOutputsTypeName(s),
+                ].map((n): [string, string] => [n, module]);
             }),
         ),
     };
@@ -50,8 +82,25 @@ export function docsTargetForName(
     if (isDslType(name)) {
         return { name, symbolType: 'type' };
     }
+    const alias = DOCS_ALIASES[name];
+    if (alias) {
+        return alias;
+    }
     if (names.modules.has(name)) {
         return { name, symbolType: 'module' };
+    }
+    const outputsOf = names.outputTypes.get(name);
+    if (outputsOf) {
+        return docsTargetForName(outputsOf, names);
+    }
+    if (VIDEO_NAMES.has(name)) {
+        return { name, symbolType: 'video' };
+    }
+    if (name.startsWith(CHAIN) && name !== CHAIN) {
+        const namespace = chainNamespace(name.slice(CHAIN.length), names);
+        if (namespace) {
+            return { name: namespace, symbolType: 'namespace' };
+        }
     }
     if (names.namespaces.has(name)) {
         return { name, symbolType: 'namespace' };
@@ -72,6 +121,10 @@ const pascal = (path: string): string =>
 
 const CHAIN = 'ModuleChain';
 
+/** The namespace whose chain interface is `ModuleChain` + `path`. */
+const chainNamespace = (path: string, names: DocsNames): string | undefined =>
+    [...names.namespaces].find((ns) => pascal(ns) === path);
+
 /**
  * The docs of the lib declaration TypeScript names `qualified`
  * (`$sine`, `ModuleChainMi.chorus`, `Pattern.fast`): a module, namespace,
@@ -91,12 +144,12 @@ export function docsTargetForDeclaration(
     }
     const container = qualified.slice(0, dot);
     const member = qualified.slice(dot + 1);
+    if (VIDEO_RECEIVERS.has(container) && VIDEO_CHAIN_NAMES.has(member)) {
+        return { name: `.${member}`, symbolType: 'video' };
+    }
     if (container.startsWith(CHAIN)) {
         const path = container.slice(CHAIN.length);
-        const namespace =
-            path === ''
-                ? ''
-                : [...names.namespaces].find((ns) => pascal(ns) === path);
+        const namespace = path === '' ? '' : chainNamespace(path, names);
         return namespace === undefined
             ? null
             : docsTargetForName(
@@ -110,8 +163,32 @@ export function docsTargetForDeclaration(
     );
 }
 
+/** A declaration's name: where in which model it is written. */
+export interface Definition {
+    model: editor.ITextModel;
+    start: number;
+    end: number;
+}
+
+/** Where definitions and lib declaration names come from. */
+export interface DefinitionSource {
+    /** The declaration the name at `position` in `model` is defined by. */
+    definitionAt(
+        model: editor.ITextModel,
+        position: IPosition,
+    ): Promise<Definition | null>;
+    /** The qualified name of the lib declaration at `offset`. */
+    declarationName(
+        lib: editor.ITextModel,
+        offset: number,
+    ): Promise<string | null>;
+}
+
 /** The registered opener's state; null until it is registered. */
-let active: { monaco: Monaco; names: DocsNames } | null = null;
+let active: {
+    names: DocsNames;
+    source: DefinitionSource;
+} | null = null;
 
 /** The docs of the lib declaration at `offset` in `lib`, if it has them. */
 async function declarationDocs(
@@ -121,41 +198,28 @@ async function declarationDocs(
     if (!active) {
         return null;
     }
-    const worker = await dslWorker(active.monaco, lib.uri);
-    const qualified = await worker.getDeclarationName(
-        lib.uri.toString(),
-        offset,
-    );
+    const qualified = await active.source.declarationName(lib, offset);
     return qualified && active
         ? docsTargetForDeclaration(qualified, active.names)
         : null;
 }
 
-/** Whether the name at `position` in `model` is declared where docs cover it. */
-export async function hasDefinitionDocs(
+/**
+ * Where the name at `position` in `model` is defined, and whether the docs
+ * cover it: a DSL lib declaration they have a page or card for.
+ */
+export async function definitionOf(
     model: editor.ITextModel,
     position: IPosition,
-): Promise<boolean> {
-    if (!active) {
-        return false;
-    }
-    const { monaco } = active;
-    const worker = await dslWorker(monaco, model.uri);
-    if (model.isDisposed()) {
-        return false;
-    }
-    const [definition] =
-        (await worker.getDefinitionAtPosition(
-            model.uri.toString(),
-            model.getOffsetAt(position),
-        )) ?? [];
-    const lib =
-        definition?.fileName.endsWith('.d.ts') &&
-        monaco.editor.getModel(monaco.Uri.parse(definition.fileName));
-    return (
-        !!lib &&
-        (await declarationDocs(lib, definition.textSpan.start)) !== null
-    );
+): Promise<{ definition: Definition | null; docs: boolean }> {
+    const definition = active
+        ? await active.source.definitionAt(model, position)
+        : null;
+    const docs =
+        !!definition &&
+        definition.model.uri.path.endsWith('.d.ts') &&
+        (await declarationDocs(definition.model, definition.start)) !== null;
+    return { definition, docs };
 }
 
 /**
@@ -165,8 +229,9 @@ export async function hasDefinitionDocs(
 export function registerDefinitionDocs(
     monaco: Monaco,
     names: DocsNames,
+    source: DefinitionSource,
 ): IDisposable {
-    active = { monaco, names };
+    active = { names, source };
     const opener = monaco.editor.registerEditorOpener({
         async openCodeEditor(_source, resource, selectionOrPosition) {
             const lib = monaco.editor.getModel(resource);

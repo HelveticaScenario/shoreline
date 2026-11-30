@@ -83,8 +83,10 @@ const BD808_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Tuned 808 bassline",
             code: r#"
-                const bass = $`g1 ~ ~ g1 ~ ~ bb1 c2`
-                kick: $tr808.kick(bass, { freq: bass, decay: 4.5 })
+                kick: $tr808.kick(bass := $`g1 ~ ~ g1 ~ ~ bb1 c2`, {
+                  freq: bass,
+                  decay: 4.5,
+                })
             "#,
         },
     ],

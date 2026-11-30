@@ -516,7 +516,7 @@ fn logger_loop(mut consumer: Consumer<AllocEvent>) {
                     eprintln!(
                         "[alloc-detector] AUDIO-THREAD {kind} in module \"{name}\" — {} bytes \
                          (×{} since last report). Move allocation out of process()/update() into \
-                         init()/on_patch_update() (see CLAUDE.md lifecycle rules).",
+                         init()/on_patch_update() (see AGENTS.md lifecycle rules).",
                         offender.last_size, offender.pending,
                     );
                 }

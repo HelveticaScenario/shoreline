@@ -20,6 +20,7 @@ pub mod highlight;
 pub mod interval_value;
 pub mod keyframes;
 mod lower;
+pub mod pianoroll;
 #[expect(
     clippy::module_inception,
     reason = "`$seq` shares the name of its directory"
@@ -58,6 +59,10 @@ pub fn install_module_state_builders(map: &mut HashMap<String, ModuleStateBuilde
     map.insert(
         <seq::Seq as Module>::MODULE_TYPE.to_string(),
         highlight::seq_state_builder,
+    );
+    map.insert(
+        <keyframes::Keyframes as Module>::MODULE_TYPE.to_string(),
+        keyframes::keyframes_state_builder,
     );
 }
 

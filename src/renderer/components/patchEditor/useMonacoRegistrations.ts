@@ -2,12 +2,11 @@ import { useEffect, useEffectEvent } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
 import type { AppTheme } from '../../themes/types';
-import { configSchema } from '../../configSchema';
 import electronAPI from '../../electronAPI';
 import { apiIndexFor } from '../../dsl/apiSignatures';
 import { applyMonacoTheme } from '../monaco/theme';
-import { registerConfigSchema } from '../monaco/jsonSchema';
-import { setupMonacoJavascript } from '../monaco/monacoLanguage';
+import { configureJsonBuffers } from '../monaco/jsonBuffers';
+import { setupPatchLanguage } from '../monaco/monacoLanguage';
 import { registerDslFormattingProvider } from '../monaco/formattingProvider';
 import { registerMidiCompletionProvider } from '../monaco/midiCompletionProvider';
 import { registerWorkspacePathCompletionProvider } from '../monaco/workspacePathCompletion';
@@ -58,17 +57,19 @@ export function useMonacoRegistrations({
         if (!monaco) {
             return;
         }
-        registerConfigSchema(monaco, configSchema);
+        configureJsonBuffers(monaco);
     }, [monaco]);
 
     useEffect(() => {
-        if (!monaco || !libSource) {
+        // Every input is loaded first, so the language client starts once.
+        if (!monaco || !libSource || schemas.length === 0) {
             return;
         }
-        return setupMonacoJavascript(monaco, libSource, {
+        const language = setupPatchLanguage(monaco, libSource, {
             quotes: () => currentFormat().options.quotes,
             schemas,
         });
+        return () => language.dispose();
     }, [monaco, libSource, schemas]);
 
     useEffect(() => {

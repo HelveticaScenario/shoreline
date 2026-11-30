@@ -32,7 +32,7 @@ async function listFiles(electronApp: ElectronApplication, names: string[]) {
     }, names);
 }
 
-/** The diagnostics on the open patch, once the TypeScript worker settles. */
+/** The diagnostics on the open patch, once the language server settles. */
 async function patchDiagnostics(window: Page): Promise<string> {
     let last = '';
     await expect
@@ -43,7 +43,7 @@ async function patchDiagnostics(window: Page): Promise<string> {
                         .getEditors()
                         .find(
                             (e) =>
-                                e.getModel()?.getLanguageId() === 'javascript',
+                                e.getModel()?.getLanguageId() === 'typescript',
                         )!
                         .getModel()!;
                     return JSON.stringify(
