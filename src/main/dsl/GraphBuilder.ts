@@ -73,6 +73,7 @@ import {
     type Channels,
     collectionChannels,
     liftedChannels,
+    type ModuleChannelsRecord,
 } from '../../shared/dsl/channels';
 
 import z from 'zod';
@@ -827,6 +828,8 @@ export interface SourceLocation {
 export class GraphBuilder implements ChainHost {
     /** Resolves multi-output module roots and records each choice. */
     readonly outputResolver = new OutputResolver();
+    /** The channels of every module built from a file, by call site. */
+    readonly moduleChannelRecords: ModuleChannelsRecord[] = [];
     private modules = new Map<string, ModuleSpec>();
     /** The output ports handed out as ranged, as `module:port`. */
     private rangedPorts = new Set<string>();

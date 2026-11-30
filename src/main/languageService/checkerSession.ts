@@ -22,6 +22,7 @@ import type { TrackKinds } from '../../shared/ipcTypes';
 import { patchReading, type PatchReading } from './slContentMapper';
 import { TRACK_BINDING } from '../../shared/dsl/lowerPatch';
 import {
+    type FileCall,
     type SignalSite,
     type SignalSiteTables,
     type SignalSiteTypes,
@@ -267,33 +268,62 @@ function sitesInPatch(
 ): SignalSite[] {
     const serverLines = lineStarts(reading.text);
     const patchLines = lineStarts(reading.source);
-    return sites.flatMap((site) => {
-        const start = reading.toPatch(site.start);
-        const last = reading.toPatch(site.end - 1);
+    /** The span's patch offsets and the patch line and column of its call. */
+    const toPatch = (span: {
+        start: number;
+        end: number;
+        line: number;
+        column: number;
+    }) => {
+        const start = reading.toPatch(span.start);
+        const last = reading.toPatch(span.end - 1);
         const call = reading.toPatch(
-            serverLines[site.line - 1] + site.column - 1,
+            serverLines[span.line - 1] + span.column - 1,
         );
         if (start === null || last === null || call === null) {
-            return [];
+            return null;
         }
         let line = 0;
         while (line + 1 < patchLines.length && patchLines[line + 1] <= call) {
             line++;
         }
+        return {
+            column: call - patchLines[line] + 1,
+            end: last + 1,
+            line: line + 1,
+            start,
+        };
+    };
+    return sites.flatMap((site) => {
+        const mapped = toPatch(site);
+        if (!mapped) {
+            return [];
+        }
+        const { start, end } = mapped;
+        // A fold some of whose file calls the patch does not write stays a
+        // fold whatever a run finds.
+        const calls = site.foldCalls?.map((call) => {
+            const at = toPatch(call);
+            return at && { ...call, ...at };
+        });
+        const foldCalls = calls?.every((call): call is FileCall => !!call)
+            ? calls
+            : undefined;
         // A binding read where it is written stands for all of `name := value`,
         // and nothing can be written after it without changing what the name
         // binds.
         const binding = reading.bindings.find(
-            (b) => b.nameStart === start && b.nameEnd === last + 1,
+            (b) => b.nameStart === start && b.nameEnd === end,
         );
         return [
             {
                 ...site,
-                column: call - patchLines[line] + 1,
-                end: binding ? binding.valueEnd : last + 1,
-                line: line + 1,
+                column: mapped.column,
+                end: binding ? binding.valueEnd : end,
+                line: mapped.line,
                 start,
                 ...(binding && { insertable: false }),
+                foldCalls,
             },
         ];
     });
