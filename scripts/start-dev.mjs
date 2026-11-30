@@ -1,24 +1,41 @@
 #!/usr/bin/env node
 
-import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { api } from '@electron-forge/core';
+import { requestAppRestart } from '@electron-forge/core-utils/restart';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
-// Run the CLI's JS entry with node: the `.bin` shim is a `.cmd` on Windows,
-// which `spawn` cannot execute without a shell.
-const FORGE_PKG = createRequire(import.meta.url).resolve(
-    '@electron-forge/cli/package.json',
-);
-const FORGE_CLI = join(
-    dirname(FORGE_PKG),
-    JSON.parse(readFileSync(FORGE_PKG, 'utf8')).bin['electron-forge'],
-);
+const SHUTDOWN_TIMEOUT_MS = 3000;
+
+function parseArgs(argv) {
+    const args = [];
+    let enableLogging = false;
+    const ddIndex = argv.indexOf('--');
+    const ownArgs = ddIndex === -1 ? argv : argv.slice(0, ddIndex);
+    const passthrough = ddIndex === -1 ? [] : argv.slice(ddIndex + 1);
+
+    for (const arg of ownArgs) {
+        if (arg === '--inspect-electron') {
+            // Pass via `args` rather than Forge's `inspect` option, which
+            // prepends `--inspect` again on every restart.
+            args.push('--inspect');
+        } else if (arg === '--inspect-brk-electron') {
+            args.push('--inspect-brk');
+        } else if (arg === '--enable-logging') {
+            enableLogging = true;
+        }
+    }
+    args.push(...passthrough);
+    return { args, enableLogging };
+}
+
+const cliOpts = parseArgs(process.argv.slice(2));
 
 // Name the dev Electron.app after this checkout before launching it.
 execFileSync(
@@ -37,20 +54,11 @@ const RESTART_SOCKET =
         : join(tmpdir(), `shoreline-dev-restart-${process.pid}.sock`);
 process.env.DEV_RESTART_SOCKET = RESTART_SOCKET;
 
-const child = spawn(process.execPath, [FORGE_CLI, 'start'], {
-    stdio: ['pipe', 'inherit', 'inherit'],
-    cwd: ROOT,
-});
-
-// Forward terminal stdin to forge (for manual `rs` command)
-process.stdin.pipe(child.stdin, { end: false });
-process.stdin.on('error', () => {});
-
 const restartServer = createServer((socket) => {
     socket.resume();
     socket.on('error', () => {});
-    console.log('[dev] Restart requested, sending rs to forge...');
-    child.stdin.write('rs\n');
+    console.log('[dev] Restart requested, restarting Electron...');
+    requestAppRestart();
 });
 restartServer.on('error', (err) => {
     console.warn(`[dev] Restart socket unavailable: ${err.message}`);
@@ -66,15 +74,122 @@ function removeSocket() {
 removeSocket();
 restartServer.listen(RESTART_SOCKET);
 
-child.on('exit', (code) => {
+let currentChild = null;
+let shutdownSignal = null;
+
+function finish(exitCode) {
+    restartServer.close();
     removeSocket();
-    process.exit(code ?? 0);
+    // VitePlugin's process 'exit' handler stops its watch subprocesses and
+    // closes the Vite dev server synchronously on exit.
+    process.exit(exitCode);
+}
+
+function killAndWait(child, signal) {
+    const timer = setTimeout(() => {
+        try {
+            child.kill('SIGKILL');
+        } catch {
+            // Child already exited.
+        }
+        finish(0);
+    }, SHUTDOWN_TIMEOUT_MS);
+    timer.unref();
+    child.prependOnceListener('exit', () => {
+        clearTimeout(timer);
+        finish(0);
+    });
+    child.kill(signal);
+}
+
+function shutdown(signal) {
+    if (shutdownSignal) return;
+    shutdownSignal = signal;
+    restartServer.close();
+    removeSocket();
+
+    if (!currentChild) {
+        finish(0);
+        return;
+    }
+    if (currentChild.restarted) {
+        // A restart is in flight; let onRestart kill the replacement when it
+        // arrives, bounded by the timeout.
+        const timer = setTimeout(() => finish(0), SHUTDOWN_TIMEOUT_MS);
+        timer.unref();
+        return;
+    }
+    if (currentChild.exitCode !== null || currentChild.signalCode !== null) {
+        finish(0);
+        return;
+    }
+    killAndWait(currentChild, signal);
+}
+
+const onSigint = () => shutdown('SIGINT');
+const onSigterm = () => shutdown('SIGTERM');
+process.on('SIGINT', onSigint);
+process.on('SIGTERM', onSigterm);
+process.on('exit', removeSocket);
+
+// Manual `rs` command from terminal stdin (forwarded by concurrently).
+process.stdin.on('data', (data) => {
+    if (data.toString().trim() === 'rs') {
+        requestAppRestart();
+    }
+});
+process.stdin.on('error', () => {});
+
+// interactive: false keeps plain stdio under concurrently (no Ink TUI) while
+// still registering the restart handler for requestAppRestart().
+const spawned = await api.start({
+    dir: ROOT,
+    interactive: false,
+    args: cliOpts.args,
+    enableLogging: cliOpts.enableLogging,
 });
 
-function cleanup() {
-    child.kill('SIGTERM');
-    removeSocket();
-    process.exit();
+// VitePlugin registers its own SIGINT listener that calls process.exit(0)
+// immediately; keep only ours so Electron finishes will-quit before exit.
+for (const listener of process.listeners('SIGINT')) {
+    if (listener !== onSigint) {
+        process.removeListener('SIGINT', listener);
+    }
 }
-process.on('SIGINT', cleanup);
-process.on('SIGTERM', cleanup);
+
+await new Promise(() => {
+    const track = (child) => {
+        currentChild = child;
+        if (shutdownSignal) {
+            if (child.exitCode === null && child.signalCode === null) {
+                killAndWait(child, shutdownSignal);
+            } else {
+                finish(0);
+            }
+            return;
+        }
+        if (child.exitCode !== null || child.signalCode !== null) {
+            if (!child.restarted) {
+                finish(child.exitCode ?? (child.signalCode ? 1 : 0));
+            }
+            return;
+        }
+        const onExit = (code, signal) => {
+            if (child.restarted) return;
+            child.removeListener('exit', onExit);
+            child.removeListener('restarted', onRestart);
+            if (shutdownSignal) return;
+            finish(code ?? (signal ? 1 : 0));
+        };
+        const onRestart = (newChild) => {
+            child.removeListener('exit', onExit);
+            child.removeListener('restarted', onRestart);
+            track(newChild);
+        };
+        // Prepend ahead of VitePlugin's postStart exit listener, which exits 0
+        // unconditionally and would otherwise swallow non-zero crashes.
+        child.prependListener('exit', onExit);
+        child.on('restarted', onRestart);
+    };
+    track(spawned);
+});

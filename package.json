@@ -3,7 +3,7 @@
     "productName": "Shoreline",
     "version": "0.6.0",
     "description": "Shoreline - a real-time modular synthesizer desktop app with a JavaScript DSL for live-coding audio patches",
-    "main": ".vite/build/main.js",
+    "main": ".vite/build/main.cjs",
     "repository": {
         "type": "git",
         "url": "https://github.com/HelveticaScenario/shoreline"
@@ -11,13 +11,13 @@
     "scripts": {
         "start": "yarn build-native && yarn build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'yarn watch-native'",
         "start:release": "yarn build-native-release && yarn build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'yarn watch-native --release'",
-        "start:debug": "yarn build-native-debug && electron-forge start --inspect-electron",
-        "start:no-watch": "yarn build-native && electron-forge start",
-        "profile": "yarn build-native-profile && electron-forge start",
+        "start:debug": "yarn build-native-debug && node scripts/start-dev.mjs --inspect-electron",
+        "start:no-watch": "yarn build-native && node scripts/start-dev.mjs",
+        "profile": "yarn build-native-profile && node scripts/start-dev.mjs",
         "start:alloc": "yarn build-native-alloc && yarn build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'yarn watch-native-alloc'",
         "package": "yarn build-native-release && yarn build-syphon-bridge --require && electron-forge package",
         "make": "yarn build-native-release && yarn build-syphon-bridge --require --universal && electron-forge make",
-        "forge-publish": "yarn build-native-release && yarn build-syphon-bridge --require --universal && electron-forge publish",
+        "forge-publish": "yarn build-native-release && yarn build-syphon-bridge --require --universal && electron-forge release",
         "build-syphon-bridge": "node scripts/build-syphon-bridge.mjs",
         "test": "yarn test:unit",
         "test:unit": "vitest run",
@@ -55,16 +55,18 @@
     "license": "AGPL",
     "devDependencies": {
         "@babel/core": "^7.29.0",
-        "@electron-forge/cli": "^7.10.2",
-        "@electron-forge/maker-deb": "^7.10.2",
-        "@electron-forge/maker-flatpak": "^7.10.2",
-        "@electron-forge/maker-rpm": "^7.10.2",
-        "@electron-forge/maker-squirrel": "^7.10.2",
-        "@electron-forge/maker-zip": "^7.10.2",
-        "@electron-forge/plugin-auto-unpack-natives": "^7.10.2",
-        "@electron-forge/plugin-fuses": "^7.10.2",
-        "@electron-forge/plugin-vite": "^7.11.1",
-        "@electron-forge/publisher-github": "^7.10.2",
+        "@electron-forge/cli": "^8.0.1",
+        "@electron-forge/core": "^8.0.1",
+        "@electron-forge/core-utils": "^8.0.1",
+        "@electron-forge/maker-deb": "^8.0.1",
+        "@electron-forge/maker-flatpak": "^8.0.1",
+        "@electron-forge/maker-rpm": "^8.0.1",
+        "@electron-forge/maker-squirrel": "^8.0.1",
+        "@electron-forge/maker-zip": "^8.0.1",
+        "@electron-forge/plugin-auto-unpack-natives": "^8.0.1",
+        "@electron-forge/plugin-fuses": "^8.0.1",
+        "@electron-forge/plugin-vite": "^8.0.1",
+        "@electron-forge/publisher-github": "^8.0.1",
         "@electron/fuses": "^2.1.3",
         "@electron/notarize": "^3.1.2",
         "@electron/osx-sign": "^2.7.2",
@@ -169,6 +171,6 @@
         "yarn": "4.12.0"
     },
     "resolutions": {
-        "electron-installer-redhat@npm:^3.2.0": "patch:electron-installer-redhat@npm%3A3.4.0#~/.yarn/patches/electron-installer-redhat-npm-3.4.0-7f790e86e4.patch"
+        "electron-installer-redhat@npm:^4.0.0": "patch:electron-installer-redhat@npm%3A4.0.0#~/.yarn/patches/electron-installer-redhat-npm-4.0.0-4caad34a9a.patch"
     }
 }
