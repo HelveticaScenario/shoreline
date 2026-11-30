@@ -8,7 +8,12 @@
 import type { AssetKind } from './assetFiles';
 import type { CursorStyle } from './cursorStyle';
 import type { OutputResolutionRecord } from './dsl/outputResolutionRule';
-import type { SignalSiteTables } from './dsl/signalSites';
+import type { SignalSite, SignalSiteTables } from './dsl/signalSites';
+import type {
+    LocalRefactor,
+    LocalRefactorEdits,
+    RefactorStyle,
+} from './dsl/localRefactors';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
 import type {
@@ -26,10 +31,13 @@ import type {
     Synthesizer,
     TransportSnapshot,
 } from '@modular/core';
+import type { SyxFileVoices } from './dx7Voice';
 import type schemas from '@modular/core/schemas.json';
 import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
 import type { EqPanelDef } from './dsl/eqPanelTypes';
+import type { PianorollDef } from './dsl/pianorollTypes';
+import type { KeyframesPanelDef } from './dsl/keyframesPanelTypes';
 import type {
     VideoCvValue,
     VideoPreviewSite,
@@ -74,6 +82,8 @@ export interface PrettierConfig {
     semi?: boolean;
     tabWidth?: number;
     printWidth?: number;
+    /** Keep `.wet()` on the line of the effect it mixes. */
+    wetOnSameLine?: boolean;
     [key: string]: unknown;
 }
 
@@ -248,8 +258,12 @@ export interface DSLExecuteResult {
     updateId?: number;
     /** Full call expression spans for DSL methods, keyed by "line:column" */
     callSiteSpans?: Record<string, { startLine: number; endLine: number }>;
-    /** Inline panels requested by `ui: true` EQs */
+    /** Inline panels of the EQs showing one */
     eqPanels?: EqPanelDef[];
+    /** One piano roll per `.pianoroll()` call */
+    pianorolls?: PianorollDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
     /** Every contextual output choice made while the script ran */
@@ -278,8 +292,7 @@ export interface FileChange {
 }
 
 export type FSWriteResult =
-    | FSOperationResult
-    | { success: false; conflict: true };
+    FSOperationResult | { success: false; conflict: true };
 
 export interface WorkspaceFolder {
     path: string;
@@ -325,19 +338,21 @@ export interface EditorContextMenuOptions {
     type: 'editor';
     /** Items in display order; a `null` entry renders as a separator. */
     items: (ContextMenuItemDescriptor | null)[];
+    /** The editor the chosen item acts on. */
+    target: 'editor' | 'docsExample';
 }
 
 export type ContextMenuOptions =
-    | FileContextMenuOptions
-    | EditorContextMenuOptions;
+    FileContextMenuOptions | EditorContextMenuOptions;
 
-export type ContextMenuCommand = 'save' | 'rename' | 'delete' | 'editor';
+export type ContextMenuCommand =
+    'save' | 'rename' | 'delete' | 'editor' | 'docsExample';
 
 export interface ContextMenuAction {
     command: ContextMenuCommand;
     path?: string;
     bufferId?: string;
-    /** Set when `command === 'editor'`: the id to dispatch in the renderer. */
+    /** Set for `editor` and `docsExample`: the id to dispatch in the renderer. */
     commandId?: string;
 }
 
@@ -363,6 +378,12 @@ export const IPC_CHANNELS = {
     DSL_EXECUTE: 'modular:dsl:execute',
     GET_DSL_LIB_SOURCE: 'modular:dsl:get-lib-source',
     GET_SIGNAL_SITE_TABLES: 'modular:dsl:get-signal-site-tables',
+
+    // Language server
+    LANGUAGE_SERVICE_REFACTORS: 'modular:language-service:refactors',
+    LANGUAGE_SERVICE_REFACTOR_EDITS: 'modular:language-service:refactor-edits',
+    LANGUAGE_SERVICE_TRACK_KINDS: 'modular:language-service:track-kinds',
+    LANGUAGE_SERVICE_SIGNAL_SITES: 'modular:language-service:signal-sites',
 
     // Synthesizer operations
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
@@ -413,6 +434,7 @@ export const IPC_CHANNELS = {
     FS_GET_WORKSPACE: 'modular:fs:get-workspace',
     FS_LIST_FILES: 'modular:fs:list-files',
     FS_TREE_ON_CHANGE: 'modular:fs:tree-on-change',
+    FS_LIST_SYX_VOICES: 'modular:fs:list-syx-voices',
     FS_READ_FILE: 'modular:fs:read-file',
     FS_WRITE_FILE: 'modular:fs:write-file',
     FS_RENAME_FILE: 'modular:fs:rename-file',
@@ -431,10 +453,12 @@ export const IPC_CHANNELS = {
     SHOW_UNSAVED_CHANGES_DIALOG: 'ui:show-unsaved-changes-dialog',
 
     // Config operations
-    CONFIG_GET_PATH: 'modular:config:get-path',
     CONFIG_READ: 'modular:config:read',
     CONFIG_WRITE: 'modular:config:write',
     CONFIG_ON_CHANGE: 'modular:config:on-change',
+
+    // Clipboard
+    CLIPBOARD_WRITE_TEXT: 'ui:clipboard-write-text',
 
     // Keybinding operations
     KEYBINDINGS_GET_PATH: 'modular:keybindings:get-path',
@@ -506,6 +530,33 @@ export interface IPCHandlers {
     ) => DSLExecuteResult;
     [IPC_CHANNELS.GET_DSL_LIB_SOURCE]: () => string;
     [IPC_CHANNELS.GET_SIGNAL_SITE_TABLES]: () => SignalSiteTables;
+
+    // Language server
+    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]: (
+        text: string,
+        start: number,
+        end: number,
+        invoked: boolean,
+    ) => LocalRefactor[];
+    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]: (
+        text: string,
+        start: number,
+        end: number,
+        refactor: string,
+        action: string,
+        style: RefactorStyle,
+    ) => LocalRefactorEdits | null;
+    /** Asked of the server document at `uri` once the server has its text. */
+    [IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]: (
+        uri: string,
+        names: string[],
+    ) => Promise<TrackKinds>;
+    /** The signal sites of the server document at `uri`, as it has it. */
+    /** The signal sites of the patch `text`, open in the server at `uri`. */
+    [IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]: (
+        uri: string,
+        text: string,
+    ) => Promise<SignalSite[]>;
 
     // Synthesizer operations
     [IPC_CHANNELS.SYNTH_GET_SAMPLE_RATE]: typeof Synthesizer.prototype.sampleRate;
@@ -582,6 +633,8 @@ export interface IPCHandlers {
     [IPC_CHANNELS.FS_GET_WORKSPACE]: () => WorkspaceFolder | null;
     [IPC_CHANNELS.FS_LIST_FILES]: () => FileTreeEntry[];
     [IPC_CHANNELS.FS_TREE_ON_CHANGE]: () => void;
+    /** The voice names of each readable `.syx` file among the workspace paths. */
+    [IPC_CHANNELS.FS_LIST_SYX_VOICES]: (paths: string[]) => SyxFileVoices[];
     [IPC_CHANNELS.FS_READ_FILE]: (filePath: string) => string;
     /**
      * With `expectedDiskContent`, the write is refused with a `conflict`
@@ -623,10 +676,12 @@ export interface IPCHandlers {
     ) => Promise<number>;
 
     // Config operations
-    [IPC_CHANNELS.CONFIG_GET_PATH]: () => string;
     [IPC_CHANNELS.CONFIG_READ]: () => AppConfig;
     [IPC_CHANNELS.CONFIG_WRITE]: (config: Partial<AppConfig>) => void;
     [IPC_CHANNELS.CONFIG_ON_CHANGE]: (config: AppConfig) => void;
+
+    // Clipboard
+    [IPC_CHANNELS.CLIPBOARD_WRITE_TEXT]: (text: string) => void;
 
     // Keybinding operations
     [IPC_CHANNELS.KEYBINDINGS_GET_PATH]: () => string;
@@ -697,3 +752,25 @@ export type Promisify<T> = T extends (...args: any[]) => Promise<any>
     : T extends (...args: infer P) => infer R
       ? (...args: P) => Promise<R>
       : never;
+
+/** Where the language server's documents live; null when the editor does not use it. */
+export interface LanguageServerInfo {
+    /** `file://` URI of the directory virtual buffers live in. */
+    buffersUri: string;
+    /** `file://` URI of the DSL's declarations. */
+    libUri: string;
+}
+
+/** Sent to start a server for the renderer's language client; the reply on
+ *  the same channel carries its port. */
+export const LANGUAGE_SERVER_CONNECT_CHANNEL =
+    'modular:language-server:connect';
+
+/** The `type` of the window message carrying the language server's port. */
+export const LANGUAGE_SERVER_PORT_MESSAGE = 'modular:language-server-port';
+
+/** What each track of a patch is bound as, and which track names a global has. */
+export interface TrackKinds {
+    kinds: Record<string, 'group' | 'bus' | 'track' | 'unknown'>;
+    taken: string[];
+}

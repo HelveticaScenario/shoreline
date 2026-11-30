@@ -17,8 +17,7 @@ const LPF_LADDER_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Fat swept bass",
             code: r#"
-                const seq = $`c1 c2 c1 [eb2 g1]`
-                bass: $saw(seq).lpfLadder(
+                bass: $saw(seq := $`c1 c2 c1 [eb2 g1]`).lpfLadder(
                   $perc(seq, { decay: 0.3 }).range('c3', 'c6'),
                   3,
                 )
@@ -152,8 +151,7 @@ const APF_LADDER_DOCS: ModuleDocs = ModuleDocs {
             title: "Phaser",
             code: r#"
                 chord: $saw('c3:m7')
-                  .apfLadder($sine('0.3hz').range('c4', 'c7'), 2)
-                  .wet(2.5)
+                  .apfLadder($sine('0.3hz').range('c4', 'c7'), 2).wet(2.5)
                   .gain(4.5)
             "#,
         },

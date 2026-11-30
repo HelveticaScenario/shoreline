@@ -42,7 +42,7 @@ async function placeCaret(window: Page, lineNumber: number) {
     await window.evaluate((line) => {
         const ed = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         ed.setPosition({ column: 1, lineNumber: line });
         ed.revealLineInCenter(line);
         ed.focus();
@@ -54,7 +54,7 @@ async function caretView(window: Page) {
     return window.evaluate(() => {
         const ed = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         const caret = ed.getPosition()!.lineNumber;
         const visible = ed
             .getVisibleRanges()
@@ -295,7 +295,7 @@ test.describe('editor buffers', () => {
                 const ed = window.monaco.editor
                     .getEditors()
                     .find(
-                        (e) => e.getModel()?.getLanguageId() === 'javascript',
+                        (e) => e.getModel()?.getLanguageId() === 'typescript',
                     )!;
                 return {
                     scopes: document.querySelectorAll('.view-zones canvas')
@@ -305,7 +305,10 @@ test.describe('editor buffers', () => {
             });
 
         await openUntitledBuffer(window);
-        await setEditor(window, `out: $sine($hz(440)).scope()\n${LONG_PATCH}`);
+        await setEditor(
+            window,
+            `out: $sine($hzToV(440)).scope()\n${LONG_PATCH}`,
+        );
         await window.evaluate(() => window.__TEST_API__!.executePatch());
         await expect.poll(async () => (await view()).scopes).toBe(1);
 
@@ -313,7 +316,7 @@ test.describe('editor buffers', () => {
         await window.evaluate(() => {
             const ed = window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
             ed.setScrollTop(1500);
         });
         const left = await view();

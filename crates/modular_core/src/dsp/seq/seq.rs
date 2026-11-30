@@ -171,6 +171,17 @@ pub struct SeqParams {
     pub pattern_source: String,
 }
 
+impl SeqParams {
+    pub(crate) fn pattern(&self) -> &SeqPatternParam {
+        &self.pattern
+    }
+
+    /// `[offset, length]` of the looped stretch, in cycles.
+    pub(crate) fn ribbon(&self) -> (f64, f64) {
+        self.ribbon
+    }
+}
+
 /// Struct-level `deserr` validate hook. Runs after every field (and its
 /// default) is deserialized but before lane-count derivation, so both
 /// `pattern` and `ribbon` are present. Validates the ribbon bounds, then
@@ -325,8 +336,7 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             examples: &[DocExample {
                 title: "Plucked bass line",
                 code: r#"
-                    const seq = $`c2 ~ eb2 g2 ~ c3 bb2 g2`
-                    melody: $saw(seq).lpf(
+                    melody: $saw(seq := $`c2 ~ eb2 g2 ~ c3 bb2 g2`).lpf(
                       $perc(seq, { decay: 0.2 }).range('c3', 'c6'),
                       2,
                     )
@@ -359,8 +369,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             examples: &[DocExample {
                 title: "Bass that changes every bar",
                 code: r#"
-                    const seq = $`<c2 ab1 f1 g1> [~ c3] ~ c2`
-                    melody: $saw(seq).lpf('c5', 1).amp($adsr(seq))
+                    melody: $saw(seq := $`<c2 ab1 f1 g1> [~ c3] ~ c2`)
+                      .lpf('c5', 1)
+                      .amp($adsr(seq))
                 "#,
             }],
         },
@@ -406,8 +417,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             examples: &[DocExample {
                 title: "Chord changes",
                 code: r#"
-                    const seq = $`<c3:M7 a2:m7 d3:m9 g2:7^1>`
-                    chords: $saw(seq).lpf('c5', 1).amp($adsr(seq))
+                    chords: $saw(seq := $`<c3:M7 a2:m7 d3:m9 g2:7^1>`)
+                      .lpf('c5', 1)
+                      .amp($adsr(seq))
                 "#,
             }],
         },
@@ -456,8 +468,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             examples: &[DocExample {
                 title: "Melody over a drone",
                 code: r#"
-                    const seq = $`c4 eb4 g4 bb4, c3`
-                    melody: $saw(seq).lpf('c5', 1).amp($adsr(seq))
+                    melody: $saw(seq := $`c4 eb4 g4 bb4, c3`)
+                      .lpf('c5', 1)
+                      .amp($adsr(seq))
                 "#,
             }],
         },
@@ -469,8 +482,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             examples: &[DocExample {
                 title: "A melody that never quite repeats",
                 code: r#"
-                    const seq = $`c4 [eb4|g4|bb4] f4? [g4|c5]`
-                    melody: $sine(seq).amp($adsr(seq))
+                    melody: $sine(seq := $`c4 [eb4|g4|bb4] f4? [g4|c5]`).amp(
+                      $adsr(seq),
+                    )
                 "#,
             }],
         },
@@ -518,8 +532,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             examples: &[DocExample {
                 title: "Euclidean rhythm",
                 code: r#"
-                    const seq = $`c2(3,8) [g2 c3](5,8,2)`
-                    melody: $pulse(seq).lpf('c5', 2).amp($adsr(seq))
+                    melody: $pulse(seq := $`c2(3,8) [g2 c3](5,8,2)`)
+                      .lpf('c5', 2)
+                      .amp($adsr(seq))
                 "#,
             }],
         },

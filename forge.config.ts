@@ -15,6 +15,43 @@ import { execFileSync } from 'child_process';
 
 // if (process.env.APPLE_ID && process.env.APPLE_PASSWORD && process.env.APPLE_TEAM_ID) {
 
+/**
+ * What the patch language server needs at run time, which the Vite plugin
+ * leaves out of the package: the TypeScript 7 server binary for the target,
+ * and TypeScript's declaration files, which the refactors in main read.
+ */
+function copyLanguageServer(
+    buildPath: string,
+    platform: string,
+    arch: string,
+): void {
+    const binary = path.join(
+        'node_modules',
+        '@typescript',
+        `typescript-${platform}-${arch}`,
+    );
+    if (fs.existsSync(path.join(__dirname, binary))) {
+        fs.cpSync(path.join(__dirname, binary), path.join(buildPath, binary), {
+            dereference: true,
+            recursive: true,
+        });
+    } else {
+        console.warn(
+            `[forge] ${binary} is not installed; the patch language server will not run in this build.`,
+        );
+    }
+    const libs = path.join('node_modules', 'typescript', 'lib');
+    fs.mkdirSync(path.join(buildPath, libs), { recursive: true });
+    for (const file of fs.readdirSync(path.join(__dirname, libs))) {
+        if (/^lib\..*\.d\.ts$|^lib\.d\.ts$/.test(file)) {
+            fs.copyFileSync(
+                path.join(__dirname, libs, file),
+                path.join(buildPath, libs, file),
+            );
+        }
+    }
+}
+
 const config: ForgeConfig = {
     packagerConfig: {
         asar: {
@@ -25,6 +62,9 @@ const config: ForgeConfig = {
             //   - Windows: `<name>.node.pdb`     (lookup by co-location)
             //   - Linux:   embedded in the `.node`, nothing extra to unpack.
             unpack: '**/*.{node,node.pdb,dSYM,dSYM/**}',
+            // The TypeScript language server is an executable, which cannot
+            // run from inside the archive.
+            unpackDir: 'node_modules/@typescript',
         },
         executableName: 'Shoreline',
         // Copied to Resources/builtin, where `builtin/` paths resolve.
@@ -160,6 +200,8 @@ const config: ForgeConfig = {
             // @electron/osx-sign runs after this hook and signs the helper +
             // Syphon.framework (inside-out, hardened runtime, our Developer ID),
             // so library validation passes without extra entitlements.
+            copyLanguageServer(buildPath, platform, arch);
+
             if (platform === 'darwin') {
                 const bridgeDist = path.join(
                     __dirname,

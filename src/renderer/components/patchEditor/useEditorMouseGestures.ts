@@ -1,10 +1,60 @@
 import { useEffect, useEffectEvent } from 'react';
 import type { editor } from 'monaco-editor';
 import electronAPI from '../../electronAPI';
-import { buildEditorMenuItems } from '../../keybindings/editorMenuItems';
+import {
+    buildEditorMenuItems,
+    placeContextMenuCaret,
+} from '../../keybindings/editorMenuItems';
 import { dispatchCommand } from '../../keybindings/dispatch';
 import { installWorkspacePathDrop } from '../monaco/workspacePathCompletion';
+import { definitionOf } from '../monaco/definitionDocs';
 import type { EditorCodeFormat } from './codeFormat';
+
+/** How long a go-to may take to land before the peek opens anyway. */
+const GO_TO_LANDING_MS = 1000;
+
+/**
+ * Resolves once the caret of `editor` sits in [start, end] of its model, or
+ * after {@link GO_TO_LANDING_MS} if it never does.
+ */
+function caretWithin(
+    editor: editor.IStandaloneCodeEditor,
+    start: number,
+    end: number,
+): Promise<void> {
+    const landed = () => {
+        const model = editor.getModel();
+        const caret = editor.getPosition();
+        if (!model || !caret) {
+            return true;
+        }
+        const offset = model.getOffsetAt(caret);
+        return offset >= start && offset <= end;
+    };
+    if (landed()) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        const done = () => {
+            clearTimeout(timer);
+            listener.dispose();
+            resolve();
+        };
+        const timer = setTimeout(done, GO_TO_LANDING_MS);
+        const listener = editor.onDidChangeCursorPosition(() => {
+            if (landed()) {
+                done();
+            }
+        });
+    });
+}
+
+/** Monaco's Cmd/Ctrl + hover link: its preview of the definition's source. */
+interface DefinitionLink {
+    getPreviewValue(model: editor.ITextModel, ...rest: unknown[]): unknown;
+}
+
+const DEFINITION_LINK = 'editor.contrib.gotodefinitionatposition';
 
 interface EditorMouseGesturesParams {
     editor: editor.IStandaloneCodeEditor | null;
@@ -15,8 +65,8 @@ interface EditorMouseGesturesParams {
 
 /**
  * The mouse gestures the editor adds to Monaco's own: a right-click opens
- * the native context menu, Cmd/Ctrl + click peeks a definition, and a file
- * dragged from the explorer drops in as its path.
+ * the native context menu, Cmd/Ctrl + click opens a name's docs or peeks its
+ * definition, and a file dragged from the explorer drops in as its path.
  */
 export function useEditorMouseGestures({
     editor,
@@ -36,20 +86,11 @@ export function useEditorMouseGestures({
             // Focus on every right-click (editor convention) so the native
             // clipboard roles act on this editor.
             editor.focus();
-            const position = e.target.position;
-            const selection = editor.getSelection();
-            // Right-clicking outside the current selection collapses the caret
-            // to the click point so paste lands where the user clicked; an
-            // existing selection is preserved so copy/cut act on it.
-            if (
-                position &&
-                (!selection || !selection.containsPosition(position))
-            ) {
-                editor.setPosition(position);
-            }
+            placeContextMenuCaret(editor, e.target.position);
             void electronAPI.showContextMenu({
-                type: 'editor',
                 items: buildEditorMenuItems(editor),
+                target: 'editor',
+                type: 'editor',
             });
         });
         const disposeCommandSub = electronAPI.onContextMenuCommand((action) => {
@@ -70,7 +111,26 @@ export function useEditorMouseGestures({
         };
     }, [editor]);
 
-    // Cmd (Mac) / Ctrl (Win/Linux) + click peeks a DSL symbol's definition.
+    // Cmd/Ctrl + hover previews no source from the DSL lib: it is no file a
+    // musician reads, and the hover beside it shows the docs.
+    useEffect(() => {
+        const link = editor?.getContribution<
+            DefinitionLink & editor.IEditorContribution
+        >(DEFINITION_LINK);
+        if (!link) {
+            return;
+        }
+        const preview = link.getPreviewValue.bind(link);
+        link.getPreviewValue = (model, ...rest) =>
+            model.uri.path.endsWith('.d.ts')
+                ? undefined
+                : preview(model, ...rest);
+        return () => {
+            Reflect.deleteProperty(link, 'getPreviewValue');
+        };
+    }, [editor]);
+
+    // Cmd (Mac) / Ctrl (Win/Linux) + click peeks a definition no docs cover.
     useEffect(() => {
         if (!editor || !dslReady) {
             return;
@@ -79,11 +139,35 @@ export function useEditorMouseGestures({
             if (!e.event.metaKey && !e.event.ctrlKey) {
                 return;
             }
-            if (e.target.position == null || !editor.getModel()) {
+            const position = e.target.position;
+            const model = editor.getModel();
+            if (position == null || !model) {
                 return;
             }
             editor.focus();
-            editor.trigger('api', 'editor.action.peekDefinition', {});
+            // Monaco's own Cmd/Ctrl + click goes to the definition, which
+            // opens the docs of a name they cover; anything else peeks, at
+            // the clicked name. A go-to within this buffer moves the caret,
+            // which would close the peek, so the peek waits for it to land.
+            void definitionOf(model, position)
+                .catch(() => null)
+                .then(async (found) => {
+                    if (!found || found.docs || editor.getModel() !== model) {
+                        return;
+                    }
+                    if (found.definition?.model === model) {
+                        await caretWithin(
+                            editor,
+                            found.definition.start,
+                            found.definition.end,
+                        );
+                    }
+                    if (editor.getModel() !== model) {
+                        return;
+                    }
+                    editor.setPosition(position);
+                    editor.trigger('api', 'editor.action.peekDefinition', {});
+                });
         });
         return () => disposable.dispose();
     }, [editor, dslReady]);

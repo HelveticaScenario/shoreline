@@ -5,6 +5,7 @@ import {
     FolderOpen,
     Guitar,
     Image,
+    KeyboardMusic,
     Parentheses,
     type LucideIcon,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ const FILE_ICONS: Record<NonNullable<FileTreeEntry['fileType']>, LucideIcon> = {
     nam: Guitar,
     image: Image,
     video: Film,
+    syx: KeyboardMusic,
 };
 
 interface TreeNodeProps {

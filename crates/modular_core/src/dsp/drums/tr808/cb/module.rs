@@ -64,8 +64,9 @@ const CB808_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Tuned cowbell melody",
             code: r#"
-                const bell = $`c5 ~ eb5 c5 ~ g4 ~ bb4`
-                cowbell: $tr808.cowbell(bell, { freq: bell })
+                cowbell: $tr808.cowbell(bell := $`c5 ~ eb5 c5 ~ g4 ~ bb4`, {
+                  freq: bell,
+                })
             "#,
         },
     ],

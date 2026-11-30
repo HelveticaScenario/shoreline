@@ -172,11 +172,14 @@ const GRANULAR_SAMPLER_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Scattered pad texture",
         code: r#"
-            const grains = $pulse('8hz')
-            granularSampler: $granularSampler('/wavs/pad.wav', grains, {
-              time: $sah($noise('white').range(0, 5), grains),
-              spread: 2,
-            })
+            granularSampler: $granularSampler(
+              '/wavs/pad.wav',
+              grains := $pulse('8hz'),
+              {
+                time: $sah($noise('white').range(0, 5), grains),
+                spread: 2,
+              },
+            )
         "#,
     }],
 };

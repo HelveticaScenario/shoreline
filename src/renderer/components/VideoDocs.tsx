@@ -9,6 +9,7 @@ import {
 } from '../../shared/dsl/videoDocs';
 import type { VideoDocParam } from '../../shared/dsl/videoDocs';
 import { useQuoteExample } from '../hooks/useQuoteExample';
+import { CodeExample } from './CodeExample';
 
 /** Docs text with its `code` spans rendered. */
 const withCodeSpans = (text: string) =>
@@ -49,18 +50,18 @@ export const VideoDocs: React.FC = () => {
     return (
         <div>
             <h2>Video</h2>
-            <div className="types-intro">
+            <div className="types-intro" id="video-$v">
                 <Prose text={VIDEO_INTRO.description} />
-                <pre>{examples(VIDEO_INTRO.examples)}</pre>
+                <CodeExample code={examples(VIDEO_INTRO.examples)} />
             </div>
             <h3>Chaining</h3>
             <div className="module-card">
                 <Prose text={VIDEO_CHAIN_INTRO} />
-                <pre>{examples(VIDEO_CHAIN_EXAMPLES)}</pre>
+                <CodeExample code={examples(VIDEO_CHAIN_EXAMPLES)} />
                 <h5>Methods</h5>
                 <ul>
                     {VIDEO_CHAIN.map((method) => (
-                        <li key={method.name}>
+                        <li key={method.name} id={`video-.${method.name}`}>
                             <strong>.{method.name}</strong> &mdash;{' '}
                             {method.description}
                             {method.params && method.params.length > 0 && (
@@ -75,7 +76,11 @@ export const VideoDocs: React.FC = () => {
                     <h3>{group}</h3>
                     {VIDEO_DOCS.filter((doc) => doc.group === group).map(
                         (doc) => (
-                            <div key={doc.name} className="module-card">
+                            <div
+                                key={doc.name}
+                                id={`video-$v.${doc.name}`}
+                                className="module-card"
+                            >
                                 <h4>
                                     <code>$v.{doc.name}</code>
                                 </h4>
@@ -90,7 +95,9 @@ export const VideoDocs: React.FC = () => {
                                 {doc.examples.length > 0 && (
                                     <>
                                         <h5>Example</h5>
-                                        <pre>{examples(doc.examples)}</pre>
+                                        <CodeExample
+                                            code={examples(doc.examples)}
+                                        />
                                     </>
                                 )}
                             </div>

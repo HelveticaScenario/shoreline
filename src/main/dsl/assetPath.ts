@@ -1,5 +1,6 @@
 import { ASSET_EXTENSIONS, type AssetKind } from '../../shared/assetFiles';
 import { BUILTIN_PREFIX, BUILTIN_WAVETABLES } from '../../shared/builtinAssets';
+import { BUILTIN_DX7_VOICES } from '../../shared/builtinDx7';
 
 /** The bundled files of each kind, by path. */
 const BUILTIN_PATHS: Record<AssetKind, ReadonlySet<string>> = {
@@ -7,6 +8,7 @@ const BUILTIN_PATHS: Record<AssetKind, ReadonlySet<string>> = {
     nam: new Set(),
     image: new Set(),
     video: new Set(),
+    syx: new Set(BUILTIN_DX7_VOICES.map((voice) => voice.path)),
 };
 
 const EXAMPLE_PATHS: Record<AssetKind, string> = {
@@ -14,6 +16,7 @@ const EXAMPLE_PATHS: Record<AssetKind, string> = {
     nam: '/captures/amp.nam',
     image: '/pictures/photo.png',
     video: '/clips/loop.mp4',
+    syx: '/dx7/rom1a.syx',
 };
 
 /**

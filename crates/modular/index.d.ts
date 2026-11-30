@@ -75,6 +75,11 @@ export declare class Synthesizer {
    * parameter uses to refer to the decoded audio.
    */
   loadMediaAudio(path: string): WavLoadInfo | null
+  /**
+   * The DX7 voices of a `.syx` file, in file order. `path` is a workspace
+   * (`/...`) or bundled (`builtin/...`) path.
+   */
+  loadSyx(path: string): Array<SyxVoiceInfo>
   /** Set the workspace root directory for WAV file loading. */
   setWavWorkspace(workspacePath: string): void
   /**
@@ -267,6 +272,9 @@ export interface CurrentAudioState {
   fallbackWarning?: string
 }
 
+/** Bars a piano roll looks back when `history` is unset. */
+export const DEFAULT_PIANOROLL_HISTORY: number
+
 /**
  * Derive the output lane count for a module from its params JSON.
  *
@@ -387,6 +395,12 @@ export interface HostInfo {
   name: string
 }
 
+/** Voices a piano roll records. */
+export const MAX_PIANOROLL_LANES: number
+
+/** Longest repeat, in bars, a pattern's piano roll shows whole. */
+export const MAX_SHOWN_REPEAT: number
+
 /** Number of video tap slots the engine publishes. */
 export const MAX_VIDEO_TAPS: number
 
@@ -395,6 +409,9 @@ export interface MidiInputInfo {
   name: string
   index: number
 }
+
+/** Shortest history a piano roll takes, in bars. */
+export const MIN_PIANOROLL_HISTORY: number
 
 /**
  * Per-module audio-thread profile sample. `self_ns` excludes time spent
@@ -426,11 +443,60 @@ export interface ModuleProfileSample {
  */
 export declare function noteVoltages(literal: string): Array<number>
 
+/**
+ * The DX7 voices in the bytes of a `.syx` file, in file order.
+ * This is a pure function: no audio hardware or Synthesizer instance needed.
+ */
+export declare function parseSyx(bytes: Buffer): Array<SyxVoiceInfo>
+
 /** Result of a patch update, including any validation errors and the assigned update ID. */
 export interface PatchUpdateResult {
   errors: Array<ApplyPatchError>
   /** Unique ID for this update (as f64 since napi(object) doesn't support u64). */
   updateId: number
+}
+
+/**
+ * A stretch over which the same notes sound, a chord or a lone note, named
+ * in mini-notation.
+ */
+export interface PianorollChord {
+  start: number
+  end: number
+  name: string
+}
+
+/**
+ * The notes a `$cycle` with these params plays, for the editor's piano roll.
+ * `None` when the params don't make a `$cycle`, or its ribbon holds more
+ * notes than a roll takes.
+ */
+export declare function pianorollPattern(params: any): PianorollPattern | null
+
+/**
+ * What a piano roll draws of a `$cycle`'s pattern: the notes of one period,
+ * which repeats from the ribbon's offset for as long as the ribbon runs.
+ */
+export interface PianorollPattern {
+  /** The ribbon the clock folds into: its offset and length in cycles. */
+  ribbonOffset: number
+  ribbonLength: number
+  /**
+   * How long the repeating stretch is, in cycles; it fills the ribbon a
+   * whole number of times.
+   */
+  period: number
+  /** The notes starting in the first period. */
+  notes: Array<PianorollPatternNote>
+  chords: Array<PianorollChord>
+}
+
+/** One note of a pattern's piano roll, in the pattern's cycles. */
+export interface PianorollPatternNote {
+  start: number
+  end: number
+  /** Semitones from `c4`, to the nearest key. */
+  semitone: number
 }
 
 /** When a queued patch update should be applied. */
@@ -451,12 +517,30 @@ export interface RecordingResult {
   droppedSamples: number
 }
 
+/**
+ * The Docs panel's reference categories as pretty JSON. The native build
+ * writes it to `referenceCategories.json`.
+ */
+export declare function referenceCategoriesJson(): string
+
+/**
+ * Every module's schema as pretty JSON. The native build writes it to
+ * `schemas.json`, which the renderer and the DSL types import.
+ */
+export declare function schemasJson(): string
+
 /** What replacing the streams did to the engine. */
 export interface StreamsChange {
   /** A fresh engine, stopped and empty, replaced the one holding the patch. */
   engineReset: boolean
   /** The file of a recording that ended with the old engine. */
   recordingPath?: string
+}
+
+/** One voice of a `.syx` file: its name, and its 128 packed bytes as hex. */
+export interface SyxVoiceInfo {
+  name: string
+  data: string
 }
 
 export interface TransportSnapshot {

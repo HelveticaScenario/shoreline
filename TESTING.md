@@ -21,11 +21,11 @@ Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. T
     - `swap_glides.rs`, `connect_alloc_free.rs` — patch updates glide changed params and allocate nothing on the audio thread.
     - `peggy_parser_parity.rs`, `sp_combine_strudel_parity.rs` — the mini-notation parser and pattern combinators match their JS references.
 - Multi-module patches are built with `Patch::from_graph()`, a test-only helper, so no audio thread is needed.
-- **Benchmarks:** `cargo bench -p modular_core --bench patch_bench` (also `drums_bench`, `mix_bench`, `overdrive_bench`, `shape_bench`).
+- **Benchmarks:** `cargo bench -p modular_core --bench patch_bench` (also `drums_bench`, `mix_bench`, `overdrive_bench`).
 
 ## Vitest unit and integration tests
 
-- **Command:** `yarn test:unit` (`vitest run`). Requires the native module (`yarn build-native`).
+- **Command:** `yarn test:unit` (`vitest run`). Requires the native module; `yarn build-native-test` is the quickest build of it.
 - **Config:** `vitest.config.ts`. Tests run in a single forked process because the N-API module cannot load in worker threads.
 - **Location:** `src/**/*.test.ts(x)`, mostly in `__tests__` folders beside the code, and `crates/modular/__test__/napi.test.ts` for the N-API boundary. Notable suites:
     - `src/main/dsl/__tests__/executor.test.ts` — DSL source to `PatchGraph`, without Electron.
@@ -54,4 +54,4 @@ Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. T
 
 ## Audio-thread allocations
 
-`yarn build-native-alloc` builds the engine with an allocation detector that reports any heap allocation on the audio thread to stderr. See CLAUDE.md for how to read its output.
+`yarn build-native-alloc` builds the engine with an allocation detector that reports any heap allocation on the audio thread to stderr. See AGENTS.md for how to read its output.

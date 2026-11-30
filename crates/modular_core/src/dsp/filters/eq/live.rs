@@ -1,4 +1,4 @@
-//! Live section values of a `ui: true` EQ, published to the editor panel so it
+//! Live section values of an EQ showing its editor, published to the editor panel so it
 //! can draw modulated sections at the values the filters are running at.
 
 use std::any::Any;
@@ -92,7 +92,7 @@ impl ModuleStateMeta for EqLiveMeta {
 pub fn eq_state_builder(
     params: &Value,
 ) -> Option<(Box<dyn ModuleLiveState>, Box<dyn ModuleStateMeta>)> {
-    if params.get("ui") != Some(&Value::Bool(true)) {
+    if params.get("ui") == Some(&Value::Bool(false)) {
         return None;
     }
     Some((Box::new(EqLiveState::new()), Box::new(EqLiveMeta)))
@@ -103,9 +103,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builder_skips_non_ui_eqs() {
-        assert!(eq_state_builder(&json!({ "sections": [{ "freq": 0 }] })).is_none());
-        assert!(eq_state_builder(&json!({ "ui": true })).is_some());
+    fn builder_skips_eqs_hiding_the_editor() {
+        assert!(eq_state_builder(&json!({ "sections": [{ "freq": 0 }], "ui": false })).is_none());
+        assert!(eq_state_builder(&json!({ "sections": [{ "freq": 0 }] })).is_some());
     }
 
     #[test]

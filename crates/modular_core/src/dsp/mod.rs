@@ -18,7 +18,6 @@ pub mod phase;
 pub mod phase_warp;
 pub mod samplers;
 pub mod seq;
-pub mod shape;
 pub mod utilities;
 pub mod utils;
 
@@ -37,7 +36,6 @@ pub fn get_constructors() -> HashMap<String, SampleableConstructor> {
     midi::install_constructors(&mut map);
     mi::install_constructors(&mut map);
     samplers::install_constructors(&mut map);
-    shape::install_constructors(&mut map);
     map
 }
 
@@ -45,11 +43,12 @@ pub fn get_constructors() -> HashMap<String, SampleableConstructor> {
 ///
 /// A builder turns a module's raw params JSON into its pre-allocated live slot
 /// plus immutable metadata (see [`crate::module_state`]). Only modules that
-/// publish per-module editor state register one: `$cycle` and `$eq`.
+/// publish per-module editor state register one: `$cycle`, `$eq` and `$keyframes`.
 pub fn get_module_state_builders() -> HashMap<String, crate::module_state::ModuleStateBuilder> {
     let mut map = HashMap::new();
     seq::install_module_state_builders(&mut map);
     filters::install_module_state_builders(&mut map);
+    utilities::install_module_state_builders(&mut map);
     map
 }
 
@@ -72,7 +71,6 @@ pub fn get_params_deserializers() -> HashMap<String, ParamsDeserializer> {
     midi::install_params_deserializers(&mut map);
     mi::install_params_deserializers(&mut map);
     samplers::install_params_deserializers(&mut map);
-    shape::install_params_deserializers(&mut map);
     map
 }
 
@@ -91,7 +89,6 @@ pub fn schema() -> Vec<ModuleSchema> {
         midi::schemas(),
         mi::schemas(),
         samplers::schemas(),
-        shape::schemas(),
     ]
     .concat()
 }

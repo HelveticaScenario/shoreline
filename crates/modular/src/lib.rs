@@ -41,7 +41,7 @@ mod wav_metadata;
 #[global_allocator]
 static GLOBAL_ALLOC: alloc_detector::AudioAllocDetector = alloc_detector::AudioAllocDetector;
 
-use napi::bindgen_prelude::Float32Array;
+use napi::bindgen_prelude::{Buffer, Float32Array};
 use std::{collections::HashMap, sync::Arc};
 
 use modular_core::{
@@ -82,6 +82,21 @@ pub fn get_reserved_member_names() -> Vec<String> {
         .iter()
         .map(|s| s.to_string())
         .collect()
+}
+
+/// Every module's schema as pretty JSON. The native build writes it to
+/// `schemas.json`, which the renderer and the DSL types import.
+#[napi]
+pub fn schemas_json() -> String {
+    serde_json::to_string_pretty(&schema()).expect("module schemas serialize")
+}
+
+/// The Docs panel's reference categories as pretty JSON. The native build
+/// writes it to `referenceCategories.json`.
+#[napi]
+pub fn reference_categories_json() -> String {
+    serde_json::to_string_pretty(&modular_core::reference_category::reference_categories())
+        .expect("reference categories serialize")
 }
 
 /// The V/Oct voltage of each note of a chord or scale signal literal like
@@ -652,6 +667,30 @@ pub struct WavTimeSignature {
     pub den: u32,
 }
 
+/// The DX7 voices in the bytes of a `.syx` file, in file order.
+/// This is a pure function: no audio hardware or Synthesizer instance needed.
+#[napi]
+pub fn parse_syx(bytes: Buffer) -> Result<Vec<SyxVoiceInfo>> {
+    syx_voices(&bytes).map_err(napi::Error::from_reason)
+}
+
+fn syx_voices(bytes: &[u8]) -> std::result::Result<Vec<SyxVoiceInfo>, String> {
+    Ok(modular_core::dsp::mi::six_op::parse_syx(bytes)?
+        .into_iter()
+        .map(|v| SyxVoiceInfo {
+            data: v.data(),
+            name: v.name,
+        })
+        .collect())
+}
+
+/// One voice of a `.syx` file: its name, and its 128 packed bytes as hex.
+#[napi(object)]
+pub struct SyxVoiceInfo {
+    pub name: String,
+    pub data: String,
+}
+
 #[napi(object)]
 pub struct WavLoadInfo {
     pub channels: u32,
@@ -1077,6 +1116,16 @@ impl Synthesizer {
     #[napi]
     pub fn load_media_audio(&mut self, path: String) -> Result<Option<WavLoadInfo>> {
         self.wav_cache.load_media_audio(&path)
+    }
+
+    /// The DX7 voices of a `.syx` file, in file order. `path` is a workspace
+    /// (`/...`) or bundled (`builtin/...`) path.
+    #[napi]
+    pub fn load_syx(&self, path: String) -> Result<Vec<SyxVoiceInfo>> {
+        let file = self.wav_cache.asset_file(&path)?;
+        let bytes = std::fs::read(&file)
+            .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
+        syx_voices(&bytes).map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))
     }
 
     /// Set the workspace root directory for WAV file loading.
@@ -1533,6 +1582,93 @@ pub fn validate_patch_graph(
 
 // Re-export for use in audio.rs
 pub(crate) use params_cache::deserialize_params;
+
+/// Voices a piano roll records.
+#[napi]
+pub const MAX_PIANOROLL_LANES: u32 = modular_core::dsp::utilities::pianoroll::MAX_ROLL_LANES as u32;
+
+/// Shortest history a piano roll takes, in bars.
+#[napi]
+pub const MIN_PIANOROLL_HISTORY: f64 = modular_core::dsp::utilities::pianoroll::MIN_HISTORY;
+
+/// Bars a piano roll looks back when `history` is unset.
+#[napi]
+pub const DEFAULT_PIANOROLL_HISTORY: f64 = modular_core::dsp::utilities::pianoroll::DEFAULT_HISTORY;
+
+/// Longest repeat, in bars, a pattern's piano roll shows whole.
+#[napi]
+pub const MAX_SHOWN_REPEAT: u32 = modular_core::dsp::seq::pianoroll::MAX_REPEAT as u32;
+
+/// One note of a pattern's piano roll, in the pattern's cycles.
+#[napi(object)]
+pub struct PianorollPatternNote {
+    pub start: f64,
+    pub end: f64,
+    /// Semitones from `c4`, to the nearest key.
+    pub semitone: f64,
+}
+
+/// A stretch over which the same notes sound, a chord or a lone note, named
+/// in mini-notation.
+#[napi(object)]
+pub struct PianorollChord {
+    pub start: f64,
+    pub end: f64,
+    pub name: String,
+}
+
+/// What a piano roll draws of a `$cycle`'s pattern: the notes of one period,
+/// which repeats from the ribbon's offset for as long as the ribbon runs.
+#[napi(object)]
+pub struct PianorollPattern {
+    /// The ribbon the clock folds into: its offset and length in cycles.
+    pub ribbon_offset: f64,
+    pub ribbon_length: f64,
+    /// How long the repeating stretch is, in cycles; it fills the ribbon a
+    /// whole number of times.
+    pub period: f64,
+    /// The notes starting in the first period.
+    pub notes: Vec<PianorollPatternNote>,
+    pub chords: Vec<PianorollChord>,
+}
+
+/// The notes a `$cycle` with these params plays, for the editor's piano roll.
+/// `None` when the params don't make a `$cycle`, or its ribbon holds more
+/// notes than a roll takes.
+#[napi]
+pub fn pianoroll_pattern(params: serde_json::Value) -> Option<PianorollPattern> {
+    use modular_core::dsp::seq::{pianoroll::pattern_roll, seq::SeqParams};
+    let params = deserialize_params("$cycle", params, true)
+        .ok()?
+        .params
+        .into_any()
+        .downcast::<SeqParams>()
+        .ok()?;
+    let roll = pattern_roll(&params)?;
+    Some(PianorollPattern {
+        ribbon_offset: roll.ribbon.0,
+        ribbon_length: roll.ribbon.1,
+        period: roll.period,
+        notes: roll
+            .notes
+            .into_iter()
+            .map(|n| PianorollPatternNote {
+                start: n.start,
+                end: n.end,
+                semitone: n.semitone,
+            })
+            .collect(),
+        chords: roll
+            .chords
+            .into_iter()
+            .map(|c| PianorollChord {
+                start: c.start,
+                end: c.end,
+                name: c.name,
+            })
+            .collect(),
+    })
+}
 
 #[napi(object)]
 pub struct DeriveLaneCountResult {

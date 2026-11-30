@@ -138,8 +138,10 @@ const LPG_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Plucked melody",
             code: r#"
-                const seq = $`c4 eb4 g4 [bb4 c5]`
-                melody: $saw(seq).lpg(seq, { color: 1.5, decay: 2 })
+                melody: $saw(seq := $`c4 eb4 g4 [bb4 c5]`).lpg(seq, {
+                  color: 1.5,
+                  decay: 2,
+                })
             "#,
         },
         DocExample {

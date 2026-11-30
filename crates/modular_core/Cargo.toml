@@ -12,10 +12,6 @@ default = []
 # detector in the `modular` crate. Enabled via that crate's `alloc-detector` feature.
 alloc-detector = []
 
-[[bin]]
-name = "generate-schemas"
-path = "src/bin/generate_schemas.rs"
-
 [dependencies]
 serde_json = "1.0.147"
 arrayvec = "0.7"
@@ -50,10 +46,6 @@ harness = false
 
 [[bench]]
 name = "overdrive_bench"
-harness = false
-
-[[bench]]
-name = "shape_bench"
 harness = false
 
 [[bench]]
