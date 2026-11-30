@@ -16,7 +16,6 @@ import { errorSourceLocation, lineSuffix } from './captureSourceLocation';
 import type {
     AnyCollection,
     BufferOutputRef,
-    GrooveTemplate,
     Signal,
     PolySignal,
     SourceLocation,
@@ -36,6 +35,7 @@ import {
     PORT_MAX_LANES,
 } from './GraphBuilder';
 import type { ChainFunction } from './chainModules';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
 import { analyzeSourceSpans } from './analyzeSource';
@@ -46,6 +46,9 @@ import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
+import type { PianorollDef } from '../../shared/dsl/pianorollTypes';
+import { resolvePianorolls } from './pianoroll';
+import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
 import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
 import { createControls } from './controls';
 import { VIDEO_CV_RANGE } from '../../shared/dsl/controlRanges';
@@ -97,8 +100,12 @@ export interface DSLExecutionResult {
     buttons: ButtonDefinition[];
     /** Full call expression spans for DSL methods (.scope(), $slider(), etc.) */
     callSiteSpans: CallSiteSpanRegistry;
-    /** Inline panels requested by `ui: true` EQs */
+    /** Inline panels of the EQs showing one */
     eqPanels: EqPanelDef[];
+    /** One piano roll per `.pianoroll()` call */
+    pianorolls: PianorollDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels: KeyframesPanelDef[];
     /** Shader for the video renderer; null when the patch has no `$v.out` or `$v.preview` */
     video: CompiledVideoShader | null;
     /** One entry per `$v.preview` call, in the order the shader draws them */
@@ -272,6 +279,7 @@ export function executePatchScript(
         _videoTap,
         _mediaAudio,
         _smoothControl,
+        _pianoroll,
         ...userNamespaceTree
     } = context.namespaceTree;
 
@@ -728,21 +736,23 @@ export function executePatchScript(
         count: number,
         playhead: PolySignal,
         range: [number, number] = [0, 5],
-        interpolationType?: string,
+        curve?: unknown,
     ): Collection => {
-        const frames: [Signal[], number][] = [];
+        const frames: unknown[][] = [];
         for (let i = 0; i < count; i++) {
             const frame: Signal[] = Array.from(
                 { length: count },
                 () => range[0],
             );
             frame[i] = range[1];
-            frames.push([frame, count > 1 ? i / (count - 1) : 0]);
+            const position = count > 1 ? i / (count - 1) : 0;
+            frames.push(
+                curve === undefined
+                    ? [frame, position]
+                    : [frame, position, curve],
+            );
         }
-        return $keyframes(frames, {
-            playhead,
-            interpolationType,
-        }) as Collection;
+        return $keyframes(frames, { playhead, ui: false }) as Collection;
     };
 
     if (typeof _smoothControl !== 'function') {
@@ -761,6 +771,11 @@ export function executePatchScript(
             }) as CollectionWithRange,
     });
 
+    if (typeof _pianoroll !== 'function') {
+        throw new Error(
+            'DSL execution error: "_pianoroll" module not found in schemas',
+        );
+    }
     if (typeof _videoTap !== 'function') {
         throw new Error(
             'DSL execution error: "_videoTap" module not found in schemas',
@@ -1107,6 +1122,16 @@ export function executePatchScript(
             ...controls.groups,
         ]);
 
+        const pianorolls = resolvePianorolls(
+            builder,
+            builder.takePianorollRequests(),
+            (pitch, rollOptions) =>
+                (
+                    _pianoroll(pitch, rollOptions) as {
+                        items: { moduleId: string }[];
+                    }
+                ).items[0].moduleId,
+        );
         // The video graph goes first: building it publishes the audio taps
         // it reads into the patch.
         const videoGraph = videoBuilder.build();
@@ -1118,9 +1143,11 @@ export function executePatchScript(
             buttons: controls.buttons,
             callSiteSpans,
             eqPanels: resultBuilder.getEqPanels(),
+            keyframesPanels: resultBuilder.getKeyframesPanels(),
             interpolationResolutions,
             outputResolutions: resultBuilder.outputResolver.records,
             patch,
+            pianorolls,
             sliders: controls.sliders,
             sourceLocationMap,
             video: videoGraph === null ? null : compileVideoGraph(videoGraph),

@@ -8,7 +8,8 @@ import { computeEqLaneEdit, type EqLaneOp } from './eqLaneEdit';
 import { applyEdit, flushCode, sendEngineNow } from './eqCodeWriter';
 import { MAX_EQ_LANE_LISTS } from './eqMath';
 import { isPerLane, sectionLists } from './eqPanelModel';
-import { editable, markStructure } from './eqPanelOps';
+import { editable } from '../inlinePanel/codeWriter';
+import { markStructure } from './eqPanelOps';
 import {
     type CodeGhost,
     type EqPanelContext,

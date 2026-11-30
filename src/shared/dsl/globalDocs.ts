@@ -157,7 +157,7 @@ export const GLOBALS: FunctionDoc[] = [
     })),
     {
         declarations: [
-            '$cross(count: number, playhead: LaneSum<Signal>, range?: [number, number], interpolationType?: Parameters<typeof $keyframes>[1]["interpolationType"]): Collection',
+            '$cross(count: number, playhead: LaneSum<Signal>, range?: [number, number], curve?: KeyframeCurve): Collection',
         ],
         docs: {
             categories: ['mixer'],
@@ -174,9 +174,10 @@ export const GLOBALS: FunctionDoc[] = [
         },
         params: {
             count: 'How many weights, one lane each',
-            interpolationType: {
-                description: 'Easing between neighbouring weights',
-                meta: 'default linear',
+            curve: {
+                description:
+                    "Curve between neighbouring weights, as a `$keyframes` keyframe takes it: a bend or a bezier's handles",
+                meta: 'default straight',
             },
             playhead: {
                 description:
@@ -643,7 +644,54 @@ export const GLOBALS: FunctionDoc[] = [
     },
 ];
 
-/** Every global's reference entry, in `GLOBALS` order. */
-export const GLOBAL_ENTRIES: ReferenceEntry[] = GLOBALS.map(
-    functionToReferenceEntry,
-);
+/** Global values the DSL lib declares from module schemas, not as functions. */
+const GLOBAL_CONSTANTS: ReferenceEntry[] = [
+    {
+        docs: {
+            categories: ['mixer'],
+            description:
+                'Live audio from the input device in stereo lanes: input channels 1 and 2 are the first lane, 3 and 4 the second, and an odd last channel sits in the centre.',
+            examples: [
+                { code: "vocal: $input.lpf('c6')", title: 'Filter the input' },
+            ],
+            sections: [],
+            summary: 'Live audio input, stereo',
+        },
+        name: '$input',
+        params: [],
+        returns: {
+            description: 'The input, one stereo lane per pair of channels',
+            type: 'Readonly<Collection>',
+        },
+        signature: '$input',
+    },
+    {
+        docs: {
+            categories: ['mixer'],
+            description:
+                'Live audio from the input device, one mono lane per input channel.',
+            examples: [
+                {
+                    code: 'mic: $inputMono[0].amp(2)',
+                    title: 'The first channel',
+                },
+            ],
+            sections: [],
+            summary: 'Live audio input, mono',
+        },
+        name: '$inputMono',
+        params: [],
+        returns: {
+            description: 'The input, one lane per channel',
+            type: 'Readonly<Collection>',
+        },
+        signature: '$inputMono',
+    },
+];
+
+/** Every global's reference entry: the functions in `GLOBALS` order, then
+ *  the values. */
+export const GLOBAL_ENTRIES: ReferenceEntry[] = [
+    ...GLOBALS.map(functionToReferenceEntry),
+    ...GLOBAL_CONSTANTS,
+];

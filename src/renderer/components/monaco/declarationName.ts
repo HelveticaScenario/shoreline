@@ -24,9 +24,9 @@ function isNamedDeclaration(
 
 /**
  * The qualified name of the declaration named at `position` in `sourceFile`
- * (`$mi`, `ModuleChainMi.chorus`), as the checker's fully qualified name
- * gives it, read from the declarations it sits in: a lib declares its names
- * globally, so no checker is needed.
+ * (`$mi`, `ModuleChainMi.chorus`, `LpfOutputsOf._24db`), read from the
+ * declarations it sits in: a lib declares its names globally, so no checker
+ * is needed.
  */
 export function libDeclarationName(
     ts: typeof TS,
@@ -56,18 +56,33 @@ export function libDeclarationName(
         if (isNamedDeclaration(ts, node) && !isGlobalBlock) {
             names.unshift(node.name.text);
         }
-        // A type literal's members belong to an anonymous type, named by
-        // the variable it types, if any, and by nothing around it.
+        // A type literal's members belong to an anonymous type, named by the
+        // variable it types, or else by the type alias or interface it sits
+        // in, from which the walk goes on.
         if (ts.isTypeLiteralNode(node)) {
             const variable = node.parent;
-            names.unshift(
+            if (
                 ts.isVariableDeclaration(variable) &&
-                    variable.type === node &&
-                    ts.isIdentifier(variable.name)
-                    ? variable.name.text
-                    : '__type',
-            );
-            break;
+                variable.type === node &&
+                ts.isIdentifier(variable.name)
+            ) {
+                names.unshift(variable.name.text);
+                break;
+            }
+            let owner: TS.Node | undefined = node.parent;
+            while (
+                owner &&
+                !ts.isTypeAliasDeclaration(owner) &&
+                !ts.isInterfaceDeclaration(owner)
+            ) {
+                owner = owner.parent;
+            }
+            if (!owner) {
+                names.unshift('__type');
+                break;
+            }
+            names.unshift(owner.name.text);
+            node = owner;
         }
     }
     return names.length > 0 ? names.join('.') : null;
