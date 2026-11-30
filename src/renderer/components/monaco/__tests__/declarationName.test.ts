@@ -2,9 +2,18 @@ import ts from 'typescript';
 import { expect, test } from 'vitest';
 import schemas from '@modular/core/schemas.json';
 import { buildLibSource } from '../../../../main/dsl/typescriptLibGen';
+import type { ModuleSchema } from '@modular/core';
 import { libDeclarationName } from '../declarationName';
+import { docsNames, docsTargetForDeclaration } from '../definitionDocs';
 
-/** The checker's name for the declaration at `position`, the reference answer. */
+/** How the checker names a member of an anonymous type literal. */
+const ANONYMOUS = '__type.';
+
+/**
+ * The checker's name for the declaration at `position`, the reference
+ * answer: its fully qualified name, with a member of an anonymous type
+ * literal named after the type alias or interface the literal belongs to.
+ */
 function checkedName(
     program: ts.Program,
     fileName: string,
@@ -18,9 +27,27 @@ function checkedName(
     const node = nodeAt(sourceFile);
     const checker = program.getTypeChecker();
     const symbol = node && checker.getSymbolAtLocation(node);
-    return symbol
-        ? checker.getFullyQualifiedName(symbol).replace(/^global\./, '')
-        : null;
+    if (!symbol) {
+        return null;
+    }
+    const qualified = (s: ts.Symbol) =>
+        checker.getFullyQualifiedName(s).replace(/^global\./, '');
+    const name = qualified(symbol);
+    if (!name.startsWith(ANONYMOUS)) {
+        return name;
+    }
+    let owner = symbol.declarations?.[0]?.parent;
+    while (
+        owner &&
+        !ts.isTypeAliasDeclaration(owner) &&
+        !ts.isInterfaceDeclaration(owner)
+    ) {
+        owner = owner.parent;
+    }
+    const ownerSymbol = owner && checker.getSymbolAtLocation(owner.name);
+    return ownerSymbol
+        ? `${qualified(ownerSymbol)}.${name.slice(ANONYMOUS.length)}`
+        : name;
 }
 
 test('a lib declaration is named as the checker names it', () => {
@@ -64,4 +91,19 @@ test('a lib declaration is named as the checker names it', () => {
         ])
         .filter(([syntactic, checked]) => syntactic !== checked);
     expect(differing).toEqual([]);
+});
+
+test('a member of an anonymous type is named after the type it belongs to, and opens its module', () => {
+    const lib = ts.createSourceFile(
+        '/lib.d.ts',
+        buildLibSource(schemas),
+        ts.ScriptTarget.ESNext,
+        true,
+    );
+    const owner = lib.text.search(/\btype LpfOutputsOf\b/);
+    const name = libDeclarationName(ts, lib, lib.text.indexOf('_24db', owner));
+    expect(name).toBe('LpfOutputsOf._24db');
+    expect(
+        docsTargetForDeclaration(name!, docsNames(schemas as ModuleSchema[])),
+    ).toEqual({ name: '$lpf', symbolType: 'module' });
 });

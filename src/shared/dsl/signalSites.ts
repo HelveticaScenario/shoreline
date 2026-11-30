@@ -60,10 +60,14 @@ export type ChainMethods = Readonly<
 >;
 
 /**
- * Chain methods whose receiver stands for the output it is first resolved
- * to elsewhere, so the call itself reads no output of it.
+ * Chain methods that read no single output of their receiver: `scope` draws
+ * the output its receiver is first resolved to elsewhere, and `pianoroll`
+ * reads a sequencer whole, its pattern or its pitch and gate.
  */
-export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set(['scope']);
+export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set([
+    'scope',
+    'pianoroll',
+]);
 
 /** Everything about the DSL the collector needs; plain data, built in main. */
 export interface SignalSiteTables {
@@ -607,7 +611,7 @@ export function collectSignalSites(
     };
 
     /** Chain methods that hand back their receiver. */
-    const RETURNS_RECEIVER = new Set(['scope']);
+    const RETURNS_RECEIVER = new Set(['scope', 'pianoroll']);
 
     /** Methods that hand back some of their receiver's lanes. */
     const TAKES_LANES = new Set(['lane', 'slice']);

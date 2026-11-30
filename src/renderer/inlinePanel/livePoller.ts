@@ -1,9 +1,9 @@
 /** Polls the engine's module states at a fixed rate while active. */
 
-/** Poll interval for the live values of signal-driven section params. */
+/** Poll interval for a panel's live values. */
 const LIVE_POLL_MS = 33;
 
-export class EqLivePoller {
+export class LivePoller {
     private timer: number | null = null;
     private pending = false;
 

@@ -2,26 +2,19 @@
  * Finding an EQ call in the source and the list literals the panel edits.
  * Each edit parses the current document and finds the call by the offset of
  * its callee — `$eq` itself, or the `eq` of a `.eq(...)` chain (the
- * panel's tracked anchor) — then the config object holding `ui` and its
- * `sections`: the array itself, or one lane's nested array.
+ * panel's tracked anchor) — then its config's `sections`: the array itself,
+ * or one lane's nested array.
  */
 import ts from 'typescript';
 
-import { signedNumericLiteral } from '../../shared/dsl/ast/literals';
-import { propertyName } from '../../shared/dsl/ast/names';
 import { parseDsl } from '../../shared/dsl/ast/parse';
+import {
+    type SourceEditResult,
+    configOf,
+    findCallAt,
+    findProperty,
+} from '../inlinePanel/sourceEdit';
 import type { EqField } from './eqPanelModel';
-import type { ListEdit } from '../dsl/listEdits';
-
-export interface TextEdit {
-    /** Half-open [start, end) replacement span. */
-    start: number;
-    end: number;
-    text: string;
-}
-
-/** A field's new source literal, given the quote to use for strings. */
-export type FieldLiteral = (quote: string) => string;
 
 /** The section list an op addresses, with the shape the panel expects. */
 export interface EqListTarget {
@@ -33,41 +26,10 @@ export interface EqListTarget {
     count: number;
 }
 
-export type EqSourceEditResult =
-    | { ok: true; edit: TextEdit | null; skipped: EqField[] }
-    /**
-     * `stale`: the call or its sections no longer match the panel (moved
-     * anchor, a form or count changed by hand). `unsupported`: the addressed
-     * list is not an array literal.
-     */
-    | { ok: false; reason: 'stale' | 'unsupported' };
+export type EqSourceEditResult = SourceEditResult<EqField>;
 
-function findEqCall(
-    sf: ts.SourceFile,
-    anchor: number,
-): ts.CallExpression | null {
-    let found: ts.CallExpression | null = null;
-    const visit = (node: ts.Node): void => {
-        if (found || anchor < node.getFullStart() || anchor > node.getEnd()) {
-            return;
-        }
-        if (
-            ts.isCallExpression(node) &&
-            ((ts.isIdentifier(node.expression) &&
-                node.expression.text === '$eq' &&
-                node.expression.getStart(sf) === anchor) ||
-                (ts.isPropertyAccessExpression(node.expression) &&
-                    node.expression.name.text === 'eq' &&
-                    node.expression.name.getStart(sf) === anchor))
-        ) {
-            found = node;
-            return;
-        }
-        ts.forEachChild(node, visit);
-    };
-    visit(sf);
-    return found;
-}
+/** `$eq`'s positional arguments before its config: the input. */
+export const EQ_POSITIONALS = 1;
 
 export type Located =
     | { ok: true; sf: ts.SourceFile; sections: ts.ArrayLiteralExpression }
@@ -76,7 +38,7 @@ export type Located =
           ok: true;
           sf: ts.SourceFile;
           sections: null;
-          config: ts.ObjectLiteralExpression;
+          call: ts.CallExpression;
       }
     | { ok: false; reason: 'stale' | 'unsupported' };
 
@@ -84,38 +46,32 @@ export type LocatedSections =
     | {
           ok: true;
           sf: ts.SourceFile;
-          config: ts.ObjectLiteralExpression;
+          call: ts.CallExpression;
           /** The `sections` array literal, or null when absent. */
           outer: ts.ArrayLiteralExpression | null;
       }
     | { ok: false; reason: 'stale' | 'unsupported' };
 
-/** Find the call's config (the object holding `ui`) and its sections. */
+/** Find the call and its config's sections. */
 export function locateSections(
     source: string,
     anchor: number,
 ): LocatedSections {
     const sf = parseDsl(source);
-    const call = findEqCall(sf, anchor);
+    const call = findCallAt(sf, anchor, '$eq');
     if (!call) {
         return { ok: false, reason: 'stale' };
     }
-    const config = call.arguments.find(
-        (a): a is ts.ObjectLiteralExpression =>
-            ts.isObjectLiteralExpression(a) && findProperty(a, 'ui') !== null,
-    );
-    if (!config) {
-        return { ok: false, reason: 'unsupported' };
-    }
-    const prop = findProperty(config, 'sections');
+    const config = configOf(call, EQ_POSITIONALS);
+    const prop = config && findProperty(config, 'sections');
     if (!prop) {
-        return { config, ok: true, outer: null, sf };
+        return { call, ok: true, outer: null, sf };
     }
     const outer = ts.isPropertyAssignment(prop) ? prop.initializer : null;
     if (!outer || !ts.isArrayLiteralExpression(outer)) {
         return { ok: false, reason: 'unsupported' };
     }
-    return { config, ok: true, outer, sf };
+    return { call, ok: true, outer, sf };
 }
 
 export function isPerLaneLiteral(outer: ts.ArrayLiteralExpression): boolean {
@@ -133,10 +89,10 @@ export function locate(
     if (!found.ok) {
         return found;
     }
-    const { config, outer, sf } = found;
+    const { call, outer, sf } = found;
     if (!outer) {
         return target.list === null && target.count === 0
-            ? { config, ok: true, sections: null, sf }
+            ? { call, ok: true, sections: null, sf }
             : { ok: false, reason: 'stale' };
     }
     let list = outer;
@@ -156,105 +112,4 @@ export function locate(
         return { ok: false, reason: 'stale' };
     }
     return { ok: true, sections: list, sf };
-}
-
-export function findProperty(
-    obj: ts.ObjectLiteralExpression,
-    name: string,
-): ts.ObjectLiteralElementLike | null {
-    for (const p of obj.properties) {
-        if (
-            (ts.isPropertyAssignment(p) ||
-                ts.isShorthandPropertyAssignment(p)) &&
-            propertyName(p) === name
-        ) {
-            return p;
-        }
-    }
-    return null;
-}
-
-export function isRewritableLiteral(node: ts.Expression): boolean {
-    return (
-        ts.isStringLiteral(node) ||
-        ts.isNoSubstitutionTemplateLiteral(node) ||
-        signedNumericLiteral(node) !== null
-    );
-}
-
-export function applyTextEdit(source: string, edit: TextEdit): string {
-    return source.slice(0, edit.start) + edit.text + source.slice(edit.end);
-}
-
-/** The single edit turning `before` into `after`. */
-export function diffEdit(before: string, after: string): TextEdit | null {
-    if (before === after) {
-        return null;
-    }
-    let start = 0;
-    const maxStart = Math.min(before.length, after.length);
-    while (start < maxStart && before[start] === after[start]) {
-        start++;
-    }
-    let endBefore = before.length;
-    let endAfter = after.length;
-    while (
-        endBefore > start &&
-        endAfter > start &&
-        before[endBefore - 1] === after[endAfter - 1]
-    ) {
-        endBefore--;
-        endAfter--;
-    }
-    return { end: endBefore, start, text: after.slice(start, endAfter) };
-}
-
-/** `edit` in this module's start/end/text shape. */
-export function asTextEdit(edit: ListEdit): TextEdit {
-    return { end: edit.span.end, start: edit.span.start, text: edit.newText };
-}
-
-/** The result of an op that appends to a list: unsupported when the list
- *  has no closing bracket to append before. */
-export function appendResult(edit: ListEdit | null): EqSourceEditResult {
-    return edit
-        ? { edit: asTextEdit(edit), ok: true, skipped: [] }
-        : { ok: false, reason: 'unsupported' };
-}
-
-/**
- * Removes element `index` with its separator. A middle or first element is
- * cut up to the next element's start, so the next element takes over its
- * position and indentation; the last element is cut from the previous
- * element's end, so a trailing comma stays after the new last element.
- * Removing the only element leaves `[]`.
- */
-export function removeElement(
-    sf: ts.SourceFile,
-    array: ts.ArrayLiteralExpression,
-    index: number,
-): TextEdit | null {
-    const elements = array.elements;
-    if (index < 0 || index >= elements.length) {
-        return null;
-    }
-    if (elements.length === 1) {
-        return {
-            end: array.getEnd() - 1,
-            start: array.getStart(sf) + 1,
-            text: '',
-        };
-    }
-    if (index < elements.length - 1) {
-        return {
-            end: elements[index + 1].getStart(sf),
-            start: elements[index].getStart(sf),
-            text: '',
-        };
-    }
-    return {
-        end: elements[index].getEnd(),
-        start: elements[index - 1].getEnd(),
-        text: '',
-    };
 }

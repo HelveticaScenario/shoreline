@@ -1,4 +1,4 @@
-/** Module type whose `ui: true` param requests an inline EQ panel. */
+/** Module type that shows an inline EQ panel unless `ui: false`. */
 export const EQ_MODULE_TYPE = '$eq';
 
 /**
@@ -9,7 +9,7 @@ export const EQ_MODULE_TYPE = '$eq';
 export const EQ_SPECTRUM_MS_PER_FRAME = 10;
 
 /**
- * One `ui: true` EQ, emitted by the GraphBuilder beside the patch (like
+ * One EQ showing its panel, emitted by the GraphBuilder beside the patch (like
  * sliders). The panel reads the module's live params from `appliedPatch`.
  */
 export interface EqPanelDef {

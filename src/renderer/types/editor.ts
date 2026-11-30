@@ -1,4 +1,5 @@
 import type { ScopeSplit } from '@modular/core';
+import type { PianorollDef } from '../../shared/dsl/pianorollTypes';
 import type { VideoPreviewView } from '../../shared/video/videoGraph';
 export type EditorBuffer =
     | {
@@ -40,13 +41,10 @@ export type UnsavedBufferSnapshot =
           content: string;
       };
 
-export interface ScopeView {
+/** A view the editor shows under a call: an oscilloscope or a piano roll. */
+export type ScopeView = {
     key: string;
     file: string;
-    range: [number, number];
-    laneKeys: string[];
-    /** Draw each lane on its own canvas, arranged this way; null overlays them on one. */
-    split: ScopeSplit | null;
     /**
      * Index of this view's tracked range in the scope decoration collection,
      * or null when the call site could not be resolved — the view then gets
@@ -54,6 +52,23 @@ export interface ScopeView {
      * never rely on sharing array positions.
      */
     decorationIndex: number | null;
+} & (OscilloscopeView | PianorollView);
+
+/** A `.scope()`. */
+interface OscilloscopeView {
+    range: [number, number];
+    laneKeys: string[];
+    /** Draw each lane on its own canvas, arranged this way; null overlays them on one. */
+    split: ScopeSplit | null;
+    pianoroll?: undefined;
+}
+
+/** A `.pianoroll()`. */
+interface PianorollView {
+    pianoroll: PianorollDef;
+    range?: undefined;
+    laneKeys?: undefined;
+    split?: undefined;
 }
 
 /** One `$v.preview` panel in the editor. */

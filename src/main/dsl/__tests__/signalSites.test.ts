@@ -529,6 +529,9 @@ describe('fold sites', () => {
             await folds(`out$0m: $enosc('c3').concat($enosc('g3'))._low`),
         ).toEqual([]);
         expect(await folds(`out$0m: $enosc('c3').scope()._high`)).toEqual([]);
+        expect(await folds(`out$0m: $enosc('c3').pianoroll()._high`)).toEqual(
+            [],
+        );
     });
 
     test('a cycle of const bindings reads as unknown', async () => {

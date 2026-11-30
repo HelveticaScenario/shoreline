@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.6.0 — November 29, 2026
+
+### Breaking
+
+- `$keyframes` now plays its keyframes once every bar instead of only during the first bar, and any `playhead` loops back to the start at each whole number rather than holding the last keyframe past 1. Across the loop, the last keyframe curves into the first instead of each end holding its value; `wrap: false` holds them. To hold the last keyframe as before, turn off `wrap` and clamp your playhead:
+  
+  ```js
+  // before
+  $keyframes(frames, { playhead: ramp })
+  // after
+  $keyframes(frames, { playhead: $clamp(ramp, { min: 0, max: 0.999 }), wrap: false })
+  ```
+- `$keyframes` drops `interpolationType`: each keyframe shapes the segment after it with its own curve, and a segment without one is straight. A curve is a bend from -5 to 5 (positive starts slowly, negative starts fast), a cubic bezier `[length1, angle1, length2, angle2]` whose handles hang from each keyframe and reach up to 10 V past it, or a quadratic `[length, angle]` hanging from the middle of the line between the keyframes; any number in it can be a signal. A jump is two keyframes at the same position. `$cross` takes a `curve` as its last argument and gives it to every keyframe.
+  
+  ```js
+  // before
+  $keyframes([[0, 0], [5, 0.5], [0, 1]], { interpolationType: 'cubicInOut' })
+  $keyframes([[0, 0], [5, 0.5]], { interpolationType: 'step' })
+  // after, close to the same shapes
+  $keyframes([[0, 0, [3.25, 0, 3.25, 0]], [5, 0.5, [3.25, 0, 3.25, 0]], [0, 1]])
+  $keyframes([[0, 0], [0, 0.5], [5, 0.5], [5, 1]])
+  
+  // before
+  $cross(4, ramp, [0, 5], 'cubicInOut')
+  // after
+  $cross(4, ramp, [0, 5], [3.25, 0, 3.25, 0])
+  ```
+
+### New
+
+- Patches can be written in TypeScript: type annotations, `as` casts and generics are checked in the editor and stripped before the patch runs, so `const level: number = 0.5` just works. Syntax that would need converting rather than stripping, such as `enum`, is marked as an error.
+- `$keyframes` shows an editor under the call: drag keyframes, double-click to add or remove one, drag a segment's bezier handles to shape its curve (Ctrl-drag to mirror the handle across its keyframe, Ctrl+Shift-drag to keep the curve smooth but leave the other handle's length), draw steps or ramps on the grid with the pen, and watch the playhead move; press ? in the editor for every shortcut, and `ui: false` hides it. Keyframes without a position are spaced evenly, so `$keyframes([0, 3, 4, 2])` spreads four values across the bar.
+- New `.pianoroll()` draws the notes a signal plays as a piano roll under the call, naming chords in the same notation patterns use (`a2:m7`, `g2:7^1`) and lone notes by name. On a pattern it scrolls with the playhead in the middle, one repeat wide (or `history` bars when the pattern takes longer than 32 bars to repeat), showing the notes still to come where the groove will play them; on any other pitch signal it scrolls through the last 8 bars (`history`). Modules with a gate, like sequencers and `$midiCV`, bring their own; `gate` sets one for anything else. `color: 'rainbow'` gives each voice its own hue, `range` pins the keys shown, and `trace: true` draws the exact pitch as a line over the notes, so you can see a note sit flat or sharp or an LFO sweep between keys.
+
+### Improved
+
+- `$eq` shows its editor under the call without `ui: true`; set `ui: false` to hide it.
+- The Docs panel's Types page covers every type the DSL uses, such as `Keyframe`, `BusSignal`, `PhaseWarp` and `VideoSignal`, and the Globals and Modules pages add `$input`, `$inputMono` and `$clock`. Go to Definition on any DSL name opens its docs, including a module's outputs and every `$v` video function.
+
 ## v0.5.2 — November 29, 2026
 
 ### Improved
