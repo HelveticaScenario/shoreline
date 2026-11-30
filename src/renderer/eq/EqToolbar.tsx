@@ -85,7 +85,7 @@ export function EqToolbar({
     };
 
     return (
-        <div className="eq-panel-toolbar">
+        <div className="inline-panel-toolbar eq-panel-toolbar">
             <div className="eq-lanes" role="tablist">
                 {laneLists ? (
                     laneLists.map((_, i) => (

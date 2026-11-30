@@ -8,7 +8,12 @@
 import type { AssetKind } from './assetFiles';
 import type { CursorStyle } from './cursorStyle';
 import type { OutputResolutionRecord } from './dsl/outputResolutionRule';
-import type { SignalSiteTables } from './dsl/signalSites';
+import type { SignalSite, SignalSiteTables } from './dsl/signalSites';
+import type {
+    LocalRefactor,
+    LocalRefactorEdits,
+    RefactorStyle,
+} from './dsl/localRefactors';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
 import type {
@@ -34,6 +39,8 @@ import type schemas from '@modular/core/schemas.json';
 import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
 import type { EqPanelDef } from './dsl/eqPanelTypes';
+import type { PianorollDef } from './dsl/pianorollTypes';
+import type { KeyframesPanelDef } from './dsl/keyframesPanelTypes';
 import type {
     VideoCvValue,
     VideoPreviewSite,
@@ -78,6 +85,8 @@ export interface PrettierConfig {
     semi?: boolean;
     tabWidth?: number;
     printWidth?: number;
+    /** Keep `.wet()` on the line of the effect it mixes. */
+    wetOnSameLine?: boolean;
     [key: string]: unknown;
 }
 
@@ -252,8 +261,12 @@ export interface DSLExecuteResult {
     updateId?: number;
     /** Full call expression spans for DSL methods, keyed by "line:column" */
     callSiteSpans?: Record<string, { startLine: number; endLine: number }>;
-    /** Inline panels requested by `ui: true` EQs */
+    /** Inline panels of the EQs showing one */
     eqPanels?: EqPanelDef[];
+    /** One piano roll per `.pianoroll()` call */
+    pianorolls?: PianorollDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
     /** Every contextual output choice made while the script ran */
@@ -371,6 +384,12 @@ export const IPC_CHANNELS = {
     GET_DSL_LIB_SOURCE: 'modular:dsl:get-lib-source',
     GET_SIGNAL_SITE_TABLES: 'modular:dsl:get-signal-site-tables',
 
+    // Language server
+    LANGUAGE_SERVICE_REFACTORS: 'modular:language-service:refactors',
+    LANGUAGE_SERVICE_REFACTOR_EDITS: 'modular:language-service:refactor-edits',
+    LANGUAGE_SERVICE_TRACK_KINDS: 'modular:language-service:track-kinds',
+    LANGUAGE_SERVICE_SIGNAL_SITES: 'modular:language-service:signal-sites',
+
     // Synthesizer operations
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
     SYNTH_GET_CHANNELS: 'modular:synth:get-channels',
@@ -446,7 +465,6 @@ export const IPC_CHANNELS = {
     SHOW_UNSAVED_CHANGES_DIALOG: 'ui:show-unsaved-changes-dialog',
 
     // Config operations
-    CONFIG_GET_PATH: 'modular:config:get-path',
     CONFIG_READ: 'modular:config:read',
     CONFIG_WRITE: 'modular:config:write',
     CONFIG_ON_CHANGE: 'modular:config:on-change',
@@ -524,6 +542,33 @@ export interface IPCHandlers {
     ) => DSLExecuteResult;
     [IPC_CHANNELS.GET_DSL_LIB_SOURCE]: () => string;
     [IPC_CHANNELS.GET_SIGNAL_SITE_TABLES]: () => SignalSiteTables;
+
+    // Language server
+    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]: (
+        text: string,
+        start: number,
+        end: number,
+        invoked: boolean,
+    ) => LocalRefactor[];
+    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]: (
+        text: string,
+        start: number,
+        end: number,
+        refactor: string,
+        action: string,
+        style: RefactorStyle,
+    ) => LocalRefactorEdits | null;
+    /** Asked of the server document at `uri` once the server has its text. */
+    [IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]: (
+        uri: string,
+        names: string[],
+    ) => Promise<TrackKinds>;
+    /** The signal sites of the server document at `uri`, as it has it. */
+    /** The signal sites of the patch `text`, open in the server at `uri`. */
+    [IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]: (
+        uri: string,
+        text: string,
+    ) => Promise<SignalSite[]>;
 
     // Synthesizer operations
     [IPC_CHANNELS.SYNTH_GET_SAMPLE_RATE]: typeof Synthesizer.prototype.sampleRate;
@@ -669,7 +714,6 @@ export interface IPCHandlers {
     ) => Promise<number>;
 
     // Config operations
-    [IPC_CHANNELS.CONFIG_GET_PATH]: () => string;
     [IPC_CHANNELS.CONFIG_READ]: () => AppConfig;
     [IPC_CHANNELS.CONFIG_WRITE]: (config: Partial<AppConfig>) => void;
     [IPC_CHANNELS.CONFIG_ON_CHANGE]: (config: AppConfig) => void;
@@ -746,3 +790,25 @@ export type Promisify<T> = T extends (...args: any[]) => Promise<any>
     : T extends (...args: infer P) => infer R
       ? (...args: P) => Promise<R>
       : never;
+
+/** Where the language server's documents live; null when the editor does not use it. */
+export interface LanguageServerInfo {
+    /** `file://` URI of the directory virtual buffers live in. */
+    buffersUri: string;
+    /** `file://` URI of the DSL's declarations. */
+    libUri: string;
+}
+
+/** Sent to start a server for the renderer's language client; the reply on
+ *  the same channel carries its port. */
+export const LANGUAGE_SERVER_CONNECT_CHANNEL =
+    'modular:language-server:connect';
+
+/** The `type` of the window message carrying the language server's port. */
+export const LANGUAGE_SERVER_PORT_MESSAGE = 'modular:language-server-port';
+
+/** What each track of a patch is bound as, and which track names a global has. */
+export interface TrackKinds {
+    kinds: Record<string, 'group' | 'bus' | 'track' | 'unknown'>;
+    taken: string[];
+}

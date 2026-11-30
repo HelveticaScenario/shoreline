@@ -11,9 +11,16 @@ const CRATES_DIR = join(ROOT, 'crates');
 const DEBOUNCE_MS = 500;
 
 // `yarn watch-native-alloc` passes --features=alloc-detector so rebuilds keep the
-// dev-only allocation detector compiled in; plain `watch-native` builds without it.
+// dev-only allocation detector compiled in; `yarn start:release` passes
+// --release so rebuilds stay shipping builds. Plain `watch-native` rebuilds
+// with the dev profile.
 const allocMode = process.argv.includes('--features=alloc-detector');
-const buildScript = allocMode ? 'build-native-alloc' : 'build-native';
+const releaseMode = process.argv.includes('--release');
+const buildScript = allocMode
+    ? 'build-native-alloc'
+    : releaseMode
+      ? 'build-native-release'
+      : 'build-native';
 
 let buildProcess = null;
 let debounceTimer = null;
@@ -93,5 +100,5 @@ process.on('SIGTERM', cleanup);
 
 watch(CRATES_DIR, { recursive: true }, onChange);
 console.log(
-    `[watch] Watching crates/ for changes...${allocMode ? ' (alloc-detector enabled)' : ''}`,
+    `[watch] Watching crates/ for changes...${allocMode ? ' (alloc-detector enabled)' : releaseMode ? ' (release builds)' : ''}`,
 );

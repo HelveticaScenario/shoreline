@@ -2,6 +2,7 @@ import {
     BrowserWindow,
     Menu,
     MenuItem,
+    MessageChannelMain,
     app,
     autoUpdater,
     clipboard,
@@ -32,7 +33,11 @@ import type {
     SyphonToggleResult,
     UpdateAvailableInfo,
 } from '../shared/ipcTypes';
-import { IPC_CHANNELS, MENU_CHANNELS } from '../shared/ipcTypes';
+import {
+    IPC_CHANNELS,
+    LANGUAGE_SERVER_CONNECT_CHANNEL,
+    MENU_CHANNELS,
+} from '../shared/ipcTypes';
 import {
     stampPatchVersionSource,
     stripPatchVersionStamp,
@@ -105,6 +110,11 @@ import { buildSignalSiteTables } from './dsl/signalSiteTables';
 import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { videoCvParams } from '../shared/dsl/controlRanges';
 import { buildLibSource } from './dsl/typescriptLibGen';
+import {
+    currentChecker,
+    pipeLanguageServer,
+} from './languageService/languageServer';
+import { PatchRefactors } from './languageService/patchRefactors';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -961,6 +971,42 @@ registerIPCHandler('GET_DSL_LIB_SOURCE', () => {
     return cachedLibSource;
 });
 
+let patchRefactors: PatchRefactors | null = null;
+const refactorService = () => {
+    cachedLibSource ??= buildLibSource(schemas);
+    patchRefactors ??= new PatchRefactors(cachedLibSource);
+    return patchRefactors;
+};
+registerIPCHandler('LANGUAGE_SERVICE_REFACTORS', (text, start, end, invoked) =>
+    refactorService().refactors(text, start, end, invoked),
+);
+registerIPCHandler(
+    'LANGUAGE_SERVICE_REFACTOR_EDITS',
+    (text, start, end, refactor, action, style) =>
+        refactorService().edits(text, start, end, refactor, action, style),
+);
+registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri, text) => {
+    const checker = await currentChecker();
+    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
+    return checker
+        ? checker.signalSites(uri, text, cachedSignalSiteTables)
+        : [];
+});
+registerIPCHandler('LANGUAGE_SERVICE_TRACK_KINDS', async (uri, names) => {
+    const checker = await currentChecker();
+    return checker ? checker.trackKinds(uri, names) : { kinds: {}, taken: [] };
+});
+// A language client of the renderer's own talks to the server through a
+// message port, which the reply carries with the request's id.
+ipcMain.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, id: string) => {
+    cachedLibSource ??= buildLibSource(schemas);
+    const { port1, port2 } = new MessageChannelMain();
+    const info = pipeLanguageServer(cachedLibSource, port1);
+    event.sender.postMessage(LANGUAGE_SERVER_CONNECT_CHANNEL, { id, info }, [
+        port2,
+    ]);
+});
+
 // The schemas are fixed for the life of the process, so the tables are too.
 let cachedSignalSiteTables: SignalSiteTables | null = null;
 registerIPCHandler('GET_SIGNAL_SITE_TABLES', () => {
@@ -1124,6 +1170,8 @@ registerIPCHandler(
                 buttons,
                 callSiteSpans,
                 eqPanels,
+                pianorolls,
+                keyframesPanels,
                 video,
                 videoPreviews,
                 outputResolutions,
@@ -1182,6 +1230,8 @@ registerIPCHandler(
                     callSiteSpans: callSiteSpansRecord,
                     eqPanels,
                     errors,
+                    pianorolls,
+                    keyframesPanels,
                     interpolationResolutions: interpolationResolutionsRecord,
                     moduleIdRemap,
                     sliders,
@@ -1199,6 +1249,8 @@ registerIPCHandler(
                 callSiteSpans: callSiteSpansRecord,
                 eqPanels,
                 errors: [],
+                pianorolls,
+                keyframesPanels,
                 interpolationResolutions: interpolationResolutionsRecord,
                 moduleIdRemap,
                 outputResolutions,
@@ -1980,11 +2032,6 @@ registerIPCHandler('SHOW_UNSAVED_CHANGES_DIALOG', async (fileName: string) => {
 });
 
 // Config IPC handlers
-registerIPCHandler('CONFIG_GET_PATH', () => {
-    configStore.ensureExists();
-    return CONFIG_FILE;
-});
-
 registerIPCHandler('CONFIG_READ', () => {
     configStore.ensureExists();
     return configStore.load();

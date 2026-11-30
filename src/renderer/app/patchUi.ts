@@ -8,7 +8,10 @@ import {
 } from '../../shared/dsl/spanTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../eq/eqPanelController';
-import { type EqPanelSetup, disposeEqPanelSetup } from '../eq/eqPanelSetup';
+import type { EqPanelSetup } from '../eq/eqPanelSetup';
+import { disposeAnchors } from '../inlinePanel/panelSetup';
+import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
+import type { KeyframesPanelSetup } from '../keyframes/keyframesPanelRuntime';
 import type { ScopeView } from '../types/editor';
 import { type ControlAnchors, createControlAnchors } from './controlAnchors';
 import {
@@ -51,6 +54,7 @@ export interface PatchUi extends RunningPatchUi {
      *  with `vuOutputs`; the main meter has none. */
     vuAnchors: ModelAnchors | null;
     eqPanels: EqPanelSetup;
+    keyframesPanels: KeyframesPanelSetup;
     interpolationResolutions: ReturnType<typeof interpolationMap>;
 }
 
@@ -88,6 +92,22 @@ function buildScopes(
     const model = editorInstance?.getModel();
     const scopeViews: ScopeView[] = [];
     const ranges: IRange[] = [];
+    // A view whose call site cannot be resolved (source edited during the
+    // async round-trip) gets no decoration and a null decorationIndex: its
+    // zone is hidden.
+    const decorationIndexAt = (
+        loc: { line: number; column: number } | undefined,
+    ): number | null => {
+        const range =
+            model && loc
+                ? resolveScopeCallRange(
+                      model,
+                      loc,
+                      callSiteSpans?.[`${loc.line}:${loc.column}`],
+                  )
+                : null;
+        return range ? ranges.push(range) - 1 : null;
+    };
     (result.appliedPatch?.scopes ?? []).forEach((scope, i) => {
         // Panel feeds (the EQ spectrum) have no view of their own.
         if ((scope as { headless?: boolean }).headless) {
@@ -101,21 +121,9 @@ function buildScopes(
             ),
         );
         const loc = (scope as any).sourceLocation as
-            | { line: number; column: number }
-            | undefined;
-        // A scope whose call site cannot be resolved (source edited during
-        // the async round-trip) gets no decoration and a null
-        // decorationIndex: its zone is hidden.
-        const range =
-            model && loc
-                ? resolveScopeCallRange(
-                      model,
-                      loc,
-                      callSiteSpans?.[`${loc.line}:${loc.column}`],
-                  )
-                : null;
+            { line: number; column: number } | undefined;
         scopeViews.push({
-            decorationIndex: range ? ranges.length : null,
+            decorationIndex: decorationIndexAt(loc),
             file,
             key:
                 laneKeys.length > 0
@@ -125,9 +133,14 @@ function buildScopes(
             range: scope.range ?? [-5, 5],
             split: scope.split ?? null,
         });
-        if (range) {
-            ranges.push(range);
-        }
+    });
+    (result.pianorolls ?? []).forEach((pianoroll, i) => {
+        scopeViews.push({
+            decorationIndex: decorationIndexAt(pianoroll.sourceLocation),
+            file,
+            key: `pianoroll:${i}:${pianoroll.moduleId}`,
+            pianoroll,
+        });
     });
     return {
         scopeDecorations:
@@ -172,6 +185,7 @@ export function buildPatchUi(
     result: DSLExecuteResult,
     editorInstance: CodeEditor | null,
     eqController: EqPanelController,
+    keyframesController: KeyframesPanelController,
     file: string,
     sourceId: string | null,
 ): PatchUi {
@@ -199,6 +213,7 @@ export function buildPatchUi(
             : null,
         eqPanels: eqController.stage(result, editorInstance),
         interpolationResolutions: interpolationMap(result),
+        keyframesPanels: keyframesController.stage(result, editorInstance),
         sliderDefs,
         sourceId,
         videoPreviews: editorInstance
@@ -228,5 +243,6 @@ export function disposePatchUi(ui: PatchUi | null): void {
     }
     releaseRunningPatchUi(ui);
     ui.vuAnchors?.clear();
-    disposeEqPanelSetup(ui.eqPanels);
+    disposeAnchors(ui.eqPanels);
+    disposeAnchors(ui.keyframesPanels);
 }

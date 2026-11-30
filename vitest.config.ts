@@ -14,6 +14,9 @@ export default defineConfig({
             singleFork: true,
         },
         testTimeout: 30_000,
+        // Transformed rather than loaded by Node, so resetting modules gives a
+        // test fresh copies of the editor's process-wide singletons.
+        server: { deps: { inline: [/@codingame\//] } },
     },
     resolve: {
         alias: {

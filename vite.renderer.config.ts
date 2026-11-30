@@ -8,6 +8,7 @@ export default defineConfig({
     build: {
         sourcemap: true,
     },
+    worker: { format: 'es' },
     plugins: [
         // MDX compiles to JSX first, so plugin-react's transform sees it.
         { enforce: 'pre', ...mdx({ remarkPlugins: [remarkGfm] }) },

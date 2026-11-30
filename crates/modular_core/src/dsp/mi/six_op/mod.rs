@@ -125,10 +125,13 @@ const SIX_OP_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Electric piano",
             code: r#"
-                const seq = $`c3 [eb3 g3] <bb3 f3> ~`
-                melody: $mi.sixOp(seq, 'builtin/dx7/plaits/e-piano-1.syx', {
-                  gate: seq,
-                })
+                melody: $mi.sixOp(
+                  seq := $`c3 [eb3 g3] <bb3 f3> ~`,
+                  'builtin/dx7/plaits/e-piano-1.syx',
+                  {
+                    gate: seq,
+                  },
+                )
             "#,
         },
         DocExample {

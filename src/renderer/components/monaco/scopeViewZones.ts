@@ -2,6 +2,10 @@ import type { ScopeView } from '../../types/editor';
 import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import {
+    PIANOROLL_HEIGHT,
+    createPianorollChrome,
+} from '../../app/pianoroll/pianorollChrome';
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
@@ -133,18 +137,20 @@ export function createScopeViewZones({
 
         // A split view draws one canvas per lane, each registered under its
         // own key so the render loop treats it as an independent scope.
+        const laneKeys = view.laneKeys ?? [];
         const canvasSpecs =
-            view.split && view.laneKeys.length > 1
-                ? view.laneKeys.map((laneKey, i) => ({
+            view.split && laneKeys.length > 1
+                ? laneKeys.map((laneKey, i) => ({
                       laneKeys: [laneKey],
                       key: `${view.key}#${i}`,
                   }))
-                : [{ laneKeys: view.laneKeys, key: view.key }];
+                : [{ laneKeys, key: view.key }];
         const stacked = view.split === 'vertical';
         const count = canvasSpecs.length;
+        const canvasHeight = view.pianoroll ? PIANOROLL_HEIGHT : scopeHeight;
         const zoneHeight = stacked
-            ? count * scopeHeight + (count - 1) * splitGap
-            : scopeHeight;
+            ? count * canvasHeight + (count - 1) * splitGap
+            : canvasHeight;
         const seedWidth = stacked
             ? layoutInfo.contentWidth
             : (layoutInfo.contentWidth - (count - 1) * splitGap) / count;
@@ -168,27 +174,39 @@ export function createScopeViewZones({
         zoneLayouts.push(layout);
 
         for (const spec of canvasSpecs) {
-            const canvas = document.createElement('canvas');
-            if (stacked || count === 1) {
-                canvas.style.width = '100%';
-            } else {
-                canvas.style.flex = '1 1 0';
-                canvas.style.minWidth = '0';
+            // A roll draws its notes on a canvas inside HTML gutters.
+            const chrome = view.pianoroll
+                ? createPianorollChrome(view.pianoroll.lanes)
+                : null;
+            const canvas = chrome?.canvas ?? document.createElement('canvas');
+            // A roll's gutters size its canvas.
+            if (!chrome) {
+                if (stacked || count === 1) {
+                    canvas.style.width = '100%';
+                } else {
+                    canvas.style.flex = '1 1 0';
+                    canvas.style.minWidth = '0';
+                }
+                canvas.style.height = `${canvasHeight}px`;
             }
-            canvas.style.height = `${scopeHeight}px`;
             canvas.dataset.scopeKey = spec.key;
-            canvas.dataset.scopeRangeMin = String(view.range[0]);
-            canvas.dataset.scopeRangeMax = String(view.range[1]);
-            canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
+            if (!view.pianoroll) {
+                canvas.dataset.scopeRangeMin = String(view.range[0]);
+                canvas.dataset.scopeRangeMax = String(view.range[1]);
+                canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
+            }
 
             // Seed the backing store from the editor content width; the canvas
             // is still detached here so its own clientWidth is 0.
             // resizeCanvases() below re-syncs it to the real display size once
             // attached.
             canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
-            canvas.height = Math.max(1, Math.floor(scopeHeight * dpr));
+            canvas.height = Math.max(
+                1,
+                Math.floor((chrome?.gridHeight ?? canvasHeight) * dpr),
+            );
 
-            layout.appendChild(canvas);
+            layout.appendChild(chrome?.root ?? canvas);
 
             scopeCanvasMap.set(spec.key, canvas);
             onRegisterScopeCanvas?.(spec.key, canvas);
@@ -284,7 +302,9 @@ export function createScopeViewZones({
             // otherwise every scroll-driven layout event wipes the last frame.
             const displayWidth = canvas.clientWidth || canvas.width / nextDpr;
             const nextWidth = Math.max(1, Math.floor(displayWidth * nextDpr));
-            const nextHeight = Math.max(1, Math.floor(scopeHeight * nextDpr));
+            const displayHeight =
+                parseFloat(canvas.style.height) || scopeHeight;
+            const nextHeight = Math.max(1, Math.floor(displayHeight * nextDpr));
             if (canvas.width !== nextWidth) {
                 canvas.width = nextWidth;
             }

@@ -49,6 +49,12 @@ function renderPropertyKey(name: string): string {
     return isValidIdentifier(name) ? name : JSON.stringify(name);
 }
 
+/** Schema defs the DSL declares under a name of their own. */
+const NAMED_DEFS: Record<string, string> = {
+    KeyframeCurve: 'KeyframeCurve',
+    KeyframeSchema: 'Keyframe',
+};
+
 /**
  * Resolve a `$ref` pointer against the root schema's `$defs`.
  * Returns the well-known Signal/Poly<Signal>/LaneSum<Signal>/Buffer sentinel strings
@@ -308,6 +314,10 @@ export function schemaToTypeExpr(
     }
 
     if (schema.$ref) {
+        const named = NAMED_DEFS[schema.$ref.replace('#/$defs/', '')];
+        if (named) {
+            return named;
+        }
         const resolved = resolveRef(schema.$ref, rootSchema);
         if (resolved === 'Signal') {
             return 'Signal';
@@ -395,7 +405,8 @@ export function schemaToTypeExpr(
             return `[${tuple}]`;
         }
         if (schema.items) {
-            return `${schemaToTypeExpr(schema.items, rootSchema)}[]`;
+            const item = schemaToTypeExpr(schema.items, rootSchema);
+            return item.includes(' | ') ? `(${item})[]` : `${item}[]`;
         }
         throw new Error('Unsupported array schema: missing items/prefixItems');
     }
@@ -410,6 +421,11 @@ export function schemaToTypeExpr(
             JSON.stringify(schema, null, 2),
         );
         throw new Error('Unsupported schema: missing type');
+    }
+
+    // A tuple slot that holds no value, like a keyframe's `[value, null, curve]`.
+    if (type === 'null') {
+        return 'null | undefined';
     }
 
     throw new Error(`Unsupported scalar type: ${type}`);

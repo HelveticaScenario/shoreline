@@ -156,8 +156,7 @@ const GRANULAR_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Chord cloud from a single saw",
         code: r#"
-            const grains = $pulse('8hz')
-            keys: $granular($saw('a3'), grains, {
+            keys: $granular($saw('a3'), grains := $pulse('8hz'), {
               time: $sah($noise('white').range(0, 2), grains),
               freq: $`[c4, e4, g4] [b3, d4, g4]`,
               rootFreq: 'a3',
