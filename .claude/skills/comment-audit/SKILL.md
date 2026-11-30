@@ -10,7 +10,7 @@ description: >
 ---
 
 Audit only the **comments on lines that changed in the working tree**, against the
-`Comments` convention in `CLAUDE.md`. This is a stylistic, text-only pass: every check
+`Comments` convention in `AGENTS.md`. This is a stylistic, text-only pass: every check
 below is decidable from the comment text alone, so it runs on a cheap model and never
 reads the code the comment annotates.
 

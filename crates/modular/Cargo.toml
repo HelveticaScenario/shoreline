@@ -61,7 +61,8 @@ symphonia = { version = "0.5", default-features = false, features = [
   version = "*"
 
   [dependencies.rusty_link]
-  version = "0.4"
+  git = "https://github.com/HelveticaScenario/rusty_link"
+  rev = "4e9934becdfd6eea2714da612e8aaf304d228981"
 
   [dependencies.serde]
   features = ["derive"]

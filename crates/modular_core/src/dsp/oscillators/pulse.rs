@@ -110,8 +110,7 @@ const PULSE_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Plucked square bass",
             code: r#"
-                const seq = $`c2 c2 eb2 g1`
-                melody: $pulse(seq).lpf(
+                melody: $pulse(seq := $`c2 c2 eb2 g1`).lpf(
                   $perc(seq, { decay: 0.2 }).range('c3', 'c6'),
                   2,
                 )

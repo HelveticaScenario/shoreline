@@ -10,7 +10,7 @@ export type SignalMapper = (
 const SIGNAL_DEFS = new Set(['PolySignal', 'LaneSum', 'Signal']);
 
 /** Deeper than any param schema nests signals; also stops recursive defs. */
-const MAX_DEPTH = 6;
+const MAX_DEPTH = 8;
 
 function isTuple(schema: JsonSchema): boolean {
     return Array.isArray(schema.prefixItems);
@@ -42,16 +42,20 @@ export function buildSignalMapper(
             return def ? build(def, depth + 1) : null;
         }
         if (isTuple(node)) {
-            const items = (node.prefixItems as JsonSchema[]).map((item) =>
-                build(item, depth + 1),
-            );
+            const slots = node.prefixItems as JsonSchema[];
+            const items = slots.map((item) => build(item, depth + 1));
             if (items.every((m) => m === null)) {
                 return null;
             }
             return (value, path, map) =>
                 Array.isArray(value)
                     ? value.map((v, i) =>
-                          items[i] ? items[i](v, `${path}.${i}`, map) : v,
+                          items[i]
+                              ? items[i](v, `${path}.${i}`, map)
+                              : slots[i]?.type === 'null'
+                                ? // An undefined element would read as silence.
+                                  null
+                                : v,
                       )
                     : value;
         }
@@ -73,6 +77,11 @@ export function buildSignalMapper(
             if (branches.every((b) => b.mapper === null)) {
                 return null;
             }
+            const wrapsBare = branches.some(
+                (b) =>
+                    (b.tuple?.prefixItems as unknown[] | undefined)?.length ===
+                    1,
+            );
             return (value, path, map) => {
                 // A tuple branch applies to an array of exactly its length
                 // whose array-typed slots hold arrays; any other value is a
@@ -86,7 +95,15 @@ export function buildSignalMapper(
                                   (o) => o.tuple && tupleFits(o.tuple, value),
                               )),
                 );
-                return picked?.mapper ? picked.mapper(value, path, map) : value;
+                if (!picked?.mapper) {
+                    return value;
+                }
+                // Beside a one-element tuple, a bare value is that tuple's
+                // element. Wrapping it keeps a many-lane signal, which maps to
+                // an array, from reading as a tuple.
+                return wrapsBare && !picked.tuple && !Array.isArray(value)
+                    ? [picked.mapper(value, `${path}.0`, map)]
+                    : picked.mapper(value, path, map);
             };
         }
         return null;
@@ -99,8 +116,18 @@ function tupleFits(tuple: JsonSchema, value: unknown): boolean {
     return (
         Array.isArray(value) &&
         value.length === slots.length &&
-        slots.every(
-            (slot, i) => slot.type !== 'array' || Array.isArray(value[i]),
-        )
+        slots.every((slot, i) => {
+            const v: unknown = value[i];
+            switch (slot.type) {
+                case 'array':
+                    return Array.isArray(v);
+                case 'null':
+                    return v == null;
+                case 'number':
+                    return v != null;
+                default:
+                    return true;
+            }
+        })
     );
 }

@@ -1,7 +1,7 @@
 {
     "name": "@modular/app",
     "productName": "Shoreline",
-    "version": "0.4.1",
+    "version": "0.6.0",
     "description": "Shoreline - a real-time modular synthesizer desktop app with a JavaScript DSL for live-coding audio patches",
     "main": ".vite/build/main.js",
     "repository": {
@@ -10,13 +10,14 @@
     },
     "scripts": {
         "start": "yarn build-native && yarn build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'yarn watch-native'",
+        "start:release": "yarn build-native-release && yarn build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'yarn watch-native --release'",
         "start:debug": "yarn build-native-debug && electron-forge start --inspect-electron",
         "start:no-watch": "yarn build-native && electron-forge start",
         "profile": "yarn build-native-profile && electron-forge start",
         "start:alloc": "yarn build-native-alloc && yarn build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'yarn watch-native-alloc'",
-        "package": "yarn build-native && yarn build-syphon-bridge --require && electron-forge package",
-        "make": "yarn build-native && yarn build-syphon-bridge --require --universal && electron-forge make",
-        "forge-publish": "yarn build-native && yarn build-syphon-bridge --require --universal && electron-forge publish",
+        "package": "yarn build-native-release && yarn build-syphon-bridge --require && electron-forge package",
+        "make": "yarn build-native-release && yarn build-syphon-bridge --require --universal && electron-forge make",
+        "forge-publish": "yarn build-native-release && yarn build-syphon-bridge --require --universal && electron-forge publish",
         "build-syphon-bridge": "node scripts/build-syphon-bridge.mjs",
         "test": "yarn test:unit",
         "test:unit": "vitest run",
@@ -32,10 +33,12 @@
         "rebuild": "yarn build-native && electron-rebuild -f -w modular-core",
         "watch-native": "node scripts/watch-native.mjs",
         "watch-native-alloc": "node scripts/watch-native.mjs --features=alloc-detector",
-        "build-native": "cd crates/modular && yarn build",
-        "build-native-debug": "cd crates/modular && yarn build:debug",
-        "build-native-profile": "cd crates/modular && yarn build --features=tracy",
-        "build-native-alloc": "cd crates/modular && yarn build:alloc",
+        "build-native": "node scripts/build-native.mjs dev",
+        "build-native-release": "node scripts/build-native.mjs release",
+        "build-native-test": "node scripts/build-native.mjs test",
+        "build-native-debug": "node scripts/build-native.mjs debug",
+        "build-native-profile": "node scripts/build-native.mjs release --features=tracy",
+        "build-native-alloc": "node scripts/build-native.mjs dev --features=alloc-detector",
         "build:grammar": "node scripts/buildGrammar.mjs",
         "changelog:new": "changie new",
         "gen:sp-fixtures": "node scripts/gen-sp-fixture.mjs",
@@ -95,6 +98,10 @@
         "webgpu": "^0.6.2"
     },
     "dependencies": {
+        "@codingame/monaco-vscode-api": "37.6.1",
+        "@codingame/monaco-vscode-files-service-override": "37.6.1",
+        "@codingame/monaco-vscode-standalone-json-language-features": "37.6.1",
+        "@codingame/monaco-vscode-standalone-languages": "37.6.1",
         "@fontsource/anonymous-pro": "^5.3.0",
         "@fontsource/cascadia-code": "^5.3.0",
         "@fontsource/commit-mono": "^5.3.0",
@@ -121,14 +128,18 @@
         "electron-squirrel-startup": "^1.0.1",
         "jsonc-parser": "^3.3.1",
         "lucide-react": "^1.79.0",
-        "monaco-editor": "^0.55.1",
+        "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@37.6.1",
+        "monaco-languageclient": "11.0.3",
         "prettier": "^3.10.1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-markdown": "^10.1.0",
         "tinykeys": "^3.0.0",
         "typescript": "~5.9.3",
+        "typescript-7": "npm:typescript@7.1.0-beta",
         "uuid": "^14.0.3",
+        "vscode": "npm:@codingame/monaco-vscode-extension-api@37.6.1",
+        "vscode-languageclient": "~10.1.2",
         "zod": "^4.6.7"
     },
     "workspaces": [
@@ -139,17 +150,8 @@
             "yarn lint:fix",
             "prettier --write"
         ],
-        "crates/modular/*.rs": [
-            "cargo fmt --check --manifest-path crates/modular/Cargo.toml",
-            "cargo fmt --allow-staged --manifest-path crates/modular/Cargo.toml"
-        ],
-        "crates/modular_core/*.rs": [
-            "cargo fmt --check --manifest-path crates/modular_core/Cargo.toml",
-            "cargo fmt --allow-staged --manifest-path crates/modular_core/Cargo.toml"
-        ],
-        "crates/modular_derive/*.rs": [
-            "cargo fmt --check --manifest-path crates/modular_derive/Cargo.toml",
-            "cargo fmt --allow-staged --manifest-path crates/modular_derive/Cargo.toml"
+        "crates/**/*.rs": [
+            "rustfmt"
         ]
     },
     "packageManager": "yarn@4.12.0",
