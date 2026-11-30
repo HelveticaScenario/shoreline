@@ -740,6 +740,17 @@ impl LaneSum {
             .sum()
     }
 
+    /// [`get_side`](Self::get_side) at full precision.
+    pub fn get_side_f64(&self, side: usize) -> f64 {
+        self.inner
+            .lanes
+            .iter()
+            .skip(side % self.channels)
+            .step_by(self.channels)
+            .map(Signal::get_value_f64)
+            .sum()
+    }
+
     /// The [`GlideMark`] for the summed value: changed when any lane is.
     #[inline]
     pub fn glide_mark(&self) -> GlideMark {

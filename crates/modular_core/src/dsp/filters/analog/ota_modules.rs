@@ -25,8 +25,7 @@ const LPF_OTA_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Plucked bass",
             code: r#"
-                const seq = $`c2 [c2 c3] eb2 [g1 bb1]`
-                bass: $pulse(seq).lpfOta(
+                bass: $pulse(seq := $`c2 [c2 c3] eb2 [g1 bb1]`).lpfOta(
                   $perc(seq, { decay: 0.2 }).range('c3', 'c6'),
                   3.5,
                 )
@@ -154,8 +153,7 @@ const APF_OTA_DOCS: ModuleDocs = ModuleDocs {
             title: "Phaser",
             code: r#"
                 chord: $saw('c3:M9')
-                  .apfOta($sine('0.3hz').range('c4', 'c7'), 2)
-                  .wet(2.5)
+                  .apfOta($sine('0.3hz').range('c4', 'c7'), 2).wet(2.5)
                   .gain(4.5)
             "#,
         },

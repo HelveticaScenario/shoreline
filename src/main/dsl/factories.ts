@@ -35,7 +35,7 @@ export { captureSourceLocation, setDSLWrapperLineOffset };
  * Key used for internal metadata field storing argument source spans.
  * Must match modular_core::types::ARGUMENT_SPANS_KEY in Rust.
  */
-const ARGUMENT_SPANS_KEY = '__argument_spans';
+export const ARGUMENT_SPANS_KEY = '__argument_spans';
 
 /**
  * Active span registry for the current DSL execution.

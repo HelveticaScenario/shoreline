@@ -19,9 +19,9 @@ import {
     BaseCollection,
     Collection,
     type CollectionWithRange,
+    isSignalValue,
     ModuleOutput,
 } from '../GraphBuilder';
-import { isSignalGroupLike } from '../signalGroups';
 import { VideoOutput, type VideoOps } from './VideoOutput';
 import { colorMethods } from './videoColor';
 import { filterMethods } from './videoFilters';
@@ -293,7 +293,7 @@ export class VideoGraphBuilder implements VideoCore {
      */
     scopeXY = (signal: unknown, config?: VideoScopeConfig): VideoOutput => {
         const fn = '$v.scopeXY';
-        if (isScopeSignal(config)) {
+        if (isSignalValue(config)) {
             throw new Error(
                 `${fn}: takes one stereo signal whose left side is x and right side is y; join two signals with $stereo(x, y)`,
             );
@@ -714,18 +714,6 @@ interface LaneSide {
 
 /** Names one lane of one output. */
 const laneKey = (o: ModuleOutput) => `${o.moduleId}\0${o.portName}\0${o.lane}`;
-
-/** Whether `value` is a signal rather than a config object. */
-function isScopeSignal(value: unknown): boolean {
-    return (
-        value instanceof BaseCollection ||
-        value instanceof ModuleOutput ||
-        isSignalGroupLike(value) ||
-        Array.isArray(value) ||
-        typeof value === 'number' ||
-        typeof value === 'string'
-    );
-}
 
 /** A config number from `min` to `max`, or `fallback` when absent. */
 function boundedNumber(

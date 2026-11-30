@@ -222,11 +222,9 @@ const DATTORRO_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Plucks in a big plate",
         code: r#"
-            const notes = $`c4 eb4 g4 bb4`
-            melody: $sine(notes)
+            melody: $sine(notes := $`c4 eb4 g4 bb4`)
               .amp($perc(notes, { decay: 0.2 }))
-              .dattorro({ decay: 3 })
-              .wet(2)
+              .dattorro({ decay: 3 }).wet(2)
         "#,
     }],
 };

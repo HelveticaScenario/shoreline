@@ -23,7 +23,8 @@ import {
 } from '../../../shared/dsl/signalSites';
 import electronAPI from '../../electronAPI';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import { dslWorker } from './dslWorker';
+import { dslAnalysis } from './dslAnalysis';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 /** A site the runtime resolved, its value tracked through edits by a decoration. */
 interface RuntimeFill {
@@ -46,9 +47,10 @@ let active: {
 const runtimeFills = new WeakMap<editor.ITextModel, RuntimeFill[]>();
 
 async function signalSites(model: editor.ITextModel): Promise<SignalSite[]> {
-    const { monaco, tables } = active!;
-    const worker = await dslWorker(monaco, model.uri);
-    return worker.getSignalSites(model.uri.toString(), await tables);
+    const analysis = dslAnalysis();
+    return analysis
+        ? analysis.getSignalSites(model.uri.toString(), await active!.tables)
+        : [];
 }
 
 function rangeOf(model: editor.ITextModel, site: SignalSite): Range {
@@ -210,7 +212,7 @@ export function registerOutputResolutionHints(monaco: Monaco): IDisposable {
     // its second request, so new fills are announced by registering afresh,
     // which always starts a new request.
     const register = () =>
-        monaco.languages.registerInlayHintsProvider('javascript', provider);
+        monaco.languages.registerInlayHintsProvider(PATCH_LANGUAGE, provider);
     let registration = register();
     active = {
         monaco,

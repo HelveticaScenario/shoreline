@@ -15,6 +15,7 @@ import {
 } from '../../../shared/builtinAssets';
 import { BUILTIN_DX7_VOICES } from '../../../shared/builtinDx7';
 import { type SyxFileVoices, voiceFragments } from '../../../shared/dx7Voice';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 /** Drag data type the file explorer sets to a file's `/`-rooted path. */
 export const WORKSPACE_PATH_MIME = 'application/x-shoreline-workspace-path';
@@ -302,7 +303,7 @@ export function registerWorkspacePathCompletionProvider(
         },
     };
     return monaco.languages.registerCompletionItemProvider(
-        'javascript',
+        PATCH_LANGUAGE,
         provider,
     );
 }

@@ -48,3 +48,19 @@ opt-level = 1
 inherits = "release"
 strip = "none"
 debug = 1
+
+# `yarn start` and `yarn build-native`: release speed within a few percent
+# (thin-local LTO across codegen units, no cross-crate LTO) with incremental
+# rebuilds. Never measure performance on it. On macOS `scripts/napi-build.mjs`
+# keeps its debug info in the object files, so a rebuild writes no `.dSYM`.
+[profile.dev-opt]
+inherits = "release"
+lto = false
+debug = "line-tables-only"
+incremental = true
+
+# `yarn build-native-test`: the quickest build that runs the test suites.
+[profile.quick]
+inherits = "dev"
+debug = false
+incremental = true
