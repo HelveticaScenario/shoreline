@@ -86,7 +86,7 @@
                 "@modular/core-openharmony-arm",
                 "@modular/core-wasm32-wasi"
             ],
-            "ignoreBinaries": ["build", "electron-rebuild"]
+            "ignoreBinaries": ["build", "electron-rebuild", "rustfmt"]
         }
     },
     "ignoreExportsUsedInFile": true,
