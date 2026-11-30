@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Result of analysing the cable adjacency graph: the per-module processing
 /// mode and a cache-efficient (producer-before-consumer) processing order.
-pub struct GraphAnalysis {
+pub(crate) struct GraphAnalysis {
     /// `Block` or `Sample` mode per module ID (cycle participants get `Sample`).
     pub modes: HashMap<String, ProcessingMode>,
     /// Module IDs in producer-before-consumer order. Cycle members are grouped
@@ -44,7 +44,7 @@ pub struct GraphAnalysis {
 /// from (one entry per cable; duplicates are tolerated). Producer IDs that
 /// are not also keys in `adjacency` are inserted as orphan `Block` nodes and
 /// still appear in `order`.
-pub fn analyze(adjacency: &HashMap<String, Vec<String>>) -> GraphAnalysis {
+pub(crate) fn analyze(adjacency: &HashMap<String, Vec<String>>) -> GraphAnalysis {
     let mut g: DiGraphMap<&str, ()> = DiGraphMap::new();
 
     for (consumer, producers) in adjacency {
@@ -90,7 +90,7 @@ pub fn analyze(adjacency: &HashMap<String, Vec<String>>) -> GraphAnalysis {
 /// `precision(module, port)` gives each output's declared precision. Membership
 /// only ever grows, so repeating the pass until nothing joins settles
 /// feedback cycles too.
-pub fn f64_readers(
+pub(crate) fn f64_readers(
     cables: &HashMap<String, Vec<CableSource>>,
     precision: impl Fn(&str, &str) -> OutputPrecision,
 ) -> HashSet<String> {
@@ -122,7 +122,7 @@ pub fn f64_readers(
 
 /// [`f64_readers`] for a patch whose modules have the types in
 /// `module_types`, with each output's precision from the module schemas.
-pub fn f64_modules(
+pub(crate) fn f64_modules(
     cables: &HashMap<String, Vec<CableSource>>,
     module_types: &HashMap<&str, &str>,
 ) -> HashSet<String> {

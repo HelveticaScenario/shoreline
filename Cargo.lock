@@ -701,7 +701,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1345,25 +1345,19 @@ dependencies = [
 name = "modular_core"
 version = "0.1.0"
 dependencies = [
- "arrayvec",
- "bumpalo",
  "criterion",
- "deserr",
- "fasteval",
- "lazy_static",
- "modular_derive",
- "napi",
- "napi-derive",
- "parking_lot",
- "paste",
- "regex",
+ "modular_dsp_common",
+ "modular_mod_core",
+ "modular_mod_drums",
+ "modular_mod_filters",
+ "modular_mod_fx",
+ "modular_mod_mi",
+ "modular_mod_utilities",
+ "modular_pattern",
+ "modular_runtime",
  "rustfft",
- "schemars",
  "serde",
  "serde_json",
- "simple-easing",
- "strum",
- "wide",
 ]
 
 [[package]]
@@ -1374,6 +1368,159 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.111",
+]
+
+[[package]]
+name = "modular_drums_dsp"
+version = "0.1.0"
+dependencies = [
+ "modular_dsp_common",
+ "wide",
+]
+
+[[package]]
+name = "modular_dsp_common"
+version = "0.1.0"
+dependencies = [
+ "arrayvec",
+]
+
+[[package]]
+name = "modular_filters_fx_dsp"
+version = "0.1.0"
+dependencies = [
+ "modular_dsp_common",
+ "wide",
+]
+
+[[package]]
+name = "modular_mi_dsp"
+version = "0.1.0"
+dependencies = [
+ "modular_dsp_common",
+]
+
+[[package]]
+name = "modular_mod_core"
+version = "0.1.0"
+dependencies = [
+ "arrayvec",
+ "bumpalo",
+ "deserr",
+ "modular_derive",
+ "modular_dsp_common",
+ "modular_filters_fx_dsp",
+ "modular_pattern",
+ "modular_runtime",
+ "rustfft",
+ "schemars",
+ "serde",
+ "serde_json",
+ "simple-easing",
+]
+
+[[package]]
+name = "modular_mod_drums"
+version = "0.1.0"
+dependencies = [
+ "deserr",
+ "modular_derive",
+ "modular_drums_dsp",
+ "modular_dsp_common",
+ "modular_runtime",
+ "paste",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "modular_mod_filters"
+version = "0.1.0"
+dependencies = [
+ "deserr",
+ "modular_derive",
+ "modular_dsp_common",
+ "modular_filters_fx_dsp",
+ "modular_mi_dsp",
+ "modular_runtime",
+ "paste",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "modular_mod_fx"
+version = "0.1.0"
+dependencies = [
+ "deserr",
+ "modular_derive",
+ "modular_dsp_common",
+ "modular_filters_fx_dsp",
+ "modular_runtime",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "modular_mod_mi"
+version = "0.1.0"
+dependencies = [
+ "deserr",
+ "modular_derive",
+ "modular_drums_dsp",
+ "modular_dsp_common",
+ "modular_mi_dsp",
+ "modular_runtime",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "modular_mod_utilities"
+version = "0.1.0"
+dependencies = [
+ "arrayvec",
+ "deserr",
+ "fasteval",
+ "modular_derive",
+ "modular_dsp_common",
+ "modular_runtime",
+ "paste",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "modular_pattern"
+version = "0.1.0"
+dependencies = [
+ "bumpalo",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "modular_runtime"
+version = "0.1.0"
+dependencies = [
+ "deserr",
+ "lazy_static",
+ "modular_derive",
+ "modular_dsp_common",
+ "napi",
+ "napi-derive",
+ "parking_lot",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "strum",
 ]
 
 [[package]]
@@ -2019,7 +2166,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -13,7 +13,7 @@ use serde_json::Value;
 
 /// Build a fully connected `Patch` from a `PatchGraph` for testing.
 /// Mirrors what the app does for a fresh patch with no prior state to transfer
-pub fn from_graph(
+pub(crate) fn from_graph(
     graph: &PatchGraph,
     sample_rate: f32,
     block_size: usize,
@@ -50,7 +50,7 @@ pub fn from_graph(
     }
 
     let mut patch = Patch::new();
-    patch.insert_modules(modules, sample_rate, block_size)?;
+    modular_core::insert_modules(&mut patch, modules, sample_rate, block_size)?;
     patch.rebuild_message_listeners();
     patch.connect_all();
     Ok(patch)
@@ -58,7 +58,7 @@ pub fn from_graph(
 
 /// `frames` samples of every output of `read`, by port, from a patch of
 /// `(id, module_type, params)` modules run one sample at a time.
-pub fn render_ports(
+pub(crate) fn render_ports(
     modules: Vec<(&str, &str, Value)>,
     sample_rate: f32,
     frames: usize,
@@ -101,7 +101,7 @@ pub fn render_ports(
 }
 
 /// The largest magnitude among `samples`; infinite if any is not finite.
-pub fn finite_peak(samples: &[f32]) -> f32 {
+pub(crate) fn finite_peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0f32, |peak, v| {
         if v.is_finite() {
             peak.max(v.abs())

@@ -36,7 +36,7 @@ function mapperExec(): string[] {
     // beside this one.
     return [
         process.execPath,
-        ...(app.isPackaged ? [] : [path.join(__dirname, 'main.js')]),
+        ...(app.isPackaged ? [] : [path.join(__dirname, 'main.cjs')]),
         `--${CONTENT_MAPPER_SWITCH}`,
     ];
 }
