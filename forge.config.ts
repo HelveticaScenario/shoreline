@@ -4,7 +4,7 @@ import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerRpm } from '@electron-forge/maker-rpm';
 // import { MakerFlatpak } from '@electron-forge/maker-flatpak';
-import { PublisherGithub } from '@electron-forge/publisher-github';
+import { PublisherGitHub } from '@electron-forge/publisher-github';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
@@ -99,7 +99,6 @@ const config: ForgeConfig = {
                 return {
                     hardenedRuntime: true,
                     entitlements,
-                    'entitlements-inherit': entitlements,
                     signatureFlags: 'library',
                 };
             },
@@ -307,7 +306,7 @@ const config: ForgeConfig = {
         // }),
     ],
     publishers: [
-        new PublisherGithub({
+        new PublisherGitHub({
             repository: {
                 owner: 'HelveticaScenario',
                 name: 'shoreline',

@@ -20,7 +20,7 @@ import * as os from 'os';
 const projectRoot = path.resolve(__dirname, '..');
 // In Node, the `electron` package exports the path of the Electron executable.
 const electronBin = require('electron') as unknown as string;
-const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.js');
+const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.cjs');
 
 export type TestFixtures = {
     electronApp: ElectronApplication;
@@ -35,7 +35,9 @@ export type TestFixtures = {
  *   test('my test', async ({ window }) => { ... });
  */
 export const test = base.extend<TestFixtures>({
-    electronApp: async ({}, use) => {
+    // Playwright requires an object-destructured first parameter for fixtures.
+    // oxlint-disable-next-line no-empty-pattern
+    electronApp: async ({}, provide) => {
         // Create a temp workspace directory so the app doesn't show the
         // "Open Folder" empty-state screen during tests.
         const tmpWorkspace = fs.mkdtempSync(
@@ -89,7 +91,7 @@ export const test = base.extend<TestFixtures>({
             ipcMain.handle('modular:fs:list-files', () => []);
         }, tmpWorkspace);
 
-        await use(app);
+        await provide(app);
         await app.close();
 
         // Clean up the temp workspace
@@ -97,7 +99,7 @@ export const test = base.extend<TestFixtures>({
         fs.rmSync(tmpUserData, { recursive: true, force: true });
     },
 
-    window: async ({ electronApp }, use) => {
+    window: async ({ electronApp }, provide) => {
         const window = await electronApp.firstWindow();
         // Wait for the renderer to be fully loaded
         await window.waitForLoadState('domcontentloaded');
@@ -109,7 +111,7 @@ export const test = base.extend<TestFixtures>({
         await window.waitForLoadState('domcontentloaded');
         // Give React time to mount and render the UI
         await window.waitForLoadState('networkidle');
-        await use(window);
+        await provide(window);
     },
 });
 
