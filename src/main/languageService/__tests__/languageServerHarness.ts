@@ -108,10 +108,37 @@ export async function startServer(): Promise<TestServer> {
         request: (method, params) => connection.sendRequest(method, params),
         async close() {
             session.close();
-            const exited = new Promise((resolve) => child.on('exit', resolve));
-            child.kill();
-            await exited;
-            fs.rmSync(root, { force: true, recursive: true });
+            if (child.exitCode === null && child.signalCode === null) {
+                const exited = new Promise<void>((resolve) =>
+                    child.once('exit', () => resolve()),
+                );
+                // Shut down over LSP so the server closes its content mapper
+                // subprocess before exiting; on Windows a hard kill leaves the
+                // mapper holding `root` open as its cwd (EPERM).
+                await Promise.race([
+                    connection
+                        .sendRequest('shutdown', null)
+                        .then(() => connection.sendNotification('exit', null))
+                        .catch(() => {}),
+                    new Promise((resolve) => setTimeout(resolve, 2000).unref()),
+                ]);
+                const clean = await Promise.race([
+                    exited.then(() => true),
+                    new Promise<boolean>((resolve) =>
+                        setTimeout(() => resolve(false), 2000).unref(),
+                    ),
+                ]);
+                if (!clean) {
+                    child.kill();
+                    await exited;
+                }
+            }
+            await fs.promises.rm(root, {
+                force: true,
+                maxRetries: 20,
+                recursive: true,
+                retryDelay: 100,
+            });
         },
     };
 }
