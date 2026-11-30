@@ -54,4 +54,4 @@ Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. T
 
 ## Audio-thread allocations
 
-`yarn build-native-alloc` builds the engine with an allocation detector that reports any heap allocation on the audio thread to stderr. See CLAUDE.md for how to read its output.
+`yarn build-native-alloc` builds the engine with an allocation detector that reports any heap allocation on the audio thread to stderr. See AGENTS.md for how to read its output.
