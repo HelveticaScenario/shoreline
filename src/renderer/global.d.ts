@@ -26,7 +26,7 @@ interface TestAPI {
         import('./keyframes/keyframesPanelController').KeyframesPanelController['snapshot']
     >;
     getAudioHealth: () => Promise<any>;
-    isClockRunning: () => boolean;
+    isEngineRunning: () => boolean;
     newUntitledFile: () => void;
     openEngineHealth: () => void;
     openModuleProfile: () => void;

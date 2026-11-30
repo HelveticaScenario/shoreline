@@ -575,7 +575,7 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { Synthesizer, cpuSupportsBuild, DEFAULT_PIANOROLL_HISTORY, deriveLaneCount, DeviceEvent, getReservedMemberNames, MAX_PIANOROLL_LANES, MAX_SHOWN_REPEAT, MAX_VIDEO_TAPS, MIN_PIANOROLL_HISTORY, noteVoltages, parseSyx, pianorollPattern, QueuedTrigger, referenceCategoriesJson, schemasJson, validatePatchGraph, VIDEO_HISTORY_LEN, BoundsKind, OutputPrecision, OutputType, ParamType, ReferenceCategory, ScopeMode, ScopeSplit, StereoMode } = nativeBinding
+const { Synthesizer, cpuSupportsBuild, DEFAULT_PIANOROLL_HISTORY, deriveLaneCount, DeviceEvent, getReservedMemberNames, MAX_PIANOROLL_LANES, MAX_SHOWN_REPEAT, MAX_VIDEO_TAPS, MIN_PIANOROLL_HISTORY, noteVoltages, parseSyx, pianorollPattern, QueuedTrigger, referenceCategoriesJson, schemasJson, StopOutcome, validatePatchGraph, VIDEO_HISTORY_LEN, BoundsKind, OutputPrecision, OutputType, ParamType, ReferenceCategory, ScopeMode, ScopeSplit, StereoMode } = nativeBinding
 export { Synthesizer }
 export { cpuSupportsBuild }
 export { DEFAULT_PIANOROLL_HISTORY }
@@ -592,6 +592,7 @@ export { pianorollPattern }
 export { QueuedTrigger }
 export { referenceCategoriesJson }
 export { schemasJson }
+export { StopOutcome }
 export { validatePatchGraph }
 export { VIDEO_HISTORY_LEN }
 export { BoundsKind }

@@ -158,7 +158,7 @@ function App() {
         keyframesController,
         mixer,
     });
-    const { isClockRunning, patchUi } = patch;
+    const { isEngineRunning, patchUi } = patch;
     useEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
@@ -193,12 +193,12 @@ function App() {
         keyframesController.setCodeStyle(codeStyle);
     }, [eqController, keyframesController, codeStyle]);
     useEffect(() => {
-        keyframesController.setPlaying(isClockRunning);
-        if (!isClockRunning) {
+        keyframesController.setPlaying(isEngineRunning);
+        if (!isEngineRunning) {
             eqController.onStopped();
             mixer.meters.silence();
         }
-    }, [eqController, keyframesController, mixer, isClockRunning]);
+    }, [eqController, keyframesController, mixer, isEngineRunning]);
     useEffect(() => () => eqController.dispose(), [eqController]);
     useEffect(() => () => keyframesController.dispose(), [keyframesController]);
 
@@ -226,7 +226,7 @@ function App() {
                 view.decorationIndex !== null &&
                 (view.pianoroll?.kind === 'signal' || view.pianoroll?.trace),
         ),
-        running: isClockRunning,
+        running: isEngineRunning,
     });
 
     // An output device change that stopped playback leaves the editor in
@@ -234,7 +234,7 @@ function App() {
     const onDeviceNotice = useEffectEvent(
         (notice: { stopped: boolean; recordingStopped: boolean }) => {
             if (notice.stopped) {
-                void patch.stop();
+                patch.markStopped();
             }
             if (notice.recordingStopped) {
                 recording.markStopped();
@@ -259,7 +259,7 @@ function App() {
         openWorkspace: () => void fileActions.switchWorkspace(),
         save: () => void fileActions.save(),
         showCommandPalette: () => setIsPaletteOpen(true),
-        stop: () => void patch.stop(),
+        stop: (trigger) => void patch.stop(trigger),
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
     });
@@ -269,7 +269,7 @@ function App() {
         eqController,
         keyframesController,
         getLastResult: patch.getLastResult,
-        isClockRunning,
+        isEngineRunning,
         mixer,
         openEngineHealth: () => setIsEngineHealthOpen(true),
         openModuleProfile: () => setIsModuleProfileOpen(true),
@@ -286,9 +286,9 @@ function App() {
             <header className="app-header">
                 <TransportDisplay onToggleLink={toggleLink} />
                 <AudioControls
-                    isRunning={isClockRunning}
+                    isRunning={isEngineRunning}
                     isRecording={recording.isRecording}
-                    onStop={patch.stop}
+                    onStop={() => void patch.stop()}
                     onStartRecording={recording.start}
                     onStopRecording={recording.stop}
                     onUpdatePatch={() => patch.submit()}
@@ -309,7 +309,7 @@ function App() {
                 onClose={() => setIsModuleProfileOpen(false)}
             />
             <AudioPanicDialog />
-            <AudioDeviceBanner playing={isClockRunning} />
+            <AudioDeviceBanner playing={isEngineRunning} />
             <CommandPalette
                 open={isPaletteOpen}
                 onOpenChange={setIsPaletteOpen}
