@@ -282,28 +282,34 @@ impl crate::types::PatchUpdateHandler for Convolve {
         if prepared.as_ref().is_some_and(|p| p.spare.is_empty()) {
             return;
         }
-        if let Some(ir) = state.current.take() {
-            let slot = state
-                .tails
-                .iter()
-                .position(Option::is_none)
-                .or_else(|| {
-                    (0..TAILS).min_by_key(|&i| state.tails[i].as_ref().map_or(0, |t| t.remaining))
-                })
-                .unwrap_or(0);
-            // A free slot leaves its retired entry alone: that may hold a
-            // finished tail moved there above.
-            if let Some(evicted) = state.tails[slot].take() {
-                retired[slot] = Some(evicted);
+        if state.current.is_some() {
+            // A tail to cut goes to the params, so only a slot whose retired
+            // entry is free can take the playing response; with none, it
+            // keeps playing.
+            let Some(slot) = state.tails.iter().position(Option::is_none).or_else(|| {
+                (0..TAILS)
+                    .filter(|&i| retired[i].is_none())
+                    .min_by_key(|&i| state.tails[i].as_ref().map_or(0, |t| t.remaining))
+            }) else {
+                return;
+            };
+            // A free slot's retired entry may hold a finished tail moved there
+            // above; only a cut tail goes in, and only to a free entry.
+            if let Some(cut) = state.tails[slot].take() {
+                retired[slot] = Some(cut);
             }
-            state.tails[slot] = Some(Tail {
-                engine: std::mem::take(&mut state.engine),
-                remaining: ir.len,
-                ir,
-            });
+            if let Some(ir) = state.current.take() {
+                state.tails[slot] = Some(Tail {
+                    engine: std::mem::take(&mut state.engine),
+                    remaining: ir.len,
+                    ir,
+                });
+            }
         }
         if let Some(prepared) = prepared {
-            state.engine = std::mem::take(&mut prepared.spare);
+            // Swapped rather than assigned, so whatever `engine` held goes
+            // to the params instead of being dropped here.
+            std::mem::swap(&mut state.engine, &mut prepared.spare);
             state.current = Some(Arc::clone(&prepared.ir));
         }
     }

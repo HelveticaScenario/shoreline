@@ -203,6 +203,23 @@ fn a_silent_tail_is_retired() {
     assert_eq!(third.params.retired.0.iter().flatten().count(), 1);
 }
 
+/// A change that reuses the slot a finished tail just left keeps that
+/// tail in the params.
+#[test]
+fn a_change_keeps_a_just_retired_tail() {
+    let mut first = make(params(1), &wav_data(delayed_impulse(100)));
+    let mut second = update(&mut first, build(params(1), &wav_data(delayed_impulse(10))));
+    for _ in 0..200 {
+        step(&mut second, 0.0);
+    }
+    let third = update(
+        &mut second,
+        build(params(1), &wav_data(delayed_impulse(20))),
+    );
+    assert_eq!(third.params.retired.0.iter().flatten().count(), 1);
+    assert_eq!(third.state.tails.iter().flatten().count(), 1);
+}
+
 /// With every slot ringing, another change cuts the tail closest to silence
 /// and keeps the rest.
 #[test]
