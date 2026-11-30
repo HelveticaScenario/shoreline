@@ -5,6 +5,7 @@ import { BUILTIN_DX7_VOICES } from '../../shared/builtinDx7';
 /** The bundled files of each kind, by path. */
 const BUILTIN_PATHS: Record<AssetKind, ReadonlySet<string>> = {
     wav: new Set(BUILTIN_WAVETABLES.map((asset) => asset.path)),
+    nam: new Set(),
     image: new Set(),
     video: new Set(),
     syx: new Set(BUILTIN_DX7_VOICES.map((voice) => voice.path)),
@@ -12,6 +13,7 @@ const BUILTIN_PATHS: Record<AssetKind, ReadonlySet<string>> = {
 
 const EXAMPLE_PATHS: Record<AssetKind, string> = {
     wav: '/wavs/kick.wav',
+    nam: '/captures/amp.nam',
     image: '/pictures/photo.png',
     video: '/clips/loop.mp4',
     syx: '/dx7/rom1a.syx',
