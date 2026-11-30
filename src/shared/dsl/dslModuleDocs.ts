@@ -19,7 +19,7 @@ const DELAY: FunctionDoc = {
             'A delay line whose echoes feed back into it. It returns only the echoes, so mix the dry signal back in for a classic echo.',
         examples: [
             {
-                code: "const src = $saw('c3')\necho: $mix([src, $delay(src, 0.25, { feedback: 3 })])",
+                code: "echo: $mix([\n  src := $saw('c3'),\n  $delay(src, 0.25, { feedback: 3 }),\n])",
                 title: 'Echoes beside the dry signal',
             },
             {

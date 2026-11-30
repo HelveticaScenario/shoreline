@@ -1,0 +1,3 @@
+kind: New
+body: 'Name a value where you first write it with `:=`, and use the name later in the patch: `` $sine(seq := $`c e g`).amp($perc(seq)) ``. Add a type with `seq: Pattern := …`. A name belongs to the block it is written in: a function body, an `if` branch, a loop body, or one side of `?:`, `&&`, `||` or `??`. The guide''s new chapter, The Shoreline language, covers this and using a track''s name in other tracks, for a sidechain or to send to a bus.'
+time: 2026-11-28T23:49:44.03943-05:00

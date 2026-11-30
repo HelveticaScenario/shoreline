@@ -1,5 +1,5 @@
 /**
- * Tests for `ui: true` EQ panel emission: the panel defs beside the patch,
+ * Tests for EQ panel emission: the panel defs beside the patch,
  * their source anchors, and the headless spectrum scopes inside it.
  */
 
@@ -26,13 +26,13 @@ function textAt(source: string, loc: { line: number; column: number }) {
 }
 
 describe('eq panels', () => {
-    test('ui: true emits a panel anchored at the $eq callee', () => {
+    test('a panel sits at each $eq callee unless ui: false', () => {
         const source = `const sig = $saw('c2')
 out: $eq(sig, {
     sections: [{ type: 'lowShelf', freq: '150hz', gain: 3 }],
-    ui: true,
+    adaptiveQ: false,
 })
-out2: $eq(sig, { sections: [{ freq: 0 }] })`;
+out2: $eq(sig, { sections: [{ freq: 0 }], ui: false })`;
         const result = exec(source);
         expect(result.eqPanels).toHaveLength(1);
         const [panel] = result.eqPanels;
@@ -46,7 +46,6 @@ out2: $eq(sig, { sections: [{ freq: 0 }] })`;
             (m) => m.id === panel.moduleId,
         )!;
         expect(module.moduleType).toBe('$eq');
-        expect(module.params.ui).toBe(true);
 
         const key =
             `${panel.zoneLocation!.line}:${panel.zoneLocation!.column}` as const;
@@ -115,9 +114,9 @@ out2: $eq(sig, { sections: [{ freq: 0 }] })`;
         }
     });
 
-    test('no ui, no panels or feeds', () => {
+    test('ui: false, no panels or feeds', () => {
         const result = exec(
-            `out: $eq($saw('c2'), { sections: [{ freq: 0 }] })`,
+            `out: $eq($saw('c2'), { sections: [{ freq: 0 }], ui: false })`,
         );
         expect(result.eqPanels).toEqual([]);
         expect(

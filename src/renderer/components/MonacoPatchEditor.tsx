@@ -18,6 +18,7 @@ import { useEditorInstance } from './patchEditor/useEditorInstance';
 import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
+import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
 export interface PatchEditorProps {
     value: string;
@@ -138,7 +139,7 @@ export function MonacoPatchEditor({
                     height="100%"
                     path={formatPath(currentFile)}
                     language={
-                        currentFile.endsWith('.json') ? 'json' : 'javascript'
+                        currentFile.endsWith('.json') ? 'json' : PATCH_LANGUAGE
                     }
                     theme={monacoThemeId}
                     defaultValue={value}

@@ -21,6 +21,7 @@ import {
     moduleToReferenceEntry,
 } from '../../shared/dsl/referenceDocs';
 import { GLOBAL_ENTRIES } from '../../shared/dsl/globalDocs';
+import { CLOCK_GLOBAL, CLOCK_MODULE } from '../../shared/dsl/libTypeNames';
 import './DocsPanel.css';
 
 /** The pages that browse reference entries. */
@@ -171,9 +172,11 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
     const [filters, setFilters] = useState(NO_FILTERS);
     const [guideChapter, setGuideChapter] = useState('welcome');
     const [moduleEntries, setModuleEntries] = useState<ReferenceEntry[]>([]);
-    // A fresh object per reveal, so revealing the same type again scrolls back to it.
-    const [revealedType, setRevealedType] = useState<{
-        name: DslTypeName;
+    // The element to scroll to on its page. A fresh object per reveal, so
+    // revealing the same entry again scrolls back to it.
+    const [revealed, setRevealed] = useState<{
+        id: string;
+        page: Page;
     } | null>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const [expandedTypes, setExpandedTypes] = useState(new Set<DslTypeName>());
@@ -183,12 +186,23 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
         electronAPI
             .getSchemas()
             .then((schemaList) => {
-                // Modules named with a leading `_` are internal; hide them from user-facing docs
+                // Modules named with a leading `_` are internal; hide them
+                // from user-facing docs. The clock is read as `$clock`.
+                const clock = schemaList.find((e) => e.name === CLOCK_MODULE);
                 setModuleEntries(
                     [
                         ...schemaList
                             .filter((e) => !e.name.startsWith('_'))
                             .map(moduleToReferenceEntry),
+                        ...(clock
+                            ? [
+                                  {
+                                      ...moduleToReferenceEntry(clock),
+                                      name: CLOCK_GLOBAL,
+                                      signature: CLOCK_GLOBAL,
+                                  },
+                              ]
+                            : []),
                         ...dslModules(schemaList).map(functionToReferenceEntry),
                     ].sort(byName),
                 );
@@ -199,7 +213,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
     // Opens the types page at a type, expanded
     const handleTypeClick = (typeName: DslTypeName) => {
         setActivePage('types');
-        setRevealedType({ name: typeName });
+        setRevealed({ id: `type-${typeName}`, page: 'types' });
         setExpandedTypes((prev) => new Set(prev).add(typeName));
     };
 
@@ -214,6 +228,9 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
             if (isDslType(name)) {
                 handleTypeClick(name);
             }
+        } else if (target?.symbolType === 'video') {
+            setActivePage('video');
+            setRevealed({ id: `video-${name}`, page: 'video' });
         } else if (target) {
             const page = target.symbolType === 'global' ? 'globals' : 'modules';
             setActivePage(page);
@@ -237,13 +254,13 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
         });
     };
 
-    // Scroll to selected type when it changes
+    // Scroll to the revealed entry when it changes
     useEffect(() => {
         const container = contentRef.current;
-        if (!container || !revealedType || activePage !== 'types') {
+        if (!container || !revealed || activePage !== revealed.page) {
             return;
         }
-        const element = document.getElementById(`type-${revealedType.name}`);
+        const element = document.getElementById(revealed.id);
         if (element) {
             // Scroll the docs pane alone; the app containers around it must not move.
             const offset =
@@ -254,7 +271,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
                 top: container.scrollTop + offset,
             });
         }
-    }, [revealedType, activePage]);
+    }, [revealed, activePage]);
 
     const renderContent = () => {
         switch (activePage) {
@@ -274,9 +291,9 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
                     <div>
                         <h2>Type Reference</h2>
                         <p className="types-intro">
-                            These are the core types used in the modular DSL.
-                            Click on any type name throughout the documentation
-                            to navigate to its definition.
+                            Every type the DSL's functions take or return. Click
+                            a type name anywhere in the docs, or Go to
+                            Definition on one in the editor, to come here.
                         </p>
 
                         <div className="types-grid">

@@ -41,8 +41,7 @@ const LPF_SK_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Screaming acid line",
             code: r#"
-                const seq = $`c2 c2 [eb2 c3] g1`
-                melody: $saw(seq).lpfSk(
+                melody: $saw(seq := $`c2 c2 [eb2 c3] g1`).lpfSk(
                   $perc(seq, { decay: 0.25 }).range('c3', 'c7'),
                   4.2,
                 )

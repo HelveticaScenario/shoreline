@@ -1,5 +1,14 @@
 import type { ScopeStats } from '@modular/core';
+import type {
+    PianorollDef,
+    PianorollLiveState,
+} from '../../shared/dsl/pianorollTypes';
+import type { TransportSnapshot } from '../../shared/ipcTypes';
+import type { ScopeView } from '../types/editor';
 import { drawOscilloscope, readScopeColors } from './oscilloscope';
+import { drawPianoroll, readRollColors } from './pianoroll/drawPianoroll';
+import { chromeOf } from './pianoroll/pianorollChrome';
+import { patternFrame, signalFrame } from './pianoroll/pianorollFrame';
 
 /** One poll of the engine's scope buffers, by buffer key. */
 export type ScopeFrames = Map<
@@ -13,13 +22,84 @@ export type ScopeFrames = Map<
  */
 export class ScopeCanvases {
     private readonly canvases = new Map<string, HTMLCanvasElement>();
+    /** The piano rolls among the views, by canvas key. */
+    private pianorolls = new Map<string, PianorollDef>();
+    /** Each roll's last drawing, so a roll redraws when resized while frozen. */
+    private readonly lastDrawn = new Map<string, () => void>();
+
+    /** Take the running patch's views, so its piano roll canvases draw notes. */
+    setViews(views: ScopeView[]): void {
+        this.pianorolls = new Map(
+            views.flatMap((view) =>
+                view.pianoroll ? [[view.key, view.pianoroll] as const] : [],
+            ),
+        );
+    }
+
+    /**
+     * Draw the piano rolls: a pattern's at the clock's position, a signal's
+     * from what its `_pianoroll` last published, as is a traced pattern's
+     * trace.
+     */
+    drawPianorolls(
+        transport: TransportSnapshot,
+        moduleStates: Record<string, unknown> | null,
+    ): void {
+        if (this.pianorolls.size === 0) {
+            return;
+        }
+        const colors = readRollColors();
+        for (const [key, def] of this.pianorolls) {
+            const canvas = this.canvases.get(key);
+            if (!canvas) {
+                continue;
+            }
+            // An untraced pattern roll's module is its `$cycle`, which
+            // publishes nothing a roll reads.
+            const recorded = def.kind === 'signal' || def.trace;
+            const live = (
+                recorded ? moduleStates?.[def.moduleId] : undefined
+            ) as PianorollLiveState | undefined;
+            let frame;
+            if (def.kind === 'pattern') {
+                frame = patternFrame(
+                    def,
+                    transport.bar + transport.barPhase,
+                    live,
+                );
+            } else {
+                if (!live) {
+                    continue;
+                }
+                frame = signalFrame(def, live);
+            }
+            const options = {
+                beatsPerBar: transport.timeSigNumerator,
+                color: def.color,
+                colors,
+            };
+            const shown = frame;
+            const draw = () => {
+                chromeOf(canvas)?.update(shown);
+                drawPianoroll(canvas, shown, options);
+            };
+            draw();
+            this.lastDrawn.set(key, draw);
+        }
+    }
 
     readonly register = (key: string, canvas: HTMLCanvasElement): void => {
         this.canvases.set(key, canvas);
+        const chrome = chromeOf(canvas);
+        if (chrome) {
+            chrome.onResize = () =>
+                requestAnimationFrame(() => this.lastDrawn.get(key)?.());
+        }
     };
 
     readonly unregister = (key: string): void => {
         this.canvases.delete(key);
+        this.lastDrawn.delete(key);
     };
 
     draw(frames: ScopeFrames): void {

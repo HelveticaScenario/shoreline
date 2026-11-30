@@ -46,7 +46,7 @@ if (shipped.length === 0) {
     console.error(
         'This PR changes shipped code but touches no changelog entry.\n' +
             'Add one with `yarn changelog:new`, or edit the pending entry in\n' +
-            '.changes/unreleased/ for an unreleased feature (see CLAUDE.md,\n' +
+            '.changes/unreleased/ for an unreleased feature (see AGENTS.md,\n' +
             '"Changelog"), or\n' +
             'label the PR `no-changelog` if users will not notice the change.',
     );

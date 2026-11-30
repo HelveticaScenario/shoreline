@@ -198,8 +198,7 @@ const ADSR_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Plucky filter envelope",
             code: r#"
-                const notes = $`c3 eb3 g3 bb3`
-                melody: $saw(notes).lpf(
+                melody: $saw(notes := $`c3 eb3 g3 bb3`).lpf(
                   $adsr(notes, { decay: 0.2 }).range('c4', 'c7'),
                   2,
                 )

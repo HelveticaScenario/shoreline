@@ -23,9 +23,10 @@ import {
 import { jsDocComment } from './jsDoc';
 import {
     BUS_TRACK_OPTIONS,
+    PIANOROLL_OPTIONS,
     TRACK_OPTIONS,
-    renderTrackOptionsJsDocList,
-    renderTrackOptionsMembers,
+    renderOptionsJsDocList,
+    renderOptionMembers,
 } from '../../shared/dsl/trackOptions';
 import { EXPERIMENTAL_NOTICE } from '../../shared/dsl/experimental';
 import { ALIGNMENT_MODES } from './alignmentModes';
@@ -47,6 +48,15 @@ import {
     chainDeclaration,
     parseDeclaration,
 } from '../../shared/dsl/tsDeclaration';
+
+import { KEYFRAME_DECLARATIONS } from './keyframeTypes';
+import {
+    CHAINED_SUFFIX,
+    CLOCK_GLOBAL,
+    CLOCK_MODULE,
+    chainedOutputsTypeName,
+    multiOutputInterfaceName,
+} from '../../shared/dsl/libTypeNames';
 
 const BASE_LIB_SOURCE = `
 /** The **\`console\`** object provides access to the debugging console (e.g., the Web console in Firefox). */
@@ -377,6 +387,7 @@ type PhaseWarp = PhaseWarpDescriptor & {
   pipe<T>(pipeFn: (self: PhaseWarp) => T): T;
 };
 
+${KEYFRAME_DECLARATIONS}
 /**
  * A scale for \`$enosc\`'s \`scale\` param. Create one with a
  * \`$enosc.scale.*\` helper — do not construct directly.
@@ -681,7 +692,7 @@ type SendLevel = Poly<Signal> & { readonly active?: never };
  * mixer. Its name, mute, solo and channels come from its label.
  */
 interface TrackOptions {
-${renderTrackOptionsMembers(TRACK_OPTIONS)}
+${renderOptionMembers(TRACK_OPTIONS)}
 }
 
 /**
@@ -689,7 +700,7 @@ ${renderTrackOptionsMembers(TRACK_OPTIONS)}
  * \`sends\`, since a bus cannot send to another bus.
  */
 interface BusTrackOptions {
-${renderTrackOptionsMembers(BUS_TRACK_OPTIONS)}
+${renderOptionMembers(BUS_TRACK_OPTIONS)}
 }
 
 /** Options of a scope, from \`.scope()\`. */
@@ -704,6 +715,11 @@ interface ScopeConfig {
   range?: [number, number];
   /** Draw each lane in its own scope instead of overlaying them: 'vertical' stacks them top to bottom, 'horizontal' fits them side by side */
   split?: 'vertical' | 'horizontal';
+}
+
+/** Options of a piano roll, from \`.pianoroll()\`. */
+interface PianorollConfig {
+${renderOptionMembers(PIANOROLL_OPTIONS)}
 }
 
 /**
@@ -724,14 +740,6 @@ class Track<S = Collection> {
    */
   scope(config?: ScopeConfig): this;
 }
-
-/**
- * What a track label's name reads as in the rest of the patch: the track's
- * final signal, which \`sends\` also takes when the track is a bus, and
- * label suffixes name when it is a group.
- * @internal
- */
-declare function __trackBinding<T>(value: T): 0 extends 1 & T ? TrackTap : [T] extends [BusRooted | Track<BusRooted>] ? BusTap : [T] extends [GroupRooted | Track<GroupRooted>] ? GroupTap : TrackTap;
 
 /**
  * Every signal in a patch: an ordered set of lanes, one voice each, with
@@ -798,6 +806,19 @@ class BaseCollection<Plain = Collection, Ranged = CollectionWithRange> {
   scope(config?: ScopeConfig): this;
 
   /**
+   * Draw the notes this signal plays as a piano roll under the call, with
+   * the chords it plays named. A pattern's roll scrolls with the playhead in
+   * the middle, the notes to come included; any other signal's scrolls
+   * through the last \`history\` bars.
+   *
+   * Options:
+${renderOptionsJsDocList(PIANOROLL_OPTIONS)}
+   * @param config Piano roll options ({@link PianorollConfig})
+   * @example lead: $saw($\`<c3:M7 a2:m7 d3:m9 g2:7^1>\`.pianoroll()).amp(0.3)
+   */
+  pianoroll(config?: PianorollConfig): this;
+
+  /**
    * How this signal mixes into its track. A track is heard once its
    * statement is labelled: the label names it and sets its mute, solo and
    * channels (\`_name\` mutes, \`S_name\` solos, \`S__name\` does both, \`name$2\` plays on channels
@@ -806,7 +827,7 @@ class BaseCollection<Plain = Collection, Ranged = CollectionWithRange> {
    * track's final signal in the rest of the patch.
    *
    * Options:
-${renderTrackOptionsJsDocList(TRACK_OPTIONS)}
+${renderOptionsJsDocList(TRACK_OPTIONS)}
    * @param options Track options ({@link TrackOptions})
    * @example lead: $sine('c4').track({ gain: 2.5, pan: -2 })
    * @example
@@ -1055,7 +1076,7 @@ class BusSignal extends BaseCollection<BusSignal, RangedBusSignal> {
    * How the bus mixes into its track.
    *
    * Options:
-${renderTrackOptionsJsDocList(BUS_TRACK_OPTIONS)}
+${renderOptionsJsDocList(BUS_TRACK_OPTIONS)}
    * @param options Track options ({@link BusTrackOptions})
    * @example
    * verb: $bus().plate().track({ gain: 3 })
@@ -1406,13 +1427,6 @@ function buildTreeFromSchemas(schemas: Schemas): NamespaceNode {
     return root;
 }
 
-function capitalizeName(name: string): string {
-    if (!name) {
-        return name;
-    }
-    return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
 /**
  * The type of a single output: ranged when its range is declared or set by
  * the module's own params. One whose range follows its inputs is ranged only
@@ -1525,53 +1539,11 @@ function renderRangedChainMethod(
 export const PATTERN_TYPES = ['Pattern', 'ScalePattern'] as const;
 
 /**
- * The multi-output interface of `moduleSchema` as the type checker names it:
- * qualified by the namespaces the module is declared in. `_clock` is declared
- * at the top level.
- */
-export function qualifiedMultiOutputInterfaceName(moduleSchema: {
-    name: string;
-}): string {
-    const namespaces = moduleSchema.name
-        .split('.')
-        .filter((p: string) => p.length > 0)
-        .slice(0, -1);
-    return [...namespaces, getMultiOutputInterfaceName(moduleSchema)].join('.');
-}
-
-/**
  * `type` as a chain from a receiver gives it: the receiver's own plain or
  * ranged type for a collection, anything else unchanged.
  */
 function receiverType(type: string, plain: string, ranged: string): string {
     return { Collection: plain, CollectionWithRange: ranged }[type] ?? type;
-}
-
-/** Appended to a multi-output interface's name for its chained form. */
-const CHAINED_SUFFIX = 'Of';
-
-/**
- * The qualified name of the type a multi-output module's chain method
- * returns: the signal it was chained from with the module's outputs, each
- * typed as that signal too, so a chain from a bus or group stays one
- * through any output.
- */
-export function chainedOutputsTypeName(moduleSchema: { name: string }): string {
-    return `${qualifiedMultiOutputInterfaceName(moduleSchema)}${CHAINED_SUFFIX}`;
-}
-
-/**
- * Generate interface name for multi-output modules
- */
-function getMultiOutputInterfaceName(moduleSchema: { name: string }): string {
-    const parts = moduleSchema.name
-        .split('.')
-        .filter((p: string) => p.length > 0);
-    const baseName = parts[parts.length - 1];
-    const baseNameWithoutPrefix = baseName.startsWith('$')
-        ? baseName.slice(1)
-        : baseName;
-    return `${capitalizeName(baseNameWithoutPrefix)}Outputs`;
 }
 
 /**
@@ -1593,7 +1565,7 @@ function generateMultiOutputInterface(
     const cvOutput = chooseOutput(outputs, 'cv');
     const baseType = getOutputType(outputs.find((o) => o.name === cvOutput)!);
 
-    const interfaceName = getMultiOutputInterfaceName(moduleSchema);
+    const interfaceName = multiOutputInterfaceName(moduleSchema);
     // Chained from a bus or group, the module and each output keep the
     // receiver's own type.
     const chained = (type: string) => receiverType(type, 'Plain', 'Ranged');
@@ -1647,7 +1619,7 @@ function getFactoryReturnType(moduleSchema: Schema): string {
         return getOutputType(outputs[0]);
     }
 
-    return getMultiOutputInterfaceName(moduleSchema);
+    return multiOutputInterfaceName(moduleSchema);
 }
 
 /**
@@ -2093,7 +2065,7 @@ export function generateDSL(schemas: Schemas): string {
     // Because the _clock factory is filtered from userFacingSchemas, its multi-output
     // Interface won't have been generated by renderTree. Generate it here
     // So that `$clock` has a proper type.
-    const clockSchema = schemas.find((s) => s.name === '_clock');
+    const clockSchema = schemas.find((s) => s.name === CLOCK_MODULE);
     if (clockSchema) {
         const clockInterface = generateMultiOutputInterface(clockSchema, '');
         if (clockInterface.length > 0) {
@@ -2103,7 +2075,7 @@ export function generateDSL(schemas: Schemas): string {
         lines.push('');
         lines.push('/** Global clock module running at 120 BPM by default. */');
         const clockReturnType = getFactoryReturnType(clockSchema);
-        lines.push(`export const $clock: ${clockReturnType};`);
+        lines.push(`export const ${CLOCK_GLOBAL}: ${clockReturnType};`);
     }
 
     if (schemas.some((s) => s.name === '$enosc')) {
@@ -2111,18 +2083,16 @@ export function generateDSL(schemas: Schemas): string {
         lines.push(...renderEnoscNamespace(schemas));
     }
 
-    const signalSchema = schemas.find((s) => s.name === '$signal');
-    if (signalSchema) {
+    // The live input is a `$signal`; its type is the one its docs show.
+    if (schemas.some((s) => s.name === '$signal')) {
         lines.push('');
-        const signalReturnType = getFactoryReturnType(signalSchema);
-        lines.push(
-            '/** Live audio input in stereo lanes: input channels 1 and 2 are the first lane, 3 and 4 the second, and an odd last channel sits in the centre. */',
-        );
-        lines.push(`export const $input: Readonly<${signalReturnType}>;`);
-        lines.push(
-            '/** Live audio input, one mono lane per input channel on the current device. */',
-        );
-        lines.push(`export const $inputMono: Readonly<${signalReturnType}>;`);
+        for (const name of ['$input', '$inputMono']) {
+            const entry = GLOBAL_ENTRIES.find((e) => e.name === name)!;
+            lines.push(
+                ...jsDocComment(renderDocContentJsDoc(entry.docs, name), ''),
+            );
+            lines.push(`export const ${name}: ${entry.returns!.type};`);
+        }
     }
 
     lines.push('');
