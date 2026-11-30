@@ -58,9 +58,13 @@ fn build(
             )
         });
     let mut patch = Patch::new();
-    patch
-        .insert_modules(specs.collect::<Vec<_>>(), SAMPLE_RATE, block_size)
-        .expect("modules construct");
+    modular_core::insert_modules(
+        &mut patch,
+        specs.collect::<Vec<_>>(),
+        SAMPLE_RATE,
+        block_size,
+    )
+    .expect("modules construct");
     patch.rebuild_message_listeners();
     patch.connect_all();
     patch

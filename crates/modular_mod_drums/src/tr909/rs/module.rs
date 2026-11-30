@@ -1,0 +1,170 @@
+use std::ops::Range;
+
+use super::*;
+use modular_runtime::module_docs::{DocExample, ModuleDocs};
+use modular_runtime::reference_category::ReferenceCategory;
+
+/// The inputs every lane of the rim shot reads.
+struct RsInputs<I> {
+    trigger: I,
+}
+
+impl<I: Input> LaneInputs<RimDrum> for RsInputs<I> {
+    type Lane = Voices<Rim>;
+
+    fn voices(lane: &mut Voices<Rim>) -> &mut Voices<Rim> {
+        lane
+    }
+
+    #[inline(always)]
+    fn inputs(&self, lane: usize, _: &mut Voices<Rim>) -> (f32, ()) {
+        (self.trigger.at(lane), ())
+    }
+}
+
+#[derive(Default)]
+struct RsState {
+    shared: RimShared,
+    groups: Groups<RimDrum>,
+}
+
+#[params]
+#[derive(Clone, Deserr, JsonSchema, Connect, LaneCount, BlockInputs)]
+#[serde(rename_all = "camelCase")]
+#[deserr(rename_all = camelCase, deny_unknown_fields)]
+struct Rs909Params {
+    #[input("rising edges strike the rim", type = trig)]
+    trigger: PolySignal,
+    #[input(
+        "how hard the hit lands, read at each strike: up to twice as loud at 5 V",
+        type = control,
+        default = 0.0,
+        range = (0.0, 5.0),
+    )]
+    #[deserr(default)]
+    accent: Option<PolySignal>,
+    #[input(
+        "start every hit from rest, fading out one still sounding over 2 ms; off, each hit builds on the last, as on the 909"
+    )]
+    #[serde(default)]
+    #[deserr(default)]
+    restart: bool,
+}
+
+#[derive(Outputs, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Rs909Outputs {
+    #[output("output", "drum output; an unaccented hit peaks near ±5 V", type = cv, default, range = (-10.0, 10.0))]
+    sample: PolyOutput,
+}
+
+const RS909_DOCS: ModuleDocs = ModuleDocs {
+    summary: "TR-909 rim shot",
+    description: "The 909's rim shot: a short, sharp, metallic click, for ticking \
+                  syncopation over a kick.",
+    categories: &[ReferenceCategory::Drum],
+    sections: &[],
+    examples: &[DocExample {
+        title: "Ticking rim shots",
+        code: r#"
+            kick: $tr909.kick($`c*4`)
+            rimShot: $tr909.rimShot($`~ c ~ c c ~ ~ c`)
+        "#,
+    }],
+};
+
+#[module(
+    name = "$tr909.rimShot",
+    docs = RS909_DOCS,
+    has_init,
+    patch_update,
+    args(trigger),
+    block
+)]
+pub(crate) struct Rs909 {
+    outputs: Rs909Outputs,
+    params: Rs909Params,
+    state: RsState,
+    lane_state: Box<[Voices<Rim>]>,
+}
+
+impl Rs909 {
+    fn init(&mut self, sample_rate: f32) {
+        self.state.groups = Groups::new();
+        self.state.shared = RimShared::new(sample_rate);
+    }
+
+    fn update(&mut self, _sample_rate: f32) {
+        let lanes = self.lane_count();
+        let p = &self.params;
+        let inputs = [
+            Live::new(&p.trigger),
+            Live::or(&p.accent, Rs909Params::ACCENT_DEFAULT),
+        ];
+        let out = &mut self.outputs.sample;
+        self.state.tick(
+            &mut self.lane_state[..lanes],
+            p.restart,
+            inputs,
+            |lane, v| out.set(lane, v),
+        );
+    }
+
+    fn process_block(
+        &mut self,
+        outputs: &mut Rs909BlockOutputs,
+        range: Range<usize>,
+        _sample_rate: f32,
+    ) -> Option<()> {
+        let lanes = self.lane_count();
+        let p = &self.params;
+        let mut scratch = Default::default();
+        let Rs909ParamsBlockInputs { trigger, accent } =
+            p.block_inputs(range.clone(), lanes, &mut scratch)?;
+        let lane_state = &mut self.lane_state[..lanes];
+        each_slot(
+            &mut outputs.sample,
+            range,
+            [trigger, accent],
+            |inputs, mut slot| {
+                self.state
+                    .tick(lane_state, p.restart, inputs, |lane, v| slot.set(lane, v))
+            },
+        );
+        Some(())
+    }
+}
+
+impl RsState {
+    /// Runs one sample of every lane on its `[trigger, accent]`, handing
+    /// `out` each one's output.
+    #[inline(always)]
+    fn tick<I: Input>(
+        &mut self,
+        lanes: &mut [Voices<Rim>],
+        restart: bool,
+        [trigger, accent]: [I; 2],
+        mut out: impl FnMut(usize, f32),
+    ) {
+        let run = Run {
+            accent,
+            restart,
+            fade_samples: self.shared.timing.fade_samples,
+            shared: &self.shared,
+        };
+        let inputs = RsInputs { trigger };
+        self.groups
+            .run(&inputs, lanes, &run, |lane, v| out(lane, rails(v)));
+    }
+}
+
+impl modular_runtime::types::PatchUpdateHandler for Rs909 {
+    fn on_patch_update(&mut self) {
+        let count = self.lane_count();
+        self.state
+            .groups
+            .layout::<RsInputs<&[f32]>>(&mut self.lane_state, count, self._channels);
+    }
+}
+
+message_handlers!(impl Rs909 {});
