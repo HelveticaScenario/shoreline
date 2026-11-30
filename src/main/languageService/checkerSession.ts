@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { API, SymbolFlags, TypeFlags } from 'typescript-7/async';
 import type { Checker, Project, Type } from 'typescript-7/async';
-import type { Node as RemoteNode, TypeNode } from 'typescript-7/ast';
+import type {
+    Node as RemoteNode,
+    SourceFile as RemoteSourceFile,
+    TypeNode,
+} from 'typescript-7/ast';
 import {
     isIdentifier,
     isTypeReferenceNode,
@@ -182,7 +186,7 @@ export class CheckerSession {
                 return [];
             }
             return sitesInPatch(
-                await walkSignalSites(project, file, remote, tables),
+                await walkSignalSites(project, remote, tables),
                 patch,
             );
         } finally {
@@ -297,8 +301,7 @@ function sitesInPatch(
 
 async function walkSignalSites(
     project: Project,
-    file: string,
-    remote: RemoteNode & { text: string },
+    remote: RemoteSourceFile,
     tables: SignalSiteTables,
 ): Promise<SignalSite[]> {
     const { checker } = project;
@@ -350,7 +353,6 @@ async function walkSignalSites(
             return UNANSWERED;
         },
     };
-    const ownPath = file.toLowerCase();
     const declarationOf = async (name: ts.Identifier) => {
         const node = remoteAt.get(spanKey(name));
         const declaration =
@@ -358,7 +360,7 @@ async function walkSignalSites(
         if (!declaration) {
             return undefined;
         }
-        if (declaration.path.toLowerCase() !== ownPath) {
+        if (declaration.path !== remote.path) {
             return 'elsewhere' as const;
         }
         const resolved = await declaration.resolve(project);
