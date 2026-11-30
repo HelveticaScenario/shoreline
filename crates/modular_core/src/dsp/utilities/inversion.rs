@@ -112,15 +112,15 @@ const INVERSION_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Second inversion",
             code: r#"
-                const c = $inversion('c3:M', 2)
-                chord: $saw(c).amp(c._level)
+                chord: $saw(c := $inversion('c3:M', 2)).amp(c._level)
             "#,
         },
         DocExample {
             title: "Gliding through the inversions",
             code: r#"
-                const c = $inversion('c3:M7', $sine('0.05hz').range(0, 4))
-                chord: $saw(c).amp(c._level)
+                chord: $saw(
+                  c := $inversion('c3:M7', $sine('0.05hz').range(0, 4)),
+                ).amp(c._level)
             "#,
         },
         DocExample {

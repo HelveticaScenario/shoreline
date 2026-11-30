@@ -140,8 +140,7 @@ const MIDI_CV_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Four-voice keyboard synth",
             code: r#"
-                const midi = $midiCV({ lanes: 4 })
-                melody: $saw(midi)
+                melody: $saw(midi := $midiCV({ lanes: 4 }))
                   .lpf(midi._velocity.range('c4', 'c7'), 1)
                   .amp($adsr(midi, { release: 0.4 }))
             "#,
@@ -149,8 +148,7 @@ const MIDI_CV_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Mono lead with a wide pitch bend",
             code: r#"
-                const lead = $midiCV({ pitchBendRange: 12 })
-                melody: $pulse(lead)
+                melody: $pulse(lead := $midiCV({ pitchBendRange: 12 }))
                   .lpf(lead._modWheel.range('c4', 'c7'), 2)
                   .amp($adsr(lead))
             "#,

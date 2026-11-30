@@ -23,6 +23,7 @@ const RESERVED_MEMBER_NAMES: &[&str] = &[
     "chunk",
     "concat",
     "scope",
+    "pianoroll",
     "track",
     "pipe",
     "pipeMix",

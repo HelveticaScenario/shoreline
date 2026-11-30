@@ -26,7 +26,7 @@ test.describe('completion with track labels', () => {
                         .getEditors()
                         .find(
                             (e) =>
-                                e.getModel()?.getLanguageId() === 'javascript',
+                                e.getModel()?.getLanguageId() === 'typescript',
                         )!;
                     editor.setValue(code + text);
                     editor.setPosition(

@@ -10,6 +10,7 @@ import type {
     editor,
     languages,
 } from 'monaco-editor';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 /**
  * Function to fetch MIDI device list from the Electron main process.
@@ -145,7 +146,7 @@ export function registerMidiCompletionProvider(
     };
 
     const disposable = monaco.languages.registerCompletionItemProvider(
-        'javascript',
+        PATCH_LANGUAGE,
         provider,
     );
 

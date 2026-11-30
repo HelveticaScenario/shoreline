@@ -31,7 +31,7 @@
 //! buffer is legitimately shared between the audio input callback and the audio processing
 //! thread. This is the only module that requires a mutex.
 
-use deserr::{DeserializeError, Deserr, ErrorKind, IntoValue, Map as DeserrMap, ValuePointerRef};
+use deserr::{DeserializeError, ErrorKind, IntoValue, Map as DeserrMap, ValuePointerRef};
 use napi::Env;
 use napi::Result;
 use napi::bindgen_prelude::{FromNapiValue, Object, ToNapiValue};
@@ -389,7 +389,7 @@ pub trait Sampleable: MessageHandler + Send {
     }
     /// Write the module's live editor state into `out` (its type-erased
     /// [`ModuleLiveState`](crate::module_state::ModuleLiveState); only modules
-    /// that publish state override this: `$cycle` and `$eq`). Runs on
+    /// that publish state override this: `$cycle`, `$eq` and `$keyframes`). Runs on
     /// the audio thread and **must not allocate**; `out` is reused, so the
     /// implementor resets it first. Default: no-op.
     fn write_module_state(&self, _out: &mut dyn crate::module_state::ModuleLiveState) {}
@@ -3109,54 +3109,6 @@ impl PartialEq for Signal {
             _ => false,
         }
     }
-}
-
-#[derive(
-    Debug,
-    Default,
-    Clone,
-    Copy,
-    PartialOrd,
-    PartialEq,
-    Ord,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    Deserr,
-    Connect,
-)]
-#[serde(rename_all = "camelCase")]
-#[deserr(rename_all = camelCase)]
-pub enum InterpolationType {
-    #[default]
-    Linear,
-    Step,
-    SineIn,
-    SineOut,
-    SineInOut,
-    QuadIn,
-    QuadOut,
-    QuadInOut,
-    CubicIn,
-    CubicOut,
-    CubicInOut,
-    QuartIn,
-    QuartOut,
-    QuartInOut,
-    QuintIn,
-    QuintOut,
-    QuintInOut,
-    ExpoIn,
-    ExpoOut,
-    ExpoInOut,
-    CircIn,
-    CircOut,
-    CircInOut,
-    BounceIn,
-    BounceOut,
-    BounceInOut,
 }
 
 pub enum Seq {

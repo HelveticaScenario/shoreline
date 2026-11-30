@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::module_state::ModuleStateBuilder;
 use crate::params::ParamsDeserializer;
 use crate::types::{Module, ModuleSchema, SampleableConstructor};
 
@@ -9,6 +10,7 @@ pub mod amp;
 pub mod arithmetic;
 pub mod buffer;
 pub mod chord_names;
+pub mod chord_naming;
 pub mod chord_symbol;
 pub mod clamp;
 pub mod clock_divider;
@@ -28,6 +30,7 @@ pub mod motion_follower;
 pub mod mul_hz;
 mod operator;
 pub mod percussion_envelope;
+pub mod pianoroll;
 pub mod quantizer;
 pub mod remap;
 pub mod round;
@@ -38,6 +41,7 @@ pub mod scan;
 pub mod smooth_control;
 pub mod spread;
 pub mod unison;
+pub mod v_to_hz;
 pub mod video_tap;
 pub mod wrap;
 
@@ -85,7 +89,9 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     smooth_control::SmoothControl::install_constructor(map);
     spread::Spread::install_constructor(map);
     unison::Unison::install_constructor(map);
+    v_to_hz::VToHz::install_constructor(map);
     video_tap::VideoTap::install_constructor(map);
+    pianoroll::Pianoroll::install_constructor(map);
     wrap::Wrap::install_constructor(map);
 }
 
@@ -129,8 +135,18 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     smooth_control::SmoothControl::install_params_deserializer(map);
     spread::Spread::install_params_deserializer(map);
     unison::Unison::install_params_deserializer(map);
+    v_to_hz::VToHz::install_params_deserializer(map);
     video_tap::VideoTap::install_params_deserializer(map);
+    pianoroll::Pianoroll::install_params_deserializer(map);
     wrap::Wrap::install_params_deserializer(map);
+}
+
+/// Register the per-module editor-state builders for this category.
+pub fn install_module_state_builders(map: &mut HashMap<String, ModuleStateBuilder>) {
+    map.insert(
+        <pianoroll::Pianoroll as Module>::MODULE_TYPE.to_string(),
+        pianoroll::pianoroll_state_builder,
+    );
 }
 
 pub fn schemas() -> Vec<ModuleSchema> {
@@ -174,7 +190,9 @@ pub fn schemas() -> Vec<ModuleSchema> {
         smooth_control::SmoothControl::get_schema(),
         spread::Spread::get_schema(),
         unison::Unison::get_schema(),
+        v_to_hz::VToHz::get_schema(),
         video_tap::VideoTap::get_schema(),
+        pianoroll::Pianoroll::get_schema(),
         wrap::Wrap::get_schema(),
     ]
 }
