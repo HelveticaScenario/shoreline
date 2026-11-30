@@ -13,13 +13,16 @@
  *     }; }
  *     ;var bass = __trackBinding(__tracks().bass);
  *
+ * followed by the declarations of `__track` and `__trackBinding`.
+ *
  * Inline bindings are hoisted first (inlineBindings.ts). Each track label
  * stays a label and hands its expression to `__track` with the track's index,
  * which registers the track when the run reaches it. After the body come
  * declarations only the checker reads: one per track's name, typed by what it
- * is bound to (trackLabelBindings.ts), and a reference to each group a suffix
- * names. The run takes the body alone; the language server, main's
- * refactors and the label checks read the whole text.
+ * is bound to (trackLabelBindings.ts), a reference to each group a suffix
+ * names, and the functions the lowering calls. The run takes the body alone;
+ * the language server, main's refactors and the label checks read the whole
+ * text.
  */
 import type * as TS from 'typescript';
 import {
@@ -36,8 +39,18 @@ export const TRACK_CALL = '__track';
 /** The declared function whose result holds every track's value. */
 export const TRACKS = '__tracks';
 
-/** The lib function a track's declaration binds its name with. */
+/** The function a track's declaration binds its name with. */
 export const TRACK_BINDING = '__trackBinding';
+
+/**
+ * The checker's declarations of the functions the lowering calls. The run
+ * defines `__track` itself (trackLabelRuntime.ts). `__trackBinding` gives a
+ * track's name the track's final signal, which `sends` also takes when the
+ * track is a bus, and label suffixes name when it is a group.
+ */
+const TRACK_DECLARATIONS =
+    `\n;declare function ${TRACK_CALL}(index: number, value: unknown): void;` +
+    `\n;declare function ${TRACK_BINDING}<T>(value: T): 0 extends 1 & T ? TrackTap : [T] extends [BusRooted | Track<BusRooted>] ? BusTap : [T] extends [GroupRooted | Track<GroupRooted>] ? GroupTap : TrackTap;`;
 
 /** A track a label declares, as the patch writes it and as it is lowered. */
 export interface LoweredTrack {
@@ -216,6 +229,7 @@ export function lowerPatch(ts: typeof TS, source: string): LoweredPatch {
         writer.write(
             `\n;void [${tracks.map(({ track }) => track.name).join(', ')}];`,
         );
+        writer.write(TRACK_DECLARATIONS);
     }
 
     return {

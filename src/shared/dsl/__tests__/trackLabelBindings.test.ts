@@ -57,9 +57,9 @@ describe('trackLabelView', () => {
 });
 
 test("completion leaves out the editor's own names and keeps a patch's", () => {
-    const isInternal = editorInternalNames(
-        'declare function __trackBinding<T>(value: T): T;',
-    );
+    const isInternal = editorInternalNames('declare const __libOnly: number;');
+    expect(isInternal('__libOnly')).toBe(true);
+    expect(isInternal('__track')).toBe(true);
     expect(isInternal('__tracks')).toBe(true);
     expect(isInternal('__trackBinding')).toBe(true);
     expect(isInternal('__mine')).toBe(false);

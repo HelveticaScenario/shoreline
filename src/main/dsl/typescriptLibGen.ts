@@ -48,7 +48,6 @@ import {
     chainDeclaration,
     parseDeclaration,
 } from '../../shared/dsl/tsDeclaration';
-import { TRACK_BINDING, TRACK_CALL } from '../../shared/dsl/lowerPatch';
 
 import { KEYFRAME_DECLARATIONS } from './keyframeTypes';
 import {
@@ -741,20 +740,6 @@ class Track<S = Collection> {
    */
   scope(config?: ScopeConfig): this;
 }
-
-/**
- * What a track label's name reads as in the rest of the patch: the track's
- * final signal, which \`sends\` also takes when the track is a bus, and
- * label suffixes name when it is a group.
- * @internal
- */
-declare function ${TRACK_BINDING}<T>(value: T): 0 extends 1 & T ? TrackTap : [T] extends [BusRooted | Track<BusRooted>] ? BusTap : [T] extends [GroupRooted | Track<GroupRooted>] ? GroupTap : TrackTap;
-
-/**
- * Plays a track label's signal as its track.
- * @internal
- */
-declare function ${TRACK_CALL}(index: number, value: unknown): void;
 
 /**
  * Every signal in a patch: an ordered set of lanes, one voice each, with

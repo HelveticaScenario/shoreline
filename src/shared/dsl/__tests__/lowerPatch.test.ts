@@ -38,6 +38,13 @@ describe('lowerPatch', () => {
             'var kick = __trackBinding(__tracks().kick);',
         );
         expect(declarations).toContain('\n;drums;');
+        expect(declarations).toContain('declare function __track(');
+        expect(declarations).toContain('declare function __trackBinding<T>(');
+    });
+
+    test('a patch without tracks declares nothing after its body', () => {
+        const lowered = lower("const a = $sine('c4')");
+        expect(lowered.text.slice(lowered.bodyLength)).toBe('');
     });
 
     test('every run copies the patch or is written for it', () => {

@@ -11,6 +11,8 @@ import {
     type LoweredPatch,
     type LoweredTrack,
     lowerPatch,
+    TRACK_BINDING,
+    TRACK_CALL,
     TRACKS,
 } from './lowerPatch';
 
@@ -18,13 +20,19 @@ import {
 export const TRACK_LABEL_CODE = 90002;
 
 /**
- * Whether a name is one of the editor's own, which a patch never writes: the
- * appended function, or a `__` name the DSL lib (`libSource`) declares.
+ * Whether a name is one of the editor's own, which a patch never writes: a
+ * function the lowering declares, or a `__` name the DSL lib (`libSource`)
+ * declares.
  */
 export function editorInternalNames(
     libSource: string,
 ): (name: string) => boolean {
-    const names = new Set([TRACKS, ...(libSource.match(/\b__\w+/g) ?? [])]);
+    const names = new Set([
+        TRACKS,
+        TRACK_CALL,
+        TRACK_BINDING,
+        ...(libSource.match(/\b__\w+/g) ?? []),
+    ]);
     return (name) => names.has(name);
 }
 
