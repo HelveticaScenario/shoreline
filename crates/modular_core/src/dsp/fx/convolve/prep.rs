@@ -4,7 +4,7 @@
 
 use std::f64::consts::PI;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
@@ -35,9 +35,56 @@ const MIN_LEVEL_FFT: usize = 1 << 14;
 const LEVEL_BAND: (f64, f64) = (20.0, 20_000.0);
 
 /// How the module's params shape the file's response.
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct IrShape {
     pub length_s: Option<f64>,
     pub reverse: bool,
+}
+
+/// Responses [`shaped`] keeps for reuse, most recently used last.
+static SHAPED: Mutex<Vec<Shaped>> = Mutex::new(Vec::new());
+
+/// How many responses [`SHAPED`] keeps.
+const SHAPED_CAPACITY: usize = 8;
+
+struct Shaped {
+    wav: Weak<WavData>,
+    sample_rate: f32,
+    shape: IrShape,
+    ir: Arc<PreparedIr>,
+}
+
+/// `wav`'s response shaped for an engine at `sample_rate`, reusing the one
+/// built last time for the same file, rate and shape: every patch update
+/// prepares every module afresh, and shaping a long response takes tens of
+/// milliseconds. Main thread only.
+pub(super) fn shaped(wav: &Arc<WavData>, sample_rate: f32, shape: &IrShape) -> Arc<PreparedIr> {
+    let mut cache = SHAPED.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.retain(|s| s.wav.strong_count() > 0);
+    // A live entry's allocation cannot be reused, so equal pointers mean the
+    // same file data.
+    let found = cache.iter().position(|s| {
+        std::ptr::eq(s.wav.as_ptr(), Arc::as_ptr(wav))
+            && s.sample_rate == sample_rate
+            && s.shape == *shape
+    });
+    if let Some(i) = found {
+        let entry = cache.remove(i);
+        let ir = Arc::clone(&entry.ir);
+        cache.push(entry);
+        return ir;
+    }
+    let ir = Arc::new(PreparedIr::new(wav, sample_rate, shape));
+    if cache.len() == SHAPED_CAPACITY {
+        cache.remove(0);
+    }
+    cache.push(Shaped {
+        wav: Arc::downgrade(wav),
+        sample_rate,
+        shape: *shape,
+        ir: Arc::clone(&ir),
+    });
+    ir
 }
 
 /// One FFT stage's slice of the response.

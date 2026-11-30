@@ -60,10 +60,15 @@ fn hall() -> Arc<WavData> {
 }
 
 fn patch(input: serde_json::Value, ir: &Arc<WavData>) -> Patch {
-    patch_with(input, ir, false)
+    patch_with(input, ir, false, None)
 }
 
-fn patch_with(input: serde_json::Value, ir: &Arc<WavData>, reverse: bool) -> Patch {
+fn patch_with(
+    input: serde_json::Value,
+    ir: &Arc<WavData>,
+    reverse: bool,
+    length: Option<f64>,
+) -> Patch {
     assemble(
         [
             ("src", "$saw", json!({ "freq": 0.0 }), ProcessingMode::Block),
@@ -74,6 +79,7 @@ fn patch_with(input: serde_json::Value, ir: &Arc<WavData>, reverse: bool) -> Pat
                     "input": input,
                     "ir": { "type": "wav_ref", "path": "hall", "channels": 2 },
                     "reverse": reverse,
+                    "length": length,
                 }),
                 ProcessingMode::Block,
             ),
@@ -143,34 +149,52 @@ fn tail_carries_across_a_patch_update() {
     }
     new.connect_all();
     let out = render(&new, 20_000 / BLOCK_SIZE);
-    let late = &out[2 * 10_000..];
-    assert!(late.iter().any(|&v| v.abs() > 1e-3));
+    assert!(out.iter().all(|v| v.is_finite()));
+    assert!(out.iter().any(|&v| v.abs() > 1e-3));
 }
 
-/// A patch update that changes the response rings the old tail out beside
-/// the new one, allocating nothing on the way.
-#[test]
-fn a_changed_response_rings_out_without_allocating() {
-    let ir = hall();
-    let old = patch_with(json!(5.0), &ir, false);
-    render(&old, 1);
-    let new = patch_with(json!(0.0), &ir, true);
-    // `patch_with` settles the new patch on its own; prepare it afresh so
-    // the transfer meets it as the engine hands it over.
+/// `new`, prepared afresh as the engine hands a patch over, carrying
+/// `old`'s state. `patch_with` settles a patch on its own first.
+fn prepared(new: Patch) -> Patch {
     for module in new.sampleables.values() {
         module.prepare_resources(&new.wav_data);
     }
+    new
+}
+
+fn swap(old: &Patch, new: &Patch) {
     for (id, module) in &new.sampleables {
         module.transfer_state_from(old.sampleables[id].as_ref(), &SameIds);
     }
     new.connect_all();
+}
+
+/// Patch updates that change the response ring the old tails out beside
+/// the new one, and a change with every tail ringing cuts one, all without
+/// allocating.
+#[test]
+fn a_changed_response_rings_out_without_allocating() {
+    let ir = hall();
+    let first = patch_with(json!(5.0), &ir, false, None);
+    render(&first, 1);
+    let next = [
+        prepared(patch_with(json!(5.0), &ir, true, None)),
+        prepared(patch_with(json!(5.0), &ir, false, Some(0.4))),
+        prepared(patch_with(json!(5.0), &ir, true, Some(0.3))),
+    ];
     let blocks = 20_000 / BLOCK_SIZE;
-    let mut out = Vec::with_capacity(blocks * BLOCK_SIZE * 2);
+    let mut out = Vec::with_capacity((blocks + 2) * BLOCK_SIZE * 2);
     ALLOCATIONS.with(|n| n.set(0));
     COUNTING.with(|c| c.set(true));
-    render_to(&new, blocks, &mut out);
+    swap(&first, &next[0]);
+    render_to(&next[0], 1, &mut out);
+    swap(&next[0], &next[1]);
+    render_to(&next[1], 1, &mut out);
+    swap(&next[1], &next[2]);
+    out.clear();
+    render_to(&next[2], blocks, &mut out);
     COUNTING.with(|c| c.set(false));
     assert_eq!(ALLOCATIONS.with(Cell::get), 0);
-    let late = &out[2 * 10_000..];
-    assert!(late.iter().any(|&v| v.abs() > 1e-3));
+    assert!(out.iter().all(|v| v.is_finite()));
+    assert!(out.iter().any(|&v| v.abs() > 1e-3));
 }

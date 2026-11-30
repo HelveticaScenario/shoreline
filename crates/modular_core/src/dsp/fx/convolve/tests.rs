@@ -262,6 +262,19 @@ fn a_non_finite_sample_reads_as_silence() {
     assert!(ir[1..].iter().all(|y| y[0] == 0.0), "{:?}", ir);
 }
 
+/// Preparing the same file with the same shape again reuses the response;
+/// another shape builds its own.
+#[test]
+fn an_unchanged_response_is_shaped_once() {
+    let wavs = wav_data(delayed_impulse(3000));
+    let ir = |p: ConvolveParams| build(p, &wavs).params.prepared.unwrap().ir;
+    let first = ir(params(1));
+    assert!(Arc::ptr_eq(&first, &ir(params(1))));
+    let mut shorter = params(1);
+    shorter.length = Some(0.01);
+    assert!(!Arc::ptr_eq(&first, &ir(shorter)));
+}
+
 #[test]
 fn missing_file_is_silent() {
     let mut module = make(params(1), &HashMap::new());

@@ -128,10 +128,13 @@ def write_wav(path, x, rate):
     channels = x.shape[1]
     fmt = struct.pack('<HHIIHH', 1, channels, rate, rate * channels * 3,
                       channels * 3, 24)
+    # A chunk of odd length is followed by a pad byte its size leaves out.
+    pad = b'\0' * (len(pcm) & 1)
     with open(path, 'wb') as f:
-        f.write(b'RIFF' + struct.pack('<I', 4 + 8 + len(fmt) + 8 + len(pcm))
+        f.write(b'RIFF'
+                + struct.pack('<I', 4 + 8 + len(fmt) + 8 + len(pcm) + len(pad))
                 + b'WAVE' + b'fmt ' + struct.pack('<I', len(fmt)) + fmt
-                + b'data' + struct.pack('<I', len(pcm)) + pcm)
+                + b'data' + struct.pack('<I', len(pcm)) + pcm + pad)
 
 
 def read_source(source, member, openair_dir, freesound_dir):

@@ -252,12 +252,9 @@ impl Convolve {
                 length_s: self.params.length,
                 reverse: self.params.reverse,
             };
-            let ir = PreparedIr::new(wav, sample_rate, &shape);
+            let ir = prep::shaped(wav, sample_rate, &shape);
             let spare = Convolver::new(&ir);
-            Prepared {
-                ir: Arc::new(ir),
-                spare,
-            }
+            Prepared { ir, spare }
         });
     }
 }
