@@ -116,7 +116,7 @@ type Location = { line: number; column: number };
 /**
  * `result`, which the patch's desugared text produced, with every position it
  * reports read back as the patch's own: module, control, scope, meter, EQ,
- * preview and output-choice locations, call-site keys and lines, argument
+ * keyframes, piano roll, preview and output-choice locations, call-site keys and lines, argument
  * spans baked into module params, and interpolation spans.
  */
 export function readAsPatch(
@@ -162,9 +162,12 @@ export function readAsPatch(
     for (const control of [...result.sliders, ...result.buttons]) {
         move(control.sourceLocation);
     }
-    for (const panel of result.eqPanels) {
+    for (const panel of [...result.eqPanels, ...result.keyframesPanels]) {
         move(panel.sourceLocation);
         move(panel.zoneLocation);
+    }
+    for (const roll of result.pianorolls) {
+        move(roll.sourceLocation);
     }
     for (const preview of result.videoPreviews) {
         move(preview.sourceLocation);
