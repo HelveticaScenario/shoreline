@@ -55,6 +55,8 @@
                 "@electron-forge/maker-flatpak",
                 "@electron/notarize",
                 "@electron/osx-sign",
+                "@electron/windows-sign",
+                "electron-winstaller",
                 "playwright",
                 "@electron-forge/shared-types",
                 "@modular/core-android-arm64",

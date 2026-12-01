@@ -2,7 +2,7 @@ packages:
     - 'crates/*'
 
 # Electron Forge/packager and the TypeScript 7 language server walk a flat
-# node_modules tree. pnpm still links files from its shared content-addressable
+# node_modules tree. pnpm links files from its shared content-addressable
 # store via CoW clones (macOS APFS) or hardlinks, so worktrees share disk while
 # keeping per-worktree state (Vite cache, patched Electron.app) isolated and
 # inside the workspace boundary for sandboxed agents.
