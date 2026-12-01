@@ -2252,6 +2252,52 @@ mod wav_cache_tests {
     }
 
     #[test]
+    fn bundled_amen_break_carries_loop_metadata_and_cues() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/builtin");
+        let mut cache = WavCache::new(std::path::PathBuf::new());
+        cache.set_builtin_path(assets);
+
+        let info = cache
+            .load("builtin/wavs/amen.wav")
+            .unwrap_or_else(|e| panic!("amen.wav: {}", e.reason));
+        assert_eq!(info.channels, 2);
+        assert_eq!(info.sample_rate, 44_100);
+        assert_eq!(info.frame_count, 307_037);
+        assert_eq!(info.bit_depth, 16);
+        assert_eq!(info.playback.as_deref(), Some("loop"));
+        assert_eq!(info.beats, Some(16));
+        assert_eq!(
+            info.time_signature.as_ref().map(|ts| (ts.num, ts.den)),
+            Some((4, 4))
+        );
+        let bpm = info.bpm.expect("amen.wav carries ACID BPM");
+        let expected_bpm = 16.0 * 60.0 / info.duration;
+        assert!(
+            (bpm - expected_bpm).abs() < 1e-4,
+            "bpm={bpm}, expected={expected_bpm}"
+        );
+        let bar_count = info.bar_count.expect("amen.wav derives bar_count");
+        assert!((bar_count - 4.0).abs() < 1e-5, "bar_count={bar_count}");
+        assert!(info.pitch.is_none(), "drums have no root pitch");
+        assert!(info.loops.is_empty(), "no smpl loops");
+
+        assert_eq!(info.cue_points.len(), 46);
+        assert_eq!(info.cue_points[0].position, 0.0);
+        assert_eq!(info.cue_points[0].label, "kick");
+        for pair in info.cue_points.windows(2) {
+            assert!(
+                pair[1].position > pair[0].position,
+                "cue points not ascending: {:?} -> {:?}",
+                pair[0].position,
+                pair[1].position
+            );
+        }
+        assert!(info.cue_points.last().unwrap().position < info.duration);
+        assert!(info.cue_points.iter().all(|c| !c.label.is_empty()));
+        assert!(info.cue_points.iter().any(|c| c.label == "crash"));
+    }
+
+    #[test]
     fn without_a_workspace_no_path_resolves() {
         let cache = WavCache::new(std::path::PathBuf::new());
         let error = cache.asset_file("/kick.wav").expect_err("no workspace");
