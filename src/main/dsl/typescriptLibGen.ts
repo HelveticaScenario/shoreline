@@ -1265,13 +1265,16 @@ ${generateVideoChainMembers()}
 
 /**
  * A video file's picture from \`$v.video\`: a {@link VideoSignal} that also
- * has the file's sound as \`audio\`, an audio signal. Chaining from it, such
- * as \`.hsv()\`, gives a plain {@link VideoSignal}; \`out\` and
- * \`preview\` return the file itself.
+ * has the file's sound as \`audio\` and its playback position in seconds as
+ * \`_playhead\`, both as audio signals. Chaining from it, such as \`.hsv()\`,
+ * gives a plain {@link VideoSignal}; \`out\` and \`preview\` return the file
+ * itself.
  */
 interface VideoFile extends VideoSignal {
     /** The sound of the file, playing at its speed between its loop points. */
     readonly audio: Collection;
+    /** The video's playback position, in seconds. */
+    readonly _playhead: Collection;
 }
 
 /**

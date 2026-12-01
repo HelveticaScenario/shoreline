@@ -77,6 +77,7 @@ import {
 import {
     controlParamValue,
     getVideoShader,
+    isLiveVideoUpdate,
     pullVideo,
     setVideoControl,
     setVideoTapSource,
@@ -1285,23 +1286,32 @@ registerIPCHandler('VIDEO_REQUEST_CAMERA', () => requestCameraAccess());
 registerIPCHandler('VIDEO_SCREEN_SOURCE', (display) => screenSource(display));
 
 /**
- * The value each region's signal holds, so a frame that repeats it constructs
- * no module. Applying a patch update or rebuilding the audio streams rebuilds
- * the signals at 0, which empties the record.
+ * The value each video-driven signal holds, so a frame that repeats it
+ * constructs no module. Applying a patch update or rebuilding the audio streams
+ * rebuilds the signals at their initial values, which empties the record.
  */
 const cvSent = { updateId: -1, values: new Map<string, number>() };
 
-// Region averages computed by the video renderer drive audio signals.
-registerIPCHandler('VIDEO_CV_VALUES', (values) => {
+// Region averages and video playheads from the video renderer drive audio signals.
+registerIPCHandler('VIDEO_CV_VALUES', (values, updateId) => {
     const applied = synth.getTransportState().lastAppliedUpdateId;
+    if (!isLiveVideoUpdate(updateId, applied)) return;
     if (applied !== cvSent.updateId) {
         cvSent.updateId = applied;
         cvSent.values.clear();
     }
-    for (const { id, value } of values) {
+    for (const { id, kind, value } of values) {
         if (cvSent.values.get(id) === value) continue;
-        synth.setModuleParam(id, '$signal', videoCvParams(value));
-        cvSent.values.set(id, value);
+        try {
+            if (kind === 'playhead') {
+                synth.setModuleParam(id, '_videoPlayhead', { value });
+            } else {
+                synth.setModuleParam(id, '$signal', videoCvParams(value));
+            }
+            cvSent.values.set(id, value);
+        } catch {
+            // Skip a module that was removed by a concurrent patch swap.
+        }
     }
 });
 

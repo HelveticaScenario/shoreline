@@ -355,4 +355,23 @@ mod tests {
         found.sort();
         assert_eq!(found, ["bar", "frac", "half", "lfo", "sub"]);
     }
+
+    #[test]
+    fn video_playhead_marks_downstream_inheriting_modules_f64() {
+        let module_types: HashMap<&str, &str> = [
+            ("vp", "_videoPlayhead"),
+            ("scaled", "$mul"),
+            ("wrapped", "$wrap"),
+        ]
+        .into_iter()
+        .collect();
+        let cables = cables(&[
+            ("vp", &[]),
+            ("scaled", &[("vp", "output")]),
+            ("wrapped", &[("scaled", "output")]),
+        ]);
+        let mut found: Vec<String> = f64_modules(&cables, &module_types).into_iter().collect();
+        found.sort();
+        assert_eq!(found, ["scaled", "wrapped"]);
+    }
 }

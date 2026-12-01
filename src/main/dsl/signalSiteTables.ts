@@ -53,6 +53,7 @@ const CROSS_SITE: ModuleSiteInfo = {
 const MONO_MEMBERS: SignalSiteTables['monoMembers'] = {
     // A tap's controls follow the track's fader, pan and mute, not its audio.
     TrackTap: ['active', 'level', 'panning'],
+    VideoFile: ['_playhead'],
 };
 
 /**

@@ -45,6 +45,7 @@ pub mod smooth_control;
 pub mod spread;
 pub mod unison;
 pub mod v_to_hz;
+pub mod video_playhead;
 pub mod video_tap;
 pub mod wrap;
 
@@ -93,6 +94,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     spread::Spread::install_constructor(map);
     unison::Unison::install_constructor(map);
     v_to_hz::VToHz::install_constructor(map);
+    video_playhead::VideoPlayhead::install_constructor(map);
     video_tap::VideoTap::install_constructor(map);
     pianoroll::Pianoroll::install_constructor(map);
     wrap::Wrap::install_constructor(map);
@@ -139,6 +141,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     spread::Spread::install_params_deserializer(map);
     unison::Unison::install_params_deserializer(map);
     v_to_hz::VToHz::install_params_deserializer(map);
+    video_playhead::VideoPlayhead::install_params_deserializer(map);
     video_tap::VideoTap::install_params_deserializer(map);
     pianoroll::Pianoroll::install_params_deserializer(map);
     wrap::Wrap::install_params_deserializer(map);
@@ -194,6 +197,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         spread::Spread::get_schema(),
         unison::Unison::get_schema(),
         v_to_hz::VToHz::get_schema(),
+        video_playhead::VideoPlayhead::get_schema(),
         video_tap::VideoTap::get_schema(),
         pianoroll::Pianoroll::get_schema(),
         wrap::Wrap::get_schema(),

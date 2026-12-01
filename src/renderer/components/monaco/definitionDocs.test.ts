@@ -149,6 +149,26 @@ describe('every DSL name has docs', () => {
             name: '$v.osc',
             symbolType: 'video',
         });
+        expect(target('$v.video')).toEqual({
+            name: '$v.video',
+            symbolType: 'video',
+        });
+        expect(target('VideoFile')).toEqual({
+            name: 'VideoFile',
+            symbolType: 'type',
+        });
+        expect(target('VideoFile._playhead')).toEqual({
+            name: 'VideoFile',
+            symbolType: 'type',
+        });
+        expect(target('VideoFile.audio')).toEqual({
+            name: 'VideoFile',
+            symbolType: 'type',
+        });
+        expect(target('VideoFile.hsv')).toEqual({
+            name: '.hsv',
+            symbolType: 'video',
+        });
         expect(target('$scopeXY')).toEqual({
             name: '$v.scopeXY',
             symbolType: 'video',
