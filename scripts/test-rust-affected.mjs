@@ -199,7 +199,9 @@ console.log(
 if (dryRun) process.exit(0);
 
 if (affected.includes('modular_pattern')) {
-    runInherited('pnpm', ['gen:sp-fixtures']);
+    runInherited(process.execPath, [
+        resolve(ROOT, 'scripts/gen-sp-fixture.mjs'),
+    ]);
 }
 
 const libCrates = affected.filter((c) => c !== 'modular');
