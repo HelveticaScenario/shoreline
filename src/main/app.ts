@@ -103,6 +103,7 @@ import { buildSignalSiteTables } from './dsl/signalSiteTables';
 import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { videoCvParams } from '../shared/dsl/controlRanges';
 import { buildLibSource } from './dsl/typescriptLibGen';
+import { assetKindAt } from './languageService/assetKind';
 import {
     currentChecker,
     pipeLanguageServer,
@@ -985,6 +986,10 @@ registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri, text) => {
         ? checker.signalSites(uri, text, cachedSignalSiteTables)
         : [];
 });
+registerIPCHandler('LANGUAGE_SERVICE_ASSET_KIND', (text, offset) => {
+    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
+    return assetKindAt(text, offset, cachedSignalSiteTables) ?? null;
+});
 registerIPCHandler('LANGUAGE_SERVICE_TRACK_KINDS', async (uri, names) => {
     const checker = await currentChecker();
     return checker ? checker.trackKinds(uri, names) : { kinds: {}, taken: [] };
@@ -1168,6 +1173,7 @@ registerIPCHandler(
                 video,
                 videoPreviews,
                 outputResolutions,
+                moduleChannels,
             } = executePatchScript(source, schemas, {
                 inputChannels: synth.inputChannels(),
                 mediaExists: (relative) =>
@@ -1242,6 +1248,7 @@ registerIPCHandler(
                 pianorolls,
                 keyframesPanels,
                 interpolationResolutions: interpolationResolutionsRecord,
+                moduleChannels,
                 moduleIdRemap,
                 outputResolutions,
                 sliders,

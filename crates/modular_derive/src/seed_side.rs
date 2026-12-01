@@ -6,7 +6,7 @@ use syn::{Data, DeriveInput};
 /// `#[derive(SeedSide)]`: a new side copies the left side's state, except
 /// fields marked `#[seed_side(keep)]`, which keep the new side's own value.
 /// The type must be `Copy`, so the copy cannot allocate.
-pub fn impl_seed_side_macro(ast: &DeriveInput) -> TokenStream {
+pub(crate) fn impl_seed_side_macro(ast: &DeriveInput) -> TokenStream {
     let name = &ast.ident;
     let Data::Struct(data) = &ast.data else {
         return syn::Error::new(ast.span(), "#[derive(SeedSide)] only supports structs")
@@ -41,7 +41,7 @@ pub fn impl_seed_side_macro(ast: &DeriveInput) -> TokenStream {
         .push(syn::parse_quote!(Self: Copy));
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     quote! {
-        impl #impl_generics crate::types::SeedSide for #name #ty_generics #where_clause {
+        impl #impl_generics ::modular_runtime::types::SeedSide for #name #ty_generics #where_clause {
             fn seed_side(&mut self, left: &Self) {
                 #( let #kept = self.#kept; )*
                 *self = *left;

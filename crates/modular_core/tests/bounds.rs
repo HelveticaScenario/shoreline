@@ -49,26 +49,26 @@ fn with_readers(
 fn build_settled(modules: &[(String, &str, Value, ProcessingMode)]) -> (Patch, Settlement) {
     let deserializers = get_params_deserializers();
     let mut patch = Patch::new();
-    let settlement = patch
-        .insert_modules(
-            modules.iter().map(|(id, module_type, params, mode)| {
-                let cached = deserializers[*module_type](params.clone()).unwrap();
-                (
-                    id.to_string(),
-                    module_type.to_string(),
-                    DeserializedParams {
-                        params: cached.params,
-                        lane_count: cached.lane_count,
-                        f64_inputs: false,
-                        channels: 1,
-                    },
-                    *mode,
-                )
-            }),
-            SAMPLE_RATE,
-            BLOCK_SIZE,
-        )
-        .unwrap();
+    let settlement = modular_core::insert_modules(
+        &mut patch,
+        modules.iter().map(|(id, module_type, params, mode)| {
+            let cached = deserializers[*module_type](params.clone()).unwrap();
+            (
+                id.to_string(),
+                module_type.to_string(),
+                DeserializedParams {
+                    params: cached.params,
+                    lane_count: cached.lane_count,
+                    f64_inputs: false,
+                    channels: 1,
+                },
+                *mode,
+            )
+        }),
+        SAMPLE_RATE,
+        BLOCK_SIZE,
+    )
+    .unwrap();
     patch.connect_all();
     (patch, settlement)
 }

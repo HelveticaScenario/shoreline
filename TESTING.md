@@ -2,24 +2,24 @@
 
 Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. Tests run in three layers.
 
-| Change type            | Test command                                     |
-| ---------------------- | ------------------------------------------------ |
-| Rust DSP modules       | `cargo test -p modular_core` or `yarn test:rust` |
-| DSL factories/executor | `yarn test:unit`                                 |
-| N-API bindings         | `yarn test:unit`                                 |
-| Renderer UI/UX         | `yarn test:e2e`                                  |
-| Everything             | `yarn test:all`                                  |
+| Change type            | Test command                                 |
+| ---------------------- | -------------------------------------------- |
+| Rust DSP modules       | `yarn test:rust:changed` or `yarn test:rust` |
+| DSL factories/executor | `yarn test:unit`                             |
+| N-API bindings         | `yarn test:unit`                             |
+| Renderer UI/UX         | `yarn test:e2e`                              |
+| Everything             | `yarn test:all`                              |
 
 ## Rust tests
 
-- **Command:** `yarn test:rust` generates the Strudel parity fixtures (`yarn gen:sp-fixtures`, which the `sp_combine` tests read) and runs `cargo test` for the workspace. `cargo test -p modular_core` runs the engine tests alone once the fixtures exist.
-- **Location:** unit tests sit beside the code in `crates/modular_core/src/`; integration tests are in `crates/modular_core/tests/`. Notable suites:
+- **Command:** `yarn test:rust:changed` runs `cargo test` only for workspace crates affected by the current diff (propagating dependencies upward, and running `yarn gen:sp-fixtures` only when `modular_pattern` is affected). `yarn test:rust` runs the full workspace suite. Run `cargo test -p <crate>` to test a single crate directly.
+- **Location:** unit tests sit beside the code in each crate's `src/`; integration tests live in `crates/modular_core/tests/` (cross-category/full-patch suites), `crates/modular_pattern/tests/` (`peggy_parser_parity.rs`, `sp_combine_strudel_parity.rs`), `crates/modular_mod_drums/tests/`, and `crates/modular_mod_mi/tests/`. Notable suites:
     - `dsp_fresh_tests.rs` — every module constructs, validates its params and renders. A module with a required param needs a `minimal_params` case here.
     - `block_<module>.rs` — a block module's Block and Sample paths agree bit for bit and stay allocation-free, using the harness in `tests/block_common`.
     - `bounds.rs` — output bounds stay in lock step with their samples on every read path.
     - `input_metadata.rs` — module param metadata has the required shape and order.
     - `swap_glides.rs`, `connect_alloc_free.rs` — patch updates glide changed params and allocate nothing on the audio thread.
-    - `peggy_parser_parity.rs`, `sp_combine_strudel_parity.rs` — the mini-notation parser and pattern combinators match their JS references.
+    - `crates/modular_pattern/tests/peggy_parser_parity.rs`, `sp_combine_strudel_parity.rs` — the mini-notation parser and pattern combinators match their JS references.
 - Multi-module patches are built with `Patch::from_graph()`, a test-only helper, so no audio thread is needed.
 - **Benchmarks:** `cargo bench -p modular_core --bench patch_bench` (also `drums_bench`, `mix_bench`, `overdrive_bench`).
 
@@ -50,7 +50,7 @@ Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. T
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every PR: the native build, `yarn test:unit` and the parser-parity check in one job; `cargo test -p modular_core`, `cargo fmt --check` and clippy in another. E2E tests run locally only.
+`.github/workflows/ci.yml` runs on every PR: the native build, `yarn test:unit` and the parser-parity check in one job; affected-crate `cargo test` (`scripts/test-rust-affected.mjs --base <sha>`, or full workspace on pushes to `master`), `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets` in another. E2E tests run locally only.
 
 ## Audio-thread allocations
 

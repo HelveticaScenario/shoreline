@@ -104,6 +104,11 @@ export function useMonacoRegistrations({
         const provider = registerWorkspacePathCompletionProvider(
             monaco,
             index.suggestions,
+            async (model, position) =>
+                (await electronAPI.languageServer.assetKind(
+                    model.getValue(),
+                    model.getOffsetAt(position),
+                )) ?? undefined,
         );
         return () => {
             provider.dispose();

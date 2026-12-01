@@ -31,7 +31,8 @@ fn build_settled(modules: &[(&str, &str, Value)]) -> Result<(Patch, Settlement),
 fn insert(modules: &[(&str, &str, Value)]) -> Result<(Patch, Settlement), String> {
     let deserializers = get_params_deserializers();
     let mut patch = Patch::new();
-    let settlement = patch.insert_modules(
+    let settlement = modular_core::insert_modules(
+        &mut patch,
         modules.iter().map(|(id, module_type, params)| {
             let cached = deserializers[*module_type](params.clone()).unwrap();
             (
@@ -143,7 +144,7 @@ fn a_module_rebuilt_on_its_own_keeps_its_settled_channels() {
         f64_inputs: false,
         channels: 1,
     };
-    let mode = settlement.prepare_rebuilt("sum", &mut params).unwrap();
+    let mode = modular_core::prepare_rebuilt(&settlement, "sum", &mut params).unwrap();
     assert_eq!(mode, ProcessingMode::Sample);
     let rebuilt = get_constructors()["$add"]("sum", SAMPLE_RATE, params, 1, mode).unwrap();
     settlement.settle_rebuilt("sum", rebuilt.as_ref());
