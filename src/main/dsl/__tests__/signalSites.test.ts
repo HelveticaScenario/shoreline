@@ -571,6 +571,39 @@ describe('fold sites', () => {
         ]);
         expect(await folds(`out$0m: $c($saw('c3'), $saw('e3'))`)).toEqual([]);
     });
+
+    test('a video playhead is mono while video audio may be stereo', async () => {
+        expect(
+            await folds(
+                `const clip = $v.video('/clips/loop.mp4')\nout$0m: clip._playhead`,
+            ),
+        ).toEqual([]);
+        expect(
+            await folds(
+                `const clip = $v.video('/clips/loop.mp4')\nout$0m: clip['_playhead']`,
+            ),
+        ).toEqual([]);
+        expect(
+            await folds(
+                `const { _playhead } = $v.video('/clips/loop.mp4')\nout$0m: _playhead`,
+            ),
+        ).toEqual([]);
+        expect(
+            await folds(
+                `const clip = $v.video('/clips/loop.mp4')\nout$0m: clip.out()._playhead`,
+            ),
+        ).toEqual([]);
+        expect(
+            await folds(
+                `const clip = $v.video('/clips/loop.mp4')\nout$0m: clip._playhead.mul(0.5)`,
+            ),
+        ).toEqual([]);
+        expect(
+            await folds(
+                `const clip = $v.video('/clips/loop.mp4')\nout$0m: clip.audio`,
+            ),
+        ).toEqual(['clip.audio‹.mono()›']);
+    });
 });
 
 describe('folds through files', async () => {

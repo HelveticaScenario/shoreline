@@ -121,13 +121,16 @@ describe('$v inputs from the audio graph', () => {
             ).toThrow(/at most 64 audio signals/);
         });
 
-        it('keeps the internal tap module out of the user namespace', () => {
+        it('keeps the internal video modules out of the user namespace', () => {
             expect(() => exec(`_videoTap($sine('1hz'), 0);`)).toThrow();
+            expect(() => exec(`_videoPlayhead(0);`)).toThrow();
         });
     });
 
-    it('does not declare the internal tap module in the DSL typings', () => {
-        expect(buildLibSource(schemas as never)).not.toContain('_videoTap');
+    it('does not declare internal video modules in the DSL typings', () => {
+        const lib = buildLibSource(schemas as never);
+        expect(lib).not.toContain('_videoTap');
+        expect(lib).not.toContain('_videoPlayhead');
     });
 
     describe('patterns', () => {

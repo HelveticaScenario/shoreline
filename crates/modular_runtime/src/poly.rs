@@ -49,7 +49,7 @@ impl Default for PolyOutput {
 
 /// `value`, or 0 when it is non-finite or too large for an f32 reader.
 #[inline]
-fn sanitize_f64(value: f64) -> f64 {
+pub(crate) fn sanitize_f64(value: f64) -> f64 {
     if (value as f32).is_finite() {
         value
     } else {

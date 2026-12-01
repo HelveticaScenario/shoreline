@@ -186,6 +186,34 @@ describe('generated DSL lib', () => {
         ).toHaveLength(1);
     });
 
+    test('$v.video exposes _playhead as an unbounded Collection, preserved by out/preview and dropped by chains', async () => {
+        expect(
+            await patchDiagnostics(`
+                const clip = $v.video('/clips/loop.mp4');
+                out: $sine(clip._playhead.mul(100));
+                clip.out()._playhead.scope();
+                clip.preview()._playhead.scope();
+                $v.out(clip)._playhead.scope();
+                $v.preview(clip)._playhead.scope();
+                clip._playhead.range(0, 1, 0, 10).scope();
+                clip.hue(clip._playhead).out();
+            `),
+        ).toEqual([]);
+        expect(
+            await patchDiagnostics(
+                `$v.video('/clips/loop.mp4')._playhead.range(0, 1);`,
+            ),
+        ).toHaveLength(1);
+        expect(
+            await patchDiagnostics(
+                `$v.video('/clips/loop.mp4').invert()._playhead;`,
+            ),
+        ).toHaveLength(1);
+        expect(
+            await patchDiagnostics(`$v.image('/pictures/a.png')._playhead;`),
+        ).toHaveLength(1);
+    });
+
     test('an arithmetic method needs its operand', async () => {
         const patchErrors = await patchDiagnostics(`out: $sine('c3').add();`);
         expect(patchErrors).toHaveLength(1);

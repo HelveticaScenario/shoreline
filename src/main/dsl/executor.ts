@@ -318,6 +318,7 @@ function runPatchText(
     const {
         _clock,
         _videoTap,
+        _videoPlayhead,
         _mediaAudio,
         _smoothControl,
         _pianoroll,
@@ -822,6 +823,11 @@ function runPatchText(
             'DSL execution error: "_videoTap" module not found in schemas',
         );
     }
+    if (typeof _videoPlayhead !== 'function') {
+        throw new Error(
+            'DSL execution error: "_videoPlayhead" module not found in schemas',
+        );
+    }
     if (typeof _mediaAudio !== 'function') {
         throw new Error(
             'DSL execution error: "_mediaAudio" module not found in schemas',
@@ -854,6 +860,8 @@ function runPatchText(
         channelsOf: (output) => builder.channelsOf(output),
         cvSignal: (id) =>
             signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
+        playheadSignal: (id, initialValue) =>
+            _videoPlayhead(initialValue, { id }) as Collection,
         mediaAudio: (path, playback) => {
             if (!options.loadMediaAudio) {
                 throw new Error(

@@ -279,6 +279,131 @@ describe('$v media sources', () => {
         });
     });
 
+    describe('video playhead', () => {
+        const playheadModules = (source: string) => {
+            const result = exec(source);
+            return {
+                modules: result.patch.modules.filter((m) =>
+                    m.id.startsWith('__videoPlayhead_'),
+                ),
+                video: result.video,
+            };
+        };
+
+        it('exposes the playback position in seconds as an f64 _videoPlayhead signal', () => {
+            const { modules, video } = playheadModules(`
+                const clip = $v.video('/clips/loop.mp4');
+                clip.out();
+                out: $sine(clip._playhead.mul(100));
+            `);
+            expect(video!.playheads).toEqual([
+                { id: '__videoPlayhead_0', source: 0 },
+            ]);
+            expect(modules).toHaveLength(1);
+            expect(modules[0].moduleType).toBe('_videoPlayhead');
+            expect(modules[0].params).toMatchObject({ value: 0 });
+        });
+
+        it('initializes the playhead signal to loopStart when loop is set', () => {
+            const { modules } = playheadModules(`
+                const clip = $v.video('/clips/loop.mp4', { loop: [2.5, 5] });
+                clip.out();
+                clip._playhead.scope();
+            `);
+            expect(modules).toHaveLength(1);
+            expect(modules[0].params).toMatchObject({ value: 2.5 });
+        });
+
+        it('keeps _playhead on what out and preview return', () => {
+            const { video } = playheadModules(`
+                $v.video('/clips/loop.mp4').preview().out()._playhead.scope();
+            `);
+            expect(video!.playheads).toEqual([
+                { id: '__videoPlayhead_0', source: 0 },
+            ]);
+        });
+
+        it('shares one playhead signal across repeated reads and identical clips', () => {
+            const { modules, video } = playheadModules(`
+                const clip = $v.video('/clips/loop.mp4');
+                clip.out();
+                clip._playhead.scope();
+                clip._playhead.scope();
+                $v.video('/clips/loop.mp4')._playhead.scope();
+            `);
+            expect(modules).toHaveLength(1);
+            expect(video!.playheads).toHaveLength(1);
+        });
+
+        it('gives separate playhead signals when playback settings differ', () => {
+            const { modules, video } = playheadModules(`
+                const normal = $v.video('/clips/loop.mp4');
+                const fast = $v.video('/clips/loop.mp4', { speed: 2 });
+                $v.mix(normal, fast, 0.5).out();
+                normal._playhead.scope();
+                fast._playhead.scope();
+            `);
+            expect(modules).toHaveLength(2);
+            expect(video!.playheads).toEqual([
+                { id: '__videoPlayhead_0', source: 0 },
+                { id: '__videoPlayhead_1', source: 1 },
+            ]);
+        });
+
+        it('makes no playhead signal when _playhead is unread', () => {
+            const { modules, video } = playheadModules(
+                `$v.video('/clips/loop.mp4').out();`,
+            );
+            expect(modules).toHaveLength(0);
+            expect(video!.playheads).toEqual([]);
+        });
+
+        it('works on a silent video and without $v.out', () => {
+            const { modules, video } = playheadModules(`
+                out: $sine($v.video('/clips/silent.mp4')._playhead.mul(100));
+            `);
+            expect(modules).toHaveLength(1);
+            expect(video).not.toBeNull();
+            expect(video!.hasOutput).toBe(false);
+            expect(video!.sampledSourceCount).toBe(0);
+            expect(video!.sources).toEqual([
+                { kind: 'video', path: 'clips/silent.mp4' },
+            ]);
+            expect(video!.playheads).toEqual([
+                { id: '__videoPlayhead_0', source: 0 },
+            ]);
+            expect(video!.wgsl).not.toContain('src_0');
+        });
+
+        it('closes the loop: playhead drives video', () => {
+            const { video } = playheadModules(`
+                const clip = $v.video('/clips/loop.mp4');
+                clip.hue(clip._playhead.mul(0.2)).out();
+            `);
+            expect(video!.playheads).toEqual([
+                { id: '__videoPlayhead_0', source: 0 },
+            ]);
+            expect(video!.uniforms.map((u) => u.kind)).toEqual(['tap']);
+        });
+
+        it('gives only a video file a _playhead property, not chains or other sources', () => {
+            const { video } = exec(`
+                const camera = $v.camera();
+                const image = $v.image('/pictures/a.png');
+                const clip = $v.video('/clips/loop.mp4');
+                if (
+                    camera._playhead !== undefined ||
+                    image._playhead !== undefined ||
+                    clip.invert()._playhead !== undefined
+                ) {
+                    throw new Error('unexpected _playhead');
+                }
+                $v.out(clip);
+            `);
+            expect(video).not.toBeNull();
+        });
+    });
+
     describe('camera and screen', () => {
         it('draws a camera as a color source with no file', () => {
             const { video } = exec(`$v.camera().out();`);

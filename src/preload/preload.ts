@@ -257,7 +257,10 @@ export interface ElectronAPI {
         getScreenSource: (
             display: number,
         ) => Promise<{ id: string } | { error: string }>;
-        sendCvValues: (values: VideoCvValue[]) => Promise<void>;
+        sendCvValues: (
+            values: VideoCvValue[],
+            updateId: number,
+        ) => Promise<void>;
     };
 
     // Config operations
@@ -525,7 +528,8 @@ const electronAPI: ElectronAPI = {
         pull: (restart) => invokeIPC('VIDEO_PULL', restart),
         requestCameraAccess: () => invokeIPC('VIDEO_REQUEST_CAMERA'),
         getScreenSource: (display) => invokeIPC('VIDEO_SCREEN_SOURCE', display),
-        sendCvValues: (values) => invokeIPC('VIDEO_CV_VALUES', values),
+        sendCvValues: (values, updateId) =>
+            invokeIPC('VIDEO_CV_VALUES', values, updateId),
     },
 
     // Config operations
