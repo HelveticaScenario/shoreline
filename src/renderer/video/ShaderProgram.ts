@@ -3,6 +3,7 @@ import type {
     CompiledVideoShader,
     VideoCvSample,
     VideoHistory,
+    VideoPlayhead,
     VideoScope,
     VideoSourceDef,
 } from '../../shared/video/videoGraph';
@@ -19,12 +20,7 @@ import { PREVIEW_FORMAT } from './PreviewCapture';
 type ParityGroups = [GPUBindGroup, GPUBindGroup];
 
 type ResourceKind =
-    | 'uniform'
-    | 'sampler'
-    | 'buffer'
-    | 'history'
-    | 'source'
-    | 'scope';
+    'uniform' | 'sampler' | 'buffer' | 'history' | 'source' | 'scope';
 
 /** What each kind of resource looks like in the bind group layout. */
 const LAYOUT_ENTRIES: Record<
@@ -91,8 +87,15 @@ export class ShaderProgram {
     readonly hasOutput: boolean;
     /** Rows of audio history the shader reads. */
     readonly histories: VideoHistory[];
-    /** Media the shader samples, one texture each. */
+    /**
+     * Media the shader tracks: `0..sampledSourceCount` bind as WGSL textures;
+     * any trailing entries are playhead-only videos.
+     */
     readonly sources: VideoSourceDef[];
+    /** Number of leading `sources` entries bound as WGSL textures. */
+    readonly sampledSourceCount: number;
+    /** Videos whose playback positions feed `_videoPlayhead` modules. */
+    readonly playheads: VideoPlayhead[];
     /** XY scopes drawn before the picture, one texture each. */
     readonly scopes: VideoScope[];
     /** Each tap slot's signal stamp, when the main process has set them. */
@@ -114,6 +117,8 @@ export class ShaderProgram {
         this.previewCount = compiled.previewCount;
         this.histories = compiled.histories;
         this.sources = compiled.sources;
+        this.sampledSourceCount = compiled.sampledSourceCount;
+        this.playheads = compiled.playheads;
         this.scopes = compiled.scopes;
         this.tapStamps = compiled.tapStamps;
         this.tapSlots = compiled.uniforms.flatMap((u) =>
@@ -163,7 +168,7 @@ export class ShaderProgram {
             entries: resourceSlots(
                 bufferCount,
                 compiled.histories.length,
-                compiled.sources.length,
+                compiled.sampledSourceCount,
                 compiled.scopes.length,
             ).map(({ binding, kind }) => ({
                 binding,
@@ -249,7 +254,7 @@ export class ShaderProgram {
             const slots = resourceSlots(
                 this.bufferCount,
                 this.histories.length,
-                this.sources.length,
+                this.sampledSourceCount,
                 this.scopes.length,
             );
             const build = (uniform: GPUBuffer, parity: number) => {

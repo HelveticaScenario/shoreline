@@ -33,9 +33,13 @@ const CLEAR_COLOR: GPUColor = { a: 1, b: 0, g: 0, r: 0 };
  */
 export class VideoRenderer {
     private program: ShaderProgram | null = null;
+    /** Patch update id the live `program` belongs to, stamped onto CV/playhead writes. */
+    private programUpdateId = 0;
     private readonly gate = new ShaderGate<ShaderProgram>();
     /** Control values received since the latest shader was requested, by module id. */
     private pendingControls = new Map<string, number>();
+    /** Deferred `sources.restart()` while a shader swap is in flight, so restart uses the new loopStart. */
+    private pendingSourceRestart = false;
     private frameHandle = 0;
     private frameIndex = 0;
     private pullSource: ((restart: VideoRestart) => Promise<VideoPull>) | null =
@@ -62,7 +66,8 @@ export class VideoRenderer {
     /** True once an empty frame has been drawn, after which nothing is drawn until a shader arrives. */
     private cleared = false;
     private previewSink: ((frame: VideoPreviewFrame) => void) | null = null;
-    private cvSink: ((values: VideoCvValue[]) => void) | null = null;
+    private cvSink:
+        ((values: VideoCvValue[], updateId: number) => void) | null = null;
     private readonly buffers: FeedbackBuffers;
     private readonly previews: PreviewCapture;
     private readonly audio: AudioInputs;
@@ -220,8 +225,10 @@ export class VideoRenderer {
         this.previewSink = sink;
     }
 
-    /** Receives the region averages that feed audio control signals. */
-    setCvSink(sink: ((values: VideoCvValue[]) => void) | null): void {
+    /** Receives region averages and tracked video playheads that feed audio signals. */
+    setCvSink(
+        sink: ((values: VideoCvValue[], updateId: number) => void) | null,
+    ): void {
         this.cvSink = sink;
     }
 
@@ -253,19 +260,28 @@ export class VideoRenderer {
     /** Makes the gate's shader live if it releases one; returns whether it did. */
     private settle(force: boolean): boolean {
         const released = this.gate.settle(force);
-        if (released !== undefined) this.activate(released.program);
-        return released !== undefined;
+        if (released !== undefined) {
+            this.activate(released.program, released.updateId);
+            return true;
+        }
+        if (this.pendingSourceRestart && !this.gate.swapping) {
+            this.pendingSourceRestart = false;
+            this.sources.restart();
+        }
+        return false;
     }
 
-    private activate(program: ShaderProgram | null): void {
+    private activate(program: ShaderProgram | null, updateId: number): void {
         const forgotten = this.audio.reset(
             program?.histories ?? [],
             program?.tapStamps ?? [],
         );
         this.restart = program?.tapStamps === undefined ? 'all' : forgotten;
         this.epoch++;
+        this.programUpdateId = updateId;
         this.liveSink?.(program?.hasOutput ?? false);
         if (program === null) {
+            this.pendingSourceRestart = false;
             this.clear();
             this.buffers.resize(0, this.canvas.width, this.canvas.height);
             return;
@@ -279,7 +295,11 @@ export class VideoRenderer {
             this.canvas.width,
             this.canvas.height,
         );
-        this.sources.sync(program.sources);
+        this.sources.sync(program.sources, program.sampledSourceCount);
+        if (this.pendingSourceRestart) {
+            this.pendingSourceRestart = false;
+            this.sources.restart();
+        }
         this.scopes.sync(program.scopes);
         for (const [moduleId, value] of this.pendingControls) {
             program.setControl(moduleId, value);
@@ -313,10 +333,30 @@ export class VideoRenderer {
         if (sample === undefined) {
             this.previewSink?.(frame);
         } else if (!this.gate.holding) {
-            this.cvSink?.([
-                { id: sample.id, value: regionAverage(frame, sample) },
-            ]);
+            this.cvSink?.(
+                [
+                    {
+                        id: sample.id,
+                        kind: 'cv',
+                        value: regionAverage(frame, sample),
+                    },
+                ],
+                this.programUpdateId,
+            );
         }
+    }
+
+    /** Sends each tracked video's playback position in seconds to the audio graph. */
+    private publishPlayheads(program: ShaderProgram): void {
+        if (this.cvSink === null || program.playheads.length === 0) return;
+        const values: VideoCvValue[] = [];
+        for (const { id, source } of program.playheads) {
+            const value = this.sources.currentTime(source);
+            if (value !== null) {
+                values.push({ id, kind: 'playhead', value });
+            }
+        }
+        if (values.length > 0) this.cvSink(values, this.programUpdateId);
     }
 
     /** The canvas, then `bufferCount` feedback buffers, each cleared before drawing. */
@@ -349,11 +389,16 @@ export class VideoRenderer {
         this.running = running;
         if (running) {
             this.timeOriginMs = performance.now();
-            this.sources.restart();
+            if (this.gate.swapping) {
+                this.pendingSourceRestart = true;
+            } else {
+                this.sources.restart();
+            }
             // A new start draws only what is played from now on.
             this.audio.clear();
             this.scopes.clearTrails();
         } else {
+            this.pendingSourceRestart = false;
             this.sources.pause();
         }
     }
@@ -423,9 +468,30 @@ export class VideoRenderer {
         // A frame drawn before an audio input has any samples would read it as
         // zero; the previous frame stays up until every input has data.
         if (this.program !== null && !this.audio.ready(this.program)) return;
-        this.fitCanvas();
 
         const program = this.program;
+        // A playhead-only patch draws neither a picture nor previews; once the
+        // canvas is cleared, skip GPU work and keep publishing playheads.
+        if (
+            program !== null &&
+            !program.hasOutput &&
+            program.previewCount === 0
+        ) {
+            this.publishPlayheads(program);
+            if (this.cleared) return;
+            this.fitCanvas();
+            const encoder = this.device.createCommandEncoder();
+            const pass = encoder.beginRenderPass({
+                colorAttachments: this.colorAttachments(0),
+            });
+            pass.end();
+            this.device.queue.submit([encoder.finish()]);
+            this.cleared = true;
+            this.frameSink?.(this.canvas);
+            return;
+        }
+        this.fitCanvas();
+
         if (program !== null) {
             this.buffers.resize(
                 program.bufferCount,
@@ -454,6 +520,7 @@ export class VideoRenderer {
         if (program !== null) {
             const { uniformBuffer, uniforms } = program;
             this.sources.update();
+            this.publishPlayheads(program);
             uniforms[UNIFORM_TIME_OFFSET] = (now - this.timeOriginMs) / 1000;
             uniforms[UNIFORM_RESOLUTION_OFFSET] = this.canvas.width;
             uniforms[UNIFORM_RESOLUTION_OFFSET + 1] = this.canvas.height;

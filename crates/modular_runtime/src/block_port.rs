@@ -413,13 +413,14 @@ impl BlockPort {
     }
 
     /// Write value at `(index, lane)` at full precision on an f64 port; an f32
-    /// port stores its nearest f32. Out-of-range writes are ignored, as in
-    /// [`set`](Self::set).
+    /// port stores its nearest f32. Non-finite values and magnitudes beyond
+    /// `f32::MAX` are sanitized to 0, matching [`PolyOutput::set_f64`].
+    /// Out-of-range writes are ignored, as in [`set`](Self::set).
     #[inline]
     pub fn set_f64(&mut self, index: usize, lane: usize, value: f64) {
         if index < self.block_size && lane < self.lanes {
             let at = (index * self.lanes + lane) * self.words;
-            let (hi, lo) = split_f64(value);
+            let (hi, lo) = split_f64(crate::poly::sanitize_f64(value));
             self.data[at] = hi;
             if self.words == 2 {
                 self.data[at + 1] = lo;
@@ -482,6 +483,12 @@ mod tests {
         assert_eq!(bp.get_f64(1, 3), bars); // cycles like f32 reads
         bp.set(2, 0, 1.5);
         assert_eq!(bp.get_f64(2, 0), 1.5);
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e40, -1e40] {
+            bp.set_f64(0, 0, bad);
+            assert_eq!(bp.get(0, 0), 0.0);
+            assert_eq!(bp.get_f64(0, 0), 0.0);
+        }
     }
 
     #[test]
