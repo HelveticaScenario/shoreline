@@ -182,6 +182,15 @@ const SAMPLER_DOCS: ModuleDocs = ModuleDocs {
             title: "Kick on every beat",
             code: "sample: $sampler('/wavs/kick.wav', $clock._beatTrigger)",
         },
+        DocExample {
+            title: "Tape stop on a button",
+            code: r#"
+                tapeStop: $sampler('builtin/wavs/amen.wav', 5, {
+                  mode: 'loop',
+                  speed: $btn('Stop').range(1, 0).slew({ fall: 1 }),
+                })
+            "#,
+        },
     ],
 };
 
