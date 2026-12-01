@@ -149,7 +149,7 @@
         "crates/*"
     ],
     "lint-staged": {
-        "*.{ts,tsx,js,jsx,mjs,json,css,md}": [
+        "*.{ts,tsx,mts,js,jsx,mjs,json,css,md}": [
             "yarn lint:fix",
             "prettier --write"
         ],
