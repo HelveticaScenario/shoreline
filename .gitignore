@@ -118,8 +118,8 @@ test-results
 
 # Generated strudel-parity fixtures (~20 MB, deterministic). Regenerated on
 # demand by scripts/gen-sp-fixture.mjs / the sp_combine parity test.
-crates/modular_core/src/pattern_system/__fixtures__/sp_combine.json
-crates/modular_core/src/pattern_system/__fixtures__/sp_combine_chain2.json
+crates/modular_pattern/src/__fixtures__/sp_combine.json
+crates/modular_pattern/src/__fixtures__/sp_combine_chain2.json
 
 # Per-machine Claude Code settings
 .claude/settings.local.json

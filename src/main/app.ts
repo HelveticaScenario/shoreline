@@ -103,6 +103,7 @@ import { buildSignalSiteTables } from './dsl/signalSiteTables';
 import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { videoCvParams } from '../shared/dsl/controlRanges';
 import { buildLibSource } from './dsl/typescriptLibGen';
+import { assetKindAt } from './languageService/assetKind';
 import {
     currentChecker,
     pipeLanguageServer,
@@ -985,6 +986,10 @@ registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri, text) => {
         ? checker.signalSites(uri, text, cachedSignalSiteTables)
         : [];
 });
+registerIPCHandler('LANGUAGE_SERVICE_ASSET_KIND', (text, offset) => {
+    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
+    return assetKindAt(text, offset, cachedSignalSiteTables) ?? null;
+});
 registerIPCHandler('LANGUAGE_SERVICE_TRACK_KINDS', async (uri, names) => {
     const checker = await currentChecker();
     return checker ? checker.trackKinds(uri, names) : { kinds: {}, taken: [] };
@@ -1168,6 +1173,7 @@ registerIPCHandler(
                 video,
                 videoPreviews,
                 outputResolutions,
+                moduleChannels,
             } = executePatchScript(source, schemas, {
                 inputChannels: synth.inputChannels(),
                 mediaExists: (relative) =>
@@ -1242,6 +1248,7 @@ registerIPCHandler(
                 pianorolls,
                 keyframesPanels,
                 interpolationResolutions: interpolationResolutionsRecord,
+                moduleChannels,
                 moduleIdRemap,
                 outputResolutions,
                 sliders,
@@ -2181,7 +2188,7 @@ const createWindow = (): void => {
             // performance window is open (see applySyphonRenderTuning), so a
             // backgrounded window keeps feeding both at full rate without
             // paying the cost when neither is in use.
-            preload: path.join(__dirname, 'preload.js'),
+            preload: path.join(__dirname, 'preload.cjs'),
         },
         title: app.name,
         width: 1500,
@@ -2726,10 +2733,9 @@ app.on('ready', () => {
     }
 
     // Dev-only: register a hotkey to restart the main process.
-    // Connecting to the wrapper script's restart socket makes it inject `rs`
-    // into forge's stdin, so the Vite dev server stays alive and only Electron
-    // restarts. The hotkey is system-wide, so a background launch leaves it to
-    // the user's instance.
+    // Connecting to the wrapper script's restart socket asks Forge to restart
+    // Electron while keeping the Vite dev server alive. The hotkey is
+    // system-wide, so a background launch leaves it to the user's instance.
     const devRestartSocket = process.env.DEV_RESTART_SOCKET;
     if (!app.isPackaged && devRestartSocket && !BACKGROUND_LAUNCH) {
         globalShortcut.register('CommandOrControl+Shift+R', () => {

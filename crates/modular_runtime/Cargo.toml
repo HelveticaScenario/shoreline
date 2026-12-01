@@ -1,0 +1,29 @@
+[package]
+name = "modular_runtime"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+# Dev-only: exposes `profiling::current_module_id_into` for the audio allocation
+# detector in the `modular` crate. Enabled via that crate's `alloc-detector` feature.
+alloc-detector = []
+
+[dependencies]
+modular_dsp_common = { path = "../modular_dsp_common" }
+deserr = { version = "0.6", features = ["serde-json"] }
+lazy_static = "1.5"
+napi = { version = "3.7.1", features = ["serde", "serde-json"] }
+napi-derive = "3.4.1"
+parking_lot = "0.12"
+regex = "1.12.2"
+schemars = { version = "1.1.0", features = ["preserve_order"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.147"
+strum = { version = "0.27", features = ["derive"] }
+
+[dev-dependencies]
+modular_derive = { path = "../modular_derive" }
+
+[lints]
+workspace = true

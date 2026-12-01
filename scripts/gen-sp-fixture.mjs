@@ -31,9 +31,8 @@ const FIXTURES = resolve(
     __dirname,
     '..',
     'crates',
-    'modular_core',
+    'modular_pattern',
     'src',
-    'pattern_system',
     '__fixtures__',
 );
 

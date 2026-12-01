@@ -43,26 +43,26 @@ fn build(src_mode: ProcessingMode) -> Patch {
         ),
     ];
     let mut patch = Patch::new();
-    patch
-        .insert_modules(
-            modules.into_iter().map(|(id, module_type, params, mode)| {
-                let cached = deserializers[module_type](params).unwrap();
-                (
-                    id.to_string(),
-                    module_type.to_string(),
-                    DeserializedParams {
-                        params: cached.params,
-                        lane_count: cached.lane_count,
-                        f64_inputs: false,
-                        channels: 1,
-                    },
-                    mode,
-                )
-            }),
-            SAMPLE_RATE,
-            BLOCK_SIZE,
-        )
-        .unwrap();
+    modular_core::insert_modules(
+        &mut patch,
+        modules.into_iter().map(|(id, module_type, params, mode)| {
+            let cached = deserializers[module_type](params).unwrap();
+            (
+                id.to_string(),
+                module_type.to_string(),
+                DeserializedParams {
+                    params: cached.params,
+                    lane_count: cached.lane_count,
+                    f64_inputs: false,
+                    channels: 1,
+                },
+                mode,
+            )
+        }),
+        SAMPLE_RATE,
+        BLOCK_SIZE,
+    )
+    .unwrap();
     patch.connect_all();
     patch
 }

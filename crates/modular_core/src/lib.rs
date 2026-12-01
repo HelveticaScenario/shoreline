@@ -1,48 +1,44 @@
-//! Modular synthesizer core library
+//! Modular synthesizer core facade.
 //!
-//! This crate provides the core DSP functionality for a modular synthesizer.
-//! It is a pure library with no I/O, protocol handling, or serialization concerns.
-//! Those responsibilities belong in the server layer.
+//! Re-exports the runtime, pattern engine, and all Shoreline module categories
+//! behind a unified registry (`dsp::get_constructors`, `dsp::schema`, etc.).
 
-#[macro_use]
-extern crate lazy_static;
-
-#[macro_use]
-extern crate modular_derive;
-
-extern crate parking_lot;
-extern crate serde;
-extern crate serde_json;
-extern crate simple_easing;
-
-pub mod block_input;
-pub mod block_port;
-pub mod bounds;
-pub mod dsp;
-pub mod module_docs;
-pub mod module_state;
-pub mod param_errors;
-pub mod params;
-pub mod patch;
-pub mod pattern_system;
-pub mod poly;
-pub mod profiling;
-pub mod reference_category;
-pub mod types;
-
-// Re-export commonly used items
-pub use block_port::BlockPort;
-pub use patch::Patch;
-
-pub use poly::{LaneSum, LaneSumExt, PORT_MAX_LANES, PolyOutput, PolySignal, PolySignalExt};
-
-pub use params::{
-    ARGUMENT_SPANS_KEY, CachedParams, CloneableParams, DeserializedParams, ParamsDeserializer,
-    strip_argument_spans,
-};
-
-pub use types::{
-    Buffer, BufferData, ExternalClockState, Module, ModuleSchema, ModuleSpec, PatchGraph,
+pub use modular_pattern as pattern_system;
+pub use modular_runtime::{
+    ARGUMENT_SPANS_KEY, BlockPort, Buffer, BufferData, CachedParams, CloneableParams,
+    DeserializedParams, ExternalClockState, LaneSum, LaneSumExt, Module, ModuleSchema, ModuleSpec,
+    PORT_MAX_LANES, ParamsDeserializer, Patch, PatchGraph, PolyOutput, PolySignal, PolySignalExt,
     ProcessingMode, ROOT_ID, ROOT_OUTPUT_PORT, SampleBuffer, Sampleable, SampleableConstructor,
-    SampleableMap, Signal, SignalExt, SignalParamSchema, Wav, WavData,
+    SampleableMap, Settlement, Signal, SignalExt, SignalParamSchema, StereoLayout, Wav, WavData,
+    block_input, block_port, bounds, fm, module_docs, module_state, param_errors, params, patch,
+    poly, profiling, reference_category, strip_argument_spans, types,
 };
+
+pub mod dsp;
+
+/// Convenience wrapper for [`Patch::insert_modules_with`] using the full
+/// Shoreline module registry.
+pub fn insert_modules(
+    patch: &mut Patch,
+    modules: impl IntoIterator<Item = (String, String, DeserializedParams, ProcessingMode)>,
+    sample_rate: f32,
+    block_size: usize,
+) -> Result<Settlement, String> {
+    patch.insert_modules_with(
+        modules,
+        sample_rate,
+        block_size,
+        &dsp::get_constructors(),
+        dsp::stereo_layouts(),
+    )
+}
+
+/// Convenience wrapper for [`Settlement::prepare_rebuilt_with`] using the full
+/// Shoreline stereo layout table.
+pub fn prepare_rebuilt(
+    settlement: &Settlement,
+    id: &str,
+    params: &mut DeserializedParams,
+) -> Result<ProcessingMode, String> {
+    settlement.prepare_rebuilt_with(id, params, dsp::stereo_layouts())
+}

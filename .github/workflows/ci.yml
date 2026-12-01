@@ -58,7 +58,7 @@ jobs:
             # The vitest run above regenerates the committed Peggy↔Rust parity
             # fixture; fail if the checked-in copy drifted from the grammar.
             - name: Verify committed parser-parity fixture is in sync
-              run: git diff --exit-code crates/modular_core/src/pattern_system/__fixtures__/peggy_parser_parity.json
+              run: git diff --exit-code crates/modular_pattern/src/__fixtures__/peggy_parser_parity.json
 
             # Both read the types the native build generates, so they need it.
             # They run whatever the tests' outcome, so one failure never hides
@@ -106,13 +106,22 @@ jobs:
               env:
                   ELECTRON_SKIP_BINARY_DOWNLOAD: 1
 
-            # Generate the strudel-parity fixtures (not committed), then run the
-            # pure-DSP crate tests and the engine's own.
-            - name: Rust tests (modular_core, modular)
+            # Fetch the PR base commit so scripts/test-rust-affected.mjs can
+            # diff against it (actions/checkout defaults to fetch-depth: 1).
+            - name: Fetch PR base SHA
+              if: github.event_name == 'pull_request'
+              run: git fetch origin ${{ github.event.pull_request.base.sha }} --depth=1
+
+            # Run only affected crates on PRs (generating Strudel fixtures only
+            # when modular_pattern is affected); run the full workspace on push
+            # to master as a safety net.
+            - name: Rust tests
               run: |
-                  yarn gen:sp-fixtures
-                  cargo test -p modular_core
-                  cargo test -p modular --lib
+                  if [ "${{ github.event_name }}" = "pull_request" ]; then
+                      node scripts/test-rust-affected.mjs --base ${{ github.event.pull_request.base.sha }}
+                  else
+                      node scripts/test-rust-affected.mjs --all
+                  fi
               env:
                   NO_COLOR: 1
                   CARGO_TERM_COLOR: never
@@ -121,13 +130,13 @@ jobs:
             # outcome, so one failure never hides the others' findings.
             - name: Rust formatting (cargo fmt --check)
               if: ${{ !cancelled() }}
-              run: cargo fmt -p modular_core -p modular_derive -p modular -- --check
+              run: cargo fmt --all -- --check
 
             # `build.warnings = deny` fails the step on any warning, so a stale
             # `#[expect]` or a rustc lint gates the same as a clippy lint.
             - name: Clippy
               if: ${{ !cancelled() }}
-              run: cargo clippy -p modular_core -p modular_derive -p modular --all-targets
+              run: cargo clippy --workspace --all-targets
               env:
                   CARGO_BUILD_WARNINGS: deny
 
