@@ -13,7 +13,7 @@
  * ("Electron"), so those stay untouched.
  *
  * macOS only — silently skips on other platforms.
- * Runs on `yarn install` and `yarn start`; re-signs only when the plist changes.
+ * Runs on `pnpm install` and `pnpm start`; re-signs only when the plist changes.
  */
 
 import { execFileSync } from 'child_process';

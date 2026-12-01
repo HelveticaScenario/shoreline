@@ -120,7 +120,7 @@ const config: ForgeConfig = {
     rebuildConfig: {},
     hooks: {
         // Copy @modular/core workspace package to node_modules before packaging
-        // This is needed because yarn workspaces use symlinks which don't survive packaging
+        // This is needed because workspace packages are symlinks which don't survive packaging
         packageAfterCopy: async (
             _config,
             buildPath,
@@ -240,7 +240,7 @@ const config: ForgeConfig = {
                     // that arch. The main app binary is still named "Electron" at
                     // this hook (renamed to Shoreline later), so derive the target
                     // archs from the `arch` argument instead of reading it. Fix:
-                    // build universal (yarn build-syphon-bridge --require --universal).
+                    // build universal (pnpm build-syphon-bridge --require --universal).
                     const requiredArchs =
                         arch === 'universal'
                             ? ['arm64', 'x86_64']
@@ -259,7 +259,7 @@ const config: ForgeConfig = {
                     );
                     if (missing.length > 0) {
                         throw new Error(
-                            `[forge] Syphon helper is missing arch(es) ${missing.join(', ')} for a ${arch} build (helper=[${helperArchs.join(', ')}]). Rebuild universal: yarn build-syphon-bridge --require --universal`,
+                            `[forge] Syphon helper is missing arch(es) ${missing.join(', ')} for a ${arch} build (helper=[${helperArchs.join(', ')}]). Rebuild universal: pnpm build-syphon-bridge --require --universal`,
                         );
                     }
                     console.log(
@@ -272,7 +272,7 @@ const config: ForgeConfig = {
                 } else {
                     // Don't silently ship a release whose Syphon menu item is dead.
                     throw new Error(
-                        '[forge] native/syphon-bridge/dist not found — run `yarn build-syphon-bridge` (needs the Xcode Metal Toolchain) before packaging, or set SYPHON_SKIP=1 to ship without Syphon.',
+                        '[forge] native/syphon-bridge/dist not found — run `pnpm build-syphon-bridge` (needs the Xcode Metal Toolchain) before packaging, or set SYPHON_SKIP=1 to ship without Syphon.',
                     );
                 }
             }

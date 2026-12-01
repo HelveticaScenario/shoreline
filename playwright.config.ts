@@ -2,12 +2,12 @@
  * Playwright E2E test configuration for the Shoreline Electron app.
  *
  * Usage:
- *   yarn test:e2e           — run all E2E tests
+ *   pnpm test:e2e           — run all E2E tests
  *
  * Prerequisites:
- *   The Vite main/preload bundles must exist in .vite/build/ (run `yarn start`
+ *   The Vite main/preload bundles must exist in .vite/build/ (run `pnpm start`
  *   once to create them). The webServer config below serves the renderer on
- *   port 5173 (or reuses your existing `yarn start` dev server if it's
+ *   port 5173 (or reuses your existing `pnpm start` dev server if it's
  *   already running).
  */
 
@@ -29,12 +29,12 @@ export default defineConfig({
      *
      * The dev-built main process loads the renderer from
      * MAIN_WINDOW_VITE_DEV_SERVER_URL (http://localhost:5173, baked in by
-     * electron-forge's VitePlugin). In dev mode (`yarn start`) forge runs this
+     * electron-forge's VitePlugin). In dev mode (`pnpm start`) forge runs this
      * server itself; `reuseExistingServer: true` picks it up when present.
      */
     webServer: {
         command:
-            'yarn vite --config vite.renderer.config.mts --port 5173 --strictPort',
+            'pnpm exec vite --config vite.renderer.config.mts --port 5173 --strictPort',
         port: 5173,
         reuseExistingServer: true,
         timeout: 30_000,

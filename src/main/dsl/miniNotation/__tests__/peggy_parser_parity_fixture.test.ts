@@ -15,7 +15,7 @@
  * cross-validation step on the TS side (re-parses each input and asserts
  * the emitted JSON round-trips). The Rust test is the real parity gate.
  *
- * Run via `yarn gen:parser-parity-fixture` to refresh after grammar
+ * Run via `pnpm gen:parser-parity-fixture` to refresh after grammar
  * changes.
  */
 

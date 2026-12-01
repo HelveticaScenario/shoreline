@@ -3,7 +3,7 @@
 //! maps from a real range.
 //!
 //! This test loads `fixtures/dsl_ranged.json`, emitted by the vitest file
-//! `dslRangedFixture.test.ts` via `yarn gen:dsl-ranged-fixture`: a patch of
+//! `dslRangedFixture.test.ts` via `pnpm gen:dsl-ranged-fixture`: a patch of
 //! DSL chains and the outputs the DSL hands out as ranged. It builds the
 //! patch with a `$remap` reading each of those outputs, renders it, and
 //! checks the bounds of every lane at every slot.
