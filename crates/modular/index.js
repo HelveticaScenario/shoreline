@@ -575,8 +575,9 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { Synthesizer, cpuSupportsBuild, DEFAULT_PIANOROLL_HISTORY, deriveLaneCount, DeviceEvent, getReservedMemberNames, MAX_PIANOROLL_LANES, MAX_SHOWN_REPEAT, MAX_VIDEO_TAPS, MIN_PIANOROLL_HISTORY, noteVoltages, parseSyx, pianorollPattern, QueuedTrigger, referenceCategoriesJson, schemasJson, validatePatchGraph, VIDEO_HISTORY_LEN, BoundsKind, OutputPrecision, OutputType, ParamType, ReferenceCategory, ScopeMode, ScopeSplit, StereoMode } = nativeBinding
+const { Synthesizer, TraceSession, cpuSupportsBuild, DEFAULT_PIANOROLL_HISTORY, deriveLaneCount, DeviceEvent, getReservedMemberNames, MAX_PIANOROLL_LANES, MAX_SHOWN_REPEAT, MAX_VIDEO_TAPS, MIN_PIANOROLL_HISTORY, noteVoltages, parseSyx, pianorollPattern, previewFrames, QueuedTrigger, referenceCategoriesJson, schemasJson, TraceCurves, traceFrame, TraceRegions, validatePatchGraph, VIDEO_HISTORY_LEN, BoundsKind, OutputPrecision, OutputType, ParamType, ReferenceCategory, ScopeMode, ScopeSplit, StereoMode } = nativeBinding
 export { Synthesizer }
+export { TraceSession }
 export { cpuSupportsBuild }
 export { DEFAULT_PIANOROLL_HISTORY }
 export { deriveLaneCount }
@@ -589,9 +590,13 @@ export { MIN_PIANOROLL_HISTORY }
 export { noteVoltages }
 export { parseSyx }
 export { pianorollPattern }
+export { previewFrames }
 export { QueuedTrigger }
 export { referenceCategoriesJson }
 export { schemasJson }
+export { TraceCurves }
+export { traceFrame }
+export { TraceRegions }
 export { validatePatchGraph }
 export { VIDEO_HISTORY_LEN }
 export { BoundsKind }

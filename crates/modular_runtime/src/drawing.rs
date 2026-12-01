@@ -143,7 +143,7 @@ impl Frame {
 /// A drawing's frames, each traced as its own table, pairwise morph tables
 /// between neighbouring frames, and the rate they play at.
 #[derive(Debug)]
-struct DrawingTable {
+pub struct DrawingTable {
     frames: Box<[Frame]>,
     morphs: Box<[MorphPair]>,
     fps: f32,
@@ -154,7 +154,7 @@ impl DrawingTable {
     /// stroke followed by the next with the pen lifted between them. With two
     /// or more top-level groups, each one is a frame, and shapes outside them
     /// are drawn in every frame.
-    fn from_svg(svg: &str) -> StdResult<Self, String> {
+    pub fn from_svg(svg: &str) -> StdResult<Self, String> {
         let unreadable = |e: &dyn std::fmt::Display| format!("not a readable SVG drawing: {e}");
         let marked = mark_frames(svg).map_err(|e| unreadable(&e))?;
         let tree = usvg::Tree::from_str(&marked.svg, &usvg::Options::default())
@@ -325,6 +325,24 @@ fn distance(a: &[f32; 2], b: &[f32; 2]) -> f32 {
     (b[0] - a[0]).hypot(b[1] - a[1])
 }
 
+/// Appends the cubic Bézier from `p0` through `c1` and `c2` to `p`, flattened
+/// into line segments, to `stroke`; `p0` itself is not appended.
+pub fn flatten_cubic(
+    stroke: &mut Vec<[f32; 2]>,
+    p0: [f32; 2],
+    c1: [f32; 2],
+    c2: [f32; 2],
+    p: [f32; 2],
+) {
+    for i in 1..=CURVE_STEPS {
+        let t = i as f32 / CURVE_STEPS as f32;
+        let u = 1.0 - t;
+        stroke.push(std::array::from_fn(|k| {
+            u * u * u * p0[k] + 3.0 * u * u * t * c1[k] + 3.0 * u * t * t * c2[k] + t * t * t * p[k]
+        }));
+    }
+}
+
 /// Sorts every stroke under `group` into the frame whose top-level group
 /// holds it, or into `shared` when no frame does.
 fn collect_strokes(
@@ -389,17 +407,7 @@ fn flatten_path(path: &usvg::Path, strokes: &mut Vec<Stroke>) {
             }
             PathSegment::CubicTo(c1, c2, p) => {
                 let p0 = *current.last().unwrap_or(&start);
-                let (c1, c2, p) = (map(c1), map(c2), map(p));
-                for i in 1..=CURVE_STEPS {
-                    let t = i as f32 / CURVE_STEPS as f32;
-                    let u = 1.0 - t;
-                    current.push(std::array::from_fn(|k| {
-                        u * u * u * p0[k]
-                            + 3.0 * u * u * t * c1[k]
-                            + 3.0 * u * t * t * c2[k]
-                            + t * t * t * p[k]
-                    }));
-                }
+                flatten_cubic(&mut current, p0, map(c1), map(c2), map(p));
             }
             PathSegment::Close => current.push(start),
         }
@@ -409,50 +417,75 @@ fn flatten_path(path: &usvg::Path, strokes: &mut Vec<Stroke>) {
     }
 }
 
-/// A line drawing from an SVG file. The DSL reads the file and sends its text,
-/// which is traced here, on the main thread, as the params deserialize; the
-/// audio thread only reads the finished table.
+/// A line drawing from an SVG file, named by its path. The engine traces the
+/// file into a [`DrawingTable`] on the main thread, outside the patch, and
+/// `connect` picks it up from `patch.drawing_data`; until then, and for a
+/// path with no table, the pen rests at the center.
 #[derive(Clone)]
 pub struct Drawing {
     path: String,
-    svg: Arc<str>,
-    table: Arc<DrawingTable>,
+    /// File modification time, epoch milliseconds, so an edited file is a new
+    /// drawing to the params cache.
+    mtime: Option<f64>,
+    table: Option<Arc<DrawingTable>>,
 }
 
 impl Drawing {
+    /// A drawing of `path` with no table until `connect` finds one.
+    pub fn new(path: String, mtime: Option<f64>) -> Self {
+        Self {
+            path,
+            mtime,
+            table: None,
+        }
+    }
+
+    /// A drawing traced from `svg` here, needing no patch to find its table.
     pub fn from_svg(path: String, svg: &str) -> StdResult<Self, String> {
         Ok(Self {
             path,
-            svg: Arc::from(svg),
-            table: Arc::new(DrawingTable::from_svg(svg)?),
+            mtime: None,
+            table: Some(Arc::new(DrawingTable::from_svg(svg)?)),
         })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
     }
 
     /// Continuous frame position `seconds` into the drawing at its frame rate,
     /// before wrapping; [`Drawing::trace_blended`] wraps it both ways.
     #[inline]
     pub fn frame_pos(&self, seconds: f32) -> f64 {
-        self.table.frame_pos(seconds)
+        self.table.as_ref().map_or(0.0, |t| t.frame_pos(seconds))
     }
 
     /// The pen position, in volts, at `phase`, which wraps into 0–1, on frame
     /// `frame`. A drawing with nothing visible holds the pen at the center.
     #[inline]
     pub fn trace(&self, phase: f32, frame: i64) -> [f32; 2] {
-        self.table.trace(phase, frame)
+        self.table
+            .as_ref()
+            .map_or([0.0, 0.0], |t| t.trace(phase, frame))
     }
 
     /// The pen position, in volts, at `phase`, morphing smoothly between
     /// adjacent frames at continuous frame position `frame_pos`.
     #[inline]
     pub fn trace_blended(&self, phase: f32, frame_pos: f64) -> [f32; 2] {
-        self.table.trace_blended(phase, frame_pos)
+        self.table
+            .as_ref()
+            .map_or([0.0, 0.0], |t| t.trace_blended(phase, frame_pos))
     }
 }
 
 impl Connect for Drawing {
     fn apply_default_connections(&mut self) {}
-    fn connect(&mut self, _patch: &Patch) {}
+    fn connect(&mut self, patch: &Patch) {
+        if let Some(table) = patch.drawing_data.get(&self.path) {
+            self.table = Some(Arc::clone(table));
+        }
+    }
     fn collect_cables(&self, _sink: &mut Vec<CableSource>) {}
     fn collect_lane_cables(&self, _sink: &mut Vec<CableSource>) {}
     fn inject_index_ptr(&mut self, _ptr: *const std::cell::Cell<usize>) {}
@@ -464,29 +497,30 @@ impl std::fmt::Debug for Drawing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Drawing")
             .field("path", &self.path)
-            .field("frames", &self.table.frames.len())
+            .field("frames", &self.table.as_ref().map(|t| t.frames.len()))
             .finish()
     }
 }
 
-/// The file's text takes part, so an edited file is a new drawing.
+/// `mtime` takes part, so an edited file is a new drawing.
 impl PartialEq for Drawing {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.svg == other.svg
+        self.path == other.path && self.mtime == other.mtime
     }
 }
 
 #[derive(Serialize, Deserialize)]
 struct DrawingSerde {
     path: String,
-    svg: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mtime: Option<f64>,
 }
 
 impl Serialize for Drawing {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> StdResult<S::Ok, S::Error> {
         DrawingSerde {
             path: self.path.clone(),
-            svg: self.svg.to_string(),
+            mtime: self.mtime,
         }
         .serialize(serializer)
     }
@@ -495,7 +529,7 @@ impl Serialize for Drawing {
 impl<'de> Deserialize<'de> for Drawing {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> StdResult<Self, D::Error> {
         let data = DrawingSerde::deserialize(deserializer)?;
-        Drawing::from_svg(data.path, &data.svg).map_err(serde::de::Error::custom)
+        Ok(Drawing::new(data.path, data.mtime))
     }
 }
 
@@ -504,24 +538,32 @@ impl<E: DeserializeError> deserr::Deserr<E> for Drawing {
         value: deserr::Value<V>,
         location: ValuePointerRef<'_>,
     ) -> StdResult<Self, E> {
-        let fail = |msg: String| {
-            deserr::take_cf_content(E::error::<V>(None, ErrorKind::Unexpected { msg }, location))
-        };
         let deserr::Value::Map(mut map) = value else {
-            return Err(fail("Invalid drawing format".to_string()));
+            return Err(deserr::take_cf_content(E::error::<V>(
+                None,
+                ErrorKind::Unexpected {
+                    msg: "Invalid drawing format".to_string(),
+                },
+                location,
+            )));
         };
-        let mut string_field = |name: &'static str| {
-            map.remove(name).and_then(|v| match v.into_value() {
-                deserr::Value::String(s) => Some(s),
-                _ => None,
-            })
-        };
-        let path = string_field("path");
-        let svg = string_field("svg");
-        let (Some(path), Some(svg)) = (path, svg) else {
-            return Err(fail("a drawing needs its path and svg text".to_string()));
-        };
-        Drawing::from_svg(path.clone(), &svg).map_err(|e| fail(format!("{path}: {e}")))
+        let path = map.remove("path").and_then(|v| match v.into_value() {
+            deserr::Value::String(s) => Some(s),
+            _ => None,
+        });
+        let mtime = map.remove("mtime").and_then(|v| match v.into_value() {
+            deserr::Value::Integer(n) => Some(n as f64),
+            deserr::Value::Float(f) => Some(f),
+            _ => None,
+        });
+        let path = path.ok_or_else(|| {
+            deserr::take_cf_content(E::error::<V>(
+                None,
+                ErrorKind::MissingField { field: "path" },
+                location,
+            ))
+        })?;
+        Ok(Drawing::new(path, mtime))
     }
 }
 
@@ -536,9 +578,9 @@ impl JsonSchema for Drawing {
             "properties": {
                 "type": { "type": "string", "const": "drawing_ref" },
                 "path": { "type": "string" },
-                "svg": { "type": "string" }
+                "mtime": { "type": "number" }
             },
-            "required": ["type", "path", "svg"]
+            "required": ["type", "path"]
         }))
         .expect("Drawing schema is valid JSON Schema")
     }
@@ -844,5 +886,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_drawing_reference_traces_once_connected() {
+        let mut d: Drawing =
+            serde_json::from_value(serde_json::json!({ "path": "/sq.svg", "mtime": 1.0 })).unwrap();
+        assert_eq!(d.trace(0.25, 0), [0.0, 0.0]);
+        assert_eq!(d.trace_blended(0.25, 0.5), [0.0, 0.0]);
+        let mut patch = Patch::new();
+        let table =
+            DrawingTable::from_svg(&svg(r#"<path d="M10 10 H90 V90 H10 Z" stroke="black"/>"#))
+                .unwrap();
+        patch.drawing_data.insert("/sq.svg".into(), Arc::new(table));
+        d.connect(&patch);
+        assert!(close(d.trace(0.25, 0), [5.0, 5.0]));
     }
 }

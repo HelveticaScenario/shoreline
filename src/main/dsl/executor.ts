@@ -197,8 +197,11 @@ export interface DSLExecutionOptions {
      * it has none. The returned `path` names the decoded audio for a `Wav`.
      */
     loadMediaAudio?: (path: string) => LoadedWav | null;
-    /** The text of an SVG file named by a `/`-rooted workspace or `builtin/` path. */
-    readDrawing?: (path: string) => string;
+    /**
+     * Traces the SVG file named by a `/`-rooted workspace or `builtin/` path
+     * into the engine, returning the reference a patch names it by.
+     */
+    loadDrawing?: (path: string) => { path: string; mtime: number };
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
 }
@@ -914,13 +917,12 @@ function runPatchText(
     context.setWavResolver((module, path) => wavRef(loadWavFile(module, path)));
     context.setDrawingResolver((module, path) => {
         const rooted = assetPath(module, path, 'drawing');
-        if (!options.readDrawing) {
+        if (!options.loadDrawing) {
             throw new Error(`${module}: drawing loading is not available`);
         }
         return {
             type: 'drawing_ref' as const,
-            path: rooted,
-            svg: options.readDrawing(rooted),
+            ...options.loadDrawing(rooted),
         };
     });
     context.setDx7VoiceResolver((module, value) => {

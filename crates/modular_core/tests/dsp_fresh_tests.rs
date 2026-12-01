@@ -5,7 +5,9 @@
 //! reading samples after ticking.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use modular_core::drawing::DrawingTable;
 use modular_core::dsp::{get_constructors, get_params_deserializers};
 use modular_core::params::DeserializedParams;
 use modular_core::patch::Patch;
@@ -496,11 +498,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
             json!({ "wav": { "type": "wav_ref", "path": "test", "channels": 1 }, "gate": 0.0 })
         }
         "$svg" => json!({
-            "file": {
-                "type": "drawing_ref",
-                "path": "test.svg",
-                "svg": r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 H10 V10" stroke="black"/></svg>"#
-            },
+            "file": { "type": "drawing_ref", "path": "test.svg" },
             "phase": 0.0
         }),
         "$wavetable" => {
@@ -3950,21 +3948,25 @@ fn svg_passes(switch: &str) -> Vec<String> {
             "pen",
             "$svg",
             json!({
-                "file": {
-                    "type": "drawing_ref",
-                    "path": "frames.svg",
-                    "svg": r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" data-fps="8">
-                        <g><path d="M0 50 H100" stroke="black"/></g>
-                        <g><path d="M50 0 V100" stroke="black"/></g></svg>"#
-                },
+                "file": { "type": "drawing_ref", "path": "frames.svg" },
                 "phase": cable("phase"),
                 "frame": cable("clock"),
                 "switch": switch,
             }),
         ),
     ]);
-    let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
+    let mut patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
         .expect("from_graph failed");
+    let frames = DrawingTable::from_svg(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" data-fps="8">
+            <g><path d="M0 50 H100" stroke="black"/></g>
+            <g><path d="M50 0 V100" stroke="black"/></g></svg>"#,
+    )
+    .unwrap();
+    patch
+        .drawing_data
+        .insert("frames.svg".into(), Arc::new(frames));
+    patch.connect_all();
     let phase = patch.sampleables.get("phase").unwrap();
     let pen = patch.sampleables.get("pen").unwrap();
     let mut passes = vec![String::new()];
@@ -4014,13 +4016,7 @@ fn svg_blended_y_passes(switch: &str) -> Vec<Vec<f32>> {
             "pen",
             "$svg",
             json!({
-                "file": {
-                    "type": "drawing_ref",
-                    "path": "bars.svg",
-                    "svg": r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" data-fps="2">
-                        <g><path d="M0 0 H100" stroke="black"/></g>
-                        <g><path d="M0 100 H100" stroke="black"/></g></svg>"#
-                },
+                "file": { "type": "drawing_ref", "path": "bars.svg" },
                 "phase": cable("phase"),
                 "frame": cable("clock"),
                 "switch": switch,
@@ -4028,8 +4024,16 @@ fn svg_blended_y_passes(switch: &str) -> Vec<Vec<f32>> {
             }),
         ),
     ]);
-    let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
+    let mut patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
         .expect("from_graph failed");
+    let bars = DrawingTable::from_svg(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" data-fps="2">
+            <g><path d="M0 0 H100" stroke="black"/></g>
+            <g><path d="M0 100 H100" stroke="black"/></g></svg>"#,
+    )
+    .unwrap();
+    patch.drawing_data.insert("bars.svg".into(), Arc::new(bars));
+    patch.connect_all();
     let phase = patch.sampleables.get("phase").unwrap();
     let pen = patch.sampleables.get("pen").unwrap();
     let mut passes = vec![Vec::new()];
