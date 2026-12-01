@@ -437,13 +437,15 @@ describe('workspace path completion', () => {
         expect(images?.suggestions.map((s) => s.insertText)).toEqual([
             "'/pictures/photo.png'",
         ]);
-        const tables = await complete(
+        const builtinWavs = await complete(
             "$wavetable('c3', 'builtin/')",
             27,
             'wav',
         );
-        expect(tables?.suggestions.map((s) => s.insertText)).toEqual(
-            BUILTIN_WAVETABLES.map((a) => `'${a.path}'`),
+        expect(builtinWavs?.suggestions.map((s) => s.insertText)).toEqual(
+            [...BUILTIN_WAVETABLES, ...BUILTIN_SAMPLES].map(
+                (a) => `'${a.path}'`,
+            ),
         );
     });
 
