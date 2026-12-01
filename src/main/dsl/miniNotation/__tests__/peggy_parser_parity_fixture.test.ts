@@ -1,6 +1,6 @@
 /**
  * Emits the Peggy↔Rust parser parity fixture consumed by the Rust
- * integration test `crates/modular_core/tests/peggy_parser_parity.rs`.
+ * integration test `crates/modular_pattern/tests/peggy_parser_parity.rs`.
  *
  * For every input case, parse with the production Peggy TS parser, dump
  * the AST as JSON, and store both. The Rust descent test_parser then
@@ -35,9 +35,8 @@ const FIXTURE_PATH = resolve(
     '..',
     '..',
     'crates',
-    'modular_core',
+    'modular_pattern',
     'src',
-    'pattern_system',
     '__fixtures__',
     'peggy_parser_parity.json',
 );

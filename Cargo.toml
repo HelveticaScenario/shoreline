@@ -1,11 +1,35 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/modular_dsp_common",
+    "crates/modular_pattern",
+    "crates/modular_drums_dsp",
+    "crates/modular_mi_dsp",
+    "crates/modular_filters_fx_dsp",
+    "crates/modular_runtime",
+    "crates/modular_mod_utilities",
+    "crates/modular_mod_drums",
+    "crates/modular_mod_mi",
+    "crates/modular_mod_filters",
+    "crates/modular_mod_fx",
+    "crates/modular_mod_core",
     "crates/modular_core",
     "crates/modular_derive",
     "crates/modular",
 ]
 default-members = [
+    "crates/modular_dsp_common",
+    "crates/modular_pattern",
+    "crates/modular_drums_dsp",
+    "crates/modular_mi_dsp",
+    "crates/modular_filters_fx_dsp",
+    "crates/modular_runtime",
+    "crates/modular_mod_utilities",
+    "crates/modular_mod_drums",
+    "crates/modular_mod_mi",
+    "crates/modular_mod_filters",
+    "crates/modular_mod_fx",
+    "crates/modular_mod_core",
     "crates/modular_core",
     "crates/modular_derive",
     "crates/modular",
@@ -13,6 +37,9 @@ default-members = [
 
 [workspace.dependencies]
 profiling = "1.0"
+
+[workspace.lints.rust]
+unreachable_pub = "deny"
 
 [workspace.lints.clippy]
 all = "deny"

@@ -18,6 +18,7 @@ A real-time modular synthesizer desktop app with a JavaScript DSL for live-codin
 - Rust (latest stable)
 - Node.js 24.12+
 - Yarn (latest)
+- cmake
 
 > **Note:** This project uses [Volta](https://volta.sh/) to manage the Node.js version. If you have Volta installed, it will automatically use the correct version pinned in `package.json`.
 

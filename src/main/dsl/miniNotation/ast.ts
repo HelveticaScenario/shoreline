@@ -1,6 +1,6 @@
 /**
  * TypeScript mirror of the Rust `MiniAST` type family in
- * `crates/modular_core/src/pattern_system/mini/ast.rs`.
+ * `crates/modular_pattern/src/mini/ast.rs`.
  *
  * The JSON shape matches serde's default (externally-tagged) representation
  * so the Rust side can `Deserialize` these objects directly from the

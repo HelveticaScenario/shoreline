@@ -15,12 +15,12 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
 /// Longest media audio track that is decoded into memory, in seconds.
-pub const MAX_MEDIA_DURATION_SECONDS: u64 = 600;
+pub(crate) const MAX_MEDIA_DURATION_SECONDS: u64 = 600;
 
 /// The audio codecs that decode, as named in errors.
 const SUPPORTED_CODECS: &str = "AAC, ALAC, FLAC, MP3, Vorbis and PCM";
 
-pub struct DecodedAudio {
+pub(crate) struct DecodedAudio {
     pub channels: Vec<Vec<f32>>,
     pub sample_rate: u32,
 }
@@ -30,7 +30,7 @@ pub struct DecodedAudio {
 /// first sample lines up with the first video frame. At most
 /// [`PORT_MAX_LANES`] channels are kept. A track longer than
 /// `max_duration_seconds` is an error; `None` decodes any length.
-pub fn decode_audio(
+pub(crate) fn decode_audio(
     path: &Path,
     max_duration_seconds: Option<u64>,
 ) -> Result<Option<DecodedAudio>, String> {
