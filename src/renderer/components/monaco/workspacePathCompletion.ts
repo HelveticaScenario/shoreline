@@ -10,6 +10,7 @@ import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import type { AssetKind } from '../../../shared/assetFiles';
 import {
     BUILTIN_PREFIX,
+    BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
 } from '../../../shared/builtinAssets';
 import { BUILTIN_DX7_VOICES } from '../../../shared/builtinDx7';
@@ -202,7 +203,7 @@ export function workspaceSuggestions(
 }
 
 const BUILTIN_SUGGESTIONS: PathSuggestion[] = [
-    ...BUILTIN_WAVETABLES.map(({ path }) => ({
+    ...[...BUILTIN_WAVETABLES, ...BUILTIN_SAMPLES].map(({ path }) => ({
         path,
         detail: ASSET_DETAILS.wav,
     })),
