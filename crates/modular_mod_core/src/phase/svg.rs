@@ -36,6 +36,10 @@ struct SvgParams {
     #[serde(rename = "switch", default)]
     #[deserr(rename = "switch", default)]
     r#switch: FrameSwitch,
+    #[input("morph smoothly between neighbouring frames instead of stepping")]
+    #[serde(default)]
+    #[deserr(default)]
+    blend: bool,
 }
 
 /// When `$svg` shows a new frame.
@@ -50,11 +54,12 @@ pub enum FrameSwitch {
     Now,
 }
 
-/// Each lane's frame, held until its phase wraps.
+/// Each lane's continuous frame position, held until its phase wraps when
+/// `switch` is `wrap`.
 #[derive(Default)]
 struct SvgLane {
     last_phase: f32,
-    frame: Option<i64>,
+    frame: Option<f64>,
 }
 
 #[derive(Outputs, JsonSchema)]
@@ -104,6 +109,21 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
             $scopeXY(pen)
         "#,
         },
+        DocExample {
+            title: "Morph between frames",
+            code: r#"
+            const pen = $svg(
+              'builtin/drawings/shapes.svg',
+              $ramp('50hz'),
+              {
+                frame: $ramp('0.25hz').range(0, 4),
+                blend: true,
+                switch: 'now',
+              },
+            )
+            $scopeXY(pen)
+        "#,
+        },
     ],
 };
 
@@ -136,7 +156,7 @@ impl Svg {
             let wrapped = phase - phase.floor();
             let wanted = p
                 .file
-                .frame_at(p.frame.folded_or(lane, SvgParams::FRAME_DEFAULT));
+                .frame_pos(p.frame.folded_or(lane, SvgParams::FRAME_DEFAULT));
             let frame = match (p.r#switch, state.frame) {
                 // A wrap either way is a jump of over half a pass.
                 (FrameSwitch::Wrap, Some(held)) if (wrapped - state.last_phase).abs() <= 0.5 => {
@@ -146,7 +166,11 @@ impl Svg {
             };
             state.frame = Some(frame);
             state.last_phase = wrapped;
-            let [x, y] = p.file.trace(phase, frame);
+            let [x, y] = if p.blend {
+                p.file.trace_blended(phase, frame)
+            } else {
+                p.file.trace(phase, frame.floor() as i64)
+            };
             self.outputs.sample.set(lane * 2, x);
             self.outputs.sample.set(lane * 2 + 1, y);
         }

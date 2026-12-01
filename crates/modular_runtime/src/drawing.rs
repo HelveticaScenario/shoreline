@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::patch::Patch;
 use crate::types::{CableSource, Connect, LaneExpansion, PreviousIds};
 
+mod morph;
+
+use morph::MorphPair;
+
 /// Points in a traced drawing, spaced evenly along its length.
 pub const DRAWING_TABLE_LEN: usize = 8192;
 
@@ -136,10 +140,12 @@ impl Frame {
     }
 }
 
-/// A drawing's frames, each traced as its own table, and the rate they play at.
+/// A drawing's frames, each traced as its own table, pairwise morph tables
+/// between neighbouring frames, and the rate they play at.
 #[derive(Debug)]
 struct DrawingTable {
     frames: Box<[Frame]>,
+    morphs: Box<[MorphPair]>,
     fps: f32,
 }
 
@@ -156,34 +162,43 @@ impl DrawingTable {
         let mut shared = Vec::new();
         let mut own = vec![None; marked.ids.len()];
         collect_strokes(tree.root(), &marked.ids, None, &mut shared, &mut own);
-        let mut frames: Vec<Vec<Stroke>> = own.into_iter().map(Option::unwrap_or_default).collect();
-        if frames.is_empty() {
-            frames.push(Vec::new());
+        shared.retain(|s| s.len() > 1);
+        let mut own_frames: Vec<Vec<Stroke>> = own
+            .into_iter()
+            .map(|f| {
+                let mut strokes = f.unwrap_or_default();
+                strokes.retain(|s| s.len() > 1);
+                strokes
+            })
+            .collect();
+        if own_frames.is_empty() {
+            own_frames.push(Vec::new());
         }
-        for frame in &mut frames {
-            frame.extend(shared.iter().cloned());
-            frame.retain(|s| s.len() > 1);
-        }
-        let frames = match Fit::of(&frames) {
-            Some(fit) => frames
-                .iter()
-                .map(|f| Frame::from_strokes(f, &fit))
-                .collect(),
-            None => Box::default(),
+        let combined: Vec<Vec<Stroke>> = own_frames
+            .iter()
+            .map(|f| f.iter().chain(shared.iter()).cloned().collect())
+            .collect();
+        let (frames, morphs) = match Fit::of(&combined) {
+            Some(fit) => (
+                combined
+                    .iter()
+                    .map(|f| Frame::from_strokes(f, &fit))
+                    .collect(),
+                morph::build_morph_pairs(&own_frames, &shared, &fit),
+            ),
+            None => (Box::default(), Box::default()),
         };
         Ok(Self {
             frames,
+            morphs,
             fps: marked.fps,
         })
     }
 
-    /// The frame shown `seconds` into the drawing, before wrapping.
-    fn frame_at(&self, seconds: f32) -> i64 {
-        if seconds.is_finite() {
-            (seconds * self.fps).floor() as i64
-        } else {
-            0
-        }
+    /// Continuous frame position `seconds` into the drawing, before wrapping.
+    fn frame_pos(&self, seconds: f32) -> f64 {
+        let pos = f64::from(seconds) * f64::from(self.fps);
+        if pos.is_finite() { pos } else { 0.0 }
     }
 
     /// The pen position at `phase`, which wraps into 0–1, on frame `frame`,
@@ -209,6 +224,30 @@ impl DrawingTable {
         let b = f.points[(i + 1) % DRAWING_TABLE_LEN];
         let t = pos - i as f32;
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    }
+
+    /// The pen position at `phase`, blending smoothly across adjacent frames at
+    /// continuous position `frame_pos` (wrapping both ways).
+    #[inline]
+    fn trace_blended(&self, phase: f32, frame_pos: f64) -> [f32; 2] {
+        let count = self.morphs.len();
+        if count == 0 {
+            return self.trace(phase, 0);
+        }
+        let pos = if frame_pos.is_finite() {
+            frame_pos
+        } else {
+            0.0
+        };
+        let wrapped = pos.rem_euclid(count as f64);
+        let wrapped = if wrapped >= count as f64 {
+            0.0
+        } else {
+            wrapped
+        };
+        let idx = wrapped as usize;
+        let frac = (wrapped - idx as f64) as f32;
+        self.morphs[idx].trace(phase, frac)
     }
 }
 
@@ -389,11 +428,11 @@ impl Drawing {
         })
     }
 
-    /// The frame shown `seconds` into the drawing at its frame rate, before
-    /// wrapping; [`Drawing::trace`] wraps it both ways.
+    /// Continuous frame position `seconds` into the drawing at its frame rate,
+    /// before wrapping; [`Drawing::trace_blended`] wraps it both ways.
     #[inline]
-    pub fn frame_at(&self, seconds: f32) -> i64 {
-        self.table.frame_at(seconds)
+    pub fn frame_pos(&self, seconds: f32) -> f64 {
+        self.table.frame_pos(seconds)
     }
 
     /// The pen position, in volts, at `phase`, which wraps into 0–1, on frame
@@ -401,6 +440,13 @@ impl Drawing {
     #[inline]
     pub fn trace(&self, phase: f32, frame: i64) -> [f32; 2] {
         self.table.trace(phase, frame)
+    }
+
+    /// The pen position, in volts, at `phase`, morphing smoothly between
+    /// adjacent frames at continuous frame position `frame_pos`.
+    #[inline]
+    pub fn trace_blended(&self, phase: f32, frame_pos: f64) -> [f32; 2] {
+        self.table.trace_blended(phase, frame_pos)
     }
 }
 
@@ -595,13 +641,13 @@ mod tests {
     #[test]
     fn frames_count_in_seconds_at_the_drawing_frame_rate() {
         let d = cross_frames("", "");
-        assert_eq!(d.frame_at(0.99), 0);
-        assert_eq!(d.frame_at(1.0), 1);
-        assert_eq!(d.frame_at(-0.5), -1);
-        assert_eq!(d.frame_at(f32::NAN), 0);
+        assert_eq!(d.frame_pos(0.99).floor() as i64, 0);
+        assert_eq!(d.frame_pos(1.0).floor() as i64, 1);
+        assert_eq!(d.frame_pos(-0.5).floor() as i64, -1);
+        assert_eq!(d.frame_pos(f32::NAN), 0.0);
         let d = cross_frames(r#"data-fps="12""#, "");
-        assert_eq!(d.frame_at(0.5), 6);
-        assert_eq!(cross_frames(r#"data-fps="-3""#, "").frame_at(1.5), 1);
+        assert_eq!(d.frame_pos(0.5), 6.0);
+        assert_eq!(cross_frames(r#"data-fps="-3""#, "").frame_pos(1.5), 1.5);
     }
 
     #[test]
@@ -656,5 +702,147 @@ mod tests {
         .unwrap();
         assert!(close(d.trace(0.25, 1), [0.0, 0.0]));
         assert!(close(d.trace(0.25, 2), ACROSS));
+    }
+
+    #[test]
+    fn blended_trace_morphs_linearly_and_wraps_both_ways() {
+        let d = Drawing::from_svg(
+            "bars".into(),
+            &svg(r#"<g><path d="M0 0 H100" stroke="black"/></g>
+                   <g><path d="M0 100 H100" stroke="black"/></g>"#),
+        )
+        .unwrap();
+        assert!(close(d.trace_blended(0.5, 0.0), [0.0, 5.0]));
+        assert!(close(d.trace_blended(0.5, 0.25), [0.0, 2.5]));
+        assert!(close(d.trace_blended(0.5, 0.5), [0.0, 0.0]));
+        assert!(close(d.trace_blended(0.5, 1.0), [0.0, -5.0]));
+        // Wraps from last frame back to first in both directions.
+        assert!(close(d.trace_blended(0.5, 1.5), [0.0, 0.0]));
+        assert!(close(d.trace_blended(0.5, -0.25), [0.0, 2.5]));
+        assert!(close(d.trace_blended(0.5, f64::NAN), [0.0, 5.0]));
+    }
+
+    #[test]
+    fn closed_loop_alignment_removes_start_offset_and_winding_twist() {
+        // Same square: frame 0 starts top-left CW, frame 1 starts bottom-right CCW.
+        let d = Drawing::from_svg(
+            "twist".into(),
+            &svg(
+                r#"<g><path d="M10 10 H90 V90 H10 Z" stroke="black" fill="none"/></g>
+                   <g><path d="M90 90 V10 H10 V90 Z" stroke="black" fill="none"/></g>"#,
+            ),
+        )
+        .unwrap();
+        for i in 0..64 {
+            let p = d.trace_blended(i as f32 / 64.0, 0.5);
+            let on_perimeter = p[0].abs().max(p[1].abs());
+            assert!(
+                (on_perimeter - 5.0).abs() < 0.05,
+                "mid-morph point collapsed off square perimeter: {p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_stroke_alignment_reverses_opposite_direction() {
+        let d = Drawing::from_svg(
+            "rev".into(),
+            &svg(r#"<g><path d="M0 50 H100" stroke="black"/></g>
+                   <g><path d="M100 50 H0" stroke="black"/></g>"#),
+        )
+        .unwrap();
+        assert!(close(d.trace_blended(0.0, 0.5), [-5.0, 0.0]));
+        assert!(close(d.trace_blended(0.5, 0.5), [0.0, 0.0]));
+        assert!(close(d.trace_blended(1.0 - 1e-4, 0.5), [5.0, 0.0]));
+    }
+
+    #[test]
+    fn multi_stroke_reordering_and_count_mismatch_align_lifts() {
+        // Frame 0: one horizontal line.
+        // Frame 1: vertical line first, then the matching horizontal line second.
+        let d = Drawing::from_svg(
+            "extra".into(),
+            &svg(r#"<g><path d="M0 50 H100" stroke="black"/></g>
+                   <g><path d="M50 0 V100" stroke="black"/><path d="M0 50 H100" stroke="black"/></g>"#),
+        )
+        .unwrap();
+        // Horizontal line gets 2/3 of the phase budget (weight 10 vs 5) and stays put.
+        assert!(close(d.trace_blended(0.0, 0.5), [-5.0, 0.0]));
+        assert!(close(d.trace_blended(1.0 / 3.0, 0.5), [0.0, 0.0]));
+        // Vertical line grows from the intersection [0, 0] to half-height [-2.5, +2.5].
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for i in 0..512 {
+            let p = d.trace_blended(i as f32 / 512.0, 0.5);
+            // Every blended point stays on one of the two axes — no smeared diagonal bridge.
+            assert!(
+                p[0].abs() < 0.05 || p[1].abs() < 0.05,
+                "stray bridge point during multi-stroke morph: {p:?}"
+            );
+            min_y = min_y.min(p[1]);
+            max_y = max_y.max(p[1]);
+        }
+        assert!((min_y - (-2.5)).abs() < 0.1, "min_y={min_y}");
+        assert!((max_y - 2.5).abs() < 0.1, "max_y={max_y}");
+    }
+
+    #[test]
+    fn shared_shapes_stay_stationary_during_morph() {
+        let d = Drawing::from_svg(
+            "shared".into(),
+            &svg(r#"<g><path d="M0 100 H20" stroke="black"/></g>
+                   <g><path d="M0 100 H100" stroke="black"/></g>
+                   <path d="M0 0 H100" stroke="black"/>"#),
+        )
+        .unwrap();
+        // Shared line is at y = +5 across all morph positions on the tail of the phase.
+        let p0 = d.trace_blended(0.85, 0.0);
+        let p_mid = d.trace_blended(0.85, 0.5);
+        let p1 = d.trace_blended(0.85, 1.0);
+        assert!(
+            close(p0, p_mid) && close(p_mid, p1),
+            "{p0:?} {p_mid:?} {p1:?}"
+        );
+        assert!((p_mid[1] - 5.0).abs() < 0.01, "{p_mid:?}");
+    }
+
+    #[test]
+    fn blank_frame_morphs_smoothly_from_center() {
+        let d = Drawing::from_svg(
+            "from-blank".into(),
+            &svg(r#"<g></g><g><path d="M0 50 H100" stroke="black"/></g>"#),
+        )
+        .unwrap();
+        assert!(close(d.trace_blended(0.0, 0.0), [0.0, 0.0]));
+        assert!(close(d.trace_blended(0.0, 0.5), [-2.5, 0.0]));
+        assert!(close(d.trace_blended(1.0 - 1e-4, 0.5), [2.5, 0.0]));
+        assert!(close(d.trace_blended(0.0, 1.0), [-5.0, 0.0]));
+    }
+
+    #[test]
+    fn single_frame_drawing_blends_without_error() {
+        let d = Drawing::from_svg(
+            "one".into(),
+            &svg(r#"<path d="M10 10 H90 V90 H10 Z" stroke="black" fill="none"/>"#),
+        )
+        .unwrap();
+        assert!(close(d.trace_blended(0.25, 1.3), d.trace(0.25, 0)));
+    }
+
+    #[test]
+    fn multi_frame_closed_loops_stay_continuous_across_all_boundaries() {
+        let shapes = include_str!("../../../assets/builtin/drawings/shapes.svg");
+        let d = Drawing::from_svg("shapes.svg".into(), shapes).unwrap();
+        for boundary in [1.0, 2.0, 3.0, 4.0] {
+            for i in 0..32 {
+                let phase = i as f32 / 32.0;
+                let before = d.trace_blended(phase, boundary - 1e-4);
+                let after = d.trace_blended(phase, boundary + 1e-4);
+                assert!(
+                    distance(&before, &after) < 0.02,
+                    "discontinuity at boundary {boundary} phase {phase}: {before:?} -> {after:?}"
+                );
+            }
+        }
     }
 }
