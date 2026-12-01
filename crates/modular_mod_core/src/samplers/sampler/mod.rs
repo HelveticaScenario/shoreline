@@ -174,7 +174,6 @@ const SAMPLER_DOCS: ModuleDocs = ModuleDocs {
                 const order = $`0 2 1 [3 3]`
                 sample: $sampler('builtin/wavs/amen.wav', order._trig, {
                   slice: [beats, order],
-                  fade: 2,
                 })
             "#,
         },
