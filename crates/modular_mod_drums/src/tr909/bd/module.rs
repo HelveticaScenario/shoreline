@@ -80,10 +80,25 @@ const BD909_DOCS: ModuleDocs = ModuleDocs {
                   and techno.",
     categories: &[ReferenceCategory::Drum],
     sections: &[],
-    examples: &[DocExample {
-        title: "Four on the floor",
-        code: "kick: $tr909.kick($`c*4`, { decay: 4 })",
-    }],
+    examples: &[
+        DocExample {
+            title: "Four on the floor",
+            code: "kick: $tr909.kick($`c*4`, { decay: 4 })",
+        },
+        DocExample {
+            title: "Long-sweep house kick",
+            code: r#"
+                const drum = $tr909.kick($`c*4`, {
+                  attack: 3,
+                  sweep: 5,
+                  decay: 4.5,
+                  freq: '50hz',
+                  accent: 4,
+                })
+                kick: drum.overdrive(0.25)
+            "#,
+        },
+    ],
 };
 
 #[module(
