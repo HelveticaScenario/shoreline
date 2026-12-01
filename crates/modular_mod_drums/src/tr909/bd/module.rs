@@ -95,7 +95,7 @@ const BD909_DOCS: ModuleDocs = ModuleDocs {
                   freq: '50hz',
                   accent: 4,
                 })
-                kick: drum.overdrive(0.25)
+                  .overdrive(0.25)
             "#,
         },
     ],
