@@ -167,18 +167,28 @@ const SAMPLER_DOCS: ModuleDocs = ModuleDocs {
     }],
     examples: &[
         DocExample {
-            title: "Chopped and rearranged loop",
+            title: "Chopped Amen break",
             code: r#"
-                const order = $`0 2 1 3 0 0 3 2`
-                sample: $sampler('/wavs/pad.wav', order._trig, {
-                  slice: [[0, 0.25, 0.5, 0.75], order],
-                  fade: 2,
+                $setTempo(137.5)
+                const beats = Array.from({ length: 16 }, (_, i) => i / 16)
+                const order = $`0 2 1 [3 3]`
+                sample: $sampler('builtin/wavs/amen.wav', order._trig, {
+                  slice: [beats, order],
                 })
             "#,
         },
         DocExample {
             title: "Kick on every beat",
             code: "sample: $sampler('/wavs/kick.wav', $clock._beatTrigger)",
+        },
+        DocExample {
+            title: "Tape stop on a button",
+            code: r#"
+                tapeStop: $sampler('builtin/wavs/amen.wav', 5, {
+                  mode: 'loop',
+                  speed: $btn('Stop').range(1, 0).slew({ fall: 1 }),
+                })
+            "#,
         },
     ],
 };
