@@ -29,7 +29,6 @@
             "ignoreDependencies": [
                 "babel-plugin-react-compiler",
                 "@strudel/core",
-                "@modular/core",
                 "@fontsource/anonymous-pro",
                 "@fontsource/cascadia-code",
                 "@fontsource/commit-mono",

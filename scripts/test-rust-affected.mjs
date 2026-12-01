@@ -199,7 +199,7 @@ console.log(
 if (dryRun) process.exit(0);
 
 if (affected.includes('modular_pattern')) {
-    runInherited('yarn', ['gen:sp-fixtures']);
+    runInherited('pnpm', ['gen:sp-fixtures']);
 }
 
 const libCrates = affected.filter((c) => c !== 'modular');

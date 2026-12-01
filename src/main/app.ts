@@ -234,16 +234,16 @@ function setupSyphonBridge(): void {
 
 function promptScreenRecordingPermission(): void {
     // In dev, macOS attributes Screen Recording to the *responsible process* —
-    // the app that launched the `yarn start` process tree (your terminal or
+    // the app that launched the `pnpm start` process tree (your terminal or
     // editor, e.g. Visual Studio Code), not "Shoreline"/"Electron". A packaged
     // build run from Finder attributes it to Shoreline.app, which is the real
     // behavior the dialog below describes.
     if (!app.isPackaged) {
         console.warn(
             '[syphon-bridge] Dev permission note: grant Screen Recording to the app ' +
-                'that launched `yarn start` (your terminal / VS Code), then fully quit ' +
+                'that launched `pnpm start` (your terminal / VS Code), then fully quit ' +
                 'and reopen it. Granting "Shoreline"/"Electron"/"shoreline-syphon" will ' +
-                'not help in dev. Test the real Shoreline.app attribution via `yarn package`.',
+                'not help in dev. Test the real Shoreline.app attribution via `pnpm package`.',
         );
     }
     if (!mainWindow || mainWindow.isDestroyed()) return;

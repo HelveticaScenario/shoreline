@@ -73,11 +73,14 @@ jobs:
               with:
                   submodules: recursive
 
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
+
             - name: Setup Node.js
               uses: actions/setup-node@v4
               with:
                   node-version: 24.12.0
-                  cache: 'yarn'
+                  cache: 'pnpm'
 
             # Installs the channel + components pinned in rust-toolchain.toml so
             # release builds use the same toolchain as CI and local dev.
@@ -104,7 +107,7 @@ jobs:
                   fi
 
             - name: Install dependencies
-              run: yarn install --frozen-lockfile
+              run: pnpm install --frozen-lockfile
 
             # The WGSL validation tests run Dawn (the `webgpu` package) on
             # Mesa's software Vulkan driver, lavapipe, as the runner has no GPU.
@@ -163,18 +166,18 @@ jobs:
                   security find-identity -v -p codesigning $KEYCHAIN_PATH
 
             - name: Build native module
-              run: yarn build
+              run: pnpm build
               working-directory: crates/modular
               env:
                   NO_COLOR: 1
                   CARGO_TERM_COLOR: never
 
             - name: Run tests
-              run: yarn test
+              run: pnpm test
 
             - name: Publish to draft release
               if: needs.draft.outputs.release == 'true'
-              run: yarn forge-publish
+              run: pnpm forge-publish
               env:
                   NODE_OPTIONS: '--max-old-space-size=6144'
                   NO_COLOR: 1
@@ -189,7 +192,7 @@ jobs:
             # every platform's makers without uploading or notarizing.
             - name: Build distributables (dry-run)
               if: needs.draft.outputs.release != 'true'
-              run: yarn make
+              run: pnpm make
               env:
                   NODE_OPTIONS: '--max-old-space-size=6144'
                   NO_COLOR: 1
