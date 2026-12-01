@@ -387,6 +387,7 @@ export const IPC_CHANNELS = {
     LANGUAGE_SERVICE_REFACTOR_EDITS: 'modular:language-service:refactor-edits',
     LANGUAGE_SERVICE_TRACK_KINDS: 'modular:language-service:track-kinds',
     LANGUAGE_SERVICE_SIGNAL_SITES: 'modular:language-service:signal-sites',
+    LANGUAGE_SERVICE_ASSET_KIND: 'modular:language-service:asset-kind',
 
     // Synthesizer operations
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
@@ -560,6 +561,11 @@ export interface IPCHandlers {
         uri: string,
         text: string,
     ) => Promise<SignalSite[]>;
+    /** The kind of file the string literal at `offset` in the patch names. */
+    [IPC_CHANNELS.LANGUAGE_SERVICE_ASSET_KIND]: (
+        text: string,
+        offset: number,
+    ) => AssetKind | null;
 
     // Synthesizer operations
     [IPC_CHANNELS.SYNTH_GET_SAMPLE_RATE]: typeof Synthesizer.prototype.sampleRate;

@@ -34,7 +34,7 @@ export default defineConfig({
      */
     webServer: {
         command:
-            'yarn vite --config vite.renderer.config.ts --port 5173 --strictPort',
+            'yarn vite --config vite.renderer.config.mts --port 5173 --strictPort',
         port: 5173,
         reuseExistingServer: true,
         timeout: 30_000,

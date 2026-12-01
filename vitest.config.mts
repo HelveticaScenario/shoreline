@@ -20,7 +20,10 @@ export default defineConfig({
     },
     resolve: {
         alias: {
-            '@modular/core': path.resolve(__dirname, 'crates/modular'),
+            '@modular/core': path.resolve(
+                import.meta.dirname,
+                'crates/modular',
+            ),
         },
     },
 });
