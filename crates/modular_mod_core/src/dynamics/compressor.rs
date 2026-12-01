@@ -261,15 +261,15 @@ const COMP_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Pad pumping to the beat",
             code: r#"
-                chord: $saw('c3:m9')
-                  .lpf('c5')
-                  .comp({
-                    sidechain: $perc($clock._beatTrigger, { decay: 0.2 }),
-                    threshold: 1,
-                    ratio: 8,
-                    attack: 0.005,
-                    release: 0.2,
-                  })
+                kick: $tr909.kick($`c*4`, { freq: '50hz', decay: 2.5 })
+                chord: $saw('c3:m9').lpf('c5').comp({
+                  sidechain: kick,
+                  threshold: 0.5,
+                  ratio: 8,
+                  attack: 0.005,
+                  release: 0.2,
+                  outputGain: -1.5,
+                })
             "#,
         },
         DocExample {

@@ -183,11 +183,11 @@ fn ensure_fixtures() {
             Ok(s) if s.success() => {}
             Ok(s) => panic!(
                 "sp_combine fixtures missing and `node scripts/gen-sp-fixture.mjs` \
-                 exited with {s}. Run `yarn install` then `yarn gen:sp-fixtures`.",
+                 exited with {s}. Run `pnpm install` then `pnpm gen:sp-fixtures`.",
             ),
             Err(e) => panic!(
                 "sp_combine fixtures missing and `node scripts/gen-sp-fixture.mjs` \
-                 could not be run ({e}). Run `yarn install` then `yarn gen:sp-fixtures`.",
+                 could not be run ({e}). Run `pnpm install` then `pnpm gen:sp-fixtures`.",
             ),
         }
     });

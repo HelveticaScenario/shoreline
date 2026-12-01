@@ -9,14 +9,14 @@ import * as path from 'node:path';
 import { expect, test } from 'vitest';
 
 const lockfile = fs.readFileSync(
-    path.resolve(__dirname, '../../../yarn.lock'),
+    path.resolve(__dirname, '../../../pnpm-lock.yaml'),
     'utf8',
 );
 
 test('every @codingame package resolves to one version', () => {
     const resolved = [
         ...lockfile.matchAll(
-            /^ {2}resolution: "@codingame\/[^@"]+@npm:([^"]+)"$/gm,
+            /^ {2}'?@codingame\/[^@'\n]+@([^'(:]+)(?:\([^'\n]*\))?'?:$/gm,
         ),
     ].map(([, version]) => version);
     expect(resolved.length).toBeGreaterThan(5);

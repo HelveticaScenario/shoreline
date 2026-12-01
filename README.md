@@ -17,7 +17,8 @@ A real-time modular synthesizer desktop app with a JavaScript DSL for live-codin
 
 - Rust (latest stable)
 - Node.js 24.12+
-- Yarn (latest)
+- pnpm 10+
+- cmake
 
 > **Note:** This project uses [Volta](https://volta.sh/) to manage the Node.js version. If you have Volta installed, it will automatically use the correct version pinned in `package.json`.
 
@@ -32,15 +33,15 @@ git submodule update --init --recursive
 ### Running the App
 
 ```bash
-yarn install
-yarn start
+pnpm install
+pnpm start
 ```
 
 This builds the native Rust audio module and launches the Electron app.
 
 ## Usage
 
-1. Launch the app with `yarn start`
+1. Launch the app with `pnpm start`
 2. Write a patch using the JavaScript DSL (see examples below)
 3. Press **Alt+Enter** to execute and hear the result
 4. Press **Alt+.** to stop audio
@@ -120,39 +121,39 @@ modular/
 After modifying Rust N-API types, regenerate the DSL type definitions:
 
 ```bash
-yarn generate-lib
+pnpm generate-lib
 ```
 
 ### Building
 
 ```bash
 # Build native Rust module only (release optimisation without cross-crate LTO, quick to rebuild)
-yarn build-native
+pnpm build-native
 
 # Shipping build of the native module (fat LTO)
-yarn build-native-release
+pnpm build-native-release
 
 # Build and launch the full app
-yarn start
+pnpm start
 
 # Build and launch on shipping native builds
-yarn start:release
+pnpm start:release
 ```
 
 ### Testing
 
 ```bash
 # Rust DSP unit tests
-yarn test:rust
+pnpm test:rust
 
 # JavaScript unit/integration tests (Vitest)
-yarn test:unit
+pnpm test:unit
 
 # End-to-end tests (Playwright + Electron)
-yarn test:e2e
+pnpm test:e2e
 
 # All tests
-yarn test:all
+pnpm test:all
 ```
 
 See [TESTING.md](TESTING.md) for more details on the test infrastructure.

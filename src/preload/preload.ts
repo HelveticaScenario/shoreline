@@ -77,6 +77,9 @@ export interface ElectronAPI {
         signalSites: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]
         >;
+        assetKind: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_ASSET_KIND]
+        >;
         /** Starts a server for the renderer's own language client. Its
          *  message port arrives as a window message carrying `id`, since
          *  ports cannot cross the context bridge. */
@@ -347,6 +350,8 @@ const electronAPI: ElectronAPI = {
             invokeIPC('LANGUAGE_SERVICE_TRACK_KINDS', ...args),
         signalSites: (...args) =>
             invokeIPC('LANGUAGE_SERVICE_SIGNAL_SITES', ...args),
+        assetKind: (...args) =>
+            invokeIPC('LANGUAGE_SERVICE_ASSET_KIND', ...args),
         connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
     },
 
