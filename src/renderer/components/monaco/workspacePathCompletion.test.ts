@@ -445,6 +445,14 @@ describe('workspace path completion', () => {
         expect(tables?.suggestions.map((s) => s.insertText)).toEqual(
             BUILTIN_WAVETABLES.map((a) => `'${a.path}'`),
         );
+        const drawings = await complete(
+            "$svg('builtin/', $ramp('20hz'))",
+            15,
+            'drawing',
+        );
+        expect(drawings?.suggestions.map((s) => s.insertText)).toEqual(
+            BUILTIN_DRAWINGS.map((a) => `'${a.path}'`),
+        );
     });
 
     test('offers nothing outside a literal', async () => {

@@ -218,6 +218,7 @@ const BUILTIN_SUGGESTIONS: PathSuggestion[] = [
     })),
     ...BUILTIN_DRAWINGS.map(({ path }) => ({
         path,
+        kind: 'drawing' as const,
         detail: ASSET_DETAILS.drawing,
     })),
     ...BUILTIN_DX7_VOICES.flatMap(({ path, name }) =>

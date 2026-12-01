@@ -164,6 +164,8 @@ export function buildSignalSiteTables(
                 assets[index] = 'wav';
             } else if (param?.isDx7VoiceInput) {
                 assets[index] = 'syx';
+            } else if (param?.isDrawingInput) {
+                assets[index] = 'drawing';
             }
         });
         if (Object.keys(assets).length > 0) {
