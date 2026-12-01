@@ -172,7 +172,10 @@ export function readAsPatch(
     for (const preview of result.videoPreviews) {
         move(preview.sourceLocation);
     }
-    for (const record of result.outputResolutions) {
+    for (const record of [
+        ...result.outputResolutions,
+        ...result.moduleChannels,
+    ]) {
         move(record);
     }
     for (const scope of result.patch.scopes as ScopeWithLocation[]) {
