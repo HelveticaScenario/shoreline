@@ -15,6 +15,7 @@ import { createWorkspaceAssetIndex } from './workspaceAssetIndex';
 import { BUILTIN_DX7_VOICES } from '../../../shared/builtinDx7';
 import {
     BUILTIN_PREFIX,
+    BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
 } from '../../../shared/builtinAssets';
 
@@ -384,9 +385,11 @@ describe('workspace path completion', () => {
     });
 
     test('offers the bundled files in a literal starting with builtin/ or part of it', async () => {
-        const builtins = [...BUILTIN_WAVETABLES, ...BUILTIN_DX7_VOICES].map(
-            (a) => `'${a.path}'`,
-        );
+        const builtins = [
+            ...BUILTIN_WAVETABLES,
+            ...BUILTIN_SAMPLES,
+            ...BUILTIN_DX7_VOICES,
+        ].map((a) => `'${a.path}'`);
         for (const typed of ['b', 'builtin', 'builtin/', 'builtin/tables/be']) {
             const line = `$wavetable('c3', '${typed}')`;
             const list = await complete(line, 19 + typed.length);
@@ -434,13 +437,15 @@ describe('workspace path completion', () => {
         expect(images?.suggestions.map((s) => s.insertText)).toEqual([
             "'/pictures/photo.png'",
         ]);
-        const tables = await complete(
+        const builtinWavs = await complete(
             "$wavetable('c3', 'builtin/')",
             27,
             'wav',
         );
-        expect(tables?.suggestions.map((s) => s.insertText)).toEqual(
-            BUILTIN_WAVETABLES.map((a) => `'${a.path}'`),
+        expect(builtinWavs?.suggestions.map((s) => s.insertText)).toEqual(
+            [...BUILTIN_WAVETABLES, ...BUILTIN_SAMPLES].map(
+                (a) => `'${a.path}'`,
+            ),
         );
     });
 
