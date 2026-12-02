@@ -957,6 +957,11 @@ export interface ScopeBufferKey {
   timebaseDivision?: string
   /** Optional lane/side whose trigger aligns all traces of this scope. */
   triggerSource?: ScopeLane
+  /**
+   * True for internal non-visual taps (e.g. `$eq` live spectrum) so they
+   * never collide with a visible `.scope()` on the same output.
+   */
+  headless?: boolean
 }
 
 export interface ScopeLane {

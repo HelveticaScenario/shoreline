@@ -3594,6 +3594,10 @@ pub struct ScopeBufferKey {
     /// Optional lane/side whose trigger aligns all traces of this scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_source: Option<ScopeLane>,
+    /// True for internal non-visual taps (e.g. `$eq` live spectrum) so they
+    /// never collide with a visible `.scope()` on the same output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

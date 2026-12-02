@@ -3,6 +3,7 @@
     z-index: 12;
     pointer-events: auto;
     flex: 0 0 auto;
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: flex-end;

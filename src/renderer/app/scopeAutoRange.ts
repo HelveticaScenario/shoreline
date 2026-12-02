@@ -108,7 +108,7 @@ export function formatTimebase(ms: number): string {
         return Number.isInteger(s) ? `${s} s` : `${s.toFixed(1)} s`;
     }
     if (ms < 10) {
-        return `${ms.toFixed(1)} ms`;
+        return Number.isInteger(ms) ? `${ms} ms` : `${ms.toFixed(1)} ms`;
     }
     return `${Math.round(ms)} ms`;
 }

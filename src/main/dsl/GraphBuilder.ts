@@ -1913,8 +1913,38 @@ export class GraphBuilder implements ChainHost {
                         lanes,
                         scope.sourceLocation,
                     );
+                    let height = scope.height;
+                    if (height !== undefined) {
+                        const logicalRows = lanes.reduce(
+                            (count, lane, idx) =>
+                                lane.side === 1 &&
+                                idx > 0 &&
+                                lanes[idx - 1].moduleId === lane.moduleId &&
+                                lanes[idx - 1].portName === lane.portName &&
+                                lanes[idx - 1].lane === lane.lane
+                                    ? count
+                                    : count + 1,
+                            0,
+                        );
+                        const splitRows =
+                            scope.split === 'vertical'
+                                ? lanes.length
+                                : scope.split === 'stereo'
+                                  ? logicalRows
+                                  : 1;
+                        const isSplit =
+                            scope.split !== undefined && lanes.length > 1;
+                        const minH = isSplit
+                            ? minScopeTotalHeight(splitRows, true)
+                            : MIN_SCOPE_HEIGHT;
+                        const maxH = isSplit
+                            ? maxScopeTotalHeight(splitRows, true)
+                            : MAX_SCOPE_HEIGHT;
+                        height = clampScopeHeight(height, minH, maxH);
+                    }
                     return {
                         ...scope,
+                        height,
                         lanes,
                         triggerSource,
                     } as ScopeWithLocation;
@@ -2332,10 +2362,28 @@ export class GraphBuilder implements ChainHost {
                 Number.isFinite(timebase) &&
                 timebase > 0
             ) {
-                msPerFrame = Math.max(1, Math.round(timebase));
+                msPerFrame = Math.min(
+                    10_000,
+                    Math.max(1, Math.round(timebase)),
+                );
             } else {
                 throw new Error(
                     `scope timebase must be a positive number (ms), 'beat', or 'bar', got ${JSON.stringify(timebase)}`,
+                );
+            }
+        }
+        if (range !== undefined) {
+            if (
+                !Array.isArray(range) ||
+                range.length !== 2 ||
+                typeof range[0] !== 'number' ||
+                typeof range[1] !== 'number' ||
+                !Number.isFinite(range[0]) ||
+                !Number.isFinite(range[1]) ||
+                range[0] >= range[1]
+            ) {
+                throw new Error(
+                    `scope range must be a [min, max] pair of finite numbers with min < max, got ${JSON.stringify(range)}`,
                 );
             }
         }
@@ -2359,31 +2407,15 @@ export class GraphBuilder implements ChainHost {
         }
         const outputs = Array.isArray(value) ? value : [value];
         const lanes = this.scopeLanes(outputs);
-        let clampedHeight: number | undefined = undefined;
-        if (height !== undefined) {
-            if (
-                typeof height !== 'number' ||
+        if (
+            height !== undefined &&
+            (typeof height !== 'number' ||
                 !Number.isFinite(height) ||
-                height <= 0
-            ) {
-                throw new Error(
-                    `scope height must be a positive number, got ${JSON.stringify(height)}`,
-                );
-            }
-            const splitRows =
-                split === 'vertical'
-                    ? lanes.length
-                    : split === 'stereo'
-                      ? outputs.length
-                      : 1;
-            const isSplit = split !== undefined && lanes.length > 1;
-            const minH = isSplit
-                ? minScopeTotalHeight(splitRows, true)
-                : MIN_SCOPE_HEIGHT;
-            const maxH = isSplit
-                ? maxScopeTotalHeight(splitRows, true)
-                : MAX_SCOPE_HEIGHT;
-            clampedHeight = clampScopeHeight(height, minH, maxH);
+                height <= 0)
+        ) {
+            throw new Error(
+                `scope height must be a positive number, got ${JSON.stringify(height)}`,
+            );
         }
         const rangeExplicit = range !== undefined;
         let thresh: [number, ScopeMode] | undefined =
@@ -2414,7 +2446,7 @@ export class GraphBuilder implements ChainHost {
         }
 
         const scope: ScopeWithLocation = {
-            height: clampedHeight,
+            height,
             lanes,
             msPerFrame,
             range: range ?? [-5, 5],

@@ -620,6 +620,9 @@ export function createScopeViewZones({
             let activeBlur: (() => void) | null = null;
 
             const stopDrag = (flush: boolean) => {
+                if (!activeMove && !activeUp && !activeBlur) {
+                    return;
+                }
                 if (activeMove && typeof window !== 'undefined') {
                     window.removeEventListener('mousemove', activeMove);
                     activeMove = null;
@@ -825,6 +828,10 @@ export function createScopeViewZones({
     resizeObserver = new ResizeObserver(resizeCanvases);
     scopeCanvasMap.forEach((canvas) => {
         resizeObserver!.observe(canvas);
+        const chrome = scopeChromeOf(canvas);
+        if (chrome) {
+            resizeObserver!.observe(chrome.root);
+        }
     });
 
     // A pure devicePixelRatio change — dragging the window between displays of

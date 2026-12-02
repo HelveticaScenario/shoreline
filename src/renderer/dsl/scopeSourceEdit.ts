@@ -18,7 +18,6 @@ import {
     applyTextEdit,
     asTextEdit,
     diffEdit,
-    findCallAt,
     findProperty,
     isRewritableLiteral,
 } from '../inlinePanel/sourceEdit';
@@ -31,10 +30,6 @@ function findScopeCallAt(
     sf: ts.SourceFile,
     anchor: number,
 ): ts.CallExpression | null {
-    const exact = findCallAt(sf, anchor, '$scope');
-    if (exact) {
-        return exact;
-    }
     let found: ts.CallExpression | null = null;
     const visit = (node: ts.Node): void => {
         if (

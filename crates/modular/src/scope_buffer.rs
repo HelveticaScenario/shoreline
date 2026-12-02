@@ -100,7 +100,9 @@ pub(crate) enum SharedTimebaseTarget {
 #[derive(Clone, Copy)]
 pub(crate) enum MasterStep {
     Waiting,
-    Triggered { trigger_offset: f32 },
+    Triggered {
+        trigger_offset: f32,
+    },
     Recording,
     /// Master is holding a completed `Single` capture while still appending
     /// post-trigger tail samples into the 1 MiB ring.
@@ -173,6 +175,7 @@ pub(crate) struct AutoScaleLaneWork {
     bpm: f32,
     beats_per_bar: u32,
     is_single_mode: bool,
+    is_held_single: bool,
     env_span: f32,
     audio_streak: u32,
     samples_since_crossing: u32,
@@ -322,6 +325,26 @@ impl AutoScaleLaneWork {
                 }
                 _ => SharedTimebaseTarget::Slow(MusicalDivision::Bar, bar_ms),
             };
+        }
+
+        // For a held `SINGLE` shot (e.g. a short audio burst captured in a
+        // wide window whose live `audio_streak` decayed by the end), evaluate
+        // YIN directly on the frozen capture slices before gating on live
+        // crossing streaks.
+        if self.is_held_single
+            && !self.yin_slices.is_empty()
+            && let Some(period_ms) = self
+                .yin_slices
+                .iter()
+                .find_map(|s| estimate_hz_yin(s, self.sample_rate))
+                .map(|hz| 1000.0 / hz as f32)
+            && (0.05..=AUDIO_MAX_PERIOD_MS).contains(&period_ms)
+        {
+            let target_ms = (period_ms * TARGET_AUDIO_CYCLES).clamp(
+                AUDIO_TIMEBASE_STEPS_MS[0],
+                AUDIO_TIMEBASE_STEPS_MS[AUDIO_TIMEBASE_STEPS_MS.len() - 1],
+            );
+            return SharedTimebaseTarget::AudioPeriodic(snap_audio_step(target_ms));
         }
 
         let recent_cutoff = ((AUDIO_MAX_PERIOD_MS / 1000.0) * self.sample_rate) as u32;
@@ -685,10 +708,6 @@ impl ScopeBuffer {
         self.raw_full_rate = raw;
     }
 
-    pub(crate) fn raw_full_rate(&self) -> bool {
-        self.raw_full_rate
-    }
-
     pub(crate) fn set_trigger_follower(&mut self, is_follower: bool) {
         self.is_trigger_follower = is_follower;
     }
@@ -837,11 +856,45 @@ impl ScopeBuffer {
         match role {
             TriggerRoleSync::Follower(master_info) => {
                 self.is_trigger_follower = true;
-                // In ROLL or armed SINGLE, only record the follower role —
-                // never scan the ring or fabricate a completed capture.
-                if self.trigger_mode.is_none()
-                    || (self.trigger_mode == Some(ScopeMode::Single) && self.single_armed)
-                {
+                if self.trigger_mode.is_none() {
+                    return;
+                }
+                if self.trigger_mode == Some(ScopeMode::Single) {
+                    self.pending_trigger = None;
+                    match master_info {
+                        Some((age_from_end, offset, valid_span))
+                            if !self.frozen
+                                && self.total_written >= age_from_end
+                                && age_from_end <= SCOPE_RING_CAPACITY as u64 =>
+                        {
+                            self.single_armed = false;
+                            let start_seq = self.total_written - age_from_end;
+                            let valid_end =
+                                valid_span.map(|span| (start_seq + span).min(self.total_written));
+                            self.completed_capture = Some(TriggerCapture {
+                                start_seq,
+                                offset,
+                                valid_end,
+                            });
+                            self.samples_since_capture = 0;
+                        }
+                        Some(_) => {
+                            // Master is held while this follower was previously
+                            // frozen on an unrelated capture: clear and hold empty.
+                            self.single_armed = false;
+                            self.completed_capture = None;
+                        }
+                        None => {
+                            // Master is armed: re-arm follower and unfreeze if
+                            // it had previously frozen on an independent capture.
+                            self.single_armed = true;
+                            self.completed_capture = None;
+                            if self.frozen {
+                                self.frozen = false;
+                                self.clear_ring();
+                            }
+                        }
+                    }
                     return;
                 }
                 self.pending_trigger = None;
@@ -1016,7 +1069,6 @@ impl ScopeBuffer {
             self.samples_since_capture = prev.samples_since_capture;
             self.trigger_high = prev.trigger_high;
             self.trigger_level = prev.trigger_level;
-            self.is_trigger_follower = prev.is_trigger_follower;
             self.maybe_complete_pending();
         } else if prev.frozen {
             // Leaving a frozen capture into a different trigger mode starts a
@@ -1361,10 +1413,7 @@ impl ScopeBuffer {
                 });
             }
             MasterStep::Recording | MasterStep::Held => {}
-            MasterStep::Frozen => {
-                self.frozen = true;
-                return;
-            }
+            MasterStep::Frozen => unreachable!("handled by early return above"),
         }
         self.prev_value = value;
         self.maybe_complete_pending();
@@ -1616,7 +1665,11 @@ impl ScopeBuffer {
             valid_start,
             valid_end,
         ) = if !has_valid_trace {
-            let len = req_window.min(max_display);
+            let len = if use_envelope {
+                SCOPE_DISPLAY_POINTS
+            } else {
+                req_window
+            };
             (vec![0.0f32; len], None, None, 0.0f32, 0.0f32, len, 0, 0)
         } else if !use_envelope {
             // Full-rate: one column per sample (<= 1024 samples).
@@ -1759,37 +1812,39 @@ impl ScopeBuffer {
         // - Held `Single`: slice from the frozen capture so pitch stays frozen.
         // - Live modes: slice the latest `YIN_SLICE_LEN` continuous samples.
         let recent_cutoff = ((AUDIO_MAX_PERIOD_MS / 1000.0) * self.sample_rate) as u32;
-        let (yin_slice, fallback_hz) =
-            if !self.raw_full_rate && self.output_type == OutputType::Cv && peak_to_peak >= MIN_ACTIVE_SPAN {
-                let slice = if active_mode == ScopeActiveMode::Single && has_valid_trace {
-                    let avail = self
-                        .completed_capture
-                        .filter(|&c| self.capture_valid(c))
-                        .map(|c| self.capture_available_samples(c))
-                        .unwrap_or(0);
-                    let len = avail.min(YIN_SLICE_LEN);
-                    (len >= 64).then(|| self.copy_ring_slice(start_seq, len))
-                } else {
-                    let avail = self
-                        .total_written
-                        .saturating_sub(self.continuous_start)
-                        .min(SCOPE_RING_CAPACITY as u64) as usize;
-                    let len = avail.min(YIN_SLICE_LEN);
-                    (len >= 64).then(|| self.copy_ring_slice(self.total_written - len as u64, len))
-                };
-                let fb = (self.audio_streak >= 3 && self.samples_since_crossing <= recent_cutoff)
-                    .then(|| self.periodic_median_period_samples())
-                    .flatten()
-                    .map(|p| (self.sample_rate / p) as f64);
-                (slice, fb)
+        let (yin_slice, fallback_hz) = if !self.raw_full_rate
+            && self.output_type == OutputType::Cv
+            && peak_to_peak >= MIN_ACTIVE_SPAN
+        {
+            let slice = if active_mode == ScopeActiveMode::Single && has_valid_trace {
+                let avail = self
+                    .completed_capture
+                    .filter(|&c| self.capture_valid(c))
+                    .map(|c| self.capture_available_samples(c))
+                    .unwrap_or(0);
+                let len = avail.min(YIN_SLICE_LEN);
+                (len >= 64).then(|| self.copy_ring_slice(start_seq, len))
             } else {
-                (None, None)
+                let avail = self
+                    .total_written
+                    .saturating_sub(self.continuous_start)
+                    .min(SCOPE_RING_CAPACITY as u64) as usize;
+                let len = avail.min(YIN_SLICE_LEN);
+                (len >= 64).then(|| self.copy_ring_slice(self.total_written - len as u64, len))
             };
+            let fb = (self.audio_streak >= 3 && self.samples_since_crossing <= recent_cutoff)
+                .then(|| self.periodic_median_period_samples())
+                .flatten()
+                .map(|p| (self.sample_rate / p) as f64);
+            (slice, fb)
+        } else {
+            (None, None)
+        };
 
         let trigger_offset = if active_mode == ScopeActiveMode::Roll {
             0.0
         } else if use_envelope {
-            (raw_trigger_offset as f64) * (SCOPE_DISPLAY_POINTS as f64 / req_window as f64)
+            (raw_trigger_offset as f64) * (display_samples as f64 / req_window as f64)
         } else {
             raw_trigger_offset as f64
         };
@@ -1873,7 +1928,11 @@ impl ScopeBuffer {
             .periodic_median_period_samples()
             .map(|p| (p / self.sample_rate) * 1000.0);
         let env_span = (self.env_max - self.env_min).max(0.0);
-        let yin_slices = if self.output_type == OutputType::Cv && env_span >= MIN_ACTIVE_SPAN {
+        let extrema = self.auto_range_extrema();
+        let held = self.is_held_single();
+        let active_for_yin = env_span >= MIN_ACTIVE_SPAN
+            || (held && extrema.is_some_and(|(lo, hi)| hi - lo >= MIN_ACTIVE_SPAN));
+        let yin_slices = if self.output_type == OutputType::Cv && active_for_yin {
             self.copy_auto_yin_slices()
         } else {
             Vec::new()
@@ -1885,13 +1944,14 @@ impl ScopeBuffer {
             bpm: self.bpm,
             beats_per_bar: self.beats_per_bar,
             is_single_mode: self.is_single_mode(),
+            is_held_single: held,
             env_span,
             audio_streak: self.audio_streak,
             samples_since_crossing: self.samples_since_crossing,
             med_ms,
             periodic_ms,
             last_interval_ms: self.last_interval_ms(),
-            extrema: self.auto_range_extrema(),
+            extrema,
             env_fallback: self.env_initialized.then_some((self.env_min, self.env_max)),
             yin_slices,
         }
@@ -1908,6 +1968,7 @@ impl ScopeBuffer {
             trigger_threshold: None,
             timebase_division: None,
             trigger_source: None,
+            headless: None,
         };
         self.prepare_auto_lane(dummy).recommend_timebase()
     }
@@ -1932,9 +1993,7 @@ pub(crate) fn align_group_followers(
     scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
 ) {
     if let Some(mk) = master_key {
-        let master_info = scopes
-            .get_mut(mk)
-            .and_then(|buf| buf.latest_trigger_info());
+        let master_info = scopes.get_mut(mk).and_then(|buf| buf.latest_trigger_info());
         for key in keys {
             if key == mk {
                 continue;
@@ -2270,6 +2329,7 @@ mod tests {
             trigger_threshold: Some((0, ScopeMode::Trig)),
             timebase_division: None,
             trigger_source: None,
+            headless: None,
         };
         let keys = vec![make_key(0), make_key(1), make_key(2)];
         let mut scopes: HashMap<ScopeBufferKey, ScopeBuffer> = keys
@@ -2430,6 +2490,7 @@ mod tests {
             trigger_threshold: None,
             timebase_division: None,
             trigger_source: None,
+            headless: None,
         };
         let mut uni = ScopeBuffer::new_with_options(0, None, None, OutputType::Cv, SR);
         push_sine(&mut uni, 261.63, 3.5, 4.5, 0.3);
@@ -2714,6 +2775,7 @@ mod tests {
             trigger_threshold: Some((0, ScopeMode::Trig)),
             timebase_division: None,
             trigger_source: None,
+            headless: None,
         };
         let mut scope = ScopeBuffer::new_with_options(
             500,

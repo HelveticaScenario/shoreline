@@ -683,6 +683,7 @@ export class ScopeChrome {
     onRearmSingle: (() => void) | null = null;
     onDragTriggerThreshold: ((volts: number) => void) | null = null;
     onCommitTriggerThreshold: ((volts: number) => void) | null = null;
+    onCancelTriggerThreshold: (() => void) | null = null;
     onAutoScale: (() => void) | null = null;
     onSelectTimebase: ((timebase: ScopeTimebaseLiteral) => void) | null = null;
     onSelectRange: ((range: [number, number]) => void) | null = null;
@@ -803,6 +804,8 @@ export class ScopeChrome {
                 setData(this.triggerHandle, 'dragging', 'false');
                 if (commit && moved) {
                     this.onCommitTriggerThreshold?.(currentVolts);
+                } else if (!commit && moved) {
+                    this.onCancelTriggerThreshold?.();
                 }
             };
             const onMove = (ev: MouseEvent) => {
@@ -835,7 +838,7 @@ export class ScopeChrome {
             e.stopPropagation();
             const [minV, maxV] = this.lastRange;
             const resetVolts =
-                minV <= 0 && maxV >= 0
+                minV < 0 && maxV > 0
                     ? 0
                     : Math.round((minV + maxV) * 0.5 * 100) / 100;
             this.triggerLevel = resetVolts;
@@ -1016,8 +1019,10 @@ export class ScopeChrome {
         if (this.triggerHandle.style.top !== topPx) {
             this.triggerHandle.style.top = topPx;
         }
-        const sign = this.triggerLevel >= 0.005 ? '+' : '';
-        const text = `${sign}${this.triggerLevel.toFixed(2)}v`;
+        const level =
+            Math.abs(this.triggerLevel) < 0.005 ? 0 : this.triggerLevel;
+        const sign = level >= 0.005 ? '+' : '';
+        const text = `${sign}${level.toFixed(2)}v`;
         setText(this.triggerTag, text);
     }
 

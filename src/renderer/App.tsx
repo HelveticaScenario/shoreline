@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
 import { formatBufferLabel, getBufferId } from './app/buffers';
@@ -159,7 +159,7 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
-    useEffect(() => {
+    useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
     const recording = useRecording();

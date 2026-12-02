@@ -17,7 +17,8 @@ export const scopeBufferKeyToString = (key: ScopeBufferKey): string => {
         : 'none';
     const div = key.timebaseDivision ? `:div=${key.timebaseDivision}` : '';
     const trigSrc = formatTriggerSource(key.triggerSource);
-    return `:module:${key.moduleId}:${key.portName}:${key.lane}:${key.side ?? 0}:${key.msPerFrame}:${trigger}${div}${trigSrc}`;
+    const headless = key.headless ? ':headless' : '';
+    return `:module:${key.moduleId}:${key.portName}:${key.lane}:${key.side ?? 0}:${key.msPerFrame}:${trigger}${div}${trigSrc}${headless}`;
 };
 
 export const scopeBufferKeyFromLane = (
@@ -26,8 +27,10 @@ export const scopeBufferKeyFromLane = (
     triggerThreshold?: [number, ScopeMode],
     triggerSource?: ScopeLane,
     timebaseDivision?: string,
+    headless?: boolean,
 ): string =>
     scopeBufferKeyToString({
+        headless: headless ? true : undefined,
         lane: lane.lane,
         moduleId: lane.moduleId,
         msPerFrame,

@@ -22,7 +22,12 @@ pub(crate) enum Tap<'a> {
 }
 
 impl<'a> Tap<'a> {
-    fn from_module(module: &'a dyn Sampleable, module_id: &str, port: &'a str, lane: usize) -> Self {
+    fn from_module(
+        module: &'a dyn Sampleable,
+        module_id: &str,
+        port: &'a str,
+        lane: usize,
+    ) -> Self {
         debug_assert!(
             module.output_connected(port),
             "a tap reads {module_id}.{port}, which the patch settled as disconnected"

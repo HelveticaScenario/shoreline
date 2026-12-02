@@ -728,7 +728,7 @@ impl ScopeGroup {
     }
 
     fn matches(&self, keys: &[ScopeBufferKey]) -> bool {
-        keys.len() == self.keys.len() && keys.iter().all(|k| self.keys.contains(k))
+        keys.len() == self.keys.len() && self.keys.iter().all(|k| keys.contains(k))
     }
 }
 
@@ -780,6 +780,9 @@ fn push_scopes_grouped(
         ScopePushMode<'_>,
     ) -> bool,
 ) {
+    if range.is_empty() {
+        return;
+    }
     const MAX_TRACKED_GROUPS: usize = 128;
     let mut active_groups = [false; MAX_TRACKED_GROUPS];
     let mut steps = [MasterStep::Waiting; 256];
@@ -927,18 +930,18 @@ impl ScopeStash {
         }
     }
 
-    /// Record block slots `range` while the collection is locked elsewhere.
-    /// `value` reads a tap at a block slot, or `None` if its module is gone.
+    /// Record `len` block slots while the collection is locked elsewhere.
+    /// `fill` resolves one tap once and writes `len` samples into `dst`,
+    /// returning `false` if its module is gone.
     pub(crate) fn stash(
         &mut self,
-        range: std::ops::Range<usize>,
-        mut value: impl FnMut(&ScopeBufferKey, usize) -> Option<f32>,
+        len: usize,
+        mut fill: impl FnMut(&ScopeBufferKey, &mut [f32]) -> bool,
     ) {
         if self.taps.is_empty() {
             return;
         }
-        let n = range.len();
-        if self.len > 0 || n > self.block_size {
+        if self.len > 0 || len > self.block_size {
             self.overflowed = true;
             return;
         }
@@ -947,17 +950,12 @@ impl ScopeStash {
             .iter()
             .zip(self.samples.chunks_exact_mut(self.block_size))
         {
-            for (d, i) in dst.iter_mut().zip(range.clone()) {
-                match value(key, i) {
-                    Some(v) => *d = v,
-                    None => {
-                        self.overflowed = true;
-                        return;
-                    }
-                }
+            if !fill(key, &mut dst[..len]) {
+                self.overflowed = true;
+                return;
             }
         }
-        self.len = n;
+        self.len = len;
     }
 
     /// Push whatever was stashed into `scopes`, which the caller holds locked,
@@ -1779,12 +1777,12 @@ impl AudioState {
             .find_map(|g| g.matches(keys).then(|| g.master_key().cloned()).flatten())
     }
 
-    pub(crate) fn set_scope_trigger_mode(&self, keys: &[ScopeBufferKey], mode: &str) {
+    fn mutate_scope_group(&self, keys: &[ScopeBufferKey], mut apply: impl FnMut(&mut ScopeBuffer)) {
         let master = self.find_group_master(keys);
         let mut scope_collection = self.scope_collection.lock();
         for key in keys {
             if let Some(buffer) = scope_collection.get_mut(key) {
-                buffer.set_trigger_mode(mode);
+                apply(buffer);
             }
         }
         if let Some(master_key) = master.as_ref() {
@@ -1792,17 +1790,12 @@ impl AudioState {
         }
     }
 
+    pub(crate) fn set_scope_trigger_mode(&self, keys: &[ScopeBufferKey], mode: &str) {
+        self.mutate_scope_group(keys, |buf| buf.set_trigger_mode(mode));
+    }
+
     pub(crate) fn set_scope_trigger_threshold(&self, keys: &[ScopeBufferKey], threshold: f64) {
-        let master = self.find_group_master(keys);
-        let mut scope_collection = self.scope_collection.lock();
-        for key in keys {
-            if let Some(buffer) = scope_collection.get_mut(key) {
-                buffer.set_trigger_threshold(threshold as f32);
-            }
-        }
-        if let Some(master_key) = master.as_ref() {
-            align_group_followers(keys, Some(master_key), &mut scope_collection);
-        }
+        self.mutate_scope_group(keys, |buf| buf.set_trigger_threshold(threshold as f32));
     }
 
     pub(crate) fn set_scope_timebase(
@@ -1811,16 +1804,9 @@ impl AudioState {
         ms: Option<f64>,
         division: Option<&str>,
     ) {
-        let master = self.find_group_master(keys);
-        let mut scope_collection = self.scope_collection.lock();
-        for key in keys {
-            if let Some(buffer) = scope_collection.get_mut(key) {
-                buffer.set_timebase_override(ms.map(|v| v as f32), division);
-            }
-        }
-        if let Some(master_key) = master.as_ref() {
-            align_group_followers(keys, Some(master_key), &mut scope_collection);
-        }
+        self.mutate_scope_group(keys, |buf| {
+            buf.set_timebase_override(ms.map(|v| v as f32), division);
+        });
     }
 
     pub(crate) fn auto_scale_scope(&self, keys: &[ScopeBufferKey]) -> ScopeAutoScaleResult {
@@ -1862,8 +1848,7 @@ impl AudioState {
     }
 
     /// Snapshot every VU meter's current levels, resetting each peak window.
-    /// Mirrors `get_audio_buffers` — skipped while stopped, never blocks on
-    /// the audio-thread mutex.
+    /// Skipped while stopped and never blocks on the audio-thread mutex.
     pub(crate) fn get_vu_meter_frames(&self) -> Vec<modular_core::types::VuMeterFrame> {
         if self.is_stopped() {
             return Vec::new();
@@ -2006,6 +1991,7 @@ impl AudioState {
                     trigger_threshold: scope.trigger_threshold,
                     timebase_division: scope.timebase_division.clone(),
                     trigger_source: scope.trigger_source.clone(),
+                    headless: is_headless.then_some(true),
                 };
                 if !group_keys.contains(&key) {
                     group_keys.push(key);
@@ -2047,10 +2033,7 @@ impl AudioState {
                 .all(|t| matches!(t, OutputType::Gate | OutputType::Trig));
 
             for (idx, (key, output_type)) in group_keys.into_iter().zip(lane_types).enumerate() {
-                if let Some(existing) = update.scope_next.get_mut(&key) {
-                    if is_headless {
-                        existing.set_raw_full_rate(true);
-                    }
+                if update.scope_next.contains_key(&key) {
                     continue;
                 }
                 let init_ms = if key.ms_per_frame == 0
@@ -2734,10 +2717,10 @@ impl AudioProcessor {
     /// Slots `[0, swap_pos)` were already emitted by the pre-swap modules.
     ///
     /// Everything the update displaces — the old patch, processing order and
-    /// pointer capacity, scope map, XY scope map and list, evicted profiler
-    /// maps — is stowed back into the consumed `update` (the "husk") and
-    /// shipped to the garbage queue in a single push at the end, so applying a
-    /// patch neither allocates nor deallocates on the audio thread.
+    /// pointer capacity, scope map and groups, evicted profiler maps — is
+    /// stowed back into the consumed `update` (the "husk") and shipped to the
+    /// garbage queue in a single push at the end, so applying a patch neither
+    /// allocates nor deallocates on the audio thread.
     fn apply_patch_update(&mut self, mut update: Box<PatchUpdate>, swap_pos: usize) {
         // The new patch arrives fully constructed but unconnected. Bring it to liveness
         // without ever touching the live patch's map, then swap.
@@ -2784,12 +2767,10 @@ impl AudioProcessor {
                 .settle(&mut scope_collection, &scope_groups);
             for (key, buffer) in update.scope_next.iter_mut() {
                 if let Some(live) = scope_collection.get_mut(key) {
-                    live.set_raw_full_rate(buffer.raw_full_rate());
                     std::mem::swap(buffer, live);
                     continue;
                 }
                 if let Some(prev_mod) = previous_ids.previous(&key.module_id)
-                    && prev_mod != key.module_id
                     && let Some((_, live)) = scope_collection.iter_mut().find(|(k, b)| {
                         b.total_written > 0
                             && k.module_id == prev_mod
@@ -2799,6 +2780,7 @@ impl AudioProcessor {
                             && k.ms_per_frame == key.ms_per_frame
                             && k.trigger_threshold == key.trigger_threshold
                             && k.timebase_division == key.timebase_division
+                            && k.headless == key.headless
                             && trigger_source_matches_prev(
                                 &k.trigger_source,
                                 &key.trigger_source,
@@ -2806,7 +2788,6 @@ impl AudioProcessor {
                             )
                     })
                 {
-                    live.set_raw_full_rate(buffer.raw_full_rate());
                     std::mem::swap(buffer, live);
                 }
             }
@@ -2819,19 +2800,33 @@ impl AudioProcessor {
                 }
                 let prev_mod = previous_ids.previous(&key.module_id);
                 if let Some((prev_key, prev_buf)) = scope_collection.iter_mut().find(|(k, b)| {
-                    b.total_written > 0 && same_tap_as_prev(k, key, prev_mod)
+                    b.total_written > 0
+                        && k.headless == key.headless
+                        && same_tap_as_prev(k, key, prev_mod)
                 }) {
                     let preserve_capture = prev_key.trigger_threshold == key.trigger_threshold;
                     buffer.transfer_history_from(prev_buf, preserve_capture);
                 }
             }
-            // Preserve live UI-selected trigger master across unrelated patch
-            // edits, config edits, and module ID remaps (zero allocation: pure
-            // `usize` index mapping), and reconcile `is_trigger_follower`.
+            // Reset follower flags across every buffer first so a scope shrunk
+            // to 1 lane never keeps a stale `is_trigger_follower = true`, then
+            // preserve live UI-selected trigger masters only when the group's
+            // DSL config is unchanged (and had no explicit DSL `triggerSource`).
+            for buf in update.scope_next.values_mut() {
+                buf.set_trigger_follower(false);
+            }
             for next_group in update.scope_groups_next.iter_mut() {
                 if next_group.master_idx.is_none()
+                    && let Some(nk0) = next_group.keys.first()
                     && let Some(live_group) = scope_groups.iter().find(|g| {
                         g.keys.len() == next_group.keys.len()
+                            && g.keys.first().is_some_and(|lk0| {
+                                lk0.trigger_source.is_none()
+                                    && lk0.ms_per_frame == nk0.ms_per_frame
+                                    && lk0.trigger_threshold == nk0.trigger_threshold
+                                    && lk0.timebase_division == nk0.timebase_division
+                                    && lk0.headless == nk0.headless
+                            })
                             && next_group.keys.iter().all(|nk| {
                                 let prev_mod = previous_ids.previous(&nk.module_id);
                                 g.keys.iter().any(|lk| same_tap_as_prev(lk, nk, prev_mod))
@@ -2844,9 +2839,13 @@ impl AudioProcessor {
                         same_tap_as_prev(live_master, nk, prev_mod)
                     });
                 }
-                for (i, key) in next_group.keys.iter().enumerate() {
-                    if let Some(buf) = update.scope_next.get_mut(key) {
-                        buf.set_trigger_follower(next_group.master_idx.is_some_and(|mi| mi != i));
+                if let Some(mi) = next_group.master_idx {
+                    for (i, key) in next_group.keys.iter().enumerate() {
+                        if i != mi
+                            && let Some(buf) = update.scope_next.get_mut(key)
+                        {
+                            buf.set_trigger_follower(true);
+                        }
                     }
                 }
             }
@@ -2928,8 +2927,8 @@ impl AudioProcessor {
         }
 
         // Ship the husk — old patch, old order ids and pointer capacity, the
-        // displaced scope map, old XY map/list, evicted profiler maps — in a
-        // single push for main-thread deallocation.
+        // displaced scope map and groups, evicted profiler maps — in a single
+        // push for main-thread deallocation.
         self.try_push_garbage_item(GarbageItem::PatchUpdate(update));
     }
 
@@ -3030,48 +3029,58 @@ impl AudioProcessor {
             && let Some(mut scopes) = self.scope_collection.try_lock()
         {
             self.scope_stash.settle(&mut scopes, &groups);
-            push_scopes_grouped(&mut scopes, &groups, range.clone(), |key, buf, sub, mode| {
-                let Some((tap, bounds)) = Tap::resolve_with_bounds(
-                    sampleables,
-                    &key.module_id,
-                    &key.port_name,
-                    key.lane as usize,
-                    key.side.unwrap_or(0) as usize,
-                    last_slot,
-                ) else {
-                    return false;
-                };
-                buf.set_transport(bpm, beats_per_bar);
-                buf.set_bounds(bounds);
-                match mode {
-                    ScopePushMode::Master(steps) => {
-                        for (j, i) in sub.enumerate() {
-                            steps[j] = buf.push_as_master(tap.get(i));
+            push_scopes_grouped(
+                &mut scopes,
+                &groups,
+                range.clone(),
+                |key, buf, sub, mode| {
+                    let Some((tap, bounds)) = Tap::resolve_with_bounds(
+                        sampleables,
+                        &key.module_id,
+                        &key.port_name,
+                        key.lane as usize,
+                        key.side.unwrap_or(0) as usize,
+                        last_slot,
+                    ) else {
+                        return false;
+                    };
+                    buf.set_transport(bpm, beats_per_bar);
+                    buf.set_bounds(bounds);
+                    match mode {
+                        ScopePushMode::Master(steps) => {
+                            for (j, i) in sub.enumerate() {
+                                steps[j] = buf.push_as_master(tap.get(i));
+                            }
+                        }
+                        ScopePushMode::Follower(steps) => {
+                            for (j, i) in sub.enumerate() {
+                                buf.push_as_follower(tap.get(i), steps[j]);
+                            }
+                        }
+                        ScopePushMode::Standalone => {
+                            buf.push_block(sub, |i| tap.get(i));
                         }
                     }
-                    ScopePushMode::Follower(steps) => {
-                        for (j, i) in sub.enumerate() {
-                            buf.push_as_follower(tap.get(i), steps[j]);
-                        }
-                    }
-                    ScopePushMode::Standalone => {
-                        buf.push_block(sub, |i| tap.get(i));
-                    }
-                }
-                true
-            });
+                    true
+                },
+            );
             drained = true;
         }
         if !drained {
-            self.scope_stash.stash(range.clone(), |key, i| {
-                Tap::resolve(
+            self.scope_stash.stash(range.len(), |key, dst| {
+                let Some(tap) = Tap::resolve(
                     sampleables,
                     &key.module_id,
                     &key.port_name,
                     key.lane as usize,
                     key.side.unwrap_or(0) as usize,
-                )
-                .map(|tap| tap.get(i))
+                ) else {
+                    return false;
+                };
+                for (d, i) in dst.iter_mut().zip(range.clone()) {
+                    *d = tap.get(i);
+                }
+                true
             });
         }
         if let Some(mut meters) = self.vu_collection.try_lock() {
@@ -5558,7 +5567,12 @@ mod tests {
             }
             // Every fifth block loses the lock; the next one settles it.
             if block % 5 == 2 {
-                stash.stash(0..128, |_, i| Some(sine_at(start + i as u64, 261.6)));
+                stash.stash(128, |_, dst| {
+                    for (i, d) in dst.iter_mut().enumerate() {
+                        *d = sine_at(start + i as u64, 261.6);
+                    }
+                    true
+                });
             } else {
                 stash.settle(&mut scopes, &[]);
                 let buffer = scopes.get_mut(&key).unwrap();
@@ -5592,8 +5606,14 @@ mod tests {
         }
         assert!(scopes[&key].is_recording());
         let mut stash = ScopeStash::new(vec![key.clone()], 128);
-        stash.stash(0..128, |_, _| Some(0.0));
-        stash.stash(0..128, |_, _| Some(0.0));
+        stash.stash(128, |_, dst| {
+            dst.fill(0.0);
+            true
+        });
+        stash.stash(128, |_, dst| {
+            dst.fill(0.0);
+            true
+        });
         stash.settle(&mut scopes, &[]);
         assert!(
             !scopes[&key].is_recording(),
@@ -5676,6 +5696,7 @@ mod tests {
             trigger_threshold: None,
             timebase_division: None,
             trigger_source: None,
+            headless: None,
         }
     }
 
@@ -5931,6 +5952,7 @@ mod tests {
             trigger_threshold: trigger,
             timebase_division: None,
             trigger_source: None,
+            headless: None,
         };
         let keys = [
             key("blk", 1, None),

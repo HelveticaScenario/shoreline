@@ -1,10 +1,11 @@
 /**
  * Live spectrum for the EQ panel, computed in the renderer from a headless
- * full-rate scope. Each poll returns a short pre-ordered window (<= 1024
- * samples), so successive polls are stitched into a 4096-sample history using
- * the scope's monotonic `writtenSamples` counter. A poll gap long enough to
- * overrun the returned window breaks continuity, so the history restarts and
- * the spectrum holds until a full continuous window has arrived again.
+ * full-rate scope. Each poll returns a short pre-ordered full-rate window
+ * (up to 8192 samples, staying undecimated even at 192 kHz), so successive
+ * polls are stitched into a 4096-sample history using the scope's monotonic
+ * `writtenSamples` counter. A poll gap long enough to overrun the returned
+ * window breaks continuity, so the history restarts and the spectrum holds
+ * until a full continuous window has arrived again.
  */
 
 export const SPECTRUM_FFT_SIZE = 4096;

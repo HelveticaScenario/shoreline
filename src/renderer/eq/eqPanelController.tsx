@@ -125,6 +125,10 @@ export class EqPanelController
                             portName: def.spectrum.portName,
                         },
                         def.spectrum.msPerFrame,
+                        undefined,
+                        undefined,
+                        undefined,
+                        true,
                     ),
                 ),
             });
