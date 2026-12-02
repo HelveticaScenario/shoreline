@@ -4,9 +4,9 @@ use std::sync::LazyLock;
 use modular_runtime::module_state::ModuleStateBuilder;
 use modular_runtime::params::ParamsDeserializer;
 pub use modular_runtime::patch::StereoLayout;
-use modular_runtime::types::{ModuleSchema, OutputPrecision, SampleableConstructor};
+use modular_runtime::types::{ModuleSchema, OutputPrecision, OutputType, SampleableConstructor};
 
-pub use modular_dsp_common::{consts, utils};
+pub use modular_dsp_common::{chord_naming, consts, utils};
 pub use modular_mod_core::{
     chaos, core, dynamics, midi, oscillators, phase, phase_warp, samplers, seq,
 };
@@ -99,4 +99,23 @@ pub fn output_precisions() -> &'static HashMap<String, HashMap<String, OutputPre
                 .collect()
         });
     &PRECISIONS
+}
+
+/// Each module type's non-CV outputs (`gate` / `trig`), by port name.
+pub fn output_types() -> &'static HashMap<String, HashMap<String, OutputType>> {
+    static TYPES: LazyLock<HashMap<String, HashMap<String, OutputType>>> = LazyLock::new(|| {
+        schema()
+            .into_iter()
+            .filter_map(|module| {
+                let ports: HashMap<String, OutputType> = module
+                    .outputs
+                    .into_iter()
+                    .filter(|output| output.output_type != OutputType::Cv)
+                    .map(|output| (output.name, output.output_type))
+                    .collect();
+                (!ports.is_empty()).then_some((module.name, ports))
+            })
+            .collect()
+    });
+    &TYPES
 }

@@ -1,11 +1,39 @@
-import type { ScopeView } from '../../types/editor';
+import type { ScopeStereoCell, ScopeView } from '../../types/editor';
 import type { editor } from 'monaco-editor';
+import {
+    DEFAULT_SCOPE_HEIGHT,
+    SCOPE_GROUP_BAR_HEIGHT,
+    SCOPE_SPLIT_GAP,
+    clampScopeHeight,
+    defaultScopeTotalHeight,
+    maxScopeTotalHeight,
+    minScopeTotalHeight,
+} from '../../../shared/dsl/scopeConstants';
 import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import {
     PIANOROLL_HEIGHT,
     createPianorollChrome,
 } from '../../app/pianoroll/pianorollChrome';
+import {
+    type ScopeChrome,
+    type ScopeTriggerOption,
+    createScopeChrome,
+    createScopeGroupBar,
+    linkScopeGroupBar,
+    scopeChromeOf,
+} from '../../app/scopeChrome';
+import { type CodeStyle, codeStyleFromPrettier } from '../../dsl/listEdits';
+import {
+    type ScopeTriggerEditValue,
+    editScopeHeight,
+    editScopeRange,
+    editScopeTimebase,
+    editScopeTrigger,
+    editScopeTriggerSource,
+} from '../../dsl/scopeSourceEdit';
+
+const DEFAULT_CODE_STYLE: CodeStyle = codeStyleFromPrettier({});
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
@@ -13,6 +41,8 @@ interface ScopeViewZoneParams {
     views: ScopeView[];
     /** Tracked decoration collection addressed by each view's `decorationIndex`. */
     scopeDecorations: ModelRanges | null;
+    /** Prettier code style for writing resized scope heights back to source. */
+    getCodeStyle?: () => CodeStyle | undefined;
     onRegisterScopeCanvas?: (key: string, canvas: HTMLCanvasElement) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
 }
@@ -49,6 +79,7 @@ export function createScopeViewZones({
     monaco: _monaco,
     views,
     scopeDecorations,
+    getCodeStyle,
     onRegisterScopeCanvas,
     onUnregisterScopeCanvas,
 }: ScopeViewZoneParams): ScopeViewZoneHandle {
@@ -65,8 +96,15 @@ export function createScopeViewZones({
     /** Each zone's layout element, kept at the editor's visible content width. */
     const zoneLayouts: HTMLElement[] = [];
     let layoutListener: { dispose: () => void } | null = null;
+    /** Active drag-resize teardown callbacks, cleaned up on dispose. */
+    const dragCleanups: (() => void)[] = [];
 
     const dispose = () => {
+        for (const cleanup of dragCleanups) {
+            cleanup();
+        }
+        dragCleanups.length = 0;
+
         const idsToRemove = viewZoneIds.filter(
             (id): id is string => id !== null,
         );
@@ -115,10 +153,168 @@ export function createScopeViewZones({
     const dpr =
         typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const layoutInfo = editor.getLayoutInfo();
-    const scopeHeight = 80; // Increased height for legend and stats
-    const splitGap = 4;
+    const splitGap = SCOPE_SPLIT_GAP;
 
-    const zones = views.map((view) => {
+    const applyScopeSourceEdit = (
+        decorationIndex: number | null,
+        compute: (
+            source: string,
+            anchor: number,
+            layout: CodeStyle,
+        ) => { start: number; end: number; text: string } | null,
+        closeUndo: boolean,
+    ): void => {
+        if (!scopeDecorations || decorationIndex === null) {
+            return;
+        }
+        const model = editor.getModel?.();
+        if (!model || model.isDisposed()) {
+            return;
+        }
+        const range = scopeDecorations.getRange(decorationIndex);
+        if (!range || range.isEmpty()) {
+            return;
+        }
+        const anchor = model.getOffsetAt(range.getStartPosition());
+        const layout = getCodeStyle?.() ?? DEFAULT_CODE_STYLE;
+        const edit = compute(model.getValue(), anchor, layout);
+        if (!edit) {
+            return;
+        }
+        const start = model.getPositionAt(edit.start);
+        const end = model.getPositionAt(edit.end);
+        const selections = editor.getSelections?.() ?? [];
+        if (closeUndo) {
+            model.pushStackElement();
+        }
+        model.pushEditOperations(
+            selections,
+            [
+                {
+                    range: {
+                        endColumn: end.column,
+                        endLineNumber: end.lineNumber,
+                        startColumn: start.column,
+                        startLineNumber: start.lineNumber,
+                    },
+                    text: edit.text,
+                },
+            ],
+            () => selections,
+        );
+        if (closeUndo) {
+            model.pushStackElement();
+        }
+    };
+
+    const writeScopeHeight = (
+        decorationIndex: number | null,
+        height: number,
+        minHeight: number,
+        maxHeight: number,
+        closeUndo: boolean,
+    ): void => {
+        applyScopeSourceEdit(
+            decorationIndex,
+            (src, anchor, layout) =>
+                editScopeHeight(
+                    src,
+                    anchor,
+                    height,
+                    layout,
+                    minHeight,
+                    maxHeight,
+                ),
+            closeUndo,
+        );
+    };
+
+    const writeScopeTimebase = (
+        decorationIndex: number | null,
+        timebase: number | 'beat' | 'bar' | null,
+    ): void => {
+        applyScopeSourceEdit(
+            decorationIndex,
+            (src, anchor, layout) =>
+                editScopeTimebase(src, anchor, timebase, layout),
+            true,
+        );
+    };
+
+    const writeScopeRange = (
+        decorationIndex: number | null,
+        range: [number, number] | null,
+    ): void => {
+        applyScopeSourceEdit(
+            decorationIndex,
+            (src, anchor, layout) => editScopeRange(src, anchor, range, layout),
+            true,
+        );
+    };
+
+    const writeScopeAutoScale = (
+        decorationIndex: number | null,
+        timebase: number | 'beat' | 'bar' | null,
+        range: [number, number] | null,
+        trigger: ScopeTriggerEditValue | null,
+    ): void => {
+        const model = editor.getModel?.();
+        if (!model || model.isDisposed()) {
+            return;
+        }
+        model.pushStackElement();
+        if (timebase !== null) {
+            applyScopeSourceEdit(
+                decorationIndex,
+                (src, anchor, layout) =>
+                    editScopeTimebase(src, anchor, timebase, layout),
+                false,
+            );
+        }
+        if (range !== null) {
+            applyScopeSourceEdit(
+                decorationIndex,
+                (src, anchor, layout) =>
+                    editScopeRange(src, anchor, range, layout),
+                false,
+            );
+        }
+        if (trigger !== null) {
+            applyScopeSourceEdit(
+                decorationIndex,
+                (src, anchor, layout) =>
+                    editScopeTrigger(src, anchor, trigger, layout),
+                false,
+            );
+        }
+        model.pushStackElement();
+    };
+
+    const writeScopeTrigger = (
+        decorationIndex: number | null,
+        value: ScopeTriggerEditValue,
+    ): void => {
+        applyScopeSourceEdit(
+            decorationIndex,
+            (src, anchor, layout) =>
+                editScopeTrigger(src, anchor, value, layout),
+            true,
+        );
+    };
+
+    const writeScopeTriggerSource = (
+        decorationIndex: number | null,
+        spec: string | null,
+    ): void => {
+        applyScopeSourceEdit(
+            decorationIndex,
+            (src, anchor, layout) =>
+                editScopeTriggerSource(src, anchor, spec, layout),
+            true,
+        );
+    };
+
+    const zones = views.map((view, zoneIndex) => {
         // A view without a resolvable anchor (null decorationIndex, or a
         // decoration range that has collapsed) has no anchor line in the
         // document, so it gets no zone and no canvas — mirroring the removal
@@ -135,30 +331,106 @@ export function createScopeViewZones({
             };
         }
 
-        // A split view draws one canvas per lane, each registered under its
-        // own key so the render loop treats it as an independent scope.
+        // Arrange canvases into rows of columns:
+        // - unsplitted: 1 row × 1 cell (all lanes overlaid)
+        // - 'vertical': N rows × 1 cell
+        // - 'horizontal': 1 row × N cells
+        // - 'stereo': 1 row per logical lane, with stereo lanes split horizontally
+        //   into labeled [L, R] cells and mono lanes as a single full-width cell.
         const laneKeys = view.laneKeys ?? [];
-        const canvasSpecs =
-            view.split && laneKeys.length > 1
-                ? laneKeys.map((laneKey, i) => ({
-                      laneKeys: [laneKey],
-                      key: `${view.key}#${i}`,
-                  }))
-                : [{ laneKeys, key: view.key }];
-        const stacked = view.split === 'vertical';
-        const count = canvasSpecs.length;
-        const canvasHeight = view.pianoroll ? PIANOROLL_HEIGHT : scopeHeight;
-        const zoneHeight = stacked
-            ? count * canvasHeight + (count - 1) * splitGap
-            : canvasHeight;
-        const seedWidth = stacked
-            ? layoutInfo.contentWidth
-            : (layoutInfo.contentWidth - (count - 1) * splitGap) / count;
+        const laneSpecs = view.laneSpecs ?? [];
+        type CanvasSpec = {
+            laneKeys: string[];
+            key: string;
+            sideLabel?: 'L' | 'R';
+            triggerSpec?: string;
+        };
+        let rows: CanvasSpec[][];
+        if (view.split === 'stereo' && laneKeys.length > 0) {
+            const sourceRows: ScopeStereoCell[][] =
+                view.laneRows && view.laneRows.length > 0
+                    ? view.laneRows
+                    : laneKeys.map((laneKey, i) => [
+                          { laneKey, triggerSpec: laneSpecs[i] },
+                      ]);
+            let idx = 0;
+            rows = sourceRows.map((row) =>
+                row.map((cell) => ({
+                    key: `${view.key}#${idx++}`,
+                    laneKeys: [cell.laneKey],
+                    sideLabel: cell.sideLabel,
+                    triggerSpec: cell.triggerSpec,
+                })),
+            );
+        } else if (view.split === 'vertical' && laneKeys.length > 1) {
+            rows = laneKeys.map((laneKey, i) => [
+                {
+                    key: `${view.key}#${i}`,
+                    laneKeys: [laneKey],
+                    triggerSpec: laneSpecs[i],
+                },
+            ]);
+        } else if (view.split === 'horizontal' && laneKeys.length > 1) {
+            rows = [
+                laneKeys.map((laneKey, i) => ({
+                    key: `${view.key}#${i}`,
+                    laneKeys: [laneKey],
+                    triggerSpec: laneSpecs[i],
+                })),
+            ];
+        } else {
+            rows = [[{ key: view.key, laneKeys }]];
+        }
+        const totalPanes = rows.reduce((sum, r) => sum + r.length, 0);
+        const hasGroupBar = !view.pianoroll && totalPanes > 1;
+
+        const rowCount = rows.length;
+        const headerHeight = hasGroupBar ? SCOPE_GROUP_BAR_HEIGHT : 0;
+        const defaultTotalH = view.pianoroll
+            ? rowCount * PIANOROLL_HEIGHT + (rowCount - 1) * splitGap
+            : defaultScopeTotalHeight(rowCount, hasGroupBar);
+        const minTotalH = view.pianoroll
+            ? defaultTotalH
+            : minScopeTotalHeight(rowCount, hasGroupBar);
+        const maxTotalH = view.pianoroll
+            ? defaultTotalH
+            : maxScopeTotalHeight(rowCount, hasGroupBar);
+        let currentTotalHeight = view.pianoroll
+            ? defaultTotalH
+            : clampScopeHeight(
+                  view.height ?? defaultTotalH,
+                  minTotalH,
+                  maxTotalH,
+              );
+        const computeRowHeights = (totalH: number): number[] => {
+            if (view.pianoroll) {
+                return Array.from({ length: rowCount }, () => PIANOROLL_HEIGHT);
+            }
+            const remaining = Math.max(
+                rowCount,
+                totalH - headerHeight - (rowCount - 1) * splitGap,
+            );
+            const base = Math.floor(remaining / rowCount);
+            const extra = remaining - base * rowCount;
+            return Array.from(
+                { length: rowCount },
+                (_, r) => base + (r < extra ? 1 : 0),
+            );
+        };
+        const initialRowHeights = computeRowHeights(currentTotalHeight);
+        const zoneHeight = currentTotalHeight;
 
         const container = document.createElement('div');
         container.className = 'scope-view-zone';
         container.style.height = `${zoneHeight}px`;
         container.style.width = '100%';
+        if (!view.pianoroll) {
+            // Sit above Monaco's .view-lines layer so hover buttons and the
+            // bottom resize handle receive pointer events cleanly.
+            container.style.pointerEvents = 'auto';
+            container.style.position = 'relative';
+            container.style.zIndex = '10';
+        }
 
         // Monaco owns the zone node's `display` and `width`, so layout lives on
         // an inner element. The zone spans the editor's scroll width, which a
@@ -167,60 +439,381 @@ export function createScopeViewZones({
         const layout = document.createElement('div');
         layout.style.width = `${layoutInfo.contentWidth}px`;
         layout.style.height = '100%';
+        layout.style.position = 'relative';
         layout.style.display = 'flex';
-        layout.style.flexDirection = stacked ? 'column' : 'row';
-        layout.style.gap = `${splitGap}px`;
+        layout.style.flexDirection = 'column';
+        layout.style.gap = hasGroupBar ? '0px' : `${splitGap}px`;
         container.appendChild(layout);
         zoneLayouts.push(layout);
 
-        for (const spec of canvasSpecs) {
-            // A roll draws its notes on a canvas inside HTML gutters.
-            const chrome = view.pianoroll
-                ? createPianorollChrome(view.pianoroll.lanes)
-                : null;
-            const canvas = chrome?.canvas ?? document.createElement('canvas');
-            // A roll's gutters size its canvas.
-            if (!chrome) {
-                if (stacked || count === 1) {
-                    canvas.style.width = '100%';
-                } else {
-                    canvas.style.flex = '1 1 0';
-                    canvas.style.minWidth = '0';
+        const groupBar = hasGroupBar
+            ? (() => {
+                  const formatTriggerLabel = (
+                      specStr: string | undefined,
+                      fallbackIdx: number,
+                  ): string => {
+                      if (specStr === "'L'" || specStr === "'R'") {
+                          return specStr.slice(1, -1);
+                      }
+                      const tuple = specStr?.match(/^\[(\d+),\s*'([LR])'\]$/);
+                      if (tuple) {
+                          return `Lane ${tuple[1]} · ${tuple[2]}`;
+                      }
+                      if (specStr && /^\d+$/.test(specStr)) {
+                          return `Lane ${specStr}`;
+                      }
+                      return `Lane ${fallbackIdx}`;
+                  };
+                  const triggerOptions: ScopeTriggerOption[] = [];
+                  let paneIdx = 0;
+                  for (const row of rows) {
+                      for (const spec of row) {
+                          const laneKey = spec.laneKeys[0];
+                          if (!laneKey) {
+                              paneIdx++;
+                              continue;
+                          }
+                          triggerOptions.push({
+                              label: formatTriggerLabel(
+                                  spec.triggerSpec,
+                                  paneIdx,
+                              ),
+                              laneKey,
+                              spec: spec.triggerSpec ?? String(paneIdx),
+                          });
+                          paneIdx++;
+                      }
+                  }
+                  const bar = createScopeGroupBar(
+                      triggerOptions,
+                      view.timebase,
+                      view.range,
+                      Boolean(view.rangeExplicit),
+                      view.triggerSourceKey ?? null,
+                  );
+                  bar.onWriteTimebase = (tb) => {
+                      writeScopeTimebase(view.decorationIndex, tb);
+                  };
+                  bar.onWriteRange = (rng) => {
+                      writeScopeRange(view.decorationIndex, rng);
+                  };
+                  bar.onWriteAutoScale = (tb, rng, trig) => {
+                      writeScopeAutoScale(view.decorationIndex, tb, rng, trig);
+                  };
+                  bar.onWriteTrigger = (trigVal) => {
+                      writeScopeTrigger(view.decorationIndex, trigVal);
+                  };
+                  bar.onWriteTriggerSource = (triggerSpec) => {
+                      writeScopeTriggerSource(
+                          view.decorationIndex,
+                          triggerSpec,
+                      );
+                  };
+                  layout.appendChild(bar.root);
+                  return bar;
+              })()
+            : null;
+
+        const panesParent = hasGroupBar
+            ? (() => {
+                  const wrap = document.createElement('div');
+                  wrap.style.display = 'flex';
+                  wrap.style.flexDirection = 'column';
+                  wrap.style.gap = `${splitGap}px`;
+                  wrap.style.flex = '1 1 0';
+                  wrap.style.minHeight = '0';
+                  layout.appendChild(wrap);
+                  return wrap;
+              })()
+            : layout;
+
+        type RowGroup = {
+            rowEl: HTMLElement | null;
+            canvases: HTMLCanvasElement[];
+            chromes: ScopeChrome[];
+        };
+        const rowGroups: RowGroup[] = [];
+        const allCanvasKeys: string[] = [];
+
+        rows.forEach((row, rowIdx) => {
+            const colCount = row.length;
+            const rowHeight = initialRowHeights[rowIdx];
+            const seedWidth =
+                (layoutInfo.contentWidth - (colCount - 1) * splitGap) /
+                colCount;
+            const rowEl =
+                colCount > 1
+                    ? (() => {
+                          const el = document.createElement('div');
+                          el.style.display = 'flex';
+                          el.style.flexDirection = 'row';
+                          el.style.gap = `${splitGap}px`;
+                          el.style.width = '100%';
+                          el.style.height = `${rowHeight}px`;
+                          panesParent.appendChild(el);
+                          return el;
+                      })()
+                    : null;
+            const rowParent = rowEl ?? panesParent;
+            const rowGroup: RowGroup = { canvases: [], chromes: [], rowEl };
+            rowGroups.push(rowGroup);
+
+            for (const spec of row) {
+                // A roll draws its notes on a canvas inside HTML gutters; every
+                // oscilloscope wraps its canvas with HTML gutters (and shared header bar when split).
+                const rollChrome = view.pianoroll
+                    ? createPianorollChrome(view.pianoroll.lanes)
+                    : null;
+                const scopeChrome = !view.pianoroll
+                    ? createScopeChrome(
+                          rowHeight,
+                          colCount > 1,
+                          view.timebase,
+                          view.range,
+                          Boolean(view.rangeExplicit),
+                          spec.sideLabel,
+                          !hasGroupBar,
+                      )
+                    : null;
+                if (scopeChrome) {
+                    scopeChrome.onWriteTimebase = (tb) => {
+                        writeScopeTimebase(view.decorationIndex, tb);
+                    };
+                    scopeChrome.onWriteRange = (rng) => {
+                        writeScopeRange(view.decorationIndex, rng);
+                    };
+                    scopeChrome.onWriteAutoScale = (tb, rng, trig) => {
+                        writeScopeAutoScale(
+                            view.decorationIndex,
+                            tb,
+                            rng,
+                            trig,
+                        );
+                    };
+                    scopeChrome.onWriteTrigger = (enabled) => {
+                        writeScopeTrigger(view.decorationIndex, enabled);
+                    };
                 }
-                canvas.style.height = `${canvasHeight}px`;
+                const canvas =
+                    rollChrome?.canvas ??
+                    scopeChrome?.canvas ??
+                    document.createElement('canvas');
+                if (groupBar) {
+                    linkScopeGroupBar(canvas, groupBar);
+                }
+                // Chrome wrappers size their own canvases.
+                if (!rollChrome && !scopeChrome) {
+                    if (colCount === 1) {
+                        canvas.style.width = '100%';
+                    } else {
+                        canvas.style.flex = '1 1 0';
+                        canvas.style.minWidth = '0';
+                    }
+                    canvas.style.height = `${rowHeight}px`;
+                }
+                canvas.dataset.scopeKey = spec.key;
+                if (!view.pianoroll) {
+                    canvas.dataset.scopeViewKey = view.key;
+                    canvas.dataset.scopeRangeMin = String(view.range[0]);
+                    canvas.dataset.scopeRangeMax = String(view.range[1]);
+                    canvas.dataset.scopeLaneKeys = JSON.stringify(
+                        spec.laneKeys,
+                    );
+                    if (view.rangeExplicit) {
+                        canvas.dataset.scopeRangeExplicit = 'true';
+                    }
+                    if (view.triggerMode) {
+                        canvas.dataset.scopeInitialTriggerMode =
+                            view.triggerMode;
+                    }
+                    if (view.triggerThresholdVolts !== undefined) {
+                        canvas.dataset.scopeInitialTriggerThreshold = String(
+                            view.triggerThresholdVolts,
+                        );
+                    }
+                    if (spec.triggerSpec !== undefined) {
+                        canvas.dataset.scopeTriggerSpec = spec.triggerSpec;
+                    }
+                    if (view.triggerSourceKey) {
+                        canvas.dataset.scopeInitialTriggerSource =
+                            view.triggerSourceKey;
+                    }
+                }
+
+                // Seed the backing store from the editor content width; the canvas
+                // is still detached here so its own clientWidth is 0.
+                // resizeCanvases() below re-syncs it to the real display size once
+                // attached.
+                canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
+                canvas.height = Math.max(
+                    1,
+                    Math.floor((rollChrome?.gridHeight ?? rowHeight) * dpr),
+                );
+
+                rowParent.appendChild(
+                    rollChrome?.root ?? scopeChrome?.root ?? canvas,
+                );
+
+                rowGroup.canvases.push(canvas);
+                if (scopeChrome) {
+                    rowGroup.chromes.push(scopeChrome);
+                }
+                allCanvasKeys.push(spec.key);
+                scopeCanvasMap.set(spec.key, canvas);
+                onRegisterScopeCanvas?.(spec.key, canvas);
             }
-            canvas.dataset.scopeKey = spec.key;
-            if (!view.pianoroll) {
-                canvas.dataset.scopeRangeMin = String(view.range[0]);
-                canvas.dataset.scopeRangeMax = String(view.range[1]);
-                canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
-            }
-
-            // Seed the backing store from the editor content width; the canvas
-            // is still detached here so its own clientWidth is 0.
-            // resizeCanvases() below re-syncs it to the real display size once
-            // attached.
-            canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
-            canvas.height = Math.max(
-                1,
-                Math.floor((chrome?.gridHeight ?? canvasHeight) * dpr),
-            );
-
-            layout.appendChild(chrome?.root ?? canvas);
-
-            scopeCanvasMap.set(spec.key, canvas);
-            onRegisterScopeCanvas?.(spec.key, canvas);
-        }
+        });
 
         const delegate: editor.IViewZone = {
             afterLineNumber: resolvedLine,
             domNode: container,
             heightInPx: zoneHeight,
             marginDomNode: undefined,
+            suppressMouseDown: !view.pianoroll,
         };
 
+        // Oscilloscope zones get a bottom drag handle to resize total height live
+        // (keeping the shared header fixed and stretching all rows equally) and
+        // commit `height` back into `.scope(...)` on release so dragging never
+        // tears down the zone mid-stretch.
+        if (!view.pianoroll) {
+            const applyHeight = (nextTotalHeight: number) => {
+                const clamped = clampScopeHeight(
+                    nextTotalHeight,
+                    minTotalH,
+                    maxTotalH,
+                );
+                if (clamped === currentTotalHeight) {
+                    return;
+                }
+                currentTotalHeight = clamped;
+                const rowHeights = computeRowHeights(clamped);
+                container.style.height = `${clamped}px`;
+                const nextDpr =
+                    typeof window !== 'undefined'
+                        ? window.devicePixelRatio || 1
+                        : 1;
+                rowGroups.forEach((group, r) => {
+                    const rowH = rowHeights[r];
+                    if (group.rowEl) {
+                        group.rowEl.style.height = `${rowH}px`;
+                    }
+                    for (const chrome of group.chromes) {
+                        chrome.setHeight(rowH);
+                    }
+                    const nextBackingH = Math.max(
+                        1,
+                        Math.floor(rowH * nextDpr),
+                    );
+                    for (const canvas of group.canvases) {
+                        canvas.style.height = `${rowH}px`;
+                        if (canvas.height !== nextBackingH) {
+                            canvas.height = nextBackingH;
+                            // Redraw synchronously before paint so resizing never
+                            // flashes a blank canvas frame.
+                            scopeChromeOf(canvas)?.onResize?.();
+                        }
+                    }
+                });
+                delegate.heightInPx = clamped;
+                const zoneId = viewZoneIds[zoneIndex];
+                if (zoneId !== null && zoneId !== undefined) {
+                    editor.changeViewZones((accessor) => {
+                        accessor.layoutZone(zoneId);
+                    });
+                }
+            };
+
+            const resizeHandle = document.createElement('div');
+            resizeHandle.className = 'scope-resize-handle';
+            resizeHandle.title =
+                'Drag to resize scope height (double-click to reset)';
+
+            let activeMove: ((e: MouseEvent) => void) | null = null;
+            let activeUp: (() => void) | null = null;
+
+            const stopDrag = (flush: boolean) => {
+                if (activeMove && typeof window !== 'undefined') {
+                    window.removeEventListener('mousemove', activeMove);
+                    activeMove = null;
+                }
+                if (activeUp && typeof window !== 'undefined') {
+                    window.removeEventListener('mouseup', activeUp);
+                    activeUp = null;
+                }
+                container.dataset.resizing = 'false';
+                if (typeof document !== 'undefined' && document.body) {
+                    document.body.style.cursor = '';
+                }
+                if (flush) {
+                    writeScopeHeight(
+                        view.decorationIndex,
+                        currentTotalHeight,
+                        minTotalH,
+                        maxTotalH,
+                        true,
+                    );
+                }
+            };
+            dragCleanups.push(() => stopDrag(false));
+
+            resizeHandle.addEventListener?.('mousedown', (e: MouseEvent) => {
+                if (e.button !== 0) {
+                    return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                stopDrag(false);
+
+                const startY = e.clientY;
+                const startHeight = currentTotalHeight;
+                let moved = false;
+
+                container.dataset.resizing = 'true';
+                if (typeof document !== 'undefined' && document.body) {
+                    document.body.style.cursor = 'ns-resize';
+                }
+
+                activeMove = (moveEvent: MouseEvent) => {
+                    const deltaY = moveEvent.clientY - startY;
+                    const nextH = clampScopeHeight(
+                        startHeight + deltaY,
+                        minTotalH,
+                        maxTotalH,
+                    );
+                    if (nextH !== currentTotalHeight) {
+                        moved = true;
+                        applyHeight(nextH);
+                    }
+                };
+                activeUp = () => {
+                    stopDrag(moved);
+                };
+
+                if (typeof window !== 'undefined') {
+                    window.addEventListener('mousemove', activeMove);
+                    window.addEventListener('mouseup', activeUp);
+                }
+            });
+
+            resizeHandle.addEventListener?.('dblclick', (e: MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                applyHeight(defaultTotalH);
+                writeScopeHeight(
+                    view.decorationIndex,
+                    defaultTotalH,
+                    minTotalH,
+                    maxTotalH,
+                    true,
+                );
+            });
+
+            layout.appendChild(resizeHandle);
+        }
+
         return {
-            canvasKeys: canvasSpecs.map((spec) => spec.key),
+            canvasKeys: allCanvasKeys,
             decorationIndex: view.decorationIndex,
             delegate,
         };
@@ -303,13 +896,19 @@ export function createScopeViewZones({
             const displayWidth = canvas.clientWidth || canvas.width / nextDpr;
             const nextWidth = Math.max(1, Math.floor(displayWidth * nextDpr));
             const displayHeight =
-                parseFloat(canvas.style.height) || scopeHeight;
+                parseFloat(canvas.style.height) || DEFAULT_SCOPE_HEIGHT;
             const nextHeight = Math.max(1, Math.floor(displayHeight * nextDpr));
+            let resized = false;
             if (canvas.width !== nextWidth) {
                 canvas.width = nextWidth;
+                resized = true;
             }
             if (canvas.height !== nextHeight) {
                 canvas.height = nextHeight;
+                resized = true;
+            }
+            if (resized) {
+                scopeChromeOf(canvas)?.onResize?.();
             }
         });
     };

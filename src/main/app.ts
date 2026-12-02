@@ -1323,6 +1323,26 @@ registerIPCHandler('SYNTH_GET_CHANNELS', () => synth.channels());
 
 registerIPCHandler('SYNTH_GET_SCOPES', () => synth.getScopes());
 
+registerIPCHandler('SYNTH_SET_SCOPE_TRIGGER_MODE', (keys, mode) =>
+    synth.setScopeTriggerMode(keys, mode),
+);
+
+registerIPCHandler('SYNTH_SET_SCOPE_TRIGGER_THRESHOLD', (keys, threshold) =>
+    synth.setScopeTriggerThreshold(keys, threshold),
+);
+
+registerIPCHandler('SYNTH_SET_SCOPE_TIMEBASE', (keys, ms, division) =>
+    synth.setScopeTimebase(keys, ms, division),
+);
+
+registerIPCHandler('SYNTH_AUTO_FIT_SCOPE_TIMEBASE', (keys) =>
+    synth.autoFitScopeTimebase(keys),
+);
+
+registerIPCHandler('SYNTH_SET_SCOPE_TRIGGER_SOURCE', (keys, master) =>
+    synth.setScopeTriggerSource(keys, master),
+);
+
 registerIPCHandler('SYNTH_GET_VU_METERS', () => synth.getVuMeters());
 
 registerIPCHandler('SYNTH_GET_MODULE_STATES', () => synth.getModuleStates());

@@ -1,0 +1,689 @@
+.scope-group-bar {
+    position: relative;
+    z-index: 12;
+    pointer-events: auto;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 0 8px;
+    box-sizing: border-box;
+    background: color-mix(
+        in srgb,
+        var(--bg-secondary, #161616) 72%,
+        var(--bg-primary, #0a0a0a)
+    );
+    border-top: 1px solid
+        color-mix(in srgb, var(--border-subtle, #2a2a2a) 80%, transparent);
+    border-bottom: 1px solid
+        color-mix(in srgb, var(--border-subtle, #2a2a2a) 95%, transparent);
+    font-family: 'Fira Code', monospace;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+
+.scope-group-bar-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.scope-group-bar-sep {
+    width: 1px;
+    height: 14px;
+    background: color-mix(in srgb, var(--border-subtle, #333) 90%, #ffffff 6%);
+    flex: 0 0 auto;
+}
+
+.scope-group-bar-label {
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: color-mix(in srgb, var(--text-primary, #e4e4e4) 62%, transparent);
+}
+
+.scope-group-bar-chord {
+    margin-right: auto;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--accent-primary, #4ec9b0);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.scope-group-bar-chord[data-empty='true'] {
+    visibility: hidden;
+}
+
+.scope-canvas-wrap {
+    position: relative;
+    z-index: 10;
+    pointer-events: auto;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    grid-template-rows: 1fr;
+    grid-template-areas: 'left plot right';
+    align-items: stretch;
+    font-family: 'Fira Code', monospace;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    overflow: hidden;
+}
+
+.scope-canvas-wrap[data-has-side='true'] {
+    grid-template-columns: 18px 38px minmax(0, 1fr) auto;
+    grid-template-areas: 'side left plot right';
+}
+
+.scope-canvas-wrap[data-narrow='stats'] {
+    grid-template-columns: 38px minmax(0, 1fr);
+    grid-template-areas: 'left plot';
+}
+
+.scope-canvas-wrap[data-has-side='true'][data-narrow='stats'] {
+    grid-template-columns: 18px 38px minmax(0, 1fr);
+    grid-template-areas: 'side left plot';
+}
+
+.scope-canvas-wrap[data-narrow='both'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'plot';
+}
+
+.scope-canvas-wrap[data-has-side='true'][data-narrow='both'] {
+    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-areas: 'side plot';
+}
+
+.scope-side-badge,
+.scope-gutter-left,
+.scope-gutter-right {
+    background: color-mix(in srgb, var(--bg-primary, #0a0a0a) 65%, transparent);
+    box-sizing: border-box;
+}
+
+.scope-side-badge {
+    grid-area: side;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    border-right: 1px solid
+        color-mix(in srgb, var(--border-subtle, #222) 70%, transparent);
+    color: var(--accent-primary, #4ec9b0);
+}
+
+.scope-side-badge[data-side='R'] {
+    color: #f0a45d;
+}
+
+.scope-gutter-left {
+    grid-area: left;
+    position: relative;
+    padding-right: 4px;
+    color: var(--text-muted, #777);
+    font-size: 9.5px;
+    line-height: 1;
+}
+
+.scope-tick {
+    position: absolute;
+    right: 4px;
+    white-space: nowrap;
+}
+
+.scope-tick-top {
+    top: 3px;
+}
+
+.scope-tick-zero {
+    transform: translateY(-50%);
+}
+
+.scope-tick-bottom {
+    bottom: 3px;
+}
+
+.scope-plot-area {
+    grid-area: plot;
+    position: relative;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+.scope-view-zone .scope-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.scope-trigger-handle {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 14px;
+    transform: translateY(-50%);
+    cursor: ns-resize;
+    z-index: 25;
+    display: flex;
+    align-items: center;
+    pointer-events: auto;
+}
+
+.scope-trigger-handle::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 1px;
+    background: transparent;
+    transition: background-color 0.1s ease;
+    pointer-events: none;
+}
+
+.scope-trigger-handle:hover::after,
+.scope-trigger-handle[data-dragging='true']::after {
+    background: color-mix(in srgb, #e5b567 75%, transparent);
+}
+
+.scope-trigger-arrow {
+    position: relative;
+    z-index: 2;
+    width: 0;
+    height: 0;
+    border-top: 4.5px solid transparent;
+    border-bottom: 4.5px solid transparent;
+    border-left: 6px solid #e5b567;
+    opacity: 0.9;
+    transition:
+        transform 0.1s ease,
+        opacity 0.1s ease;
+}
+
+.scope-trigger-handle:hover .scope-trigger-arrow,
+.scope-trigger-handle[data-dragging='true'] .scope-trigger-arrow {
+    opacity: 1;
+    transform: scale(1.18);
+}
+
+.scope-trigger-tag {
+    position: relative;
+    z-index: 2;
+    margin-left: 4px;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--bg-primary, #0a0a0a) 88%, transparent);
+    border: 1px solid color-mix(in srgb, #e5b567 65%, transparent);
+    color: #e5b567;
+    font-size: 9px;
+    line-height: 1.1;
+    font-weight: 500;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.1s ease;
+}
+
+.scope-trigger-handle:hover .scope-trigger-tag,
+.scope-trigger-handle[data-dragging='true'] .scope-trigger-tag {
+    opacity: 1;
+}
+
+.scope-gutter-right {
+    grid-area: right;
+    position: relative;
+    padding: 4px 12px 4px 7px;
+    display: grid;
+    grid-template-columns: 48px 20px 38px;
+    align-content: center;
+    row-gap: 2px;
+    column-gap: 3px;
+    border-left: 1px solid
+        color-mix(in srgb, var(--border-subtle, #222) 70%, transparent);
+    color: var(--text-muted, #888);
+    font-size: 10px;
+    line-height: 1.2;
+    overflow: hidden;
+}
+
+.scope-canvas-wrap[data-shared-controls='true'] .scope-gutter-right {
+    grid-template-columns: 24px 66px;
+    padding: 4px 12px 4px 8px;
+    row-gap: 2px;
+    column-gap: 6px;
+    line-height: 1.18;
+}
+
+.scope-canvas-wrap[data-narrow='stats'] .scope-gutter-right,
+.scope-canvas-wrap[data-narrow='both'] .scope-gutter-right,
+.scope-canvas-wrap[data-narrow='both'] .scope-gutter-left {
+    display: none;
+}
+
+.scope-header-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: center;
+    min-width: 0;
+}
+
+.scope-mode-badge {
+    grid-column: 1;
+    justify-self: start;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3.5px;
+    padding: 2px 4.5px;
+    border-radius: 3px;
+    border: 1px solid
+        color-mix(in srgb, var(--border-subtle, #333) 90%, #ffffff 10%);
+    background: color-mix(in srgb, var(--bg-primary, #0a0a0a) 82%, #ffffff 4%);
+    font-family: 'Fira Code', monospace;
+    font-size: 8.5px;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: color-mix(in srgb, var(--text-primary, #e4e4e4) 72%, transparent);
+    cursor: pointer;
+    user-select: none;
+    transition:
+        color 0.1s ease,
+        border-color 0.1s ease,
+        background-color 0.1s ease;
+}
+
+.scope-canvas-wrap[data-shared-controls='true'] .scope-mode-badge {
+    grid-column: 1 / -1;
+}
+
+.scope-mode-badge:hover {
+    color: var(--text-primary, #eee);
+    border-color: var(--accent-primary, #4ec9b0);
+    background: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 12%,
+        var(--bg-primary, #0a0a0a)
+    );
+}
+
+.scope-mode-badge:active {
+    transform: translateY(0.5px);
+}
+
+.scope-mode-badge[data-mode='trig'],
+.scope-mode-badge[data-mode='single'] {
+    color: var(--accent-primary, #4ec9b0);
+    border-color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 55%,
+        transparent
+    );
+    background: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 10%,
+        var(--bg-primary, #0a0a0a)
+    );
+}
+
+.scope-mode-badge[data-mode='trig']:hover,
+.scope-mode-badge[data-mode='single']:hover {
+    color: var(--accent-primary, #4ec9b0);
+    border-color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 85%,
+        transparent
+    );
+    background: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 18%,
+        var(--bg-primary, #0a0a0a)
+    );
+}
+
+.scope-mode-badge[data-mode='wait'],
+.scope-mode-badge[data-mode='arm'] {
+    color: #e5b567;
+    border-color: color-mix(in srgb, #e5b567 55%, transparent);
+    background: color-mix(in srgb, #e5b567 10%, var(--bg-primary, #0a0a0a));
+}
+
+.scope-mode-badge[data-mode='wait']:hover,
+.scope-mode-badge[data-mode='arm']:hover {
+    color: #e5b567;
+    border-color: color-mix(in srgb, #e5b567 85%, transparent);
+    background: color-mix(in srgb, #e5b567 18%, var(--bg-primary, #0a0a0a));
+}
+
+.scope-header-actions {
+    grid-column: 2 / -1;
+    justify-self: end;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.scope-mode-badge[data-trigger-role='source'] {
+    color: #e5b567;
+    border-color: color-mix(in srgb, #e5b567 65%, transparent);
+    background: color-mix(in srgb, #e5b567 14%, var(--bg-primary, #0a0a0a));
+}
+
+.scope-mode-badge[data-trigger-role='source']:hover {
+    color: #e5b567;
+    border-color: color-mix(in srgb, #e5b567 90%, transparent);
+    background: color-mix(in srgb, #e5b567 22%, var(--bg-primary, #0a0a0a));
+}
+
+.scope-mode-badge[data-trigger-role='follower'] {
+    color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 75%,
+        var(--text-muted, #888)
+    );
+    border-color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 40%,
+        var(--border-subtle, #333)
+    );
+}
+
+.scope-mode-dot {
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: 0 0 auto;
+}
+
+.scope-signal-line {
+    grid-column: 1 / -1;
+    min-width: 0;
+    color: var(--accent-primary, #4ec9b0);
+    font-size: 10px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.scope-signal-line[data-state='unknown'] {
+    color: color-mix(in srgb, var(--text-muted, #888) 80%, transparent);
+    font-weight: 400;
+}
+
+.scope-stats-grid {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    row-gap: 1px;
+}
+
+.scope-stat-line {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+    font-size: 9.5px;
+    white-space: nowrap;
+}
+
+.scope-stat-label {
+    grid-column: 1;
+    justify-self: start;
+    color: color-mix(in srgb, var(--text-primary, #e4e4e4) 50%, transparent);
+}
+
+.scope-stat-val {
+    grid-column: 2 / -1;
+    justify-self: end;
+    color: color-mix(in srgb, var(--text-primary, #e8e8e8) 86%, transparent);
+    text-align: right;
+}
+
+.scope-scale-grid {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: auto auto;
+    row-gap: 3px;
+    align-items: center;
+    margin-top: 2px;
+}
+
+.scope-scale-grid .scope-overlay-btn {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    text-align: center;
+}
+
+.scope-scale-grid .scope-overlay-timebase {
+    grid-column: 1 / 3;
+    grid-row: 1;
+    max-width: none;
+    text-align: left;
+    letter-spacing: 0;
+    padding: 2px 11px 2px 4px;
+    background-position:
+        calc(100% - 5.5px) 50%,
+        calc(100% - 2.5px) 50%;
+}
+
+.scope-scale-grid .scope-overlay-range {
+    grid-column: 1;
+    grid-row: 2;
+    max-width: none;
+    text-align: left;
+    letter-spacing: 0;
+    padding: 2px 11px 2px 4px;
+    background-position:
+        calc(100% - 5.5px) 50%,
+        calc(100% - 2.5px) 50%;
+}
+
+.scope-scale-grid .scope-overlay-polarity {
+    grid-column: 2;
+    grid-row: 2;
+    padding: 2.5px 0;
+    font-weight: 600;
+}
+
+.scope-scale-grid .scope-overlay-auto {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+    padding: 0 2px;
+}
+
+.scope-overlay-btn {
+    appearance: none;
+    border: 1px solid var(--border-subtle, #333);
+    background: color-mix(in srgb, var(--bg-primary, #0a0a0a) 84%, transparent);
+    color: var(--text-muted, #999);
+    font-family: 'Fira Code', monospace;
+    font-size: 9px;
+    line-height: 1;
+    padding: 2.5px 4px;
+    border-radius: 3px;
+    cursor: pointer;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    user-select: none;
+}
+
+.scope-overlay-timebase,
+.scope-overlay-range,
+.scope-overlay-trigger {
+    text-transform: none;
+    padding: 2px 13px 2px 5px;
+    text-overflow: ellipsis;
+    background-image:
+        linear-gradient(45deg, transparent 50%, currentColor 50%),
+        linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position:
+        calc(100% - 6px) 50%,
+        calc(100% - 3px) 50%;
+    background-size:
+        3px 3px,
+        3px 3px;
+    background-repeat: no-repeat;
+}
+
+.scope-overlay-timebase {
+    max-width: 96px;
+}
+
+.scope-group-bar .scope-overlay-btn {
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 4px;
+    color: color-mix(in srgb, var(--text-primary, #e8e8e8) 88%, transparent);
+    background-color: color-mix(
+        in srgb,
+        var(--bg-primary, #0a0a0a) 78%,
+        #ffffff 6%
+    );
+    border-color: color-mix(
+        in srgb,
+        var(--border-subtle, #333) 88%,
+        #ffffff 14%
+    );
+    transition:
+        color 0.1s ease,
+        border-color 0.1s ease,
+        background-color 0.1s ease;
+}
+
+.scope-group-bar .scope-overlay-timebase,
+.scope-group-bar .scope-overlay-range,
+.scope-group-bar .scope-overlay-trigger {
+    max-width: none;
+    padding: 0 16px 0 6px;
+    background-position:
+        calc(100% - 7.5px) 50%,
+        calc(100% - 4px) 50%;
+    background-size:
+        3.5px 3.5px,
+        3.5px 3.5px;
+}
+
+.scope-group-bar .scope-overlay-timebase {
+    width: 62px;
+}
+
+.scope-group-bar .scope-overlay-range {
+    width: 52px;
+}
+
+.scope-group-bar .scope-overlay-polarity {
+    min-width: 24px;
+    padding: 0 6px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.scope-group-bar .scope-overlay-polarity[data-polarity='unipolar'] {
+    color: var(--accent-primary, #4ec9b0);
+    border-color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 75%,
+        transparent
+    );
+    background-color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 12%,
+        transparent
+    );
+}
+
+.scope-group-bar .scope-overlay-trigger[data-active='true'],
+.scope-group-bar .scope-overlay-single[data-active='true'] {
+    color: #e5b567;
+    border-color: color-mix(in srgb, #e5b567 75%, transparent);
+    background-color: color-mix(in srgb, #e5b567 12%, transparent);
+}
+
+.scope-group-bar .scope-overlay-rearm {
+    min-width: 22px;
+    padding: 0 5px;
+    font-size: 11px;
+    text-align: center;
+}
+
+.scope-header-actions .scope-overlay-single {
+    font-size: 8px;
+    letter-spacing: 0.02em;
+    padding: 2px 3.5px;
+}
+
+.scope-header-actions .scope-overlay-rearm {
+    font-size: 9.5px;
+    padding: 1.5px 3.5px;
+    line-height: 1;
+}
+
+.scope-overlay-btn:hover,
+.scope-overlay-timebase:focus,
+.scope-overlay-range:focus,
+.scope-overlay-trigger:focus {
+    outline: none;
+    color: var(--text-primary, #eee);
+    border-color: var(--accent-primary, #4ec9b0);
+}
+
+.scope-overlay-polarity[data-polarity='unipolar'] {
+    color: var(--accent-primary, #4ec9b0);
+    border-color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 65%,
+        transparent
+    );
+}
+
+.scope-overlay-trigger[data-active='true'],
+.scope-overlay-single[data-active='true'] {
+    color: #e5b567;
+    border-color: color-mix(in srgb, #e5b567 65%, transparent);
+    background-color: color-mix(in srgb, #e5b567 12%, transparent);
+}
+
+.scope-resize-handle {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 5px;
+    cursor: ns-resize;
+    pointer-events: auto;
+    z-index: 20;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+
+.scope-resize-handle::after {
+    content: '';
+    width: 100%;
+    height: 2px;
+    background: transparent;
+    transition: background-color 0.12s ease;
+}
+
+.scope-resize-handle:hover::after,
+.scope-view-zone[data-resizing='true'] .scope-resize-handle::after {
+    background: var(--accent-primary, #4ec9b0);
+}

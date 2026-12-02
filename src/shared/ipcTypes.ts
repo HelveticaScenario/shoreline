@@ -393,6 +393,12 @@ export const IPC_CHANNELS = {
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
     SYNTH_GET_CHANNELS: 'modular:synth:get-channels',
     SYNTH_GET_SCOPES: 'modular:synth:get-scopes',
+    SYNTH_SET_SCOPE_TRIGGER_MODE: 'modular:synth:set-scope-trigger-mode',
+    SYNTH_SET_SCOPE_TRIGGER_THRESHOLD:
+        'modular:synth:set-scope-trigger-threshold',
+    SYNTH_SET_SCOPE_TIMEBASE: 'modular:synth:set-scope-timebase',
+    SYNTH_AUTO_FIT_SCOPE_TIMEBASE: 'modular:synth:auto-fit-scope-timebase',
+    SYNTH_SET_SCOPE_TRIGGER_SOURCE: 'modular:synth:set-scope-trigger-source',
     SYNTH_GET_VU_METERS: 'modular:synth:get-vu-meters',
     SYNTH_UPDATE_PATCH: 'modular:synth:update-patch',
     SYNTH_START_RECORDING: 'modular:synth:start-recording',
@@ -573,6 +579,16 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SYNTH_GET_CHANNELS]: typeof Synthesizer.prototype.channels;
 
     [IPC_CHANNELS.SYNTH_GET_SCOPES]: typeof Synthesizer.prototype.getScopes;
+
+    [IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_MODE]: typeof Synthesizer.prototype.setScopeTriggerMode;
+
+    [IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_THRESHOLD]: typeof Synthesizer.prototype.setScopeTriggerThreshold;
+
+    [IPC_CHANNELS.SYNTH_SET_SCOPE_TIMEBASE]: typeof Synthesizer.prototype.setScopeTimebase;
+
+    [IPC_CHANNELS.SYNTH_AUTO_FIT_SCOPE_TIMEBASE]: typeof Synthesizer.prototype.autoFitScopeTimebase;
+
+    [IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_SOURCE]: typeof Synthesizer.prototype.setScopeTriggerSource;
 
     [IPC_CHANNELS.SYNTH_GET_VU_METERS]: typeof Synthesizer.prototype.getVuMeters;
 

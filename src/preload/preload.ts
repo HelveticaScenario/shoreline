@@ -95,6 +95,21 @@ export interface ElectronAPI {
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_CHANNELS]
         >;
         getScopes: Promisify<IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_SCOPES]>;
+        setScopeTriggerMode: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_MODE]
+        >;
+        setScopeTriggerThreshold: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_THRESHOLD]
+        >;
+        setScopeTimebase: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_SCOPE_TIMEBASE]
+        >;
+        autoFitScopeTimebase: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_AUTO_FIT_SCOPE_TIMEBASE]
+        >;
+        setScopeTriggerSource: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_SOURCE]
+        >;
         getVuMeters: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_VU_METERS]
         >;
@@ -373,6 +388,21 @@ const electronAPI: ElectronAPI = {
         getSampleRate: (...args) => invokeIPC('SYNTH_GET_SAMPLE_RATE', ...args),
 
         getScopes: (...args) => invokeIPC('SYNTH_GET_SCOPES', ...args),
+
+        setScopeTriggerMode: (...args) =>
+            invokeIPC('SYNTH_SET_SCOPE_TRIGGER_MODE', ...args),
+
+        setScopeTriggerThreshold: (...args) =>
+            invokeIPC('SYNTH_SET_SCOPE_TRIGGER_THRESHOLD', ...args),
+
+        setScopeTimebase: (...args) =>
+            invokeIPC('SYNTH_SET_SCOPE_TIMEBASE', ...args),
+
+        autoFitScopeTimebase: (...args) =>
+            invokeIPC('SYNTH_AUTO_FIT_SCOPE_TIMEBASE', ...args),
+
+        setScopeTriggerSource: (...args) =>
+            invokeIPC('SYNTH_SET_SCOPE_TRIGGER_SOURCE', ...args),
 
         getVuMeters: (...args) => invokeIPC('SYNTH_GET_VU_METERS', ...args),
 

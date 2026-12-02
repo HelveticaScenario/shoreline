@@ -54,12 +54,36 @@ export type ScopeView = {
     decorationIndex: number | null;
 } & (OscilloscopeView | PianorollView);
 
+/** One cell in a `split: 'stereo'` row: a single lane side with an optional `L`/`R` label. */
+export interface ScopeStereoCell {
+    laneKey: string;
+    sideLabel?: 'L' | 'R';
+    /** DSL literal identifying this cell for `triggerSource` (e.g. `'L'`, `0`, `[1, 'R']`). */
+    triggerSpec?: string;
+}
+
 /** A `.scope()`. */
 interface OscilloscopeView {
     range: [number, number];
     laneKeys: string[];
+    /** DSL `triggerSource` literal for each entry in `laneKeys`, 1:1. */
+    laneSpecs?: string[];
+    /** Logical lane rows for `split: 'stereo'`: stereo lanes pair `[L, R]`, mono lanes hold one cell. */
+    laneRows?: ScopeStereoCell[][];
     /** Draw each lane on its own canvas, arranged this way; null overlays them on one. */
     split: ScopeSplit | null;
+    /** True when the user explicitly passed `range` in `.scope({ range })`. */
+    rangeExplicit?: boolean;
+    /** Acquisition mode: `'roll'`, `'trig'`, or single-shot `'single'`. */
+    triggerMode?: 'roll' | 'trig' | 'single';
+    /** Configured trigger threshold in volts (default 0). */
+    triggerThresholdVolts?: number;
+    /** Buffer key string of the configured master trigger source, if any. */
+    triggerSourceKey?: string;
+    /** Total zone height in CSS px (default 128 for single-pane). */
+    height?: number;
+    /** Configured `timebase` (`ms`, `'beat'`, or `'bar'`) when specified in code. */
+    timebase?: number | 'beat' | 'bar';
     pianoroll?: undefined;
 }
 
@@ -68,6 +92,7 @@ interface PianorollView {
     pianoroll: PianorollDef;
     range?: undefined;
     laneKeys?: undefined;
+    laneSpecs?: undefined;
     split?: undefined;
 }
 

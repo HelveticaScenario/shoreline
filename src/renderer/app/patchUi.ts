@@ -12,7 +12,7 @@ import type { EqPanelSetup } from '../eq/eqPanelSetup';
 import { disposeAnchors } from '../inlinePanel/panelSetup';
 import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
 import type { KeyframesPanelSetup } from '../keyframes/keyframesPanelRuntime';
-import type { ScopeView } from '../types/editor';
+import type { ScopeStereoCell, ScopeView } from '../types/editor';
 import { type ControlAnchors, createControlAnchors } from './controlAnchors';
 import {
     type ModelAnchors,
@@ -102,7 +102,16 @@ function buildScopes(
             model && loc
                 ? resolveScopeCallRange(
                       model,
-                      loc,
+                      {
+                          column:
+                              loc.line === 1
+                                  ? Math.max(
+                                        1,
+                                        loc.column - FIRST_LINE_COLUMN_OFFSET,
+                                    )
+                                  : loc.column,
+                          line: loc.line,
+                      },
                       callSiteSpans?.[`${loc.line}:${loc.column}`],
                   )
                 : null;
@@ -113,25 +122,98 @@ function buildScopes(
         if ((scope as { headless?: boolean }).headless) {
             return;
         }
+        const rangeExplicit = Boolean(
+            (scope as { rangeExplicit?: boolean }).rangeExplicit,
+        );
+        const height = (scope as { height?: number }).height;
+        const triggerMode: 'roll' | 'trig' | 'single' =
+            scope.triggerThreshold === undefined
+                ? 'roll'
+                : scope.triggerThreshold[1] === 'Single'
+                  ? 'single'
+                  : 'trig';
+        const triggerThresholdVolts = scope.triggerThreshold
+            ? scope.triggerThreshold[0] / 1000
+            : 0;
+        const triggerSource = scope.triggerSource;
+        const timebaseDivision = scope.timebaseDivision;
         const laneKeys = scope.lanes.map((lane: any) =>
             scopeBufferKeyFromLane(
                 lane,
                 scope.msPerFrame,
                 scope.triggerThreshold,
+                triggerSource,
+                timebaseDivision,
             ),
         );
+        const triggerSourceKey = triggerSource
+            ? scopeBufferKeyFromLane(
+                  triggerSource,
+                  scope.msPerFrame,
+                  scope.triggerThreshold,
+                  triggerSource,
+                  timebaseDivision,
+              )
+            : undefined;
+        const laneRows: ScopeStereoCell[][] = [];
+        for (let idx = 0; idx < scope.lanes.length; idx++) {
+            const cur = scope.lanes[idx];
+            const next = scope.lanes[idx + 1];
+            if (
+                next &&
+                (cur.side ?? 0) === 0 &&
+                next.side === 1 &&
+                next.moduleId === cur.moduleId &&
+                next.portName === cur.portName &&
+                next.lane === cur.lane
+            ) {
+                laneRows.push([
+                    { laneKey: laneKeys[idx], sideLabel: 'L' },
+                    { laneKey: laneKeys[idx + 1], sideLabel: 'R' },
+                ]);
+                idx++;
+            } else {
+                laneRows.push([{ laneKey: laneKeys[idx] }]);
+            }
+        }
+        const singleRow = laneRows.length === 1;
+        const laneSpecs: string[] = [];
+        laneRows.forEach((row, rowIdx) => {
+            for (const cell of row) {
+                const spec = cell.sideLabel
+                    ? singleRow
+                        ? `'${cell.sideLabel}'`
+                        : `[${rowIdx}, '${cell.sideLabel}']`
+                    : String(rowIdx);
+                cell.triggerSpec = spec;
+                laneSpecs.push(spec);
+            }
+        });
         const loc = (scope as any).sourceLocation as
             { line: number; column: number } | undefined;
         scopeViews.push({
             decorationIndex: decorationIndexAt(loc),
             file,
+            height,
             key:
                 laneKeys.length > 0
                     ? `scope:${i}:${laneKeys.join('+')}`
                     : `scope:${i}:empty`,
             laneKeys,
+            laneRows,
+            laneSpecs,
             range: scope.range ?? [-5, 5],
+            rangeExplicit,
             split: scope.split ?? null,
+            timebase:
+                timebaseDivision === 'beat' || timebaseDivision === 'bar'
+                    ? timebaseDivision
+                    : scope.msPerFrame > 0
+                      ? scope.msPerFrame
+                      : undefined,
+            triggerMode,
+            triggerSourceKey,
+            triggerThresholdVolts,
         });
     });
     (result.pianorolls ?? []).forEach((pianoroll, i) => {

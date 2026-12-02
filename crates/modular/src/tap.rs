@@ -1,5 +1,6 @@
 //! Scope and VU meter reads for the audio callback's drain.
 
+use modular_core::bounds::Bounds;
 use modular_core::types::{PortView, Sampleable, SampleableMap};
 
 /// One lane of a module output port, resolved once per drained block so the
@@ -43,6 +44,24 @@ impl<'a> Tap<'a> {
             port,
             lane * channels + side.min(channels - 1),
         )
+    }
+
+    /// Read settled bounds for one lane at computed slot `index`, or
+    /// [`Bounds::UNBOUNDED`] when the module is absent or unbounded.
+    pub(crate) fn resolve_bounds(
+        sampleables: &'a SampleableMap,
+        module_id: &str,
+        port: &str,
+        lane: usize,
+        side: usize,
+        index: usize,
+    ) -> Bounds {
+        let Some(module) = sampleables.get(module_id).map(|m| m.as_ref()) else {
+            return Bounds::UNBOUNDED;
+        };
+        let channels = module.port_channels(port);
+        let physical = lane * channels + side.min(channels - 1);
+        module.get_bounds_at(port, physical, index)
     }
 
     /// Like [`resolve`](Self::resolve), at physical lane `lane` of the port,

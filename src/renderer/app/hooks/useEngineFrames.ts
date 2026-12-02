@@ -89,7 +89,11 @@ export function useEngineFrames({
             }
             const scopes: ScopeFrames = new Map();
             for (const [bufferKey, data, stats] of scopeData) {
-                scopes.set(scopeBufferKeyToString(bufferKey), { data, stats });
+                scopes.set(scopeBufferKeyToString(bufferKey), {
+                    data,
+                    key: bufferKey,
+                    stats,
+                });
             }
             setTransport(transport);
             deliver({

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { useTheme } from '../themes/ThemeContext';
+import { codeStyleFromPrettier } from '../dsl/listEdits';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
 import type { ScopeView, VideoPreviewZone } from '../types/editor';
@@ -95,6 +96,7 @@ export function MonacoPatchEditor({
     // Before useBufferModels: a buffer's view zones are in place when its
     // view state is restored, so the restored scroll position counts them.
     useEditorViewZones({
+        codeStyle: codeStyleFromPrettier(prettierConfig),
         currentFile,
         editor,
         monaco,

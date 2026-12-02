@@ -11,7 +11,7 @@ use napi_derive::napi;
 use rtrb::PushError;
 use std::collections::HashMap;
 
-use crate::audio::{CommandProducer, ScopeBuffer, ScopeStash, VuMeterState};
+use crate::audio::{CommandProducer, ScopeBuffer, ScopeGroup, ScopeStash, VuMeterState};
 use crate::link::LinkResources;
 
 /// When a queued patch update should be applied.
@@ -74,6 +74,10 @@ pub(crate) struct PatchUpdate {
     /// Stash storage sized for `scope_next`'s taps, swapped in alongside it;
     /// the displaced stash rides this update back through the garbage queue.
     pub scope_stash_next: ScopeStash,
+
+    /// Multi-lane scope groups for shared auto-timebase coordination and
+    /// optional master/follower trigger alignment; swapped in wholesale.
+    pub scope_groups_next: Vec<ScopeGroup>,
 
     /// The complete next VU meter membership, built on the main thread with
     /// running levels carried over from matching current entries. The audio

@@ -223,11 +223,12 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
         },
         ScopeConfig: {
             definition:
-                "{ msPerFrame?; triggerThreshold?; triggerWaitToRender?; range?: [number, number]; split?: 'vertical' | 'horizontal' }",
+                "{ timebase?: number | 'beat' | 'bar'; range?: [number, number]; trigger?: number | boolean | 'single' | ['single', number]; triggerSource?: number | 'L' | 'R' | [number, 'L' | 'R']; split?: 'vertical' | 'horizontal' | 'stereo'; height?: number }",
             description:
-                'Options of `.scope()`: how long a frame lasts, when it triggers, the voltage range shown, and whether lanes stack or sit side by side.',
+                "Options of `.scope()`: time window (`ms`, `'beat'`, or `'bar'`; defaults to `500 ms`, or `'bar'` for gates/triggers), voltage range, trigger mode/threshold and optional alignment lane (`triggerSource`), vertical height in pixels, and split layout.",
             examples: [
-                "lfo: $sine('2hz').scope({ range: [-5, 5], msPerFrame: 1000 })",
+                "lfo: $sine('2hz').scope({ range: [-5, 5], timebase: 'bar' })",
+                "osc: $saw('c3').scope({ timebase: 20, trigger: false, height: 140 })",
             ],
             name: 'ScopeConfig',
             seeAlso: ['Collection'],
