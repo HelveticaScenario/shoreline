@@ -1099,12 +1099,17 @@ impl Synthesizer {
     }
 
     /// Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
-    /// (`builtin/...`) path, into the cache unless it is there unchanged. The
-    /// returned reference names it in a patch.
+    /// (`builtin/...`) path, into the cache unless it is there unchanged.
+    /// Pairwise morph tables are only built when `blend` is `true` (defaulting
+    /// to `true` when omitted). The returned reference names it in a patch.
     #[napi]
-    pub fn load_drawing(&mut self, path: String) -> Result<drawing_cache::DrawingLoadInfo> {
+    pub fn load_drawing(
+        &mut self,
+        path: String,
+        blend: Option<bool>,
+    ) -> Result<drawing_cache::DrawingLoadInfo> {
         let file = self.wav_cache.asset_file(&path)?;
-        self.drawing_cache.load(&path, &file)
+        self.drawing_cache.load(&path, &file, blend.unwrap_or(true))
     }
 
     /// The DX7 voices of a `.syx` file, in file order. `path` is a workspace

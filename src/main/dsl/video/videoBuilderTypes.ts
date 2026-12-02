@@ -1,4 +1,5 @@
 import type {
+    VideoFit,
     VideoNode,
     VideoPreviewView,
     VideoSourceDef,
@@ -44,6 +45,8 @@ export interface VideoGraphHost {
     side(signal: AudioSignal, side: 'left' | 'right'): Collection;
     /** Whether `lane` is mono or stereo, as far as the DSL can tell. */
     channelsOf(lane: ModuleOutput): Channels;
+    /** Aspect ratio (width / height) of an upstream `$svg` feeding `lane`, if any. */
+    drawingAspectOf?(lane: ModuleOutput): number | undefined;
     /**
      * A `$signal` module with id `id` carrying 0..1, which the renderer
      * overwrites with a region average of a video signal.
@@ -84,9 +87,11 @@ export interface VideoAudioConfig {
 }
 
 export interface VideoScopeConfig {
-    /** Volts at the left and right edges (default [-5, 5]). */
+    /** How the voltage box fills the frame (default 'cover' for $svg, 'stretch' otherwise). */
+    fit?: VideoFit;
+    /** Volts at the left and right edges (default [-5, 5], or the drawing's fitted X span for $svg). */
     xRange?: [number, number];
-    /** Volts at the bottom and top edges (default [-5, 5]). */
+    /** Volts at the bottom and top edges (default [-5, 5], or the drawing's fitted Y span for $svg). */
     yRange?: [number, number];
     /** Samples of each signal drawn per frame, 2 to 4096 (default 2048). */
     samples?: number;
@@ -227,7 +232,7 @@ export interface VideoCore {
 
 export interface VideoMediaConfig {
     /** How a picture of another shape fills the frame (default 'cover'). */
-    fit?: 'cover' | 'contain' | 'stretch';
+    fit?: VideoFit;
 }
 
 export interface VideoCameraConfig extends VideoMediaConfig {

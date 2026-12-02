@@ -3,6 +3,8 @@ import {
     MAX_VIDEO_TAPS,
     SCOPE_SETTING_RANGES,
     sameSource,
+    VIDEO_FITS,
+    type VideoFit,
     type VideoGraph,
     type VideoHistory,
     VIDEO_HISTORY_LEN,
@@ -362,15 +364,44 @@ export class VideoGraphBuilder implements VideoCore {
             }
             return value;
         };
+        const svgAspect = lanes
+            .map((lane) => this.host.drawingAspectOf?.(lane))
+            .find((a): a is number => a !== undefined);
+        const [defaultXRange, defaultYRange]: [
+            [number, number],
+            [number, number],
+        ] =
+            svgAspect !== undefined
+                ? svgAspect >= 1
+                    ? [
+                          [-5, 5],
+                          [-5 / svgAspect, 5 / svgAspect],
+                      ]
+                    : [
+                          [-5 * svgAspect, 5 * svgAspect],
+                          [-5, 5],
+                      ]
+                : [
+                      [-5, 5],
+                      [-5, 5],
+                  ];
+        const fit: VideoFit =
+            config?.fit ?? (svgAspect !== undefined ? 'cover' : 'stretch');
+        if (!VIDEO_FITS.includes(fit)) {
+            throw new Error(
+                `${fn}: fit must be one of ${VIDEO_FITS.join(', ')}, got "${fit}"`,
+            );
+        }
         const scope = this.scopes.push({
+            fit,
             intensity: setting('intensity'),
             lineWidth: setting('lineWidth'),
             persistence: setting('persistence'),
             samples,
             traces,
             upsample: config?.upsample ?? false,
-            xRange: voltRange(fn, 'xRange', config?.xRange),
-            yRange: voltRange(fn, 'yRange', config?.yRange),
+            xRange: voltRange(fn, 'xRange', config?.xRange, defaultXRange),
+            yRange: voltRange(fn, 'yRange', config?.yRange, defaultYRange),
         });
         return this.addNode('scopeXY', {}, { scope: scope - 1 });
     };
@@ -763,9 +794,14 @@ function boundedNumber(
     return value;
 }
 
-/** A `[min, max]` window in volts, [-5, 5] when absent. */
-function voltRange(fn: string, name: string, value: unknown): [number, number] {
-    if (value === undefined) return [-5, 5];
+/** A `[min, max]` window in volts, `fallback` when absent. */
+function voltRange(
+    fn: string,
+    name: string,
+    value: unknown,
+    fallback: [number, number] = [-5, 5],
+): [number, number] {
+    if (value === undefined) return fallback;
     if (
         !Array.isArray(value) ||
         value.length !== 2 ||

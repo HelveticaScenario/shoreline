@@ -1145,10 +1145,12 @@ function submitPatchUpdate(
 
 // DSL execution in main process with direct N-API access
 /** Wraps an engine load so it resolves paths against the current workspace. */
-function inWavWorkspace<T>(load: (path: string) => T): (path: string) => T {
-    return (relative) => {
+function inWavWorkspace<Args extends unknown[], T>(
+    load: (path: string, ...args: Args) => T,
+): (path: string, ...args: Args) => T {
+    return (relative, ...args) => {
         if (currentWorkspaceRoot) synth.setWavWorkspace(currentWorkspaceRoot);
-        return load(relative);
+        return load(relative, ...args);
     };
 }
 
@@ -1192,8 +1194,8 @@ registerIPCHandler(
                     synth.loadMediaAudio(mediaPath),
                 ),
                 loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
-                loadDrawing: inWavWorkspace((drawingPath) =>
-                    synth.loadDrawing(drawingPath),
+                loadDrawing: inWavWorkspace((drawingPath, blend?: boolean) =>
+                    synth.loadDrawing(drawingPath, blend),
                 ),
                 loadSyx,
             });

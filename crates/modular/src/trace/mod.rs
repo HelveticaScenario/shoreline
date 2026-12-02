@@ -253,7 +253,8 @@ impl Task for PreviewTask {
     type JsValue = FramesPreview;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let drawing = Drawing::from_svg(String::new(), &self.svg).map_err(Error::from_reason)?;
+        let drawing =
+            Drawing::from_svg_frames_only(String::new(), &self.svg).map_err(Error::from_reason)?;
         Ok((0..i64::from(self.frames))
             .map(|frame| trace_points(&drawing, frame))
             .collect())
@@ -343,27 +344,14 @@ fn trace_doc(
         image[0], image[1], path_data,
     );
 
-    let flat: Vec<Vec<[f32; 2]>> = ordered.iter().map(strokes::Stroke::flatten).collect();
-    let mut fit_rect = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    for p in flat.iter().flatten() {
-        fit_rect = [
-            fit_rect[0].min(p[0]),
-            fit_rect[1].min(p[1]),
-            fit_rect[2].max(p[0]),
-            fit_rect[3].max(p[1]),
-        ];
-    }
+    // The traced SVG declares `viewBox="0 0 W H"`, which `$svg` fits directly.
+    let fit_rect = [0.0, 0.0, image[0], image[1]];
     let points = if ordered.is_empty() {
-        fit_rect = [0.0, 0.0, image[0], image[1]];
         Vec::new()
     } else {
         // `$svg`'s own reading of the file, so the preview is what it draws.
-        let drawing = Drawing::from_svg(String::new(), &svg).map_err(Error::from_reason)?;
+        let drawing =
+            Drawing::from_svg_frames_only(String::new(), &svg).map_err(Error::from_reason)?;
         trace_points(&drawing, 0)
     };
     Ok(Traced {
@@ -432,23 +420,14 @@ mod tests {
         assert_eq!(traced.strokes, 1);
         assert!(traced.svg.contains(" C "), "{}", traced.svg);
         assert_eq!(traced.points.len(), 2 * PREVIEW_POINTS);
-        // `$svg` fits the drawing's own extent, so the circle fills ±1.
+        // `$svg` fits the SVG's `viewBox` (200×200) to ±1, so a radius-50 disc
+        // centered at (100, 100) has preview radius 0.5.
         for p in traced.points.as_chunks::<2>().0 {
             let r = p[0].hypot(p[1]);
-            assert!((r - 1.0).abs() < 0.03, "{p:?} at radius {r}");
+            assert!((r - 0.5).abs() < 0.03, "{p:?} at radius {r}");
         }
         assert!(traced.jump_length < 1.0, "{}", traced.jump_length);
-        let [left, top, right, bottom] = traced.fit_rect;
-        assert!(
-            (left - 50.0).abs() < 1.0 && (right - 150.0).abs() < 1.0,
-            "{:?}",
-            traced.fit_rect
-        );
-        assert!(
-            (top - 50.0).abs() < 1.0 && (bottom - 150.0).abs() < 1.0,
-            "{:?}",
-            traced.fit_rect
-        );
+        assert_eq!(traced.fit_rect, [0.0, 0.0, 200.0, 200.0]);
     }
 
     #[test]

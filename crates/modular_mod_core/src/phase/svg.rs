@@ -80,8 +80,9 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
     description: "Moves a pen along every line of an SVG drawing as the phase runs from 0 to \
                   1, giving its position as a stereo signal, left–right on the left side and \
                   up–down on the right, for `$scopeXY` or a vector display. \
-                  The drawing is fitted to ±5 V, and the pen jumps between separate strokes \
-                  without drawing, so a drawing made of one continuous line traces cleanest. \
+                  The SVG's `viewBox` (or its drawn bounds without one) is fitted uniformly \
+                  to ±5 V so `$scopeXY` matches `$v.video`'s `fit` rules (`'cover'` by \
+                  default), and the pen jumps between separate strokes without drawing. \
                   A drawing with several top-level groups (an editor's layers) is an \
                   animation, one frame per group, played by `frame` at the root's \
                   `data-fps` frames a second, or one a second without it.",

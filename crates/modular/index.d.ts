@@ -77,10 +77,11 @@ export declare class Synthesizer {
   loadMediaAudio(path: string): WavLoadInfo | null
   /**
    * Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
-   * (`builtin/...`) path, into the cache unless it is there unchanged. The
-   * returned reference names it in a patch.
+   * (`builtin/...`) path, into the cache unless it is there unchanged.
+   * Pairwise morph tables are only built when `blend` is `true` (defaulting
+   * to `true` when omitted). The returned reference names it in a patch.
    */
-  loadDrawing(path: string): DrawingLoadInfo
+  loadDrawing(path: string, blend?: boolean | undefined | null): DrawingLoadInfo
   /**
    * The DX7 voices of a `.syx` file, in file order. `path` is a workspace
    * (`/...`) or bundled (`builtin/...`) path.
@@ -399,6 +400,11 @@ export interface DrawingLoadInfo {
   path: string
   /** File modification time, epoch milliseconds. */
   mtime: number
+  /**
+   * Width divided by height of the drawing's fitted bounds (`viewBox`, or
+   * stroke bounds when no `viewBox` is declared).
+   */
+  aspect: number
 }
 
 export interface FramesPreview {

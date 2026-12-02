@@ -22,6 +22,9 @@ pub struct DrawingLoadInfo {
     pub path: String,
     /// File modification time, epoch milliseconds.
     pub mtime: f64,
+    /// Width divided by height of the drawing's fitted bounds (`viewBox`, or
+    /// stroke bounds when no `viewBox` is declared).
+    pub aspect: f64,
 }
 
 struct Entry {
@@ -37,21 +40,30 @@ pub(crate) struct DrawingCache {
 
 impl DrawingCache {
     /// Traces the SVG at `file`, which `path` names, unless the cache holds it
-    /// unchanged. A file that changed replaces its old table.
-    pub(crate) fn load(&mut self, path: &str, file: &Path) -> Result<DrawingLoadInfo> {
+    /// unchanged (and with morph tables built when `need_morphs` is set). A
+    /// file that changed replaces its old table; an unblended entry is upgraded
+    /// in place when a patch asks for `blend: true`.
+    pub(crate) fn load(
+        &mut self,
+        path: &str,
+        file: &Path,
+        need_morphs: bool,
+    ) -> Result<DrawingLoadInfo> {
         let metadata = std::fs::metadata(file)
             .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
         let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
         let len = metadata.len();
-        let info = DrawingLoadInfo {
-            path: path.to_string(),
-            mtime: mtime_to_epoch_millis(mtime),
-        };
+        let mtime_ms = mtime_to_epoch_millis(mtime);
         if let Some(entry) = self.entries.get(path)
             && entry.mtime == mtime
             && entry.len == len
+            && (!need_morphs || entry.table.has_morphs())
         {
-            return Ok(info);
+            return Ok(DrawingLoadInfo {
+                path: path.to_string(),
+                mtime: mtime_ms,
+                aspect: f64::from(entry.table.aspect()),
+            });
         }
         if len > MAX_DRAWING_BYTES {
             return Err(napi::Error::from_reason(format!(
@@ -61,8 +73,9 @@ impl DrawingCache {
         }
         let svg = std::fs::read_to_string(file)
             .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
-        let table = DrawingTable::from_svg(&svg)
+        let table = DrawingTable::from_svg_with_morphs(&svg, need_morphs)
             .map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))?;
+        let aspect = f64::from(table.aspect());
         self.entries.insert(
             path.to_string(),
             Entry {
@@ -71,7 +84,11 @@ impl DrawingCache {
                 len,
             },
         );
-        Ok(info)
+        Ok(DrawingLoadInfo {
+            path: path.to_string(),
+            mtime: mtime_ms,
+            aspect,
+        })
     }
 
     /// Forgets the workspace's drawings, keeping the bundled ones.
@@ -145,16 +162,17 @@ mod tests {
         std::fs::write(&file, &svg).unwrap();
 
         let mut cache = DrawingCache::default();
-        let info = cache.load("/clip.svg", &file).unwrap();
+        let info = cache.load("/clip.svg", &file, false).unwrap();
         assert_eq!(info.path, "/clip.svg");
+        assert!((info.aspect - 1.0).abs() < 1e-6);
         let snapshot = cache.snapshot();
         let mut drawing = modular_core::drawing::Drawing::new(info.path, Some(info.mtime));
         let mut patch = modular_core::patch::Patch::new();
         patch.drawing_data = snapshot;
         modular_core::types::Connect::connect(&mut drawing, &patch);
-        // Frame 0 is the line at x = 0 and frame 99 the line at x = 99.
+        // Frame 0 is the line at x = 0 (-5.0 V) and frame 99 at x = 99 (+4.9 V) in viewBox 0..100.
         assert!(drawing.trace(0.25, 0)[0] < -4.9);
-        assert!(drawing.trace(0.25, 99)[0] > 4.9);
+        assert!(drawing.trace(0.25, 99)[0] > 4.85);
         assert_eq!(drawing.frame_pos(1.0), 12.0);
     }
 
@@ -164,14 +182,42 @@ mod tests {
         let file = dir.path().join("d.svg");
         std::fs::write(&file, frames_svg(1, 0)).unwrap();
         let mut cache = DrawingCache::default();
-        cache.load("/d.svg", &file).unwrap();
+        cache.load("/d.svg", &file, false).unwrap();
         let first = Arc::clone(&cache.snapshot()["/d.svg"]);
-        cache.load("/d.svg", &file).unwrap();
+        cache.load("/d.svg", &file, false).unwrap();
         assert!(Arc::ptr_eq(&first, &cache.snapshot()["/d.svg"]));
 
         std::fs::write(&file, frames_svg(2, 0)).unwrap();
-        cache.load("/d.svg", &file).unwrap();
+        cache.load("/d.svg", &file, false).unwrap();
         assert!(!Arc::ptr_eq(&first, &cache.snapshot()["/d.svg"]));
+    }
+
+    #[test]
+    fn unblended_entry_upgrades_when_blend_is_requested_and_stays_cached() {
+        let dir = Scratch::new("blend_upgrade");
+        let file = dir.path().join("anim.svg");
+        std::fs::write(&file, frames_svg(3, 0)).unwrap();
+        let mut cache = DrawingCache::default();
+
+        cache.load("/anim.svg", &file, false).unwrap();
+        let unblended = Arc::clone(&cache.snapshot()["/anim.svg"]);
+        assert!(!unblended.has_morphs());
+
+        // Subsequent unblended loads reuse the cached frames-only table.
+        cache.load("/anim.svg", &file, false).unwrap();
+        assert!(Arc::ptr_eq(&unblended, &cache.snapshot()["/anim.svg"]));
+
+        // Requesting blend upgrades the cached table to include morph pairs.
+        cache.load("/anim.svg", &file, true).unwrap();
+        let blended = Arc::clone(&cache.snapshot()["/anim.svg"]);
+        assert!(blended.has_morphs());
+        assert!(!Arc::ptr_eq(&unblended, &blended));
+
+        // Later unblended or blended loads both reuse the upgraded table.
+        cache.load("/anim.svg", &file, false).unwrap();
+        assert!(Arc::ptr_eq(&blended, &cache.snapshot()["/anim.svg"]));
+        cache.load("/anim.svg", &file, true).unwrap();
+        assert!(Arc::ptr_eq(&blended, &cache.snapshot()["/anim.svg"]));
     }
 
     #[test]
@@ -183,7 +229,7 @@ mod tests {
             .set_len(MAX_DRAWING_BYTES + 1)
             .unwrap();
         let mut cache = DrawingCache::default();
-        let err = cache.load("/huge.svg", &file).err().unwrap();
+        let err = cache.load("/huge.svg", &file, false).err().unwrap();
         assert!(err.reason.contains("limited to 64 MB"), "{}", err.reason);
     }
 }

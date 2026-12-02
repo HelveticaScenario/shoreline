@@ -2266,6 +2266,50 @@ describe('script execution environment', () => {
         ).toThrow(/loading WAV files — loaded files stay cached/);
     }, 15_000);
 
+    test('a timeout spent mostly loading drawings blames SVG loading, not a loop', () => {
+        const spinFor = (ms: number) => {
+            const end = performance.now() + ms;
+            while (performance.now() < end) {
+                // Burn wall-clock time synchronously, like tracing a huge SVG.
+            }
+        };
+        expect(() =>
+            executePatchScript(
+                "$scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))",
+                schemas,
+                {
+                    ...DEFAULT_EXECUTION_OPTIONS,
+                    loadDrawing: (path: string) => {
+                        spinFor(10_000);
+                        return { mtime: 0, path };
+                    },
+                },
+            ),
+        ).toThrow(/loading SVG drawings — loaded files stay cached/);
+    }, 15_000);
+
+    test('$svg forwards its blend flag to loadDrawing', () => {
+        const calls: Array<{ path: string; blend: boolean | undefined }> = [];
+        executePatchScript(
+            [
+                "$scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
+                "$svg('/drawings/b.svg', $ramp('20hz'), { blend: true })",
+            ].join('\n'),
+            schemas,
+            {
+                ...DEFAULT_EXECUTION_OPTIONS,
+                loadDrawing: (path: string, blend?: boolean) => {
+                    calls.push({ blend, path });
+                    return { mtime: 0, path };
+                },
+            },
+        );
+        expect(calls).toEqual([
+            { blend: false, path: '/drawings/a.svg' },
+            { blend: true, path: '/drawings/b.svg' },
+        ]);
+    });
+
     test('top-level return ends the patch script early', () => {
         const patch = execPatch('out: $sine("c")\nreturn\nout2: $saw("c")');
         expect(findModules(patch, '$sine').length).toBe(1);

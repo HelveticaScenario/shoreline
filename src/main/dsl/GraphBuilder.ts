@@ -835,6 +835,8 @@ export class GraphBuilder implements ChainHost {
     private rangedPorts = new Set<string>();
     /** Each module's channels as the DSL settles them; unlisted is mono. */
     private moduleChannels = new Map<string, Channels>();
+    /** Aspect ratio (width / height) of each drawing-bearing module (`$svg`). */
+    private moduleDrawingAspect = new Map<string, number>();
     private counters = new Map<string, number>();
     private schemas: ProcessedModuleSchema[] = [];
     private schemaByName = new Map<string, ProcessedModuleSchema>();
@@ -997,6 +999,7 @@ export class GraphBuilder implements ChainHost {
             this.modules.delete(id);
             this.sourceLocationMap.delete(id);
             this.moduleChannels.delete(id);
+            this.moduleDrawingAspect.delete(id);
             for (const port of [...this.rangedPorts]) {
                 if (port.startsWith(`${id}:`)) {
                     this.rangedPorts.delete(port);
@@ -1029,6 +1032,51 @@ export class GraphBuilder implements ChainHost {
     /** Set the channels module `id`'s lane-following outputs carry. */
     setModuleChannels(id: string, channels: Channels): void {
         this.moduleChannels.set(id, channels);
+    }
+
+    /** Record the aspect ratio (width / height) of a drawing module (`$svg`). */
+    setDrawingAspect(id: string, aspect: number): void {
+        if (Number.isFinite(aspect) && aspect > 0) {
+            this.moduleDrawingAspect.set(id, aspect);
+        }
+    }
+
+    /**
+     * Aspect ratio of the upstream drawing module (`$svg`) feeding `lane`, or
+     * `undefined` if no drawing feeds it.
+     */
+    drawingAspectOf(lane: ModuleOutput): number | undefined {
+        if (this.moduleDrawingAspect.size === 0) return undefined;
+        const visited = new Set<string>();
+        const queue: string[] = [lane.moduleId];
+        const enqueueCables = (value: unknown): void => {
+            if (Array.isArray(value)) {
+                for (const item of value) enqueueCables(item);
+            } else if (isPlainObject(value)) {
+                if (
+                    (value.type === 'cable' || value.type === 'buffer_ref') &&
+                    typeof value.module === 'string'
+                ) {
+                    if (!visited.has(value.module)) {
+                        queue.push(value.module);
+                    }
+                    return;
+                }
+                for (const field of Object.values(value)) {
+                    enqueueCables(field);
+                }
+            }
+        };
+        while (queue.length > 0) {
+            const id = queue.shift()!;
+            if (visited.has(id)) continue;
+            visited.add(id);
+            const aspect = this.moduleDrawingAspect.get(id);
+            if (aspect !== undefined) return aspect;
+            const spec = this.modules.get(id);
+            if (spec) enqueueCables(spec.params);
+        }
+        return undefined;
     }
 
     /** The channels each lane of output `port` of module `id` carries. */
