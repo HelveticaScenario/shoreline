@@ -44,6 +44,19 @@ pub const DEFAULT_HISTORY: f64 = 8.0;
 /// started over: clock sync and patch swaps nudge it back by less.
 const REWIND_TOLERANCE: f64 = 1.0 / 16.0;
 
+/// Largest bin index magnitude accepted, leaving wide headroom below `i64::MAX`
+/// so index arithmetic (`± ROLL_BINS`, diffs) never overflows.
+const MAX_SLICE_INDEX: f64 = 1e15;
+
+fn slice_index(playhead: f64, bins_per_bar: f64) -> Option<i64> {
+    let scaled = (playhead * bins_per_bar).floor();
+    if scaled.is_finite() && scaled.abs() <= MAX_SLICE_INDEX {
+        Some(scaled as i64)
+    } else {
+        None
+    }
+}
+
 fn default_history() -> f64 {
     DEFAULT_HISTORY
 }
@@ -258,14 +271,17 @@ impl Pianoroll {
             .playhead
             .as_ref()
             .map_or(0.0, LaneSum::get_value_f64);
+        let Some(index) = slice_index(now, self.state.bins_per_bar) else {
+            self.state.playhead = f64::NAN;
+            self.outputs.playhead = f32::NAN;
+            return;
+        };
         // The clock started over: what came before no longer lines up.
-        if now < self.state.playhead - REWIND_TOLERANCE {
+        if self.state.playhead.is_finite() && now < self.state.playhead - REWIND_TOLERANCE {
             self.state.clear(&mut self.lane_state);
         }
         self.state.playhead = now;
         self.outputs.playhead = now as f32;
-
-        let index = (now * self.state.bins_per_bar).floor() as i64;
         // A small rewind inside the tolerance keeps earlier history but drops
         // slices that now lie ahead of the playhead so they cannot linger when
         // the playhead passes them again.
@@ -313,14 +329,15 @@ impl Pianoroll {
             };
             // A pitch that is not a number plays no note.
             let sounding = gate_high && semitones.is_finite();
+            let clamped = semitones.clamp(-128.0, 127.0);
             let started = match lane.open {
                 Some(_) if !sounding => {
                     lane.open = None;
                     false
                 }
-                Some(open) if (semitones - f64::from(open)).abs() <= NEW_NOTE_DISTANCE => false,
+                Some(open) if (clamped - f64::from(open)).abs() <= NEW_NOTE_DISTANCE => false,
                 _ if sounding => {
-                    lane.open = Some(semitones.round().clamp(-128.0, 127.0) as i16);
+                    lane.open = Some(clamped.round() as i16);
                     true
                 }
                 _ => false,
@@ -348,11 +365,18 @@ impl Pianoroll {
 }
 
 impl modular_runtime::types::PatchUpdateHandler for Pianoroll {
-    /// Another history gives every bin another slice of the clock.
+    /// Another history gives every bin another slice of the clock; lanes
+    /// currently beyond `pitch` are cleared so stale bins never resurface if
+    /// `pitch` widens again later.
     fn on_patch_update(&mut self) {
         if self.params.history != self.state.history {
             self.state.clear(&mut self.lane_state);
             self.state.history = self.params.history;
+        } else {
+            let active = self.lanes();
+            for lane in &mut self.lane_state[active..] {
+                lane.clear();
+            }
         }
         self.state.bins_per_bar = ROLL_BINS as f64 / self.params.history.max(MIN_HISTORY);
     }
@@ -366,14 +390,17 @@ impl modular_runtime::types::StatefulModule for Pianoroll {
         let Some(out) = out.as_any_mut().downcast_mut::<PianorollLive>() else {
             return;
         };
+        let Some(newest) = slice_index(self.state.playhead, self.state.bins_per_bar) else {
+            out.playhead = f64::NAN;
+            return;
+        };
         let lanes = self.lanes();
         let traced = self.params.trace;
-        let newest = (self.state.playhead * self.state.bins_per_bar).floor() as i64;
         let whole = out.generation != self.state.generation
             || out.bins.len() != lanes
             || out.traced != traced
             || newest < out.newest
-            || newest - out.newest >= ROLL_BINS as i64;
+            || newest.saturating_sub(out.newest) >= ROLL_BINS as i64;
         let since = out.newest;
         out.playhead = self.state.playhead;
         out.width = 1.0 / self.state.bins_per_bar;

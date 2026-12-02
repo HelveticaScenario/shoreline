@@ -65,12 +65,12 @@ pub fn pattern_roll(params: &SeqParams) -> Option<PatternRoll> {
                 .filter(|hap| {
                     hap.has_onset
                         && hap.whole_end > hap.whole_begin
-                        && hap.whole_begin >= offset
+                        && hap.part_end > offset
                         && hap.whole_begin < end
                 })
                 .filter_map(|hap| match hap.value {
                     SeqValue::Voltage { volts, .. } if volts.is_finite() => Some(PatternNote {
-                        start: hap.whole_begin,
+                        start: hap.whole_begin.max(offset),
                         end: hap.whole_end,
                         semitone: (volts * 12.0).round().clamp(MIN_SEMITONE, MAX_SEMITONE),
                     }),
@@ -96,7 +96,7 @@ pub fn pattern_roll(params: &SeqParams) -> Option<PatternRoll> {
     for n in &notes {
         let midi = n.semitone as i32 + 60;
         chord_notes.push((n.start, n.end.min(period_end), midi));
-        if n.end > period_end {
+        if n.end > period_end + 1e-9 {
             let overhang = (n.end - period_end).min(period);
             chord_notes.push((offset, offset + overhang, midi));
         }
@@ -264,7 +264,30 @@ mod tests {
             .collect();
         assert_eq!(
             spans,
-            vec![(0.0, 0.5, "c3,e3"), (0.5, 1.0, "c3"), (1.0, 1.5, "e3"),]
+            vec![(0.0, 0.5, "c3,e3"), (0.5, 1.0, "c3"), (1.0, 1.5, "e3")]
         );
+    }
+
+    #[test]
+    fn fractional_ribbon_offset_keeps_notes_sounding_into_the_ribbon() {
+        let got = roll("c3", Some((0.5, 0.5))).unwrap();
+        assert_eq!(got.notes.len(), 1);
+        assert_eq!(got.notes[0].start, 0.5);
+        assert_eq!(got.notes[0].end, 1.0);
+        assert_eq!(got.notes[0].semitone, -12.0);
+        assert_eq!(got.chords.len(), 1);
+        assert_eq!(got.chords[0].name, "c3");
+    }
+
+    #[test]
+    fn rounding_at_period_end_does_not_emit_phantom_overhang_chords() {
+        // 0.1 + 0.7 rounds slightly below 0.8 in f64 while the 4th note ends at 0.8.
+        let got = roll("c3 e3 g3 a3 b3", Some((0.1, 0.7))).unwrap();
+        assert!(
+            got.chords.iter().all(|c| c.end - c.start > 1e-6),
+            "unexpected tiny chord span: {:?}",
+            got.chords
+        );
+        assert_eq!(got.chords[0].name, "c3");
     }
 }

@@ -441,7 +441,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "lead: $sine($midiCV().pianoroll({ range: ['c2', 'c6'], history: 4 }))",
         ],
         name: 'PianorollConfig',
-        seeAlso: ['Collection', 'Note', 'Poly<Signal>'],
+        seeAlso: ['Collection', 'Note', 'Signal'],
     },
 };
 

@@ -37,7 +37,7 @@ export const PIANOROLL_OPTIONS: readonly OptionField[] = [
     {
         doc: "High while a note sounds. A sequencer's own gate by default; without one, a note starts whenever the pitch moves to another semitone. Setting it on a pattern draws what plays rather than the pattern",
         name: 'gate',
-        type: 'Poly<Signal>',
+        type: 'Signal | Signal[]',
     },
     {
         doc: "'single' draws every voice in the accent colour, 'rainbow' gives each voice its own hue (default 'single')",

@@ -132,6 +132,12 @@ function tracesOf(
 type PatternNote = PianorollPatternData['notes'][number];
 type PatternChord = PianorollPatternData['chords'][number];
 
+/** A note ending at a written time, with the lap shift for folded overhangs. */
+interface EndingNote {
+    note: PatternNote;
+    lapOffset: number;
+}
+
 /** A pattern's notes and chords, sorted by start, ready to lay out. */
 interface Laid {
     notes: PatternNote[];
@@ -143,7 +149,7 @@ interface Laid {
     longestChord: number;
     /** Note starts, and the notes ending at each end, keyed in millionths. */
     starts: Set<number>;
-    endings: Map<number, PatternNote[]>;
+    endings: Map<number, EndingNote[]>;
 }
 
 const laidCache = new WeakMap<PianorollPatternData, Laid>();
@@ -160,7 +166,17 @@ function laidOut(pattern: PianorollPatternData): Laid {
     const lanes = new Map<PatternNote, number>();
     const stacks = new Map<number, PatternNote[]>();
     const starts = new Set<number>();
-    const endings = new Map<number, PatternNote[]>();
+    const endings = new Map<number, EndingNote[]>();
+    const addEnding = (at: number, entry: EndingNote) => {
+        const endKey = key(at);
+        const list = endings.get(endKey);
+        if (list) {
+            list.push(entry);
+        } else {
+            endings.set(endKey, [entry]);
+        }
+    };
+    const periodEnd = pattern.ribbonOffset + pattern.period;
     for (const n of notes) {
         const stack = stacks.get(key(n.start));
         if (stack) {
@@ -169,12 +185,13 @@ function laidOut(pattern: PianorollPatternData): Laid {
             stacks.set(key(n.start), [n]);
         }
         starts.add(key(n.start));
-        const endKey = key(n.end);
-        const ending = endings.get(endKey);
-        if (ending) {
-            ending.push(n);
-        } else {
-            endings.set(endKey, [n]);
+        addEnding(n.end, { lapOffset: 0, note: n });
+        if (n.end > periodEnd + 1e-9 && pattern.period > 0) {
+            const overhang = Math.min(n.end - periodEnd, pattern.period);
+            addEnding(pattern.ribbonOffset + overhang, {
+                lapOffset: -pattern.period,
+                note: n,
+            });
         }
     }
     for (const stack of stacks.values()) {
@@ -268,11 +285,16 @@ export function patternFrame(
     // gathers the laps that far either side of it.
     const reach = groove ? 1 / gridOf(groove) : 0;
 
-    // Notes on the clock, in the order they start. A note starting while
-    // every voice sounds takes the voice of the sounding note nearest in
-    // pitch and cuts it short, as the sequencer does when a groove makes a
-    // late note overlap the next.
-    const placed: { note: PatternNote; start: number; end: number }[] = [];
+    // Notes on the clock, in the order they start. When every voice sounds,
+    // an onset may only steal a voice whose note has passed its grooved end
+    // (matching the sequencer's Tier 2), nearest in pitch; active continuations
+    // and sibling chord notes are never stolen, so excess onsets are dropped.
+    const placed: {
+        note: PatternNote;
+        start: number;
+        end: number;
+        rawEnd: number;
+    }[] = [];
     const sounding: typeof placed = [];
     for (const [note, shift] of laps(
         laid.notes,
@@ -280,22 +302,35 @@ export function patternFrame(
         from - laid.longestNote - reach,
         to + reach,
     )) {
-        const start = straight(note.start + shift);
-        const here = { end: start + note.end - note.start, note, start };
+        const rawStart = note.start + shift;
+        const start = straight(rawStart);
+        const here = {
+            end: start + note.end - note.start,
+            note,
+            rawEnd: note.end + shift,
+            start,
+        };
         for (let i = sounding.length - 1; i >= 0; i--) {
             if (sounding[i].end <= start) {
                 sounding.splice(i, 1);
             }
         }
         if (sounding.length >= def.lanes) {
-            let nearest = 0;
+            let nearest = -1;
+            let bestDist = Infinity;
             sounding.forEach((other, i) => {
-                const distance = (o: typeof here) =>
-                    Math.abs(o.note.semitone - note.semitone);
-                if (distance(other) < distance(sounding[nearest])) {
+                if (other.rawEnd > rawStart + 1e-9) {
+                    return;
+                }
+                const dist = Math.abs(other.note.semitone - note.semitone);
+                if (dist < bestDist) {
+                    bestDist = dist;
                     nearest = i;
                 }
             });
+            if (nearest < 0) {
+                continue;
+            }
             sounding.splice(nearest, 1)[0].end = start;
         }
         sounding.push(here);
@@ -326,13 +361,14 @@ export function patternFrame(
             return straight(t + shift);
         }
         let latest = -Infinity;
-        for (const n of ending) {
-            latest = Math.max(
-                latest,
-                straight(n.start + shift) + n.end - n.start,
-            );
+        for (const { note: n, lapOffset } of ending) {
+            const groovedStart = n.start + shift + lapOffset;
+            if (groovedStart < -1e-9) {
+                continue;
+            }
+            latest = Math.max(latest, straight(groovedStart) + n.end - n.start);
         }
-        return latest;
+        return latest === -Infinity ? straight(t + shift) : latest;
     };
     const startOf = (t: number, shift: number) =>
         laid.starts.has(key(t)) ? straight(t + shift) : viaEnding(t, shift);
@@ -348,11 +384,21 @@ export function patternFrame(
         name: c.name,
         start: startOf(c.start, shift),
     }));
+    // Clip each chord to the earliest non-inverted chord that follows it so a
+    // swung-late note cannot produce negative-width or overlapping chord cells.
+    let nextStart = Infinity;
+    for (let i = spans.length - 1; i >= 0; i--) {
+        const clippedEnd = Math.min(spans[i].end, nextStart);
+        spans[i].end = clippedEnd;
+        if (clippedEnd > spans[i].start) {
+            nextStart = Math.min(nextStart, spans[i].start);
+        }
+    }
     const chords: RollChord[] = [];
-    spans.forEach((span, i) => {
+    for (const span of spans) {
         const start = span.start - from;
-        const end = Math.min(span.end, spans[i + 1]?.start ?? Infinity) - from;
-        if (end > 0 && start < length) {
+        const end = span.end - from;
+        if (end > start && end > 0 && start < length) {
             chords.push({
                 end,
                 name: span.name,
@@ -360,7 +406,7 @@ export function patternFrame(
                 time: timeOf(start, end, now),
             });
         }
-    });
+    }
 
     // Every note of the period is known, so the keys hold still as it scrolls.
     const [low, high] = fitRange(def.range, laid.notes);

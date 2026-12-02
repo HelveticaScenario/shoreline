@@ -33,12 +33,16 @@ function semitoneOf(value: unknown): number {
     if (typeof value !== 'number' && typeof value !== 'string') {
         throw wrong;
     }
-    let semitone: number;
+    let parsed: ReturnType<typeof parseSliderValue>;
     try {
-        semitone = Math.round(parseSliderValue(value).volts * 12);
+        parsed = parseSliderValue(value);
     } catch {
         throw wrong;
     }
+    if (parsed.unit === 'hz') {
+        throw wrong;
+    }
+    const semitone = Math.round(parsed.volts * 12);
     if (
         !isFinite(semitone) ||
         semitone < MIN_SEMITONE ||

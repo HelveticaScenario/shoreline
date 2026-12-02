@@ -205,6 +205,14 @@ lead: $saw($cycle($\`c3 e3\`, { groove: g }).pianoroll())`;
         expect(roll.pattern!.groove).toEqual({ grid: 8, timing: [0, 0.3] });
     });
 
+    test('a groove of 0 opts a pattern roll out of the global groove', () => {
+        const source = `$setGroove($swing(0.6))
+lead: $saw($cycle($\`c3 e3\`, { groove: 0 }).pianoroll())`;
+        const [roll] = exec(source).pianorolls;
+        expect(roll.kind).toBe('pattern');
+        expect(roll.pattern!.groove).toBeNull();
+    });
+
     test('a groove that cannot be known ahead draws what plays', () => {
         const source =
             "lead: $saw($cycle($`c3 e3`, { groove: $sine('1hz').range(0, 0.01) }).pianoroll())";
@@ -244,12 +252,32 @@ lead: $saw($cycle($\`c3 e3\`, { groove: g }).pianoroll())`;
         expect([recorder.params.gate].flat()).toHaveLength(16);
     });
 
-    test('a tiny ribbon viewed over many bars falls back to recording what plays', () => {
-        const result = exec(
+    test('a tiny ribbon falls back to recording what plays even with omitted or minimum history', () => {
+        const wide = exec(
             'lead: $saw($`c3`.ribbon(0, 0.001).pianoroll({ history: 8 }))',
         );
-        expect(result.pianorolls[0].kind).toBe('signal');
-        expect(result.pianorolls[0].history).toBe(8);
+        expect(wide.pianorolls[0].kind).toBe('signal');
+        expect(wide.pianorolls[0].history).toBe(8);
+
+        const omitted = exec('lead: $saw($`c3`.ribbon(0, 0.0001).pianoroll())');
+        expect(omitted.pianorolls[0].kind).toBe('signal');
+        expect(omitted.pianorolls[0].history).toBe(8);
+
+        const minHistory = exec(
+            'lead: $saw($`c3`.ribbon(0, 0.0001).pianoroll({ history: 1 / 64 }))',
+        );
+        expect(minHistory.pianorolls[0].kind).toBe('signal');
+        expect(minHistory.pianorolls[0].history).toBe(1 / 64);
+    });
+
+    test('mutating a reused options object does not retroactively change earlier rolls', () => {
+        const source = `const opts: Record<string, unknown> = { color: 'rainbow' }
+a: $saw($\`c3 e3\`.pianoroll(opts))
+opts.gate = $\`c3 ~\`
+b: $saw($\`g3 b3\`.pianoroll(opts))`;
+        const { pianorolls } = exec(source);
+        expect(pianorolls[0].kind).toBe('pattern');
+        expect(pianorolls[1].kind).toBe('signal');
     });
 
     test('rejects options it does not take', () => {
@@ -260,8 +288,16 @@ lead: $saw($cycle($\`c3 e3\`, { groove: g }).pianoroll())`;
             exec("lead: $sine($`c3`.pianoroll({ range: ['c5', 'c3'] }))"),
         ).toThrow(/lowest first/);
         expect(() =>
+            exec("lead: $sine($`c3`.pianoroll({ range: ['220hz', '880hz'] }))"),
+        ).toThrow(/notes like 'c3' or V\/Oct volts/);
+        expect(() =>
             exec('lead: $sine($`c3`.pianoroll({ range: [-1000, 1000] }))'),
         ).toThrow(/semitones from c4/);
+        expect(() =>
+            exec(
+                "lead: $saw($sine(['c3', 'e3']).pianoroll({ gate: $g1([$`c3 ~`, $`~ e3`]) }))",
+            ),
+        ).toThrow(/signal group/);
         expect(() =>
             exec('lead: $sine($`c3`.pianoroll({ history: 0 }))'),
         ).toThrow(/history/);

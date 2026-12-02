@@ -252,6 +252,98 @@ describe('patternFrame', () => {
         expect(chord.end + frame.from).toBeCloseTo(1, 12);
     });
 
+    test('voice stealing under swing steals overhanging notes, never sibling chord notes', () => {
+        const def = patternDef({
+            history: 1,
+            lanes: 2,
+            pattern: pattern({
+                chords: [
+                    { end: 0.5, name: 'c3', start: 0.25 },
+                    { end: 1, name: 'e4,g4', start: 0.5 },
+                ],
+                groove: { grid: 4, timing: [0, 0.5] },
+                notes: [
+                    { end: 0.5, semitone: -12, start: 0.25 },
+                    { end: 1, semitone: 4, start: 0.5 },
+                    { end: 1, semitone: 7, start: 0.5 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 0.6);
+        const at = (t: number) => t + frame.from;
+        expect(
+            frame.notes.map((n) => [n.semitone, at(n.start), at(n.end)]),
+        ).toEqual([
+            [-12, 0.375, 0.5],
+            [4, 0.5, 1],
+            [7, 0.5, 1],
+        ]);
+        expect(frame.current).toEqual({ name: 'e4,g4', notes: ['e4', 'g4'] });
+    });
+
+    test('grooved chords never emit negative-width or overlapping spans', () => {
+        const def = patternDef({
+            history: 1,
+            lanes: 2,
+            pattern: pattern({
+                chords: [
+                    { end: 0.25, name: 'c3', start: 0 },
+                    { end: 0.5, name: 'c3,e4', start: 0.25 },
+                    { end: 0.5625, name: 'c3', start: 0.5 },
+                    { end: 0.625, name: 'c3,g4', start: 0.5625 },
+                ],
+                groove: { grid: 4, timing: [0, 0.5] },
+                notes: [
+                    { end: 1, semitone: -12, start: 0 },
+                    { end: 0.5, semitone: 4, start: 0.25 },
+                    { end: 0.625, semitone: 7, start: 0.5625 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 0.5);
+        for (let i = 0; i < frame.chords.length; i++) {
+            expect(frame.chords[i].end).toBeGreaterThan(frame.chords[i].start);
+            if (i > 0) {
+                expect(frame.chords[i].start).toBeGreaterThanOrEqual(
+                    frame.chords[i - 1].end - 1e-12,
+                );
+            }
+        }
+        expect(frame.chords.map((c) => c.name)).toEqual([
+            'c3',
+            'c3,e4',
+            'c3,g4',
+        ]);
+    });
+
+    test('grooved chord endings follow notes overhanging the period seam', () => {
+        const def = patternDef({
+            history: 1,
+            lanes: 2,
+            pattern: pattern({
+                chords: [
+                    { end: 0.25, name: 'c4,e4', start: 0 },
+                    { end: 0.5, name: 'e4', start: 0.25 },
+                ],
+                groove: { grid: 4, timing: [0, 0, 0.5, 0] },
+                notes: [
+                    { end: 0.75, semitone: 4, start: 0 },
+                    { end: 1.25, semitone: 0, start: 0.5 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 1.3);
+        const chord = frame.chords.find((c) => c.name === 'c4,e4')!;
+        expect(chord.end + frame.from).toBeCloseTo(1.375, 12);
+        expect(frame.current).toEqual({ name: 'c4,e4', notes: ['c4', 'e4'] });
+    });
+
     test('a note whose voice is taken as it starts is not drawn', () => {
         const def = patternDef({ lanes: 2 });
         const frame = patternFrame(def, 0.5);

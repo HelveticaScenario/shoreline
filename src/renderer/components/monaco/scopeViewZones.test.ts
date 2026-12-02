@@ -26,22 +26,45 @@ class FakeRange {
     }
 }
 
-function makeElement() {
+interface FakeElement {
+    style: Record<string, string> & {
+        setProperty: (k: string, v: string) => void;
+    };
+    dataset: Record<string, string>;
+    className: string;
+    clientWidth: number;
+    width: number;
+    height: number;
+    children: FakeElement[];
+    appendChild: (child: FakeElement) => FakeElement;
+}
+
+function makeElement(): FakeElement {
+    const children: FakeElement[] = [];
     return {
-        style: {} as Record<string, string>,
-        dataset: {} as Record<string, string>,
+        style: {
+            setProperty: () => {},
+        } as unknown as Record<string, string> & {
+            setProperty: (k: string, v: string) => void;
+        },
+        dataset: {},
         className: '',
         clientWidth: 0,
         width: 0,
         height: 0,
-        appendChild: () => {},
+        children,
+        appendChild: (child) => {
+            children.push(child);
+            return child;
+        },
     };
 }
 
-function makeEditor() {
+function makeEditor(layout = { contentWidth: 800, verticalScrollbarWidth: 8 }) {
     const addedZones: editor.IViewZone[] = [];
+    const layoutListeners: ((info: typeof layout) => void)[] = [];
     const ed = {
-        getLayoutInfo: () => ({ contentWidth: 800 }),
+        getLayoutInfo: () => layout,
         changeViewZones: (
             cb: (accessor: {
                 addZone: (z: editor.IViewZone) => string;
@@ -58,10 +81,18 @@ function makeEditor() {
                 layoutZone: () => {},
             });
         },
-        onDidLayoutChange: () => ({ dispose: () => {} }),
+        onDidLayoutChange: (cb: (info: typeof layout) => void) => {
+            layoutListeners.push(cb);
+            return { dispose: () => {} };
+        },
     };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return { editor: ed as any, addedZones };
+    return {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        editor: ed as any,
+        addedZones,
+        emitLayout: (next: typeof layout) =>
+            layoutListeners.forEach((cb) => cb(next)),
+    };
 }
 
 function makeView(key: string, decorationIndex: number | null): ScopeView {
@@ -203,6 +234,72 @@ describe('createScopeViewZones', () => {
 
         expect(addedZones).toHaveLength(0);
         expect(registered).toEqual([]);
+
+        handle.dispose();
+    });
+
+    test('pianoroll zones sit above view-lines, subtract verticalScrollbarWidth, and clean up on removal', () => {
+        const unobserved: unknown[] = [];
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe() {}
+                unobserve(target: unknown) {
+                    unobserved.push(target);
+                }
+                disconnect() {}
+            },
+        );
+        const { editor, addedZones, emitLayout } = makeEditor({
+            contentWidth: 800,
+            verticalScrollbarWidth: 8,
+        });
+        const ranges: (FakeRange | null)[] = [new FakeRange(2, 1, 2, 12)];
+        const pianorollView: ScopeView = {
+            decorationIndex: 0,
+            file: 'buf',
+            key: 'pianoroll:0:$cycle-1',
+            pianoroll: {
+                color: 'single',
+                history: 4,
+                kind: 'pattern',
+                lanes: 2,
+                moduleId: '$cycle-1',
+                pattern: null,
+                range: null,
+                trace: false,
+            },
+        };
+
+        const handle = createScopeViewZones({
+            editor,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            monaco: {} as any,
+            views: [pianorollView],
+            scopeDecorations: makeDecorations(ranges),
+        });
+
+        expect(addedZones).toHaveLength(1);
+        const zone = addedZones[0];
+        expect(zone.suppressMouseDown).toBe(true);
+        expect(zone.domNode.style.zIndex).toBe('10');
+        expect(zone.domNode.style.position).toBe('relative');
+        expect(zone.domNode.style.pointerEvents).toBe('auto');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const layout = (zone.domNode as any).children[0];
+        expect(layout.style.width).toBe('792px');
+
+        emitLayout({ contentWidth: 600, verticalScrollbarWidth: 8 });
+        expect(layout.style.width).toBe('592px');
+
+        // Collapse the decoration -> repositionZones removes the zone, stops
+        // observing its canvas, and stops mutating the detached layout width.
+        ranges[0] = new FakeRange(2, 1, 2, 1);
+        handle.repositionZones();
+        expect(unobserved).toHaveLength(1);
+
+        emitLayout({ contentWidth: 500, verticalScrollbarWidth: 8 });
+        expect(layout.style.width).toBe('592px');
 
         handle.dispose();
     });

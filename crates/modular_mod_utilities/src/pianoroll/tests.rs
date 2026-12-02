@@ -277,3 +277,63 @@ fn the_poll_names_the_stacks_it_sees() {
     assert_eq!(json["chords"], json!([[0.0, 1.0, "c3:M"]]));
     assert_eq!(json["notes"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn an_out_of_range_pitch_stays_one_sustained_note() {
+    let mut roll = make(1, true);
+    for i in 0..8 {
+        step(&mut roll, f64::from(i) * 0.0625, 11.0, 5.0);
+    }
+    step(&mut roll, 0.5, 11.0, 0.0);
+    assert_eq!(notes(&roll), vec![(127, 0.0, Some(0.5))]);
+}
+
+#[test]
+fn extreme_or_non_finite_playheads_do_not_overflow_or_corrupt_bins() {
+    let mut roll = make(1, true);
+    let mut live = PianorollLive::default();
+    step(&mut roll, -1.0, 0.0, 5.0);
+    roll.write_module_state(&mut live);
+    for bad in [f64::NAN, f64::INFINITY, -1e18, 1e18] {
+        roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(
+            bad as f32,
+        ))));
+        roll.update(48_000.0);
+        roll.write_module_state(&mut live);
+        assert_eq!(PianorollMeta.build_json(&live)["playhead"], Value::Null);
+    }
+}
+
+#[test]
+fn shrinking_pitch_under_a_wider_gate_clears_inactive_lanes() {
+    let mut roll = make(2, true);
+    roll.params.pitch = PolySignal::poly(&[Signal::Volts(0.0), Signal::Volts(4.0 / 12.0)]);
+    roll.params.gate = Some(PolySignal::poly(&[Signal::Volts(5.0), Signal::Volts(5.0)]));
+    roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(1.0))));
+    roll.update(48_000.0);
+
+    // Shrink pitch to 1 lane while keeping the 2-lane gate.
+    roll.params.pitch = PolySignal::mono(Signal::Volts(0.0));
+    roll.on_patch_update();
+    roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(1.5))));
+    roll.update(48_000.0);
+
+    // Widen pitch back to 2 lanes with lane 1 silent; lane 1 must not resurface
+    // its old bar-1.0 note.
+    roll.params.pitch = PolySignal::poly(&[Signal::Volts(0.0), Signal::Volts(4.0 / 12.0)]);
+    roll.params.gate = Some(PolySignal::poly(&[Signal::Volts(5.0), Signal::Volts(0.0)]));
+    roll.on_patch_update();
+    roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(2.0))));
+    roll.update(48_000.0);
+    let json = published(&roll);
+    let lane1_notes: Vec<_> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n[0].as_u64() == Some(1))
+        .collect();
+    assert!(
+        lane1_notes.is_empty(),
+        "stale lane 1 notes: {lane1_notes:?}"
+    );
+}

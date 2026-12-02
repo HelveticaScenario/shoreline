@@ -69,7 +69,7 @@ impl ModuleLiveState for PianorollLive {
 impl PianorollLive {
     /// The slice the oldest bin in the window holds.
     fn first(&self) -> i64 {
-        self.newest - (ROLL_BINS as i64 - 1)
+        self.newest.saturating_sub(ROLL_BINS as i64 - 1)
     }
 
     /// The ring slot holding slice `index`.
