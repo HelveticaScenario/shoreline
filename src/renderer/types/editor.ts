@@ -63,7 +63,7 @@ export interface ScopeStereoCell {
 }
 
 /** A `.scope()`. */
-interface OscilloscopeView {
+export interface OscilloscopeView {
     range: [number, number];
     laneKeys: string[];
     /** DSL `triggerSource` literal for each entry in `laneKeys`, 1:1. */

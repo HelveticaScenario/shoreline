@@ -503,27 +503,9 @@ export function createScopeViewZones({
                 canvas.dataset.scopeKey = spec.key;
                 if (!view.pianoroll) {
                     canvas.dataset.scopeViewKey = view.key;
-                    canvas.dataset.scopeRangeMin = String(view.range[0]);
-                    canvas.dataset.scopeRangeMax = String(view.range[1]);
                     canvas.dataset.scopeLaneKeys = JSON.stringify(
                         spec.laneKeys,
                     );
-                    if (view.rangeExplicit) {
-                        canvas.dataset.scopeRangeExplicit = 'true';
-                    }
-                    if (view.triggerMode) {
-                        canvas.dataset.scopeInitialTriggerMode =
-                            view.triggerMode;
-                    }
-                    if (view.triggerThresholdVolts !== undefined) {
-                        canvas.dataset.scopeInitialTriggerThreshold = String(
-                            view.triggerThresholdVolts,
-                        );
-                    }
-                    if (view.triggerSourceKey) {
-                        canvas.dataset.scopeInitialTriggerSource =
-                            view.triggerSourceKey;
-                    }
                 }
 
                 // Seed the backing store from the editor content width; the canvas
