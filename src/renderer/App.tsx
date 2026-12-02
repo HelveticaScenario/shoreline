@@ -36,7 +36,7 @@ import { SaveConflicts } from './components/SaveConflicts';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { VuMeterPanel } from './components/VuMeterPanel';
-import { resolvePrettierOptions } from './components/monaco/formattingProvider';
+import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { codeStyleFromPrettier } from './dsl/listEdits';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';

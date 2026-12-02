@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { FormatterSettingsTab } from '../FormatterSettingsTab';
-import { formatDsl } from '../monaco/formattingProvider';
+import { formatDsl } from '../../../lsp/lspHelpers';
 import type { AppConfig } from '../../../shared/ipcTypes';
 
 let root: Root | null = null;

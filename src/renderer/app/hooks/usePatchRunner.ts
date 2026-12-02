@@ -5,7 +5,7 @@ import type {
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
 import { setActiveInterpolationResolutions } from '../../../shared/dsl/spanTypes';
-import { applyRuntimeResolutions } from '../../components/monaco/outputResolutionHints';
+import { pushRunResultsToLsp } from '../../components/monaco/languageServer/languageClient';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { EqPanelController } from '../../eq/eqPanelController';
@@ -137,11 +137,14 @@ export function usePatchRunner({
         const editorNow = getActiveEditor();
         const model = editorNow?.getModel();
         if (model) {
-            void applyRuntimeResolutions(
-                model,
-                code,
-                result.outputResolutions ?? [],
-                result.moduleChannels ?? [],
+            pushRunResultsToLsp(
+                model.uri.toString(),
+                (result.outputResolutions ?? []).map((r) => ({
+                    column: r.column,
+                    kind: 'output' as const,
+                    label: `._${r.output}`,
+                    line: r.line,
+                })),
             );
         }
         const ui = buildPatchUi(

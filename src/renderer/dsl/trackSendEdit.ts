@@ -1,10 +1,13 @@
 /**
- * Source edits behind the mixer's send dials: each sets, adds or removes one
- * bus's entry in a track's `sends` option, in the forms the option takes: a
- * bus's name (full level), a `[name, level]` pair, or an array of them.
+ * Source edits behind the mixer's send dials: sets, adds or removes a bus entry
+ * in a track's `sends` option (`bus`, `[bus, level]`, or array of them).
  */
-import ts from 'typescript';
-
+import {
+    isIdentifier,
+    isNode,
+    type ParseResult,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import { SEND_LEVEL_RANGE } from '../../shared/dsl/controlRanges';
 import { appendArrayElement } from './listEdits';
 import {
@@ -17,46 +20,42 @@ import {
     type TrackSourceEdit,
 } from './trackSourceEdit';
 
-/** One send as written: its node, its bus, and its level when a pair. */
 interface SendEntry {
-    node: ts.Expression;
+    node: ShorelineNode;
     bus: string;
-    level?: ts.Expression;
+    level?: ShorelineNode;
 }
 
-/** Whether `node` names one of `buses`. */
-function busName(node: ts.Node | undefined, buses: ReadonlySet<string>) {
-    return node !== undefined && ts.isIdentifier(node) && buses.has(node.text)
-        ? node.text
+function busName(
+    node: ShorelineNode | null | undefined,
+    buses: ReadonlySet<string>,
+): string | null {
+    return node && isIdentifier(node) && buses.has(node.name)
+        ? node.name
         : null;
 }
 
-/**
- * Whether `node` is one `[bus, level]` pair rather than a list of sends. The
- * DSL tells them apart by what the second element holds when it runs, so a
- * pair is recognised only where the text alone settles it: a level that is
- * no name, spread or array, any of which may hold another send.
- */
-function isPair(
-    node: ts.Expression,
-    buses: ReadonlySet<string>,
-): node is ts.ArrayLiteralExpression {
-    if (!ts.isArrayLiteralExpression(node) || node.elements.length !== 2) {
+function isPair(node: ShorelineNode, buses: ReadonlySet<string>): boolean {
+    if (node.type !== 'ArrayExpression' || !Array.isArray(node.elements)) {
         return false;
     }
-    const [bus, level] = node.elements;
+    if (node.elements.length !== 2) {
+        return false;
+    }
+    const [bus, level] = node.elements as (ShorelineNode | null)[];
+    if (!bus || !level || !isNode(bus) || !isNode(level)) {
+        return false;
+    }
     return (
         busName(bus, buses) !== null &&
-        !ts.isIdentifier(level) &&
-        !ts.isSpreadElement(level) &&
-        !ts.isOmittedExpression(level) &&
-        !ts.isArrayLiteralExpression(level)
+        level.type !== 'Identifier' &&
+        level.type !== 'SpreadElement' &&
+        level.type !== 'ArrayExpression'
     );
 }
 
-/** One element of a `sends` value as an entry, or null when it is none. */
 function entryOf(
-    node: ts.Expression,
+    node: ShorelineNode,
     buses: ReadonlySet<string>,
 ): SendEntry | null {
     const bus = busName(node, buses);
@@ -64,32 +63,32 @@ function entryOf(
         return { bus, node };
     }
     if (isPair(node, buses)) {
+        const els = node.elements as ShorelineNode[];
         return {
-            bus: busName(node.elements[0], buses)!,
-            level: node.elements[1],
+            bus: busName(els[0], buses)!,
+            level: els[1],
             node,
         };
     }
     return null;
 }
 
-/**
- * The entries of a `sends` value, and the array listing them when it is a
- * list; null when any part of it is not written in a form the dials edit.
- */
 function parseSends(
-    value: ts.Expression,
+    value: ShorelineNode,
     buses: ReadonlySet<string>,
-): { entries: SendEntry[]; list: ts.ArrayLiteralExpression | null } | null {
+): { entries: SendEntry[]; list: ShorelineNode | null } | null {
     const single = entryOf(value, buses);
     if (single) {
         return { entries: [single], list: null };
     }
-    if (!ts.isArrayLiteralExpression(value)) {
+    if (value.type !== 'ArrayExpression' || !Array.isArray(value.elements)) {
         return null;
     }
     const entries: SendEntry[] = [];
     for (const element of value.elements) {
+        if (!isNode(element)) {
+            return null;
+        }
         const entry = entryOf(element, buses);
         if (!entry) {
             return null;
@@ -99,31 +98,35 @@ function parseSends(
     return { entries, list: value };
 }
 
-/** The `.track(...)` call's options object, when it is one the dials edit. */
-function optionsOf(
-    call: ts.CallExpression,
-): ts.ObjectLiteralExpression | undefined | null {
-    if (call.arguments.length > 1) {
+function optionsOf(call: ShorelineNode): ShorelineNode | undefined | null {
+    const args = Array.isArray(call.arguments)
+        ? call.arguments.filter((a): a is ShorelineNode => isNode(a))
+        : [];
+    if (args.length > 1) {
         return null;
     }
-    const options = call.arguments[0];
+    const options = args[0];
     if (options === undefined) {
         return undefined;
     }
-    return ts.isObjectLiteralExpression(options) ? options : null;
+    return options.type === 'ObjectExpression' ? options : null;
 }
 
-/** The edit to the sends of the `.track(...)` call `call`. */
 function sendsEdit(
-    file: ts.SourceFile,
-    call: ts.CallExpression,
+    parsed: ParseResult,
+    call: ShorelineNode,
+    chainedAfter: boolean,
     bus: string,
     levelText: string | null,
     buses: ReadonlySet<string>,
 ): TrackSourceEdit | null {
+    const source = parsed.source;
     const options = optionsOf(call);
-    // A spread may hold sends of its own, which an edit here would override.
-    if (options === null || options?.properties.some(ts.isSpreadAssignment)) {
+    const props =
+        options && Array.isArray(options.properties)
+            ? options.properties.filter((p): p is ShorelineNode => isNode(p))
+            : [];
+    if (options === null || props.some((p) => p.type === 'SpreadElement')) {
         return null;
     }
     const property = options && findProperty(options, 'sends');
@@ -131,17 +134,23 @@ function sendsEdit(
         return levelText === null
             ? null
             : trackOptionEdit(
-                  file,
+                  parsed,
                   call,
                   'sends',
                   `[${bus}, ${levelText}]`,
                   () => false,
+                  chainedAfter,
               );
     }
-    if (!ts.isPropertyAssignment(property)) {
+    if (
+        property.type !== 'Property' ||
+        property.shorthand ||
+        property.kind !== 'init' ||
+        !isNode(property.value)
+    ) {
         return null;
     }
-    const sends = parseSends(property.initializer, buses);
+    const sends = parseSends(property.value, buses);
     if (!sends) {
         return null;
     }
@@ -150,19 +159,35 @@ function sendsEdit(
         return null;
     }
     const [entry] = matches;
-    const replace = (node: ts.Node, text: string): TrackSourceEdit | null =>
-        node.getText(file) === text
+    const replace = (
+        node: ShorelineNode,
+        text: string,
+    ): TrackSourceEdit | null =>
+        source.slice(node.start, node.end) === text
             ? null
-            : { end: node.getEnd(), start: node.getStart(file), text };
+            : { end: node.end, start: node.start, text };
 
     if (levelText === null) {
         if (!entry) {
             return null;
         }
         if (!sends.list || sends.entries.length === 1) {
-            return trackOptionEdit(file, call, 'sends', null, () => true);
+            return trackOptionEdit(
+                parsed,
+                call,
+                'sends',
+                null,
+                () => true,
+                chainedAfter,
+            );
         }
-        return { ...removalSpan(entry.node, file), text: '' };
+        const els = (sends.list.elements as ShorelineNode[]).filter((e) =>
+            isNode(e),
+        );
+        return {
+            ...removalSpan(entry.node, sends.list, els, source),
+            text: '',
+        };
     }
 
     if (entry) {
@@ -177,10 +202,13 @@ function sendsEdit(
     }
     const added = `[${bus}, ${levelText}]`;
     if (!sends.list) {
-        const value = property.initializer;
-        return replace(value, `[${value.getText(file)}, ${added}]`);
+        const value = property.value;
+        return replace(
+            value,
+            `[${source.slice(value.start, value.end)}, ${added}]`,
+        );
     }
-    const append = appendArrayElement(file, sends.list, added);
+    const append = appendArrayElement(parsed, sends.list, added);
     return (
         append && {
             end: append.span.end,
@@ -190,14 +218,6 @@ function sendsEdit(
     );
 }
 
-/**
- * The edit that sets (`level` a number) or removes (`level` null) track
- * `name`'s send to `bus`. A send added to a track is written as a
- * `[bus, level]` pair; one written as the bus's name alone stays so at full
- * level. Removing a track's last send removes its `sends` option, and its
- * `.track(...)` with it when no other option is left. `buses` names every
- * bus, which tells a `[bus, level]` pair from a list of two sends.
- */
 export function computeTrackSendEdit(
     source: string,
     anchor: number,
@@ -213,7 +233,8 @@ export function computeTrackSendEdit(
         anchor,
         name,
         fromTrack,
-        (file, call) => sendsEdit(file, call, bus, levelText, buses),
+        (parsed, call, chainedAfter) =>
+            sendsEdit(parsed, call, chainedAfter, bus, levelText, buses),
         levelText === null ? null : `sends: [${bus}, ${levelText}]`,
     );
 }

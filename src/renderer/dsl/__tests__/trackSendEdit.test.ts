@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
-import ts from 'typescript';
-
-import { parseDsl } from '../../../shared/dsl/ast/parse';
-import { parseTrackLabel } from '../../../shared/dsl/trackLabels';
+import {
+    isTrackStatement,
+    parseShoreline,
+    type TrackStatement,
+} from '@shoreline/lang';
 import { computeTrackSendEdit } from '../trackSendEdit';
 
 const BUSES = new Set(['a', 'b', 'c']);
@@ -16,17 +17,14 @@ function send(
     level: number | null,
     fromTrack = false,
 ): string | null {
-    const file = parseDsl(source);
-    const label = file.statements
-        .filter(ts.isLabeledStatement)
-        .map((st) => st.label)
-        .find((l) => {
-            const track = parseTrackLabel(l.text);
-            return !('error' in track) && track.name === 'lead';
-        })!;
+    const parsed = parseShoreline(source, { recover: true });
+    const stmt = parsed.program.body.find(
+        (st): st is TrackStatement =>
+            isTrackStatement(st) && st.name.value === 'lead',
+    )!;
     const edit = computeTrackSendEdit(
         source,
-        label.getStart(file),
+        stmt.label.start,
         'lead',
         bus,
         level,

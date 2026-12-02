@@ -5,28 +5,26 @@
  * factory, the pattern builder `$`, a `.trans` chain link, or a
  * pattern method, keyed by the `line:column` V8 reports for the call so the
  * factory can look its spans up at runtime from `captureSourceLocation()`.
- * A `const` reference resolves to the const's literal, and a template that
- * interpolates const strings records where each lands (templateInterpolation.ts).
- *
- * Control calls are checked here too: their arguments must be literals
- * (controlCallValidation.ts).
  */
-import ts from 'typescript';
 import type { ModuleSchema } from '@modular/core';
-
+import {
+    dottedName,
+    isIdentifier,
+    isNode,
+    isPatternTag,
+    LineIndex,
+    propertyName,
+    walkAst,
+    type ParseResult,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import type {
     InterpolationResolutionMap,
     SourceSpan,
     SpanRegistry,
 } from './sourceAnalysisTypes';
-import {
-    dottedName,
-    isPatternTag,
-    propertyName,
-} from '../../shared/dsl/ast/names';
-import { callSiteKey, v8CallAnchor } from '../../shared/dsl/ast/position';
-import { forEachDescendant } from '../../shared/dsl/ast/walk';
 import { findControlCalls } from '../../shared/dsl/controlCalls';
+import { callSiteKey, v8CallAnchor } from './astPosition';
 import { validateControlCall } from './controlCallValidation';
 import {
     isTransCall,
@@ -40,10 +38,6 @@ import {
     spanOf,
 } from './templateInterpolation';
 
-/**
- * Schemas by the names a direct call reaches them through: the full name and
- * its camel-cased form.
- */
 function buildSchemaMap(schemas: ModuleSchema[]): Map<string, ModuleSchema> {
     const map = new Map<string, ModuleSchema>();
     for (const schema of schemas) {
@@ -57,21 +51,21 @@ function buildSchemaMap(schemas: ModuleSchema[]): Map<string, ModuleSchema> {
     return map;
 }
 
-/**
- * The module a chain call names: `sig.lpf(...)` is `$lpf` and
- * `sig.tr808.kick(...)` is `$tr808.kick`, the longest trailing path of the
- * callee that names a module taking the receiver as its first argument.
- */
 function chainedSchema(
-    callee: ts.Expression,
+    callee: ShorelineNode,
     schemaMap: Map<string, ModuleSchema>,
 ): ModuleSchema | undefined {
     const names: string[] = [];
     let found: ModuleSchema | undefined;
-    let node = callee;
-    while (ts.isPropertyAccessExpression(node)) {
-        names.unshift(node.name.text);
-        node = node.expression;
+    let node: ShorelineNode = callee;
+    while (
+        node.type === 'MemberExpression' &&
+        node.computed === false &&
+        isIdentifier(node.property) &&
+        isNode(node.object)
+    ) {
+        names.unshift(node.property.name);
+        node = node.object;
         const schema = schemaMap.get('$' + names.join('.'));
         if (schema?.positionalArgs?.length) {
             found = schema;
@@ -80,26 +74,32 @@ function chainedSchema(
     return found;
 }
 
-/** The name a call is matched against schemas by: the identifier of `f()`,
- *  or the method name of `a.f()`. */
-function calledName(call: ts.CallExpression): string | null {
-    const callee = call.expression;
-    if (ts.isIdentifier(callee)) {
-        return callee.text;
+function calledName(call: ShorelineNode): string | null {
+    const callee = call.callee;
+    if (!isNode(callee)) {
+        return null;
     }
-    if (ts.isPropertyAccessExpression(callee)) {
-        return callee.name.text;
+    if (isIdentifier(callee)) {
+        return callee.name;
+    }
+    if (
+        callee.type === 'MemberExpression' &&
+        callee.computed === false &&
+        isIdentifier(callee.property)
+    ) {
+        return callee.property.name;
     }
     return null;
 }
 
 /**
- * Walk every call in `file` and record the spans of its trackable
+ * Walk every call in `parsed` and record the spans of its trackable
  * arguments, with the interpolations each template argument resolves.
  */
 export function analyzeArgumentSpans(
-    file: ts.SourceFile,
+    parsed: ParseResult,
     schemas: ModuleSchema[],
+    lines = new LineIndex(parsed.source),
 ): {
     registry: SpanRegistry;
     interpolationResolutions: InterpolationResolutionMap;
@@ -108,29 +108,25 @@ export function analyzeArgumentSpans(
     const interpolationResolutions: InterpolationResolutionMap = new Map();
     const schemaMap = buildSchemaMap(schemas);
     const controlKinds = new Map(
-        findControlCalls(file).map((c) => [c.call, c.kind]),
+        findControlCalls(parsed.program).map((c) => [c.call, c.kind]),
     );
 
-    /**
-     * Record `node`'s span in `args` under `name`: a literal's own span, or
-     * the literal a const reference holds. Returns whether it was trackable.
-     */
     const record = (
         args: Map<string, SourceSpan>,
         name: string,
-        node: ts.Node,
+        node: ShorelineNode,
     ): boolean => {
         const literal = isTrackableLiteral(node)
             ? node
-            : ts.isIdentifier(node)
-              ? constLiteralOf(node)
-              : undefined;
+            : isIdentifier(node)
+              ? constLiteralOf(parsed.program, node)
+              : null;
         if (!literal) {
             return false;
         }
-        const span = spanOf(literal, file);
+        const span = spanOf(literal);
         args.set(name, span);
-        const resolutions = resolveInterpolations(literal, file);
+        const resolutions = resolveInterpolations(literal, parsed.program);
         if (resolutions) {
             interpolationResolutions.set(
                 `${span.start}:${span.end}`,
@@ -140,64 +136,59 @@ export function analyzeArgumentSpans(
         return true;
     };
 
-    forEachDescendant(file, (node) => {
-        // `` $`source` ``: V8 places a tagged template at its template, not
-        // its tag.
-        if (ts.isTaggedTemplateExpression(node)) {
-            if (isPatternTag(node)) {
+    walkAst(parsed.program, (node) => {
+        if (node.type === 'TaggedTemplateExpression') {
+            if (isPatternTag(node) && isNode(node.quasi)) {
                 const argsMap = new Map<string, SourceSpan>();
-                record(argsMap, 'source', node.template);
-                registry.set(callSiteKey(file, node.template.getStart(file)), {
+                record(argsMap, 'source', node.quasi);
+                registry.set(callSiteKey(lines, node.quasi.start), {
                     args: argsMap,
                     kind: 'pattern',
                 });
             }
             return;
         }
-        if (!ts.isCallExpression(node)) {
+        if (node.type !== 'CallExpression' || !isNode(node.callee)) {
             return;
         }
         const call = node;
-        const args = call.arguments;
+        const callee = node.callee;
+        const args = (
+            Array.isArray(call.arguments) ? call.arguments : []
+        ).filter((a): a is ShorelineNode => isNode(a));
 
         const controlKind = controlKinds.get(call);
         if (controlKind) {
-            validateControlCall(call, controlKind, file);
+            validateControlCall(call, controlKind, lines);
             return;
         }
 
-        // `$(source)`: the source literal's span rides on the returned
-        // pattern to whichever factory receives it.
         const funcName = calledName(call);
-        if (ts.isIdentifier(call.expression) && funcName === '$') {
+        if (isIdentifier(call.callee) && funcName === '$') {
             const argsMap = new Map<string, SourceSpan>();
             if (args.length < 1 || !record(argsMap, 'source', args[0])) {
                 return;
             }
-            registry.set(callSiteKey(file, v8CallAnchor(call, file)), {
+            registry.set(callSiteKey(lines, v8CallAnchor(call)), {
                 args: argsMap,
                 kind: 'pattern',
             });
             return;
         }
 
-        // `.trans(rhs)` links of a pattern chain, read back by the
-        // chain method under `rhs`.
-        if (isTransCall(call)) {
+        if (isTransCall(parsed.program, call)) {
             const argsMap = new Map<string, SourceSpan>();
             if (args.length < 1 || !record(argsMap, 'rhs', args[0])) {
                 return;
             }
-            registry.set(callSiteKey(file, v8CallAnchor(call, file)), {
+            registry.set(callSiteKey(lines, v8CallAnchor(call)), {
                 args: argsMap,
                 kind: 'pattern',
             });
             return;
         }
 
-        // Pattern methods, each argument under the name the method reads it
-        // back by.
-        const patternMethod = patternMethodCallName(call);
+        const patternMethod = patternMethodCallName(parsed.program, call);
         if (patternMethod) {
             const argNames = PATTERN_METHOD_ARGS[patternMethod];
             const argsMap = new Map<string, SourceSpan>();
@@ -205,7 +196,7 @@ export function analyzeArgumentSpans(
                 record(argsMap, argNames[i], args[i]);
             }
             if (argsMap.size > 0) {
-                registry.set(callSiteKey(file, v8CallAnchor(call, file)), {
+                registry.set(callSiteKey(lines, v8CallAnchor(call)), {
                     args: argsMap,
                     kind: 'pattern',
                 });
@@ -213,34 +204,31 @@ export function analyzeArgumentSpans(
             return;
         }
 
-        // A dotted callee names its module in full (`$tr808.kick`), a bare
-        // one by its identifier. Any other callee is a chain call, whose
-        // receiver is the module's first positional argument.
-        const fullName = dottedName(call.expression);
+        const fullName = dottedName(callee);
         const direct =
             (fullName !== null ? schemaMap.get(fullName) : undefined) ??
-            (ts.isIdentifier(call.expression) && funcName
+            (isIdentifier(callee) && funcName
                 ? schemaMap.get(funcName)
                 : undefined);
-        const schema = direct ?? chainedSchema(call.expression, schemaMap);
+        const schema = direct ?? chainedSchema(callee, schemaMap);
         if (!schema) {
             return;
         }
         const argsMap = new Map<string, SourceSpan>();
 
-        // Positional arguments by their schema names; an array literal
-        // records each element as `name.0`, `name.1`, ….
         const positionalArgs = (schema.positionalArgs || []).slice(
             direct ? 0 : 1,
         );
         for (let i = 0; i < positionalArgs.length && i < args.length; i++) {
             const { name } = positionalArgs[i];
             const arg = args[i];
-            if (ts.isArrayLiteralExpression(arg)) {
-                // A spread puts every later element at an index the source
-                // cannot tell.
-                for (const [j, element] of arg.elements.entries()) {
-                    if (ts.isSpreadElement(element)) {
+            if (arg.type === 'ArrayExpression' && Array.isArray(arg.elements)) {
+                for (let j = 0; j < arg.elements.length; j++) {
+                    const element = arg.elements[j];
+                    if (!isNode(element)) {
+                        continue;
+                    }
+                    if (element.type === 'SpreadElement') {
                         break;
                     }
                     record(argsMap, `${name}.${j}`, element);
@@ -250,25 +238,36 @@ export function analyzeArgumentSpans(
             }
         }
 
-        // The config object after the positional arguments, by key.
         const config = args[positionalArgs.length];
-        if (config && ts.isObjectLiteralExpression(config)) {
+        if (
+            config &&
+            config.type === 'ObjectExpression' &&
+            Array.isArray(config.properties)
+        ) {
             for (const prop of config.properties) {
-                if (ts.isPropertyAssignment(prop)) {
+                if (
+                    !isNode(prop) ||
+                    prop.type !== 'Property' ||
+                    prop.kind !== 'init' ||
+                    prop.method === true
+                ) {
+                    continue;
+                }
+                if (prop.shorthand === true && isIdentifier(prop.key)) {
+                    if (prop.key.name !== 'id') {
+                        record(argsMap, prop.key.name, prop.key);
+                    }
+                } else if (isNode(prop.value)) {
                     const key = propertyName(prop);
                     if (key !== null && key !== 'id') {
-                        record(argsMap, key, prop.initializer);
-                    }
-                } else if (ts.isShorthandPropertyAssignment(prop)) {
-                    if (prop.name.text !== 'id') {
-                        record(argsMap, prop.name.text, prop.name);
+                        record(argsMap, key, prop.value);
                     }
                 }
             }
         }
 
         if (argsMap.size > 0) {
-            registry.set(callSiteKey(file, v8CallAnchor(call, file)), {
+            registry.set(callSiteKey(lines, v8CallAnchor(call)), {
                 args: argsMap,
                 kind: 'module',
             });

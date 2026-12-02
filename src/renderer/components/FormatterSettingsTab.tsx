@@ -3,7 +3,7 @@ import type {
     PrettierConfig,
     QuoteStyle,
 } from '../../shared/ipcTypes';
-import { resolvePrettierOptions } from './monaco/formattingProvider';
+import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
 import { SelectSetting } from './SettingsControls';
 
 const TRAILING_COMMA_OPTIONS = ['all', 'es5', 'none'] as const;

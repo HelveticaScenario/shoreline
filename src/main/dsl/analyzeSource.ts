@@ -4,15 +4,12 @@
  * Thin entry point that parses the patch once and runs the argument span
  * analyzer and call site span analyzer over the same tree.
  */
-
 import type { ModuleSchema } from '@modular/core';
-
-import { parseDsl } from '../../shared/dsl/ast/parse';
+import { LineIndex, parseShoreline } from '@shoreline/lang';
 import type { AnalysisResult } from './sourceAnalysisTypes';
 import { analyzeArgumentSpans } from './argumentSpanAnalyzer';
 import { analyzeCallSiteSpans } from './callSiteSpanAnalyzer';
 
-// Re-export types and utilities so existing consumers can import from here
 export type {
     SourceSpan,
     ResolvedInterpolation,
@@ -32,21 +29,18 @@ export {
 /**
  * Analyze DSL source code and build registries for argument locations
  * and call expression spans.
- *
- * @param source - The DSL source code to analyze
- * @param schemas - Module schemas to determine which calls to track
- * @returns Analysis result with span registry, interpolation resolution map,
- *          and call site span registry
  */
 export function analyzeSourceSpans(
     source: string,
     schemas: ModuleSchema[],
 ): AnalysisResult {
-    const file = parseDsl(source);
+    const parsed = parseShoreline(source, { recover: true });
+    const lines = new LineIndex(source);
     const { registry, interpolationResolutions } = analyzeArgumentSpans(
-        file,
+        parsed,
         schemas,
+        lines,
     );
-    const callSiteSpans = analyzeCallSiteSpans(file);
+    const callSiteSpans = analyzeCallSiteSpans(parsed, lines);
     return { callSiteSpans, interpolationResolutions, registry };
 }

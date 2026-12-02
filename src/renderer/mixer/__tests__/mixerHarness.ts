@@ -1,9 +1,11 @@
 import type { IRange, editor } from 'monaco-editor';
-import ts from 'typescript';
 import { vi } from 'vitest';
 
-import { parseDsl } from '../../../shared/dsl/ast/parse';
-import { parseTrackLabel } from '../../../shared/dsl/trackLabels';
+import {
+    isTrackStatement,
+    parseShoreline,
+    type TrackStatement,
+} from '@shoreline/lang';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
 import type { ModelAnchors } from '../../app/modelAnchors';
 import { MixerController } from '../MixerController';
@@ -32,15 +34,12 @@ export function track(key: string, over: Partial<VuMeterDef> = {}): VuMeterDef {
 
 /** The offset of the label in `source` naming track `name`, or null. */
 function labelOffset(source: string, name: string): number | null {
-    const file = parseDsl(source);
-    const label = file.statements
-        .filter(ts.isLabeledStatement)
-        .map((st) => st.label)
-        .find((l) => {
-            const parsed = parseTrackLabel(l.text);
-            return !('error' in parsed) && parsed.name === name;
-        });
-    return label ? label.getStart(file) : null;
+    const parsed = parseShoreline(source, { recover: true });
+    const stmt = parsed.program.body.find(
+        (st): st is TrackStatement =>
+            isTrackStatement(st) && st.name.value === name,
+    );
+    return stmt ? stmt.label.start : null;
 }
 
 /**

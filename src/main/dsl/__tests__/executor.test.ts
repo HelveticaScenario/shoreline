@@ -2266,10 +2266,10 @@ describe('script execution environment', () => {
         ).toThrow(/loading WAV files — loaded files stay cached/);
     }, 15_000);
 
-    test('top-level return ends the patch script early', () => {
-        const patch = execPatch('out: $sine("c")\nreturn\nout2: $saw("c")');
-        expect(findModules(patch, '$sine').length).toBe(1);
-        expect(findModules(patch, '$saw').length).toBe(0);
+    test('top-level return is rejected in a patch script', () => {
+        expect(() =>
+            execPatch('out: $sine("c")\nreturn\nout2: $saw("c")'),
+        ).toThrow(/DSL execution error:.*return/i);
     });
 
     test('console is available inside patch scripts', () => {

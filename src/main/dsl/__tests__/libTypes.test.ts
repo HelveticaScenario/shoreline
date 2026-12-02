@@ -5,17 +5,10 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import ts from 'typescript';
+import type { Diagnostic } from 'vscode-languageserver-protocol';
+import { LineIndex } from '@shoreline/lang';
 import schemas from '@modular/core/schemas.json';
 import { buildLibSource } from '../typescriptLibGen';
-import {
-    isImplicitAnyError,
-    patchCompilerOptions,
-} from '../../../shared/dsl/compilerOptions';
-import {
-    type TrackKind,
-    trackLabelChecks,
-    trackLabelView,
-} from '../../../shared/dsl/trackLabelBindings';
 import {
     startServer,
     type TestServer,
@@ -29,12 +22,18 @@ const libSource = buildLibSource(schemas);
 /** Every file but the patch is the same in each program, so each is parsed once. */
 const sharedSourceFiles = new Map<string, ts.SourceFile | undefined>();
 
-/** `patch` compiled with TypeScript 5.9 against the DSL lib. */
+/** `patch` compiled against the DSL lib to check declaration integrity. */
 function programFor(patch: string): ts.Program {
     const options: ts.CompilerOptions = {
-        ...patchCompilerOptions(ts),
+        allowJs: true,
+        allowNonTsExtensions: true,
+        checkJs: true,
         lib: ['lib.esnext.d.ts'],
+        noEmit: true,
+        noImplicitAny: false,
         skipLibCheck: false,
+        strict: true,
+        target: ts.ScriptTarget.ESNext,
     };
     const files = new Map([
         [LIB_FILE, libSource],
@@ -84,35 +83,37 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => server.close());
 
+const diagText = (d: Diagnostic): string =>
+    typeof d.message === 'string' ? d.message : d.message.value;
+
 /** The errors the language server reports in `patch`, as `line: message`. */
 async function patchDiagnostics(patch: string): Promise<string[]> {
     const found = await server.diagnostics(await server.open(patch));
     return found
-        .filter((d) => d.severity === 1 && !isImplicitAnyError(d.code))
-        .map((d) => `${d.range.start.line + 1}: ${d.message}`);
+        .filter((d) => d.severity === 1)
+        .map((d) => `${d.range.start.line + 1}: ${diagText(d)}`);
 }
 
-/** The label checks for `patch`, given the server's answers for it. */
-async function labelChecks(patch: string): Promise<ts.Diagnostic[]> {
+/** The label checks for `patch`, directly from `shoreline-lsp`. */
+async function labelChecks(patch: string): Promise<Diagnostic[]> {
     const uri = await server.open(patch);
-    const view = trackLabelView(ts, patch);
-    const { kinds, taken } = await server.session.trackKinds(
-        uri,
-        view.tracks.map(({ track }) => track.name),
-    );
-    return trackLabelChecks(
-        ts,
-        view,
-        new Map(Object.entries(kinds) as [string, TrackKind][]),
-        (name) => taken.includes(name),
+    return (await server.diagnostics(uri)).filter(
+        (d) => d.source === 'shoreline' && d.severity === 1,
     );
 }
 
 /** `found` as the patch text each one is on. */
-const flagged = (patch: string, found: readonly ts.Diagnostic[]) =>
-    found.map((d) =>
-        patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0)),
-    );
+function flagged(patch: string, found: readonly Diagnostic[]): string[] {
+    const lines = new LineIndex(patch);
+    return found.map((d) => {
+        const start = lines.offsetAt(
+            d.range.start.line,
+            d.range.start.character,
+        );
+        const end = lines.offsetAt(d.range.end.line, d.range.end.character);
+        return patch.slice(start, end);
+    });
+}
 
 describe('generated DSL lib', () => {
     test('declares the collection types cleanly', async () => {
@@ -266,9 +267,7 @@ bass: $saw('c2')
 bass = $sine('c3')
 `),
         ).toEqual([
-            expect.stringContaining(
-                "3: Cannot assign to 'bass' because it is a constant",
-            ),
+            expect.stringContaining("3: Cannot assign to track 'bass'."),
         ]);
     });
 
@@ -429,11 +428,17 @@ pad: $sine('c4').amp($motionFollower(drums)).amp(drums.active)
     });
 
     /** The label checks for `patch`, as the flagged text and message. */
-    const suffixErrors = async (patch: string): Promise<string[]> =>
-        (await labelChecks(patch)).map(
-            (d) =>
-                `${patch.slice(d.start ?? 0, (d.start ?? 0) + (d.length ?? 0))}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`,
-        );
+    const suffixErrors = async (patch: string): Promise<string[]> => {
+        const lines = new LineIndex(patch);
+        return (await labelChecks(patch)).map((d) => {
+            const start = lines.offsetAt(
+                d.range.start.line,
+                d.range.start.character,
+            );
+            const end = lines.offsetAt(d.range.end.line, d.range.end.character);
+            return `${patch.slice(start, end)}: ${diagText(d)}`;
+        });
+    };
 
     test('a suffix naming a group is clean', async () => {
         expect(

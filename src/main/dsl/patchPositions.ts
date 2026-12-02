@@ -1,108 +1,194 @@
+import { generatedPositionFor, TraceMap } from '@jridgewell/trace-mapping';
+import { SpanMap, SpanMapFeature, type SpanMapSegment } from 'typescript-7/ast';
 import {
-    PatchOffsets,
-    type Desugared,
-    type Segment,
-} from '../../shared/dsl/inlineBindings';
+    LineIndex,
+    RuntimePositionMapper,
+    type TrackCallSpan,
+} from '@shoreline/lang';
 import {
     FIRST_LINE_COLUMN_OFFSET,
     type ResolvedInterpolation,
     type SourceSpan,
 } from '../../shared/dsl/spanTypes';
+import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { DSLExecutionResult } from './executor';
 import { ARGUMENT_SPANS_KEY } from './factories';
 import type { ScopeWithLocation } from './GraphBuilder';
 import type { CallSiteKey } from './sourceAnalysisTypes';
-import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 
-/** Offsets at which each line of `text` starts. */
-function lineStarts(text: string): number[] {
-    const starts = [0];
-    for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) {
-        starts.push(i + 1);
-    }
-    return starts;
+export interface PatchPositionsInput {
+    originalSource: string;
+    loweredCode: string;
+    jsCode: string;
+    segments: readonly SpanMapSegment[];
+    trackCallSpans: readonly TrackCallSpan[];
+    sourceMapText?: string;
 }
 
 /**
- * Positions in the text a patch runs as, read back as the patch's own. Line
- * and column pairs are 1-based and take the runtime's form, line 1's columns
- * shifted by `FIRST_LINE_COLUMN_OFFSET`, in both texts.
+ * Positions in the runnable Stage 3 JS a patch executes as, read back as the
+ * Stage 0 `.sl` patch's own via V3 SourceMap + Stage 2b `SpanMap`.
+ * Line/column pairs are 1-based and carry `FIRST_LINE_COLUMN_OFFSET` on line 1.
  */
 export class PatchPositions {
-    private readonly offsets: PatchOffsets;
-    private readonly runLines: number[];
-    private readonly patchLines: number[];
+    private readonly mapper: RuntimePositionMapper;
+    private readonly jsLines: LineIndex;
+    private readonly traceMap: TraceMap | null;
+    private readonly segments: readonly SpanMapSegment[];
+    private readonly originalSource: string;
 
-    constructor(
-        private readonly desugared: Pick<Desugared, 'segments' | 'text'>,
-        private readonly source: string,
-    ) {
-        this.offsets = new PatchOffsets(desugared.segments);
-        this.runLines = lineStarts(desugared.text);
-        this.patchLines = lineStarts(source);
+    constructor(private readonly input: PatchPositionsInput) {
+        this.originalSource = input.originalSource;
+        this.segments = input.segments;
+        this.jsLines = new LineIndex(input.jsCode);
+        this.mapper = new RuntimePositionMapper({
+            loweredCode: input.loweredCode,
+            originalSource: input.originalSource,
+            segments: input.segments,
+            sourceMapText: input.sourceMapText,
+            trackCallSpans: input.trackCallSpans,
+        });
+        this.traceMap = input.sourceMapText
+            ? new TraceMap(input.sourceMapText)
+            : null;
     }
 
-    /** Whether the patch runs as written, so every position is already its own. */
+    /** Whether the patch runs verbatim with no source map or rewrite. */
     get identity(): boolean {
-        return this.desugared.text === this.source;
-    }
-
-    /**
-     * The patch offset `offset` reads as. Text written for the patch reads as
-     * the patch text it stands before: a hoisted `const` as its name.
-     */
-    offset(offset: number): number {
-        const copied = this.offsets.spanToPatch(offset, offset);
-        if (copied) {
-            return copied.start;
-        }
-        const next = this.desugared.segments.find(
-            (s: Segment) => s.source !== null && s.start >= offset,
+        return (
+            !this.traceMap &&
+            this.input.jsCode === this.input.originalSource &&
+            this.input.loweredCode === this.input.originalSource
         );
-        return next?.source ?? this.source.length;
     }
 
-    /** The patch span `[start, end)` reads as, never shorter than empty. */
+    /** Maps a Stage 3 JS UTF-16 offset back to a Stage 0 `.sl` offset. */
+    offset(jsOffset: number): number {
+        const clamped = Math.max(
+            0,
+            Math.min(jsOffset, this.input.jsCode.length),
+        );
+        if (this.traceMap) {
+            const pos = this.jsLines.positionAt(clamped);
+            const mapped = this.mapper.mapRuntimePositionToPatch(
+                pos.line + 1,
+                pos.character + 1,
+            );
+            return mapped ? mapped.offset : this.originalSource.length;
+        }
+        const mapped = this.mapper.loweredOffsetToPatch(clamped);
+        if (mapped) {
+            return mapped.offset;
+        }
+        // Synthetic text before a copied segment resolves to that segment's start.
+        for (const seg of this.segments) {
+            if (
+                seg.features !== SpanMapFeature.None &&
+                seg.virtualStart >= clamped
+            ) {
+                return seg.originalStart;
+            }
+        }
+        return this.originalSource.length;
+    }
+
+    /** Maps a Stage 3 JS `[start, end)` span back to Stage 0 `.sl`. */
     span(start: number, end: number): { start: number; end: number } {
-        const copied = this.offsets.spanToPatch(start, end);
-        if (copied) {
-            return copied;
+        if (!this.traceMap) {
+            const s = this.mapper.spanMap.virtualToOriginalPosition(start);
+            const e =
+                end > start
+                    ? this.mapper.spanMap.virtualToOriginalPosition(end - 1)
+                    : s;
+            if (!SpanMap.isNone(s.fidelity) && !SpanMap.isNone(e.fidelity)) {
+                const origEnd = end > start ? e.position + 1 : s.position;
+                return {
+                    end: Math.max(s.position, origEnd),
+                    start: s.position,
+                };
+            }
+            const from = this.offset(start);
+            let maxEnd = from;
+            for (const seg of this.segments) {
+                if (
+                    seg.features !== SpanMapFeature.None &&
+                    seg.virtualEnd > start &&
+                    seg.virtualStart < end
+                ) {
+                    const segEnd = Math.min(seg.virtualEnd, end);
+                    const delta = segEnd - seg.virtualStart;
+                    maxEnd = Math.max(maxEnd, seg.originalStart + delta);
+                }
+            }
+            return { end: maxEnd, start: from };
         }
         const from = this.offset(start);
-        const runs = this.offsets.copiedIn(start, end);
-        const last = runs.at(-1);
-        return {
-            end: last ? Math.max(from, last.source + last.length) : from,
-            start: from,
-        };
+        const to = end > start ? this.offset(end - 1) + 1 : from;
+        return { end: Math.max(from, to), start: from };
     }
 
-    /** The patch's line and column for a runtime line and column. */
+    /** Maps a 1-based runtime `(line, column)` (with line-1 offset) back to `.sl`. */
     location(line: number, column: number): { line: number; column: number } {
-        const runOffset =
-            (this.runLines[line - 1] ?? this.desugared.text.length) +
-            column -
-            1 -
-            (line === 1 ? FIRST_LINE_COLUMN_OFFSET : 0);
-        const offset = this.offset(Math.max(runOffset, 0));
-        let patchLine = 0;
-        while (
-            patchLine + 1 < this.patchLines.length &&
-            this.patchLines[patchLine + 1] <= offset
-        ) {
-            patchLine++;
+        const colNoShift = column - (line === 1 ? FIRST_LINE_COLUMN_OFFSET : 0);
+        const mapped = this.mapper.mapRuntimePositionToPatch(
+            Math.max(1, line),
+            Math.max(1, colNoShift),
+        );
+        if (mapped) {
+            return {
+                column:
+                    mapped.column +
+                    (mapped.line === 1 ? FIRST_LINE_COLUMN_OFFSET : 0),
+                line: mapped.line,
+            };
         }
+        const jsOffset = this.jsLines.offsetAt(
+            Math.max(0, line - 1),
+            Math.max(0, colNoShift - 1),
+        );
+        const origOffset = this.offset(jsOffset);
+        const pos = this.mapper.originalLines.positionAt(origOffset);
+        const patchLine = pos.line + 1;
         return {
             column:
-                offset -
-                this.patchLines[patchLine] +
+                pos.character +
                 1 +
-                (patchLine === 0 ? FIRST_LINE_COLUMN_OFFSET : 0),
-            line: patchLine + 1,
+                (patchLine === 1 ? FIRST_LINE_COLUMN_OFFSET : 0),
+            line: patchLine,
         };
     }
 
-    /** The patch's line for a runtime line, as an error message names it. */
+    /** Maps a Stage 2b lowered TS offset forward to a 1-based runtime `(line, column)`. */
+    runtimeLocationForLoweredOffset(tsOffset: number): {
+        line: number;
+        column: number;
+    } {
+        const pos = this.mapper.loweredLines.positionAt(tsOffset);
+        if (this.traceMap && this.traceMap.sources[0]) {
+            const gen = generatedPositionFor(this.traceMap, {
+                column: pos.character,
+                line: pos.line + 1,
+                source: this.traceMap.sources[0],
+            });
+            if (gen.line !== null && gen.column !== null) {
+                return {
+                    column:
+                        gen.column +
+                        1 +
+                        (gen.line === 1 ? FIRST_LINE_COLUMN_OFFSET : 0),
+                    line: gen.line,
+                };
+            }
+        }
+        const line = pos.line + 1;
+        return {
+            column:
+                pos.character + 1 + (line === 1 ? FIRST_LINE_COLUMN_OFFSET : 0),
+            line,
+        };
+    }
+
+    /** Maps a runtime line number back to the `.sl` line number. */
     line(line: number): number {
         return this.location(
             line,
@@ -114,10 +200,8 @@ export class PatchPositions {
 type Location = { line: number; column: number };
 
 /**
- * `result`, which the patch's desugared text produced, with every position it
- * reports read back as the patch's own: module, control, scope, meter, EQ,
- * keyframes, piano roll, preview and output-choice locations, call-site keys and lines, argument
- * spans baked into module params, and interpolation spans.
+ * Rewrites every runtime position in `result` back into Stage 0 `.sl`
+ * coordinates via `positions`.
  */
 export function readAsPatch(
     result: DSLExecutionResult,
@@ -126,7 +210,6 @@ export function readAsPatch(
     if (positions.identity) {
         return result;
     }
-    // Locations are shared between fields, so each moves once.
     const moved = new WeakSet<Location>();
     const move = (location: Location | undefined) => {
         if (location && !moved.has(location)) {
@@ -144,7 +227,6 @@ export function readAsPatch(
     };
     const span = (s: SourceSpan) => {
         const at = positions.span(s.start, s.end);
-        // `{0, 0}` marks a value without a span.
         return s.start === 0 && s.end === 0 ? s : at;
     };
     const interpolations = (list: readonly ResolvedInterpolation[]) =>
@@ -184,6 +266,43 @@ export function readAsPatch(
     for (const meter of (result.patch.vuMeters ?? []) as VuMeterDef[]) {
         move(meter.sourceLocation);
     }
+    const remapValueSpans = (value: unknown): void => {
+        if (!value || typeof value !== 'object') {
+            return;
+        }
+        if (Array.isArray(value)) {
+            for (const item of value) {
+                remapValueSpans(item);
+            }
+            return;
+        }
+        const obj = value as Record<string, unknown>;
+        if (
+            obj.argument_span &&
+            typeof obj.argument_span === 'object' &&
+            'start' in obj.argument_span &&
+            'end' in obj.argument_span
+        ) {
+            obj.argument_span = span(obj.argument_span as SourceSpan);
+        }
+        if (Array.isArray(obj.argument_spans)) {
+            obj.argument_spans = obj.argument_spans.map((s) =>
+                s && typeof s === 'object' && 'start' in s && 'end' in s
+                    ? span(s as SourceSpan)
+                    : s,
+            );
+        }
+        for (const [k, v] of Object.entries(obj)) {
+            if (
+                k !== ARGUMENT_SPANS_KEY &&
+                k !== 'argument_span' &&
+                k !== 'argument_spans'
+            ) {
+                remapValueSpans(v);
+            }
+        }
+    };
+
     for (const module of result.patch.modules) {
         const params = module.params as Record<string, unknown>;
         const spans = params[ARGUMENT_SPANS_KEY] as
@@ -193,6 +312,7 @@ export function readAsPatch(
                 Object.entries(spans).map(([name, s]) => [name, span(s)]),
             );
         }
+        remapValueSpans(params);
     }
     const lineOf = (line: number) => positions.line(line);
     return {
@@ -226,14 +346,13 @@ export function messageAsPatch(
     }
     return message.replace(
         /\bat line (\d+)(, column (\d+))?|\(line (\d+)\)/g,
-        (text, atLine, withColumn, column, inParens) => {
+        (_text, atLine, withColumn, column, inParens) => {
             if (inParens !== undefined) {
                 return `(line ${positions.line(Number(inParens))})`;
             }
             if (withColumn === undefined) {
                 return `at line ${positions.line(Number(atLine))}`;
             }
-            // An editor column: line 1's is not shifted.
             const line = Number(atLine);
             const shift = (l: number) =>
                 l === 1 ? FIRST_LINE_COLUMN_OFFSET : 0;

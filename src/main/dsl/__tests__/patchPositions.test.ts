@@ -1,18 +1,29 @@
-import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
-import { desugarInlineBindings } from '../../../shared/dsl/inlineBindings';
+import { lowerShoreline, parseShoreline } from '@shoreline/lang';
 import { FIRST_LINE_COLUMN_OFFSET } from '../../../shared/dsl/spanTypes';
 import { PatchPositions } from '../patchPositions';
 
-const positionsOf = (source: string) =>
-    new PatchPositions(desugarInlineBindings(ts, source), source);
+function positionsOf(source: string) {
+    const parsed = parseShoreline(source, { recover: true });
+    const lowered = lowerShoreline(parsed, 'runtime');
+    return {
+        lowered,
+        positions: new PatchPositions({
+            jsCode: lowered.code,
+            loweredCode: lowered.code,
+            originalSource: source,
+            segments: lowered.segments,
+            trackCallSpans: lowered.trackCallSpans,
+        }),
+    };
+}
 
 describe('PatchPositions', () => {
     const source = 'out: $sine(seq := $`c e`).amp($perc(seq))';
-    const positions = positionsOf(source);
-    const run = 'const seq = $`c e`;\nout: $sine(seq).amp($perc(seq))';
+    const { lowered, positions } = positionsOf(source);
+    const run = lowered.code;
 
-    test('the patch runs hoisted', () => {
+    test('the patch runs lowered', () => {
         expect(positions.identity).toBe(false);
     });
 
@@ -25,8 +36,9 @@ describe('PatchPositions', () => {
         );
     });
 
-    test("a hoisted const reads as its binding's name", () => {
-        expect(positions.offset(0)).toBe(source.indexOf('seq'));
+    test('a hoisted let binding reads as its binding name', () => {
+        const declOffset = run.indexOf('seq');
+        expect(positions.offset(declOffset)).toBe(source.indexOf('seq'));
     });
 
     test('a span keeps its patch text', () => {
@@ -36,26 +48,31 @@ describe('PatchPositions', () => {
     });
 
     test('a runtime line and column read as the patch line and column', () => {
-        const column = run.split('\n')[1].indexOf('$perc') + 1;
-        expect(positions.location(2, column)).toEqual({
+        const runLines = run.split('\n');
+        const percLineIdx = runLines.findIndex((l) => l.includes('$perc'));
+        const percCol = runLines[percLineIdx].indexOf('$perc') + 1;
+        const shift = percLineIdx === 0 ? FIRST_LINE_COLUMN_OFFSET : 0;
+        expect(positions.location(percLineIdx + 1, percCol + shift)).toEqual({
             column: source.indexOf('$perc') + 1 + FIRST_LINE_COLUMN_OFFSET,
-            line: 1,
-        });
-        expect(
-            positions.location(1, 1 + FIRST_LINE_COLUMN_OFFSET + 12),
-        ).toEqual({
-            column: source.indexOf('$`c e`') + 1 + FIRST_LINE_COLUMN_OFFSET,
             line: 1,
         });
     });
 
     test('a later line keeps its own column', () => {
-        const later = positionsOf("$sine(a := 1)\n  out: $saw('c3')");
-        // Runs as `const a = 1;\n$sine(a)\n  out: $saw('c3')`.
-        expect(later.location(3, 8)).toEqual({ column: 8, line: 2 });
+        const src = "$sine(a := 1)\n  $saw('c3')";
+        const { lowered: l2, positions: p2 } = positionsOf(src);
+        const lines = l2.code.split('\n');
+        const sawLine = lines.findIndex((l) => l.includes('$saw'));
+        const sawCol = lines[sawLine].indexOf('$saw') + 1;
+        expect(p2.location(sawLine + 1, sawCol)).toEqual({
+            column: 3,
+            line: 2,
+        });
     });
 
-    test('a patch without bindings is the identity', () => {
-        expect(positionsOf("out: $sine('c3')").identity).toBe(true);
+    test('a plain patch without labels or bindings is the identity', () => {
+        expect(positionsOf("const x = $sine('c3')").positions.identity).toBe(
+            true,
+        );
     });
 });

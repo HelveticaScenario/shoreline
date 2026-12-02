@@ -16,9 +16,9 @@ import { execFileSync } from 'child_process';
 // if (process.env.APPLE_ID && process.env.APPLE_PASSWORD && process.env.APPLE_TEAM_ID) {
 
 /**
- * What the patch language server needs at run time, which the Vite plugin
- * leaves out of the package: the TypeScript 7 server binary for the target,
- * and TypeScript's declaration files, which the refactors in main read.
+ * Copies the target platform's TypeScript 7 native `tsc` binary into the
+ * packaged app (`app.asar.unpacked` via `unpackDir`) so `shoreline-lsp` can
+ * spawn `tsc --lsp --stdio` without any TypeScript 5.9 runtime dependency.
  */
 function copyLanguageServer(
     buildPath: string,
@@ -39,16 +39,6 @@ function copyLanguageServer(
         console.warn(
             `[forge] ${binary} is not installed; the patch language server will not run in this build.`,
         );
-    }
-    const libs = path.join('node_modules', 'typescript', 'lib');
-    fs.mkdirSync(path.join(buildPath, libs), { recursive: true });
-    for (const file of fs.readdirSync(path.join(__dirname, libs))) {
-        if (/^lib\..*\.d\.ts$|^lib\.d\.ts$/.test(file)) {
-            fs.copyFileSync(
-                path.join(__dirname, libs, file),
-                path.join(buildPath, libs, file),
-            );
-        }
     }
 }
 
@@ -277,6 +267,38 @@ const config: ForgeConfig = {
                 }
             }
         },
+        postPackage: async (_config, options) => {
+            if (
+                options.platform !== 'darwin' ||
+                !config.packagerConfig?.osxSign
+            ) {
+                return;
+            }
+            for (const outputPath of options.outputPaths) {
+                const unpackedRoot = path.join(
+                    outputPath,
+                    'Shoreline.app',
+                    'Contents',
+                    'Resources',
+                    'app.asar.unpacked',
+                    'node_modules',
+                    '@typescript',
+                );
+                if (!fs.existsSync(unpackedRoot)) {
+                    continue;
+                }
+                for (const dir of fs.readdirSync(unpackedRoot)) {
+                    const tscBin = path.join(unpackedRoot, dir, 'lib', 'tsc');
+                    if (fs.existsSync(tscBin)) {
+                        execFileSync('codesign', [
+                            '--verify',
+                            '--strict',
+                            tscBin,
+                        ]);
+                    }
+                }
+            }
+        },
     },
     makers: [
         new MakerSquirrel({
@@ -325,6 +347,11 @@ const config: ForgeConfig = {
                 {
                     entry: 'src/main/main.ts',
                     config: 'vite.main.config.mts',
+                    target: 'main',
+                },
+                {
+                    entry: 'src/lsp/entry.ts',
+                    config: 'vite.lsp.config.mts',
                     target: 'main',
                 },
                 {

@@ -62,7 +62,7 @@ import { isPatternPayload, patternSignal } from './patterns';
 import { signalRootOf, carrySignalRoot, setSignalRoot } from './signalRoots';
 import { isPlainObject } from './plainObject';
 import { trackGates } from '../../shared/dsl/trackGates';
-import { trackNameKey } from '../../shared/dsl/trackLabels';
+import { trackNameKey } from '@shoreline/lang';
 import {
     assertSignalGroupsTopLevelOnly,
     expandSignalGroups,

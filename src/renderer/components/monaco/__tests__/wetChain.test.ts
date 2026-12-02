@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { formatDsl } from '../formattingProvider';
+import { formatDsl } from '../../../../lsp/lspHelpers';
 
 describe('wetChain', () => {
     test('keeps .wet on the line of the call it mixes against', async () => {

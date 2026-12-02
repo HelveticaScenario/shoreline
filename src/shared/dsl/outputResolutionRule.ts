@@ -61,14 +61,6 @@ export function elementSlot(slot: string, index: number): string {
     return `${slot}.${index}`;
 }
 
-/** The slot of the array that element slot `slot` belongs to, if it is one. */
-export function arraySlotOf(slot: string): string | undefined {
-    const dot = slot.lastIndexOf('.');
-    return dot !== -1 && /^\d+$/.test(slot.slice(dot + 1))
-        ? slot.slice(0, dot)
-        : undefined;
-}
-
 /** The slot of a chain method's argument `index`. */
 export function argumentSlot(index: number): string {
     return String(index);

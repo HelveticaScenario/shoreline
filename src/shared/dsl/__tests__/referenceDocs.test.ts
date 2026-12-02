@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import referenceCategories from '@modular/core/referenceCategories.json';
 import schemas from '@modular/core/schemas.json';
 import { buildLibSource } from '../../../main/dsl/typescriptLibGen';
-import { formatDsl } from '../../../renderer/components/monaco/formattingProvider';
+import { formatDsl } from '../../../lsp/lspHelpers';
 import { dslModules } from '../dslModuleDocs';
 import { GLOBAL_ENTRIES } from '../globalDocs';
 import type { DocContent } from '../referenceDocs';

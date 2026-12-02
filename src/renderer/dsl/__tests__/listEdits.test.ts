@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import ts from 'typescript';
 
+import {
+    isIdentifier,
+    isNode,
+    parseShoreline,
+    walkAst,
+    type ParseResult,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import {
     appendArgument,
     appendArrayElement,
@@ -18,32 +25,22 @@ const LAYOUT: CodeStyle = {
     useTabs: false,
 };
 
-function parse(source: string): ts.SourceFile {
-    return ts.createSourceFile(
-        'patch.js',
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        ts.ScriptKind.JS,
-    );
+function parse(source: string): ParseResult {
+    return parseShoreline(source, { recover: true });
 }
 
-function first<T extends ts.Node>(
-    file: ts.SourceFile,
-    is: (node: ts.Node) => node is T,
-): T {
-    let found: T | undefined;
-    const visit = (node: ts.Node) => {
-        if (!found && is(node)) {
+function first(parsed: ParseResult, type: string): ShorelineNode {
+    let found: ShorelineNode | undefined;
+    walkAst(parsed.program, (node) => {
+        if (!found && node.type === type) {
             found = node;
+            return false;
         }
-        ts.forEachChild(node, visit);
-    };
-    visit(file);
+    });
     return found!;
 }
 
-/** The source after `edit`, with the appended element marked `«…»`. */
+/** The source after `edit`, verifying `elementOffset` points at `element`. */
 function applied(source: string, edit: ListEdit | null, element: string) {
     expect(edit).not.toBeNull();
     const out =
@@ -57,11 +54,11 @@ function applied(source: string, edit: ListEdit | null, element: string) {
 
 describe('appendObjectProperty', () => {
     const add = (source: string, prop = 'b: 2') => {
-        const file = parse(source);
-        const obj = first(file, ts.isObjectLiteralExpression);
+        const parsed = parse(source);
+        const obj = first(parsed, 'ObjectExpression');
         return applied(
             source,
-            appendObjectProperty(file, obj, prop, LAYOUT),
+            appendObjectProperty(parsed, obj, prop, LAYOUT),
             prop,
         );
     };
@@ -91,27 +88,27 @@ describe('appendObjectProperty', () => {
 
 describe('appendArgument', () => {
     const add = (source: string, text = 'x') => {
-        const file = parse(source);
-        const call = first(file, ts.isCallExpression);
-        return applied(source, appendArgument(file, call, text), text);
+        const parsed = parse(source);
+        const call = first(parsed, 'CallExpression');
+        return applied(source, appendArgument(parsed, call, text), text);
     };
 
     test('appends to the call named, not an outer call of its chain', () => {
         const source = `a.f(1,,).g()`;
-        const file = parse(source);
-        let inner: ts.CallExpression | undefined;
-        const visit = (node: ts.Node) => {
+        const parsed = parse(source);
+        let inner: ShorelineNode | undefined;
+        walkAst(parsed.program, (node) => {
             if (
-                ts.isCallExpression(node) &&
-                ts.isPropertyAccessExpression(node.expression) &&
-                node.expression.name.text === 'f'
+                node.type === 'CallExpression' &&
+                isNode(node.callee) &&
+                node.callee.type === 'MemberExpression' &&
+                isIdentifier(node.callee.property) &&
+                node.callee.property.name === 'f'
             ) {
                 inner = node;
             }
-            ts.forEachChild(node, visit);
-        };
-        visit(file);
-        expect(applied(source, appendArgument(file, inner!, 'x'), 'x')).toBe(
+        });
+        expect(applied(source, appendArgument(parsed, inner!, 'x'), 'x')).toBe(
             `a.f(1, x).g()`,
         );
     });
@@ -129,13 +126,13 @@ describe('appendArgument', () => {
 describe('appendObjectArgument', () => {
     test('hugs the object when it does not fit', () => {
         const source = `f(1)`;
-        const file = parse(source);
+        const parsed = parse(source);
         const prop = 'a'.repeat(80);
         const out = applied(
             source,
             appendObjectArgument(
-                file,
-                first(file, ts.isCallExpression),
+                parsed,
+                first(parsed, 'CallExpression'),
                 prop,
                 LAYOUT,
             ),
@@ -146,12 +143,12 @@ describe('appendObjectArgument', () => {
 
     test('measures and indents by the object line in an expanded call', () => {
         const add = (source: string, prop: string) => {
-            const file = parse(source);
+            const parsed = parse(source);
             return applied(
                 source,
                 appendObjectArgument(
-                    file,
-                    first(file, ts.isCallExpression),
+                    parsed,
+                    first(parsed, 'CallExpression'),
                     prop,
                     LAYOUT,
                 ),
@@ -170,14 +167,10 @@ describe('appendObjectArgument', () => {
 
 describe('appendArrayElement', () => {
     const add = (source: string) => {
-        const file = parse(source);
+        const parsed = parse(source);
         return applied(
             source,
-            appendArrayElement(
-                file,
-                first(file, ts.isArrayLiteralExpression),
-                'x',
-            ),
+            appendArrayElement(parsed, first(parsed, 'ArrayExpression'), 'x'),
             'x',
         );
     };
@@ -194,22 +187,22 @@ describe('appendArrayElement', () => {
 describe('a literal without its closing bracket', () => {
     test('takes no appended property or element', () => {
         const objFile = parse('f({ a: 1\nconst x = 2');
-        const obj = first(objFile, ts.isObjectLiteralExpression);
+        const obj = first(objFile, 'ObjectExpression');
         expect(appendObjectProperty(objFile, obj, 'b: 2', LAYOUT)).toBeNull();
         const arrFile = parse('f([1, 2\nconst x = 2');
-        const arr = first(arrFile, ts.isArrayLiteralExpression);
+        const arr = first(arrFile, 'ArrayExpression');
         expect(appendArrayElement(arrFile, arr, '3')).toBeNull();
     });
 
     test('is told apart from a nested literal that is closed', () => {
         const objFile = parse('f({ a: { b: 1 }');
-        const obj = first(objFile, ts.isObjectLiteralExpression);
+        const obj = first(objFile, 'ObjectExpression');
         expect(appendObjectProperty(objFile, obj, 'z: 9', LAYOUT)).toBeNull();
         const arrFile = parse('f([[1, 2]');
-        const arr = first(arrFile, ts.isArrayLiteralExpression);
+        const arr = first(arrFile, 'ArrayExpression');
         expect(appendArrayElement(arrFile, arr, '9')).toBeNull();
         const indexFile = parse('f([1, x[0]');
-        const indexed = first(indexFile, ts.isArrayLiteralExpression);
+        const indexed = first(indexFile, 'ArrayExpression');
         expect(appendArrayElement(indexFile, indexed, '9')).toBeNull();
     });
 });

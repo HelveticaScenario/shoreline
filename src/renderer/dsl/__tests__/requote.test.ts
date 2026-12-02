@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import schemas from '@modular/core/schemas.json';
 import type { ModuleSchema } from '@modular/core';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
-import { formatDsl } from '../../components/monaco/formattingProvider';
+import { formatDsl } from '../../../lsp/lspHelpers';
 import { DEFAULT_PATCH } from '../../app/buffers';
 import { GLOBAL_ENTRIES } from '../../../shared/dsl/globalDocs';
 import { TYPE_DOCS } from '../../../shared/dsl/typeDocs';

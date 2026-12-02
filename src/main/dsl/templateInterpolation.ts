@@ -8,65 +8,91 @@
  * not the text it prints, so nothing inside it can be redirected, nor inside
  * a const template that interpolates one.
  */
-import ts from 'typescript';
-
-import { constInitializerOf } from '../../shared/dsl/ast/consts';
-import { signedNumericLiteral } from '../../shared/dsl/ast/literals';
+import {
+    constInitializerOf,
+    isIdentifier,
+    isNode,
+    signedNumericLiteral,
+    stringLiteral,
+    type Identifier,
+    type Program,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import type {
     ResolvedInterpolation,
     SourceSpan,
 } from '../../shared/dsl/spanTypes';
 
-/** String, numeric (signed or not), template, array and object literals:
- *  the argument forms whose spans are recorded. */
-export function isTrackableLiteral(node: ts.Node): boolean {
+interface TemplateQuasi {
+    value: { cooked?: string | null; raw: string };
+}
+
+function isInterpolatedTemplate(node: ShorelineNode): boolean {
     return (
-        ts.isStringLiteral(node) ||
-        signedNumericLiteral(node) !== null ||
-        ts.isNoSubstitutionTemplateLiteral(node) ||
-        ts.isTemplateExpression(node) ||
-        ts.isArrayLiteralExpression(node) ||
-        ts.isObjectLiteralExpression(node)
+        node.type === 'TemplateLiteral' &&
+        Array.isArray(node.expressions) &&
+        node.expressions.length > 0 &&
+        Array.isArray(node.quasis)
     );
 }
 
-export function spanOf(node: ts.Node, file: ts.SourceFile): SourceSpan {
-    return { end: node.getEnd(), start: node.getStart(file) };
+function quasiText(quasi: TemplateQuasi): string {
+    return quasi.value.cooked ?? quasi.value.raw;
+}
+
+/** String, numeric (signed or not), template, array and object literals:
+ *  the argument forms whose spans are recorded. */
+export function isTrackableLiteral(node: ShorelineNode): boolean {
+    return (
+        stringLiteral(node, true) !== null ||
+        signedNumericLiteral(node) !== null ||
+        node.type === 'TemplateLiteral' ||
+        node.type === 'ArrayExpression' ||
+        node.type === 'ObjectExpression'
+    );
+}
+
+export function spanOf(node: ShorelineNode): SourceSpan {
+    return { end: node.end, start: node.start };
 }
 
 /** The literal the const an identifier refers to holds, or null when it
  *  refers to no const, or to one whose value is not a trackable literal. */
-export function constLiteralOf(id: ts.Identifier): ts.Expression | null {
-    const init = constInitializerOf(id);
+export function constLiteralOf(
+    program: Program,
+    id: Identifier,
+): ShorelineNode | null {
+    const init = constInitializerOf(program, id);
     return init && isTrackableLiteral(init) ? init : null;
 }
 
 /** Length of the string a literal evaluates to, or null when the source
  *  alone cannot tell. */
 function evaluatedLength(
-    node: ts.Node,
-    file: ts.SourceFile,
+    node: ShorelineNode,
+    program: Program,
     visited = new Set<string>(),
 ): number | null {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-        return node.text.length;
+    const str = stringLiteral(node, true);
+    if (str !== null) {
+        return str.length;
     }
-    const number = signedNumericLiteral(node);
-    if (number) {
-        // The number as a template prints it: `0x10` interpolates as `16`.
-        const value = Number(number.literal.text);
-        return String(number.sign === '-' ? -value : value).length;
+    const num = signedNumericLiteral(node);
+    if (num !== null) {
+        return String(num).length;
     }
-    if (!ts.isTemplateExpression(node)) {
+    if (!isInterpolatedTemplate(node)) {
         return null;
     }
-    let total = node.head.text.length;
-    for (const span of node.templateSpans) {
-        const length = interpolatedLength(span.expression, file, visited);
+    const quasis = node.quasis as TemplateQuasi[];
+    const expressions = node.expressions as ShorelineNode[];
+    let total = quasiText(quasis[0]).length;
+    for (let i = 0; i < expressions.length; i++) {
+        const length = interpolatedLength(expressions[i], program, visited);
         if (length === null) {
             return null;
         }
-        total += length + span.literal.text.length;
+        total += length + quasiText(quasis[i + 1]).length;
     }
     return total;
 }
@@ -74,21 +100,21 @@ function evaluatedLength(
 /** Length of what an interpolated expression evaluates to: a const literal
  *  (guarding circular references), or a literal written in place. */
 function interpolatedLength(
-    expr: ts.Expression,
-    file: ts.SourceFile,
+    expr: ShorelineNode,
+    program: Program,
     visited: Set<string>,
 ): number | null {
-    if (ts.isIdentifier(expr)) {
-        const literal = constLiteralOf(expr);
-        if (visited.has(expr.text) || !literal) {
+    if (isIdentifier(expr)) {
+        const literal = constLiteralOf(program, expr);
+        if (visited.has(expr.name) || !literal) {
             return null;
         }
-        visited.add(expr.text);
-        const length = evaluatedLength(literal, file, visited);
-        visited.delete(expr.text);
+        visited.add(expr.name);
+        const length = evaluatedLength(literal, program, visited);
+        visited.delete(expr.name);
         return length;
     }
-    return evaluatedLength(expr, file, visited);
+    return evaluatedLength(expr, program, visited);
 }
 
 /**
@@ -97,16 +123,17 @@ function interpolatedLength(
  * when every one of its interpolations redirects in turn.
  */
 function redirectable(
-    literal: ts.Expression,
+    literal: ShorelineNode,
     nested: ResolvedInterpolation[] | null,
 ): boolean {
-    if (signedNumericLiteral(literal)) {
+    if (signedNumericLiteral(literal) !== null) {
         return false;
     }
-    return (
-        !ts.isTemplateExpression(literal) ||
-        nested?.length === literal.templateSpans.length
-    );
+    if (!isInterpolatedTemplate(literal)) {
+        return true;
+    }
+    const expressions = literal.expressions as ShorelineNode[];
+    return nested?.length === expressions.length;
 }
 
 /**
@@ -116,27 +143,32 @@ function redirectable(
  * wrong; the ones before it are kept. Null when nothing resolves.
  */
 export function resolveInterpolations(
-    node: ts.Node,
-    file: ts.SourceFile,
+    node: ShorelineNode,
+    program: Program,
 ): ResolvedInterpolation[] | null {
-    if (!ts.isTemplateExpression(node)) {
+    if (!isInterpolatedTemplate(node)) {
         return null;
     }
+    const quasis = node.quasis as TemplateQuasi[];
+    const expressions = node.expressions as ShorelineNode[];
     const resolutions: ResolvedInterpolation[] = [];
     const settled = () => (resolutions.length > 0 ? resolutions : null);
-    let offset = node.head.text.length;
-    for (const span of node.templateSpans) {
-        const expr = span.expression;
-        if (ts.isIdentifier(expr)) {
-            const literal = constLiteralOf(expr);
-            const length = literal ? evaluatedLength(literal, file) : null;
+    let offset = quasiText(quasis[0]).length;
+    for (let i = 0; i < expressions.length; i++) {
+        const expr = expressions[i];
+        if (!isNode(expr)) {
+            return settled();
+        }
+        if (isIdentifier(expr)) {
+            const literal = constLiteralOf(program, expr);
+            const length = literal ? evaluatedLength(literal, program) : null;
             if (!literal || length === null) {
                 return settled();
             }
-            const nested = resolveInterpolations(literal, file);
+            const nested = resolveInterpolations(literal, program);
             if (redirectable(literal, nested)) {
                 resolutions.push({
-                    constLiteralSpan: spanOf(literal, file),
+                    constLiteralSpan: spanOf(literal),
                     evaluatedLength: length,
                     evaluatedStart: offset,
                     nestedResolutions: nested ?? undefined,
@@ -144,13 +176,13 @@ export function resolveInterpolations(
             }
             offset += length;
         } else {
-            const length = interpolatedLength(expr, file, new Set());
+            const length = interpolatedLength(expr, program, new Set());
             if (length === null) {
                 return settled();
             }
             offset += length;
         }
-        offset += span.literal.text.length;
+        offset += quasiText(quasis[i + 1]).length;
     }
     return settled();
 }

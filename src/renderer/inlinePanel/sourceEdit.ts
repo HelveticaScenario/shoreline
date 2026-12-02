@@ -2,10 +2,17 @@
  * Shared pieces of the inline panels' source edits: finding a module call by
  * the offset of its callee, and rewriting literals inside it.
  */
-import ts from 'typescript';
+import {
+    isIdentifier,
+    isNode,
+    propertyName,
+    signedNumericLiteral,
+    stringLiteral,
+    walkAst,
+    type ParseResult,
+    type ShorelineNode,
+} from '@shoreline/lang';
 
-import { signedNumericLiteral } from '../../shared/dsl/ast/literals';
-import { propertyName } from '../../shared/dsl/ast/names';
 import {
     type CodeStyle,
     type ListEdit,
@@ -37,42 +44,50 @@ export type SourceEditResult<Skipped> =
  * or the method of a `.method(...)` chain, `name` without its `$`.
  */
 export function findCallAt(
-    sf: ts.SourceFile,
+    parsed: ParseResult,
     anchor: number,
     name: string,
-): ts.CallExpression | null {
+): ShorelineNode | null {
     const method = name.slice(1);
-    let found: ts.CallExpression | null = null;
-    const visit = (node: ts.Node): void => {
-        if (found || anchor < node.getFullStart() || anchor > node.getEnd()) {
-            return;
+    let found: ShorelineNode | null = null;
+    walkAst(parsed.program, (node) => {
+        if (found || anchor < node.start || anchor > node.end) {
+            return false;
         }
-        if (
-            ts.isCallExpression(node) &&
-            ((ts.isIdentifier(node.expression) &&
-                node.expression.text === name &&
-                node.expression.getStart(sf) === anchor) ||
-                (ts.isPropertyAccessExpression(node.expression) &&
-                    node.expression.name.text === method &&
-                    node.expression.name.getStart(sf) === anchor))
-        ) {
-            found = node;
-            return;
+        if (node.type === 'CallExpression' && isNode(node.callee)) {
+            const callee = node.callee;
+            const directMatch =
+                isIdentifier(callee) &&
+                callee.name === name &&
+                callee.start === anchor;
+            const memberMatch =
+                callee.type === 'MemberExpression' &&
+                callee.computed === false &&
+                isIdentifier(callee.property) &&
+                callee.property.name === method &&
+                callee.property.start === anchor;
+            if (directMatch || memberMatch) {
+                found = node;
+                return false;
+            }
         }
-        ts.forEachChild(node, visit);
-    };
-    visit(sf);
+    });
     return found;
 }
 
 export function findProperty(
-    obj: ts.ObjectLiteralExpression,
+    obj: ShorelineNode,
     name: string,
-): ts.ObjectLiteralElementLike | null {
+): ShorelineNode | null {
+    if (!Array.isArray(obj.properties)) {
+        return null;
+    }
     for (const p of obj.properties) {
         if (
-            (ts.isPropertyAssignment(p) ||
-                ts.isShorthandPropertyAssignment(p)) &&
+            isNode(p) &&
+            p.type === 'Property' &&
+            p.kind === 'init' &&
+            p.method !== true &&
             propertyName(p) === name
         ) {
             return p;
@@ -81,10 +96,20 @@ export function findProperty(
     return null;
 }
 
-export function isRewritableLiteral(node: ts.Expression): boolean {
+/** True when `prop` is a non-shorthand `key: value` object property. */
+export function isAssignedProperty(prop: ShorelineNode): boolean {
     return (
-        ts.isStringLiteral(node) ||
-        ts.isNoSubstitutionTemplateLiteral(node) ||
+        prop.type === 'Property' &&
+        prop.kind === 'init' &&
+        prop.method !== true &&
+        prop.shorthand !== true &&
+        isNode(prop.value)
+    );
+}
+
+export function isRewritableLiteral(node: ShorelineNode): boolean {
+    return (
+        stringLiteral(node, true) !== null ||
         signedNumericLiteral(node) !== null
     );
 }
@@ -135,19 +160,20 @@ export function appendResult<Skipped>(
  * Where a module call's config goes: after its `positionals`, less the one
  * a chain call's receiver fills (`sig.eq({...})`).
  */
-function configSlot(call: ts.CallExpression, positionals: number): number {
-    return ts.isPropertyAccessExpression(call.expression)
+function configSlot(call: ShorelineNode, positionals: number): number {
+    return isNode(call.callee) && call.callee.type === 'MemberExpression'
         ? positionals - 1
         : positionals;
 }
 
 /** The call's config, when it is an object literal. */
 export function configOf(
-    call: ts.CallExpression,
+    call: ShorelineNode,
     positionals: number,
-): ts.ObjectLiteralExpression | null {
-    const arg = call.arguments[configSlot(call, positionals)];
-    return arg && ts.isObjectLiteralExpression(arg) ? arg : null;
+): ShorelineNode | null {
+    const args = Array.isArray(call.arguments) ? call.arguments : [];
+    const arg = args[configSlot(call, positionals)];
+    return isNode(arg) && arg.type === 'ObjectExpression' ? arg : null;
 }
 
 /**
@@ -155,18 +181,19 @@ export function configOf(
  * Null when the config is not an object literal, or positionals are missing.
  */
 export function addConfigProperty(
-    sf: ts.SourceFile,
-    call: ts.CallExpression,
+    parsed: ParseResult,
+    call: ShorelineNode,
     positionals: number,
     prop: string,
     layout: CodeStyle,
 ): ListEdit | null {
     const slot = configSlot(call, positionals);
-    if (call.arguments.length === slot) {
-        return appendObjectArgument(sf, call, prop, layout);
+    const args = Array.isArray(call.arguments) ? call.arguments : [];
+    if (args.length === slot) {
+        return appendObjectArgument(parsed, call, prop, layout);
     }
     const config = configOf(call, positionals);
-    return config ? appendObjectProperty(sf, config, prop, layout) : null;
+    return config ? appendObjectProperty(parsed, config, prop, layout) : null;
 }
 
 /**
@@ -177,31 +204,42 @@ export function addConfigProperty(
  * Removing the only element leaves `[]`.
  */
 export function removeElement(
-    sf: ts.SourceFile,
-    array: ts.ArrayLiteralExpression,
+    array: ShorelineNode,
     index: number,
 ): TextEdit | null {
-    const elements = array.elements;
+    const elements = Array.isArray(array.elements) ? array.elements : [];
     if (index < 0 || index >= elements.length) {
         return null;
     }
     if (elements.length === 1) {
         return {
-            end: array.getEnd() - 1,
-            start: array.getStart(sf) + 1,
+            end: array.end - 1,
+            start: array.start + 1,
             text: '',
         };
+    }
+    const current = elements[index];
+    if (!isNode(current)) {
+        return null;
     }
     if (index < elements.length - 1) {
+        const next = elements[index + 1];
+        if (!isNode(next)) {
+            return null;
+        }
         return {
-            end: elements[index + 1].getStart(sf),
-            start: elements[index].getStart(sf),
+            end: next.start,
+            start: current.start,
             text: '',
         };
     }
+    const prev = elements[index - 1];
+    if (!isNode(prev)) {
+        return null;
+    }
     return {
-        end: elements[index].getEnd(),
-        start: elements[index - 1].getEnd(),
+        end: current.end,
+        start: prev.end,
         text: '',
     };
 }

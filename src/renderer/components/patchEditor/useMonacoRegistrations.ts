@@ -1,19 +1,19 @@
-import { useEffect, useEffectEvent } from 'react';
+import { useEffect } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
+import type { FileTreeEntry } from '../../../shared/ipcTypes';
+import type { WorkspaceAssetEntry } from '../../../lsp/protocol';
 import type { AppTheme } from '../../themes/types';
 import electronAPI from '../../electronAPI';
-import { apiIndexFor } from '../../dsl/apiSignatures';
+import { onWorkspaceRefresh } from '../../app/workspaceRefresh';
 import { applyMonacoTheme } from '../monaco/theme';
 import { configureJsonBuffers } from '../monaco/jsonBuffers';
 import { setupPatchLanguage } from '../monaco/monacoLanguage';
-import { registerDslFormattingProvider } from '../monaco/formattingProvider';
-import { registerMidiCompletionProvider } from '../monaco/midiCompletionProvider';
-import { registerWorkspacePathCompletionProvider } from '../monaco/workspacePathCompletion';
-import { createWorkspaceAssetIndex } from '../monaco/workspaceAssetIndex';
-import { onWorkspaceRefresh } from '../../app/workspaceRefresh';
-import { registerControlQuickFixProvider } from '../monaco/controlQuickFixProvider';
-import { registerRefactorProvider } from '../monaco/refactorProvider';
+import {
+    pushAssetsToLsp,
+    pushMidiDevicesToLsp,
+    pushSettingsToLsp,
+} from '../monaco/languageServer/languageClient';
 import { registerKeybindingsCompletionProvider } from '../monaco/keybindingsCompletion';
 import { registerKeybindingsDiagnostics } from '../monaco/keybindingsDiagnostics';
 import type { EditorCodeFormat } from './codeFormat';
@@ -29,12 +29,46 @@ interface MonacoRegistrationsParams {
     codeFormat: EditorCodeFormat;
 }
 
+function collectWorkspaceAssets(
+    tree: FileTreeEntry[],
+): { path: string; kind: WorkspaceAssetEntry['kind'] }[] {
+    return tree.flatMap((entry) => {
+        if (entry.type === 'directory') {
+            return collectWorkspaceAssets(entry.children ?? []);
+        }
+        const kind = entry.fileType;
+        if (!kind || kind === 'patch') {
+            return [];
+        }
+        const mapped: WorkspaceAssetEntry['kind'] =
+            kind === 'wav' || kind === 'syx'
+                ? kind
+                : kind === 'image' || kind === 'video'
+                  ? 'media'
+                  : 'other';
+        return [{ kind: mapped, path: `/${entry.path}` }];
+    });
+}
+
+async function fetchWorkspaceAssets(): Promise<WorkspaceAssetEntry[]> {
+    const tree = await electronAPI.filesystem.listFiles();
+    const raw = collectWorkspaceAssets(tree);
+    const syxPaths = raw.filter((a) => a.kind === 'syx').map((a) => a.path);
+    const syxVoices =
+        syxPaths.length > 0
+            ? await electronAPI.filesystem.listSyxVoices(syxPaths)
+            : [];
+    const voicesByPath = new Map(syxVoices.map((v) => [v.path, v.names]));
+    return raw.map((a) => {
+        const voices = voicesByPath.get(a.path);
+        return voices ? { ...a, voices } : a;
+    });
+}
+
 /**
- * Owns everything registered on the shared Monaco instance, which every
- * model and editor sees: the theme, the config file's JSON schema, the DSL's
- * types, and the formatting, completion, quick-fix, refactor and diagnostics
- * providers. Whatever attaches to the one editor instance lives in the
- * `useEditor*` hooks.
+ * Owns everything registered on the shared Monaco instance: theme, JSON
+ * schemas, keybindings.json completion/diagnostics, and the `shoreline-lsp`
+ * language client + live settings/asset/MIDI sync.
  */
 export function useMonacoRegistrations({
     monaco,
@@ -44,8 +78,6 @@ export function useMonacoRegistrations({
     schemas,
     codeFormat,
 }: MonacoRegistrationsParams) {
-    const currentFormat = useEffectEvent(() => codeFormat);
-
     useEffect(() => {
         if (!monaco) {
             return;
@@ -61,89 +93,51 @@ export function useMonacoRegistrations({
     }, [monaco]);
 
     useEffect(() => {
-        // Every input is loaded first, so the language client starts once.
         if (!monaco || !libSource || schemas.length === 0) {
             return;
         }
-        const language = setupPatchLanguage(monaco, libSource, {
-            quotes: () => currentFormat().options.quotes,
-            schemas,
-        });
+        const language = setupPatchLanguage(monaco);
         return () => language.dispose();
     }, [monaco, libSource, schemas]);
 
     useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        const disposable = registerDslFormattingProvider(
-            monaco,
-            () => currentFormat().options,
-        );
-        return () => disposable.dispose();
-    }, [monaco]);
+        pushSettingsToLsp(codeFormat.options);
+    }, [codeFormat]);
 
     useEffect(() => {
         if (!monaco) {
             return;
         }
-        const provider = registerMidiCompletionProvider(monaco, () =>
-            electronAPI.midi.listInputs(),
-        );
-        return () => provider.dispose();
-    }, [monaco]);
+        let cancelled = false;
+        const syncMidi = () => {
+            void electronAPI.midi
+                .listInputs()
+                .then((inputs) => {
+                    if (!cancelled) {
+                        pushMidiDevicesToLsp(inputs.map((i) => i.name));
+                    }
+                })
+                .catch(() => {});
+        };
+        const syncAssets = () => {
+            void fetchWorkspaceAssets()
+                .then((assets) => {
+                    if (!cancelled) {
+                        pushAssetsToLsp(assets);
+                    }
+                })
+                .catch(() => {});
+        };
 
-    useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        const index = createWorkspaceAssetIndex({
-            ...electronAPI.filesystem,
-            onTreeChange: onWorkspaceRefresh,
-        });
-        const provider = registerWorkspacePathCompletionProvider(
-            monaco,
-            index.suggestions,
-            async (model, position) =>
-                (await electronAPI.languageServer.assetKind(
-                    model.getValue(),
-                    model.getOffsetAt(position),
-                )) ?? undefined,
-        );
+        syncMidi();
+        syncAssets();
+        const unsubTree = onWorkspaceRefresh(syncAssets);
         return () => {
-            provider.dispose();
-            index.dispose();
+            cancelled = true;
+            unsubTree();
         };
     }, [monaco]);
 
-    // Quick fix: turn an API param into a control call chosen from its
-    // metadata.
-    useEffect(() => {
-        if (!monaco || schemas.length === 0) {
-            return;
-        }
-        const provider = registerControlQuickFixProvider(
-            monaco,
-            () => ({ index: apiIndexFor(libSource), schemas }),
-            () => currentFormat().options,
-        );
-        return () => provider.dispose();
-    }, [monaco, schemas, libSource]);
-
-    useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        const provider = registerRefactorProvider(
-            monaco,
-            () => currentFormat().options,
-        );
-        return () => provider.dispose();
-    }, [monaco]);
-
-    // Autocomplete command ids and `when` context keys in the keybindings.json
-    // buffer, and flag unsupported `when` operators as warnings. Both scope
-    // themselves to that model.
     useEffect(() => {
         if (!monaco) {
             return;

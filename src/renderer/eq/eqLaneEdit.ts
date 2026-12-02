@@ -3,7 +3,7 @@
  * list into per-lane copies, adding a copy of a lane's list, and
  * removing one (two remaining lists collapse back to the shared form).
  */
-import ts from 'typescript';
+import { isNode } from '@shoreline/lang';
 
 import {
     type CodeStyle,
@@ -58,7 +58,7 @@ export function computeEqLaneEdit(
     if (!found.ok) {
         return found;
     }
-    const { call, outer, sf } = found;
+    const { call, outer, parsed } = found;
     const perLane = outer !== null && isPerLaneLiteral(outer);
     const unit = indentUnit(layout);
     const nl = eolOf(source);
@@ -70,7 +70,7 @@ export function computeEqLaneEdit(
         if (!outer) {
             return appendResult(
                 addConfigProperty(
-                    sf,
+                    parsed,
                     call,
                     EQ_POSITIONALS,
                     'sections: [[], []]',
@@ -78,9 +78,9 @@ export function computeEqLaneEdit(
                 ),
             );
         }
-        const start = outer.getStart(sf);
-        const list = source.slice(start, outer.getEnd());
-        const span = { end: outer.getEnd(), start };
+        const start = outer.start;
+        const list = source.slice(start, outer.end);
+        const span = { end: outer.end, start };
         const inline = `[${list}, ${list}]`;
         if (
             !list.includes('\n') &&
@@ -97,30 +97,41 @@ export function computeEqLaneEdit(
         };
     }
 
-    if (!outer || !perLane || outer.elements.length !== listCount) {
+    const outerElements =
+        outer && Array.isArray(outer.elements) ? outer.elements : [];
+    if (!outer || !perLane || outerElements.length !== listCount) {
         return { ok: false, reason: 'stale' };
     }
     if (op.kind === 'addLane') {
-        const from = outer.elements[op.from];
-        if (!from || !ts.isArrayLiteralExpression(from)) {
+        const from = outerElements[op.from];
+        if (!isNode(from) || from.type !== 'ArrayExpression') {
             return { ok: false, reason: 'unsupported' };
         }
-        return appendResult(appendArrayElement(sf, outer, from.getText(sf)));
+        return appendResult(
+            appendArrayElement(
+                parsed,
+                outer,
+                source.slice(from.start, from.end),
+            ),
+        );
     }
     if (listCount === 2) {
-        const keep = outer.elements[op.index === 0 ? 1 : 0];
+        const keep = outerElements[op.index === 0 ? 1 : 0];
+        if (!isNode(keep)) {
+            return { ok: false, reason: 'unsupported' };
+        }
         return {
             edit: {
-                end: outer.getEnd(),
-                start: outer.getStart(sf),
-                text: reindent(keep.getText(sf), unit, -1),
+                end: outer.end,
+                start: outer.start,
+                text: reindent(source.slice(keep.start, keep.end), unit, -1),
             },
             ok: true,
             skipped: [],
         };
     }
     return {
-        edit: removeElement(sf, outer, op.index),
+        edit: removeElement(outer, op.index),
         ok: true,
         skipped: [],
     };

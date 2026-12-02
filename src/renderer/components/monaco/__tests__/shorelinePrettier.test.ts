@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { formatDsl } from '../formattingProvider';
+import { formatDsl } from '../../../../lsp/lspHelpers';
 
 describe('formatting inline bindings', () => {
     test('a binding prints as `:=`, unbracketed as an argument', async () => {

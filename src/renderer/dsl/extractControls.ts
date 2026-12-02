@@ -1,21 +1,17 @@
 /**
- * Statically extract the controls and control groups declared in DSL source,
- * so the control panel can show a buffer's controls before its patch is
- * evaluated. The analyzer requires every control argument to be a literal and
- * every control's group to be statically resolvable, so a parse recovers
- * exactly what evaluation would produce.
- *
- * A labelled call that evaluation would reject (wrong arity, a non-literal
- * or unparsable argument, mixed slider units, min >= max) is reported as
- * incomplete, so the panel can keep showing the control while an argument is
- * mid-edit. Within a group, duplicate labels after the first are omitted.
+ * Statically extracts the controls and control groups declared in Shoreline
+ * source using `@shoreline/lang`, supporting 60fps panel sync and mid-edit
+ * recovery via `acorn-loose`.
  */
-
-import ts from 'typescript';
-
-import { booleanLiteral, negatableNumber } from '../../shared/dsl/ast/literals';
-import { propertyName } from '../../shared/dsl/ast/names';
-import { parseDsl } from '../../shared/dsl/ast/parse';
+import {
+    booleanLiteral,
+    isNode,
+    negatableNumber,
+    parseShoreline,
+    propertyName,
+    stringLiteral,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import {
     findControlCalls,
@@ -23,20 +19,20 @@ import {
 } from '../../shared/dsl/controlCalls';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import { parseSliderValue } from '../../shared/dsl/sliderUnits';
-import { appendObjectArgument, appendObjectProperty } from './listEdits';
-import type { CodeStyle } from './listEdits';
+import {
+    appendObjectArgument,
+    appendObjectProperty,
+    callParens,
+    type CodeStyle,
+} from './listEdits';
 
-/** A `[start, end)` character range in the parsed source. */
 export interface SourceRange {
     start: number;
     end: number;
 }
 
-/** Where a control's call sits in the parsed source. */
 interface CallSite {
-    /** Offset of the callee name (`$slider`, …) */
     callStart: number;
-    /** Offset just inside the call's opening paren */
     argsStart: number;
 }
 
@@ -45,7 +41,6 @@ export type StaticSlider = Omit<
     'moduleId' | 'sourceLocation'
 > &
     CallSite & {
-        /** The value literal, which a slider drag rewrites */
         valueRange: SourceRange;
     };
 
@@ -54,21 +49,16 @@ export type StaticButton = Omit<
     'moduleId' | 'sourceLocation'
 > &
     CallSite & {
-        /** A toggle's state literal, which a click rewrites; null for a gate */
         stateRange: SourceRange | null;
     };
 
 export interface StaticGroup extends CallSite {
     label: string;
-    /** Labels of the enclosing groups, outermost first */
     group: string[];
     collapsed: boolean;
-    /** Whether {@link groupCollapseEdit} can rewrite the collapsed state:
-     *  false when the call's params are not a literal it can edit. */
     collapsible: boolean;
 }
 
-/** A control call with a literal label whose other arguments are invalid. */
 export interface IncompleteControl extends CallSite {
     label: string;
     group: string[];
@@ -81,32 +71,26 @@ export interface StaticControls {
     groups: StaticGroup[];
 }
 
-/** Controls ready for the panel; `incomplete` entries show their last valid
- *  state while their call is mid-edit. */
 export interface ResolvedControls {
     sliders: Array<StaticSlider & { incomplete: boolean }>;
     buttons: Array<StaticButton & { incomplete: boolean }>;
     groups: StaticGroup[];
 }
 
-function rangeOf(node: ts.Node, sourceFile: ts.SourceFile): SourceRange {
-    return { end: node.getEnd(), start: node.getStart(sourceFile) };
+function rangeOf(node: ShorelineNode): SourceRange {
+    return { end: node.end, start: node.start };
 }
 
-/** A numeric (optionally negated) or string literal's value, else null. */
-function sliderLiteral(node: ts.Expression): number | string | null {
-    return ts.isStringLiteralLike(node) ? node.text : negatableNumber(node);
+function sliderLiteral(node: ShorelineNode): number | string | null {
+    return stringLiteral(node, true) ?? negatableNumber(node);
 }
 
-/** Whether a call's argument count fits its required arguments plus an
- *  optional trailing group. */
-function arityOk(args: readonly ts.Expression[], groupIndex: number): boolean {
+function arityOk(args: readonly ShorelineNode[], groupIndex: number): boolean {
     return args.length === groupIndex || args.length === groupIndex + 1;
 }
 
 function toSlider(
-    args: readonly ts.Expression[],
-    sourceFile: ts.SourceFile,
+    args: readonly ShorelineNode[],
 ): Pick<StaticSlider, 'max' | 'min' | 'unit' | 'value' | 'valueRange'> | null {
     if (!arityOk(args, GROUP_ARG_INDEX.$slider)) {
         return null;
@@ -130,7 +114,7 @@ function toSlider(
             min: min.volts,
             unit: value.unit,
             value: value.volts,
-            valueRange: rangeOf(args[1], sourceFile),
+            valueRange: rangeOf(args[1]),
         };
     } catch {
         return null;
@@ -139,8 +123,7 @@ function toSlider(
 
 function toButton(
     kind: '$btn' | '$toggleBtn',
-    args: readonly ts.Expression[],
-    sourceFile: ts.SourceFile,
+    args: readonly ShorelineNode[],
 ): Pick<StaticButton, 'mode' | 'value' | 'stateRange'> | null {
     if (kind === '$btn') {
         return arityOk(args, GROUP_ARG_INDEX.$btn)
@@ -154,47 +137,49 @@ function toButton(
         ? null
         : {
               mode: 'toggle',
-              stateRange: rangeOf(args[1], sourceFile),
+              stateRange: rangeOf(args[1]),
               value: state,
           };
 }
 
-/** Where a `$cGroup` call's collapsed state lives, or null when its params
- *  are not a literal the panel can edit. */
 type CollapseTarget =
-    /** No params object: one is appended. */
     | { kind: 'append' }
-    /** A params object without `collapsed`: the property is added. */
-    | { kind: 'insert'; params: ts.ObjectLiteralExpression }
-    /** A `collapsed` boolean literal: it is replaced. */
-    | { kind: 'replace'; literal: ts.Expression; state: boolean };
+    | { kind: 'insert'; params: ShorelineNode }
+    | { kind: 'replace'; literal: ShorelineNode; state: boolean };
 
-function collapseTarget(args: readonly ts.Expression[]): CollapseTarget | null {
+function collapseTarget(args: readonly ShorelineNode[]): CollapseTarget | null {
     if (args.length === 1) {
         return { kind: 'append' };
     }
     const params = args[1];
-    if (args.length !== 2 || !ts.isObjectLiteralExpression(params)) {
+    if (args.length !== 2 || params.type !== 'ObjectExpression') {
         return null;
     }
-    const prop = params.properties.find((p) => propertyName(p) === 'collapsed');
+    const props = Array.isArray(params.properties) ? params.properties : [];
+    const prop = props.find(
+        (p): p is ShorelineNode =>
+            isNode(p) &&
+            p.type === 'Property' &&
+            propertyName(p) === 'collapsed',
+    );
     if (!prop) {
         return { kind: 'insert', params };
     }
-    const state = ts.isPropertyAssignment(prop)
-        ? booleanLiteral(prop.initializer)
-        : null;
+    const state =
+        prop.kind === 'init' && !prop.shorthand && isNode(prop.value)
+            ? booleanLiteral(prop.value)
+            : null;
     return state === null
         ? null
         : {
               kind: 'replace',
-              literal: (prop as ts.PropertyAssignment).initializer,
+              literal: prop.value as ShorelineNode,
               state,
           };
 }
 
 function toGroupState(
-    args: readonly ts.Expression[],
+    args: readonly ShorelineNode[],
 ): Pick<StaticGroup, 'collapsed' | 'collapsible'> {
     const target = collapseTarget(args);
     return {
@@ -203,74 +188,72 @@ function toGroupState(
     };
 }
 
-/**
- * The edit that sets the collapsed state of the `$cGroup` call whose name
- * starts at `callStart`: the `collapsed` literal is replaced, the property
- * added to the params object, or a `{ collapsed }` object appended. Null
- * when no such group exists or its params cannot be edited.
- */
 export function groupCollapseEdit(
     source: string,
     callStart: number,
     collapsed: boolean,
     layout: CodeStyle,
 ): { span: SourceRange; text: string } | null {
-    const sourceFile = parseDsl(source);
-    const found = findControlCalls(sourceFile).find(
-        (c) =>
-            c.kind === '$cGroup' && c.name.getStart(sourceFile) === callStart,
+    const parsed = parseShoreline(source, { recover: true });
+    const found = findControlCalls(parsed.program).find(
+        (c) => c.kind === '$cGroup' && c.name.start === callStart,
     );
-    const target = found && collapseTarget(found.call.arguments);
+    const args =
+        found && Array.isArray(found.call.arguments)
+            ? found.call.arguments.filter((a): a is ShorelineNode => isNode(a))
+            : [];
+    const target = found && collapseTarget(args);
     if (!found || !target) {
         return null;
     }
     if (target.kind === 'replace') {
         return {
-            span: rangeOf(target.literal, sourceFile),
+            span: rangeOf(target.literal),
             text: String(collapsed),
         };
     }
     const prop = `collapsed: ${String(collapsed)}`;
     const edit =
         target.kind === 'insert'
-            ? appendObjectProperty(sourceFile, target.params, prop, layout)
-            : appendObjectArgument(sourceFile, found.call, prop, layout);
+            ? appendObjectProperty(parsed, target.params, prop, layout)
+            : appendObjectArgument(parsed, found.call, prop, layout);
     return edit && { span: edit.span, text: edit.newText };
 }
 
 export function extractControls(source: string): StaticControls {
-    const sourceFile = parseDsl(source);
+    const parsed = parseShoreline(source, { recover: true });
     const sliders: StaticControls['sliders'] = [];
     const buttons: StaticControls['buttons'] = [];
     const groups: StaticGroup[] = [];
-    // Within a group, slider and button labels share one namespace; group
-    // labels have their own.
     const controlKeys = new Set<string>();
     const groupKeys = new Set<string>();
 
-    for (const found of findControlCalls(sourceFile)) {
+    for (const found of findControlCalls(parsed.program)) {
         const { kind, call, name } = found;
-        // The scan's result is shared by every reader of this tree; the
-        // panel gets its own copy of each path.
         const group = [...found.group];
-        const label = call.arguments[0];
-        if (!label || !ts.isStringLiteralLike(label)) {
+        const args = Array.isArray(call.arguments)
+            ? call.arguments.filter((a): a is ShorelineNode => isNode(a))
+            : [];
+        const label = args[0] ? stringLiteral(args[0], true) : null;
+        if (label === null) {
             continue;
         }
+        const parens = callParens(call, source);
+        const argsStart = parens ? parens.open : name.end + 1;
         const site: CallSite = {
-            argsStart: call.arguments.pos,
-            callStart: name.getStart(sourceFile),
+            argsStart,
+            callStart: name.start,
         };
-        const key = JSON.stringify([...group, label.text]);
+        const key = JSON.stringify([...group, label]);
 
         if (kind === '$cGroup') {
             if (!groupKeys.has(key)) {
                 groupKeys.add(key);
                 groups.push({
                     ...site,
-                    ...toGroupState(call.arguments),
+                    ...toGroupState(args),
                     group,
-                    label: label.text,
+                    label,
                 });
             }
             continue;
@@ -284,21 +267,17 @@ export function extractControls(source: string): StaticControls {
             ...site,
             group,
             incomplete: true,
-            label: label.text,
+            label,
         };
         if (kind === '$slider') {
-            const slider = toSlider(call.arguments, sourceFile);
+            const slider = toSlider(args);
             sliders.push(
-                slider
-                    ? { ...slider, ...site, group, label: label.text }
-                    : incomplete,
+                slider ? { ...slider, ...site, group, label } : incomplete,
             );
         } else {
-            const button = toButton(kind, call.arguments, sourceFile);
+            const button = toButton(kind, args);
             buttons.push(
-                button
-                    ? { ...button, ...site, group, label: label.text }
-                    : incomplete,
+                button ? { ...button, ...site, group, label } : incomplete,
             );
         }
     }
@@ -306,55 +285,58 @@ export function extractControls(source: string): StaticControls {
     return { buttons, groups, sliders };
 }
 
-export function isIncomplete<T>(
-    c: T | IncompleteControl,
-): c is IncompleteControl {
-    return 'incomplete' in (c as object);
+export function isIncomplete(
+    control: StaticSlider | StaticButton | IncompleteControl,
+): control is IncompleteControl {
+    return 'incomplete' in control && control.incomplete;
 }
 
-function sameGroup(a: string[], b: string[]): boolean {
-    return a.length === b.length && a.every((label, i) => label === b[i]);
-}
-
-function resolveList<T extends CallSite & { label: string; group: string[] }>(
-    current: Array<T | IncompleteControl>,
-    previous: Array<T & { incomplete: boolean }>,
-): Array<T & { incomplete: boolean }> {
-    const resolved: Array<T & { incomplete: boolean }> = [];
-    for (const control of current) {
-        if (!isIncomplete(control)) {
-            resolved.push({ ...control, incomplete: false });
-            continue;
-        }
-        const last = previous.find(
-            (p) =>
-                p.label === control.label && sameGroup(p.group, control.group),
-        );
-        // A call with no earlier valid state has nothing to show yet.
-        if (last) {
-            resolved.push({
-                ...last,
-                argsStart: control.argsStart,
-                callStart: control.callStart,
-                incomplete: true,
-            });
-        }
-    }
-    return resolved;
-}
-
-/**
- * Resolve incomplete controls to their state in `previous` — the controls
- * last resolved for the same buffer — so a control does not vanish while one
- * of its arguments is being retyped.
- */
 export function resolveControls(
     current: StaticControls,
-    previous: ResolvedControls | undefined,
+    previous: ResolvedControls | null | undefined = null,
 ): ResolvedControls {
-    return {
-        buttons: resolveList(current.buttons, previous?.buttons ?? []),
-        groups: current.groups,
-        sliders: resolveList(current.sliders, previous?.sliders ?? []),
-    };
+    const keyOf = (c: { label: string; group: string[] }) =>
+        JSON.stringify([...c.group, c.label]);
+    const prevSliders = new Map(
+        (previous?.sliders ?? []).map((s) => [keyOf(s), s]),
+    );
+    const prevButtons = new Map(
+        (previous?.buttons ?? []).map((b) => [keyOf(b), b]),
+    );
+
+    const sliders: ResolvedControls['sliders'] = [];
+    for (const s of current.sliders) {
+        if (!isIncomplete(s)) {
+            sliders.push({ ...s, incomplete: false });
+        } else {
+            const prev = prevSliders.get(keyOf(s));
+            if (prev) {
+                sliders.push({
+                    ...prev,
+                    argsStart: s.argsStart,
+                    callStart: s.callStart,
+                    incomplete: true,
+                });
+            }
+        }
+    }
+
+    const buttons: ResolvedControls['buttons'] = [];
+    for (const b of current.buttons) {
+        if (!isIncomplete(b)) {
+            buttons.push({ ...b, incomplete: false });
+        } else {
+            const prev = prevButtons.get(keyOf(b));
+            if (prev) {
+                buttons.push({
+                    ...prev,
+                    argsStart: b.argsStart,
+                    callStart: b.callStart,
+                    incomplete: true,
+                });
+            }
+        }
+    }
+
+    return { buttons, groups: current.groups, sliders };
 }

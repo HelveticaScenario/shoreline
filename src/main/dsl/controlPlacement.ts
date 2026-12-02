@@ -1,14 +1,10 @@
-import { parseDsl } from '../../shared/dsl/ast/parse';
-import { callSiteKey } from '../../shared/dsl/ast/position';
+import { LineIndex, parseShoreline } from '@shoreline/lang';
 import { findControlCalls } from '../../shared/dsl/controlCalls';
+import { callSiteKey } from './astPosition';
 
 /**
  * Reject any control or group the static scan does not place where
- * evaluation put it. The control panel builds its controls and groups from
- * the source, so one whose group argument it cannot resolve — a group
- * passed as a parameter or held in a `let` — or one made through an aliased
- * factory would be missing from the panel, and one it resolves differently
- * would show in the wrong group.
+ * evaluation put it.
  */
 export function assertControlsPlaced(
     source: string,
@@ -18,12 +14,12 @@ export function assertControlsPlaced(
         sourceLocation?: { line: number; column: number };
     }>,
 ): void {
-    const file = parseDsl(source);
-    // Keys in V8 call-site coordinates, matching captured source locations.
+    const parsed = parseShoreline(source, { recover: true });
+    const lines = new LineIndex(source);
     const placed = new Map(
-        findControlCalls(file).map(
+        findControlCalls(parsed.program).map(
             ({ name, group }) =>
-                [callSiteKey(file, name.getStart(file)), group] as const,
+                [callSiteKey(lines, name.start), group] as const,
         ),
     );
     for (const { label, group, sourceLocation: loc } of controls) {

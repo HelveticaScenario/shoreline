@@ -1,56 +1,56 @@
 /**
  * Quotes the strings in DSL source the way Format Document would for a
- * quote style, leaving everything else as written. Examples keep their
- * hand-made layout (aligned comments, long lines) while their strings
- * follow the user's setting.
+ * quote style, leaving everything else as written.
  */
-import ts from 'typescript';
-
-import { parseTransient } from '../../shared/dsl/ast/parse';
+import {
+    parseShoreline,
+    walkAst,
+    type Literal,
+    type ShorelineNode,
+} from '@shoreline/lang';
+import { quotedToTemplateBody } from '../../lang/prettierQuotes';
 import type { QuoteStyle } from '../../shared/ipcTypes';
-import { templateBody } from '../components/monaco/quoteStyle';
 
-/** Whether the grammar requires a plain string literal at `node`. */
-function requiresQuotedString(node: ts.Node): boolean {
-    const parent = node.parent;
-    if (
-        (ts.isPropertyAssignment(parent) ||
-            ts.isMethodDeclaration(parent) ||
-            ts.isPropertyDeclaration(parent) ||
-            ts.isGetAccessorDeclaration(parent) ||
-            ts.isSetAccessorDeclaration(parent)) &&
-        parent.name === node
-    ) {
-        return true;
+const KEYED_PARENTS = new Set([
+    'Property',
+    'ObjectProperty',
+    'MethodDefinition',
+    'PropertyDefinition',
+    'TSPropertySignature',
+    'TSMethodSignature',
+]);
+
+const MODULE_PARENTS = new Set([
+    'ImportDeclaration',
+    'ExportNamedDeclaration',
+    'ExportAllDeclaration',
+    'ImportExpression',
+    'ImportSpecifier',
+    'ExportSpecifier',
+    'ImportAttribute',
+]);
+
+function requiresQuotedString(
+    parent: ShorelineNode | null,
+    key: string | null,
+): boolean {
+    if (!parent) {
+        return false;
     }
-    return (
-        ts.isImportDeclaration(parent) ||
-        ts.isExportDeclaration(parent) ||
-        ts.isExternalModuleReference(parent) ||
-        ts.isImportSpecifier(parent) ||
-        ts.isExportSpecifier(parent) ||
-        ts.isNamespaceExport(parent) ||
-        ts.isImportAttribute(parent) ||
-        ts.isJsxAttribute(parent) ||
-        (ts.isCallExpression(parent) &&
-            parent.expression.kind === ts.SyntaxKind.ImportKeyword)
-    );
+    if (KEYED_PARENTS.has(parent.type)) {
+        return key === 'key' && !parent.computed;
+    }
+    return MODULE_PARENTS.has(parent.type) || parent.type === 'JSXAttribute';
 }
 
 type Quote = "'" | '"';
 
-/** Prettier's choice: the preferred quote, unless the body holds more of
- *  it than of the other. */
 function quoteFor(body: string, preferred: Quote): Quote {
     const other = preferred === "'" ? '"' : "'";
     const count = (q: string) => body.split(q).length - 1;
     return count(preferred) > count(other) ? other : preferred;
 }
 
-/**
- * A string's body re-quoted in `quote`, as Prettier prints it: a body
- * already in `quote` stays as written; otherwise only quote escapes change.
- */
 function quoted(body: string, from: string | null, quote: Quote): string {
     if (from === quote) {
         return `${quote}${body}${quote}`;
@@ -68,23 +68,29 @@ function quoted(body: string, from: string | null, quote: Quote): string {
     return `${quote}${inner}${quote}`;
 }
 
-/** Whether `statement` is in the directive prologue of a script or
- *  function body, where Prettier keeps a quote-holding string as written. */
-function isDirective(statement: ts.ExpressionStatement): boolean {
-    const parent = statement.parent;
+function isDirective(
+    stmt: ShorelineNode,
+    parent: ShorelineNode | null,
+): boolean {
     if (
-        !ts.isSourceFile(parent) &&
-        !(ts.isBlock(parent) && ts.isFunctionLike(parent.parent))
+        !parent ||
+        (parent.type !== 'Program' && parent.type !== 'BlockStatement')
     ) {
         return false;
     }
-    for (const sibling of parent.statements) {
-        if (sibling === statement) {
+    const body = parent.body as ShorelineNode[] | undefined;
+    if (!Array.isArray(body)) {
+        return false;
+    }
+    for (const sibling of body) {
+        if (sibling === stmt) {
             return true;
         }
         if (
-            !ts.isExpressionStatement(sibling) ||
-            !ts.isStringLiteral(sibling.expression)
+            sibling.type !== 'ExpressionStatement' ||
+            (sibling.expression as ShorelineNode | undefined)?.type !==
+                'Literal' ||
+            typeof (sibling.expression as Literal).value !== 'string'
         ) {
             return false;
         }
@@ -92,29 +98,6 @@ function isDirective(statement: ts.ExpressionStatement): boolean {
     return false;
 }
 
-function rewriteString(
-    node: ts.StringLiteral,
-    raw: string,
-    quotes: QuoteStyle,
-): string | null {
-    const body = raw.slice(1, -1);
-    const preferred = quotes === 'double' ? '"' : "'";
-    const statement = ts.isExpressionStatement(node.parent);
-    if (statement && isDirective(node.parent)) {
-        return /["']/.test(body) ? null : `${preferred}${body}${preferred}`;
-    }
-    // A template standing alone as a statement would tag the line before it.
-    if (quotes === 'backtick' && !statement && !requiresQuotedString(node)) {
-        const template = templateBody(body);
-        if (template !== null) {
-            return `\`${template}\``;
-        }
-    }
-    return quoted(body, raw[0], quoteFor(body, preferred));
-}
-
-/** Whether a template body holds an octal-like escape, which a quoted
- *  string would read differently. */
 function hasOctalEscape(body: string): boolean {
     for (let i = 0; i < body.length; i++) {
         if (body[i] === '\\') {
@@ -131,20 +114,41 @@ function hasOctalEscape(body: string): boolean {
     return false;
 }
 
-/**
- * The quoted string a template literal becomes outside backtick mode: one
- * with no interpolation, tag or line break, that does not stand alone as a
- * statement.
- */
-function rewriteTemplate(
-    node: ts.NoSubstitutionTemplateLiteral,
+function rewriteString(
     raw: string,
+    parent: ShorelineNode | null,
+    grandparent: ShorelineNode | null,
+    key: string | null,
+    quotes: QuoteStyle,
+): string | null {
+    const body = raw.slice(1, -1);
+    const preferred: Quote = quotes === 'double' ? '"' : "'";
+    const isExprStmt = parent?.type === 'ExpressionStatement';
+    if (isExprStmt && parent && isDirective(parent, grandparent)) {
+        return /["']/.test(body) ? null : `${preferred}${body}${preferred}`;
+    }
+    if (
+        quotes === 'backtick' &&
+        !isExprStmt &&
+        !requiresQuotedString(parent, key)
+    ) {
+        const template = quotedToTemplateBody(body);
+        if (template !== null) {
+            return `\`${template}\``;
+        }
+    }
+    return quoted(body, raw[0], quoteFor(body, preferred));
+}
+
+function rewriteTemplate(
+    raw: string,
+    parent: ShorelineNode | null,
     quotes: QuoteStyle,
 ): string | null {
     if (
         quotes === 'backtick' ||
-        ts.isTaggedTemplateExpression(node.parent) ||
-        ts.isExpressionStatement(node.parent)
+        parent?.type === 'TaggedTemplateExpression' ||
+        parent?.type === 'ExpressionStatement'
     ) {
         return null;
     }
@@ -155,35 +159,57 @@ function rewriteTemplate(
     const plain = body.replace(/\\([\s\S])/g, (escape, ch: string) =>
         ch === '`' || ch === '$' ? ch : escape,
     );
-    const preferred = quotes === 'double' ? '"' : "'";
+    const preferred: Quote = quotes === 'double' ? '"' : "'";
     return quoted(plain, null, quoteFor(plain, preferred));
 }
 
 /**
- * `code` with every string quoted for `quotes`; nothing else changes. A
- * literal left unterminated is kept as written.
+ * `code` with every string quoted for `quotes`; nothing else changes.
  */
 export function requote(code: string, quotes: QuoteStyle): string {
-    const sourceFile = parseTransient(code);
+    const parsed = parseShoreline(code, { recover: true });
     const edits: { start: number; end: number; text: string }[] = [];
-    const visit = (node: ts.Node): void => {
+    const parents = new WeakMap<ShorelineNode, ShorelineNode>();
+
+    walkAst(parsed.program, (node, parent, key) => {
+        if (parent) {
+            parents.set(node, parent);
+        }
         if (
-            (ts.isStringLiteral(node) ||
-                ts.isNoSubstitutionTemplateLiteral(node)) &&
-            !node.isUnterminated
+            node.type === 'Literal' &&
+            typeof (node as unknown as Literal).value === 'string'
         ) {
-            const start = node.getStart(sourceFile);
-            const raw = code.slice(start, node.end);
-            const text = ts.isStringLiteral(node)
-                ? rewriteString(node, raw, quotes)
-                : rewriteTemplate(node, raw, quotes);
-            if (text !== null) {
-                edits.push({ end: node.end, start, text });
+            const raw = code.slice(node.start, node.end);
+            if (
+                raw.length >= 2 &&
+                (raw[0] === "'" || raw[0] === '"') &&
+                raw[raw.length - 1] === raw[0]
+            ) {
+                const gp = parent ? (parents.get(parent) ?? null) : null;
+                const text = rewriteString(raw, parent, gp, key, quotes);
+                if (text !== null) {
+                    edits.push({ end: node.end, start: node.start, text });
+                }
+            }
+        } else if (
+            node.type === 'TemplateLiteral' &&
+            Array.isArray(node.expressions) &&
+            node.expressions.length === 0
+        ) {
+            const raw = code.slice(node.start, node.end);
+            if (
+                raw.length >= 2 &&
+                raw[0] === '`' &&
+                raw[raw.length - 1] === '`'
+            ) {
+                const text = rewriteTemplate(raw, parent, quotes);
+                if (text !== null) {
+                    edits.push({ end: node.end, start: node.start, text });
+                }
             }
         }
-        ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
+    });
+
     let out = code;
     for (const edit of edits.reverse()) {
         out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
@@ -191,8 +217,7 @@ export function requote(code: string, quotes: QuoteStyle): string {
     return out;
 }
 
-/** `markdown` with the strings in its JavaScript code blocks quoted for
- *  `quotes`. */
+/** `markdown` with the strings in its JavaScript code blocks quoted for `quotes`. */
 export function requoteMarkdown(markdown: string, quotes: QuoteStyle): string {
     return markdown.replace(
         /^(```(?:js|javascript)\b[^\n]*\n)([\s\S]*?)^```/gm,

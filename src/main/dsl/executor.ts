@@ -1,7 +1,14 @@
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
-import ts from 'typescript';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
+import type { SpanMapSegment } from 'typescript-7/ast';
+import {
+    LineIndex,
+    lowerShoreline,
+    parseShoreline,
+    parseTrackLabel,
+    type TrackCallSpan,
+} from '@shoreline/lang';
 import {
     DSLContext,
     hz,
@@ -39,7 +46,6 @@ import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
 import { analyzeSourceSpans } from './analyzeSource';
-import { parseDsl, parseErrors } from '../../shared/dsl/ast/parse';
 import type { CallSiteSpanRegistry } from './analyzeSource';
 import type { InterpolationResolutionMap } from '../../shared/dsl/spanTypes';
 import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
@@ -73,8 +79,7 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import { trackLabelProgram } from './trackLabelRuntime';
-import { type LoweredTrack, lowerPatch } from '../../shared/dsl/lowerPatch';
+import { type RuntimeTrackEntry, trackLabelProgram } from './trackLabelRuntime';
 import { messageAsPatch, PatchPositions, readAsPatch } from './patchPositions';
 
 // Augment Array.prototype with pipe() for TypeScript
@@ -199,6 +204,14 @@ export interface DSLExecutionOptions {
     loadMediaAudio?: (path: string) => LoadedWav | null;
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
+    /** Precompiled runtime bundle from `shoreline-lsp`'s `compileForRuntime`. */
+    compiled?: {
+        jsCode: string;
+        loweredCode: string;
+        segments: readonly SpanMapSegment[];
+        trackCallSpans: readonly TrackCallSpan[];
+        sourceMapText?: string;
+    };
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -217,45 +230,12 @@ if (typeof Array.prototype.pipe !== 'function') {
     });
 }
 
-/** Opens the function a patch is stripped as, on a line of its own. */
-const STRIPPED_BODY_OPEN = 'function patch() {\n';
-const STRIPPED_BODY_CLOSE = '\n}';
-
 /**
- * The JavaScript a patch runs as: its TypeScript types blanked out with
- * whitespace, so every line and column stays where the editor shows it. It
- * is stripped as a function body, as it runs, so a top-level `return` reads
- * as the patch's own. A syntax error is reported as the editor's parser reads
- * it, naming its line unless it sits at the end of the input, where an
- * unclosed bracket or string is found.
+ * Strips TypeScript type annotations in place when running synchronously
+ * without `shoreline-lsp` precompilation. Top-level `return` is rejected.
  */
-function patchJavaScript(source: string): string {
-    try {
-        return stripTypeScriptTypes(
-            `${STRIPPED_BODY_OPEN}${source}${STRIPPED_BODY_CLOSE}`,
-        ).slice(STRIPPED_BODY_OPEN.length, -STRIPPED_BODY_CLOSE.length);
-    } catch (error) {
-        const [first] =
-            (error as { code?: string }).code ===
-            'ERR_INVALID_TYPESCRIPT_SYNTAX'
-                ? parseErrors(parseDsl(source))
-                : [];
-        if (!first) {
-            throw error;
-        }
-        const location =
-            first.start < source.trimEnd().length
-                ? {
-                      line:
-                          first.file.getLineAndCharacterOfPosition(first.start)
-                              .line + 1,
-                  }
-                : undefined;
-        throw new Error(
-            `${ts.flattenDiagnosticMessageText(first.messageText, ' ')}${lineSuffix(location)}`,
-            { cause: error },
-        );
-    }
+function patchJavaScript(loweredCode: string): string {
+    return stripTypeScriptTypes(loweredCode);
 }
 
 /** The forms in which DSL errors name their own line. */
@@ -263,7 +243,7 @@ const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
 
 /**
  * Execute a DSL script and return the resulting PatchGraph with source locations.
- * The patch runs as the TypeScript its inline bindings mean, and every
+ * The patch runs as the JavaScript its lowered bindings mean, and every
  * position the result and its errors report is read back as the patch's own.
  */
 export function executePatchScript(
@@ -271,23 +251,83 @@ export function executePatchScript(
     schemas: ModuleSchema[],
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
-    const lowered = lowerPatch(ts, source);
-    const [refused] = lowered.errors;
+    const parsed = parseShoreline(source, { recover: true });
+    const lines = new LineIndex(source);
+    const lowered = lowerShoreline(parsed, 'runtime');
+
+    // Prefer specific Shoreline semantic diagnostics (SL1001..SL1003, e.g.
+    // `let: 1` as a reserved track name) over a generic SL1000 syntax fallback.
+    const semanticRefused = lowered.diagnostics.find(
+        (d) => d.code !== 'SL1000',
+    );
+    if (semanticRefused) {
+        const line = lines.positionAt(semanticRefused.start).line + 1;
+        throw new Error(
+            `DSL execution error: ${semanticRefused.message}${lineSuffix({ line })}`,
+        );
+    }
+    if (parsed.recovered && parsed.diagnostics.length > 0) {
+        const first = parsed.diagnostics[0];
+        const cleanMessage = first.message.replace(/\s*\(\d+:\d+\)$/, '');
+        const line =
+            first.start < source.trimEnd().length &&
+            !/^Unterminated\b/.test(cleanMessage)
+                ? lines.positionAt(first.start).line + 1
+                : undefined;
+        throw new Error(
+            `DSL execution error: ${cleanMessage}${lineSuffix(line ? { line } : undefined)}`,
+        );
+    }
+    const [refused] = lowered.diagnostics;
     if (refused) {
-        const line = source.slice(0, refused.start).split('\n').length;
+        const line = lines.positionAt(refused.start).line + 1;
         throw new Error(
             `DSL execution error: ${refused.message}${lineSuffix({ line })}`,
         );
     }
-    const positions = new PatchPositions(lowered, source);
+
+    const compiled = options.compiled;
+    const loweredCode = compiled ? compiled.loweredCode : lowered.code;
+    const segments = compiled ? compiled.segments : lowered.segments;
+    const trackCallSpans = compiled
+        ? compiled.trackCallSpans
+        : lowered.trackCallSpans;
+
+    let jsCode: string;
+    if (compiled) {
+        jsCode = compiled.jsCode;
+    } else {
+        try {
+            jsCode = patchJavaScript(loweredCode);
+        } catch (error) {
+            throw new Error(
+                `DSL execution error: ${(error as Error).message}`,
+                { cause: error },
+            );
+        }
+    }
+
+    const tracks: RuntimeTrackEntry[] = [];
+    for (let i = 0; i < trackCallSpans.length; i++) {
+        const span = trackCallSpans[i];
+        const rawLabel = source.slice(span.labelStart, span.labelEnd);
+        const parsedLabel = parseTrackLabel(rawLabel);
+        if (!('error' in parsedLabel)) {
+            tracks.push({ span, track: parsedLabel });
+        }
+    }
+
+    const positions = new PatchPositions({
+        jsCode,
+        loweredCode,
+        originalSource: source,
+        segments,
+        sourceMapText: compiled?.sourceMapText,
+        trackCallSpans,
+    });
     try {
         return readAsPatch(
-            runPatchText(
-                lowered.text.slice(0, lowered.bodyLength),
-                lowered.tracks,
-                schemas,
-                options,
-            ),
+            runPatchText(jsCode, tracks, positions, schemas, options),
             positions,
         );
     } catch (error) {
@@ -299,12 +339,13 @@ export function executePatchScript(
 }
 
 /**
- * Run `source`, a patch's lowered body, whose labels declare `tracks`; every
- * position the result reports is in that text.
+ * Run `source`, a patch's runnable JS body, whose labels declare `tracks`;
+ * every position the result reports is in that text.
  */
 function runPatchText(
     source: string,
-    tracks: readonly LoweredTrack[],
+    tracks: readonly RuntimeTrackEntry[],
+    positions: PatchPositions,
     schemas: ModuleSchema[],
     options: DSLExecutionOptions,
 ): DSLExecutionResult {
@@ -1108,24 +1149,15 @@ function runPatchText(
     setActiveInterpolationResolutions(interpolationResolutions);
     setActiveCycleFactory($cycle);
 
-    const trackLabels = trackLabelProgram(source, tracks);
+    const trackLabels = trackLabelProgram(tracks, positions);
 
-    let runnable: string;
-    try {
-        runnable = patchJavaScript(source);
-    } catch (error) {
-        throw new Error(`DSL execution error: ${(error as Error).message}`, {
-            cause: error,
-        });
-    }
-
-    // The user source runs as a function body (an IIFE), not at the script's
-    // top level, so top-level `return` is legal in a patch script.
+    // Block-scoped strict script: top-level `const`/`let` stay isolated,
+    // top-level `return` is illegal, and user code starts on line 4 column 5.
     const scriptBody = `
     'use strict';
-    (function () {
-    ${runnable}
-    })();
+    {
+    ${source}
+    }
   `;
 
     // Cap on synchronous script execution. A non-terminating patch script

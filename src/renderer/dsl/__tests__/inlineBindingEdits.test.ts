@@ -2,10 +2,13 @@
  * The editor's own parses read inline bindings: controls in a binding are
  * found, and source edits around a binding keep its `:=`.
  */
-import ts from 'typescript';
 import { describe, expect, test } from 'vitest';
 
-import { parseDsl } from '../../../shared/dsl/ast/parse';
+import {
+    isTrackStatement,
+    parseShoreline,
+    type TrackStatement,
+} from '@shoreline/lang';
 import { extractControls } from '../extractControls';
 import { syntaxErrors } from '../syntaxCheck';
 import {
@@ -24,9 +27,12 @@ describe('inline bindings in editor parses', () => {
 
     test('a binding parses cleanly and reads as the patch writes it', () => {
         expect(syntaxErrors(source)).toEqual([]);
-        const file = parseDsl(source);
-        const label = file.statements[0] as ts.LabeledStatement;
-        expect(label.statement.getText(file)).toBe(source.slice(6));
+        const parsed = parseShoreline(source, { recover: true });
+        const stmt = parsed.program.body[0] as TrackStatement;
+        expect(isTrackStatement(stmt)).toBe(true);
+        expect(source.slice(stmt.body.start, stmt.body.end)).toBe(
+            source.slice(6),
+        );
     });
 
     test('a control bound by `:=` is found where it is written', () => {

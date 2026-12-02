@@ -6,9 +6,15 @@
  * are rewritten; a value holding any other expression is reported as
  * skipped.
  */
-import ts from 'typescript';
+import {
+    isIdentifier,
+    isNode,
+    parseShoreline,
+    type Literal,
+    type ParseResult,
+    type ShorelineNode,
+} from '@shoreline/lang';
 
-import { parseDsl } from '../../shared/dsl/ast/parse';
 import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
 import {
     type CodeStyle,
@@ -29,6 +35,7 @@ import {
     configOf,
     findCallAt,
     findProperty,
+    isAssignedProperty,
     isRewritableLiteral,
     removeElement,
 } from '../inlinePanel/sourceEdit';
@@ -61,47 +68,59 @@ export type RewriteEntry =
 export type KeyframesSourceEditResult = SourceEditResult<'value'>;
 
 interface Entry {
-    node: ts.Expression;
-    value: ts.Expression;
+    node: ShorelineNode;
+    value: ShorelineNode;
     /** Position literal text, absent for an evenly spaced keyframe. */
     position: string | null;
     /** What stands in the position slot of an evenly spaced keyframe with
      *  a curve: `null` or `undefined`. */
     spacer: string;
-    curve: ts.Expression | null;
+    curve: ShorelineNode | null;
 }
 
-function isEmptySlot(node: ts.Expression): boolean {
+function nodeText(parsed: ParseResult, node: ShorelineNode): string {
+    return parsed.source.slice(node.start, node.end);
+}
+
+function isEmptySlot(node: ShorelineNode): boolean {
     return (
-        node.kind === ts.SyntaxKind.NullKeyword ||
-        (ts.isIdentifier(node) && node.text === 'undefined')
+        (node.type === 'Literal' &&
+            (node as unknown as Literal).value === null) ||
+        (isIdentifier(node) && node.name === 'undefined')
     );
 }
 
-function readEntry(sf: ts.SourceFile, node: ts.Expression): Entry {
+function readEntry(parsed: ParseResult, node: ShorelineNode): Entry {
     const spacer = 'null';
-    if (!ts.isArrayLiteralExpression(node) || node.elements.length === 0) {
+    if (
+        node.type !== 'ArrayExpression' ||
+        !Array.isArray(node.elements) ||
+        node.elements.length === 0 ||
+        !isNode(node.elements[0])
+    ) {
         return { curve: null, node, position: null, spacer, value: node };
     }
     const [value, second, third] = node.elements;
-    const empty = !second || isEmptySlot(second);
+    const secondNode = isNode(second) ? second : null;
+    const thirdNode = isNode(third) ? third : null;
+    const empty = !secondNode || isEmptySlot(secondNode);
     return {
-        curve: third ?? null,
+        curve: thirdNode,
         node,
-        position: empty ? null : second.getText(sf),
-        spacer: second && empty ? second.getText(sf) : spacer,
+        position: empty ? null : nodeText(parsed, secondNode),
+        spacer: secondNode && empty ? nodeText(parsed, secondNode) : spacer,
         value,
     };
 }
 
 /** The entry's shortest text holding `position` and `curve`. */
 function entryText(
-    sf: ts.SourceFile,
+    parsed: ParseResult,
     entry: Entry,
     position: string | null,
     curve: string | null,
 ): string {
-    const v = entry.value.getText(sf);
+    const v = nodeText(parsed, entry.value);
     if (position === null && curve === null) {
         // Only a literal number or note stands bare: any other expression
         // may hold an array, which would read as a tuple.
@@ -127,10 +146,13 @@ function curveText(curve: Curve): string {
 }
 
 /** A curve the panel may rewrite: literals only, so no cable is lost. */
-function isRewritableCurve(node: ts.Expression): boolean {
-    if (ts.isArrayLiteralExpression(node)) {
+function isRewritableCurve(node: ShorelineNode): boolean {
+    if (node.type === 'ArrayExpression' && Array.isArray(node.elements)) {
         return node.elements.every(
-            (e) => !ts.isArrayLiteralExpression(e) && isRewritableLiteral(e),
+            (e) =>
+                isNode(e) &&
+                e.type !== 'ArrayExpression' &&
+                isRewritableLiteral(e),
         );
     }
     return isRewritableLiteral(node);
@@ -139,33 +161,35 @@ function isRewritableCurve(node: ts.Expression): boolean {
 type Located =
     | {
           ok: true;
-          sf: ts.SourceFile;
-          call: ts.CallExpression;
-          list: ts.ArrayLiteralExpression;
+          parsed: ParseResult;
+          call: ShorelineNode;
+          list: ShorelineNode;
       }
     | { ok: false; reason: 'stale' | 'unsupported' };
 
 function locate(source: string, anchor: number, count: number): Located {
-    const sf = parseDsl(source);
-    const call = findCallAt(sf, anchor, KEYFRAMES_MODULE_TYPE);
+    const parsed = parseShoreline(source, { recover: true });
+    const call = findCallAt(parsed, anchor, KEYFRAMES_MODULE_TYPE);
     if (!call) {
         return { ok: false, reason: 'stale' };
     }
-    const list = call.arguments[0];
-    if (!list || !ts.isArrayLiteralExpression(list)) {
+    const args = Array.isArray(call.arguments) ? call.arguments : [];
+    const list = args[0];
+    if (!isNode(list) || list.type !== 'ArrayExpression') {
         return { ok: false, reason: 'unsupported' };
     }
-    if (list.elements.some((e) => ts.isSpreadElement(e))) {
+    const elements = Array.isArray(list.elements) ? list.elements : [];
+    if (elements.some((e) => !isNode(e) || e.type === 'SpreadElement')) {
         return { ok: false, reason: 'unsupported' };
     }
-    if (list.elements.length !== count) {
+    if (elements.length !== count) {
         return { ok: false, reason: 'stale' };
     }
-    return { call, list, ok: true, sf };
+    return { call, list, ok: true, parsed };
 }
 
-function replaceNode(sf: ts.SourceFile, node: ts.Node, text: string): TextEdit {
-    return { end: node.getEnd(), start: node.getStart(sf), text };
+function replaceNode(node: ShorelineNode, text: string): TextEdit {
+    return { end: node.end, start: node.start, text };
 }
 
 function edited(edit: TextEdit | null): KeyframesSourceEditResult {
@@ -174,13 +198,13 @@ function edited(edit: TextEdit | null): KeyframesSourceEditResult {
 
 /** The literal a value op rewrites, or null when it isn't one. */
 function valueLiteral(
-    value: ts.Expression,
+    value: ShorelineNode,
     lane: number,
-): ts.Expression | null {
-    if (ts.isArrayLiteralExpression(value)) {
+): ShorelineNode | null {
+    if (value.type === 'ArrayExpression' && Array.isArray(value.elements)) {
         const lanes = value.elements;
         const element = lanes.length > 0 ? lanes[lane % lanes.length] : null;
-        return element && isRewritableLiteral(element) ? element : null;
+        return isNode(element) && isRewritableLiteral(element) ? element : null;
     }
     return isRewritableLiteral(value) ? value : null;
 }
@@ -188,24 +212,26 @@ function valueLiteral(
 /** Insert `text` as element `index` of `list`, matching its separators. */
 function insertElement(
     source: string,
-    sf: ts.SourceFile,
-    list: ts.ArrayLiteralExpression,
+    parsed: ParseResult,
+    list: ShorelineNode,
     index: number,
     text: string,
 ): TextEdit | null {
-    const elements = list.elements;
+    const elements = (Array.isArray(list.elements) ? list.elements : []).filter(
+        (e): e is ShorelineNode => isNode(e),
+    );
     if (index >= elements.length) {
-        const edit = appendArrayElement(sf, list, text);
+        const edit = appendArrayElement(parsed, list, text);
         return edit && asTextEdit(edit);
     }
-    const at = elements[index].getStart(sf);
+    const at = elements[index].start;
     let separator: string;
     if (elements.length > 1) {
-        const prevEnd = elements[0].getEnd();
-        const between = source.slice(prevEnd, elements[1].getStart(sf));
+        const prevEnd = elements[0].end;
+        const between = source.slice(prevEnd, elements[1].start);
         separator = between.slice(between.indexOf(',') + 1);
     } else {
-        const leading = source.slice(list.getStart(sf) + 1, at);
+        const leading = source.slice(list.start + 1, at);
         separator = leading.includes('\n')
             ? `${eolOf(source)}${indentAt(source, at)}`
             : ' ';
@@ -219,26 +245,32 @@ function insertElement(
  */
 function rewriteList(
     source: string,
-    sf: ts.SourceFile,
-    list: ts.ArrayLiteralExpression,
+    parsed: ParseResult,
+    list: ShorelineNode,
     entries: RewriteEntry[],
     layout: CodeStyle,
 ): KeyframesSourceEditResult {
+    const elements = Array.isArray(list.elements) ? list.elements : [];
     const texts = entries.map((e) => {
         if (e.keep === undefined) {
             return e.text;
         }
-        const node = list.elements[e.keep];
-        const entry = readEntry(sf, node);
+        const node = elements[e.keep] as ShorelineNode;
+        const entry = readEntry(parsed, node);
         return entry.position === null
-            ? entryText(sf, entry, e.position, entry.curve?.getText(sf) ?? null)
-            : node.getText(sf);
+            ? entryText(
+                  parsed,
+                  entry,
+                  e.position,
+                  entry.curve ? nodeText(parsed, entry.curve) : null,
+              )
+            : nodeText(parsed, node);
     });
-    const start = list.getStart(sf);
-    const span = { end: list.getEnd(), start };
+    const start = list.start;
+    const span = { end: list.end, start };
     const inline = `[${texts.join(', ')}]`;
     if (
-        !source.slice(start, list.getEnd()).includes('\n') &&
+        !source.slice(start, list.end).includes('\n') &&
         fitsOnLine(source, { newText: inline, span }, layout)
     ) {
         return edited({ ...span, text: inline });
@@ -253,8 +285,8 @@ function rewriteList(
 
 /** Write the config's `wrap`, adding it, or the config, when absent. */
 function setWrap(
-    sf: ts.SourceFile,
-    call: ts.CallExpression,
+    parsed: ParseResult,
+    call: ShorelineNode,
     wrap: boolean,
     layout: CodeStyle,
 ): KeyframesSourceEditResult {
@@ -263,7 +295,7 @@ function setWrap(
     if (!prop) {
         return appendResult(
             addConfigProperty(
-                sf,
+                parsed,
                 call,
                 KEYFRAMES_POSITIONALS,
                 `wrap: ${wrap}`,
@@ -271,10 +303,10 @@ function setWrap(
             ),
         );
     }
-    if (!ts.isPropertyAssignment(prop)) {
+    if (!isAssignedProperty(prop)) {
         return { ok: false, reason: 'unsupported' };
     }
-    return edited(replaceNode(sf, prop.initializer, String(wrap)));
+    return edited(replaceNode(prop.value as ShorelineNode, String(wrap)));
 }
 
 /**
@@ -294,28 +326,29 @@ export function computeKeyframesSourceEdit(
     if (!loc.ok) {
         return loc;
     }
-    const { call, list, sf } = loc;
+    const { call, list, parsed } = loc;
     if (op.kind === 'wrap') {
-        return setWrap(sf, call, op.wrap, layout);
+        return setWrap(parsed, call, op.wrap, layout);
     }
     if (op.kind === 'rewrite') {
-        return rewriteList(source, sf, list, op.entries, layout);
+        return rewriteList(source, parsed, list, op.entries, layout);
     }
     if (op.kind === 'add') {
         const text =
             op.position === null ? op.value : `[${op.value}, ${op.position}]`;
-        const edit = insertElement(source, sf, list, op.index, text);
+        const edit = insertElement(source, parsed, list, op.index, text);
         return edit ? edited(edit) : { ok: false, reason: 'unsupported' };
     }
     if (op.kind === 'remove') {
-        return edited(removeElement(sf, list, op.index));
+        return edited(removeElement(list, op.index));
     }
-    const node = list.elements[op.index];
-    if (!node) {
+    const elements = Array.isArray(list.elements) ? list.elements : [];
+    const node = elements[op.index];
+    if (!isNode(node)) {
         return { ok: false, reason: 'stale' };
     }
-    const entry = readEntry(sf, node);
-    const writtenCurve = entry.curve?.getText(sf) ?? null;
+    const entry = readEntry(parsed, node);
+    const writtenCurve = entry.curve ? nodeText(parsed, entry.curve) : null;
     // Only the characters that change, and no edit at all when none do.
     const minimal = (edit: TextEdit) =>
         edited(diffEdit(source, applyTextEdit(source, edit)));
@@ -325,14 +358,13 @@ export function computeKeyframesSourceEdit(
             if (!literal) {
                 return { edit: null, ok: true, skipped: ['value'] };
             }
-            return minimal(replaceNode(sf, literal, op.value));
+            return minimal(replaceNode(literal, op.value));
         }
         case 'position':
             return minimal(
                 replaceNode(
-                    sf,
                     node,
-                    entryText(sf, entry, op.position, writtenCurve),
+                    entryText(parsed, entry, op.position, writtenCurve),
                 ),
             );
         case 'curve': {
@@ -342,23 +374,22 @@ export function computeKeyframesSourceEdit(
             const curve = op.curve === null ? null : curveText(op.curve);
             return minimal(
                 replaceNode(
-                    sf,
                     node,
-                    entryText(sf, entry, entry.position, curve),
+                    entryText(parsed, entry, entry.position, curve),
                 ),
             );
         }
         case 'split': {
-            if (ts.isArrayLiteralExpression(entry.value)) {
+            if (entry.value.type === 'ArrayExpression') {
                 return edited(null);
             }
             if (!isRewritableLiteral(entry.value)) {
                 return { edit: null, ok: true, skipped: ['value'] };
             }
-            const v = entry.value.getText(sf);
+            const v = nodeText(parsed, entry.value);
             const lanes = `[${Array.from({ length: op.lanes }, () => v).join(', ')}]`;
             const text = entry.node === entry.value ? `[${lanes}]` : lanes;
-            return edited(replaceNode(sf, entry.value, text));
+            return edited(replaceNode(entry.value, text));
         }
     }
 }

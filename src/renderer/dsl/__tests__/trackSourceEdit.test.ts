@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
-import ts from 'typescript';
-
-import { parseDsl } from '../../../shared/dsl/ast/parse';
 import {
-    parseTrackLabel,
+    isTrackStatement,
+    parseShoreline,
     type TrackState,
-} from '../../../shared/dsl/trackLabels';
+    type TrackStatement,
+} from '@shoreline/lang';
 import {
     computeSetMainGainEdit,
     computeTrackOptionEdit,
@@ -23,15 +22,13 @@ function applied(source: string, edit: Edit): string | null {
 
 /** The offset of the last label in `source` naming track `name`. */
 function anchorOf(source: string, name: string): number {
-    const file = parseDsl(source);
-    const label = file.statements
-        .filter(ts.isLabeledStatement)
-        .map((st) => st.label)
-        .findLast((l) => {
-            const track = parseTrackLabel(l.text);
-            return !('error' in track) && track.name === name;
-        });
-    return label ? label.getStart(file) : -1;
+    const parsed = parseShoreline(source, { recover: true });
+    const stmts = parsed.program.body.filter(
+        (st): st is TrackStatement =>
+            isTrackStatement(st) && st.name.value === name,
+    );
+    const last = stmts[stmts.length - 1];
+    return last ? last.label.start : -1;
 }
 
 const STATES: Record<string, TrackState> = {

@@ -1,21 +1,22 @@
 import { describe, expect, test } from 'vitest';
-import ts from 'typescript';
 
+import {
+    parseShoreline,
+    stringLiteral,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import { findControlCalls } from '../controlCalls';
 
 function calls(source: string) {
-    const sourceFile = ts.createSourceFile(
-        'patch.js',
-        source,
-        ts.ScriptTarget.Latest,
-        false,
-        ts.ScriptKind.JS,
-    );
-    return findControlCalls(sourceFile).map((c) => [
-        c.kind,
-        (c.call.arguments[0] as ts.StringLiteral | undefined)?.text,
-        c.group,
-    ]);
+    const parsed = parseShoreline(source, { recover: true });
+    return findControlCalls(parsed.program).map((c) => {
+        const args = Array.isArray(c.call.arguments) ? c.call.arguments : [];
+        return [
+            c.kind,
+            stringLiteral(args[0] as ShorelineNode | undefined) ?? undefined,
+            c.group,
+        ];
+    });
 }
 
 describe('findControlCalls', () => {

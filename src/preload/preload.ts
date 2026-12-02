@@ -1,6 +1,5 @@
 // See the Electron documentation for details on how to use preload scripts:
 // https://www.electronjs.org/docs/latest/tutorial/process-model#preload-scripts
-import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { contextBridge, ipcRenderer } from 'electron/renderer';
 import {
     AppConfig,
@@ -63,24 +62,8 @@ export interface ElectronAPI {
         trigger?: QueuedTrigger,
     ) => Promise<DSLExecuteResult>;
     getDslLibSource: () => Promise<string>;
-    getSignalSiteTables: () => Promise<SignalSiteTables>;
     languageServer: {
-        refactors: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]
-        >;
-        refactorEdits: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]
-        >;
-        trackKinds: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]
-        >;
-        signalSites: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]
-        >;
-        assetKind: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_ASSET_KIND]
-        >;
-        /** Starts a server for the renderer's own language client. Its
+        /** Connects the renderer's language client to `shoreline-lsp`. Its
          *  message port arrives as a window message carrying `id`, since
          *  ports cannot cross the context bridge. */
         connect: (id: string) => void;
@@ -340,18 +323,7 @@ const electronAPI: ElectronAPI = {
     executeDSL: (source, sourceId, trigger) =>
         invokeIPC('DSL_EXECUTE', source, sourceId, trigger),
     getDslLibSource: () => invokeIPC('GET_DSL_LIB_SOURCE'),
-    getSignalSiteTables: () => invokeIPC('GET_SIGNAL_SITE_TABLES'),
     languageServer: {
-        refactors: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_REFACTORS', ...args),
-        refactorEdits: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_REFACTOR_EDITS', ...args),
-        trackKinds: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_TRACK_KINDS', ...args),
-        signalSites: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_SIGNAL_SITES', ...args),
-        assetKind: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_ASSET_KIND', ...args),
         connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
     },
 
@@ -596,9 +568,9 @@ const electronAPI: ElectronAPI = {
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);
 
 // Each reply carries a fresh port, which only a window message can hand over.
-ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id, info }) =>
+ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id }) =>
     window.postMessage(
-        { id, info, type: LANGUAGE_SERVER_PORT_MESSAGE },
+        { id, type: LANGUAGE_SERVER_PORT_MESSAGE },
         '*',
         event.ports,
     ),

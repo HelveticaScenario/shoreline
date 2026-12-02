@@ -1,26 +1,21 @@
 /**
- * Locate DSL control calls and resolve the control group each belongs to,
- * from the source alone.
- *
- * A control call is a `$slider`, `$btn`, `$toggleBtn`, or `$cGroup` call. Its
- * optional group argument (`$cGroup`'s is the `group` property of its params
- * object) must be statically known: a `$cGroup(...)` call or a `const` bound
- * to one. A call whose group is any other expression (a parameter, a `let`,
- * a computed value) is not reported: only evaluation could tell which group
- * it is, if any.
- *
- * Shared by the executor, which rejects controls created at a call site not
- * found here, and the control panel, which builds its group tree from it.
+ * Locates DSL control calls (`$slider`, `$btn`, `$toggleBtn`, `$cGroup`) and
+ * resolves the statically known control group path each belongs to.
  */
-
-import ts from 'typescript';
-
-import { propertyName } from './ast/names';
+import {
+    forEachChildNode,
+    isIdentifier,
+    isInlineBindingExpression,
+    isNode,
+    propertyName,
+    stringLiteral,
+    unwrapExpression,
+    type Program,
+    type ShorelineNode,
+} from '@shoreline/lang';
 
 export type ControlKind = '$slider' | '$btn' | '$toggleBtn' | '$cGroup';
 
-/** Positional index of each control's optional group argument. `$cGroup`
- *  takes its group in the params object at index 1 instead. */
 export const GROUP_ARG_INDEX = {
     $btn: 1,
     $slider: 4,
@@ -31,15 +26,13 @@ const KINDS = new Set<string>(['$slider', '$btn', '$toggleBtn', '$cGroup']);
 
 export interface ControlCall {
     kind: ControlKind;
-    call: ts.CallExpression;
+    call: ShorelineNode;
     /** The callee name node (`$slider`, …) */
-    name: ts.Node;
+    name: ShorelineNode;
     /** Path of the group the control belongs to: [] when it has none */
     group: string[];
 }
 
-/** Scope chain: name → group path, or null for a binding that is not a
- *  statically known group (it shadows any outer group of the same name). */
 type Scope = Map<string, string[] | null>;
 
 function lookup(scopes: Scope[], name: string): string[] | null {
@@ -52,216 +45,253 @@ function lookup(scopes: Scope[], name: string): string[] | null {
     return null;
 }
 
-/** The control kind a call's callee names, or null for any other call. */
-function kindOf(call: ts.CallExpression): ControlKind | null {
-    const callee = call.expression;
-    return ts.isIdentifier(callee) && KINDS.has(callee.text)
-        ? (callee.text as ControlKind)
+function kindOf(call: ShorelineNode): ControlKind | null {
+    if (call.type !== 'CallExpression' || !isIdentifier(call.callee)) {
+        return null;
+    }
+    return KINDS.has(call.callee.name)
+        ? (call.callee.name as ControlKind)
         : null;
 }
 
-/** The `group` property of a `$cGroup` params object literal, if any. */
-function groupProperty(
-    params: ts.ObjectLiteralExpression,
-): ts.ObjectLiteralElementLike | undefined {
-    return params.properties.find(
-        (p) =>
-            (ts.isPropertyAssignment(p) ||
-                ts.isShorthandPropertyAssignment(p)) &&
-            propertyName(p) === 'group',
+function groupProperty(obj: ShorelineNode): ShorelineNode | undefined {
+    const props = Array.isArray(obj.properties) ? obj.properties : [];
+    return props.find(
+        (p): p is ShorelineNode =>
+            isNode(p) && p.type === 'Property' && propertyName(p) === 'group',
     );
 }
 
-/**
- * Path of the group a control call belongs to: [] without a group argument,
- * or null when that argument is not a statically known group.
- */
 function groupOfCall(
-    call: ts.CallExpression,
+    call: ShorelineNode,
     kind: ControlKind,
     scopes: Scope[],
 ): string[] | null {
+    const args = Array.isArray(call.arguments)
+        ? (call.arguments as ShorelineNode[])
+        : [];
     if (kind !== '$cGroup') {
-        const arg = call.arguments[GROUP_ARG_INDEX[kind]];
-        return arg ? groupPathOf(arg, scopes) : [];
+        const arg = args[GROUP_ARG_INDEX[kind]];
+        return arg && isNode(arg) ? groupPathOf(arg, scopes) : [];
     }
-    const params = call.arguments[1];
+    const params = args[1];
     if (!params) {
         return [];
     }
-    if (!ts.isObjectLiteralExpression(params)) {
+    if (!isNode(params) || params.type !== 'ObjectExpression') {
         return null;
     }
-    // A spread, computed key, method, or accessor could supply the group out
-    // of sight of the scan.
-    const readable = params.properties.every(
+    const props = Array.isArray(params.properties) ? params.properties : [];
+    const readable = props.every(
         (p) =>
-            (ts.isPropertyAssignment(p) ||
-                ts.isShorthandPropertyAssignment(p)) &&
+            isNode(p) &&
+            p.type === 'Property' &&
+            p.kind === 'init' &&
+            !p.method &&
             propertyName(p) !== null,
     );
     if (!readable) {
         return null;
     }
     const prop = groupProperty(params);
-    if (!prop) {
+    if (!prop || !isNode(prop.value)) {
         return [];
     }
-    return ts.isShorthandPropertyAssignment(prop)
-        ? lookup(scopes, prop.name.text)
-        : groupPathOf((prop as ts.PropertyAssignment).initializer, scopes);
+    return groupPathOf(prop.value, scopes);
 }
 
-/** Path of the group an expression evaluates to, or null if not static. */
-function groupPathOf(expr: ts.Expression, scopes: Scope[]): string[] | null {
-    if (ts.isParenthesizedExpression(expr)) {
-        return groupPathOf(expr.expression, scopes);
+function groupPathOf(expr: ShorelineNode, scopes: Scope[]): string[] | null {
+    const node = unwrapExpression(expr);
+    if (isIdentifier(node)) {
+        return lookup(scopes, node.name);
     }
-    if (ts.isIdentifier(expr)) {
-        return lookup(scopes, expr.text);
-    }
-    if (!ts.isCallExpression(expr) || kindOf(expr) !== '$cGroup') {
+    if (node.type !== 'CallExpression' || kindOf(node) !== '$cGroup') {
         return null;
     }
-    const label = expr.arguments[0];
-    if (!label || !ts.isStringLiteralLike(label)) {
+    const args = Array.isArray(node.arguments)
+        ? (node.arguments as ShorelineNode[])
+        : [];
+    const label = args[0] ? stringLiteral(args[0], true) : null;
+    if (label === null) {
         return null;
     }
-    const parent = groupOfCall(expr, '$cGroup', scopes);
-    return parent ? [...parent, label.text] : null;
+    const parent = groupOfCall(node, '$cGroup', scopes);
+    return parent ? [...parent, label] : null;
 }
 
-/** Names a binding pattern declares. */
-function boundNames(name: ts.BindingName): string[] {
-    if (ts.isIdentifier(name)) {
-        return [name.text];
+function boundNames(pattern: ShorelineNode): string[] {
+    if (isIdentifier(pattern)) {
+        return [pattern.name];
     }
-    return name.elements.flatMap((e) =>
-        ts.isOmittedExpression(e) ? [] : boundNames(e.name),
-    );
+    if (pattern.type === 'AssignmentPattern' && isNode(pattern.left)) {
+        return boundNames(pattern.left);
+    }
+    if (pattern.type === 'RestElement' && isNode(pattern.argument)) {
+        return boundNames(pattern.argument);
+    }
+    if (pattern.type === 'ArrayPattern' && Array.isArray(pattern.elements)) {
+        return pattern.elements.flatMap((el) =>
+            isNode(el) ? boundNames(el) : [],
+        );
+    }
+    if (pattern.type === 'ObjectPattern' && Array.isArray(pattern.properties)) {
+        return pattern.properties.flatMap((p) => {
+            if (!isNode(p)) {
+                return [];
+            }
+            if (p.type === 'RestElement' && isNode(p.argument)) {
+                return boundNames(p.argument);
+            }
+            if (p.type === 'Property' && isNode(p.value)) {
+                return boundNames(p.value);
+            }
+            return [];
+        });
+    }
+    return [];
 }
 
-/**
- * Declare a new scope's bindings up front, so a function body can use a
- * group const declared later in the enclosing scope. Only a `const` bound
- * directly to a group expression resolves; every other binding shadows.
- */
-function declareScope(node: ts.Node, scopes: Scope[]): Scope {
+const SCOPE_TYPES = new Set([
+    'Program',
+    'BlockStatement',
+    'SwitchStatement',
+    'CatchClause',
+    'ForStatement',
+    'ForInStatement',
+    'ForOfStatement',
+    'FunctionDeclaration',
+    'FunctionExpression',
+    'ArrowFunctionExpression',
+]);
+
+function declareScope(node: ShorelineNode, scopes: Scope[]): Scope {
     const scope: Scope = new Map();
     scopes.push(scope);
 
-    if (ts.isFunctionLike(node)) {
-        for (const param of node.parameters) {
-            for (const name of boundNames(param.name)) {
-                scope.set(name, null);
-            }
-        }
-    }
-
-    // Loop-head and catch bindings are never statically known groups.
     if (
-        (ts.isForStatement(node) ||
-            ts.isForInStatement(node) ||
-            ts.isForOfStatement(node)) &&
-        node.initializer &&
-        ts.isVariableDeclarationList(node.initializer)
+        (node.type === 'FunctionDeclaration' ||
+            node.type === 'FunctionExpression' ||
+            node.type === 'ArrowFunctionExpression') &&
+        Array.isArray(node.params)
     ) {
-        for (const decl of node.initializer.declarations) {
-            for (const name of boundNames(decl.name)) {
-                scope.set(name, null);
+        for (const p of node.params) {
+            if (isNode(p)) {
+                for (const name of boundNames(p)) {
+                    scope.set(name, null);
+                }
             }
         }
     }
-    if (ts.isCatchClause(node) && node.variableDeclaration) {
-        for (const name of boundNames(node.variableDeclaration.name)) {
-            scope.set(name, null);
-        }
-    }
 
-    // A switch's case clauses share one block scope.
-    const statements =
-        ts.isSourceFile(node) || ts.isBlock(node) || ts.isModuleBlock(node)
-            ? node.statements
-            : ts.isCaseBlock(node)
-              ? node.clauses.flatMap((c) => [...c.statements])
-              : [];
-    for (const statement of statements) {
-        if (ts.isVariableStatement(statement)) {
-            const isConst =
-                (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
-            for (const decl of statement.declarationList.declarations) {
-                if (isConst && ts.isIdentifier(decl.name) && decl.initializer) {
-                    scope.set(
-                        decl.name.text,
-                        groupPathOf(decl.initializer, scopes),
-                    );
-                } else {
-                    for (const name of boundNames(decl.name)) {
+    if (
+        (node.type === 'ForStatement' ||
+            node.type === 'ForInStatement' ||
+            node.type === 'ForOfStatement') &&
+        isNode(node.init ?? node.left)
+    ) {
+        const init = (node.init ?? node.left) as ShorelineNode;
+        if (
+            init.type === 'VariableDeclaration' &&
+            Array.isArray(init.declarations)
+        ) {
+            for (const decl of init.declarations) {
+                if (isNode(decl) && isNode(decl.id)) {
+                    for (const name of boundNames(decl.id)) {
                         scope.set(name, null);
                     }
                 }
             }
-        } else if (ts.isFunctionDeclaration(statement) && statement.name) {
-            scope.set(statement.name.text, null);
-        } else if (ts.isClassDeclaration(statement) && statement.name) {
-            scope.set(statement.name.text, null);
+        }
+    }
+
+    if (node.type === 'CatchClause' && isNode(node.param)) {
+        for (const name of boundNames(node.param)) {
+            scope.set(name, null);
+        }
+    }
+
+    let statements: ShorelineNode[] = [];
+    if (
+        (node.type === 'Program' || node.type === 'BlockStatement') &&
+        Array.isArray(node.body)
+    ) {
+        statements = node.body as ShorelineNode[];
+    } else if (node.type === 'SwitchStatement' && Array.isArray(node.cases)) {
+        statements = (node.cases as ShorelineNode[]).flatMap((c) =>
+            Array.isArray(c.consequent)
+                ? (c.consequent as ShorelineNode[])
+                : [],
+        );
+    }
+
+    for (const stmt of statements) {
+        if (
+            stmt.type === 'VariableDeclaration' &&
+            Array.isArray(stmt.declarations)
+        ) {
+            const isConst = stmt.kind === 'const';
+            for (const decl of stmt.declarations) {
+                if (!isNode(decl) || !isNode(decl.id)) {
+                    continue;
+                }
+                if (isConst && isIdentifier(decl.id) && isNode(decl.init)) {
+                    scope.set(decl.id.name, groupPathOf(decl.init, scopes));
+                } else {
+                    for (const name of boundNames(decl.id)) {
+                        scope.set(name, null);
+                    }
+                }
+            }
+        } else if (
+            (stmt.type === 'FunctionDeclaration' ||
+                stmt.type === 'ClassDeclaration') &&
+            isIdentifier(stmt.id)
+        ) {
+            scope.set(stmt.id.name, null);
         }
     }
     return scope;
 }
 
-function opensScope(node: ts.Node): boolean {
-    return (
-        ts.isSourceFile(node) ||
-        ts.isBlock(node) ||
-        ts.isModuleBlock(node) ||
-        ts.isCaseBlock(node) ||
-        ts.isCatchClause(node) ||
-        ts.isForStatement(node) ||
-        ts.isForInStatement(node) ||
-        ts.isForOfStatement(node) ||
-        ts.isFunctionLike(node)
-    );
-}
-
-const found = new WeakMap<ts.SourceFile, readonly ControlCall[]>();
+const foundCache = new WeakMap<Program, readonly ControlCall[]>();
 
 /**
- * Every control call in the file, in order of their names in the text.
- * Computed once per parsed file, so the result is shared and read-only.
+ * Every control call in `program`, ordered by callee start offset.
  */
-export function findControlCalls(
-    sourceFile: ts.SourceFile,
-): readonly ControlCall[] {
-    const known = found.get(sourceFile);
+export function findControlCalls(program: Program): readonly ControlCall[] {
+    const known = foundCache.get(program);
     if (known) {
         return known;
     }
     const calls: ControlCall[] = [];
     const scopes: Scope[] = [];
 
-    const visit = (node: ts.Node) => {
-        const scoped = opensScope(node);
+    const visit = (node: ShorelineNode): void => {
+        const scoped = SCOPE_TYPES.has(node.type);
         if (scoped) {
             declareScope(node, scopes);
         }
-        const kind = ts.isCallExpression(node) ? kindOf(node) : null;
-        if (kind) {
-            const call = node as ts.CallExpression;
-            const group = groupOfCall(call, kind, scopes);
-            if (group) {
-                calls.push({ call, group, kind, name: call.expression });
+        if (isInlineBindingExpression(node) && isIdentifier(node.id)) {
+            const cur = scopes[scopes.length - 1];
+            if (cur) {
+                cur.set(node.id.name, groupPathOf(node.right, scopes));
             }
         }
-        ts.forEachChild(node, visit);
+        const kind = kindOf(node);
+        if (kind && isNode(node.callee)) {
+            const group = groupOfCall(node, kind, scopes);
+            if (group) {
+                calls.push({ call: node, group, kind, name: node.callee });
+            }
+        }
+        forEachChildNode(node, visit);
         if (scoped) {
             scopes.pop();
         }
     };
-    visit(sourceFile);
-    // The walk visits an enclosing call before a control call nested in its
-    // arguments; order by where each call's name appears instead.
-    calls.sort((a, b) => a.name.pos - b.name.pos);
-    found.set(sourceFile, calls);
+
+    visit(program);
+    calls.sort((a, b) => a.name.start - b.name.start);
+    foundCache.set(program, calls);
     return calls;
 }

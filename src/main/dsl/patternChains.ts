@@ -3,10 +3,14 @@
  * `` $`...` ``, `$arrange(...)`, and the chains built on them, followed
  * through `const` bindings.
  */
-import ts from 'typescript';
-
-import { constInitializerOf } from '../../shared/dsl/ast/consts';
-import { isPatternTag } from '../../shared/dsl/ast/names';
+import {
+    constInitializerOf,
+    isIdentifier,
+    isNode,
+    isPatternTag,
+    type Program,
+    type ShorelineNode,
+} from '@shoreline/lang';
 import { ALIGNMENT_MODES } from './alignmentModes';
 
 /** Pattern methods whose argument spans are recorded. */
@@ -34,32 +38,40 @@ type PatternRoot = '$' | '$arrange';
  * chain links and `const` hops (a visited set guards circular consts), or
  * null when the chain does not start at one.
  */
-function chainRoot(node: ts.Node): PatternRoot | null {
+function chainRoot(program: Program, node: ShorelineNode): PatternRoot | null {
     const visited = new Set<string>();
-    let n = node;
+    let n: ShorelineNode = node;
     for (;;) {
-        if (ts.isTaggedTemplateExpression(n)) {
+        if (n.type === 'TaggedTemplateExpression') {
             return isPatternTag(n) ? '$' : null;
         }
-        if (ts.isCallExpression(n)) {
-            const callee = n.expression;
-            if (ts.isIdentifier(callee)) {
-                return callee.text === '$' || callee.text === '$arrange'
-                    ? callee.text
+        if (n.type === 'CallExpression' && isNode(n.callee)) {
+            const callee = n.callee;
+            if (isIdentifier(callee)) {
+                return callee.name === '$' || callee.name === '$arrange'
+                    ? callee.name
                     : null;
             }
-            if (!ts.isPropertyAccessExpression(callee)) {
+            if (
+                callee.type !== 'MemberExpression' ||
+                callee.computed !== false ||
+                !isNode(callee.object)
+            ) {
                 return null;
             }
-            n = callee.expression;
-        } else if (ts.isPropertyAccessExpression(n)) {
-            n = n.expression;
-        } else if (ts.isIdentifier(n)) {
-            const init = constInitializerOf(n);
-            if (!init || visited.has(n.text)) {
+            n = callee.object;
+        } else if (
+            n.type === 'MemberExpression' &&
+            n.computed === false &&
+            isNode(n.object)
+        ) {
+            n = n.object;
+        } else if (isIdentifier(n)) {
+            const init = constInitializerOf(program, n);
+            if (!init || visited.has(n.name)) {
                 return null;
             }
-            visited.add(n.text);
+            visited.add(n.name);
             n = init;
         } else {
             return null;
@@ -69,43 +81,58 @@ function chainRoot(node: ts.Node): PatternRoot | null {
 
 /**
  * A `.trans(rhs)` link, or one with a mode (`.trans.in(rhs)`,
- * `.trans.squeeze(rhs)`, …), on a pattern chain. Whether the chain is a
- * scale pattern is the runtime's to check.
+ * `.trans.squeeze(rhs)`, …), on a pattern chain.
  */
-export function isTransCall(call: ts.CallExpression): boolean {
-    const callee = call.expression;
-    if (!ts.isPropertyAccessExpression(callee)) {
+export function isTransCall(program: Program, call: ShorelineNode): boolean {
+    const callee = call.callee;
+    if (
+        !isNode(callee) ||
+        callee.type !== 'MemberExpression' ||
+        callee.computed !== false ||
+        !isIdentifier(callee.property) ||
+        !isNode(callee.object)
+    ) {
         return false;
     }
-    let receiver = callee.expression;
-    if (ALIGNMENTS.has(callee.name.text)) {
+    let receiver = callee.object;
+    if (ALIGNMENTS.has(callee.property.name)) {
         if (
-            !ts.isPropertyAccessExpression(receiver) ||
-            receiver.name.text !== 'trans'
+            receiver.type !== 'MemberExpression' ||
+            receiver.computed !== false ||
+            !isIdentifier(receiver.property) ||
+            receiver.property.name !== 'trans' ||
+            !isNode(receiver.object)
         ) {
             return false;
         }
-        receiver = receiver.expression;
-    } else if (callee.name.text !== 'trans') {
+        receiver = receiver.object;
+    } else if (callee.property.name !== 'trans') {
         return false;
     }
-    return chainRoot(receiver) !== null;
+    return chainRoot(program, receiver) !== null;
 }
 
 /** The pattern method a `.fast(…)`, `.slow(…)`, `.struct(…)`, `.beat(…)` or
  *  `.glide(…)` call on any pattern chain names, or null. */
 export function patternMethodCallName(
-    call: ts.CallExpression,
+    program: Program,
+    call: ShorelineNode,
 ): PatternMethodName | null {
-    const callee = call.expression;
-    if (!ts.isPropertyAccessExpression(callee)) {
+    const callee = call.callee;
+    if (
+        !isNode(callee) ||
+        callee.type !== 'MemberExpression' ||
+        callee.computed !== false ||
+        !isIdentifier(callee.property) ||
+        !isNode(callee.object)
+    ) {
         return null;
     }
-    const name = callee.name.text;
+    const name = callee.property.name;
     if (!Object.hasOwn(PATTERN_METHOD_ARGS, name)) {
         return null;
     }
-    return chainRoot(callee.expression) !== null
+    return chainRoot(program, callee.object) !== null
         ? (name as PatternMethodName)
         : null;
 }

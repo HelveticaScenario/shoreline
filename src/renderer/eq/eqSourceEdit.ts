@@ -4,7 +4,7 @@
  * one. Only literal values are rewritten; a section property holding any
  * other expression is left alone and reported as skipped.
  */
-import ts from 'typescript';
+import { isNode, stringLiteral, type ShorelineNode } from '@shoreline/lang';
 
 import type { EqField } from './eqPanelModel';
 import {
@@ -20,6 +20,7 @@ import {
     asTextEdit,
     diffEdit,
     findProperty,
+    isAssignedProperty,
     isRewritableLiteral,
     removeElement,
 } from '../inlinePanel/sourceEdit';
@@ -59,34 +60,35 @@ function setField(
     if (!loc.sections) {
         return { fail: 'stale' };
     }
-    const element = loc.sections.elements[index];
-    if (!element || !ts.isObjectLiteralExpression(element)) {
+    const elements = Array.isArray(loc.sections.elements)
+        ? loc.sections.elements
+        : [];
+    const element = elements[index];
+    if (!isNode(element) || element.type !== 'ObjectExpression') {
         return { skipped: true };
     }
     const prop = findProperty(element, field);
     if (prop) {
-        if (
-            !ts.isPropertyAssignment(prop) ||
-            !isRewritableLiteral(prop.initializer)
-        ) {
+        if (!isAssignedProperty(prop)) {
             return { skipped: true };
         }
-        const init = prop.initializer;
-        const start = init.getStart(loc.sf);
+        const init = prop.value as ShorelineNode;
+        if (!isRewritableLiteral(init)) {
+            return { skipped: true };
+        }
+        const start = init.start;
         const quote =
-            ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)
-                ? source[start]
-                : layout.quote;
+            stringLiteral(init, true) !== null ? source[start] : layout.quote;
         return {
             source: applyTextEdit(source, {
-                end: init.getEnd(),
+                end: init.end,
                 start,
                 text: literal(quote),
             }),
         };
     }
     const insert = appendObjectProperty(
-        loc.sf,
+        loc.parsed,
         element,
         `${field}: ${literal(layout.quote)}`,
         layout,
@@ -158,7 +160,7 @@ export function computeEqSourceEdit(
         if (!loc.sections) {
             return appendResult(
                 addConfigProperty(
-                    loc.sf,
+                    loc.parsed,
                     loc.call,
                     EQ_POSITIONALS,
                     `sections: [${text}]`,
@@ -166,12 +168,10 @@ export function computeEqSourceEdit(
                 ),
             );
         }
-        return appendResult(appendArrayElement(loc.sf, loc.sections, text));
+        return appendResult(appendArrayElement(loc.parsed, loc.sections, text));
     }
     return {
-        edit: loc.sections
-            ? removeElement(loc.sf, loc.sections, op.index)
-            : null,
+        edit: loc.sections ? removeElement(loc.sections, op.index) : null,
         ok: true,
         skipped: [],
     };

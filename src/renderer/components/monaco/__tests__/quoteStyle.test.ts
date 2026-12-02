@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
 import type { QuoteStyle } from '../../../../shared/ipcTypes';
-import { templateBody } from '../quoteStyle';
-import { formatDsl, resolvePrettierOptions } from '../formattingProvider';
+import { quotedToTemplateBody as templateBody } from '../../../../lang/prettierQuotes';
+import { formatDsl } from '../../../../lsp/lspHelpers';
+import { resolvePrettierOptions } from '../../../../shared/dsl/prettierOptions';
 
 function format(code: string, quotes?: QuoteStyle): Promise<string> {
     return formatDsl(code, { quotes });

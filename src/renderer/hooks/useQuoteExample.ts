@@ -1,4 +1,4 @@
-import { resolvePrettierOptions } from '../components/monaco/formattingProvider';
+import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
 import { requote } from '../dsl/requote';
 import { useTheme } from '../themes/ThemeContext';
 

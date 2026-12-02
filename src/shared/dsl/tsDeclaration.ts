@@ -5,7 +5,12 @@
  * Each type is split into the members of its union, so overloads can be
  * merged member by member.
  */
-import ts from 'typescript';
+import {
+    isIdentifier,
+    isNode,
+    parseShoreline,
+    type ShorelineNode,
+} from '@shoreline/lang';
 
 export interface DeclaredParam {
     name: string;
@@ -21,55 +26,105 @@ export interface ParsedDeclaration {
     returns: string[];
 }
 
-function parse(declaration: string): {
-    file: ts.SourceFile;
-    fn: ts.FunctionDeclaration & {
-        name: ts.Identifier;
-        type: ts.TypeNode;
-    };
-} {
-    const file = ts.createSourceFile(
-        'declaration.ts',
-        `declare function ${declaration};`,
-        ts.ScriptTarget.Latest,
-        false,
-        ts.ScriptKind.TS,
-    );
-    const [fn] = file.statements;
-    if (!fn || !ts.isFunctionDeclaration(fn) || !fn.name || !fn.type) {
+interface ParsedFn {
+    source: string;
+    name: string;
+    typeParameters: ShorelineNode[];
+    params: ShorelineNode[];
+    returnType: ShorelineNode;
+}
+
+function parse(declaration: string): ParsedFn {
+    const source = `declare function ${declaration};`;
+    const parsed = parseShoreline(source, { recover: false });
+    const [fn] = parsed.program.body;
+    if (
+        !fn ||
+        (fn.type !== 'TSDeclareFunction' &&
+            fn.type !== 'FunctionDeclaration') ||
+        !isIdentifier(fn.id)
+    ) {
         throw new Error(`Not a function declaration: ${declaration}`);
     }
+    const returnAnnot = (fn.returnType ?? fn.typeAnnotation) as
+        ShorelineNode | undefined;
+    const returnType =
+        returnAnnot && isNode(returnAnnot.typeAnnotation)
+            ? returnAnnot.typeAnnotation
+            : null;
+    if (!returnType) {
+        throw new Error(`Not a function declaration: ${declaration}`);
+    }
+    const rawParams = (fn.params ?? fn.parameters ?? []) as ShorelineNode[];
+    const tpContainer = fn.typeParameters as ShorelineNode | undefined;
+    const typeParameters =
+        tpContainer && Array.isArray(tpContainer.params)
+            ? (tpContainer.params as ShorelineNode[])
+            : [];
     return {
-        file,
-        fn: fn as typeof fn & { name: ts.Identifier; type: ts.TypeNode },
+        name: fn.id.name,
+        params: rawParams,
+        returnType,
+        source,
+        typeParameters,
     };
 }
 
 export function parseDeclaration(declaration: string): ParsedDeclaration {
-    const { file, fn } = parse(declaration);
-    // A type param shows as its constraint, the type a reader passes.
-    const constraints = new Map(
-        (fn.typeParameters ?? []).map((p) => [
-            p.name.text,
-            p.constraint?.getText(file) ?? 'unknown',
-        ]),
-    );
-    const members = (node: ts.TypeNode | undefined): string[] =>
-        (node && ts.isUnionTypeNode(node) ? node.types : [node]).map((t) =>
-            (t?.getText(file) ?? 'unknown').replace(
+    const { source, name, typeParameters, params, returnType } =
+        parse(declaration);
+    const slice = (node: ShorelineNode) => source.slice(node.start, node.end);
+
+    const constraints = new Map<string, string>();
+    for (const tp of typeParameters) {
+        const tpName =
+            typeof tp.name === 'string'
+                ? tp.name
+                : isIdentifier(tp.name)
+                  ? tp.name.name
+                  : null;
+        if (tpName) {
+            constraints.set(
+                tpName,
+                isNode(tp.constraint) ? slice(tp.constraint) : 'unknown',
+            );
+        }
+    }
+
+    const members = (node: ShorelineNode | null | undefined): string[] => {
+        const list =
+            node && node.type === 'TSUnionType' && Array.isArray(node.types)
+                ? (node.types as ShorelineNode[])
+                : [node];
+        return list.map((t) =>
+            (t ? slice(t) : 'unknown').replace(
                 /\b\w+\b/g,
                 (word) => constraints.get(word) ?? word,
             ),
         );
+    };
+
     return {
-        name: fn.name.text,
-        params: fn.parameters.map((p) => ({
-            name: p.name.getText(file),
-            optional: p.questionToken !== undefined,
-            rest: p.dotDotDotToken !== undefined,
-            types: members(p.type),
-        })),
-        returns: members(fn.type),
+        name,
+        params: params.map((p) => {
+            const rest = p.type === 'RestElement';
+            const inner = rest && isNode(p.argument) ? p.argument : p;
+            const optional = Boolean(p.optional || inner.optional);
+            const annot = (p.typeAnnotation ?? inner.typeAnnotation) as
+                ShorelineNode | undefined;
+            const typeNode =
+                annot && isNode(annot.typeAnnotation)
+                    ? annot.typeAnnotation
+                    : undefined;
+            const paramName = isIdentifier(inner) ? inner.name : slice(inner);
+            return {
+                name: paramName,
+                optional,
+                rest,
+                types: members(typeNode),
+            };
+        }),
+        returns: members(returnType),
     };
 }
 
@@ -79,15 +134,14 @@ export function parseDeclaration(declaration: string): ParsedDeclaration {
  * standing in for the first param.
  */
 export function chainDeclaration(declaration: string, returns: string): string {
-    const { file, fn } = parse(declaration);
-    const typeParams = fn.typeParameters
-        ? `<${fn.typeParameters.map((p) => p.getText(file)).join(', ')}>`
-        : '';
-    const params = fn.parameters
-        .slice(1)
-        .map((p) => p.getText(file))
-        .join(', ');
-    return `${fn.name.text.replace(/^\$/, '')}${typeParams}(${params}): ${returns}`;
+    const { source, name, typeParameters, params } = parse(declaration);
+    const slice = (node: ShorelineNode) => source.slice(node.start, node.end);
+    const tpText =
+        typeParameters.length > 0
+            ? `<${typeParameters.map(slice).join(', ')}>`
+            : '';
+    const paramText = params.slice(1).map(slice).join(', ');
+    return `${name.replace(/^\$/, '')}${tpText}(${paramText}): ${returns}`;
 }
 
 /** The union of every member of `unions`, each once. */

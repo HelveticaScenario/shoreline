@@ -2,7 +2,6 @@ import {
     BrowserWindow,
     Menu,
     MenuItem,
-    MessageChannelMain,
     app,
     autoUpdater,
     clipboard,
@@ -100,16 +99,9 @@ import {
     trackPerformanceWindow,
 } from './performanceWindow';
 import { executePatchScript } from './dsl/executor';
-import { buildSignalSiteTables } from './dsl/signalSiteTables';
-import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { videoCvParams } from '../shared/dsl/controlRanges';
 import { buildLibSource } from './dsl/typescriptLibGen';
-import { assetKindAt } from './languageService/assetKind';
-import {
-    currentChecker,
-    pipeLanguageServer,
-} from './languageService/languageServer';
-import { PatchRefactors } from './languageService/patchRefactors';
+import { LspSupervisor } from './languageService/supervisor';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -957,60 +949,23 @@ registerIPCHandler('GET_SCHEMAS', () => schemas);
 registerIPCHandler('SYPHON_TOGGLE', () => toggleSyphonPublish());
 registerIPCHandler('SYPHON_IS_SUPPORTED', () => SyphonBridge.supported);
 
-// DSL lib source for Monaco autocomplete - cached since schemas don't change at runtime
+// DSL lib source for declarations - cached since schemas don't change at runtime
 let cachedLibSource: string | null = null;
-registerIPCHandler('GET_DSL_LIB_SOURCE', () => {
+function getLibSource(): string {
     if (!cachedLibSource) {
         cachedLibSource = buildLibSource(schemas);
     }
     return cachedLibSource;
+}
+registerIPCHandler('GET_DSL_LIB_SOURCE', () => getLibSource());
+
+const lspSupervisor = new LspSupervisor({
+    getDeclarations: () => ({ libSource: getLibSource(), schemas }),
 });
 
-let patchRefactors: PatchRefactors | null = null;
-const refactorService = () => {
-    cachedLibSource ??= buildLibSource(schemas);
-    patchRefactors ??= new PatchRefactors(cachedLibSource);
-    return patchRefactors;
-};
-registerIPCHandler('LANGUAGE_SERVICE_REFACTORS', (text, start, end, invoked) =>
-    refactorService().refactors(text, start, end, invoked),
-);
-registerIPCHandler(
-    'LANGUAGE_SERVICE_REFACTOR_EDITS',
-    (text, start, end, refactor, action, style) =>
-        refactorService().edits(text, start, end, refactor, action, style),
-);
-registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri, text) => {
-    const checker = await currentChecker();
-    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
-    return checker
-        ? checker.signalSites(uri, text, cachedSignalSiteTables)
-        : [];
-});
-registerIPCHandler('LANGUAGE_SERVICE_ASSET_KIND', (text, offset) => {
-    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
-    return assetKindAt(text, offset, cachedSignalSiteTables) ?? null;
-});
-registerIPCHandler('LANGUAGE_SERVICE_TRACK_KINDS', async (uri, names) => {
-    const checker = await currentChecker();
-    return checker ? checker.trackKinds(uri, names) : { kinds: {}, taken: [] };
-});
-// A language client of the renderer's own talks to the server through a
-// message port, which the reply carries with the request's id.
+// Renderer connects directly to `shoreline-lsp` via a transferred MessagePort.
 ipcMain.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, id: string) => {
-    cachedLibSource ??= buildLibSource(schemas);
-    const { port1, port2 } = new MessageChannelMain();
-    const info = pipeLanguageServer(cachedLibSource, port1);
-    event.sender.postMessage(LANGUAGE_SERVER_CONNECT_CHANNEL, { id, info }, [
-        port2,
-    ]);
-});
-
-// The schemas are fixed for the life of the process, so the tables are too.
-let cachedSignalSiteTables: SignalSiteTables | null = null;
-registerIPCHandler('GET_SIGNAL_SITE_TABLES', () => {
-    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
-    return cachedSignalSiteTables;
+    lspSupervisor.connectClient(event.sender, id);
 });
 
 /** Rebuilds of a patch update whose baseline went stale while it was prepared. */
@@ -1159,8 +1114,19 @@ registerIPCHandler('FS_LIST_SYX_VOICES', (paths) => syxVoiceNames(paths));
 
 registerIPCHandler(
     'DSL_EXECUTE',
-    (source, sourceId, trigger): DSLExecuteResult => {
+    async (source, sourceId, trigger): Promise<DSLExecuteResult> => {
         try {
+            const compiled = await lspSupervisor.compileForRuntime(source);
+            const precompiled =
+                compiled && !compiled.error && compiled.diagnostics.length === 0
+                    ? {
+                          jsCode: compiled.jsCode,
+                          loweredCode: compiled.loweredCode,
+                          segments: compiled.segments,
+                          sourceMapText: compiled.sourceMapText,
+                          trackCallSpans: compiled.trackCallSpans,
+                      }
+                    : undefined;
             const {
                 patch,
                 sourceLocationMap,
@@ -1176,6 +1142,7 @@ registerIPCHandler(
                 outputResolutions,
                 moduleChannels,
             } = executePatchScript(source, schemas, {
+                compiled: precompiled,
                 inputChannels: synth.inputChannels(),
                 mediaExists: (relative) =>
                     mediaFileExists(currentWorkspaceRoot, relative),
@@ -2026,6 +1993,9 @@ registerIPCHandler('CONFIG_WRITE', (partial: Partial<AppConfig>) => {
     configStore.update((config) => {
         Object.assign(config, partial);
     });
+    if (partial.prettier) {
+        lspSupervisor.updateSettings(partial.prettier);
+    }
 });
 
 // User keybinding overrides. The file is VS Code-style `keybindings.json`,
@@ -2762,6 +2732,7 @@ app.on('ready', () => {
 });
 
 app.on('will-quit', () => {
+    lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();
     syphonBridge?.dispose();

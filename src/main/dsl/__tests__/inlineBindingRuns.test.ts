@@ -55,22 +55,24 @@ function namedText(source: string, result: DSLExecutionResult) {
 }
 
 describe('a patch with inline bindings', () => {
-    // The same patch, with its bindings and written out.
+    // The same patch, with its inline bindings and written out in evaluation order.
     const bound = [
         'lead: $sine(seq := $`c e g`).amp(level := $slider("level", 0.5, 0, 1)).scope()',
         'bass: $saw(seq).amp(level)',
     ].join('\n');
     const written = [
-        'const seq = $`c e g`;',
-        'const level = $slider("level", 0.5, 0, 1);',
-        'lead: $sine(seq).amp(level).scope()',
+        'let seq, level;',
+        'lead: $sine(seq = $`c e g`).amp(level = $slider("level", 0.5, 0, 1)).scope()',
         'bass: $saw(seq).amp(level)',
     ].join('\n');
 
     test('runs as the TypeScript it means', () => {
         const strip = (result: DSLExecutionResult) =>
             JSON.stringify(result.patch, (key, value) =>
-                key === '__argument_spans' || key === 'sourceLocation'
+                key === '__argument_spans' ||
+                key === 'argument_span' ||
+                key === 'argument_spans' ||
+                key === 'sourceLocation'
                     ? undefined
                     : value,
             );
