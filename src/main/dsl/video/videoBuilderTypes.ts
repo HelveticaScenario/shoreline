@@ -1,9 +1,10 @@
-import type {
-    VideoFit,
-    VideoNode,
-    VideoPreviewView,
-    VideoSourceDef,
-    VideoValue,
+import {
+    VIDEO_FITS,
+    type VideoFit,
+    type VideoNode,
+    type VideoPreviewView,
+    type VideoSourceDef,
+    type VideoValue,
 } from '../../../shared/video/videoGraph';
 import {
     type AnyCollection,
@@ -45,8 +46,8 @@ export interface VideoGraphHost {
     side(signal: AudioSignal, side: 'left' | 'right'): Collection;
     /** Whether `lane` is mono or stereo, as far as the DSL can tell. */
     channelsOf(lane: ModuleOutput): Channels;
-    /** Aspect ratio (width / height) of an upstream `$svg` feeding `lane`, if any. */
-    drawingAspectOf?(lane: ModuleOutput): number | undefined;
+    /** Natural voltage half-extents `[halfX, halfY]` of upstream `$svg` drawing(s), if any. */
+    drawingBoundsOf?(lane: ModuleOutput): [number, number] | undefined;
     /**
      * A `$signal` module with id `id` carrying 0..1, which the renderer
      * overwrites with a region average of a video signal.
@@ -197,6 +198,21 @@ export function describe(value: unknown): string {
         return 'an audio signal';
     }
     return String(value);
+}
+
+/** Validates a `fit` option, or returns `fallback` when omitted. */
+export function fitOf(
+    fn: string,
+    value: unknown,
+    fallback: VideoFit = 'cover',
+): VideoFit {
+    const fit = value ?? fallback;
+    if (typeof fit !== 'string' || !VIDEO_FITS.includes(fit as VideoFit)) {
+        throw new Error(
+            `${fn}: fit must be one of ${VIDEO_FITS.join(', ')}, got ${describe(fit)}`,
+        );
+    }
+    return fit as VideoFit;
 }
 
 /**

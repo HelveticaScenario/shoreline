@@ -98,6 +98,16 @@ export class TapClock {
         this.lastArrivalMs = nowMs;
     }
 
+    /**
+     * Caps `end` so the shared cursor never outruns an active stream that did
+     * not receive a new chunk in the latest pull.
+     */
+    capEnd(limit: number): void {
+        if (this.end !== undefined && limit < this.end) {
+            this.end = Math.max(this.endBefore ?? limit, limit);
+        }
+    }
+
     /** How far the cursor should trail the newest sample, in seconds. */
     latency(nowMs: number): number {
         const cutoff = nowMs - GAP_WINDOW_MS;
@@ -119,7 +129,7 @@ export class TapClock {
      * time does nothing, so every signal may ask.
      */
     advance(nowMs: number): void {
-        if (this.end === undefined) return;
+        if (this.end === undefined || this.rate <= 0) return;
         if (this.at !== undefined && nowMs === this.lastMs) return;
         const target = this.latency(nowMs) * this.rate;
         const seconds = (nowMs - this.lastMs) / 1000;
@@ -187,6 +197,11 @@ export class TapStream {
     /** Whether any samples have arrived. */
     get hasData(): boolean {
         return this.end !== undefined;
+    }
+
+    /** One past the newest engine position this stream holds, if any. */
+    get latestEnd(): number | undefined {
+        return this.end;
     }
 
     /** Whether the cursor has reached this signal's samples. */

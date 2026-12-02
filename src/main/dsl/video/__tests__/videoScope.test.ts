@@ -272,6 +272,55 @@ describe('$scopeXY', () => {
         expect(video!.scopes[0].xRange[1]).toBeCloseTo(5 * tallAspect, 6);
         expect(video!.scopes[0].yRange).toEqual([-5, 5]);
     });
+
+    it('does not tag an oscillator modulated by $svg as a drawing and unions mixed lanes', () => {
+        const wideAspect = 16 / 9;
+        const loadDrawing = (path: string) => ({
+            aspect: path.includes('tall') ? 9 / 16 : wideAspect,
+            mtime: 1,
+            path,
+        });
+        const modulated = exec(
+            `const draw = $svg('/wide.svg', $ramp('20hz'))
+             $scopeXY($stereo($sine('c4').lpf(draw.left().range('c3', 'c6')), $sine('g4')))`,
+            { loadDrawing },
+        );
+        expect(modulated.video!.scopes[0].fit).toBe('stretch');
+        expect(modulated.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        const mixed = exec(
+            `$scopeXY([$svg('/wide.svg', $ramp('20hz')), $svg('/tall.svg', $ramp('20hz'))])`,
+            { loadDrawing },
+        );
+        expect(mixed.video!.scopes[0].fit).toBe('cover');
+        expect(mixed.video!.scopes[0].xRange).toEqual([-5, 5]);
+        expect(mixed.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        // FM modulation, $stereo with a sine, and $mix with a non-drawing must stay stretch [-5, 5].
+        const fmMod = exec(
+            `const draw = $svg('/wide.svg', $ramp('20hz'))
+             $scopeXY($stereo($sine('c4', { fm: draw }), $sine('g4')))`,
+            { loadDrawing },
+        );
+        expect(fmMod.video!.scopes[0].fit).toBe('stretch');
+        expect(fmMod.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        const mixedWithSine = exec(
+            `$scopeXY($mix([$svg('/wide.svg', $ramp('20hz')), $stereo($sine('c4'), $sine('g4'))]))`,
+            { loadDrawing },
+        );
+        expect(mixedWithSine.video!.scopes[0].fit).toBe('stretch');
+        expect(mixedWithSine.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        // Multi-lane polyphonic chain preserves per-lane bounds.
+        const polyMixed = exec(
+            `$scopeXY($c($svg('/wide.svg', $ramp('20hz')), $svg('/tall.svg', $ramp('20hz'))).mul(0.8))`,
+            { loadDrawing },
+        );
+        expect(polyMixed.video!.scopes[0].fit).toBe('cover');
+        expect(polyMixed.video!.scopes[0].xRange).toEqual([-5, 5]);
+        expect(polyMixed.video!.scopes[0].yRange).toEqual([-5, 5]);
+    });
 });
 
 describe('$v.scopeXY settings driven by signals', () => {

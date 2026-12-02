@@ -3,6 +3,7 @@ import {
     DEFAULT_TRACE_SETTINGS,
     traceOptions,
     tracedSvgPath,
+    tracedSvgSnippet,
 } from './traceSettings';
 
 describe('traceSettings', () => {
@@ -24,5 +25,11 @@ describe('traceSettings', () => {
         });
         expect(limited.maxStrokes).toBe(12);
         expect(limited.simplify).toBe(1.5);
+    });
+
+    it('escapes quotes and backslashes in generated snippets', () => {
+        expect(tracedSvgSnippet("clips/don't\\stop.trace.svg")).toContain(
+            "$svg('/clips/don\\'t\\\\stop.trace.svg',",
+        );
     });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { assetKind } from '../../../shared/assetFiles';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { loadImage, loadVideo, videoFrame } from './picture';
+import { loadImage, loadVideo, unloadVideo, videoFrame } from './picture';
 
 /** What the tool traces: a picture, or one frame of a video. */
 export interface Source {
@@ -28,7 +28,10 @@ export function useSource(path: string): Source {
         const fail = (err: unknown) =>
             live && setError(getErrorMessage(err, `Cannot open ${path}`));
         if (isVideo) {
-            loadVideo(path).then((v) => live && setVideo(v), fail);
+            loadVideo(path).then((v) => {
+                if (live) setVideo(v);
+                else unloadVideo(v);
+            }, fail);
         } else {
             loadImage(path).then((bitmap) => {
                 if (live) setStill(bitmap);
@@ -42,17 +45,24 @@ export function useSource(path: string): Source {
 
     useEffect(() => {
         if (!video) return;
-        let live = true;
-        videoFrame(video, time).then(
+        const controller = new AbortController();
+        videoFrame(video, time, controller.signal).then(
             (bitmap) => {
-                if (live) setStill(bitmap);
-                else bitmap.close();
+                if (!controller.signal.aborted) {
+                    setStill(bitmap);
+                    setError(null);
+                } else {
+                    bitmap.close();
+                }
             },
-            (err) =>
-                live && setError(getErrorMessage(err, 'Cannot read the video')),
+            (err) => {
+                if (!controller.signal.aborted) {
+                    setError(getErrorMessage(err, 'Cannot read the video'));
+                }
+            },
         );
         return () => {
-            live = false;
+            controller.abort();
         };
     }, [video, time]);
 
@@ -60,8 +70,7 @@ export function useSource(path: string): Source {
 
     useEffect(
         () => () => {
-            video?.removeAttribute('src');
-            video?.load();
+            if (video) unloadVideo(video);
         },
         [video],
     );

@@ -10,7 +10,7 @@ mod strokes;
 use std::sync::Arc;
 use std::time::Instant;
 
-use modular_core::drawing::Drawing;
+use modular_core::drawing::{DRAWING_HALF_SPAN, DrawingTable};
 use napi::bindgen_prelude::{AsyncTask, Float32Array, Uint8Array};
 use napi::{Env, Error, Result, Task};
 use napi_derive::napi;
@@ -19,9 +19,6 @@ use vtracer::{CancelToken, Clustering, ColorImage, Config, FitMode, Hierarchical
 
 /// Points in the preview of a drawing.
 const PREVIEW_POINTS: usize = 4096;
-
-/// `$svg` fits a drawing to ±5 V.
-const SVG_HALF_SPAN: f32 = 5.0;
 
 /// How far a stroke may move between video frames and still take its place
 /// in the pen's route, as a share of the picture's longer side.
@@ -130,9 +127,6 @@ pub struct TraceResult {
     pub entries: Vec<f64>,
     /// The drawing as `$svg` traces it, x then y fitted to ±1 with y up.
     pub points: Float32Array,
-    /// The rectangle `$svg` fits to ±1, in picture pixels: left, top, right,
-    /// bottom.
-    pub fit_rect: Vec<f64>,
     pub strokes: u32,
     /// Length of the drawn lines, in picture pixels.
     pub drawn_length: f64,
@@ -144,9 +138,8 @@ pub struct TraceResult {
 pub struct Traced {
     svg: String,
     path_data: String,
-    entries: Vec<f32>,
+    entries: Vec<f64>,
     points: Vec<f32>,
-    fit_rect: [f32; 4],
     strokes: usize,
     drawn_length: f32,
     jump_length: f32,
@@ -184,7 +177,7 @@ impl TraceSession {
         std::mem::replace(&mut *self.current.lock(), cancel.clone()).cancel();
         AsyncTask::new(RenderTask {
             session: Arc::clone(&self.session),
-            image: [self.width as f32, self.height as f32],
+            image: [self.width, self.height],
             options,
             cancel,
         })
@@ -198,7 +191,10 @@ impl TraceSession {
 
 /// `rgba`, `width × height` pixels of four bytes each, as vtracer's image.
 fn color_image(width: u32, height: u32, rgba: &[u8]) -> Result<ColorImage> {
-    let expected = width as usize * height as usize * 4;
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| Error::from_reason(format!("picture {width}×{height} is too large")))?;
     if width == 0 || height == 0 || rgba.len() != expected {
         return Err(Error::from_reason(format!(
             "a {width}×{height} picture needs {expected} bytes, got {}",
@@ -221,66 +217,28 @@ pub(crate) fn trace_frame(
 ) -> Result<AsyncTask<RenderTask>> {
     Ok(AsyncTask::new(RenderTask {
         session: Arc::new(Mutex::new(Session::new(color_image(width, height, &rgba)?))),
-        image: [width as f32, height as f32],
+        image: [width, height],
         options,
         cancel: CancelToken::new(),
     }))
 }
 
-#[napi(object)]
-pub(crate) struct FramesPreview {
-    /// Each frame as `$svg` traces it, x then y fitted to ±1 with y up.
-    pub frames: Vec<Float32Array>,
-}
-
-/// Reads `svg` the way `$svg` does and traces each of its first `frames`
-/// frames, for previewing a many-frame drawing.
-// Only JavaScript calls it, and napi registers nothing in tests. An
-// `expect` would also land on the item napi generates, where it is unmet.
-#[cfg_attr(test, allow(dead_code))]
-#[napi(ts_return_type = "Promise<FramesPreview>")]
-pub(crate) fn preview_frames(svg: String, frames: u32) -> AsyncTask<PreviewTask> {
-    AsyncTask::new(PreviewTask { svg, frames })
-}
-
-pub(crate) struct PreviewTask {
-    svg: String,
-    frames: u32,
-}
-
-impl Task for PreviewTask {
-    type Output = Vec<Vec<f32>>;
-    type JsValue = FramesPreview;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let drawing =
-            Drawing::from_svg_frames_only(String::new(), &self.svg).map_err(Error::from_reason)?;
-        Ok((0..i64::from(self.frames))
-            .map(|frame| trace_points(&drawing, frame))
-            .collect())
+/// `PREVIEW_POINTS` points along `frame` of `table`, x then y fitted to ±1.
+fn trace_points(table: &DrawingTable, frame: i64) -> Vec<f32> {
+    let mut out = Vec::with_capacity(PREVIEW_POINTS * 2);
+    let inv_half = 1.0 / DRAWING_HALF_SPAN;
+    let inv_points = 1.0 / PREVIEW_POINTS as f32;
+    for k in 0..PREVIEW_POINTS {
+        let [x, y] = table.trace(k as f32 * inv_points, frame);
+        out.push(x * inv_half);
+        out.push(y * inv_half);
     }
-
-    fn resolve(&mut self, _env: Env, out: Self::Output) -> Result<Self::JsValue> {
-        Ok(FramesPreview {
-            frames: out.into_iter().map(Float32Array::new).collect(),
-        })
-    }
-}
-
-/// `PREVIEW_POINTS` points along `frame` of `drawing`, x then y fitted to ±1.
-fn trace_points(drawing: &Drawing, frame: i64) -> Vec<f32> {
-    (0..PREVIEW_POINTS)
-        .flat_map(|k| {
-            drawing
-                .trace(k as f32 / PREVIEW_POINTS as f32, frame)
-                .map(|v| v / SVG_HALF_SPAN)
-        })
-        .collect()
+    out
 }
 
 pub struct RenderTask {
     session: Arc<Mutex<Session>>,
-    image: [f32; 2],
+    image: [u32; 2],
     options: TraceOptions,
     cancel: CancelToken,
 }
@@ -290,6 +248,9 @@ impl Task for RenderTask {
     type JsValue = TraceResult;
 
     fn compute(&mut self) -> Result<Self::Output> {
+        if self.cancel.is_cancelled() {
+            return Err(Error::from_reason("cancelled"));
+        }
         let started = Instant::now();
         let doc = self
             .session
@@ -299,6 +260,9 @@ impl Task for RenderTask {
                 vtracer::Error::Cancelled => Error::from_reason("cancelled"),
                 other => Error::from_reason(other.to_string()),
             })?;
+        if self.cancel.is_cancelled() {
+            return Err(Error::from_reason("cancelled"));
+        }
         trace_doc(&doc, self.image, &self.options, started)
     }
 
@@ -306,9 +270,8 @@ impl Task for RenderTask {
         Ok(TraceResult {
             svg: out.svg,
             path_data: out.path_data,
-            entries: out.entries.into_iter().map(f64::from).collect(),
+            entries: out.entries,
             points: Float32Array::new(out.points),
-            fit_rect: out.fit_rect.map(f64::from).to_vec(),
             strokes: out.strokes as u32,
             drawn_length: f64::from(out.drawn_length),
             jump_length: f64::from(out.jump_length),
@@ -319,11 +282,11 @@ impl Task for RenderTask {
 
 fn trace_doc(
     doc: &vtracer::VectorDoc,
-    image: [f32; 2],
+    image: [u32; 2],
     options: &TraceOptions,
     started: Instant,
 ) -> Result<Traced> {
-    let kept = strokes::filter_strokes(
+    let (kept, drawn_length) = strokes::filter_strokes(
         strokes::doc_strokes(doc),
         options.min_stroke_length as f32,
         options.max_strokes.map(|n| n as usize),
@@ -337,31 +300,31 @@ fn trace_doc(
         .iter()
         .map(|&[x, y]| [x as f32, y as f32])
         .collect();
-    let ordered = strokes::order_along(kept, &route, FOLLOW_REACH * image[0].max(image[1]));
+    let ordered =
+        strokes::order_along(kept, &route, FOLLOW_REACH * (image[0].max(image[1]) as f32));
     let path_data = strokes::path_data(&ordered);
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {} {}"><g><path d="{}" fill="none" stroke="black"/></g></svg>"#,
         image[0], image[1], path_data,
     );
 
-    // The traced SVG declares `viewBox="0 0 W H"`, which `$svg` fits directly.
-    let fit_rect = [0.0, 0.0, image[0], image[1]];
     let points = if ordered.is_empty() {
         Vec::new()
     } else {
         // `$svg`'s own reading of the file, so the preview is what it draws.
-        let drawing =
-            Drawing::from_svg_frames_only(String::new(), &svg).map_err(Error::from_reason)?;
-        trace_points(&drawing, 0)
+        let table = DrawingTable::from_svg_with_morphs(&svg, false).map_err(Error::from_reason)?;
+        trace_points(&table, 0)
     };
     Ok(Traced {
         svg,
         path_data,
-        entries: ordered.iter().flat_map(|s| s.start).collect(),
+        entries: ordered
+            .iter()
+            .flat_map(|s| [f64::from(s.start[0]), f64::from(s.start[1])])
+            .collect(),
         points,
-        fit_rect,
         strokes: ordered.len(),
-        drawn_length: ordered.iter().map(strokes::Stroke::length).sum(),
+        drawn_length,
         jump_length: strokes::jump_length(&ordered),
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
     })
@@ -409,7 +372,7 @@ mod tests {
     }
 
     fn trace(image: ColorImage, options: &TraceOptions) -> Traced {
-        let side = [image.width as f32, image.height as f32];
+        let side = [image.width as u32, image.height as u32];
         let doc = Session::new(image).render(&options.config()).unwrap();
         trace_doc(&doc, side, options, Instant::now()).unwrap()
     }
@@ -427,7 +390,6 @@ mod tests {
             assert!((r - 0.5).abs() < 0.03, "{p:?} at radius {r}");
         }
         assert!(traced.jump_length < 1.0, "{}", traced.jump_length);
-        assert_eq!(traced.fit_rect, [0.0, 0.0, 200.0, 200.0]);
     }
 
     #[test]
@@ -453,7 +415,7 @@ mod tests {
         let traced = trace(discs(64, 0.0, &[]), &options());
         assert_eq!(traced.strokes, 0);
         assert!(traced.points.is_empty());
-        assert!(Drawing::from_svg(String::new(), &traced.svg).is_ok());
+        assert!(DrawingTable::from_svg(&traced.svg).is_ok());
     }
 
     #[test]
@@ -472,10 +434,12 @@ mod tests {
     #[test]
     fn the_pen_follows_the_route_it_is_given() {
         let centres = [[40.0, 40.0], [160.0, 160.0]];
+        // Route points lie within FOLLOW_REACH * 200 (10 px) of the bottom-right
+        // disc's perimeter first, then the top-left disc's perimeter.
         let traced = trace(
             discs(200, 15.0, &centres),
             &TraceOptions {
-                follow: Some(vec![200.0, 200.0, 0.0, 0.0]),
+                follow: Some(vec![175.0, 160.0, 25.0, 40.0]),
                 ..options()
             },
         );
@@ -488,23 +452,9 @@ mod tests {
     }
 
     #[test]
-    fn a_many_frame_drawing_previews_each_frame() {
-        let frame = |d: &str| format!(r#"<g><path d="{d}" fill="none" stroke="black"/></g>"#);
-        let svg = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" data-fps="12">{}{}</svg>"#,
-            frame("M 0 0 L 10 0"),
-            frame("M 0 10 L 10 10"),
-        );
-        let preview = PreviewTask { svg, frames: 2 }.compute().unwrap();
-        assert_eq!(preview.len(), 2);
-        // Both frames share one fit: the first is the top edge, the second the bottom.
-        assert!((preview[0][1] - 1.0).abs() < 1e-3, "{}", preview[0][1]);
-        assert!((preview[1][1] + 1.0).abs() < 1e-3, "{}", preview[1][1]);
-    }
-
-    #[test]
     fn a_frame_with_the_wrong_pixel_count_is_refused() {
         assert!(trace_frame(2, 2, Uint8Array::new(vec![0; 15]), options()).is_err());
         assert!(trace_frame(2, 2, Uint8Array::new(vec![0; 16]), options()).is_ok());
+        assert!(trace_frame(u32::MAX, u32::MAX, Uint8Array::new(vec![]), options()).is_err());
     }
 }

@@ -51,24 +51,38 @@ impl Stroke {
         }
     }
 
-    /// The stroke as a polyline, curves flattened.
-    pub(super) fn flatten(&self) -> Vec<[f32; 2]> {
-        let mut points = vec![self.start];
+    /// Where the pen leaves this stroke if entered via `entry`.
+    fn exit_for(&self, entry: Entry) -> [f32; 2] {
+        match entry {
+            Entry::Start | Entry::At(0) => self.end(),
+            Entry::End => self.start,
+            Entry::At(i) => self.vertex(i),
+        }
+    }
+
+    /// Appends this stroke as a polyline (curves flattened) into `points`.
+    fn flatten_into(&self, points: &mut Vec<[f32; 2]>) {
+        points.clear();
+        points.push(self.start);
         for segment in &self.segments {
             let from = *points.last().expect("starts with a point");
             match *segment {
                 Segment::Line(p) => points.push(p),
-                Segment::Cubic(c1, c2, p) => flatten_cubic(&mut points, from, c1, c2, p),
+                Segment::Cubic(c1, c2, p) => flatten_cubic(points, from, c1, c2, p),
             }
         }
+    }
+
+    #[cfg(test)]
+    fn flatten(&self) -> Vec<[f32; 2]> {
+        let mut points = Vec::new();
+        self.flatten_into(&mut points);
         points
     }
 
-    pub(super) fn length(&self) -> f32 {
-        self.flatten()
-            .windows(2)
-            .map(|w| distance(w[0], w[1]))
-            .sum()
+    fn length_with(&self, scratch: &mut Vec<[f32; 2]>) -> f32 {
+        self.flatten_into(scratch);
+        scratch.windows(2).map(|w| distance(w[0], w[1])).sum()
     }
 
     fn reversed(&self) -> Self {
@@ -86,13 +100,11 @@ impl Stroke {
     }
 
     /// A closed stroke started at vertex `i` instead.
-    fn rotated(&self, i: usize) -> Self {
-        let mut segments = self.segments.clone();
-        segments.rotate_left(i);
-        Self {
-            start: self.vertex(i),
-            segments,
-        }
+    fn rotated(mut self, i: usize) -> Self {
+        let start = self.vertex(i);
+        self.segments.rotate_left(i);
+        self.start = start;
+        self
     }
 }
 
@@ -153,15 +165,16 @@ fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 /// Drops strokes shorter than `min_length`, then keeps the `max_strokes`
-/// longest, when set.
+/// longest, when set. Returns the kept strokes along with their total length.
 pub(super) fn filter_strokes(
     strokes: Vec<Stroke>,
     min_length: f32,
     max_strokes: Option<usize>,
-) -> Vec<Stroke> {
+) -> (Vec<Stroke>, f32) {
+    let mut scratch = Vec::new();
     let mut kept: Vec<(f32, Stroke)> = strokes
         .into_iter()
-        .map(|s| (s.length(), s))
+        .map(|s| (s.length_with(&mut scratch), s))
         .filter(|(len, _)| *len >= min_length && *len > 0.0)
         .collect();
     if let Some(max) = max_strokes
@@ -170,7 +183,8 @@ pub(super) fn filter_strokes(
         kept.sort_by(|a, b| b.0.total_cmp(&a.0));
         kept.truncate(max);
     }
-    kept.into_iter().map(|(_, s)| s).collect()
+    let total_length = kept.iter().map(|(len, _)| *len).sum();
+    (kept.into_iter().map(|(_, s)| s).collect(), total_length)
 }
 
 /// Orders `strokes` for one pass of the pen starting near `from`: each next
@@ -210,7 +224,7 @@ pub(super) fn order_along(mut strokes: Vec<Stroke>, route: &[[f32; 2]], reach: f
             .map(|(i, stroke)| (nearest_entry(stroke, point), i))
             .min_by(|a, b| a.0.0.total_cmp(&b.0.0));
         let Some(((d, entry), i)) = best else { break };
-        if d > reach {
+        if !d.is_finite() || d > reach {
             continue;
         }
         let stroke = entered(strokes.swap_remove(i), entry);
@@ -235,7 +249,7 @@ fn insert_cheapest(ordered: &mut Vec<Stroke>, stroke: Stroke) {
         let from = ordered[k].end();
         let to = ordered[(k + 1) % n].start;
         let (into, entry) = nearest_entry(&stroke, from);
-        let exit = entered(stroke.clone(), entry).end();
+        let exit = stroke.exit_for(entry);
         let cost = into + distance(exit, to) - distance(from, to);
         if cost < best.0 {
             best = (cost, k + 1, entry);
@@ -296,36 +310,37 @@ pub(super) fn jump_length(strokes: &[Stroke]) -> f32 {
 /// SVG path data drawing `strokes` in order, one subpath each.
 pub(super) fn path_data(strokes: &[Stroke]) -> String {
     let mut d = String::new();
-    let put = |d: &mut String, letter: char, points: &[[f32; 2]]| {
+    let mut num = String::with_capacity(16);
+    let mut put = |letter: char, points: &[[f32; 2]]| {
         if !d.is_empty() {
             d.push(' ');
         }
         d.push(letter);
         for p in points {
-            let _ = write!(d, " {} {}", coordinate(p[0]), coordinate(p[1]));
+            d.push(' ');
+            write_coordinate(&mut d, &mut num, p[0]);
+            d.push(' ');
+            write_coordinate(&mut d, &mut num, p[1]);
         }
     };
     for stroke in strokes {
-        put(&mut d, 'M', &[stroke.start]);
+        put('M', &[stroke.start]);
         for segment in &stroke.segments {
             match *segment {
-                Segment::Line(p) => put(&mut d, 'L', &[p]),
-                Segment::Cubic(c1, c2, p) => put(&mut d, 'C', &[c1, c2, p]),
+                Segment::Line(p) => put('L', &[p]),
+                Segment::Cubic(c1, c2, p) => put('C', &[c1, c2, p]),
             }
         }
     }
     d
 }
 
-/// A coordinate to a hundredth of a pixel, without trailing zeros.
-fn coordinate(v: f32) -> String {
-    let s = format!("{v:.2}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" {
-        "0".to_string()
-    } else {
-        s.to_string()
-    }
+/// Appends a coordinate to a hundredth of a pixel, without trailing zeros.
+fn write_coordinate(out: &mut String, buf: &mut String, v: f32) {
+    buf.clear();
+    let _ = write!(buf, "{v:.2}");
+    let s = buf.trim_end_matches('0').trim_end_matches('.');
+    out.push_str(if s == "-0" { "0" } else { s });
 }
 
 #[cfg(test)]
@@ -358,11 +373,12 @@ mod tests {
             square(0.0, 0.0, 10.0),
             square(0.0, 0.0, 5.0),
         ];
-        assert_eq!(filter_strokes(strokes.clone(), 8.0, None).len(), 2);
-        assert_eq!(
-            filter_strokes(strokes, 0.0, Some(1)),
-            vec![square(0.0, 0.0, 10.0)]
-        );
+        let (kept_min, len_min) = filter_strokes(strokes.clone(), 8.0, None);
+        assert_eq!(kept_min.len(), 2);
+        assert!((len_min - 60.0).abs() < 1e-3);
+        let (kept_max, len_max) = filter_strokes(strokes, 0.0, Some(1));
+        assert_eq!(kept_max, vec![square(0.0, 0.0, 10.0)]);
+        assert!((len_max - 40.0).abs() < 1e-3);
     }
 
     #[test]
@@ -406,7 +422,7 @@ mod tests {
         let loop_ = &ordered[0];
         assert_eq!(loop_.start, [10.0, 10.0]);
         assert_eq!(loop_.end(), loop_.start);
-        assert!((loop_.length() - 40.0).abs() < 1e-4);
+        assert!((loop_.length_with(&mut Vec::new()) - 40.0).abs() < 1e-4);
     }
 
     #[test]

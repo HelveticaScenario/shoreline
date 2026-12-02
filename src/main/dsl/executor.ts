@@ -866,7 +866,7 @@ function runPatchText(
         side: (output, side) =>
             (side === 'left' ? $left : $right)(output) as Collection,
         channelsOf: (output) => builder.channelsOf(output),
-        drawingAspectOf: (output) => builder.drawingAspectOf(output),
+        drawingBoundsOf: (output) => builder.drawingBoundsOf(output),
         cvSignal: (id) =>
             signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
         playheadSignal: (id, initialValue) =>
@@ -877,7 +877,7 @@ function runPatchText(
                     '$v.video(...).audio: media audio loading is not available',
                 );
             }
-            const info = timedWavLoad(() => options.loadMediaAudio!(path));
+            const info = wavTimer.run(() => options.loadMediaAudio!(path));
             if (info === null) {
                 throw new Error(`$v.video(...).audio: "/${path}" has no audio`);
             }
@@ -897,40 +897,36 @@ function runPatchText(
     // calls (WAV/SYX/SVG). The vm timeout below measures total wall-clock time
     // of the run, so this distinguishes a patch stuck in a loop from one
     // legitimately spending its budget decoding samples or tracing drawings
-    // from disk. `*Start` marks a load in flight: the timeout terminates all JS
-    // in the isolate, so the post-load accumulation may never run and the catch
-    // block below must count the interrupted load itself.
-    let wavLoadMs = 0;
-    let wavLoadStart: number | null = null;
-    let drawingLoadMs = 0;
-    let drawingLoadStart: number | null = null;
-
-    /** Runs a synchronous host load, billing its time to WAV loading. */
-    const timedWavLoad = <T>(load: () => T): T => {
-        const loadStart = performance.now();
-        wavLoadStart = loadStart;
-        try {
-            return load();
-        } finally {
-            // Also on throw: the time was still spent loading, and a
-            // stale wavLoadStart would bill everything after a caught
-            // load failure — even an infinite loop — to WAV loading.
-            wavLoadMs += performance.now() - loadStart;
-            wavLoadStart = null;
-        }
+    // from disk. `activeStart` marks a load in flight: the timeout terminates
+    // all JS in the isolate, so the post-load accumulation may never run and
+    // `totalMs()` must count the interrupted load itself.
+    const makeLoadTimer = () => {
+        let elapsedMs = 0;
+        let activeStart: number | null = null;
+        return {
+            run<T>(load: () => T): T {
+                const start = performance.now();
+                activeStart = start;
+                try {
+                    return load();
+                } finally {
+                    // Also on throw: the time was still spent loading, and a
+                    // stale activeStart would bill everything after a caught
+                    // load failure — even an infinite loop — to asset loading.
+                    elapsedMs += performance.now() - start;
+                    activeStart = null;
+                }
+            },
+            totalMs(): number {
+                return (
+                    elapsedMs +
+                    (activeStart !== null ? performance.now() - activeStart : 0)
+                );
+            },
+        };
     };
-
-    /** Runs a synchronous host load, billing its time to SVG drawing prep. */
-    const timedDrawingLoad = <T>(load: () => T): T => {
-        const loadStart = performance.now();
-        drawingLoadStart = loadStart;
-        try {
-            return load();
-        } finally {
-            drawingLoadMs += performance.now() - loadStart;
-            drawingLoadStart = null;
-        }
-    };
+    const wavTimer = makeLoadTimer();
+    const drawingTimer = makeLoadTimer();
 
     /** Decodes the file at a `/`-rooted workspace path, or an error naming `fn`. */
     const loadWavFile = (fn: string, path: unknown): LoadedWav => {
@@ -938,7 +934,7 @@ function runPatchText(
         if (!options.loadWav) {
             throw new Error(`${fn}: WAV loading is not available`);
         }
-        return timedWavLoad(() => options.loadWav!(rooted));
+        return wavTimer.run(() => options.loadWav!(rooted));
     };
     context.setWavResolver((module, path) => wavRef(loadWavFile(module, path)));
     context.setDrawingResolver((module, path, blend) => {
@@ -946,9 +942,16 @@ function runPatchText(
         if (!options.loadDrawing) {
             throw new Error(`${module}: drawing loading is not available`);
         }
+        const info = drawingTimer.run(() =>
+            options.loadDrawing!(rooted, blend),
+        );
         return {
-            type: 'drawing_ref' as const,
-            ...timedDrawingLoad(() => options.loadDrawing!(rooted, blend)),
+            aspect: info.aspect,
+            ref: {
+                mtime: info.mtime,
+                path: info.path,
+                type: 'drawing_ref' as const,
+            },
         };
     });
     context.setDx7VoiceResolver((module, value) => {
@@ -960,7 +963,7 @@ function runPatchText(
         if (!options.loadSyx) {
             throw new Error(`${module}: .syx loading is not available`);
         }
-        const voices = timedWavLoad(() => options.loadSyx!(rooted));
+        const voices = wavTimer.run(() => options.loadSyx!(rooted));
         return selectVoice(module, rooted, voice, voices);
     });
 
@@ -1248,21 +1251,21 @@ function runPatchText(
             // preparing SVG drawings, say so — the caches keep everything
             // already loaded, so a re-run makes progress.
             const seconds = executionTimeoutMs / 1000;
-            const totalWavMs =
-                wavLoadMs +
-                (wavLoadStart !== null ? performance.now() - wavLoadStart : 0);
-            const totalDrawingMs =
-                drawingLoadMs +
-                (drawingLoadStart !== null
-                    ? performance.now() - drawingLoadStart
-                    : 0);
+            const totalWavMs = wavTimer.totalMs();
+            const totalDrawingMs = drawingTimer.totalMs();
             const totalAssetMs = totalWavMs + totalDrawingMs;
-            const message =
-                totalAssetMs >= executionTimeoutMs / 2
-                    ? totalDrawingMs > totalWavMs
-                        ? `DSL execution error: Patch script timed out after ${seconds}s, ${(totalDrawingMs / 1000).toFixed(1)}s of it loading SVG drawings — loaded files stay cached, so run again to continue`
-                        : `DSL execution error: Patch script timed out after ${seconds}s, ${(totalWavMs / 1000).toFixed(1)}s of it loading WAV files — loaded files stay cached, so run again to continue`
-                    : `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
+            let message: string;
+            if (totalAssetMs >= executionTimeoutMs / 2) {
+                const what =
+                    totalWavMs > 0 && totalDrawingMs > 0
+                        ? 'loading WAV files and SVG drawings'
+                        : totalDrawingMs > 0
+                          ? 'loading SVG drawings'
+                          : 'loading WAV files';
+                message = `DSL execution error: Patch script timed out after ${seconds}s, ${(totalAssetMs / 1000).toFixed(1)}s of it ${what} — loaded files stay cached, so run again to continue`;
+            } else {
+                message = `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
+            }
             throw new Error(message, { cause: error });
         }
         // Errors thrown by code inside the vm are sandbox-realm Error

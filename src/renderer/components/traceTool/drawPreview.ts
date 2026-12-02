@@ -44,11 +44,14 @@ export function drawTrace(
 
 /**
  * Sizes `canvas`'s backing store to its displayed size at the screen's pixel
- * ratio and returns a context drawing in CSS pixels, cleared.
+ * ratio and returns a context drawing in CSS pixels (cleared) along with its
+ * CSS dimensions.
  */
-export function prepareCanvas(
-    canvas: HTMLCanvasElement,
-): CanvasRenderingContext2D | null {
+export function prepareCanvas(canvas: HTMLCanvasElement): {
+    context: CanvasRenderingContext2D;
+    width: number;
+    height: number;
+} | null {
     const ratio = window.devicePixelRatio || 1;
     const { width, height } = canvas.getBoundingClientRect();
     canvas.width = Math.max(1, Math.round(width * ratio));
@@ -57,7 +60,7 @@ export function prepareCanvas(
     if (!context) return null;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
-    return context;
+    return { context, height, width };
 }
 
 /**
@@ -69,11 +72,18 @@ export function playFrames(
     fps: number,
     show: (frame: number) => void,
 ): () => void {
-    const started = performance.now();
+    if (count <= 0) return () => {};
+    if (count === 1) {
+        show(0);
+        return () => {};
+    }
+    let started: number | null = null;
     let shown = -1;
     let request = 0;
     const tick = (now: number) => {
-        const frame = Math.floor(((now - started) / 1000) * fps) % count;
+        if (started === null) started = now;
+        const elapsed = Math.max(0, now - started);
+        const frame = Math.floor((elapsed / 1000) * fps) % count;
         if (frame !== shown) {
             shown = frame;
             show(frame);

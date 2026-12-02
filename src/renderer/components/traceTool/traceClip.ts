@@ -28,18 +28,20 @@ export async function traceClip(
 ): Promise<TracedClip | null> {
     const times = clipFrameTimes(clip);
     const paths: string[] = [];
+    const frames: Float32Array[] = [];
     let follow: number[] | undefined;
     let size = { height: 0, width: 0 };
     let slowestMs = 0;
     for (const [i, time] of times.entries()) {
         if (cancelled()) return null;
         const still = await videoFrame(video, time);
-        const pixels = picturePixels(
-            still,
-            settings.resolution,
-            settings.invert,
-        );
-        still.close();
+        let pixels;
+        try {
+            if (cancelled()) return null;
+            pixels = picturePixels(still, settings.resolution, settings.invert);
+        } finally {
+            still.close();
+        }
         size = { height: pixels.height, width: pixels.width };
         const traced = await electronAPI.trace.frame(
             pixels.width,
@@ -47,17 +49,20 @@ export async function traceClip(
             pixels.rgba,
             { ...traceOptions(settings), follow },
         );
+        if (cancelled()) return null;
         if (traced.entries.length > 0) follow = traced.entries;
         slowestMs = Math.max(slowestMs, traced.elapsedMs);
         paths.push(traced.pathData);
+        // Every frame shares the same `viewBox="0 0 W H"`, so each frame's
+        // preview points already match `$svg`'s reading of the composed file.
+        frames.push(traced.points);
         onProgress(i + 1, times.length);
     }
     if (cancelled()) return null;
     const svg = composeFrames(paths, size.width, size.height, clip.fps);
-    const preview = await electronAPI.trace.preview(svg, paths.length);
     return {
         fps: clip.fps,
-        frames: preview.frames,
+        frames,
         seconds: paths.length / clip.fps,
         slowestMs,
         svg,

@@ -30,7 +30,6 @@ import type {
     PatchGraph,
     QueuedTrigger,
     Synthesizer,
-    FramesPreview,
     TraceOptions,
     TraceResult,
     TransportSnapshot,
@@ -460,7 +459,6 @@ export const IPC_CHANNELS = {
     TRACE_RENDER: 'modular:trace:render',
     TRACE_CLOSE: 'modular:trace:close',
     TRACE_FRAME: 'modular:trace:frame',
-    TRACE_PREVIEW: 'modular:trace:preview',
 
     // UI operations
     SHOW_CONTEXT_MENU: 'ui:show-context-menu',
@@ -706,11 +704,6 @@ export interface IPCHandlers {
         rgba: Uint8Array,
         options: TraceOptions,
     ) => Promise<TraceResult>;
-    /** Each of the first `frames` frames of `svg`, as `$svg` traces them. */
-    [IPC_CHANNELS.TRACE_PREVIEW]: (
-        svg: string,
-        frames: number,
-    ) => Promise<FramesPreview>;
 
     // UI operations
     [IPC_CHANNELS.SHOW_CONTEXT_MENU]: (options: ContextMenuOptions) => void;

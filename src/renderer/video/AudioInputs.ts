@@ -24,6 +24,10 @@ export class AudioInputs {
     private histories: VideoHistory[] = [];
     /** Each tap slot's signal stamp in the shader the streams belong to. */
     private stamps: readonly number[] = [];
+    /** Active tap slots belonging to the live shader; chunks for other slots are ignored. */
+    private activeTaps = new Set<number>();
+    /** Last sample rate seen across active streams. */
+    private rate = 0;
 
     constructor(device: GPUDevice) {
         this.history = new HistoryTexture(device);
@@ -35,7 +39,11 @@ export class AudioInputs {
      * samples when its stamp is the same as before. Returns the slots
      * forgotten, which must be read afresh.
      */
-    reset(histories: VideoHistory[], stamps: readonly number[] = []): number[] {
+    reset(
+        histories: VideoHistory[],
+        stamps: readonly number[] = [],
+        tapSlots: readonly number[] = [],
+    ): number[] {
         const forgotten: number[] = [];
         for (const tap of this.streams.keys()) {
             const stamp = stamps[tap] ?? 0;
@@ -53,6 +61,16 @@ export class AudioInputs {
                 forgotten.push(tap);
             }
         });
+        if (this.streams.size === 0) {
+            this.clock.restart();
+        }
+        const active = new Set<number>();
+        stamps.forEach((stamp, tap) => {
+            if (stamp !== 0) active.add(tap);
+        });
+        for (const { tap } of histories) active.add(tap);
+        for (const tap of tapSlots) active.add(tap);
+        this.activeTaps = active;
         this.stamps = stamps;
         this.histories = histories;
         this.history.resize(histories.length);
@@ -79,13 +97,40 @@ export class AudioInputs {
     /** Adds audio samples that have just arrived. */
     push(chunks: VideoTapSamples[]): void {
         const now = performance.now();
-        for (const { tap, samples, head, sampleRate } of chunks) {
+        const active = chunks.filter(
+            ({ tap, samples, sampleRate }) =>
+                this.activeTaps.has(tap) &&
+                sampleRate > 0 &&
+                samples.length > 0,
+        );
+        if (active.length === 0) return;
+        const nextRate = active[active.length - 1].sampleRate;
+        if (nextRate !== this.rate) {
+            this.rate = nextRate;
+            this.streams.clear();
+            this.clock.setRate(nextRate);
+        }
+        let pushed = false;
+        for (const { tap, samples, head, sampleRate } of active) {
+            if (sampleRate !== this.rate) continue;
             let stream = this.streams.get(tap);
             if (stream === undefined) {
                 stream = new TapStream(this.clock);
                 this.streams.set(tap, stream);
             }
             stream.push(samples, head, sampleRate, now);
+            pushed = true;
+        }
+        if (pushed) {
+            let minEnd = Infinity;
+            for (const stream of this.streams.values()) {
+                if (stream.latestEnd !== undefined) {
+                    minEnd = Math.min(minEnd, stream.latestEnd);
+                }
+            }
+            if (Number.isFinite(minEnd)) {
+                this.clock.capEnd(minEnd);
+            }
         }
     }
 

@@ -90,9 +90,9 @@ import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
 import { builtinAssetsDir } from './builtinAssetsDir';
 import {
+    closeAllTraceSessions,
     closeTraceSession,
     openTraceSession,
-    previewTrace,
     renderTrace,
     traceOnce,
 } from './traceTool';
@@ -1117,7 +1117,7 @@ function submitPatchUpdate(
         const placedVideo = videoTapSlots.assign(
             patch,
             video,
-            baseline.patchGraph,
+            shouldReconcile ? baseline.patchGraph : null,
             moduleIdRemap,
         );
         const { errors, updateId } = synth.updatePatch(
@@ -1900,7 +1900,6 @@ registerIPCHandler('TRACE_OPEN', openTraceSession);
 registerIPCHandler('TRACE_RENDER', renderTrace);
 registerIPCHandler('TRACE_CLOSE', closeTraceSession);
 registerIPCHandler('TRACE_FRAME', traceOnce);
-registerIPCHandler('TRACE_PREVIEW', previewTrace);
 
 registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
     const absolutePath = validatePathInWorkspace(filePath);
@@ -2273,6 +2272,16 @@ const createWindow = (): void => {
 
     // Keep the app name as the title rather than index.html's static <title>.
     mainWindow.on('page-title-updated', (event) => event.preventDefault());
+
+    // Drop any open trace sessions if the renderer reloads or crashes.
+    mainWindow.webContents.on('did-start-navigation', (details) => {
+        if (details.isMainFrame && !details.isSameDocument) {
+            closeAllTraceSessions();
+        }
+    });
+    mainWindow.webContents.on('render-process-gone', () => {
+        closeAllTraceSessions();
+    });
 
     // Quit app when window is closed (on all platforms, including macOS)
     mainWindow.on('close', () => {
@@ -2799,6 +2808,7 @@ app.on('ready', () => {
 app.on('will-quit', () => {
     globalShortcut.unregisterAll();
     openFileWatcher.close();
+    closeAllTraceSessions();
     syphonBridge?.dispose();
 });
 

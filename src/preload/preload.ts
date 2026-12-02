@@ -186,7 +186,6 @@ export interface ElectronAPI {
         render: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_RENDER]>;
         close: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_CLOSE]>;
         frame: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_FRAME]>;
-        preview: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_PREVIEW]>;
     };
     // Filesystem operations
     filesystem: {
@@ -517,7 +516,6 @@ const electronAPI: ElectronAPI = {
         render: (...args) => invokeIPC('TRACE_RENDER', ...args),
         close: (...args) => invokeIPC('TRACE_CLOSE', ...args),
         frame: (...args) => invokeIPC('TRACE_FRAME', ...args),
-        preview: (...args) => invokeIPC('TRACE_PREVIEW', ...args),
     },
 
     // UI operations

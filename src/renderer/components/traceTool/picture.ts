@@ -14,6 +14,12 @@ export async function loadImage(path: string): Promise<ImageBitmap> {
     return createImageBitmap(await response.blob());
 }
 
+/** Releases a `<video>` element's decoder and media buffer. */
+export function unloadVideo(video: HTMLVideoElement): void {
+    video.removeAttribute('src');
+    video.load();
+}
+
 /**
  * Loads the workspace video at `path`, ready to seek. The media protocol
  * allows any origin, so frames drawn from it with `crossOrigin` set stay
@@ -25,14 +31,26 @@ export function loadVideo(path: string): Promise<HTMLVideoElement> {
     video.muted = true;
     video.preload = 'auto';
     return new Promise((resolve, reject) => {
-        video.addEventListener('loadeddata', () => resolve(video), {
-            once: true,
-        });
-        video.addEventListener(
-            'error',
-            () => reject(new Error(`Cannot open ${path}`)),
-            { once: true },
-        );
+        const cleanup = () => {
+            video.removeEventListener('loadeddata', onLoad);
+            video.removeEventListener('error', onError);
+        };
+        const onLoad = () => {
+            cleanup();
+            if (!Number.isFinite(video.duration) || video.duration <= 0) {
+                unloadVideo(video);
+                reject(new Error(`Cannot determine duration of ${path}`));
+                return;
+            }
+            resolve(video);
+        };
+        const onError = () => {
+            cleanup();
+            unloadVideo(video);
+            reject(new Error(`Cannot open ${path}`));
+        };
+        video.addEventListener('loadeddata', onLoad);
+        video.addEventListener('error', onError);
         video.src = mediaUrl(path);
     });
 }
@@ -41,17 +59,47 @@ export function loadVideo(path: string): Promise<HTMLVideoElement> {
 export async function videoFrame(
     video: HTMLVideoElement,
     seconds: number,
+    signal?: AbortSignal,
 ): Promise<ImageBitmap> {
-    if (video.currentTime !== seconds) {
+    if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+    }
+    const target = Number.isFinite(video.duration)
+        ? Math.max(0, Math.min(seconds, video.duration))
+        : Math.max(0, seconds);
+    const needsSeek = Math.abs(video.currentTime - target) > 1e-4;
+    if (needsSeek || video.seeking) {
         await new Promise<void>((resolve, reject) => {
-            video.addEventListener('seeked', () => resolve(), { once: true });
-            video.addEventListener(
-                'error',
-                () => reject(new Error('Cannot read the video')),
-                { once: true },
-            );
-            video.currentTime = seconds;
+            const cleanup = () => {
+                video.removeEventListener('seeked', onSeeked);
+                video.removeEventListener('error', onError);
+                signal?.removeEventListener('abort', onAbort);
+            };
+            const onSeeked = () => {
+                if (video.seeking) return;
+                cleanup();
+                resolve();
+            };
+            const onError = () => {
+                cleanup();
+                reject(new Error('Cannot read the video'));
+            };
+            const onAbort = () => {
+                cleanup();
+                reject(new DOMException('Aborted', 'AbortError'));
+            };
+            video.addEventListener('seeked', onSeeked);
+            video.addEventListener('error', onError);
+            signal?.addEventListener('abort', onAbort, { once: true });
+            if (needsSeek) video.currentTime = target;
+            if (!video.seeking) {
+                cleanup();
+                resolve();
+            }
         });
+    }
+    if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
     }
     return createImageBitmap(video);
 }

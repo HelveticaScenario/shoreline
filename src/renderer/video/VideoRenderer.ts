@@ -275,6 +275,7 @@ export class VideoRenderer {
         const forgotten = this.audio.reset(
             program?.histories ?? [],
             program?.tapStamps ?? [],
+            program?.tapSlots.map(({ tap }) => tap) ?? [],
         );
         this.restart = program?.tapStamps === undefined ? 'all' : forgotten;
         this.epoch++;

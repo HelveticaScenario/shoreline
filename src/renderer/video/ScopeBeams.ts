@@ -66,6 +66,8 @@ interface Beams {
     live: Float32Array<ArrayBuffer>;
     /** Each trace's first real sample, as last written to `uniforms`. */
     starts: Float32Array<ArrayBuffer>;
+    /** Fitted voltage window `[xMin, xSpan, yMin, ySpan]` last written. */
+    window: [number, number, number, number];
 }
 
 /**
@@ -265,6 +267,7 @@ export class ScopeBeams {
                 size: BEAM_UNIFORM_FLOATS * 4,
                 usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             }),
+            window: [NaN, NaN, NaN, NaN],
         };
     }
 
@@ -401,12 +404,17 @@ export class ScopeBeams {
         const { scope, uniforms } = beams;
         const floats = new Float32Array(this.scratch);
         const frameAspect = this.width / this.height;
-        const [xMin, xSpan, yMin, ySpan] = fittedScopeWindow(
+        const nextWindow = fittedScopeWindow(
             scope.xRange,
             scope.yRange,
             scope.fit,
             frameAspect,
         );
+        if (nextWindow.some((v, i) => v !== beams.window[i])) {
+            beams.window = nextWindow;
+            beams.fresh = true;
+        }
+        const [xMin, xSpan, yMin, ySpan] = nextWindow;
         floats.set(
             [
                 xMin,
@@ -479,7 +487,11 @@ export function fittedScopeWindow(
     if (
         fit === 'stretch' ||
         !Number.isFinite(frameAspect) ||
-        frameAspect <= 0
+        frameAspect <= 0 ||
+        !Number.isFinite(xSpan) ||
+        !Number.isFinite(ySpan) ||
+        xSpan <= 0 ||
+        ySpan <= 0
     ) {
         return [xRange[0], xSpan, yRange[0], ySpan];
     }

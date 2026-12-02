@@ -1,3 +1,5 @@
+import { quoteAssetPath } from './traceSettings';
+
 /** Frame rates a video can be sampled at, in frames a second. */
 export const CLIP_FRAME_RATES = [6, 8, 12, 15, 24] as const;
 
@@ -48,7 +50,7 @@ function short(value: number): string {
  */
 export function tracedClipSnippet(svgPath: string, seconds: number): string {
     return [
-        `const pen = $svg('/${svgPath}', $ramp('20hz'), {`,
+        `const pen = $svg(${quoteAssetPath(svgPath)}, $ramp('20hz'), {`,
         `    frame: $ramp('${short(1 / seconds)}hz').range(0, ${short(seconds)}),`,
         '})',
         '$scopeXY(pen)',

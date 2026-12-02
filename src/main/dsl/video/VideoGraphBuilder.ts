@@ -3,8 +3,6 @@ import {
     MAX_VIDEO_TAPS,
     SCOPE_SETTING_RANGES,
     sameSource,
-    VIDEO_FITS,
-    type VideoFit,
     type VideoGraph,
     type VideoHistory,
     VIDEO_HISTORY_LEN,
@@ -36,6 +34,7 @@ import { sourceMethods } from './videoSources';
 import { warpMethods } from './videoWarps';
 import {
     describe,
+    fitOf,
     type AudioSignal,
     type VideoInputs,
     type VideoNodeExtra,
@@ -364,34 +363,20 @@ export class VideoGraphBuilder implements VideoCore {
             }
             return value;
         };
-        const svgAspect = lanes
-            .map((lane) => this.host.drawingAspectOf?.(lane))
-            .find((a): a is number => a !== undefined);
-        const [defaultXRange, defaultYRange]: [
-            [number, number],
-            [number, number],
-        ] =
-            svgAspect !== undefined
-                ? svgAspect >= 1
-                    ? [
-                          [-5, 5],
-                          [-5 / svgAspect, 5 / svgAspect],
-                      ]
-                    : [
-                          [-5 * svgAspect, 5 * svgAspect],
-                          [-5, 5],
-                      ]
-                : [
-                      [-5, 5],
-                      [-5, 5],
-                  ];
-        const fit: VideoFit =
-            config?.fit ?? (svgAspect !== undefined ? 'cover' : 'stretch');
-        if (!VIDEO_FITS.includes(fit)) {
-            throw new Error(
-                `${fn}: fit must be one of ${VIDEO_FITS.join(', ')}, got "${fit}"`,
-            );
+        const laneBounds = lanes.map((lane) =>
+            this.host.drawingBoundsOf?.(lane),
+        );
+        const allDrawings = laneBounds.every((b) => b !== undefined);
+        let halfX = 0;
+        let halfY = 0;
+        for (const bounds of laneBounds) {
+            const [hx, hy] = bounds ?? [5, 5];
+            if (hx > halfX) halfX = hx;
+            if (hy > halfY) halfY = hy;
         }
+        const defaultXRange: [number, number] = [-halfX, halfX];
+        const defaultYRange: [number, number] = [-halfY, halfY];
+        const fit = fitOf(fn, config?.fit, allDrawings ? 'cover' : 'stretch');
         const scope = this.scopes.push({
             fit,
             intensity: setting('intensity'),
@@ -805,8 +790,11 @@ function voltRange(
     if (
         !Array.isArray(value) ||
         value.length !== 2 ||
-        !value.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
-        value[0] >= value[1]
+        !value.every(
+            (v) => typeof v === 'number' && Number.isFinite(Math.fround(v)),
+        ) ||
+        value[0] >= value[1] ||
+        !Number.isFinite(Math.fround(value[1] - value[0]))
     ) {
         throw new Error(
             `${fn}: ${name} must be [min, max] in volts with min < max, got ${describe(value)}`,

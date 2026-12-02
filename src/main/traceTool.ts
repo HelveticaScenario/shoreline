@@ -1,8 +1,6 @@
 import {
-    previewFrames,
     traceFrame,
     TraceSession,
-    type FramesPreview,
     type TraceOptions,
     type TraceResult,
 } from '@modular/core';
@@ -50,6 +48,14 @@ export function closeTraceSession(id: number): void {
     sessions.delete(id);
 }
 
+/** Cancels and releases every open trace session (e.g. on reload or quit). */
+export function closeAllTraceSessions(): void {
+    for (const session of sessions.values()) {
+        session.cancel();
+    }
+    sessions.clear();
+}
+
 /** Traces one picture once, such as one frame of a video. */
 export function traceOnce(
     width: number,
@@ -58,12 +64,4 @@ export function traceOnce(
     options: TraceOptions,
 ): Promise<TraceResult> {
     return traceFrame(width, height, rgba, options);
-}
-
-/** Each of the first `frames` frames of `svg`, as `$svg` traces them. */
-export function previewTrace(
-    svg: string,
-    frames: number,
-): Promise<FramesPreview> {
-    return previewFrames(svg, frames);
 }

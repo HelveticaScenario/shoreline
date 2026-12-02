@@ -5,7 +5,8 @@
 //! morphs shapes cleanly with matching pen lifts.
 
 use super::{
-    DRAWING_TABLE_LEN, Fit, Stroke, distance, distance_f64, parallel_map, parallel_map_with,
+    CLOSED_EPS, DRAWING_HALF_SPAN, DRAWING_TABLE_LEN, Fit, Stroke, distance, distance_f64,
+    parallel_map, parallel_map_with, table_pos,
 };
 
 /// Samples per stroke used to score cyclic shift and winding alignment.
@@ -22,9 +23,8 @@ const GRID_DIM: usize = 16;
 /// Nearest candidates collected per stroke in the fast greedy matching pass.
 const GREEDY_TOP_K: usize = 16;
 
-/// Endpoint tolerance (in volts) for treating a stroke as closed or two
-/// adjacent strokes as continuous without lifting the pen.
-const CLOSED_EPS: f32 = 1e-4;
+/// Maximum cyclic shift drift snapped back to identity on the wrap transition.
+const WRAP_SNAP_EPS: f64 = 0.02;
 
 /// Relative tolerance for keeping an identity alignment when costs tie.
 const TIE_EPS: f64 = 1e-6;
@@ -51,13 +51,7 @@ impl MorphPair {
     /// fraction `frac` (0 = `from`, 1 = `to`).
     #[inline]
     pub(super) fn trace(&self, phase: f32, frac: f32) -> [f32; 2] {
-        let wrapped = phase - phase.floor();
-        let pos = if wrapped.is_finite() {
-            wrapped * DRAWING_TABLE_LEN as f32
-        } else {
-            0.0
-        };
-        let i = (pos as usize).min(DRAWING_TABLE_LEN - 1);
+        let (i, t) = table_pos(phase);
         let a0 = self.from[i];
         let b0 = self.to[i];
         let p0 = [
@@ -74,7 +68,6 @@ impl MorphPair {
             a1[0] + (b1[0] - a1[0]) * frac,
             a1[1] + (b1[1] - a1[1]) * frac,
         ];
-        let t = pos - i as f32;
         [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t]
     }
 }
@@ -200,21 +193,14 @@ fn compute_raw_transition(
         for (i, a_stroke) in from_raw.iter().enumerate() {
             let row = i * nb;
             for (j, b_stroke) in to_raw.iter().enumerate() {
-                let base = if detailed_matrix {
-                    let (align_a, align_b, c) = best_alignment_coarse(
-                        a_stroke,
-                        &a_stroke.samples,
-                        b_stroke,
-                        &b_stroke.samples,
-                    );
+                scratch.cost[row + j] = if detailed_matrix {
+                    let (align_a, align_b, c) = best_alignment_coarse(a_stroke, b_stroke);
                     scratch.coarse_aligns[row + j] = (align_a, align_b);
-                    c
+                    let total = c + 1e-6 * (i as f64 - j as f64).abs();
+                    if total.is_finite() { total } else { 1e30 }
                 } else {
-                    let dl = a_stroke.length() - b_stroke.length();
-                    f64::from(dist_sq(a_stroke.centroid, b_stroke.centroid)) + 0.05 * dl * dl
+                    heuristic_pair_cost(i, a_stroke, j, b_stroke)
                 };
-                // Tiny tie-breaker keeps document order when strokes are symmetric.
-                scratch.cost[row + j] = base + 1e-6 * (i as f64 - j as f64).abs();
             }
         }
         hungarian_assign(na, nb, scratch)
@@ -232,8 +218,7 @@ fn compute_raw_transition(
             let (coarse_a, coarse_b) = if detailed_matrix {
                 scratch.coarse_aligns[i * nb + j]
             } else {
-                let (ca, cb, _) =
-                    best_alignment_coarse(a_stroke, &a_stroke.samples, b_stroke, &b_stroke.samples);
+                let (ca, cb, _) = best_alignment_coarse(a_stroke, b_stroke);
                 (ca, cb)
             };
             let (align_a, align_b) = refine_alignment(a_stroke, b_stroke, coarse_a, coarse_b);
@@ -292,10 +277,14 @@ fn propagate_transition(
                     // Propagate `a`'s cumulative orientation onto `b`.
                     (a_ref.align, align_b.compose(a_ref.align, b_closed))
                 };
-                // On the cyclic wrap back to frame 0, lock non-reversed closed
-                // targets to frame 0's initial identity alignment so accumulated
-                // discrete shift error never causes a seam jump at the loop end.
-                if is_wrap && b_closed && !final_b.reversed {
+                // On the cyclic wrap back to frame 0, snap tiny accumulated
+                // discrete shift drift back to frame 0's identity alignment
+                // without disturbing legitimate symmetric rotations.
+                if is_wrap
+                    && b_closed
+                    && !final_b.reversed
+                    && final_b.shift.min(1.0 - final_b.shift) < WRAP_SNAP_EPS
+                {
                     final_b = Alignment::IDENTITY;
                 }
                 aligned_next.push(OrientedStrokeRef {
@@ -346,8 +335,7 @@ fn propagate_transition(
     (pairs, aligned_next)
 }
 
-/// Reusable scratch buffers for frame-to-frame alignment so the propagation
-/// loop avoids repeated per-frame heap allocations.
+/// Reusable per-worker scratch buffers for parallel frame-to-frame matching.
 struct AlignScratch {
     cost: Vec<f64>,
     coarse_aligns: Vec<(Alignment, Alignment)>,
@@ -408,9 +396,7 @@ struct FittedStroke {
 
 impl FittedStroke {
     fn from_raw(raw: &[[f32; 2]], fit: &Fit) -> Self {
-        if raw.is_empty() {
-            return Self::point([0.0, 0.0]);
-        }
+        debug_assert!(raw.len() >= 2);
         let mut points = Vec::with_capacity(raw.len());
         let mut cum_len = Vec::with_capacity(raw.len());
         let p0 = fit.apply(&raw[0]);
@@ -450,21 +436,6 @@ impl FittedStroke {
             aabb_min,
             aabb_max,
             samples,
-        }
-    }
-
-    fn point(p: [f32; 2]) -> Self {
-        Self {
-            points: vec![p],
-            cum_len: vec![0.0],
-            closed: true,
-            centroid: p,
-            aabb_min: p,
-            aabb_max: p,
-            samples: Samples {
-                x: [p[0]; ALIGN_SAMPLES],
-                y: [p[1]; ALIGN_SAMPLES],
-            },
         }
     }
 
@@ -530,14 +501,6 @@ impl FittedStroke {
     /// Updates `(best, best_d2)` if any point on this stroke is closer to
     /// `target` than `best_d2`.
     fn nearest_point_bounded(&self, target: [f32; 2], best: &mut [f32; 2], best_d2: &mut f32) {
-        if self.points.len() == 1 {
-            let d2 = dist_sq(self.points[0], target);
-            if d2 < *best_d2 {
-                *best_d2 = d2;
-                *best = self.points[0];
-            }
-            return;
-        }
         // Checking every segment with clamped t in [0, 1] covers all vertices.
         for w in self.points.windows(2) {
             let proj = project_on_segment(target, w[0], w[1]);
@@ -802,23 +765,19 @@ struct StrokePairRef {
 /// Coarse alignment `(for_a, for_b, mse)` at `ALIGN_SAMPLES` resolution.
 /// Keeps `for_a` at identity unless `a` is closed and `b` is open (so
 /// propagated orientation on `a` is preserved).
-fn best_alignment_coarse(
-    a: &FittedStroke,
-    a_samples: &Samples,
-    b: &FittedStroke,
-    b_samples: &Samples,
-) -> (Alignment, Alignment, f64) {
+fn best_alignment_coarse(a: &FittedStroke, b: &FittedStroke) -> (Alignment, Alignment, f64) {
     if b.closed {
-        let (align_b, cost) = best_closed_coarse(a_samples, b_samples);
+        let (align_b, cost) = best_closed_coarse(&a.samples, &b.samples);
         (Alignment::IDENTITY, align_b, cost)
     } else if a.closed {
         // Shift closed `a` so its seam meets open `b`'s endpoints; keep `b`
         // oriented to match.
-        let (align_a, cost) = best_closed_coarse(b_samples, a_samples);
+        let (align_a, cost) = best_closed_coarse(&b.samples, &a.samples);
         (align_a, Alignment::IDENTITY, cost)
     } else {
-        let fwd = mse_open(a_samples, b_samples, false);
-        let rev = mse_open(a_samples, b_samples, true);
+        let fwd = slice_sq_dist(&a.samples.x, &a.samples.y, &b.samples.x, &b.samples.y)
+            / ALIGN_SAMPLES as f64;
+        let rev = mse_open_reversed(&a.samples, &b.samples);
         if rev + TIE_EPS * fwd + 1e-7 < fwd {
             (
                 Alignment::IDENTITY,
@@ -950,8 +909,9 @@ fn refine_closed(
     let mut best_cost = mse_sampled_closed(reference, target, best_align);
     let mut step = 0.5 / ALIGN_SAMPLES as f64;
     for _ in 0..3 {
+        let base_shift = best_align.shift;
         for dir in [-1.0, 1.0] {
-            let cand_shift = (best_align.shift + dir * step).rem_euclid(1.0);
+            let cand_shift = (base_shift + dir * step).rem_euclid(1.0);
             let cand = Alignment {
                 shift: cand_shift,
                 reversed: best_align.reversed,
@@ -967,21 +927,13 @@ fn refine_closed(
     best_align
 }
 
-fn mse_open(a: &Samples, b: &Samples, rev_b: bool) -> f64 {
+fn mse_open_reversed(a: &Samples, b: &Samples) -> f64 {
     let mut sum = 0.0f64;
-    if rev_b {
-        for i in 0..ALIGN_SAMPLES {
-            let j = ALIGN_SAMPLES - 1 - i;
-            let dx = a.x[i] - b.x[j];
-            let dy = a.y[i] - b.y[j];
-            sum += f64::from(dx * dx + dy * dy);
-        }
-    } else {
-        for i in 0..ALIGN_SAMPLES {
-            let dx = a.x[i] - b.x[i];
-            let dy = a.y[i] - b.y[i];
-            sum += f64::from(dx * dx + dy * dy);
-        }
+    for i in 0..ALIGN_SAMPLES {
+        let j = ALIGN_SAMPLES - 1 - i;
+        let dx = f64::from(a.x[i]) - f64::from(b.x[j]);
+        let dy = f64::from(a.y[i]) - f64::from(b.y[j]);
+        sum += dx * dx + dy * dy;
     }
     sum / ALIGN_SAMPLES as f64
 }
@@ -1036,46 +988,21 @@ fn hungarian_assign(na: usize, nb: usize, scratch: &mut AlignScratch) -> Vec<Opt
             let mut delta = f64::INFINITY;
             let mut j1 = 0usize;
             let u_i0 = u[i0];
-            if i0 <= na {
-                let row = &cost[(i0 - 1) * nb..i0 * nb];
-                for j in 1..=nb {
-                    if !used[j] {
-                        let cur = row[j - 1] - u_i0 - v[j];
-                        if cur < minv[j] {
-                            minv[j] = cur;
-                            way[j] = j0;
-                        }
-                        if minv[j] < delta {
-                            delta = minv[j];
-                            j1 = j;
-                        }
+            for j in 1..=n {
+                if !used[j] {
+                    let c = if i0 <= na && j <= nb {
+                        cost[(i0 - 1) * nb + (j - 1)]
+                    } else {
+                        0.0
+                    };
+                    let cur = c - u_i0 - v[j];
+                    if cur < minv[j] {
+                        minv[j] = cur;
+                        way[j] = j0;
                     }
-                }
-                for j in (nb + 1)..=n {
-                    if !used[j] {
-                        let cur = -u_i0 - v[j];
-                        if cur < minv[j] {
-                            minv[j] = cur;
-                            way[j] = j0;
-                        }
-                        if minv[j] < delta {
-                            delta = minv[j];
-                            j1 = j;
-                        }
-                    }
-                }
-            } else {
-                for j in 1..=n {
-                    if !used[j] {
-                        let cur = -u_i0 - v[j];
-                        if cur < minv[j] {
-                            minv[j] = cur;
-                            way[j] = j0;
-                        }
-                        if minv[j] < delta {
-                            delta = minv[j];
-                            j1 = j;
-                        }
+                    if minv[j] < delta {
+                        delta = minv[j];
+                        j1 = j;
                     }
                 }
             }
@@ -1112,6 +1039,16 @@ fn hungarian_assign(na: usize, nb: usize, scratch: &mut AlignScratch) -> Vec<Opt
     result
 }
 
+/// Heuristic matching cost between two strokes based on centroid proximity,
+/// length similarity, and a tiny index tie-breaker to preserve document order.
+#[inline]
+fn heuristic_pair_cost(i: usize, a: &FittedStroke, j: usize, b: &FittedStroke) -> f64 {
+    let dl = a.length() - b.length();
+    let total =
+        dist_sq_f64(a.centroid, b.centroid) + 0.05 * dl * dl + 1e-6 * (i as f64 - j as f64).abs();
+    if total.is_finite() { total } else { 1e30 }
+}
+
 /// Fast spatial-grid greedy assignment for frames with more than
 /// `MAX_HUNGARIAN_STROKES` strokes. Collects the top-K cheapest neighbors per
 /// stroke via a uniform 16×16 grid over `[-5, 5]^2` (reducing O(N^2 log N) to
@@ -1124,15 +1061,14 @@ fn greedy_assign_spatial(
     let na = from_raw.len();
     let nb = to_raw.len();
     const CELLS: usize = GRID_DIM * GRID_DIM;
-    const HALF_SPAN: f32 = 5.0;
-    const CELL_SIZE: f32 = (2.0 * HALF_SPAN) / GRID_DIM as f32;
-    const INV_CELL: f32 = GRID_DIM as f32 / (2.0 * HALF_SPAN);
+    const CELL_SIZE: f32 = (2.0 * DRAWING_HALF_SPAN) / GRID_DIM as f32;
+    const INV_CELL: f32 = GRID_DIM as f32 / (2.0 * DRAWING_HALF_SPAN);
 
     let cell_coords = |p: [f32; 2]| -> (usize, usize) {
-        let cx = (((p[0] + HALF_SPAN) * INV_CELL).floor() as isize).clamp(0, GRID_DIM as isize - 1)
-            as usize;
-        let cy = (((p[1] + HALF_SPAN) * INV_CELL).floor() as isize).clamp(0, GRID_DIM as isize - 1)
-            as usize;
+        let cx = (((p[0] + DRAWING_HALF_SPAN) * INV_CELL).floor() as isize)
+            .clamp(0, GRID_DIM as isize - 1) as usize;
+        let cy = (((p[1] + DRAWING_HALF_SPAN) * INV_CELL).floor() as isize)
+            .clamp(0, GRID_DIM as isize - 1) as usize;
         (cx, cy)
     };
 
@@ -1157,16 +1093,18 @@ fn greedy_assign_spatial(
         cursor[cell] += 1;
     }
 
-    let pair_cost = |i: usize, a: &FittedStroke, j: usize, b: &FittedStroke| -> f64 {
-        let dl = a.length() - b.length();
-        f64::from(dist_sq(a.centroid, b.centroid))
-            + 0.05 * dl * dl
-            + 1e-6 * (i as f64 - j as f64).abs()
+    let worst_slot = |top: &[(f64, usize); GREEDY_TOP_K]| -> (usize, f64) {
+        let (pos, &(w, _)) = top
+            .iter()
+            .enumerate()
+            .max_by(|x, y| x.1.0.total_cmp(&y.1.0))
+            .unwrap();
+        (pos, w)
     };
 
     // For each stroke `i`, find its exact top-K lowest-cost `j` using expanding
-    // rings around its grid cell, stopping once any further cell's minimum
-    // Euclidean distance squared already exceeds the K-th best cost.
+    // Chebyshev rings around its grid cell, stopping once any further ring's
+    // minimum Euclidean distance squared already exceeds the K-th best cost.
     scratch.candidates.clear();
     scratch.candidates.reserve(na * GREEDY_TOP_K);
     let mut top = [(f64::INFINITY, 0usize); GREEDY_TOP_K];
@@ -1191,35 +1129,23 @@ fn greedy_assign_spatial(
 
             for cy in min_y..=max_y {
                 for cx in min_x..=max_x {
-                    if r > 0 && cx > min_x && cx < max_x && cy > min_y && cy < max_y {
+                    if cx.abs_diff(cx0).max(cy.abs_diff(cy0)) != r {
                         continue;
                     }
                     let cell = cy * GRID_DIM + cx;
                     let start = scratch.grid_offsets[cell];
                     let end = scratch.grid_offsets[cell + 1];
                     for &j in &scratch.grid_items[start..end] {
-                        let c = pair_cost(i, a, j, &to_raw[j]);
+                        let c = heuristic_pair_cost(i, a, j, &to_raw[j]);
                         if count < GREEDY_TOP_K {
                             top[count] = (c, j);
                             count += 1;
                             if count == GREEDY_TOP_K {
-                                let (pos, &(w, _)) = top
-                                    .iter()
-                                    .enumerate()
-                                    .max_by(|x, y| x.1.0.total_cmp(&y.1.0))
-                                    .unwrap();
-                                worst_pos = pos;
-                                worst = w;
+                                (worst_pos, worst) = worst_slot(&top);
                             }
                         } else if c < worst {
                             top[worst_pos] = (c, j);
-                            let (pos, &(w, _)) = top
-                                .iter()
-                                .enumerate()
-                                .max_by(|x, y| x.1.0.total_cmp(&y.1.0))
-                                .unwrap();
-                            worst_pos = pos;
-                            worst = w;
+                            (worst_pos, worst) = worst_slot(&top);
                         }
                     }
                 }
@@ -1258,7 +1184,7 @@ fn greedy_assign_spatial(
             for &j in &rem_b {
                 scratch
                     .candidates
-                    .push((pair_cost(i, a, j, &to_raw[j]), i, j));
+                    .push((heuristic_pair_cost(i, a, j, &to_raw[j]), i, j));
             }
         }
         scratch
@@ -1278,7 +1204,7 @@ fn greedy_assign_spatial(
                 if used_b[j] {
                     continue;
                 }
-                let c = pair_cost(i, a, j, &to_raw[j]);
+                let c = heuristic_pair_cost(i, a, j, &to_raw[j]);
                 if c < best.0 {
                     best = (c, Some(j));
                 }
@@ -1352,7 +1278,7 @@ fn rasterize_pair(
         .map(|p| 0.5 * (p.from.length(raw_frames, shared) + p.to.length(raw_frames, shared)))
         .collect();
     let total_weight: f64 = weights.iter().sum();
-    if total_weight <= 0.0 {
+    if !total_weight.is_finite() || total_weight <= 0.0 {
         return MorphPair::blank();
     }
 
@@ -1462,6 +1388,13 @@ fn allocate_slots(weights: &[f64], total_weight: f64) -> Vec<usize> {
 fn dist_sq(a: [f32; 2], b: [f32; 2]) -> f32 {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
+    dx * dx + dy * dy
+}
+
+#[inline]
+fn dist_sq_f64(a: [f32; 2], b: [f32; 2]) -> f64 {
+    let dx = f64::from(b[0]) - f64::from(a[0]);
+    let dy = f64::from(b[1]) - f64::from(a[1]);
     dx * dx + dy * dy
 }
 

@@ -1,5 +1,5 @@
 use std::ops::Range;
-use std::sync::atomic::{AtomicU32, Ordering, fence};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 use deserr::Deserr;
 use schemars::JsonSchema;
@@ -20,10 +20,24 @@ pub const VIDEO_HISTORY_LEN: usize = 4096;
 static VIDEO_HISTORY: [[AtomicU32; VIDEO_HISTORY_LEN]; MAX_VIDEO_TAPS] =
     [const { [const { AtomicU32::new(0) }; VIDEO_HISTORY_LEN] }; MAX_VIDEO_TAPS];
 
-/// One past the engine position of each tap's newest published sample,
-/// wrapping. A sample's position is the same in every tap, so taps line up
-/// sample for sample by position; it is stored at `position % VIDEO_HISTORY_LEN`.
-static VIDEO_HEADS: [AtomicU32; MAX_VIDEO_TAPS] = [const { AtomicU32::new(0) }; MAX_VIDEO_TAPS];
+/// Packed `(head: u32, valid: u32)` for each tap:
+/// - `head` (high 32 bits): one past the engine position of the newest
+///   published sample, wrapping. Every tap shares one timeline, so samples line
+///   up by position at `position % VIDEO_HISTORY_LEN`.
+/// - `valid` (low 32 bits): how many contiguous samples behind `head` have
+///   actually been written since the last skip or startup, capped at
+///   [`VIDEO_HISTORY_LEN`].
+static VIDEO_HEADS: [AtomicU64; MAX_VIDEO_TAPS] = [const { AtomicU64::new(0) }; MAX_VIDEO_TAPS];
+
+#[inline]
+fn pack_state(head: u32, valid: u32) -> u64 {
+    ((head as u64) << 32) | (valid as u64)
+}
+
+#[inline]
+fn unpack_state(state: u64) -> (u32, u32) {
+    ((state >> 32) as u32, state as u32)
+}
 
 /// Engine position of slot 0 of the internal block being rendered, wrapping.
 /// Written and read only on the audio thread.
@@ -44,12 +58,16 @@ fn position_of(slot: usize) -> u32 {
 }
 
 /// Publishes a tap's skip to `position` when it writes there next without
-/// having written the positions before it (after a stop, or a tap joining
-/// mid-block). A reader that sees a slot the skip overwrites must also see
-/// the skip, so it drops what the skip overwrote.
-fn publish_skip(slot: usize, position: u32) {
-    if VIDEO_HEADS[slot].load(Ordering::Relaxed) != position {
-        VIDEO_HEADS[slot].store(position, Ordering::Release);
+/// having written the positions before it (after a stop, on startup, or when a
+/// slot is newly assigned). Resets `valid` to 0 so readers never read stale or
+/// unwritten ring slots across the gap, and returns the current `valid` count.
+fn publish_skip(slot: usize, position: u32) -> u32 {
+    let (cur_head, cur_valid) = unpack_state(VIDEO_HEADS[slot].load(Ordering::Relaxed));
+    if cur_head != position {
+        VIDEO_HEADS[slot].store(pack_state(position, 0), Ordering::Release);
+        0
+    } else {
+        cur_valid
     }
 }
 
@@ -82,12 +100,12 @@ pub const MAX_READ_SAMPLES: usize = VIDEO_HISTORY_LEN - 1024;
 /// behind loses the oldest. `None` when `slot` is not a tap slot. Main thread.
 pub fn read_video_since(slot: usize, since: Option<u32>) -> Option<VideoTapChunk> {
     let ring = VIDEO_HISTORY.get(slot)?;
-    let head = VIDEO_HEADS[slot].load(Ordering::Acquire);
+    let (head, valid) = unpack_state(VIDEO_HEADS[slot].load(Ordering::Acquire));
     // A `since` past the head names samples the tap has not written yet.
-    let wanted = since.map_or(FIRST_READ_SAMPLES.min(head as usize), |since| {
+    let wanted = since.map_or(FIRST_READ_SAMPLES, |since| {
         (head.wrapping_sub(since) as i32).max(0) as usize
     });
-    let count = wanted.min(MAX_READ_SAMPLES);
+    let count = wanted.min(valid as usize).min(MAX_READ_SAMPLES);
     let first = head.wrapping_sub(count as u32);
     let mut samples: Vec<f32> = (0..count as u32)
         .map(|i| {
@@ -99,7 +117,7 @@ pub fn read_video_since(slot: usize, since: Option<u32>) -> Option<VideoTapChunk
     // (the writer's Release stores pair with this fence), so those samples
     // are dropped rather than returned out of order.
     fence(Ordering::Acquire);
-    let after = VIDEO_HEADS[slot].load(Ordering::Relaxed);
+    let (after, _) = unpack_state(VIDEO_HEADS[slot].load(Ordering::Relaxed));
     let oldest_intact = after.wrapping_sub((VIDEO_HISTORY_LEN - 1 - PUBLISH_CHUNK) as u32);
     let torn = oldest_intact.wrapping_sub(first) as i32;
     if torn > 0 {
@@ -168,10 +186,14 @@ impl VideoTap {
         self.outputs.sample = value;
         let slot = self.params.slot.min(MAX_VIDEO_TAPS - 1);
         let position = position_of(self.current_block_index());
-        publish_skip(slot, position);
+        let valid = publish_skip(slot, position);
         VIDEO_HISTORY[slot][position as usize & (VIDEO_HISTORY_LEN - 1)]
             .store(value.to_bits(), Ordering::Release);
-        VIDEO_HEADS[slot].store(position.wrapping_add(1), Ordering::Release);
+        let next_valid = valid.saturating_add(1).min(VIDEO_HISTORY_LEN as u32);
+        VIDEO_HEADS[slot].store(
+            pack_state(position.wrapping_add(1), next_valid),
+            Ordering::Release,
+        );
     }
 
     fn process_block(
@@ -186,13 +208,14 @@ impl VideoTap {
         let slot = self.params.slot.min(MAX_VIDEO_TAPS - 1);
         let ring = &VIDEO_HISTORY[slot];
         let mut head = position_of(range.start);
-        publish_skip(slot, head);
+        let mut valid = publish_skip(slot, head);
         let end = range.end;
         for start in range.step_by(PUBLISH_CHUNK) {
             // A reader that sees any write below synchronizes with this fence,
             // so it sees every head published before the chunk.
             fence(Ordering::Release);
-            for i in start..(start + PUBLISH_CHUNK).min(end) {
+            let chunk_end = (start + PUBLISH_CHUNK).min(end);
+            for i in start..chunk_end {
                 // Summed as `LaneSum::get_value` sums.
                 let value = input.row(i).iter().sum();
                 outputs.sample.slot_mut(i)[0] = value;
@@ -200,7 +223,10 @@ impl VideoTap {
                     .store(value.to_bits(), Ordering::Relaxed);
                 head = head.wrapping_add(1);
             }
-            VIDEO_HEADS[slot].store(head, Ordering::Release);
+            valid = valid
+                .saturating_add((chunk_end - start) as u32)
+                .min(VIDEO_HISTORY_LEN as u32);
+            VIDEO_HEADS[slot].store(pack_state(head, valid), Ordering::Release);
         }
         Some(())
     }
@@ -427,5 +453,28 @@ mod tests {
         assert_eq!(early.samples, vec![1.0; BLOCK]);
         let shared = &late.samples[..early.samples.len()];
         assert!(shared.iter().all(|&v| v == -1.0));
+    }
+
+    #[test]
+    fn skipped_positions_never_leak_stale_samples_and_wrap_around_u32_max() {
+        let _engine = engine();
+        let mut tap = make(51, 0.0);
+        // Simulate starting after a gap and reusing a slot with old ring data.
+        render_blocks(&mut tap, [9.0, 9.0, 9.0, 9.0].into_iter());
+        let before_stop = read(51, None);
+        // Advance the engine clock while the tap is silent (e.g. engine stopped).
+        finish_video_block(BLOCK * 2);
+        render_blocks(&mut tap, [3.0].into_iter());
+        let after_resume = read(51, Some(before_stop.head));
+        assert_eq!(after_resume.samples, vec![3.0; BLOCK]);
+        let fresh = read(51, None);
+        assert_eq!(fresh.samples, vec![3.0; BLOCK]);
+
+        // Crossing u32::MAX must keep returning FIRST_READ_SAMPLES on a fresh read.
+        VIDEO_BLOCK_START.store(u32::MAX - 511, Ordering::Relaxed);
+        render_blocks(&mut tap, [1.0, 2.0, 3.0, 4.0, 5.0].into_iter());
+        let wrapped = read(51, None);
+        assert_eq!(wrapped.samples.len(), FIRST_READ_SAMPLES);
+        assert_eq!(*wrapped.samples.last().unwrap(), 5.0);
     }
 }

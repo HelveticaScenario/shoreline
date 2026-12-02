@@ -199,6 +199,12 @@ export function deriveLaneCountChecked(
     return deriveResult.laneCount;
 }
 
+/** Resolved SVG drawing: the wire `drawing_ref` plus optional viewBox aspect. */
+export interface ResolvedDrawing {
+    ref: { type: 'drawing_ref'; path: string; mtime: number };
+    aspect?: number;
+}
+
 // Return type for module factories: one output is a collection; several are
 // the root collection with every output by name as `_<name>`.
 type PolyOutput = Collection | CollectionWithRange;
@@ -311,7 +317,7 @@ export class DSLContext {
         module: string,
         path: unknown,
         blend?: boolean,
-    ) => unknown = (module) => {
+    ) => ResolvedDrawing = (module) => {
         throw new Error(`${module}: drawing loading is not available`);
     };
     private resolveDx7Voice: (module: string, value: unknown) => unknown = (
@@ -358,7 +364,11 @@ export class DSLContext {
      * needs pairwise morph tables built for blended playback.
      */
     setDrawingResolver(
-        resolve: (module: string, path: unknown, blend?: boolean) => unknown,
+        resolve: (
+            module: string,
+            path: unknown,
+            blend?: boolean,
+        ) => ResolvedDrawing,
     ): void {
         this.resolveDrawing = resolve;
     }
@@ -519,31 +529,19 @@ export class DSLContext {
             }
             let drawingAspect: number | undefined;
             for (const name of drawingParamNames) {
-                const resolved = this.resolveDrawing(
+                const { ref, aspect } = this.resolveDrawing(
                     schema.name,
                     params[name],
-                    Boolean(params.blend),
+                    params.blend === true,
                 );
                 if (
-                    typeof resolved === 'object' &&
-                    resolved !== null &&
-                    'aspect' in resolved
+                    typeof aspect === 'number' &&
+                    Number.isFinite(aspect) &&
+                    aspect > 0
                 ) {
-                    const { aspect, ...ref } = resolved as Record<
-                        string,
-                        unknown
-                    >;
-                    if (
-                        typeof aspect === 'number' &&
-                        Number.isFinite(aspect) &&
-                        aspect > 0
-                    ) {
-                        drawingAspect = aspect;
-                    }
-                    params[name] = ref;
-                } else {
-                    params[name] = resolved;
+                    drawingAspect = aspect;
                 }
+                params[name] = ref;
             }
             for (const name of dx7VoiceParamNames) {
                 if (!isDx7VoiceRef(params[name])) {

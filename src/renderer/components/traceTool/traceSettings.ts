@@ -74,10 +74,15 @@ export function tracedSvgPath(picturePath: string): string {
     return `${stem}.trace.svg`;
 }
 
+/** Escapes a workspace path for a single-quoted JS string literal (`'/...'`). */
+export function quoteAssetPath(svgPath: string): string {
+    return `'/${svgPath.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+}
+
 /** A patch that draws the SVG at workspace path `svgPath` on a scope. */
 export function tracedSvgSnippet(svgPath: string): string {
     return [
-        `const pen = $svg('/${svgPath}', $ramp('20hz'))`,
+        `const pen = $svg(${quoteAssetPath(svgPath)}, $ramp('20hz'))`,
         '$scopeXY(pen)',
     ].join('\n');
 }

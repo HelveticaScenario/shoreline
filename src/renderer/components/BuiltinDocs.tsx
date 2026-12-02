@@ -53,8 +53,13 @@ export const BuiltinDocs: React.FC = () => {
             ))}
             <h3>Drawings</h3>
             <p className="types-intro">
-                SVG line drawings for <code>$svg</code> to trace.
+                SVG line drawings for <code>$svg</code> to trace:
             </p>
+            <CodeExample
+                code={quote(
+                    `$scopeXY($svg('${BUILTIN_DRAWINGS[0].path}', $ramp('20hz')))`,
+                )}
+            />
             {BUILTIN_DRAWINGS.map((drawing) => (
                 <div key={drawing.path} className="module-card">
                     <h4>

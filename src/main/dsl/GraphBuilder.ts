@@ -1042,41 +1042,133 @@ export class GraphBuilder implements ChainHost {
     }
 
     /**
-     * Aspect ratio of the upstream drawing module (`$svg`) feeding `lane`, or
-     * `undefined` if no drawing feeds it.
+     * Natural voltage half-extents `[halfX, halfY]` (in volts, within ±5 V) of
+     * the `$svg` drawing(s) feeding `lane`, or `undefined` if `lane` is mono or
+     * includes any non-drawing signal. Follows only stereo-preserving audio
+     * inputs and lane indices so modulation cables (FM, cutoff, sidechain,
+     * gain) and sibling polyphonic lanes never misclassify unrelated signals.
      */
-    drawingAspectOf(lane: ModuleOutput): number | undefined {
+    drawingBoundsOf(lane: ModuleOutput): [number, number] | undefined {
         if (this.moduleDrawingAspect.size === 0) return undefined;
-        const visited = new Set<string>();
-        const queue: string[] = [lane.moduleId];
-        const enqueueCables = (value: unknown): void => {
+        if (this.channelsOf(lane) === 'mono') return undefined;
+
+        const STEREO_SIGNAL_PARAMS = new Set([
+            'input',
+            'inputs',
+            'value',
+            'a',
+            'b',
+            'buffer',
+        ]);
+        const visiting = new Set<string>();
+
+        const unionBounds = (
+            a: [number, number] | undefined,
+            b: [number, number] | undefined,
+        ): [number, number] | undefined => {
+            if (a === undefined || b === undefined) return undefined;
+            return [Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+        };
+
+        const resolveValue = (
+            value: unknown,
+            laneIndex: number,
+            summing: boolean,
+        ): [number, number] | undefined => {
             if (Array.isArray(value)) {
-                for (const item of value) enqueueCables(item);
-            } else if (isPlainObject(value)) {
+                if (value.length === 0) return undefined;
+                if (summing) {
+                    let acc: [number, number] | undefined;
+                    for (const item of value) {
+                        const b = resolveValue(item, laneIndex, false);
+                        if (b === undefined) return undefined;
+                        acc = acc === undefined ? b : unionBounds(acc, b);
+                    }
+                    return acc;
+                }
+                return resolveValue(
+                    value[laneIndex % value.length],
+                    laneIndex,
+                    false,
+                );
+            }
+            if (isPlainObject(value)) {
                 if (
-                    (value.type === 'cable' || value.type === 'buffer_ref') &&
+                    value.type === 'cable' &&
                     typeof value.module === 'string'
                 ) {
-                    if (!visited.has(value.module)) {
-                        queue.push(value.module);
-                    }
-                    return;
+                    const targetLane =
+                        typeof value.lane === 'number' ? value.lane : 0;
+                    return resolveNode(value.module, targetLane);
                 }
-                for (const field of Object.values(value)) {
-                    enqueueCables(field);
+                if (
+                    value.type === 'buffer_ref' &&
+                    typeof value.module === 'string'
+                ) {
+                    return resolveNode(value.module, laneIndex);
                 }
             }
+            return undefined;
         };
-        while (queue.length > 0) {
-            const id = queue.shift()!;
-            if (visited.has(id)) continue;
-            visited.add(id);
-            const aspect = this.moduleDrawingAspect.get(id);
-            if (aspect !== undefined) return aspect;
-            const spec = this.modules.get(id);
-            if (spec) enqueueCables(spec.params);
-        }
-        return undefined;
+
+        const resolveNode = (
+            id: string,
+            laneIndex: number,
+        ): [number, number] | undefined => {
+            const key = `${id}:${laneIndex}`;
+            if (visiting.has(key)) return undefined;
+            visiting.add(key);
+            try {
+                const aspect = this.moduleDrawingAspect.get(id);
+                if (aspect !== undefined) {
+                    return aspect >= 1 ? [5, 5 / aspect] : [5 * aspect, 5];
+                }
+                const deferred = this.deferredOutputs.get(id);
+                if (deferred) {
+                    const target = deferred.resolve();
+                    return target
+                        ? resolveNode(target.moduleId, target.lane)
+                        : undefined;
+                }
+                const spec = this.modules.get(id);
+                if (!spec) return undefined;
+                const schema = this.schemaByName.get(spec.moduleType);
+                if (
+                    !schema ||
+                    schema.stereo === 'mono' ||
+                    spec.moduleType === '$stereo' ||
+                    spec.moduleType === '$fromMidSide' ||
+                    spec.moduleType === '$stereoFold'
+                ) {
+                    return undefined;
+                }
+                let acc: [number, number] | undefined;
+                for (const p of schema.params) {
+                    if (
+                        !(p.name in spec.params) ||
+                        (!STEREO_SIGNAL_PARAMS.has(p.name) &&
+                            p.kind !== 'buffer')
+                    ) {
+                        continue;
+                    }
+                    const b = resolveValue(
+                        spec.params[p.name],
+                        laneIndex,
+                        p.name === 'inputs' ||
+                            p.kind === 'signalArray' ||
+                            Boolean(p.isLaneSumInput) ||
+                            spec.moduleType === '$setLanes',
+                    );
+                    if (b === undefined) return undefined;
+                    acc = acc === undefined ? b : unionBounds(acc, b);
+                }
+                return acc;
+            } finally {
+                visiting.delete(key);
+            }
+        };
+
+        return resolveNode(lane.moduleId, lane.lane);
     }
 
     /** The channels each lane of output `port` of module `id` carries. */

@@ -2,6 +2,7 @@
 //! and the engine traces each file once per change.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -49,7 +50,10 @@ impl DrawingCache {
         file: &Path,
         need_morphs: bool,
     ) -> Result<DrawingLoadInfo> {
-        let metadata = std::fs::metadata(file)
+        let opened = std::fs::File::open(file)
+            .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
+        let metadata = opened
+            .metadata()
             .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
         let mtime = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
         let len = metadata.len();
@@ -65,13 +69,25 @@ impl DrawingCache {
                 aspect: f64::from(entry.table.aspect()),
             });
         }
-        if len > MAX_DRAWING_BYTES {
-            return Err(napi::Error::from_reason(format!(
+        let too_large = || {
+            napi::Error::from_reason(format!(
                 "{path}: drawings are limited to {} MB",
                 MAX_DRAWING_BYTES / 1024 / 1024
-            )));
+            ))
+        };
+        if len > MAX_DRAWING_BYTES {
+            return Err(too_large());
         }
-        let svg = std::fs::read_to_string(file)
+        let mut bytes = Vec::with_capacity(len as usize);
+        opened
+            .take(MAX_DRAWING_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
+        let actual_len = bytes.len() as u64;
+        if actual_len > MAX_DRAWING_BYTES {
+            return Err(too_large());
+        }
+        let svg = String::from_utf8(bytes)
             .map_err(|e| napi::Error::from_reason(format!("cannot read {path} ({e})")))?;
         let table = DrawingTable::from_svg_with_morphs(&svg, need_morphs)
             .map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))?;
@@ -81,7 +97,7 @@ impl DrawingCache {
             Entry {
                 table: Arc::new(table),
                 mtime,
-                len,
+                len: actual_len,
             },
         );
         Ok(DrawingLoadInfo {

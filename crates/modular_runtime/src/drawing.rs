@@ -20,11 +20,30 @@ use morph::MorphPair;
 /// Points in a traced drawing, spaced evenly along its length.
 pub const DRAWING_TABLE_LEN: usize = 8192;
 
-/// Line segments each curve of the drawing is flattened into.
+/// Maximum/fallback line segments a curve is flattened into (and the fixed
+/// step count used by [`flatten_cubic`]).
 const CURVE_STEPS: usize = 32;
 
 /// Half the side of the square a drawing is fitted into, in volts.
-const DRAWING_HALF_SPAN: f32 = 5.0;
+pub const DRAWING_HALF_SPAN: f32 = 5.0;
+
+/// Endpoint tolerance (in volts) for treating a stroke as closed or two
+/// adjacent strokes as continuous without lifting the pen.
+pub(super) const CLOSED_EPS: f32 = 1e-4;
+
+/// Maps `phase` (wrapping into `0..1`) to a `(table_index, frac)` pair for
+/// linear interpolation across a `DRAWING_TABLE_LEN` table.
+#[inline]
+pub(super) fn table_pos(phase: f32) -> (usize, f32) {
+    let wrapped = phase - phase.floor();
+    let pos = if wrapped.is_finite() {
+        wrapped * DRAWING_TABLE_LEN as f32
+    } else {
+        0.0
+    };
+    let i = (pos as usize).min(DRAWING_TABLE_LEN - 1);
+    (i, pos - i as f32)
+}
 
 /// One frame's pen positions, evenly spaced along its length and fitted to
 /// ±5 V with every other frame of its drawing, with y pointing up.
@@ -102,18 +121,79 @@ struct Fit {
     aspect: f32,
 }
 
+#[derive(Clone, Copy)]
+enum AlignAxis {
+    Min,
+    Mid,
+    Max,
+}
+
+#[derive(Clone, Copy)]
+enum AspectRule {
+    None,
+    Align {
+        x: AlignAxis,
+        y: AlignAxis,
+        slice: bool,
+    },
+}
+
+impl Default for AspectRule {
+    fn default() -> Self {
+        Self::Align {
+            x: AlignAxis::Mid,
+            y: AlignAxis::Mid,
+            slice: false,
+        }
+    }
+}
+
+fn parse_preserve_aspect_ratio(value: &str) -> AspectRule {
+    let mut tokens = value.split_whitespace().peekable();
+    if tokens.peek().copied() == Some("defer") {
+        tokens.next();
+    }
+    let Some(align) = tokens.next() else {
+        return AspectRule::default();
+    };
+    let slice = match (tokens.next(), tokens.next()) {
+        (None | Some("meet"), None) => false,
+        (Some("slice"), None) => true,
+        _ => return AspectRule::default(),
+    };
+    if align == "none" {
+        return AspectRule::None;
+    }
+    let parse_axis = |s: &str| match s {
+        "Min" => Some(AlignAxis::Min),
+        "Mid" => Some(AlignAxis::Mid),
+        "Max" => Some(AlignAxis::Max),
+        _ => None,
+    };
+    let (Some(x), Some(y)) = (
+        align
+            .strip_prefix('x')
+            .and_then(|rest| rest.get(..3))
+            .and_then(parse_axis),
+        align
+            .get(4..)
+            .and_then(|rest| rest.strip_prefix('Y'))
+            .and_then(parse_axis),
+    ) else {
+        return AspectRule::default();
+    };
+    AspectRule::Align { x, y, slice }
+}
+
 impl Fit {
     /// Fits the SVG's `viewBox` (`vb_w × vb_h`) as mapped by `usvg` into
-    /// `[0, tree_w] × [0, tree_h]` uniformly into ±5 V. Accounting for the
-    /// `viewBox` dimensions avoids artificial letterboxing when an SVG gives
-    /// percentage `width`/`height` (e.g. `100%`) that `usvg` resolves to a
-    /// square default viewport.
+    /// `[0, tree_w] × [0, tree_h]` under `aspect_rule` uniformly into ±5 V.
     fn from_view_box(
         tree_w: f32,
         tree_h: f32,
         vb_w: f32,
         vb_h: f32,
-        stretched: bool,
+        aspect_rule: AspectRule,
     ) -> Option<Self> {
         if !(tree_w.is_finite()
             && tree_h.is_finite()
@@ -126,15 +206,42 @@ impl Fit {
         {
             return None;
         }
-        let (mapped_w, mapped_h, aspect) = if stretched {
-            (tree_w, tree_h, tree_w / tree_h)
-        } else {
-            let s = (tree_w / vb_w).min(tree_h / vb_h);
-            (vb_w * s, vb_h * s, vb_w / vb_h)
+        let align_center = |tree: f32, mapped: f32, axis: AlignAxis| match axis {
+            AlignAxis::Min => mapped * 0.5,
+            AlignAxis::Mid => tree * 0.5,
+            AlignAxis::Max => tree - mapped * 0.5,
+        };
+        let (mapped_w, mapped_h, center, raw_aspect) = match aspect_rule {
+            AspectRule::None => (
+                tree_w,
+                tree_h,
+                [tree_w * 0.5, tree_h * 0.5],
+                tree_w / tree_h,
+            ),
+            AspectRule::Align { x, y, slice } => {
+                let s = if slice {
+                    (tree_w / vb_w).max(tree_h / vb_h)
+                } else {
+                    (tree_w / vb_w).min(tree_h / vb_h)
+                };
+                let mw = vb_w * s;
+                let mh = vb_h * s;
+                (
+                    mw,
+                    mh,
+                    [align_center(tree_w, mw, x), align_center(tree_h, mh, y)],
+                    vb_w / vb_h,
+                )
+            }
         };
         let extent = mapped_w.max(mapped_h);
+        let aspect = if raw_aspect.is_finite() && raw_aspect > 0.0 {
+            raw_aspect
+        } else {
+            1.0
+        };
         (extent.is_finite() && extent > 0.0).then(|| Self {
-            center: [tree_w * 0.5, tree_h * 0.5],
+            center,
             scale: 2.0 * DRAWING_HALF_SPAN / extent,
             aspect,
         })
@@ -153,10 +260,16 @@ impl Fit {
         let w = max[0] - min[0];
         let h = max[1] - min[1];
         let extent = w.max(h);
+        let raw_aspect = if w > 0.0 && h > 0.0 { w / h } else { 1.0 };
+        let aspect = if raw_aspect.is_finite() && raw_aspect > 0.0 {
+            raw_aspect
+        } else {
+            1.0
+        };
         (extent.is_finite() && extent > 0.0).then(|| Self {
             center: [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5],
             scale: 2.0 * DRAWING_HALF_SPAN / extent,
-            aspect: if w > 0.0 && h > 0.0 { w / h } else { 1.0 },
+            aspect,
         })
     }
 
@@ -191,15 +304,15 @@ impl Frame {
             }
         };
 
-        // Cumulative length at the end of each stroke; jumps between strokes
-        // take no length, so the pen spends no time on them.
+        // Total drawn length across all strokes; jumps between strokes take no
+        // length, so the pen spends no time on them.
         let mut total = 0.0f64;
         for s in own.iter().chain(shared.iter()) {
             for w in s.windows(2) {
                 total += distance_f64(&w[0], &w[1]);
             }
         }
-        if total <= 0.0 {
+        if !total.is_finite() || total <= 0.0 {
             return Self::blank();
         }
 
@@ -256,7 +369,7 @@ impl Frame {
                 .last()
                 .expect("strokes hold 2+ points"),
         );
-        let closed = distance(&first, &last) <= 1e-4;
+        let closed = distance(&first, &last) <= CLOSED_EPS;
         lifts[DRAWING_TABLE_LEN - 1] = !closed;
         Self {
             points: points.into_boxed_slice(),
@@ -292,7 +405,7 @@ impl DrawingTable {
         let has_strokes = !shared.is_empty() || own_frames.iter().any(|f| !f.is_empty());
         let fit = if let Some([vb_w, vb_h]) = parsed.view_box {
             let size = parsed.tree.size();
-            Fit::from_view_box(size.width(), size.height(), vb_w, vb_h, parsed.stretched)
+            Fit::from_view_box(size.width(), size.height(), vb_w, vb_h, parsed.aspect_rule)
                 .or_else(|| Fit::of(&own_frames, &shared))
         } else {
             Fit::of(&own_frames, &shared)
@@ -340,35 +453,34 @@ impl DrawingTable {
     /// The pen position at `phase`, which wraps into 0–1, on frame `frame`,
     /// which wraps both ways around the drawing's frames.
     #[inline]
-    fn trace(&self, phase: f32, frame: i64) -> [f32; 2] {
+    pub fn trace(&self, phase: f32, frame: i64) -> [f32; 2] {
         let count = self.frames.len();
         if count == 0 {
             return [0.0, 0.0];
         }
         let f = &self.frames[frame.rem_euclid(count as i64) as usize];
-        let wrapped = phase - phase.floor();
-        let pos = if wrapped.is_finite() {
-            wrapped * DRAWING_TABLE_LEN as f32
-        } else {
-            0.0
-        };
-        let i = (pos as usize).min(DRAWING_TABLE_LEN - 1);
+        let (i, t) = table_pos(phase);
         let a = f.points[i];
         if f.lifts[i] {
             return a;
         }
         let b = f.points[(i + 1) % DRAWING_TABLE_LEN];
-        let t = pos - i as f32;
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
     }
 
     /// The pen position at `phase`, blending smoothly across adjacent frames at
-    /// continuous position `frame_pos` (wrapping both ways).
+    /// continuous position `frame_pos` (wrapping both ways). Falls back to
+    /// stepped frames when built without morph tables.
     #[inline]
     fn trace_blended(&self, phase: f32, frame_pos: f64) -> [f32; 2] {
         let count = self.morphs.len();
         if count == 0 {
-            return self.trace(phase, 0);
+            let frame = if frame_pos.is_finite() {
+                frame_pos.floor() as i64
+            } else {
+                0
+            };
+            return self.trace(phase, frame);
         }
         let pos = if frame_pos.is_finite() {
             frame_pos
@@ -400,9 +512,9 @@ struct ParsedSvg {
     fps: f32,
     /// `(width, height)` of the root's `viewBox` when valid.
     view_box: Option<[f32; 2]>,
-    /// True when `preserveAspectRatio="none"` stretches the `viewBox` to the
-    /// full viewport.
-    stretched: bool,
+    /// Root `preserveAspectRatio` rule governing how `usvg` mapped `viewBox`
+    /// into `tree.size()`.
+    aspect_rule: AspectRule,
 }
 
 fn parse_view_box_size(value: &str) -> Option<[f32; 2]> {
@@ -425,7 +537,7 @@ fn parse_view_box_size(value: &str) -> Option<[f32; 2]> {
 
 /// Parses `svg` into a [`usvg::Tree`], identifying top-level `<g>` frame groups,
 /// the root's `data-fps`, and any valid `viewBox`. Reuses the `roxmltree`
-/// document directly when no group needs an injected id.
+/// document directly when every frame group already carries a unique non-empty id.
 fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
     let unreadable = |e: &dyn std::fmt::Display| format!("not a readable SVG drawing: {e}");
     let doc = roxmltree::Document::parse_with_options(
@@ -438,38 +550,38 @@ fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
     .map_err(|e| unreadable(&e))?;
     let root = doc.root_element();
     let view_box = root.attribute("viewBox").and_then(parse_view_box_size);
-    let stretched = root
+    let aspect_rule = root
         .attribute("preserveAspectRatio")
-        .is_some_and(|v| v.split_whitespace().any(|tok| tok == "none"));
+        .map_or_else(AspectRule::default, parse_preserve_aspect_ratio);
     let fps = root
         .attribute("data-fps")
         .and_then(|v| v.trim().parse::<f32>().ok())
         .filter(|fps| fps.is_finite() && *fps > 0.0)
         .unwrap_or(DEFAULT_FPS);
+    let root_ns = root.tag_name().namespace();
     let groups: Vec<_> = root
         .children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "g")
+        .filter(|n| {
+            n.is_element() && n.tag_name().name() == "g" && n.tag_name().namespace() == root_ns
+        })
         .collect();
-    if groups.len() < 2 {
-        let tree = usvg::Tree::from_xmltree(&doc, &usvg::Options::default())
-            .map_err(|e| unreadable(&e))?;
-        return Ok(ParsedSvg {
-            tree,
-            frame_ids: Vec::new(),
-            fps,
-            view_box,
-            stretched,
-        });
-    }
 
-    let missing_ids = groups
-        .iter()
-        .any(|g| g.attribute("id").is_none_or(str::is_empty));
-    if !missing_ids {
-        let frame_ids = groups
-            .iter()
-            .map(|g| g.attribute("id").unwrap_or_default().to_string())
-            .collect();
+    let mut seen_frame_ids = std::collections::HashSet::with_capacity(groups.len());
+    let needs_rewrite = groups.len() >= 2
+        && groups.iter().any(|g| {
+            g.attribute("id")
+                .filter(|id| !id.is_empty())
+                .is_none_or(|id| !seen_frame_ids.insert(id))
+        });
+    if !needs_rewrite {
+        let frame_ids = if groups.len() < 2 {
+            Vec::new()
+        } else {
+            groups
+                .iter()
+                .map(|g| g.attribute("id").unwrap_or_default().to_string())
+                .collect()
+        };
         let tree = usvg::Tree::from_xmltree(&doc, &usvg::Options::default())
             .map_err(|e| unreadable(&e))?;
         return Ok(ParsedSvg {
@@ -477,27 +589,57 @@ fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
             frame_ids,
             fps,
             view_box,
-            stretched,
+            aspect_rule,
         });
     }
 
+    // Reserve every existing non-empty id in the document (borrowing directly
+    // from `doc`) so generated frame ids never collide with any element.
+    let used_ids: std::collections::HashSet<&str> = doc
+        .descendants()
+        .filter_map(|n| n.attribute("id").filter(|id| !id.is_empty()))
+        .collect();
+    let mut claimed_frame_ids: std::collections::HashSet<&str> =
+        std::collections::HashSet::with_capacity(groups.len());
+    let mut next_gen = 0usize;
     let mut marked = String::with_capacity(svg.len() + groups.len() * 32);
     let mut copied = 0;
     let mut frame_ids = Vec::with_capacity(groups.len());
-    for (i, group) in groups.iter().enumerate() {
-        if let Some(id) = group.attribute("id").filter(|id| !id.is_empty()) {
+    for group in &groups {
+        if let Some(id) = group.attribute("id").filter(|id| !id.is_empty())
+            && claimed_frame_ids.insert(id)
+        {
             frame_ids.push(id.to_string());
             continue;
         }
-        let id = format!("{FRAME_ID_PREFIX}{i}");
-        // After the tag name: `<` plus the name as written, prefix included.
-        let start = group.range().start;
-        let name_end = svg[start + 1..]
-            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
-            .map_or(svg.len(), |n| start + 1 + n);
-        marked.push_str(&svg[copied..name_end]);
-        marked.push_str(&format!(r#" id="{id}""#));
-        copied = name_end;
+        let id = loop {
+            let candidate = format!("{FRAME_ID_PREFIX}{next_gen}");
+            next_gen += 1;
+            if !used_ids.contains(candidate.as_str()) {
+                break candidate;
+            }
+        };
+        if let Some(attr) = group.attribute_node("id") {
+            let range = attr.range();
+            if range.start < copied || range.end > svg.len() {
+                return Err(unreadable(&"cannot rewrite frame group ids in place"));
+            }
+            marked.push_str(&svg[copied..range.start]);
+            marked.push_str(&format!(r#"id="{id}""#));
+            copied = range.end;
+        } else {
+            // After the tag name: `<` plus the name as written, prefix included.
+            let start = group.range().start;
+            if start < copied || !svg.get(start..).is_some_and(|s| s.starts_with('<')) {
+                return Err(unreadable(&"cannot rewrite frame group ids in place"));
+            }
+            let name_end = svg[start + 1..]
+                .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .map_or(svg.len(), |n| start + 1 + n);
+            marked.push_str(&svg[copied..name_end]);
+            marked.push_str(&format!(r#" id="{id}""#));
+            copied = name_end;
+        }
         frame_ids.push(id);
     }
     marked.push_str(&svg[copied..]);
@@ -510,7 +652,7 @@ fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
         frame_ids,
         fps,
         view_box,
-        stretched,
+        aspect_rule,
     })
 }
 
@@ -590,18 +732,13 @@ fn extract_strokes(tree: &usvg::Tree, frame_ids: &[String]) -> (Vec<Vec<Stroke>>
     }
 
     let curve_tol = estimate_curve_tolerance(&own_paths, &shared_paths);
-    let mut shared = flatten_path_slice(&shared_paths, curve_tol);
-    shared.retain(|s| s.len() > 1);
-    let own_frames = parallel_map(&own_paths, 4, |paths| {
-        let mut strokes = flatten_path_slice(paths, curve_tol);
-        strokes.retain(|s| s.len() > 1);
-        strokes
-    });
+    let shared = flatten_path_slice(&shared_paths, curve_tol);
+    let own_frames = parallel_map(&own_paths, 4, |paths| flatten_path_slice(paths, curve_tol));
     (own_frames, shared)
 }
 
-/// Sorts every path reference under `group` into the frame whose top-level
-/// group holds it, or into `shared` when no frame does.
+/// Sorts every visible path reference under `group` into the frame whose
+/// top-level group holds it, or into `shared` when no frame does.
 fn collect_paths<'a>(
     group: &'a usvg::Group,
     id_map: &HashMap<&str, usize>,
@@ -615,11 +752,11 @@ fn collect_paths<'a>(
                 let frame = frame.or_else(|| id_map.get(g.id()).copied());
                 collect_paths(g, id_map, frame, shared, own);
             }
-            usvg::Node::Path(path) => match frame {
+            usvg::Node::Path(path) if path.is_visible() => match frame {
                 Some(f) => own[f].push(path),
                 None => shared.push(path),
             },
-            usvg::Node::Image(_) | usvg::Node::Text(_) => {}
+            usvg::Node::Path(_) | usvg::Node::Image(_) | usvg::Node::Text(_) => {}
         }
     }
 }
@@ -672,7 +809,7 @@ fn quad_steps(p0: [f32; 2], c: [f32; 2], p: [f32; 2], tol: f32) -> usize {
     let dx = p0[0] - 2.0 * c[0] + p[0];
     let dy = p0[1] - 2.0 * c[1] + p[1];
     let m = (dx * dx + dy * dy).sqrt();
-    let n = (m / (8.0 * tol)).sqrt().ceil();
+    let n = (m / (4.0 * tol)).sqrt().ceil();
     if n.is_finite() {
         (n as usize).clamp(1, CURVE_STEPS)
     } else {
@@ -700,6 +837,16 @@ fn cubic_steps(p0: [f32; 2], c1: [f32; 2], c2: [f32; 2], p: [f32; 2], tol: f32) 
     }
 }
 
+fn push_valid_stroke(strokes: &mut Vec<Stroke>, stroke: Stroke) {
+    if stroke.len() < 2 || !stroke.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
+        return;
+    }
+    let len: f64 = stroke.windows(2).map(|w| distance_f64(&w[0], &w[1])).sum();
+    if len.is_finite() && len > 1e-12 {
+        strokes.push(stroke);
+    }
+}
+
 fn flatten_path(path: &usvg::Path, curve_tol: f32, strokes: &mut Vec<Stroke>) {
     use usvg::tiny_skia_path::PathSegment;
     let transform = path.abs_transform();
@@ -713,10 +860,7 @@ fn flatten_path(path: &usvg::Path, curve_tol: f32, strokes: &mut Vec<Stroke>) {
     for segment in path.data().segments() {
         match segment {
             PathSegment::MoveTo(p) => {
-                if current.len() > 1 {
-                    strokes.push(std::mem::take(&mut current));
-                }
-                current.clear();
+                push_valid_stroke(strokes, std::mem::take(&mut current));
                 start = map(p);
                 current.push(start);
             }
@@ -751,9 +895,7 @@ fn flatten_path(path: &usvg::Path, curve_tol: f32, strokes: &mut Vec<Stroke>) {
             PathSegment::Close => current.push(start),
         }
     }
-    if current.len() > 1 {
-        strokes.push(current);
-    }
+    push_valid_stroke(strokes, current);
 }
 
 /// A line drawing from an SVG file, named by its path. The engine traces the
@@ -780,6 +922,7 @@ impl Drawing {
     }
 
     /// A drawing traced from `svg` here, needing no patch to find its table.
+    #[cfg(test)]
     pub fn from_svg(path: String, svg: &str) -> StdResult<Self, String> {
         Ok(Self {
             path,
@@ -788,21 +931,8 @@ impl Drawing {
         })
     }
 
-    /// Like [`Self::from_svg`], but skips building morph tables (for callers
-    /// that only read stepped frames via [`Self::trace`]).
-    pub fn from_svg_frames_only(path: String, svg: &str) -> StdResult<Self, String> {
-        Ok(Self {
-            path,
-            mtime: None,
-            table: Some(Arc::new(DrawingTable::from_svg_with_morphs(svg, false)?)),
-        })
-    }
-
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
     /// Width divided by height of the drawing's fitted bounds.
+    #[cfg(test)]
     pub fn aspect(&self) -> f32 {
         self.table.as_ref().map_or(1.0, |t| t.aspect())
     }
@@ -1326,17 +1456,21 @@ mod tests {
         use std::fmt::Write;
         let mut frame0 = String::new();
         let mut frame1 = String::new();
+        let mut frame1_strokes = Vec::new();
         for i in 0..140 {
             let x = (i % 14) as f32 * 10.0;
             let y = (i / 14) as f32 * 10.0;
             let _ = write!(frame0, r#"<path d="M{x} {y} h6" stroke="black"/>"#);
-            // Slightly shifted copy in reverse order + 4 extra strokes on frame 1.
-            let _ = write!(
-                frame1,
+            frame1_strokes.push(format!(
                 r#"<path d="M{} {} h6" stroke="black"/>"#,
                 x + 0.5,
                 y + 0.5
-            );
+            ));
+        }
+        // Reverse stroke order on frame 1 so the spatial matcher must actually
+        // pair each stroke with its shifted neighbor, plus 4 extra strokes.
+        for s in frame1_strokes.into_iter().rev() {
+            frame1.push_str(&s);
         }
         for k in 0..4 {
             let y = 150.0 + k as f32 * 5.0;
@@ -1349,10 +1483,84 @@ mod tests {
             ),
         )
         .unwrap();
+        // Every matched stroke only shifts by (0.5, 0.5) in 200×200 (0.025 V),
+        // so mid-morph points on the first stroke stay right near its start.
+        let p0 = d.trace_blended(0.0, 0.0);
+        let p_mid = d.trace_blended(0.0, 0.5);
+        assert!(
+            distance(&p0, &p_mid) < 0.1,
+            "border stroke mismatched across frames: {p0:?} -> {p_mid:?}"
+        );
         for i in 0..64 {
             let p = d.trace_blended(i as f32 / 64.0, 0.5);
             assert!(p[0].is_finite() && p[1].is_finite(), "{p:?}");
             assert!(p[0].abs() <= 5.01 && p[1].abs() <= 5.01, "{p:?}");
         }
+    }
+
+    #[test]
+    fn empty_and_duplicate_frame_ids_are_rewritten_cleanly() {
+        let d = Drawing::from_svg(
+            "ids".into(),
+            &svg(r#"<g id=""><path d="M0 50 H100" stroke="black"/></g>
+                   <g id="dup"><path d="M50 100 V0" stroke="black"/></g>
+                   <g id="dup"><path d="M0 0 H100" stroke="black"/></g>"#),
+        )
+        .unwrap();
+        assert!(close(d.trace(0.25, 0), ACROSS));
+        assert!(close(d.trace(0.25, 1), UP));
+        assert!(close(d.trace(0.25, 2), [-2.5, 5.0]));
+    }
+
+    #[test]
+    fn preserve_aspect_ratio_slice_and_alignment_fit_viewbox_cleanly() {
+        let sliced = Drawing::from_svg(
+            "slice".into(),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="400" height="400" preserveAspectRatio="xMidYMid slice">
+                <path d="M0 0 H640 V360 H0 Z" stroke="black" fill="none"/>
+            </svg>"#,
+        )
+        .unwrap();
+        let half_y = 5.0 / (640.0 / 360.0);
+        assert!(close(sliced.trace(0.0, 0), [-5.0, half_y]));
+        assert!(close(sliced.trace(0.5, 0), [5.0, -half_y]));
+
+        let min_aligned = Drawing::from_svg(
+            "xmin".into(),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="400" height="400" preserveAspectRatio="xMinYMin meet">
+                <path d="M0 0 H640 V360 H0 Z" stroke="black" fill="none"/>
+            </svg>"#,
+        )
+        .unwrap();
+        assert!(close(min_aligned.trace(0.0, 0), [-5.0, half_y]));
+        assert!(close(min_aligned.trace(0.5, 0), [5.0, -half_y]));
+    }
+
+    #[test]
+    fn hidden_and_zero_length_paths_are_ignored() {
+        let d = Drawing::from_svg(
+            "vis".into(),
+            &svg(
+                r#"<rect x="0" y="0" width="100" height="100" fill="none" stroke="none"/>
+                   <path d="M10 10 Z" stroke="black"/>
+                   <path d="M0 50 H100" stroke="black"/>
+                   <path d="M50 0 V100" stroke="black" visibility="hidden"/>"#,
+            ),
+        )
+        .unwrap();
+        assert!(close(d.trace(0.25, 0), ACROSS));
+        assert!(close(d.trace(0.75, 0), [2.5, 0.0]));
+    }
+
+    #[test]
+    fn frames_only_table_steps_frames_when_trace_blended_is_called() {
+        let table = DrawingTable::from_svg_with_morphs(
+            &svg(r#"<g><path d="M0 50 H100" stroke="black"/></g>
+                   <g><path d="M50 100 V0" stroke="black"/></g>"#),
+            false,
+        )
+        .unwrap();
+        assert!(close(table.trace_blended(0.25, 0.4), ACROSS));
+        assert!(close(table.trace_blended(0.25, 1.4), UP));
     }
 }

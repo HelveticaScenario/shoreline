@@ -407,11 +407,6 @@ export interface DrawingLoadInfo {
   aspect: number
 }
 
-export interface FramesPreview {
-  /** Each frame as `$svg` traces it, x then y fitted to ±1 with y up. */
-  frames: Array<Float32Array>
-}
-
 /**
  * The member names of collections and patterns, which the first segment of a
  * module's name cannot take.
@@ -538,12 +533,6 @@ export interface PianorollPatternNote {
   semitone: number
 }
 
-/**
- * Reads `svg` the way `$svg` does and traces each of its first `frames`
- * frames, for previewing a many-frame drawing.
- */
-export declare function previewFrames(svg: string, frames: number): Promise<FramesPreview>
-
 /** When a queued patch update should be applied. */
 export type QueuedTrigger = /** Apply immediately (no waiting). */
 'Immediate'|
@@ -658,11 +647,6 @@ export interface TraceResult {
   entries: Array<number>
   /** The drawing as `$svg` traces it, x then y fitted to ±1 with y up. */
   points: Float32Array
-  /**
-   * The rectangle `$svg` fits to ±1, in picture pixels: left, top, right,
-   * bottom.
-   */
-  fitRect: Array<number>
   strokes: number
   /** Length of the drawn lines, in picture pixels. */
   drawnLength: number
