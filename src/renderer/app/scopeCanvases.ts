@@ -26,6 +26,8 @@ export class ScopeCanvases {
     private pianorolls = new Map<string, PianorollDef>();
     /** Each roll's last drawing, so a roll redraws when resized while frozen. */
     private readonly lastDrawn = new Map<string, () => void>();
+    /** Pending animation-frame redraws for resized rolls, keyed by canvas key. */
+    private readonly pendingRedraw = new Map<string, number>();
 
     /** Take the running patch's views, so its piano roll canvases draw notes. */
     setViews(views: ScopeView[]): void {
@@ -92,12 +94,25 @@ export class ScopeCanvases {
         this.canvases.set(key, canvas);
         const chrome = chromeOf(canvas);
         if (chrome) {
-            chrome.onResize = () =>
-                requestAnimationFrame(() => this.lastDrawn.get(key)?.());
+            chrome.onResize = () => {
+                if (this.pendingRedraw.has(key)) {
+                    return;
+                }
+                const id = requestAnimationFrame(() => {
+                    this.pendingRedraw.delete(key);
+                    this.lastDrawn.get(key)?.();
+                });
+                this.pendingRedraw.set(key, id);
+            };
         }
     };
 
     readonly unregister = (key: string): void => {
+        const pending = this.pendingRedraw.get(key);
+        if (pending !== undefined) {
+            cancelAnimationFrame(pending);
+            this.pendingRedraw.delete(key);
+        }
         this.canvases.delete(key);
         this.lastDrawn.delete(key);
     };

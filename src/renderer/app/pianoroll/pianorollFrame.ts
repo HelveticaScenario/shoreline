@@ -1,9 +1,8 @@
 import { gridOf, straightTimeOf } from '../../../shared/dsl/grooveTiming';
-import {
-    MAX_SHOWN_REPEAT,
-    type PianorollDef,
-    type PianorollLiveState,
-    type PianorollPatternData,
+import type {
+    PianorollDef,
+    PianorollLiveState,
+    PianorollPatternData,
 } from '../../../shared/dsl/pianorollTypes';
 import { mod, voltsToNoteName } from '../../../shared/dsl/sliderUnits';
 
@@ -142,9 +141,9 @@ interface Laid {
     /** The longest note and chord, so a window finds those that started before it. */
     longestNote: number;
     longestChord: number;
-    /** Note starts, and the note ending at each end, keyed in millionths. */
+    /** Note starts, and the notes ending at each end, keyed in millionths. */
     starts: Set<number>;
-    endings: Map<number, PatternNote>;
+    endings: Map<number, PatternNote[]>;
 }
 
 const laidCache = new WeakMap<PianorollPatternData, Laid>();
@@ -161,7 +160,7 @@ function laidOut(pattern: PianorollPatternData): Laid {
     const lanes = new Map<PatternNote, number>();
     const stacks = new Map<number, PatternNote[]>();
     const starts = new Set<number>();
-    const endings = new Map<number, PatternNote>();
+    const endings = new Map<number, PatternNote[]>();
     for (const n of notes) {
         const stack = stacks.get(key(n.start));
         if (stack) {
@@ -170,7 +169,13 @@ function laidOut(pattern: PianorollPatternData): Laid {
             stacks.set(key(n.start), [n]);
         }
         starts.add(key(n.start));
-        endings.set(key(n.end), n);
+        const endKey = key(n.end);
+        const ending = endings.get(endKey);
+        if (ending) {
+            ending.push(n);
+        } else {
+            endings.set(endKey, [n]);
+        }
     }
     for (const stack of stacks.values()) {
         stack
@@ -218,7 +223,14 @@ function* laps<T extends { start: number }>(
     to: number,
 ): Generator<[T, number]> {
     const { period, ribbonOffset } = pattern;
-    for (let lap = Math.floor(from / period); lap * period < to; lap++) {
+    if (!(period > 0)) {
+        return;
+    }
+    for (
+        let lap = Math.max(0, Math.floor(from / period));
+        lap * period < to;
+        lap++
+    ) {
         const shift = lap * period - ribbonOffset;
         for (
             let i = firstFrom(items, from - shift);
@@ -233,11 +245,10 @@ function* laps<T extends { start: number }>(
 }
 
 /**
- * A pattern roll at clock position `bars`, scrolling with the playhead held
- * in the middle: the pattern's period wide when it repeats within
- * `MAX_SHOWN_REPEAT` bars, else `history` bars. Each note starts where the
- * groove brings it round, and lasts as long as it is written. `live` holds
- * its trace, when it has one.
+ * A pattern roll at clock position `bars`, scrolling `def.history` bars wide
+ * with the playhead held in the middle. Each note starts where the groove
+ * brings it round, and lasts as long as it is written. `live` holds its
+ * trace, when it has one.
  */
 export function patternFrame(
     def: PianorollDef,
@@ -247,7 +258,7 @@ export function patternFrame(
     const pattern = def.pattern!;
     const { period, groove } = pattern;
     const laid = laidOut(pattern);
-    const length = period <= MAX_SHOWN_REPEAT ? period : def.history;
+    const length = def.history;
     const from = bars - length / 2;
     const now = length / 2;
     const to = from + length;
@@ -311,9 +322,17 @@ export function patternFrame(
     // the next one starts.
     const viaEnding = (t: number, shift: number) => {
         const ending = laid.endings.get(key(t));
-        return ending
-            ? straight(ending.start + shift) + ending.end - ending.start
-            : straight(t + shift);
+        if (!ending) {
+            return straight(t + shift);
+        }
+        let latest = -Infinity;
+        for (const n of ending) {
+            latest = Math.max(
+                latest,
+                straight(n.start + shift) + n.end - n.start,
+            );
+        }
+        return latest;
     };
     const startOf = (t: number, shift: number) =>
         laid.starts.has(key(t)) ? straight(t + shift) : viaEnding(t, shift);
@@ -345,9 +364,13 @@ export function patternFrame(
 
     // Every note of the period is known, so the keys hold still as it scrolls.
     const [low, high] = fitRange(def.range, laid.notes);
+    const wholePeriod = Number.isInteger(period) ? period : null;
     return {
-        barLabel: (bar) => String(Math.floor(mod(bar, period)) + 1),
-        barPeriod: period,
+        barLabel:
+            wholePeriod !== null
+                ? (bar) => String(Math.floor(mod(bar, wholePeriod)) + 1)
+                : (bar) => String(bar + 1),
+        barPeriod: wholePeriod,
         chords,
         current: currentAt(now, notes, chords),
         from,

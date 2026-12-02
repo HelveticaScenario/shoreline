@@ -4,6 +4,7 @@ import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import {
     PIANOROLL_HEIGHT,
+    chromeOf,
     createPianorollChrome,
 } from '../../app/pianoroll/pianorollChrome';
 
@@ -82,7 +83,8 @@ export function createScopeViewZones({
         viewCanvasKeys.length = 0;
         viewDecorationIndexes.length = 0;
 
-        scopeCanvasMap.forEach((_canvas, key) => {
+        scopeCanvasMap.forEach((canvas, key) => {
+            chromeOf(canvas)?.dispose();
             onUnregisterScopeCanvas?.(key);
         });
         scopeCanvasMap.clear();
@@ -261,7 +263,9 @@ export function createScopeViewZones({
                 viewZoneDelegates[i] = null;
 
                 for (const key of viewCanvasKeys[i]) {
-                    if (scopeCanvasMap.has(key)) {
+                    const canvas = scopeCanvasMap.get(key);
+                    if (canvas) {
+                        chromeOf(canvas)?.dispose();
                         onUnregisterScopeCanvas?.(key);
                         scopeCanvasMap.delete(key);
                     }
@@ -305,11 +309,17 @@ export function createScopeViewZones({
             const displayHeight =
                 parseFloat(canvas.style.height) || scopeHeight;
             const nextHeight = Math.max(1, Math.floor(displayHeight * nextDpr));
+            let resized = false;
             if (canvas.width !== nextWidth) {
                 canvas.width = nextWidth;
+                resized = true;
             }
             if (canvas.height !== nextHeight) {
                 canvas.height = nextHeight;
+                resized = true;
+            }
+            if (resized) {
+                chromeOf(canvas)?.onResize?.();
             }
         });
     };

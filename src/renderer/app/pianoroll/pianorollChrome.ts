@@ -123,6 +123,61 @@ function slideLabels(laid: LaidCell[]): void {
 }
 
 /**
+ * Clock bar indices to number on a ruler starting at `from` bars up to `right`
+ * px, thinned so consecutive labels sit at least `BAR_LABEL_WIDTH` px apart
+ * while staying aligned to repeat starts when `barPeriod` is set.
+ */
+export function rulerBars(
+    from: number,
+    right: number,
+    barPeriod: number | null,
+    barWidth: number,
+): number[] {
+    if (!(barWidth > 0)) {
+        return [];
+    }
+    const every = Math.max(1, Math.ceil(BAR_LABEL_WIDTH / barWidth));
+    const period =
+        barPeriod !== null && Number.isInteger(barPeriod) && barPeriod > 0
+            ? barPeriod
+            : null;
+    const step =
+        period !== null && every >= period
+            ? Math.ceil(every / period) * period
+            : every;
+    const uniform = period === null || every >= period;
+    const numbered = (bar: number): boolean => {
+        if (uniform) {
+            return bar % step === 0;
+        }
+        const inPeriod = mod(bar, period);
+        return (
+            inPeriod % every === 0 &&
+            (inPeriod === 0 || inPeriod + every <= period)
+        );
+    };
+    const clampedFrom = Math.max(0, from);
+    let first = uniform
+        ? Math.floor(clampedFrom / step) * step
+        : Math.floor(clampedFrom);
+    if (!uniform) {
+        while (first > 0 && !numbered(first)) {
+            first--;
+        }
+    }
+    const bars: number[] = [];
+    for (let bar = first; (bar - from) * barWidth < right;) {
+        if (numbered(bar)) {
+            bars.push(bar);
+            bar += uniform ? step : every;
+        } else {
+            bar++;
+        }
+    }
+    return bars;
+}
+
+/**
  * The HTML around a roll's canvas: the keys on the left, the bar ruler and
  * chord names along the top, and what sounds now on the right. Each frame
  * moves or relabels the elements it already has.
@@ -143,6 +198,7 @@ export class PianorollChrome {
     private readonly facts: HTMLDivElement;
     private readonly barPool: HTMLDivElement[] = [];
     private readonly chordPool: HTMLDivElement[] = [];
+    private readonly resizeObserver: ResizeObserver;
     private keyRange = '';
     /** The note grid's width in CSS px, 0 while the zone is not laid out. */
     private gridWidth = 0;
@@ -176,12 +232,18 @@ export class PianorollChrome {
         this.current = div('pianoroll-current', stats);
         this.currentNotes = div('pianoroll-current-notes', stats);
         this.facts = div('pianoroll-facts', stats);
-        new ResizeObserver(([entry]) => {
+        this.resizeObserver = new ResizeObserver(([entry]) => {
             if (entry.contentRect.width !== this.gridWidth) {
                 this.gridWidth = entry.contentRect.width;
                 this.onResize?.();
             }
-        }).observe(grid);
+        });
+        this.resizeObserver.observe(grid);
+    }
+
+    dispose(): void {
+        this.resizeObserver.disconnect();
+        this.onResize = null;
     }
 
     update(frame: RollFrame): void {
@@ -205,8 +267,8 @@ export class PianorollChrome {
                 ? frame.current.notes.join(' ')
                 : '',
         );
-        const { length } = frame;
-        const bars = `${length} ${length === 1 ? 'bar' : 'bars'}`;
+        const shownLength = Number(frame.length.toFixed(3));
+        const bars = `${shownLength} ${shownLength === 1 ? 'bar' : 'bars'}`;
         setText(
             this.facts,
             [
@@ -252,29 +314,10 @@ export class PianorollChrome {
     }
 
     private layRuler(frame: RollFrame, barWidth: number): LaidCell[] {
-        // Thinned so each number has room, counting from the start of each
-        // repeat; a number spans the bars up to the next one, and the one the
-        // window starts inside stays in view.
-        const every = Math.max(1, Math.ceil(BAR_LABEL_WIDTH / barWidth));
-        const numbered = (bar: number) =>
-            (frame.barPeriod === null
-                ? bar
-                : Math.floor(mod(bar, frame.barPeriod))) %
-                every ===
-            0;
         const right =
             frame.length * barWidth -
             (frame.playhead === null ? NOW_LABEL_WIDTH : 0);
-        let first = Math.floor(Math.max(0, frame.from));
-        while (first > 0 && !numbered(first)) {
-            first--;
-        }
-        const bars: number[] = [];
-        for (let bar = first; (bar - frame.from) * barWidth < right; bar++) {
-            if (numbered(bar)) {
-                bars.push(bar);
-            }
-        }
+        const bars = rulerBars(frame.from, right, frame.barPeriod, barWidth);
         sizePool(this.barPool, bars.length, this.ruler, () =>
             labelCell('pianoroll-bar'),
         );
@@ -282,8 +325,10 @@ export class PianorollChrome {
         return bars.map((bar, i) => {
             const cell = this.barPool[i];
             const left = (bar - frame.from) * barWidth;
-            const next = bars[i + 1] ?? bar + every;
-            const width = Math.min((next - bar) * barWidth, right - left);
+            const width =
+                i + 1 < bars.length
+                    ? Math.min((bars[i + 1] - bar) * barWidth, right - left)
+                    : right - left;
             const label = frame.barLabel(bar);
             layCell(cell, left, width, label, label);
             return { cell, hideCut: false, left, width };

@@ -6,6 +6,9 @@ import type { RollFrame, RollTime } from './pianorollFrame';
 /** Bar width (CSS px) from which beats get lines of their own. */
 const MIN_BAR_WIDTH_FOR_BEATS = 40;
 
+/** Smallest spacing (CSS px) between consecutive bar lines. */
+const MIN_BAR_LINE_SPACING = 4;
+
 /**
  * One hue per voice for `color: 'rainbow'`: alike in lightness and chroma, so
  * no voice stands out, and light enough to read on every theme's ground.
@@ -78,16 +81,26 @@ export function drawPianoroll(
     }
 
     // Lines sit on the clock's bars and beats, so they travel with the notes.
-    const beats =
-        w / length >= px(MIN_BAR_WIDTH_FOR_BEATS) ? options.beatsPerBar : 1;
-    const phase = frame.from - Math.floor(frame.from);
-    for (let k = 0; k / beats - phase <= length; k++) {
-        const at = k / beats - phase;
-        if (at < 0) {
-            continue;
+    const barPx = w / length;
+    const barStep = Math.max(1, Math.ceil(px(MIN_BAR_LINE_SPACING) / barPx));
+    if (barStep > 1) {
+        const firstBar = Math.ceil(frame.from / barStep) * barStep;
+        ctx.fillStyle = colors.barLine;
+        for (let bar = firstBar; bar - frame.from <= length; bar += barStep) {
+            ctx.fillRect(Math.round(xOf(bar - frame.from)), 0, px(1), h);
         }
-        ctx.fillStyle = k % beats === 0 ? colors.barLine : colors.line;
-        ctx.fillRect(Math.round(xOf(at)), 0, px(1), h);
+    } else {
+        const beats =
+            barPx >= px(MIN_BAR_WIDTH_FOR_BEATS) ? options.beatsPerBar : 1;
+        const phase = frame.from - Math.floor(frame.from);
+        for (let k = 0; k / beats - phase <= length; k++) {
+            const at = k / beats - phase;
+            if (at < 0) {
+                continue;
+            }
+            ctx.fillStyle = k % beats === 0 ? colors.barLine : colors.line;
+            ctx.fillRect(Math.round(xOf(at)), 0, px(1), h);
+        }
     }
 
     // Notes; one beyond a pinned range sits as a stub on the edge it left by.

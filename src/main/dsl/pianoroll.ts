@@ -1,7 +1,9 @@
 import {
+    DEFAULT_PIANOROLL_HISTORY,
     deriveLaneCount,
     MAX_PIANOROLL_LANES,
     MAX_SHOWN_REPEAT,
+    MIN_PIANOROLL_HISTORY,
     pianorollPattern,
 } from '@modular/core';
 import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
@@ -18,6 +20,12 @@ import {
     ModuleOutput,
     type PolySignal,
 } from './GraphBuilder';
+
+/**
+ * Most repeats a pattern roll draws in one window; a denser window (such as a
+ * tiny ribbon viewed over many bars) records what plays instead.
+ */
+const MAX_PATTERN_LAPS = 256;
 
 /** A `.pianoroll()` call, resolved once the script has run. */
 export interface PianorollRequest {
@@ -142,32 +150,39 @@ export function resolvePianorolls(
         const pattern =
             config.gate === undefined ? cyclePattern(builder, pitch) : null;
         if (pattern) {
-            const shown =
-                pattern.period <= MAX_SHOWN_REPEAT
+            const history =
+                settings.history ??
+                (pattern.period <= MAX_SHOWN_REPEAT
                     ? pattern.period
-                    : settings.history;
-            // The trace spans the window's past half, and stops where the
-            // sequencer's gate does.
-            const trace = (): string =>
-                recorder(pitch, {
-                    gate: ownGate(builder, pitch),
-                    history: shown / 2,
-                    notes: false,
-                    trace: true,
-                });
-            return {
-                ...settings,
-                kind: 'pattern',
-                lanes: pitch.length,
-                moduleId: settings.trace ? trace() : pitch[0].moduleId,
-                pattern,
-                sourceLocation,
-            };
+                    : DEFAULT_PIANOROLL_HISTORY);
+            if (history / pattern.period <= MAX_PATTERN_LAPS) {
+                // The trace spans the window's past half, and stops where the
+                // sequencer's gate does.
+                const trace = (): string => {
+                    const traced = pitch.slice(0, MAX_PIANOROLL_LANES);
+                    return recorder(traced, {
+                        gate: ownGate(builder, traced),
+                        history: Math.max(MIN_PIANOROLL_HISTORY, history / 2),
+                        notes: false,
+                        trace: true,
+                    });
+                };
+                return {
+                    ...settings,
+                    history,
+                    kind: 'pattern',
+                    lanes: pitch.length,
+                    moduleId: settings.trace ? trace() : pitch[0].moduleId,
+                    pattern,
+                    sourceLocation,
+                };
+            }
         }
+        const history = settings.history ?? DEFAULT_PIANOROLL_HISTORY;
         const voices = pitch.slice(0, MAX_PIANOROLL_LANES);
         const gate =
             (config.gate as PolySignal | undefined) ?? ownGate(builder, voices);
-        const options: RecordOptions = { history: settings.history };
+        const options: RecordOptions = { history };
         if (gate !== undefined) {
             options.gate = gate;
         }
@@ -176,6 +191,7 @@ export function resolvePianorolls(
         }
         return {
             ...settings,
+            history,
             kind: 'signal',
             lanes: voices.length,
             moduleId: recorder(voices, options),

@@ -24,6 +24,7 @@ describe('.pianoroll()', () => {
         const [roll] = result.pianorolls;
         expect(roll.kind).toBe('pattern');
         expect(roll.color).toBe('rainbow');
+        expect(roll.history).toBe(4);
         expect(roll.lanes).toBe(5);
         expect(moduleOf(result, roll.moduleId).moduleType).toBe('$cycle');
         expect(roll.pattern!.period).toBe(4);
@@ -109,6 +110,7 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         );
         const [roll] = result.pianorolls;
         expect(roll.kind).toBe('pattern');
+        expect(roll.history).toBe(2);
         const recorder = moduleOf(result, roll.moduleId);
         expect(recorder.moduleType).toBe('_pianoroll');
         expect(recorder.params.history).toBe(1);
@@ -116,6 +118,40 @@ lead: $sine(melody.pianoroll({ history: 4 }))`;
         expect([recorder.params.gate].flat()).toEqual([
             expect.objectContaining({ port: 'gate' }),
         ]);
+    });
+
+    test('history overrides a pattern roll window width and its trace length', () => {
+        const narrower = exec(
+            'lead: $saw($`<c3 e3 g3 b3>`.pianoroll({ history: 2 }))',
+        );
+        expect(narrower.pianorolls[0].kind).toBe('pattern');
+        expect(narrower.pianorolls[0].history).toBe(2);
+
+        const wider = exec(
+            'lead: $saw($`<c3 e3>`.pianoroll({ history: 6, trace: true }))',
+        );
+        const [roll] = wider.pianorolls;
+        expect(roll.kind).toBe('pattern');
+        expect(roll.history).toBe(6);
+        expect(moduleOf(wider, roll.moduleId).params.history).toBe(3);
+
+        const tiny = exec(
+            'lead: $saw($`<c3 e3>`.pianoroll({ history: 1 / 64, trace: true }))',
+        );
+        expect(tiny.pianorolls[0].history).toBe(1 / 64);
+        expect(moduleOf(tiny, tiny.pianorolls[0].moduleId).params.history).toBe(
+            1 / 64,
+        );
+
+        const longDefault = exec('lead: $saw($`c3*4?`.pianoroll())');
+        expect(longDefault.pianorolls[0].kind).toBe('pattern');
+        expect(longDefault.pianorolls[0].history).toBe(8);
+
+        const longCustom = exec(
+            'lead: $saw($`c3*4?`.pianoroll({ history: 4 }))',
+        );
+        expect(longCustom.pianorolls[0].kind).toBe('pattern');
+        expect(longCustom.pianorolls[0].history).toBe(4);
     });
 
     test("each voice takes its own module's gate", () => {
@@ -192,6 +228,30 @@ lead: $saw($cycle($\`c3 e3\`, { groove: g }).pianoroll())`;
         expect(exec(source).pianorolls[0].lanes).toBe(16);
     });
 
+    test('a traced pattern roll caps its recorder at 16 voices', () => {
+        const stack = Array.from(
+            { length: 18 },
+            (_, i) => `c${(i % 4) + 2}`,
+        ).join(',');
+        const result = exec(
+            `lead: $saw($\`${stack}\`.pianoroll({ trace: true }))`,
+        );
+        const [roll] = result.pianorolls;
+        expect(roll.kind).toBe('pattern');
+        expect(roll.lanes).toBe(16);
+        const recorder = moduleOf(result, roll.moduleId);
+        expect([recorder.params.pitch].flat()).toHaveLength(16);
+        expect([recorder.params.gate].flat()).toHaveLength(16);
+    });
+
+    test('a tiny ribbon viewed over many bars falls back to recording what plays', () => {
+        const result = exec(
+            'lead: $saw($`c3`.ribbon(0, 0.001).pianoroll({ history: 8 }))',
+        );
+        expect(result.pianorolls[0].kind).toBe('signal');
+        expect(result.pianorolls[0].history).toBe(8);
+    });
+
     test('rejects options it does not take', () => {
         expect(() =>
             exec("lead: $sine($`c3`.pianoroll({ colour: 'red' }))"),
@@ -199,6 +259,9 @@ lead: $saw($cycle($\`c3 e3\`, { groove: g }).pianoroll())`;
         expect(() =>
             exec("lead: $sine($`c3`.pianoroll({ range: ['c5', 'c3'] }))"),
         ).toThrow(/lowest first/);
+        expect(() =>
+            exec('lead: $sine($`c3`.pianoroll({ range: [-1000, 1000] }))'),
+        ).toThrow(/semitones from c4/);
         expect(() =>
             exec('lead: $sine($`c3`.pianoroll({ history: 0 }))'),
         ).toThrow(/history/);

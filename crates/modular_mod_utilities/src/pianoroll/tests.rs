@@ -135,6 +135,20 @@ fn a_small_rewind_keeps_what_was_recorded() {
 }
 
 #[test]
+fn a_small_rewind_clears_bins_ahead_of_the_playhead() {
+    let mut roll = make(1, true);
+    roll.params.trace = true;
+    step(&mut roll, 3.0, 0.0, 5.0);
+    step(&mut roll, 3.5, 0.0, 5.0);
+    // Rewind within REWIND_TOLERANCE and release the gate; bin at 3.5 must not
+    // survive as a ghost note when the playhead crosses 3.5 again silently.
+    step(&mut roll, 3.499, 0.0, 0.0);
+    step(&mut roll, 3.5, 0.0, 0.0);
+    step(&mut roll, 3.75, 0.0, 0.0);
+    assert_eq!(notes(&roll), vec![(0, 3.0, Some(3.5))]);
+}
+
+#[test]
 fn publishing_bit_by_bit_matches_publishing_whole() {
     let mut roll = make(2, true);
     roll.params.trace = true;

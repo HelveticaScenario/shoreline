@@ -266,6 +266,20 @@ impl Pianoroll {
         self.outputs.playhead = now as f32;
 
         let index = (now * self.state.bins_per_bar).floor() as i64;
+        // A small rewind inside the tolerance keeps earlier history but drops
+        // slices that now lie ahead of the playhead so they cannot linger when
+        // the playhead passes them again.
+        let rewound = if self.state.index != i64::MIN && index < self.state.index {
+            self.state.generation += 1;
+            let end = self
+                .state
+                .index
+                .min(index + ROLL_BINS as i64)
+                .saturating_add(1);
+            (index + 1)..end
+        } else {
+            index..index
+        };
         // Slices the playhead skipped since the last sample, at most a
         // window's worth; a held note sounds through them.
         let skipped = if self.state.index == i64::MIN {
@@ -276,6 +290,11 @@ impl Pianoroll {
         self.state.index = index;
         let lanes = self.lanes();
         for (voice, lane) in self.lane_state.iter_mut().take(lanes).enumerate() {
+            for future in rewound.clone() {
+                let slot = future.rem_euclid(ROLL_BINS as i64) as usize;
+                lane.bins[slot] = Bin::EMPTY;
+                lane.trace[slot] = Span::EMPTY;
+            }
             for held in skipped.clone() {
                 let slot = held.rem_euclid(ROLL_BINS as i64) as usize;
                 lane.trace[slot] = Span::EMPTY;

@@ -13,6 +13,11 @@ pub const MAX_REPEAT: usize = 32;
 /// what it plays instead.
 const MAX_ROLL_NOTES: usize = 1 << 16;
 
+/// Semitones from `c4` a roll shows, matching `_pianoroll`, so a non-pitch
+/// pattern stays within a bounded key strip.
+const MIN_SEMITONE: f64 = -128.0;
+const MAX_SEMITONE: f64 = 127.0;
+
 /// One note of a pattern, in the pattern's own cycles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternNote {
@@ -64,12 +69,12 @@ pub fn pattern_roll(params: &SeqParams) -> Option<PatternRoll> {
                         && hap.whole_begin < end
                 })
                 .filter_map(|hap| match hap.value {
-                    SeqValue::Voltage { volts, .. } => Some(PatternNote {
+                    SeqValue::Voltage { volts, .. } if volts.is_finite() => Some(PatternNote {
                         start: hap.whole_begin,
                         end: hap.whole_end,
-                        semitone: (volts * 12.0).round(),
+                        semitone: (volts * 12.0).round().clamp(MIN_SEMITONE, MAX_SEMITONE),
                     }),
-                    SeqValue::Rest => None,
+                    _ => None,
                 })
                 .collect()
         })
@@ -78,17 +83,25 @@ pub fn pattern_roll(params: &SeqParams) -> Option<PatternRoll> {
         return None;
     }
     let period = repeat_length(&by_cycle, offset, length).unwrap_or(length);
+    let period_end = offset + period;
     let notes: Vec<PatternNote> = by_cycle
         .into_iter()
         .flatten()
-        .filter(|n| n.start < offset + period - 1e-9)
+        .filter(|n| n.start < period_end - 1e-9)
         .collect();
-    let chords = chord_spans(
-        &notes
-            .iter()
-            .map(|n| (n.start, n.end, n.semitone as i32 + 60))
-            .collect::<Vec<_>>(),
-    );
+    // Clip each note to the period and fold any overhang back to the period's
+    // start so chord spans reflect notes held across the repeat seam without
+    // spilling past `period_end`.
+    let mut chord_notes: Vec<(f64, f64, i32)> = Vec::with_capacity(notes.len());
+    for n in &notes {
+        let midi = n.semitone as i32 + 60;
+        chord_notes.push((n.start, n.end.min(period_end), midi));
+        if n.end > period_end {
+            let overhang = (n.end - period_end).min(period);
+            chord_notes.push((offset, offset + overhang, midi));
+        }
+    }
+    let chords = chord_spans(&chord_notes);
     Some(PatternRoll {
         ribbon: (offset, length),
         period,
@@ -227,5 +240,31 @@ mod tests {
     #[test]
     fn a_ribbon_with_too_many_notes_has_no_roll() {
         assert_eq!(roll("c3*128", Some((0.0, 1024.0))), None);
+    }
+
+    #[test]
+    fn extreme_voltages_are_clamped_to_key_bounds() {
+        let got = roll("-10000 1000000000", None).unwrap();
+        assert_eq!(
+            got.notes.iter().map(|n| n.semitone).collect::<Vec<_>>(),
+            vec![MIN_SEMITONE, MAX_SEMITONE]
+        );
+    }
+
+    #[test]
+    fn chords_include_notes_held_across_the_period_wrap() {
+        // `e3` starts at 1.0 and holds to 2.0 across the 1.5-cycle ribbon seam,
+        // overlapping `c3` on [0, 0.5] of the next repeat.
+        let got = roll("<c3 e3>", Some((0.0, 1.5))).unwrap();
+        assert_eq!(got.period, 1.5);
+        let spans: Vec<(f64, f64, &str)> = got
+            .chords
+            .iter()
+            .map(|c| (c.start, c.end, c.name.as_str()))
+            .collect();
+        assert_eq!(
+            spans,
+            vec![(0.0, 0.5, "c3,e3"), (0.5, 1.0, "c3"), (1.0, 1.5, "e3"),]
+        );
     }
 }

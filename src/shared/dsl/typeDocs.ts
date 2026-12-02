@@ -434,7 +434,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     PianorollConfig: {
         definition: optionsDefinition(PIANOROLL_OPTIONS),
         description:
-            'Options of `.pianoroll()`: what starts and ends notes, how the roll is coloured, which keys it shows, how far it looks back, and whether it draws the exact pitch.',
+            'Options of `.pianoroll()`: what starts and ends notes, how the roll is coloured, which keys it shows, how many bars it spans, and whether it draws the exact pitch.',
         examples: [
             "lead: $saw($`<c3:M7 a2:m7>`.pianoroll({ color: 'rainbow' }))",
             "lead: $sine($sine('0.3hz').range('c3', 'c5').pianoroll({ trace: true }))",

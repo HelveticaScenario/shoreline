@@ -29,7 +29,7 @@ function pattern(
 function patternDef(overrides: Partial<PianorollDef> = {}): PianorollDef {
     return {
         color: 'single',
-        history: 8,
+        history: 2,
         kind: 'pattern',
         lanes: 3,
         moduleId: '$cycle-1',
@@ -69,6 +69,18 @@ describe('patternFrame', () => {
         expect([4, 5, 6].map(frame.barLabel)).toEqual(['1', '2', '1']);
     });
 
+    test('fractional periods number bars by clock bar', () => {
+        const frame = patternFrame(
+            patternDef({
+                history: 4,
+                pattern: pattern({ period: 1.5, ribbonLength: 1.5 }),
+            }),
+            2,
+        );
+        expect(frame.barPeriod).toBeNull();
+        expect([0, 1, 2, 3].map(frame.barLabel)).toEqual(['1', '2', '3', '4']);
+    });
+
     test('shows nothing before the clock started', () => {
         const frame = patternFrame(patternDef(), 0.5);
         expect(frame.chords.map((c) => [c.name, c.time])).toEqual([
@@ -85,16 +97,41 @@ describe('patternFrame', () => {
         expect(stack.map((n) => n.lane)).toEqual([0, 1, 2]);
     });
 
-    test('spans history bars when the period is too long to show whole', () => {
-        const def = patternDef({ pattern: pattern({ period: 1024 }) });
-        const frame = patternFrame(def, 9);
-        expect(frame.length).toBe(8);
-        expect(frame.playhead).toBe(4);
-        expect(frame.notes).toHaveLength(0);
+    test('spans history bars whether wider or narrower than the period', () => {
+        const narrower = patternFrame(patternDef({ history: 1 }), 5.5);
+        expect(narrower.length).toBe(1);
+        expect(narrower.playhead).toBe(0.5);
+        expect(narrower.from).toBe(5);
+        expect(narrower.chords.map((c) => c.name)).toEqual(['a2:m']);
+
+        const wider = patternFrame(patternDef({ history: 6 }), 5.5);
+        expect(wider.length).toBe(6);
+        expect(wider.playhead).toBe(3);
+        expect(wider.from).toBe(2.5);
+        expect(wider.chords.map((c) => c.name)).toEqual([
+            'c3:M',
+            'a2:m',
+            'c3:M',
+            'a2:m',
+            'c3:M',
+            'a2:m',
+            'c3:M',
+        ]);
+
+        const longPeriod = patternFrame(
+            patternDef({ history: 8, pattern: pattern({ period: 1024 }) }),
+            9,
+        );
+        expect(longPeriod.length).toBe(8);
+        expect(longPeriod.playhead).toBe(4);
+        expect(longPeriod.notes).toHaveLength(0);
     });
 
     test('the notes to come carry on across the ribbon wrap', () => {
-        const def = patternDef({ pattern: pattern({ period: 1024 }) });
+        const def = patternDef({
+            history: 8,
+            pattern: pattern({ period: 1024 }),
+        });
         const frame = patternFrame(def, 1023.5);
         expect(frame.chords.map((c) => [c.name, c.start + frame.from])).toEqual(
             [
@@ -121,6 +158,7 @@ describe('patternFrame', () => {
 
     test('a groove moves when notes start but not how long they last', () => {
         const def = patternDef({
+            history: 1,
             pattern: pattern({
                 chords: [
                     { end: 1 / 16, name: 'c4', start: 0 },
@@ -155,6 +193,7 @@ describe('patternFrame', () => {
 
     test('a late note is cut short where the next takes its voice', () => {
         const def = patternDef({
+            history: 1,
             lanes: 1,
             pattern: pattern({
                 chords: [
@@ -186,6 +225,33 @@ describe('patternFrame', () => {
         ]);
     });
 
+    test('a chord ending with two notes under early swing holds until the later note ends', () => {
+        // `c4` spans [0, 1] straight while `e4` spans [0.5, 1] pulled early by
+        // -0.25 steps of a 2-step grid (starts at 0.375, ends at 0.875). The
+        // chord ending at written 1.0 must run to 1.0, not 0.875.
+        const def = patternDef({
+            history: 1,
+            lanes: 2,
+            pattern: pattern({
+                chords: [
+                    { end: 0.5, name: 'c4', start: 0 },
+                    { end: 1, name: 'c4,e4', start: 0.5 },
+                ],
+                groove: { grid: 2, timing: [0, -0.25] },
+                notes: [
+                    { end: 1, semitone: 0, start: 0 },
+                    { end: 1, semitone: 4, start: 0.5 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 0.5);
+        const chord = frame.chords.find((c) => c.name === 'c4,e4')!;
+        expect(chord.start + frame.from).toBeCloseTo(0.375, 12);
+        expect(chord.end + frame.from).toBeCloseTo(1, 12);
+    });
+
     test('a note whose voice is taken as it starts is not drawn', () => {
         const def = patternDef({ lanes: 2 });
         const frame = patternFrame(def, 0.5);
@@ -213,7 +279,12 @@ describe('patternFrame', () => {
 });
 
 describe('signalFrame', () => {
-    const def: PianorollDef = { ...patternDef(), kind: 'signal', lanes: 1 };
+    const def: PianorollDef = {
+        ...patternDef(),
+        history: 8,
+        kind: 'signal',
+        lanes: 1,
+    };
 
     test('looks back history bars from the playhead', () => {
         const frame = signalFrame(def, {
