@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 default = []
 tracy   = ["profiling/profile-with-tracy"]
 # Dev-only audio-thread allocation detector (see src/alloc_detector.rs). Off by
-# default; enabled by `yarn start:alloc` or `build-native-alloc`. Installs a global allocator — never ship.
+# default; enabled by `pnpm start:alloc` or `build-native-alloc`. Installs a global allocator — never ship.
 alloc-detector = ["modular_core/alloc-detector", "dep:backtrace"]
 
 [dependencies]
@@ -23,6 +23,7 @@ hound = "3.5"
 lru = "0.16.3"
 midir = "0.11"
 napi-derive = "3.4.1"
+opusic-c = "1.6"
 parking_lot = "0.12.5"
 petgraph = { version = "0.8", default-features = false, features = [
   "graphmap",

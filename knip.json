@@ -29,7 +29,6 @@
             "ignoreDependencies": [
                 "babel-plugin-react-compiler",
                 "@strudel/core",
-                "@modular/core",
                 "@fontsource/anonymous-pro",
                 "@fontsource/cascadia-code",
                 "@fontsource/commit-mono",
@@ -56,6 +55,8 @@
                 "@electron-forge/maker-flatpak",
                 "@electron/notarize",
                 "@electron/osx-sign",
+                "@electron/windows-sign",
+                "electron-winstaller",
                 "playwright",
                 "@electron-forge/shared-types",
                 "@modular/core-android-arm64",

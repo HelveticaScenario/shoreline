@@ -1,0 +1,3 @@
+kind: New
+body: 'The Amen break ships with the app: load `builtin/wavs/amen.wav` in `$sampler` or the granular modules. The `$sampler` docs use it to chop a break and to tape-stop a loop from a button.'
+time: 2026-11-30T22:41:59.959776-05:00

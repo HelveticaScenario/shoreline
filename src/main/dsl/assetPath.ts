@@ -2,13 +2,16 @@ import { ASSET_EXTENSIONS, type AssetKind } from '../../shared/assetFiles';
 import {
     BUILTIN_DRAWINGS,
     BUILTIN_PREFIX,
+    BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
 } from '../../shared/builtinAssets';
 import { BUILTIN_DX7_VOICES } from '../../shared/builtinDx7';
 
 /** The bundled files of each kind, by path. */
 const BUILTIN_PATHS: Record<AssetKind, ReadonlySet<string>> = {
-    wav: new Set(BUILTIN_WAVETABLES.map((asset) => asset.path)),
+    wav: new Set(
+        [...BUILTIN_WAVETABLES, ...BUILTIN_SAMPLES].map((asset) => asset.path),
+    ),
     image: new Set(),
     video: new Set(),
     drawing: new Set(BUILTIN_DRAWINGS.map((asset) => asset.path)),

@@ -128,3 +128,20 @@ export const BUILTIN_WAVETABLES: readonly BuiltinWavetable[] = MI_TABLES.map(
         description,
     }),
 );
+
+/** A bundled sample, documented on the Docs panel's Built-ins page. */
+export interface BuiltinSample {
+    /** The path a patch writes, starting with `builtin/`. */
+    path: string;
+    /** What the recording is and how it divides. */
+    description: string;
+}
+
+/** Every bundled sample WAV, for `$sampler` and the granular modules. */
+export const BUILTIN_SAMPLES: readonly BuiltinSample[] = [
+    {
+        path: `${BUILTIN_PREFIX}wavs/amen.wav`,
+        description:
+            'The Amen break: four bars of drums at about 137.5 BPM, sixteen beats in all.',
+    },
+];

@@ -48,21 +48,21 @@ vendor/Syphon-Framework/           git submodule (built from source)
 ## Building
 
 ```bash
-yarn build-syphon-bridge          # from the repo root
+pnpm build-syphon-bridge          # from the repo root
 ```
 
 This builds Syphon.framework (cached per-arch after the first run), compiles the
 helper, and stages `dist/MacOS/shoreline-syphon` + `dist/Frameworks/Syphon.framework`
 mirroring the packaged bundle layout. It also runs automatically as part of
-`yarn start` (soft, host-arch), `yarn package`, `yarn make`, and `yarn forge-publish`.
+`pnpm start` (soft, host-arch), `pnpm package`, `pnpm make`, and `pnpm forge-publish`.
 
 Flags:
 
 - `--universal` (or `UNIVERSAL=1`) builds a universal (arm64 + x86_64) helper for
-  distribution; the default is the host arch for fast dev iteration. `yarn make`
-  and `yarn forge-publish` pass it automatically.
+  distribution; the default is the host arch for fast dev iteration. `pnpm make`
+  and `pnpm forge-publish` pass it automatically.
 - `--require` turns a missing Metal Toolchain into a hard error instead of a soft
-  skip (passed by `yarn package`/`make`/`forge-publish` so a release never
+  skip (passed by `pnpm package`/`make`/`forge-publish` so a release never
   silently ships without the helper).
 - `SYPHON_SKIP=1` opts out of building/staging the helper entirely for a build.
 
@@ -76,7 +76,7 @@ xcodebuild -downloadComponent MetalToolchain
 ```
 
 `build-syphon-bridge` soft-skips (warns and continues) when the toolchain is
-absent and no framework has been staged yet, so `yarn start` still works — the
+absent and no framework has been staged yet, so `pnpm start` still works — the
 Syphon menu item is simply unavailable until the helper is built. On the
 packaging/release path (`--require`) that same case is a hard error instead, and
 `forge.config.ts` likewise fails the build if the staged helper is missing (unless

@@ -5,7 +5,7 @@
  * test file and expose the first BrowserWindow as a Playwright Page.
  *
  * Requirements:
- *   - The Vite main/preload bundles must exist (.vite/build). Run `yarn start`
+ *   - The Vite main/preload bundles must exist (.vite/build). Run `pnpm start`
  *     once before running E2E.
  *   - Set E2E_TEST=1 env var so the renderer exposes window.__TEST_API__.
  */

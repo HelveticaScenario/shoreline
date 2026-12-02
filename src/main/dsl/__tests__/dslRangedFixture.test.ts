@@ -5,7 +5,7 @@
  * checks the engine bounds each of those outputs with a range that swings,
  * the promise `.range(outMin, outMax)` relies on.
  *
- * Run via `yarn gen:dsl-ranged-fixture` to refresh after a change to the
+ * Run via `pnpm gen:dsl-ranged-fixture` to refresh after a change to the
  * chains or the rules.
  */
 
@@ -162,6 +162,6 @@ test('emits the DSL ranged fixture', () => {
     }
     expect(
         JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')),
-        'run `yarn gen:dsl-ranged-fixture`',
+        'run `pnpm gen:dsl-ranged-fixture`',
     ).toEqual(fixture);
 });

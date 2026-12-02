@@ -5,12 +5,12 @@ This script generates TypeScript type definitions for the DSL from the Rust modu
 ## Usage
 
 ```bash
-yarn generate-lib
+pnpm generate-lib
 ```
 
 This will:
 
-1. Build the native Rust module (`yarn build-native`)
+1. Build the native Rust module (`pnpm build-native`)
 2. Compile the TypeScript script
 3. Call `getSchemas()` from the N-API module
 4. Generate TypeScript definitions using `buildLibSource()`

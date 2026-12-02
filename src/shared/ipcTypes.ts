@@ -738,7 +738,10 @@ export interface IPCHandlers {
     // Performance window
     [IPC_CHANNELS.VIDEO_SET_OUTPUT_OPEN]: (open: boolean) => void;
     [IPC_CHANNELS.VIDEO_GET_SHADER]: () => VideoShaderUpdate;
-    [IPC_CHANNELS.VIDEO_CV_VALUES]: (values: VideoCvValue[]) => void;
+    [IPC_CHANNELS.VIDEO_CV_VALUES]: (
+        values: VideoCvValue[],
+        updateId: number,
+    ) => void;
     [IPC_CHANNELS.VIDEO_PULL]: (restart: VideoRestart) => VideoPull;
     [IPC_CHANNELS.VIDEO_REQUEST_CAMERA]: () => Promise<boolean>;
     [IPC_CHANNELS.VIDEO_SCREEN_SOURCE]: (
