@@ -47,7 +47,7 @@ use std::{collections::HashMap, sync::Arc};
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ROOT_CLOCK_ID, ScopeBufferKey, ScopeStats, ScopeTimebaseResult},
+    types::{ROOT_CLOCK_ID, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
@@ -944,8 +944,8 @@ impl Synthesizer {
     }
 
     #[napi]
-    pub fn auto_fit_scope_timebase(&self, keys: Vec<ScopeBufferKey>) -> ScopeTimebaseResult {
-        self.state.auto_fit_scope_timebase(&keys)
+    pub fn auto_scale_scope(&self, keys: Vec<ScopeBufferKey>) -> ScopeAutoScaleResult {
+        self.state.auto_scale_scope(&keys)
     }
 
     #[napi]

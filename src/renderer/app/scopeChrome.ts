@@ -3,7 +3,11 @@ import './scopeChrome.css';
 import { SCOPE_GROUP_BAR_HEIGHT } from '../../shared/dsl/scopeConstants';
 import type { ScopeTriggerEditValue } from '../dsl/scopeSourceEdit';
 import { SCOPE_PLOT_PAD_Y_CSS } from './oscilloscope';
-import { SCOPE_RANGE_STEPS, formatVoltageTick } from './scopeAutoRange';
+import {
+    SCOPE_RANGE_STEPS,
+    formatTimebase,
+    formatVoltageTick,
+} from './scopeAutoRange';
 import {
     ScopeChordStabilizer,
     ScopeSignalStabilizer,
@@ -22,6 +26,13 @@ export interface ScopeTriggerOption {
     laneKey: string;
     label: string;
     spec: string;
+}
+
+export interface ScopeConfigPatch {
+    timebase?: ScopeTimebaseLiteral | null;
+    range?: [number, number] | null;
+    trigger?: ScopeTriggerEditValue;
+    triggerSource?: string | null;
 }
 
 export interface ScopeChromeReadout {
@@ -72,6 +83,15 @@ const RANGE_PRESETS: ReadonlyArray<{
     volts,
 }));
 
+const suppressBtn = (e: Event) => {
+    e.stopPropagation();
+    e.preventDefault();
+};
+
+const stopOnly = (e: Event) => {
+    e.stopPropagation();
+};
+
 function parseTimebaseValue(value: string): ScopeTimebaseChoice {
     if (value === 'div:beat') {
         return { division: 'beat', kind: 'division' };
@@ -86,10 +106,6 @@ function parseTimebaseValue(value: string): ScopeTimebaseChoice {
         }
     }
     return { kind: 'ms', ms: 500 };
-}
-
-function formatCustomMs(ms: number): string {
-    return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`;
 }
 
 function formatCompactVolts(v: number): string {
@@ -120,7 +136,7 @@ function ensureTimebaseOption(select: HTMLSelectElement, value: string): void {
     if (!Number.isFinite(ms) || ms <= 0) {
         return;
     }
-    ensureOption(select, value, formatCustomMs(ms));
+    ensureOption(select, value, formatTimebase(ms));
 }
 
 function statsToTimebaseValue(
@@ -213,56 +229,6 @@ function setData(el: HTMLElement, key: string, value: string): void {
     }
 }
 
-function buildTimebaseSelect(initialTimebase?: ScopeTimebaseLiteral): {
-    select: HTMLSelectElement;
-    initialValue: string;
-    hasExplicit: boolean;
-} {
-    const select = document.createElement('select');
-    select.className = 'scope-overlay-btn scope-overlay-timebase';
-    select.title = 'Scope timebase';
-    for (const preset of TIMEBASE_PRESETS) {
-        const opt = document.createElement('option');
-        opt.value = preset.value;
-        opt.textContent = preset.label;
-        select.appendChild(opt);
-    }
-    let initialValue = DEFAULT_TIMEBASE_VALUE;
-    let hasExplicit = false;
-    if (initialTimebase === 'beat' || initialTimebase === 'bar') {
-        initialValue = `div:${initialTimebase}`;
-        hasExplicit = true;
-    } else if (
-        typeof initialTimebase === 'number' &&
-        Number.isFinite(initialTimebase) &&
-        initialTimebase > 0
-    ) {
-        initialValue = `ms:${initialTimebase}`;
-        ensureTimebaseOption(select, initialValue);
-        hasExplicit = true;
-    }
-    return { hasExplicit, initialValue, select };
-}
-
-function buildRangeSelect(initialRange: [number, number]): {
-    select: HTMLSelectElement;
-    state: DecomposedRange;
-} {
-    const select = document.createElement('select');
-    select.className = 'scope-overlay-btn scope-overlay-range';
-    select.title = 'Scope voltage range';
-    for (const preset of RANGE_PRESETS) {
-        const opt = document.createElement('option');
-        opt.value = preset.value;
-        opt.textContent = preset.label;
-        select.appendChild(opt);
-    }
-    const state = decomposeRange(initialRange);
-    ensureOption(select, state.value, state.label);
-    select.value = state.value;
-    return { select, state };
-}
-
 function updatePolarityButton(btn: HTMLButtonElement, bipolar: boolean): void {
     setText(btn, bipolar ? '±' : '+');
     setData(btn, 'polarity', bipolar ? 'bipolar' : 'unipolar');
@@ -271,115 +237,77 @@ function updatePolarityButton(btn: HTMLButtonElement, bipolar: boolean): void {
         : 'Unipolar (0..+V) — click to switch to bipolar (±V)';
 }
 
-function choiceToTimebaseLiteral(
-    choice: ScopeTimebaseChoice,
-): ScopeTimebaseLiteral {
-    return choice.kind === 'ms' ? choice.ms : choice.division;
-}
-
 /**
- * Slim header toolbar rendered once above a split `.scope()` zone:
- * right-aligned controls for `Timebase`, `Range`, and `Trigger` source.
+ * Shared scale controls (`Timebase`, `Range`, polarity toggle, and unified
+ * `Auto` button) composed into both `ScopeGroupBar` (split) and `ScopeChrome`
+ * (single-pane).
  */
-export class ScopeGroupBar {
-    readonly root: HTMLDivElement;
-    private readonly chordBadge: HTMLSpanElement;
-    private readonly triggerSelect: HTMLSelectElement | null;
-    private readonly singleBtn: HTMLButtonElement | null;
-    private readonly rearmBtn: HTMLButtonElement | null;
-    private readonly triggerOptions: ScopeTriggerOption[];
-    private readonly timebaseSelect: HTMLSelectElement;
-    private readonly rangeSelect: HTMLSelectElement;
-    private readonly polarityBtn: HTMLButtonElement;
-    private readonly autoBtn: HTMLButtonElement;
+class ScopeScaleControls {
+    readonly timebaseSelect: HTMLSelectElement;
+    readonly rangeSelect: HTMLSelectElement;
+    readonly polarityBtn: HTMLButtonElement;
+    readonly autoBtn: HTMLButtonElement;
     private timebaseSynced: boolean;
     private rangeSynced: boolean;
     private rangeBipolar: boolean;
     private rangeMagnitude: number;
-    private readonly chordStabilizer = new ScopeChordStabilizer();
-
-    onAutoScale: (() => void) | null = null;
-    onSelectTimebase:
-        ((value: string, choice: ScopeTimebaseChoice) => void) | null = null;
-    onWriteTimebase: ((timebase: ScopeTimebaseLiteral | null) => void) | null =
-        null;
-    onSelectRange: ((range: [number, number]) => void) | null = null;
-    onWriteRange: ((range: [number, number] | null) => void) | null = null;
-    onWriteAutoScale:
-        | ((
-              timebase: ScopeTimebaseLiteral | null,
-              range: [number, number] | null,
-              trigger: ScopeTriggerEditValue | null,
-          ) => void)
-        | null = null;
-    onToggleSingleMode: (() => void) | null = null;
-    onRearmSingle: (() => void) | null = null;
-    onWriteTrigger: ((value: ScopeTriggerEditValue) => void) | null = null;
-    onSelectTriggerSource:
-        ((laneKey: string | null, spec: string | null) => void) | null = null;
-    onWriteTriggerSource: ((spec: string | null) => void) | null = null;
 
     constructor(
-        triggerOptions: ScopeTriggerOption[],
-        initialTimebase?: ScopeTimebaseLiteral,
-        initialRange: [number, number] = [-5, 5],
-        rangeExplicit = false,
-        initialTriggerSourceKey?: string | null,
+        initialTimebase: ScopeTimebaseLiteral | undefined,
+        initialRange: [number, number],
+        rangeExplicit: boolean,
+        handlers: {
+            onSelectTimebase: (
+                value: string,
+                choice: ScopeTimebaseChoice,
+            ) => void;
+            onSelectRange: (range: [number, number]) => void;
+            onAutoScale: () => void;
+        },
     ) {
-        this.triggerOptions = triggerOptions;
+        const tbSelect = document.createElement('select');
+        tbSelect.className = 'scope-overlay-btn scope-overlay-timebase';
+        tbSelect.title = 'Scope timebase';
+        for (const preset of TIMEBASE_PRESETS) {
+            const opt = document.createElement('option');
+            opt.value = preset.value;
+            opt.textContent = preset.label;
+            tbSelect.appendChild(opt);
+        }
+        let initialTbValue = DEFAULT_TIMEBASE_VALUE;
+        let hasExplicitTb = false;
+        if (initialTimebase === 'beat' || initialTimebase === 'bar') {
+            initialTbValue = `div:${initialTimebase}`;
+            hasExplicitTb = true;
+        } else if (
+            typeof initialTimebase === 'number' &&
+            Number.isFinite(initialTimebase) &&
+            initialTimebase > 0
+        ) {
+            initialTbValue = `ms:${initialTimebase}`;
+            ensureTimebaseOption(tbSelect, initialTbValue);
+            hasExplicitTb = true;
+        }
+        tbSelect.value = initialTbValue;
+        this.timebaseSelect = tbSelect;
+        this.timebaseSynced = hasExplicitTb;
 
-        this.root = document.createElement('div');
-        this.root.className = 'scope-group-bar';
-        this.root.style.height = `${SCOPE_GROUP_BAR_HEIGHT}px`;
-
-        const suppressBtn = (e: Event) => {
-            e.stopPropagation();
-            e.preventDefault();
-        };
-        const stopOnly = (e: Event) => {
-            e.stopPropagation();
-        };
-
-        const makeSep = () => {
-            const sep = document.createElement('span');
-            sep.className = 'scope-group-bar-sep';
-            return sep;
-        };
-
-        this.chordBadge = document.createElement('span');
-        this.chordBadge.className = 'scope-group-bar-chord';
-        setData(this.chordBadge, 'empty', 'true');
-        this.root.appendChild(this.chordBadge);
-
-        // Timebase & Range controls + shared Auto button
-        const tbGroup = document.createElement('div');
-        tbGroup.className = 'scope-group-bar-group';
-
-        const tbLabel = document.createElement('span');
-        tbLabel.className = 'scope-group-bar-label';
-        tbLabel.textContent = 'Timebase';
-
-        const tb = buildTimebaseSelect(initialTimebase);
-        this.timebaseSelect = tb.select;
-        this.timebaseSynced = tb.hasExplicit;
-        this.timebaseSelect.value = tb.initialValue;
-
-        tbGroup.appendChild(tbLabel);
-        tbGroup.appendChild(this.timebaseSelect);
-        this.root.appendChild(tbGroup);
-
-        const rangeGroup = document.createElement('div');
-        rangeGroup.className = 'scope-group-bar-group';
-
-        const rangeLabel = document.createElement('span');
-        rangeLabel.className = 'scope-group-bar-label';
-        rangeLabel.textContent = 'Range';
-
-        const rng = buildRangeSelect(initialRange);
-        this.rangeSelect = rng.select;
+        const rngSelect = document.createElement('select');
+        rngSelect.className = 'scope-overlay-btn scope-overlay-range';
+        rngSelect.title = 'Scope voltage range';
+        for (const preset of RANGE_PRESETS) {
+            const opt = document.createElement('option');
+            opt.value = preset.value;
+            opt.textContent = preset.label;
+            rngSelect.appendChild(opt);
+        }
+        const rngState = decomposeRange(initialRange);
+        ensureOption(rngSelect, rngState.value, rngState.label);
+        rngSelect.value = rngState.value;
+        this.rangeSelect = rngSelect;
         this.rangeSynced = rangeExplicit;
-        this.rangeBipolar = rng.state.bipolar;
-        this.rangeMagnitude = rng.state.magnitude;
+        this.rangeBipolar = rngState.bipolar;
+        this.rangeMagnitude = rngState.magnitude;
 
         this.polarityBtn = document.createElement('button');
         this.polarityBtn.type = 'button';
@@ -393,106 +321,13 @@ export class ScopeGroupBar {
         this.autoBtn.title =
             'Auto-scale timebase, voltage range, and trigger mode to the current signal';
 
-        rangeGroup.appendChild(rangeLabel);
-        rangeGroup.appendChild(this.rangeSelect);
-        rangeGroup.appendChild(this.polarityBtn);
-        rangeGroup.appendChild(this.autoBtn);
-        this.root.appendChild(rangeGroup);
-
-        // Trigger source group
-        if (triggerOptions.length > 0) {
-            this.root.appendChild(makeSep());
-
-            const trigGroup = document.createElement('div');
-            trigGroup.className = 'scope-group-bar-group';
-
-            const trigLabel = document.createElement('span');
-            trigLabel.className = 'scope-group-bar-label';
-            trigLabel.textContent = 'Trigger';
-
-            const trigSelect = document.createElement('select');
-            trigSelect.className = 'scope-overlay-btn scope-overlay-trigger';
-            trigSelect.title =
-                'Align all panes to one trigger source, or trigger each lane independently';
-            const perLaneOpt = document.createElement('option');
-            perLaneOpt.value = '';
-            perLaneOpt.textContent = 'Per lane';
-            trigSelect.appendChild(perLaneOpt);
-            for (const opt of triggerOptions) {
-                const el = document.createElement('option');
-                el.value = opt.laneKey;
-                el.textContent = opt.label;
-                trigSelect.appendChild(el);
-            }
-            this.triggerSelect = trigSelect;
-            this.setTriggerSource(initialTriggerSourceKey ?? null);
-
-            trigSelect.addEventListener?.('mousedown', stopOnly);
-            trigSelect.addEventListener?.('click', stopOnly);
-            trigSelect.addEventListener?.('change', () => {
-                const val = trigSelect.value;
-                if (!val) {
-                    this.setTriggerSource(null);
-                    this.onSelectTriggerSource?.(null, null);
-                    this.onWriteTriggerSource?.(null);
-                    return;
-                }
-                const matched = this.triggerOptions.find(
-                    (o) => o.laneKey === val,
-                );
-                this.setTriggerSource(val);
-                this.onSelectTriggerSource?.(val, matched?.spec ?? null);
-                this.onWriteTriggerSource?.(matched?.spec ?? null);
-            });
-
-            const singleBtn = document.createElement('button');
-            singleBtn.type = 'button';
-            singleBtn.className = 'scope-overlay-btn scope-overlay-single';
-            singleBtn.textContent = 'Single';
-            singleBtn.style.display = 'none';
-            setData(singleBtn, 'active', 'false');
-            singleBtn.title =
-                'Single-shot trigger (capture one frame and hold)';
-            singleBtn.addEventListener?.('mousedown', suppressBtn);
-            singleBtn.addEventListener?.('click', (e) => {
-                e.stopPropagation();
-                this.onToggleSingleMode?.();
-            });
-            this.singleBtn = singleBtn;
-
-            const rearmBtn = document.createElement('button');
-            rearmBtn.type = 'button';
-            rearmBtn.className = 'scope-overlay-btn scope-overlay-rearm';
-            rearmBtn.textContent = '↻';
-            rearmBtn.style.display = 'none';
-            rearmBtn.title = 'Re-arm single-shot capture';
-            rearmBtn.addEventListener?.('mousedown', suppressBtn);
-            rearmBtn.addEventListener?.('click', (e) => {
-                e.stopPropagation();
-                this.onRearmSingle?.();
-            });
-            this.rearmBtn = rearmBtn;
-
-            trigGroup.appendChild(trigLabel);
-            trigGroup.appendChild(trigSelect);
-            trigGroup.appendChild(singleBtn);
-            trigGroup.appendChild(rearmBtn);
-            this.root.appendChild(trigGroup);
-        } else {
-            this.triggerSelect = null;
-            this.singleBtn = null;
-            this.rearmBtn = null;
-        }
-
-        // Timebase & Range handlers
+        // Never preventDefault on <select> mousedown, or the native menu won't open.
         this.timebaseSelect.addEventListener?.('mousedown', stopOnly);
         this.timebaseSelect.addEventListener?.('click', stopOnly);
         this.timebaseSelect.addEventListener?.('change', () => {
             const next = this.timebaseSelect.value;
             this.setTimebaseValue(next);
-            const choice = parseTimebaseValue(next);
-            this.onSelectTimebase?.(next, choice);
-            this.onWriteTimebase?.(choiceToTimebaseLiteral(choice));
+            handlers.onSelectTimebase(next, parseTimebaseValue(next));
         });
 
         this.rangeSelect.addEventListener?.('mousedown', stopOnly);
@@ -506,8 +341,7 @@ export class ScopeGroupBar {
                 return;
             }
             this.setRange(nextRange);
-            this.onSelectRange?.(nextRange);
-            this.onWriteRange?.(nextRange);
+            handlers.onSelectRange(nextRange);
         });
 
         this.polarityBtn.addEventListener?.('mousedown', suppressBtn);
@@ -518,14 +352,13 @@ export class ScopeGroupBar {
                 ? [-this.rangeMagnitude, this.rangeMagnitude]
                 : [0, this.rangeMagnitude];
             this.setRange(nextRange);
-            this.onSelectRange?.(nextRange);
-            this.onWriteRange?.(nextRange);
+            handlers.onSelectRange(nextRange);
         });
 
         this.autoBtn.addEventListener?.('mousedown', suppressBtn);
         this.autoBtn.addEventListener?.('click', (e) => {
             e.stopPropagation();
-            this.onAutoScale?.();
+            handlers.onAutoScale();
         });
     }
 
@@ -567,6 +400,221 @@ export class ScopeGroupBar {
         }
         this.setRange(range);
     }
+}
+
+/**
+ * Shared single-shot controls (`Single` toggle + `↻` re-arm button) composed
+ * into both `ScopeGroupBar` and single-pane `ScopeChrome`.
+ */
+class ScopeSingleControls {
+    readonly singleBtn: HTMLButtonElement;
+    readonly rearmBtn: HTMLButtonElement;
+
+    constructor(handlers: {
+        onToggleSingleMode: () => void;
+        onRearmSingle: () => void;
+    }) {
+        this.singleBtn = document.createElement('button');
+        this.singleBtn.type = 'button';
+        this.singleBtn.className = 'scope-overlay-btn scope-overlay-single';
+        this.singleBtn.textContent = 'Single';
+        this.singleBtn.style.display = 'none';
+        setData(this.singleBtn, 'active', 'false');
+        this.singleBtn.title =
+            'Single-shot trigger (capture one frame and hold)';
+        this.singleBtn.addEventListener?.('mousedown', suppressBtn);
+        this.singleBtn.addEventListener?.('click', (e) => {
+            e.stopPropagation();
+            handlers.onToggleSingleMode();
+        });
+
+        this.rearmBtn = document.createElement('button');
+        this.rearmBtn.type = 'button';
+        this.rearmBtn.className = 'scope-overlay-btn scope-overlay-rearm';
+        this.rearmBtn.textContent = '↻';
+        this.rearmBtn.style.display = 'none';
+        this.rearmBtn.title = 'Re-arm single-shot capture';
+        this.rearmBtn.addEventListener?.('mousedown', suppressBtn);
+        this.rearmBtn.addEventListener?.('click', (e) => {
+            e.stopPropagation();
+            handlers.onRearmSingle();
+        });
+    }
+
+    setActiveMode(mode: ScopeActiveMode): void {
+        const inTrig = mode !== 'roll';
+        const isSingle = mode === 'arm' || mode === 'single';
+        const singleDisplay = inTrig ? '' : 'none';
+        if (this.singleBtn.style.display !== singleDisplay) {
+            this.singleBtn.style.display = singleDisplay;
+        }
+        setData(this.singleBtn, 'active', isSingle ? 'true' : 'false');
+        this.singleBtn.title = isSingle
+            ? 'Single-shot active — click for continuous TRIG'
+            : 'Single-shot trigger (capture one frame and hold)';
+
+        const rearmDisplay = mode === 'single' ? '' : 'none';
+        if (this.rearmBtn.style.display !== rearmDisplay) {
+            this.rearmBtn.style.display = rearmDisplay;
+        }
+    }
+}
+
+/**
+ * Slim header toolbar rendered once above a split `.scope()` zone:
+ * left chord badge and right-aligned controls for `Timebase`, `Range`,
+ * `Auto`, `Trigger` source, and `Single` capture.
+ */
+export class ScopeGroupBar {
+    readonly root: HTMLDivElement;
+    private readonly chordBadge: HTMLSpanElement;
+    private readonly scaleControls: ScopeScaleControls;
+    private readonly singleControls: ScopeSingleControls | null;
+    private readonly triggerSelect: HTMLSelectElement | null;
+    private readonly triggerOptions: ScopeTriggerOption[];
+    private readonly chordStabilizer = new ScopeChordStabilizer();
+
+    onAutoScale: (() => void) | null = null;
+    onSelectTimebase:
+        ((value: string, choice: ScopeTimebaseChoice) => void) | null = null;
+    onSelectRange: ((range: [number, number]) => void) | null = null;
+    onToggleSingleMode: (() => void) | null = null;
+    onRearmSingle: (() => void) | null = null;
+    onSelectTriggerSource:
+        ((laneKey: string | null, spec: string | null) => void) | null = null;
+    onWriteConfig: ((patch: ScopeConfigPatch) => void) | null = null;
+
+    constructor(
+        triggerOptions: ScopeTriggerOption[],
+        initialTimebase?: ScopeTimebaseLiteral,
+        initialRange: [number, number] = [-5, 5],
+        rangeExplicit = false,
+        initialTriggerSourceKey?: string | null,
+    ) {
+        this.triggerOptions = triggerOptions;
+
+        this.root = document.createElement('div');
+        this.root.className = 'scope-group-bar';
+        this.root.style.height = `${SCOPE_GROUP_BAR_HEIGHT}px`;
+
+        this.chordBadge = document.createElement('span');
+        this.chordBadge.className = 'scope-group-bar-chord';
+        setData(this.chordBadge, 'empty', 'true');
+        this.root.appendChild(this.chordBadge);
+
+        this.scaleControls = new ScopeScaleControls(
+            initialTimebase,
+            initialRange,
+            rangeExplicit,
+            {
+                onAutoScale: () => this.onAutoScale?.(),
+                onSelectRange: (range) => this.onSelectRange?.(range),
+                onSelectTimebase: (value, choice) =>
+                    this.onSelectTimebase?.(value, choice),
+            },
+        );
+
+        // Timebase & Range controls + shared Auto button
+        const tbGroup = document.createElement('div');
+        tbGroup.className = 'scope-group-bar-group';
+        const tbLabel = document.createElement('span');
+        tbLabel.className = 'scope-group-bar-label';
+        tbLabel.textContent = 'Timebase';
+        tbGroup.appendChild(tbLabel);
+        tbGroup.appendChild(this.scaleControls.timebaseSelect);
+        this.root.appendChild(tbGroup);
+
+        const rangeGroup = document.createElement('div');
+        rangeGroup.className = 'scope-group-bar-group';
+        const rangeLabel = document.createElement('span');
+        rangeLabel.className = 'scope-group-bar-label';
+        rangeLabel.textContent = 'Range';
+        rangeGroup.appendChild(rangeLabel);
+        rangeGroup.appendChild(this.scaleControls.rangeSelect);
+        rangeGroup.appendChild(this.scaleControls.polarityBtn);
+        rangeGroup.appendChild(this.scaleControls.autoBtn);
+        this.root.appendChild(rangeGroup);
+
+        // Trigger source & single-shot group
+        if (triggerOptions.length > 0) {
+            const sep = document.createElement('span');
+            sep.className = 'scope-group-bar-sep';
+            this.root.appendChild(sep);
+
+            const trigGroup = document.createElement('div');
+            trigGroup.className = 'scope-group-bar-group';
+
+            const trigLabel = document.createElement('span');
+            trigLabel.className = 'scope-group-bar-label';
+            trigLabel.textContent = 'Trigger';
+
+            const trigSelect = document.createElement('select');
+            trigSelect.className = 'scope-overlay-btn scope-overlay-trigger';
+            trigSelect.title =
+                'Align all panes to one trigger source, or trigger each lane independently';
+            const perLaneOpt = document.createElement('option');
+            perLaneOpt.value = '';
+            perLaneOpt.textContent = 'Per lane';
+            trigSelect.appendChild(perLaneOpt);
+            for (const opt of triggerOptions) {
+                const el = document.createElement('option');
+                el.value = opt.laneKey;
+                el.textContent = opt.label;
+                trigSelect.appendChild(el);
+            }
+            this.triggerSelect = trigSelect;
+            this.setTriggerSource(initialTriggerSourceKey ?? null);
+
+            trigSelect.addEventListener?.('mousedown', stopOnly);
+            trigSelect.addEventListener?.('click', stopOnly);
+            trigSelect.addEventListener?.('change', () => {
+                const val = trigSelect.value;
+                if (!val) {
+                    this.setTriggerSource(null);
+                    this.onSelectTriggerSource?.(null, null);
+                    return;
+                }
+                const matched = this.triggerOptions.find(
+                    (o) => o.laneKey === val,
+                );
+                this.setTriggerSource(val);
+                this.onSelectTriggerSource?.(val, matched?.spec ?? null);
+            });
+
+            this.singleControls = new ScopeSingleControls({
+                onRearmSingle: () => this.onRearmSingle?.(),
+                onToggleSingleMode: () => this.onToggleSingleMode?.(),
+            });
+
+            trigGroup.appendChild(trigLabel);
+            trigGroup.appendChild(trigSelect);
+            trigGroup.appendChild(this.singleControls.singleBtn);
+            trigGroup.appendChild(this.singleControls.rearmBtn);
+            this.root.appendChild(trigGroup);
+        } else {
+            this.triggerSelect = null;
+            this.singleControls = null;
+        }
+    }
+
+    setTimebaseValue(value: string): void {
+        this.scaleControls.setTimebaseValue(value);
+    }
+
+    syncTimebaseFromStats(
+        msPerFrame: number,
+        timebaseLabel: string | null,
+    ): void {
+        this.scaleControls.syncTimebaseFromStats(msPerFrame, timebaseLabel);
+    }
+
+    setRange(range: [number, number]): void {
+        this.scaleControls.setRange(range);
+    }
+
+    syncRangeFromDefault(range: [number, number]): void {
+        this.scaleControls.syncRangeFromDefault(range);
+    }
 
     setTriggerSource(laneKey: string | null): void {
         if (!this.triggerSelect) {
@@ -578,24 +626,7 @@ export class ScopeGroupBar {
     }
 
     setActiveMode(mode: ScopeActiveMode): void {
-        const inTrig = mode !== 'roll';
-        const isSingle = mode === 'arm' || mode === 'single';
-        if (this.singleBtn) {
-            const display = inTrig ? '' : 'none';
-            if (this.singleBtn.style.display !== display) {
-                this.singleBtn.style.display = display;
-            }
-            setData(this.singleBtn, 'active', isSingle ? 'true' : 'false');
-            this.singleBtn.title = isSingle
-                ? 'Single-shot active — click for continuous TRIG'
-                : 'Single-shot trigger (capture one frame and hold)';
-        }
-        if (this.rearmBtn) {
-            const rearmDisplay = mode === 'single' ? '' : 'none';
-            if (this.rearmBtn.style.display !== rearmDisplay) {
-                this.rearmBtn.style.display = rearmDisplay;
-            }
-        }
+        this.singleControls?.setActiveMode(mode);
     }
 
     setChordName(chordName: string | null): void {
@@ -614,8 +645,8 @@ export class ScopeGroupBar {
 /**
  * HTML chrome flanking an oscilloscope's waveform `<canvas>`:
  * crisp left voltage ticks (`5.0v / 0v / -5.0v`) and right diagnostic readout
- * (clickable `ROLL`/`TRIG` toggle, always-visible pitch/chord/`Freq unknown` line,
- * voltage stats, and single-pane timebase/range controls).
+ * (`ROLL`/`TRIG` button, stabilized pitch/chord/`Freq unknown` line,
+ * voltage stats, and single-pane timebase/range/auto controls).
  */
 export class ScopeChrome {
     readonly root: HTMLDivElement;
@@ -628,24 +659,17 @@ export class ScopeChrome {
     private readonly tickBottom: HTMLSpanElement;
     private readonly modeBadge: HTMLButtonElement;
     private readonly modeLabel: HTMLSpanElement;
-    private readonly singleBtn: HTMLButtonElement | null;
-    private readonly rearmBtn: HTMLButtonElement | null;
-    private readonly timebaseSelect: HTMLSelectElement | null;
-    private readonly rangeSelect: HTMLSelectElement | null;
-    private readonly polarityBtn: HTMLButtonElement | null;
-    private readonly autoBtn: HTMLButtonElement | null;
+    private readonly scaleControls: ScopeScaleControls | null;
+    private readonly singleControls: ScopeSingleControls | null;
     private readonly signalLine: HTMLDivElement;
     private readonly minVal: HTMLSpanElement;
     private readonly maxVal: HTMLSpanElement;
     private readonly ppVal: HTMLSpanElement;
-    private timebaseSynced = true;
-    private rangeSynced = true;
-    private rangeBipolar = true;
-    private rangeMagnitude = 5;
     private triggerRole: ScopeTriggerRole = 'self';
     private activeMode: ScopeActiveMode = 'roll';
     private triggerLevel: number | null = null;
     private draggingTrigger = false;
+    private activeDragCleanup: (() => void) | null = null;
     private readonly showControls: boolean;
     private heightPx: number;
     private lastRange: [number, number] = [-5, 5];
@@ -656,21 +680,11 @@ export class ScopeChrome {
     onRearmSingle: (() => void) | null = null;
     onDragTriggerThreshold: ((volts: number) => void) | null = null;
     onCommitTriggerThreshold: ((volts: number) => void) | null = null;
-    onWriteTrigger: ((value: ScopeTriggerEditValue) => void) | null = null;
     onAutoScale: (() => void) | null = null;
     onSelectTimebase:
         ((value: string, choice: ScopeTimebaseChoice) => void) | null = null;
-    onWriteTimebase: ((timebase: ScopeTimebaseLiteral | null) => void) | null =
-        null;
     onSelectRange: ((range: [number, number]) => void) | null = null;
-    onWriteRange: ((range: [number, number] | null) => void) | null = null;
-    onWriteAutoScale:
-        | ((
-              timebase: ScopeTimebaseLiteral | null,
-              range: [number, number] | null,
-              trigger: ScopeTriggerEditValue | null,
-          ) => void)
-        | null = null;
+    onWriteConfig: ((patch: ScopeConfigPatch) => void) | null = null;
     /** Called synchronously right after this canvas's backing store resizes to prevent blank-frame flicker. */
     onResize: (() => void) | null = null;
 
@@ -768,32 +782,47 @@ export class ScopeChrome {
             }
             e.preventDefault();
             e.stopPropagation();
+            this.activeDragCleanup?.();
+
             this.draggingTrigger = true;
             setData(this.triggerHandle, 'dragging', 'true');
-            let currentVolts = voltsFromClientY(e.clientY);
-            this.triggerLevel = currentVolts;
-            this.updateTriggerHandle();
-            this.onDragTriggerThreshold?.(currentVolts);
+            const startY = e.clientY;
+            let currentVolts = this.triggerLevel ?? voltsFromClientY(e.clientY);
+            let moved = false;
 
+            const finish = (commit: boolean) => {
+                if (typeof window !== 'undefined') {
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                }
+                this.activeDragCleanup = null;
+                this.draggingTrigger = false;
+                setData(this.triggerHandle, 'dragging', 'false');
+                if (commit && moved) {
+                    this.onCommitTriggerThreshold?.(currentVolts);
+                }
+            };
             const onMove = (ev: MouseEvent) => {
-                const nextVolts = voltsFromClientY(ev.clientY);
-                if (nextVolts === currentVolts) {
+                if (!moved && Math.abs(ev.clientY - startY) < 2) {
                     return;
                 }
+                const nextVolts = voltsFromClientY(ev.clientY);
+                if (moved && nextVolts === currentVolts) {
+                    return;
+                }
+                moved = true;
                 currentVolts = nextVolts;
                 this.triggerLevel = nextVolts;
                 this.updateTriggerHandle();
                 this.onDragTriggerThreshold?.(nextVolts);
             };
-            const onUp = () => {
-                window.removeEventListener('mousemove', onMove);
-                window.removeEventListener('mouseup', onUp);
-                this.draggingTrigger = false;
-                setData(this.triggerHandle, 'dragging', 'false');
-                this.onCommitTriggerThreshold?.(currentVolts);
-            };
-            window.addEventListener('mousemove', onMove);
-            window.addEventListener('mouseup', onUp);
+            const onUp = () => finish(true);
+
+            this.activeDragCleanup = () => finish(false);
+            if (typeof window !== 'undefined') {
+                window.addEventListener('mousemove', onMove);
+                window.addEventListener('mouseup', onUp);
+            }
         });
 
         this.triggerHandle.addEventListener?.('dblclick', (e: MouseEvent) => {
@@ -865,14 +894,6 @@ export class ScopeChrome {
         rightGutter.appendChild(this.signalLine);
         rightGutter.appendChild(statsGrid);
 
-        const suppressBtn = (e: Event) => {
-            e.stopPropagation();
-            e.preventDefault();
-        };
-        const stopOnly = (e: Event) => {
-            e.stopPropagation();
-        };
-
         this.modeBadge.addEventListener?.('mousedown', suppressBtn);
         this.modeBadge.addEventListener?.('click', (e) => {
             e.stopPropagation();
@@ -882,127 +903,37 @@ export class ScopeChrome {
         if (showControls) {
             const headerActions = document.createElement('div');
             headerActions.className = 'scope-header-actions';
-
-            const rearmBtn = document.createElement('button');
-            rearmBtn.type = 'button';
-            rearmBtn.className = 'scope-overlay-btn scope-overlay-rearm';
-            rearmBtn.textContent = '↻';
-            rearmBtn.style.display = 'none';
-            rearmBtn.title = 'Re-arm single-shot capture';
-            rearmBtn.addEventListener?.('mousedown', suppressBtn);
-            rearmBtn.addEventListener?.('click', (e) => {
-                e.stopPropagation();
-                this.onRearmSingle?.();
+            this.singleControls = new ScopeSingleControls({
+                onRearmSingle: () => this.onRearmSingle?.(),
+                onToggleSingleMode: () => this.onToggleSingleMode?.(),
             });
-            this.rearmBtn = rearmBtn;
-
-            const singleBtn = document.createElement('button');
-            singleBtn.type = 'button';
-            singleBtn.className = 'scope-overlay-btn scope-overlay-single';
-            singleBtn.textContent = 'Single';
-            singleBtn.style.display = 'none';
-            setData(singleBtn, 'active', 'false');
-            singleBtn.title =
-                'Single-shot trigger (capture one frame and hold)';
-            singleBtn.addEventListener?.('mousedown', suppressBtn);
-            singleBtn.addEventListener?.('click', (e) => {
-                e.stopPropagation();
-                this.onToggleSingleMode?.();
-            });
-            this.singleBtn = singleBtn;
-
-            headerActions.appendChild(rearmBtn);
-            headerActions.appendChild(singleBtn);
+            headerActions.appendChild(this.singleControls.rearmBtn);
+            headerActions.appendChild(this.singleControls.singleBtn);
             headerRow.appendChild(headerActions);
-        } else {
-            this.singleBtn = null;
-            this.rearmBtn = null;
-        }
-        this.refreshModeLabel();
 
-        if (showControls) {
             const scaleGrid = document.createElement('div');
             scaleGrid.className = 'scope-scale-grid';
-
-            const tb = buildTimebaseSelect(initialTimebase);
-            this.timebaseSelect = tb.select;
-            this.timebaseSynced = tb.hasExplicit;
-            this.timebaseSelect.value = tb.initialValue;
-
-            const rng = buildRangeSelect(initialRange);
-            this.rangeSelect = rng.select;
-            this.rangeSynced = rangeExplicit;
-            this.rangeBipolar = rng.state.bipolar;
-            this.rangeMagnitude = rng.state.magnitude;
-
-            this.polarityBtn = document.createElement('button');
-            this.polarityBtn.type = 'button';
-            this.polarityBtn.className =
-                'scope-overlay-btn scope-overlay-polarity';
-            updatePolarityButton(this.polarityBtn, this.rangeBipolar);
-
-            this.autoBtn = document.createElement('button');
-            this.autoBtn.type = 'button';
-            this.autoBtn.className = 'scope-overlay-btn scope-overlay-auto';
-            this.autoBtn.textContent = 'Auto';
-            this.autoBtn.title =
-                'Auto-scale timebase and voltage range to the current signal';
-
-            scaleGrid.appendChild(this.timebaseSelect);
-            scaleGrid.appendChild(this.rangeSelect);
-            scaleGrid.appendChild(this.polarityBtn);
-            scaleGrid.appendChild(this.autoBtn);
+            this.scaleControls = new ScopeScaleControls(
+                initialTimebase,
+                initialRange,
+                rangeExplicit,
+                {
+                    onAutoScale: () => this.onAutoScale?.(),
+                    onSelectRange: (range) => this.onSelectRange?.(range),
+                    onSelectTimebase: (value, choice) =>
+                        this.onSelectTimebase?.(value, choice),
+                },
+            );
+            scaleGrid.appendChild(this.scaleControls.timebaseSelect);
+            scaleGrid.appendChild(this.scaleControls.rangeSelect);
+            scaleGrid.appendChild(this.scaleControls.polarityBtn);
+            scaleGrid.appendChild(this.scaleControls.autoBtn);
             rightGutter.appendChild(scaleGrid);
-
-            // Never preventDefault on <select> mousedown, or the native menu won't open.
-            this.timebaseSelect.addEventListener?.('mousedown', stopOnly);
-            this.timebaseSelect.addEventListener?.('click', stopOnly);
-            this.timebaseSelect.addEventListener?.('change', () => {
-                const next = this.timebaseSelect!.value;
-                this.setTimebaseValue(next);
-                const choice = parseTimebaseValue(next);
-                this.onSelectTimebase?.(next, choice);
-                this.onWriteTimebase?.(choiceToTimebaseLiteral(choice));
-            });
-
-            this.rangeSelect.addEventListener?.('mousedown', stopOnly);
-            this.rangeSelect.addEventListener?.('click', stopOnly);
-            this.rangeSelect.addEventListener?.('change', () => {
-                const nextRange = parseRangeSelectValue(
-                    this.rangeSelect!.value,
-                    this.rangeBipolar,
-                );
-                if (!nextRange) {
-                    return;
-                }
-                this.setRange(nextRange);
-                this.onSelectRange?.(nextRange);
-                this.onWriteRange?.(nextRange);
-            });
-
-            this.polarityBtn.addEventListener?.('mousedown', suppressBtn);
-            this.polarityBtn.addEventListener?.('click', (e) => {
-                e.stopPropagation();
-                const nextBipolar = !this.rangeBipolar;
-                const nextRange: [number, number] = nextBipolar
-                    ? [-this.rangeMagnitude, this.rangeMagnitude]
-                    : [0, this.rangeMagnitude];
-                this.setRange(nextRange);
-                this.onSelectRange?.(nextRange);
-                this.onWriteRange?.(nextRange);
-            });
-
-            this.autoBtn.addEventListener?.('mousedown', suppressBtn);
-            this.autoBtn.addEventListener?.('click', (e) => {
-                e.stopPropagation();
-                this.onAutoScale?.();
-            });
         } else {
-            this.timebaseSelect = null;
-            this.rangeSelect = null;
-            this.polarityBtn = null;
-            this.autoBtn = null;
+            this.singleControls = null;
+            this.scaleControls = null;
         }
+        this.refreshModeLabel();
 
         if (sideLabel) {
             setData(this.root, 'hasSide', 'true');
@@ -1017,6 +948,34 @@ export class ScopeChrome {
         this.root.appendChild(rightGutter);
 
         CHROME_BY_CANVAS.set(this.canvas, this);
+    }
+
+    /** Clean up any active window listeners (e.g. if disposed mid-drag). */
+    dispose(): void {
+        this.activeDragCleanup?.();
+    }
+
+    /** True while the user is actively dragging the trigger threshold handle. */
+    isDraggingTrigger(): boolean {
+        return this.draggingTrigger;
+    }
+
+    /** Sync narrow-pane gutter hiding against the current displayed width. */
+    updateNarrowLayout(): void {
+        const totalWidth = this.root.clientWidth;
+        if (totalWidth <= 0) {
+            return;
+        }
+        const statsThreshold = this.showControls
+            ? MIN_WIDTH_FOR_STATS
+            : MIN_WIDTH_FOR_STATS_COMPACT;
+        const narrow =
+            totalWidth < MIN_WIDTH_FOR_LEGEND
+                ? 'both'
+                : totalWidth < statsThreshold
+                  ? 'stats'
+                  : 'none';
+        setData(this.root, 'narrow', narrow);
     }
 
     setHeight(heightPx: number): void {
@@ -1077,40 +1036,19 @@ export class ScopeChrome {
     }
 
     setTimebaseValue(value: string): void {
-        this.timebaseSynced = true;
-        if (this.timebaseSelect) {
-            ensureTimebaseOption(this.timebaseSelect, value);
-            this.timebaseSelect.value = value;
-        }
+        this.scaleControls?.setTimebaseValue(value);
     }
 
     syncTimebaseFromStats(
         msPerFrame: number,
         timebaseLabel: string | null,
     ): void {
-        if (this.timebaseSynced || !this.timebaseSelect) {
-            return;
-        }
-        const value = statsToTimebaseValue(msPerFrame, timebaseLabel);
-        if (!value) {
-            return;
-        }
-        this.timebaseSynced = true;
-        ensureTimebaseOption(this.timebaseSelect, value);
-        this.timebaseSelect.value = value;
+        this.scaleControls?.syncTimebaseFromStats(msPerFrame, timebaseLabel);
     }
 
     setRange(range: [number, number]): void {
-        this.rangeSynced = true;
         this.lastRange = [range[0], range[1]];
-        const state = decomposeRange(range);
-        this.rangeBipolar = state.bipolar;
-        this.rangeMagnitude = state.magnitude;
-        if (this.rangeSelect && this.polarityBtn) {
-            ensureOption(this.rangeSelect, state.value, state.label);
-            this.rangeSelect.value = state.value;
-            updatePolarityButton(this.polarityBtn, state.bipolar);
-        }
+        this.scaleControls?.setRange(range);
         setText(this.tickTop, formatVoltageTick(range[1]));
         setText(this.tickBottom, formatVoltageTick(range[0]));
         this.updateZeroTick(range[0], range[1]);
@@ -1118,10 +1056,16 @@ export class ScopeChrome {
     }
 
     syncRangeFromDefault(range: [number, number]): void {
-        if (this.rangeSynced) {
+        if (!this.scaleControls) {
+            this.setRange(range);
             return;
         }
-        this.setRange(range);
+        this.scaleControls.syncRangeFromDefault(range);
+        this.lastRange = [range[0], range[1]];
+        setText(this.tickTop, formatVoltageTick(range[1]));
+        setText(this.tickBottom, formatVoltageTick(range[0]));
+        this.updateZeroTick(range[0], range[1]);
+        this.updateTriggerHandle();
     }
 
     setTriggerRole(role: ScopeTriggerRole): void {
@@ -1150,42 +1094,12 @@ export class ScopeChrome {
                 ? 'Rolling mode — click to switch to Triggered (TRIG)'
                 : 'Triggered mode — click to switch to Rolling (ROLL)';
 
-        const inTrig = this.activeMode !== 'roll';
-        const isSingle =
-            this.activeMode === 'arm' || this.activeMode === 'single';
-        if (this.singleBtn) {
-            const display = inTrig ? '' : 'none';
-            if (this.singleBtn.style.display !== display) {
-                this.singleBtn.style.display = display;
-            }
-            setData(this.singleBtn, 'active', isSingle ? 'true' : 'false');
-            this.singleBtn.title = isSingle
-                ? 'Single-shot active — click for continuous TRIG'
-                : 'Single-shot trigger (capture one frame and hold)';
-        }
-        if (this.rearmBtn) {
-            const rearmDisplay = this.activeMode === 'single' ? '' : 'none';
-            if (this.rearmBtn.style.display !== rearmDisplay) {
-                this.rearmBtn.style.display = rearmDisplay;
-            }
-        }
+        this.singleControls?.setActiveMode(this.activeMode);
     }
 
     /** Update HTML gutters from the latest engine frame, touching DOM only on change. */
     update(readout: ScopeChromeReadout): void {
-        const totalWidth = this.root.clientWidth;
-        if (totalWidth > 0) {
-            const statsThreshold = this.showControls
-                ? MIN_WIDTH_FOR_STATS
-                : MIN_WIDTH_FOR_STATS_COMPACT;
-            const narrow =
-                totalWidth < MIN_WIDTH_FOR_LEGEND
-                    ? 'both'
-                    : totalWidth < statsThreshold
-                      ? 'stats'
-                      : 'none';
-            setData(this.root, 'narrow', narrow);
-        }
+        this.updateNarrowLayout();
 
         const [minV, maxV] = readout.range;
         this.lastRange = [minV, maxV];

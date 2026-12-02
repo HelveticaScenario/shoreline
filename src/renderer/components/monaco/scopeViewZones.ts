@@ -17,6 +17,7 @@ import {
 } from '../../app/pianoroll/pianorollChrome';
 import {
     type ScopeChrome,
+    type ScopeConfigPatch,
     type ScopeTriggerOption,
     createScopeChrome,
     createScopeGroupBar,
@@ -25,7 +26,6 @@ import {
 } from '../../app/scopeChrome';
 import { type CodeStyle, codeStyleFromPrettier } from '../../dsl/listEdits';
 import {
-    type ScopeTriggerEditValue,
     editScopeHeight,
     editScopeRange,
     editScopeTimebase,
@@ -153,6 +153,9 @@ export function createScopeViewZones({
     const dpr =
         typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const layoutInfo = editor.getLayoutInfo();
+    const visibleContentWidth = (info: editor.EditorLayoutInfo): number =>
+        Math.max(0, info.contentWidth - (info.verticalScrollbarWidth ?? 0));
+    const initialWidth = visibleContentWidth(layoutInfo);
     const splitGap = SCOPE_SPLIT_GAP;
 
     const applyScopeSourceEdit = (
@@ -229,89 +232,53 @@ export function createScopeViewZones({
         );
     };
 
-    const writeScopeTimebase = (
+    const writeScopeConfig = (
         decorationIndex: number | null,
-        timebase: number | 'beat' | 'bar' | null,
-    ): void => {
-        applyScopeSourceEdit(
-            decorationIndex,
-            (src, anchor, layout) =>
-                editScopeTimebase(src, anchor, timebase, layout),
-            true,
-        );
-    };
-
-    const writeScopeRange = (
-        decorationIndex: number | null,
-        range: [number, number] | null,
-    ): void => {
-        applyScopeSourceEdit(
-            decorationIndex,
-            (src, anchor, layout) => editScopeRange(src, anchor, range, layout),
-            true,
-        );
-    };
-
-    const writeScopeAutoScale = (
-        decorationIndex: number | null,
-        timebase: number | 'beat' | 'bar' | null,
-        range: [number, number] | null,
-        trigger: ScopeTriggerEditValue | null,
+        patch: ScopeConfigPatch,
     ): void => {
         const model = editor.getModel?.();
         if (!model || model.isDisposed()) {
             return;
         }
         model.pushStackElement();
-        if (timebase !== null) {
+        if (patch.timebase !== undefined) {
             applyScopeSourceEdit(
                 decorationIndex,
                 (src, anchor, layout) =>
-                    editScopeTimebase(src, anchor, timebase, layout),
+                    editScopeTimebase(src, anchor, patch.timebase!, layout),
                 false,
             );
         }
-        if (range !== null) {
+        if (patch.range !== undefined) {
             applyScopeSourceEdit(
                 decorationIndex,
                 (src, anchor, layout) =>
-                    editScopeRange(src, anchor, range, layout),
+                    editScopeRange(src, anchor, patch.range!, layout),
                 false,
             );
         }
-        if (trigger !== null) {
+        if (patch.trigger !== undefined) {
             applyScopeSourceEdit(
                 decorationIndex,
                 (src, anchor, layout) =>
-                    editScopeTrigger(src, anchor, trigger, layout),
+                    editScopeTrigger(src, anchor, patch.trigger!, layout),
+                false,
+            );
+        }
+        if (patch.triggerSource !== undefined) {
+            applyScopeSourceEdit(
+                decorationIndex,
+                (src, anchor, layout) =>
+                    editScopeTriggerSource(
+                        src,
+                        anchor,
+                        patch.triggerSource!,
+                        layout,
+                    ),
                 false,
             );
         }
         model.pushStackElement();
-    };
-
-    const writeScopeTrigger = (
-        decorationIndex: number | null,
-        value: ScopeTriggerEditValue,
-    ): void => {
-        applyScopeSourceEdit(
-            decorationIndex,
-            (src, anchor, layout) =>
-                editScopeTrigger(src, anchor, value, layout),
-            true,
-        );
-    };
-
-    const writeScopeTriggerSource = (
-        decorationIndex: number | null,
-        spec: string | null,
-    ): void => {
-        applyScopeSourceEdit(
-            decorationIndex,
-            (src, anchor, layout) =>
-                editScopeTriggerSource(src, anchor, spec, layout),
-            true,
-        );
     };
 
     const zones = views.map((view, zoneIndex) => {
@@ -437,7 +404,7 @@ export function createScopeViewZones({
         // long line widens past the visible area; the layout is pinned to the
         // visible content width instead.
         const layout = document.createElement('div');
-        layout.style.width = `${layoutInfo.contentWidth}px`;
+        layout.style.width = `${initialWidth}px`;
         layout.style.height = '100%';
         layout.style.position = 'relative';
         layout.style.display = 'flex';
@@ -491,23 +458,8 @@ export function createScopeViewZones({
                       Boolean(view.rangeExplicit),
                       view.triggerSourceKey ?? null,
                   );
-                  bar.onWriteTimebase = (tb) => {
-                      writeScopeTimebase(view.decorationIndex, tb);
-                  };
-                  bar.onWriteRange = (rng) => {
-                      writeScopeRange(view.decorationIndex, rng);
-                  };
-                  bar.onWriteAutoScale = (tb, rng, trig) => {
-                      writeScopeAutoScale(view.decorationIndex, tb, rng, trig);
-                  };
-                  bar.onWriteTrigger = (trigVal) => {
-                      writeScopeTrigger(view.decorationIndex, trigVal);
-                  };
-                  bar.onWriteTriggerSource = (triggerSpec) => {
-                      writeScopeTriggerSource(
-                          view.decorationIndex,
-                          triggerSpec,
-                      );
+                  bar.onWriteConfig = (patch) => {
+                      writeScopeConfig(view.decorationIndex, patch);
                   };
                   layout.appendChild(bar.root);
                   return bar;
@@ -539,8 +491,7 @@ export function createScopeViewZones({
             const colCount = row.length;
             const rowHeight = initialRowHeights[rowIdx];
             const seedWidth =
-                (layoutInfo.contentWidth - (colCount - 1) * splitGap) /
-                colCount;
+                (initialWidth - (colCount - 1) * splitGap) / colCount;
             const rowEl =
                 colCount > 1
                     ? (() => {
@@ -576,40 +527,18 @@ export function createScopeViewZones({
                       )
                     : null;
                 if (scopeChrome) {
-                    scopeChrome.onWriteTimebase = (tb) => {
-                        writeScopeTimebase(view.decorationIndex, tb);
-                    };
-                    scopeChrome.onWriteRange = (rng) => {
-                        writeScopeRange(view.decorationIndex, rng);
-                    };
-                    scopeChrome.onWriteAutoScale = (tb, rng, trig) => {
-                        writeScopeAutoScale(
-                            view.decorationIndex,
-                            tb,
-                            rng,
-                            trig,
-                        );
-                    };
-                    scopeChrome.onWriteTrigger = (enabled) => {
-                        writeScopeTrigger(view.decorationIndex, enabled);
-                    };
+                    dragCleanups.push(() => scopeChrome.dispose());
+                    if (!hasGroupBar) {
+                        scopeChrome.onWriteConfig = (patch) => {
+                            writeScopeConfig(view.decorationIndex, patch);
+                        };
+                    }
                 }
-                const canvas =
-                    rollChrome?.canvas ??
-                    scopeChrome?.canvas ??
-                    document.createElement('canvas');
+                const canvas = rollChrome
+                    ? rollChrome.canvas
+                    : scopeChrome!.canvas;
                 if (groupBar) {
                     linkScopeGroupBar(canvas, groupBar);
-                }
-                // Chrome wrappers size their own canvases.
-                if (!rollChrome && !scopeChrome) {
-                    if (colCount === 1) {
-                        canvas.style.width = '100%';
-                    } else {
-                        canvas.style.flex = '1 1 0';
-                        canvas.style.minWidth = '0';
-                    }
-                    canvas.style.height = `${rowHeight}px`;
                 }
                 canvas.dataset.scopeKey = spec.key;
                 if (!view.pianoroll) {
@@ -630,9 +559,6 @@ export function createScopeViewZones({
                         canvas.dataset.scopeInitialTriggerThreshold = String(
                             view.triggerThresholdVolts,
                         );
-                    }
-                    if (spec.triggerSpec !== undefined) {
-                        canvas.dataset.scopeTriggerSpec = spec.triggerSpec;
                     }
                     if (view.triggerSourceKey) {
                         canvas.dataset.scopeInitialTriggerSource =
@@ -907,6 +833,7 @@ export function createScopeViewZones({
                 canvas.height = nextHeight;
                 resized = true;
             }
+            scopeChromeOf(canvas)?.updateNarrowLayout();
             if (resized) {
                 scopeChromeOf(canvas)?.onResize?.();
             }
@@ -914,8 +841,9 @@ export function createScopeViewZones({
     };
 
     layoutListener = editor.onDidLayoutChange((info) => {
+        const w = visibleContentWidth(info);
         for (const layout of zoneLayouts) {
-            layout.style.width = `${info.contentWidth}px`;
+            layout.style.width = `${w}px`;
         }
     });
 

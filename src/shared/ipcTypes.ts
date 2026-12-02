@@ -397,7 +397,7 @@ export const IPC_CHANNELS = {
     SYNTH_SET_SCOPE_TRIGGER_THRESHOLD:
         'modular:synth:set-scope-trigger-threshold',
     SYNTH_SET_SCOPE_TIMEBASE: 'modular:synth:set-scope-timebase',
-    SYNTH_AUTO_FIT_SCOPE_TIMEBASE: 'modular:synth:auto-fit-scope-timebase',
+    SYNTH_AUTO_SCALE_SCOPE: 'modular:synth:auto-scale-scope',
     SYNTH_SET_SCOPE_TRIGGER_SOURCE: 'modular:synth:set-scope-trigger-source',
     SYNTH_GET_VU_METERS: 'modular:synth:get-vu-meters',
     SYNTH_UPDATE_PATCH: 'modular:synth:update-patch',
@@ -586,7 +586,7 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_SET_SCOPE_TIMEBASE]: typeof Synthesizer.prototype.setScopeTimebase;
 
-    [IPC_CHANNELS.SYNTH_AUTO_FIT_SCOPE_TIMEBASE]: typeof Synthesizer.prototype.autoFitScopeTimebase;
+    [IPC_CHANNELS.SYNTH_AUTO_SCALE_SCOPE]: typeof Synthesizer.prototype.autoScaleScope;
 
     [IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_SOURCE]: typeof Synthesizer.prototype.setScopeTriggerSource;
 

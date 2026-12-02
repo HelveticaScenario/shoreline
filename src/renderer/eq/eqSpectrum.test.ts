@@ -5,19 +5,25 @@ import { SpectrumAnalyzer, fft } from './eqSpectrum';
 const SR = 48000;
 const CAP = 1024;
 
-/** Simulates the engine scope ring: writes advance, newest at readOffset. */
+/** Simulates the engine scope snapshot: pre-ordered frame ending at newest sample. */
 class FakeScope {
-    ring = new Float32Array(CAP);
-    write = 0;
-    t = 0;
+    private ring = new Float32Array(CAP);
+    writtenSamples = 0;
     feed(n: number, f: (t: number) => number) {
         for (let i = 0; i < n; i++) {
-            this.ring[this.write] = f(this.t++);
-            this.write = (this.write + 1) % CAP;
+            this.ring[this.writtenSamples % CAP] = f(this.writtenSamples);
+            this.writtenSamples++;
         }
     }
-    get readOffset() {
-        return (this.write - 1 + CAP) % CAP;
+    snapshot(): Float32Array {
+        const out = new Float32Array(CAP);
+        const avail = Math.min(CAP, this.writtenSamples);
+        const start = this.writtenSamples - avail;
+        const pad = CAP - avail;
+        for (let i = 0; i < avail; i++) {
+            out[pad + i] = this.ring[(start + i) % CAP];
+        }
+        return out;
     }
 }
 
@@ -42,11 +48,11 @@ describe('SpectrumAnalyzer', () => {
         const scope = new FakeScope();
         const tone = (t: number) => 5 * Math.sin((2 * Math.PI * 100 * t) / SR);
         let now = 1000;
-        // 16 ms polls (768 samples) never overrun the 1024 ring.
+        // 16 ms polls (768 samples) never overrun the 1024-sample window.
         for (let i = 0; i < 12; i++) {
             scope.feed(768, tone);
             now += 16;
-            an.push(scope.ring, scope.readOffset, now);
+            an.push(scope.snapshot(), scope.writtenSamples);
         }
         an.compute(now);
         const freqs = [50, 100, 400];
@@ -61,7 +67,7 @@ describe('SpectrumAnalyzer', () => {
         expect(out[0]).toBeLessThan(out[1] - 20);
     });
 
-    it('restarts after a poll gap overruns the ring, never splicing across it', () => {
+    it('restarts after a poll gap overruns the frame, never splicing across it', () => {
         const an = new SpectrumAnalyzer();
         an.sampleRate = SR;
         const scope = new FakeScope();
@@ -70,21 +76,21 @@ describe('SpectrumAnalyzer', () => {
         for (let i = 0; i < 12; i++) {
             scope.feed(768, tone);
             now += 16;
-            an.push(scope.ring, scope.readOffset, now);
+            an.push(scope.snapshot(), scope.writtenSamples);
         }
         an.compute(now);
         const before = Float64Array.from(an.binsDb);
-        // A stall: the scope keeps writing, phase-jumped, past the ring size.
+        // A stall: the scope keeps writing, phase-jumped, past the frame size.
         scope.feed(5000, (t) => 5 * Math.sin((2 * Math.PI * 100 * t) / SR + 2));
         now += 200;
-        an.push(scope.ring, scope.readOffset, now);
+        an.push(scope.snapshot(), scope.writtenSamples);
         an.compute(now);
         expect(Array.from(an.binsDb)).toEqual(Array.from(before));
         // Once a full continuous window arrives, it computes again.
         for (let i = 0; i < 6; i++) {
             scope.feed(768, tone);
             now += 16;
-            an.push(scope.ring, scope.readOffset, now);
+            an.push(scope.snapshot(), scope.writtenSamples);
         }
         an.compute(now);
         const out = new Float64Array(2);
@@ -96,7 +102,7 @@ describe('SpectrumAnalyzer', () => {
         const an = new SpectrumAnalyzer();
         const scope = new FakeScope();
         scope.feed(100, () => 1);
-        expect(an.push(scope.ring, scope.readOffset, 10)).toBe(true);
-        expect(an.push(scope.ring, scope.readOffset, 11)).toBe(false);
+        expect(an.push(scope.snapshot(), scope.writtenSamples)).toBe(true);
+        expect(an.push(scope.snapshot(), scope.writtenSamples)).toBe(false);
     });
 });

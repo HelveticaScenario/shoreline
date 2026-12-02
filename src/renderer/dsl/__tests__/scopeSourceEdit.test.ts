@@ -392,4 +392,76 @@ describe('editScopeTrigger', () => {
             "out: $sine('c4').scope()",
         );
     });
+
+    test('handles trailing commas, comments, backtick quotes, and non-literal props safely', () => {
+        // Trailing comma after sole object argument collapses cleanly to .scope()
+        const trailingComma =
+            "out: $sine('c4').scope(\n  {\n    trigger: true,\n  },\n)";
+        const collapsed = editScopeTrigger(
+            trailingComma,
+            offsetOf(trailingComma, 'scope'),
+            false,
+            layout,
+        );
+        expect(applyTextEdit(trailingComma, collapsed!)).toBe(
+            "out: $sine('c4').scope()",
+        );
+
+        // Non-literal and shorthand properties are never silently deleted
+        const dynamicTrig =
+            "const t = true\nout: $sine('c4').scope({ trigger: t })";
+        expect(
+            editScopeTrigger(
+                dynamicTrig,
+                offsetOf(dynamicTrig, 'scope'),
+                false,
+                layout,
+            ),
+        ).toBeNull();
+        const shorthand =
+            "const trigger = true\nout: $sine('c4').scope({ trigger })";
+        expect(
+            editScopeTrigger(
+                shorthand,
+                offsetOf(shorthand, 'scope'),
+                false,
+                layout,
+            ),
+        ).toBeNull();
+
+        // Trailing comment on previous property is preserved when removing last prop
+        const withComment =
+            "out: $sine('c4').scope({\n  timebase: 20, // fast\n  trigger: true,\n})";
+        const trimmed = editScopeTrigger(
+            withComment,
+            offsetOf(withComment, 'scope'),
+            false,
+            layout,
+        );
+        const afterComment = applyTextEdit(withComment, trimmed!);
+        expect(afterComment).toContain('// fast');
+        expect(afterComment).not.toContain('trigger');
+
+        // Backtick template literals are rewritable
+        const backtick =
+            "out: $sine('c4').scope({ trigger: `single`, triggerSource: `L` })";
+        const updatedTrig = editScopeTrigger(
+            backtick,
+            offsetOf(backtick, 'scope'),
+            0.5,
+            layout,
+        );
+        expect(applyTextEdit(backtick, updatedTrig!)).toBe(
+            "out: $sine('c4').scope({ trigger: 0.5, triggerSource: `L` })",
+        );
+        const updatedSrc = editScopeTriggerSource(
+            backtick,
+            offsetOf(backtick, 'scope'),
+            "'R'",
+            layout,
+        );
+        expect(applyTextEdit(backtick, updatedSrc!)).toBe(
+            "out: $sine('c4').scope({ trigger: `single`, triggerSource: 'R' })",
+        );
+    });
 });

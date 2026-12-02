@@ -50,7 +50,7 @@ export interface EqPanelControllerDeps {
 
 type ScopeFrames = Map<
     string,
-    { data: Float32Array; stats: { readOffset: number } }
+    { data: Float32Array; stats: { writtenSamples: number } }
 >;
 
 export class EqPanelController
@@ -163,9 +163,7 @@ export class EqPanelController
                 continue;
             }
             panel.spectrum.sampleRate = this.sampleRate;
-            if (
-                panel.spectrum.push(entry.data, entry.stats.readOffset, nowMs)
-            ) {
+            if (panel.spectrum.push(entry.data, entry.stats.writtenSamples)) {
                 panel.spectrum.compute(nowMs);
                 for (const cb of panel.frameListeners) {
                     cb();

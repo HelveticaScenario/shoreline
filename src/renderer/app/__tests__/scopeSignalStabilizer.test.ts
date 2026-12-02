@@ -53,6 +53,18 @@ describe('ScopeSignalStabilizer', () => {
         expect(cleared.text).toBe('Freq unknown');
         expect(cleared.state).toBe('unknown');
     });
+
+    test('immediate publish (e.g. SINGLE capture lock) bypasses pre-freeze median and deadband', () => {
+        const stab = new ScopeSignalStabilizer();
+        stab.update(makeInput(261.63), 0);
+        stab.update(makeInput(261.63), 50);
+        stab.update(makeInput(261.63), 100);
+        const locked = stab.update(
+            { chordName: null, detectedHz: 440.0, immediate: true },
+            110,
+        );
+        expect(locked.text).toBe('440.0 Hz · a4');
+    });
 });
 
 describe('ScopeChordStabilizer', () => {

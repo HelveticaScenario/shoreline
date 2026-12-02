@@ -332,6 +332,54 @@ impl Patch {
         settlement.connected = Some(connected);
     }
 
+    /// Ensure bounded outputs read by external taps (such as scopes) allocate
+    /// and populate bounds storage even when no downstream module reads their
+    /// bounds. Main thread, before [`connect_all`](Self::connect_all).
+    pub fn store_bounds_for_taps<'a>(
+        &self,
+        settlement: &mut Settlement,
+        taps: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) {
+        let mut stored = settlement.bounds.read.clone();
+        let mut queue: Vec<CableSource> = taps
+            .into_iter()
+            .map(|(module, port)| CableSource {
+                module: module.to_string(),
+                port: port.to_string(),
+            })
+            .collect();
+        let mut changed_modules: HashSet<String> = HashSet::new();
+        while let Some(source) = queue.pop() {
+            let Some(producer) = self.sampleables.get(&source.module) else {
+                continue;
+            };
+            let Some(i) = producer.port_index(&source.port) else {
+                continue;
+            };
+            if !settlement
+                .bounds
+                .outputs
+                .contains_key(&(source.module.clone(), source.port.clone()))
+            {
+                continue;
+            }
+            let bit = 1u64 << i;
+            let entry = stored.entry(source.module.clone()).or_default();
+            if *entry & bit != 0 {
+                continue;
+            }
+            *entry |= bit;
+            changed_modules.insert(source.module.clone());
+            queue.extend(producer.bounds_sources(bit));
+        }
+        for id in changed_modules {
+            if let Some(module) = self.sampleables.get(&id) {
+                module.make_bounded(stored.get(&id).copied().unwrap_or(0));
+            }
+        }
+        settlement.bounds.read = stored;
+    }
+
     /// Settle which outputs carry bounds and give them their storage.
     ///
     /// An output is bounded when its range or params bound it, or when every

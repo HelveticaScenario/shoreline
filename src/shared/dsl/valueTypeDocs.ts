@@ -228,7 +228,7 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
                 "Options of `.scope()`: time window (`ms`, `'beat'`, or `'bar'`; defaults to `500 ms`, or `'bar'` for gates/triggers), voltage range, trigger mode/threshold and optional alignment lane (`triggerSource`), vertical height in pixels, and split layout.",
             examples: [
                 "lfo: $sine('2hz').scope({ range: [-5, 5], timebase: 'bar' })",
-                "osc: $saw('c3').scope({ timebase: 20, trigger: false, height: 140 })",
+                "osc: $saw('c3').scope({ timebase: 20, trigger: true, height: 140 })",
             ],
             name: 'ScopeConfig',
             seeAlso: ['Collection'],

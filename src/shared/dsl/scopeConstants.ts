@@ -12,18 +12,32 @@ export const MIN_SPLIT_PANE_HEIGHT = 84;
 export const DEFAULT_SPLIT_PANE_HEIGHT =
     DEFAULT_SCOPE_HEIGHT - SCOPE_GROUP_BAR_HEIGHT;
 
-export function defaultScopeTotalHeight(
+function splitTotalHeight(
     rowCount: number,
     hasGroupBar: boolean,
+    singleHeight: number,
+    paneHeight: number,
 ): number {
     if (!hasGroupBar) {
-        return DEFAULT_SCOPE_HEIGHT;
+        return singleHeight;
     }
     const rows = Math.max(1, rowCount);
     return (
         SCOPE_GROUP_BAR_HEIGHT +
-        rows * DEFAULT_SPLIT_PANE_HEIGHT +
+        rows * paneHeight +
         (rows - 1) * SCOPE_SPLIT_GAP
+    );
+}
+
+export function defaultScopeTotalHeight(
+    rowCount: number,
+    hasGroupBar: boolean,
+): number {
+    return splitTotalHeight(
+        rowCount,
+        hasGroupBar,
+        DEFAULT_SCOPE_HEIGHT,
+        DEFAULT_SPLIT_PANE_HEIGHT,
     );
 }
 
@@ -31,14 +45,11 @@ export function minScopeTotalHeight(
     rowCount: number,
     hasGroupBar: boolean,
 ): number {
-    if (!hasGroupBar) {
-        return MIN_SCOPE_HEIGHT;
-    }
-    const rows = Math.max(1, rowCount);
-    return (
-        SCOPE_GROUP_BAR_HEIGHT +
-        rows * MIN_SPLIT_PANE_HEIGHT +
-        (rows - 1) * SCOPE_SPLIT_GAP
+    return splitTotalHeight(
+        rowCount,
+        hasGroupBar,
+        MIN_SCOPE_HEIGHT,
+        MIN_SPLIT_PANE_HEIGHT,
     );
 }
 
@@ -46,14 +57,11 @@ export function maxScopeTotalHeight(
     rowCount: number,
     hasGroupBar: boolean,
 ): number {
-    if (!hasGroupBar) {
-        return MAX_SCOPE_HEIGHT;
-    }
-    const rows = Math.max(1, rowCount);
-    return (
-        SCOPE_GROUP_BAR_HEIGHT +
-        rows * MAX_SCOPE_HEIGHT +
-        (rows - 1) * SCOPE_SPLIT_GAP
+    return splitTotalHeight(
+        rowCount,
+        hasGroupBar,
+        MAX_SCOPE_HEIGHT,
+        MAX_SCOPE_HEIGHT,
     );
 }
 

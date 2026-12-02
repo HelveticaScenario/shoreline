@@ -1,6 +1,7 @@
 /**
- * Rewrites, inserts, or removes options (`height`, `timebase`, `triggerSource`)
- * in a `.scope(...)` call's config object from interactive editor controls.
+ * Rewrites, inserts, or removes options (`height`, `timebase`, `range`,
+ * `trigger`, `triggerSource`) in a `.scope(...)` call's config object from
+ * interactive editor controls.
  */
 import ts from 'typescript';
 
@@ -10,6 +11,7 @@ import {
     type CodeStyle,
     appendObjectArgument,
     appendObjectProperty,
+    callParens,
 } from './listEdits';
 import {
     type TextEdit,
@@ -58,33 +60,83 @@ function findScopeCallAt(
     return found;
 }
 
+function isSimpleString(
+    expr: ts.Expression,
+): expr is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
+    return ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr);
+}
+
+function isRewritableNumericExpr(expr: ts.Expression): boolean {
+    if (ts.isNumericLiteral(expr)) {
+        return true;
+    }
+    return (
+        ts.isPrefixUnaryExpression(expr) &&
+        (expr.operator === ts.SyntaxKind.MinusToken ||
+            expr.operator === ts.SyntaxKind.PlusToken) &&
+        ts.isNumericLiteral(expr.operand)
+    );
+}
+
+function isRewritableTimebaseLiteral(expr: ts.Expression): boolean {
+    return isRewritableLiteral(expr) || isSimpleString(expr);
+}
+
+function isRewritableRangeLiteral(expr: ts.Expression): boolean {
+    return (
+        ts.isArrayLiteralExpression(expr) &&
+        expr.elements.length === 2 &&
+        isRewritableNumericExpr(expr.elements[0]) &&
+        isRewritableNumericExpr(expr.elements[1])
+    );
+}
+
+function isRewritableTriggerLiteral(expr: ts.Expression): boolean {
+    if (
+        expr.kind === ts.SyntaxKind.TrueKeyword ||
+        expr.kind === ts.SyntaxKind.FalseKeyword ||
+        isRewritableNumericExpr(expr)
+    ) {
+        return true;
+    }
+    if (isSimpleString(expr) && expr.text === 'single') {
+        return true;
+    }
+    return (
+        ts.isArrayLiteralExpression(expr) &&
+        expr.elements.length === 2 &&
+        isSimpleString(expr.elements[0]) &&
+        expr.elements[0].text === 'single' &&
+        isRewritableNumericExpr(expr.elements[1])
+    );
+}
+
 function isRewritableTriggerSourceLiteral(expr: ts.Expression): boolean {
-    if (ts.isNumericLiteral(expr) || ts.isStringLiteral(expr)) {
+    if (ts.isNumericLiteral(expr) || isSimpleString(expr)) {
         return true;
     }
     if (ts.isArrayLiteralExpression(expr) && expr.elements.length === 2) {
         return (
             ts.isNumericLiteral(expr.elements[0]) &&
-            ts.isStringLiteral(expr.elements[1])
+            isSimpleString(expr.elements[1])
         );
     }
     return false;
 }
 
-function editScopeLiteralProp(
-    source: string,
-    anchorOffset: number,
+function hasComment(text: string): boolean {
+    return text.includes('//') || text.includes('/*');
+}
+
+function editScopeLiteralPropInCall(
+    sf: ts.SourceFile,
+    call: ts.CallExpression,
     propName: string,
     literal: string,
     layout: CodeStyle,
     canRewrite: (expr: ts.Expression) => boolean = isRewritableLiteral,
 ): TextEdit | null {
-    const sf = parseDsl(source);
-    const call = findScopeCallAt(sf, anchorOffset);
-    if (!call) {
-        return null;
-    }
-
+    const source = sf.text;
     if (call.arguments.length === 0) {
         const edit = appendObjectArgument(
             sf,
@@ -125,47 +177,154 @@ function editScopeLiteralProp(
     return edit ? asTextEdit(edit) : null;
 }
 
-function removeScopeProp(
+function editScopeLiteralProp(
     source: string,
     anchorOffset: number,
     propName: string,
+    literal: string,
+    layout: CodeStyle,
+    canRewrite: (expr: ts.Expression) => boolean = isRewritableLiteral,
 ): TextEdit | null {
     const sf = parseDsl(source);
     const call = findScopeCallAt(sf, anchorOffset);
-    if (!call || call.arguments.length === 0) {
+    return call
+        ? editScopeLiteralPropInCall(
+              sf,
+              call,
+              propName,
+              literal,
+              layout,
+              canRewrite,
+          )
+        : null;
+}
+
+/**
+ * Remove a rewritable literal property from `.scope({ ... })` without
+ * disturbing comments, trailing-comma syntax, or non-literal/shorthand props.
+ */
+function removeScopePropInCall(
+    sf: ts.SourceFile,
+    call: ts.CallExpression,
+    propName: string,
+    canRewrite: (expr: ts.Expression) => boolean,
+): TextEdit | null {
+    if (call.arguments.length === 0) {
         return null;
     }
     const firstArg = call.arguments[0];
     if (!ts.isObjectLiteralExpression(firstArg)) {
         return null;
     }
+    const prop = findProperty(firstArg, propName);
+    if (
+        !prop ||
+        !ts.isPropertyAssignment(prop) ||
+        !canRewrite(prop.initializer)
+    ) {
+        return null;
+    }
     const props = firstArg.properties;
-    const index = props.findIndex(
-        (p) => p === findProperty(firstArg, propName),
-    );
+    const index = props.indexOf(prop);
     if (index < 0) {
         return null;
     }
-    // If removing the only property of the only argument, collapse `.scope({ ... })` -> `.scope()`.
+    const source = sf.text;
+    const propStart = prop.getStart(sf);
+    const propEnd = prop.getEnd();
+
+    // Removing the sole property of the sole argument: collapse `.scope({ ... })`
+    // to `.scope()` (covering any trailing comma inside parens) unless comments
+    // live around the property.
     if (props.length === 1 && call.arguments.length === 1) {
-        return {
-            end: firstArg.getEnd(),
-            start: firstArg.getStart(sf),
-            text: '',
-        };
+        const parens = callParens(call, sf);
+        if (!parens) {
+            return null;
+        }
+        const before = source.slice(parens.open, propStart);
+        const after = source.slice(propEnd, parens.close);
+        if (!hasComment(before) && !hasComment(after)) {
+            return { end: parens.close, start: parens.open, text: '' };
+        }
+        let end = propEnd;
+        while (end < firstArg.getEnd() && /[ \t]/.test(source[end])) {
+            end++;
+        }
+        if (source[end] === ',') {
+            end++;
+        }
+        return { end, start: propStart, text: '' };
     }
+
     if (index < props.length - 1) {
-        return {
-            end: props[index + 1].getStart(sf),
-            start: props[index].getStart(sf),
-            text: '',
-        };
+        const nextStart = props[index + 1].getStart(sf);
+        const between = source.slice(propEnd, nextStart);
+        if (!hasComment(between)) {
+            return { end: nextStart, start: propStart, text: '' };
+        }
+        // Preserve leading comment on the next property (and any trailing comment
+        // on this line after the comma): delete only `prop` + its separator comma.
+        let end = propEnd;
+        while (end < nextStart && /[ \t]/.test(source[end])) {
+            end++;
+        }
+        if (source[end] === ',') {
+            end++;
+        }
+        while (end < nextStart && /[ \t]/.test(source[end])) {
+            end++;
+        }
+        if (source[end] === '\n') {
+            end++;
+        } else if (source[end] === '\r' && source[end + 1] === '\n') {
+            end += 2;
+        }
+        return { end, start: propStart, text: '' };
     }
-    return {
-        end: props[index].getEnd(),
-        start: props[index - 1].getEnd(),
-        text: '',
-    };
+
+    const prevEnd = props[index - 1].getEnd();
+    const between = source.slice(prevEnd, propStart);
+    if (!hasComment(between)) {
+        return { end: propEnd, start: prevEnd, text: '' };
+    }
+    // Preserve trailing comment on the preceding property by deleting only this
+    // property (including its leading indentation on its own line and optional comma).
+    let start = propStart;
+    while (start > prevEnd && /[ \t]/.test(source[start - 1])) {
+        start--;
+    }
+    let end = propEnd;
+    while (end < firstArg.getEnd() && /[ \t]/.test(source[end])) {
+        end++;
+    }
+    if (source[end] === ',') {
+        end++;
+    }
+    if (source[end] === '\n') {
+        end++;
+    } else if (source[end] === '\r' && source[end + 1] === '\n') {
+        end += 2;
+    }
+    return { end, start, text: '' };
+}
+
+function removeScopeProp(
+    source: string,
+    anchorOffset: number,
+    propName: string,
+    canRewrite: (expr: ts.Expression) => boolean,
+): TextEdit | null {
+    const sf = parseDsl(source);
+    const call = findScopeCallAt(sf, anchorOffset);
+    return call ? removeScopePropInCall(sf, call, propName, canRewrite) : null;
+}
+
+function formatScopeNumber(v: number): string {
+    if (Object.is(v, -0) || v === 0) {
+        return '0';
+    }
+    const rounded = Math.round(v * 100) / 100;
+    return String(rounded);
 }
 
 /**
@@ -190,14 +349,9 @@ export function editScopeHeight(
     );
 }
 
-function isRewritableTimebaseLiteral(expr: ts.Expression): boolean {
-    return isRewritableLiteral(expr) || ts.isStringLiteral(expr);
-}
-
 /**
  * Compute the text edit setting `timebase` on `.scope(...)` to a millisecond
- * number or `'beat'` / `'bar'`, or removing it when `value` is `null`
- * (returning to auto-timebase).
+ * number or `'beat'` / `'bar'`, or removing it when `value` is `null`.
  */
 export function editScopeTimebase(
     source: string,
@@ -206,7 +360,12 @@ export function editScopeTimebase(
     layout: CodeStyle,
 ): TextEdit | null {
     if (value === null) {
-        return removeScopeProp(source, anchorOffset, 'timebase');
+        return removeScopeProp(
+            source,
+            anchorOffset,
+            'timebase',
+            isRewritableTimebaseLiteral,
+        );
     }
     if (value === 'beat' || value === 'bar') {
         return editScopeLiteralProp(
@@ -232,55 +391,6 @@ export function editScopeTimebase(
     );
 }
 
-function isRewritableNumericExpr(expr: ts.Expression): boolean {
-    if (ts.isNumericLiteral(expr)) {
-        return true;
-    }
-    return (
-        ts.isPrefixUnaryExpression(expr) &&
-        (expr.operator === ts.SyntaxKind.MinusToken ||
-            expr.operator === ts.SyntaxKind.PlusToken) &&
-        ts.isNumericLiteral(expr.operand)
-    );
-}
-
-function isRewritableRangeLiteral(expr: ts.Expression): boolean {
-    return (
-        ts.isArrayLiteralExpression(expr) &&
-        expr.elements.length === 2 &&
-        isRewritableNumericExpr(expr.elements[0]) &&
-        isRewritableNumericExpr(expr.elements[1])
-    );
-}
-
-function isRewritableTriggerLiteral(expr: ts.Expression): boolean {
-    if (
-        expr.kind === ts.SyntaxKind.TrueKeyword ||
-        expr.kind === ts.SyntaxKind.FalseKeyword ||
-        isRewritableNumericExpr(expr)
-    ) {
-        return true;
-    }
-    if (ts.isStringLiteral(expr) && expr.text === 'single') {
-        return true;
-    }
-    return (
-        ts.isArrayLiteralExpression(expr) &&
-        expr.elements.length === 2 &&
-        ts.isStringLiteral(expr.elements[0]) &&
-        expr.elements[0].text === 'single' &&
-        isRewritableNumericExpr(expr.elements[1])
-    );
-}
-
-function formatRangeNumber(v: number): string {
-    if (Object.is(v, -0) || v === 0) {
-        return '0';
-    }
-    const rounded = Math.round(v * 100) / 100;
-    return String(rounded);
-}
-
 /**
  * Compute the text edit setting `range` on `.scope(...)` to `[min, max]`, or
  * removing it when `range` is `null`.
@@ -292,7 +402,12 @@ export function editScopeRange(
     layout: CodeStyle,
 ): TextEdit | null {
     if (range === null) {
-        return removeScopeProp(source, anchorOffset, 'range');
+        return removeScopeProp(
+            source,
+            anchorOffset,
+            'range',
+            isRewritableRangeLiteral,
+        );
     }
     const [lo, hi] = range;
     if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
@@ -302,7 +417,7 @@ export function editScopeRange(
         source,
         anchorOffset,
         'range',
-        `[${formatRangeNumber(lo)}, ${formatRangeNumber(hi)}]`,
+        `[${formatScopeNumber(lo)}, ${formatScopeNumber(hi)}]`,
         layout,
         isRewritableRangeLiteral,
     );
@@ -310,6 +425,27 @@ export function editScopeRange(
 
 export type ScopeTriggerEditValue =
     boolean | number | 'single' | ['single', number];
+
+function formatTriggerLiteral(
+    value: Exclude<ScopeTriggerEditValue, false>,
+): string | null {
+    if (value === 'single') {
+        return "'single'";
+    }
+    if (Array.isArray(value)) {
+        const volts = value[1];
+        if (!Number.isFinite(volts)) {
+            return null;
+        }
+        return Math.abs(volts) < 1e-6
+            ? "'single'"
+            : `['single', ${formatScopeNumber(volts)}]`;
+    }
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? formatScopeNumber(value) : null;
+    }
+    return 'true';
+}
 
 /**
  * Compute the text edit setting `trigger` on `.scope(...)`:
@@ -325,25 +461,11 @@ export function editScopeTrigger(
     value: ScopeTriggerEditValue,
     layout: CodeStyle,
 ): TextEdit | null {
-    if (value === 'single') {
-        return editScopeLiteralProp(
-            source,
-            anchorOffset,
-            'trigger',
-            "'single'",
-            layout,
-            isRewritableTriggerLiteral,
-        );
-    }
-    if (Array.isArray(value)) {
-        const volts = value[1];
-        if (!Number.isFinite(volts)) {
+    if (value !== false) {
+        const literal = formatTriggerLiteral(value);
+        if (literal === null) {
             return null;
         }
-        const literal =
-            Math.abs(volts) < 1e-6
-                ? "'single'"
-                : `['single', ${formatRangeNumber(volts)}]`;
         return editScopeLiteralProp(
             source,
             anchorOffset,
@@ -353,47 +475,32 @@ export function editScopeTrigger(
             isRewritableTriggerLiteral,
         );
     }
-    if (typeof value === 'number') {
-        if (!Number.isFinite(value)) {
-            return null;
-        }
-        return editScopeLiteralProp(
-            source,
-            anchorOffset,
-            'trigger',
-            formatRangeNumber(value),
-            layout,
-            isRewritableTriggerLiteral,
-        );
-    }
-    if (value) {
-        return editScopeLiteralProp(
-            source,
-            anchorOffset,
-            'trigger',
-            'true',
-            layout,
-            isRewritableTriggerLiteral,
-        );
-    }
     const sf = parseDsl(source);
     const call = findScopeCallAt(sf, anchorOffset);
-    const firstArg = call?.arguments[0];
+    if (!call) {
+        return null;
+    }
+    const firstArg = call.arguments[0];
     const hasTriggerSource =
         firstArg !== undefined &&
         ts.isObjectLiteralExpression(firstArg) &&
         findProperty(firstArg, 'triggerSource') !== null;
     if (hasTriggerSource) {
-        return editScopeLiteralProp(
-            source,
-            anchorOffset,
+        return editScopeLiteralPropInCall(
+            sf,
+            call,
             'trigger',
             'false',
             layout,
             isRewritableTriggerLiteral,
         );
     }
-    return removeScopeProp(source, anchorOffset, 'trigger');
+    return removeScopePropInCall(
+        sf,
+        call,
+        'trigger',
+        isRewritableTriggerLiteral,
+    );
 }
 
 /**
@@ -408,7 +515,12 @@ export function editScopeTriggerSource(
     layout: CodeStyle,
 ): TextEdit | null {
     if (literal === null) {
-        return removeScopeProp(source, anchorOffset, 'triggerSource');
+        return removeScopeProp(
+            source,
+            anchorOffset,
+            'triggerSource',
+            isRewritableTriggerSourceLiteral,
+        );
     }
     return editScopeLiteralProp(
         source,

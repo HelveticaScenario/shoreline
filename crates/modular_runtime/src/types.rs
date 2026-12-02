@@ -3599,10 +3599,8 @@ pub struct ScopeBufferKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[napi(string_enum)]
 pub enum ScopeMode {
-    Wait,
-    Roll,
     /// Continuous rising-edge trigger at the configured threshold.
-    Auto,
+    Trig,
     /// Single-shot trigger: captures one frame on the next rising crossing, then holds.
     Single,
 }
@@ -3621,11 +3619,11 @@ pub enum ScopeActiveMode {
     Single,
 }
 
-/// Acquisition parameters chosen by a one-shot `auto_fit_scope_timebase` request.
+/// Acquisition parameters chosen by a one-shot `auto_scale_scope` request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[napi(object)]
-pub struct ScopeTimebaseResult {
+pub struct ScopeAutoScaleResult {
     /// Fixed timebase in milliseconds when an audio-rate window was chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ms: Option<f64>,
@@ -3655,24 +3653,25 @@ pub struct ScopeStats {
     pub min: f64,
     pub max: f64,
     pub peak_to_peak: f64,
-    pub read_offset: u32,
-    /// How far, in buffer samples, the trigger crossing lies before the first
-    /// sample (0 to 1); 0 for an untriggered scope. Drawing each sample this
-    /// much later pins the crossing to the same spot every frame.
+    /// Monotonic count of full-rate samples written to this scope's ring buffer.
+    pub written_samples: f64,
+    /// How far, in display columns, the trigger crossing lies before sample 0
+    /// (in `[0, 1)`); 0 for rolling scopes. Drawing each sample this much later
+    /// pins the crossing to the same spot every frame.
     pub trigger_offset: f64,
     /// Effective displayed duration of this frame, in milliseconds.
     pub ms_per_frame: f64,
-    /// Number of samples from the 1024-sample buffer spanning the displayed window.
+    /// Number of display columns (up to 1024) spanning the displayed window.
     pub display_samples: u32,
     /// First display column (`0..=display_samples`) holding real recorded samples.
     pub valid_start: u32,
     /// Exclusive end display column (`valid_start..=display_samples`) holding real recorded samples.
     pub valid_end: u32,
-    /// Whether the scope is currently phase-locked, rolling, or waiting.
+    /// Whether the scope is currently phase-locked, rolling, waiting, armed, or held.
     pub active_mode: ScopeActiveMode,
     /// Active trigger threshold in volts when triggered.
     pub trigger_level: Option<f64>,
-    /// Estimated fundamental frequency in Hz when periodic and locked.
+    /// Estimated fundamental frequency in Hz when periodic and active.
     pub detected_hz: Option<f64>,
     /// Named chord across lanes of a multi-lane `.scope()` (in mini-notation,
     /// e.g. `"c3:M7"` or `"c3,d3,f#3"`), when 2+ distinct notes sound together.
@@ -3683,9 +3682,9 @@ pub struct ScopeStats {
     pub output_type: OutputType,
     /// Musical division label when the timebase is tempo-synced (e.g. `"1 bar"`).
     pub timebase_label: Option<String>,
-    /// Per-bucket minimum values when decimated (`skip_rate > 0`).
+    /// Per-column minimum values when decimated (`window_samples > display_samples`).
     pub envelope_min: Option<Float32Array>,
-    /// Per-bucket maximum values when decimated (`skip_rate > 0`).
+    /// Per-column maximum values when decimated (`window_samples > display_samples`).
     pub envelope_max: Option<Float32Array>,
 }
 

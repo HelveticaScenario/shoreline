@@ -2069,6 +2069,7 @@ export class GraphBuilder implements ChainHost {
         this.rangedPorts.clear();
         this.scopes = [];
         this.scopeRoots.clear();
+        this.scopeTriggerSources.clear();
         this.eqPanels = [];
         this.pianorollRequests = [];
         this.keyframesPanels = [];
@@ -2375,9 +2376,7 @@ export class GraphBuilder implements ChainHost {
                     : split === 'stereo'
                       ? outputs.length
                       : 1;
-            const isSplit =
-                split !== undefined &&
-                (split === 'stereo' ? lanes.length > 1 : lanes.length > 1);
+            const isSplit = split !== undefined && lanes.length > 1;
             const minH = isSplit
                 ? minScopeTotalHeight(splitRows, true)
                 : MIN_SCOPE_HEIGHT;
@@ -2388,7 +2387,7 @@ export class GraphBuilder implements ChainHost {
         }
         const rangeExplicit = range !== undefined;
         let thresh: [number, ScopeMode] | undefined =
-            triggerSource !== undefined ? [0, 'Auto'] : undefined;
+            triggerSource !== undefined ? [0, 'Trig'] : undefined;
         if (trigger !== undefined) {
             if (trigger === 'single') {
                 thresh = [0, 'Single'];
@@ -2401,12 +2400,12 @@ export class GraphBuilder implements ChainHost {
             ) {
                 thresh = [Math.round(trigger[1] * 1000), 'Single'];
             } else if (typeof trigger === 'boolean') {
-                thresh = trigger ? [0, 'Auto'] : undefined;
+                thresh = trigger ? [0, 'Trig'] : undefined;
             } else if (
                 typeof trigger === 'number' &&
                 Number.isFinite(trigger)
             ) {
-                thresh = [Math.round(trigger * 1000), 'Wait'];
+                thresh = [Math.round(trigger * 1000), 'Trig'];
             } else {
                 throw new Error(
                     `scope trigger must be a boolean, finite threshold in volts, 'single', or ['single', threshold], got ${JSON.stringify(trigger)}`,

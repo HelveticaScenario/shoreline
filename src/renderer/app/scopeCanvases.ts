@@ -21,6 +21,7 @@ import { chromeOf } from './pianoroll/pianorollChrome';
 import { patternFrame, signalFrame } from './pianoroll/pianorollFrame';
 import { type ScopeRangeFitInput, computeAutoRange } from './scopeAutoRange';
 import {
+    type ScopeConfigPatch,
     type ScopeGroupBar,
     type ScopeTimebaseChoice,
     type ScopeTimebaseLiteral,
@@ -34,12 +35,67 @@ export type ScopeFrames = Map<
     { key: ScopeBufferKey; data: Float32Array; stats: ScopeStats }
 >;
 
+/** Convert raw IPC tuples from `getScopes()` into a keyed `ScopeFrames` map. */
+export function toScopeFrames(
+    scopeData: ReadonlyArray<[ScopeBufferKey, Float32Array, ScopeStats]>,
+): ScopeFrames {
+    const frames: ScopeFrames = new Map();
+    for (const [bufferKey, data, stats] of scopeData) {
+        frames.set(scopeBufferKeyToString(bufferKey), {
+            data,
+            key: bufferKey,
+            stats,
+        });
+    }
+    return frames;
+}
+
+const ACTIVE_MODE_PRIORITY: Record<ScopeActiveMode, number> = {
+    arm: 3,
+    roll: 0,
+    single: 4,
+    trig: 2,
+    wait: 1,
+};
+
+function mergeActiveMode(
+    a: ScopeActiveMode,
+    b: ScopeActiveMode,
+): ScopeActiveMode {
+    return ACTIVE_MODE_PRIORITY[b] > ACTIVE_MODE_PRIORITY[a] ? b : a;
+}
+
+function aggregateActiveModes(
+    modes: readonly ScopeActiveMode[],
+): ScopeActiveMode {
+    let best: ScopeActiveMode = 'roll';
+    for (const m of modes) {
+        best = mergeActiveMode(best, m);
+    }
+    return best;
+}
+
+function choiceToTimebaseLiteral(
+    choice: ScopeTimebaseChoice,
+): ScopeTimebaseLiteral {
+    return choice.kind === 'ms' ? choice.ms : choice.division;
+}
+
+interface PaneRecord {
+    canvas: HTMLCanvasElement;
+    viewKey: string;
+    laneKeys: string[];
+    baseRange: [number, number];
+}
+
 /**
  * The editor's scope canvases, drawn outside React from each poll of the
  * engine. A canvas names its lanes and range in its data attributes.
  */
 export class ScopeCanvases {
     private readonly canvases = new Map<string, HTMLCanvasElement>();
+    /** Parsed oscilloscope pane metadata (computed once at `register`). */
+    private readonly panes = new Map<string, PaneRecord>();
     /** The piano rolls among the views, by canvas key. */
     private pianorolls = new Map<string, PianorollDef>();
     /** Each roll's last drawing, so a roll redraws when resized while frozen. */
@@ -50,7 +106,7 @@ export class ScopeCanvases {
     private readonly syncedDefaultRange = new Set<string>();
     /** Latest buffer keys seen for each canvas, used for timebase/trigger IPC actions. */
     private readonly lastBufferKeys = new Map<string, ScopeBufferKey[]>();
-    /** Latest observed signal extremes per view so one-shot Range Fit snaps immediately. */
+    /** Latest observed signal extremes per view for fallback Auto range fitting. */
     private readonly lastRangeInputs = new Map<string, ScopeRangeFitInput>();
     /** Per-view trigger mode (`roll`, `trig`, or `single`). */
     private readonly triggerModes = new Map<
@@ -63,8 +119,11 @@ export class ScopeCanvases {
     private readonly triggerThresholdOverrides = new Map<string, number>();
     /** Per-view active master trigger laneKey (null when independent triggers). */
     private readonly activeTriggerSource = new Map<string, string | null>();
-    /** Most recent scope frame snapshot, replayed synchronously on resize or zone rebuild to prevent flicker. */
+    /** Per-view generation counter to drop stale async `autoScale` completions after zone rebuild/dispose. */
+    private readonly viewGenerations = new Map<string, number>();
+    /** Most recent scope frame snapshot, replayed once after batched pane registration. */
     private lastFrames: ScopeFrames | null = null;
+    private replayScheduled = false;
     /** Coalesces on-demand scope fetches triggered by UI controls while paused. */
     private refreshInFlight = false;
     private refreshQueued = false;
@@ -130,26 +189,11 @@ export class ScopeCanvases {
         }
     }
 
-    private viewKeyOf(key: string, canvas: HTMLCanvasElement): string {
-        return canvas.dataset.scopeViewKey || key;
-    }
-
-    private paneLaneKey(canvas: HTMLCanvasElement): string | null {
-        const str = canvas.dataset.scopeLaneKeys;
-        if (!str) {
-            return null;
-        }
-        const parsed = JSON.parse(str) as string[];
-        return parsed.length === 1 ? parsed[0] : null;
-    }
-
-    private siblingCanvases(
-        viewKey: string,
-    ): Array<[string, HTMLCanvasElement]> {
-        const siblings: Array<[string, HTMLCanvasElement]> = [];
-        for (const [k, c] of this.canvases.entries()) {
-            if (this.viewKeyOf(k, c) === viewKey) {
-                siblings.push([k, c]);
+    private siblingPanes(viewKey: string): Array<[string, PaneRecord]> {
+        const siblings: Array<[string, PaneRecord]> = [];
+        for (const [k, rec] of this.panes.entries()) {
+            if (rec.viewKey === viewKey) {
+                siblings.push([k, rec]);
             }
         }
         return siblings;
@@ -157,7 +201,7 @@ export class ScopeCanvases {
 
     private groupBufferKeys(viewKey: string): ScopeBufferKey[] {
         const out: ScopeBufferKey[] = [];
-        for (const [k] of this.siblingCanvases(viewKey)) {
+        for (const [k] of this.siblingPanes(viewKey)) {
             const keys = this.lastBufferKeys.get(k);
             if (keys) {
                 out.push(...keys);
@@ -167,8 +211,8 @@ export class ScopeCanvases {
     }
 
     private groupBarOfView(viewKey: string): ScopeGroupBar | undefined {
-        for (const [, c] of this.siblingCanvases(viewKey)) {
-            const bar = scopeGroupBarOf(c);
+        for (const [, rec] of this.siblingPanes(viewKey)) {
+            const bar = scopeGroupBarOf(rec.canvas);
             if (bar) {
                 return bar;
             }
@@ -176,23 +220,57 @@ export class ScopeCanvases {
         return undefined;
     }
 
+    private writeConfig(viewKey: string, patch: ScopeConfigPatch): void {
+        const groupBar = this.groupBarOfView(viewKey);
+        if (groupBar?.onWriteConfig) {
+            groupBar.onWriteConfig(patch);
+            return;
+        }
+        for (const [, rec] of this.siblingPanes(viewKey)) {
+            const chrome = scopeChromeOf(rec.canvas);
+            if (chrome?.onWriteConfig) {
+                chrome.onWriteConfig(patch);
+                break;
+            }
+        }
+    }
+
     private syncTriggerRoles(viewKey: string): void {
         const masterLaneKey = this.activeTriggerSource.get(viewKey) ?? null;
         this.groupBarOfView(viewKey)?.setTriggerSource(masterLaneKey);
-        for (const [, c] of this.siblingCanvases(viewKey)) {
-            const chrome = scopeChromeOf(c);
+        const siblings = this.siblingPanes(viewKey);
+        for (const [, rec] of siblings) {
+            const chrome = scopeChromeOf(rec.canvas);
             if (!chrome) {
                 continue;
             }
-            if (!masterLaneKey) {
+            // Non-split (overlaid) scopes own all lanes in one canvas, so keep
+            // the trigger handle visible and avoid mislabeling the sole badge as SYNC.
+            if (
+                !masterLaneKey ||
+                siblings.length <= 1 ||
+                rec.laneKeys.length !== 1
+            ) {
                 chrome.setTriggerRole('self');
             } else {
-                const laneKey = this.paneLaneKey(c);
                 chrome.setTriggerRole(
-                    laneKey === masterLaneKey ? 'source' : 'follower',
+                    rec.laneKeys[0] === masterLaneKey ? 'source' : 'follower',
                 );
             }
         }
+    }
+
+    private scheduleReplay(): void {
+        if (this.replayScheduled || !this.lastFrames) {
+            return;
+        }
+        this.replayScheduled = true;
+        queueMicrotask(() => {
+            this.replayScheduled = false;
+            if (this.lastFrames && this.panes.size > 0) {
+                this.draw(this.lastFrames);
+            }
+        });
     }
 
     readonly register = (key: string, canvas: HTMLCanvasElement): void => {
@@ -204,7 +282,18 @@ export class ScopeCanvases {
         }
         const scopeChrome = scopeChromeOf(canvas);
         if (scopeChrome) {
-            const viewKey = this.viewKeyOf(key, canvas);
+            const viewKey = canvas.dataset.scopeViewKey || key;
+            const laneKeys = canvas.dataset.scopeLaneKeys
+                ? (JSON.parse(canvas.dataset.scopeLaneKeys) as string[])
+                : [];
+            const min = parseFloat(canvas.dataset.scopeRangeMin || '-5');
+            const max = parseFloat(canvas.dataset.scopeRangeMax || '5');
+            const baseRange: [number, number] = [
+                Number.isFinite(min) ? min : -5,
+                Number.isFinite(max) ? max : 5,
+            ];
+            this.panes.set(key, { baseRange, canvas, laneKeys, viewKey });
+
             const initialSrc = canvas.dataset.scopeInitialTriggerSource || null;
             if (!this.activeTriggerSource.has(viewKey)) {
                 this.activeTriggerSource.set(viewKey, initialSrc);
@@ -226,9 +315,7 @@ export class ScopeCanvases {
                 );
             }
             if (!this.activeRanges.has(viewKey)) {
-                const min = parseFloat(canvas.dataset.scopeRangeMin || '-5');
-                const max = parseFloat(canvas.dataset.scopeRangeMax || '5');
-                this.activeRanges.set(viewKey, [min, max]);
+                this.activeRanges.set(viewKey, baseRange);
             }
             if (canvas.dataset.scopeRangeExplicit === 'true') {
                 this.syncedDefaultRange.add(viewKey);
@@ -247,7 +334,7 @@ export class ScopeCanvases {
             scopeChrome.onSelectTimebase = (value, choice) =>
                 this.selectTimebase(viewKey, value, choice);
             scopeChrome.onSelectRange = (range) =>
-                this.selectRange(viewKey, range);
+                this.selectRange(viewKey, range, true);
             scopeChrome.onResize = () => {
                 this.lastDrawn.get(key)?.();
             };
@@ -258,33 +345,35 @@ export class ScopeCanvases {
                 groupBar.onSelectTimebase = (value, choice) =>
                     this.selectTimebase(viewKey, value, choice);
                 groupBar.onSelectRange = (range) =>
-                    this.selectRange(viewKey, range);
+                    this.selectRange(viewKey, range, true);
                 groupBar.onToggleSingleMode = () =>
                     this.toggleSingleMode(viewKey);
                 groupBar.onRearmSingle = () => this.rearmSingle(viewKey);
-                groupBar.onSelectTriggerSource = (laneKey) =>
-                    this.applyTriggerSource(viewKey, laneKey);
+                groupBar.onSelectTriggerSource = (laneKey, spec) =>
+                    this.applyTriggerSource(viewKey, laneKey, spec);
             }
             this.syncTriggerRoles(viewKey);
-            if (this.lastFrames) {
-                const laneKeysStr = canvas.dataset.scopeLaneKeys;
-                if (laneKeysStr) {
-                    const laneKeys = JSON.parse(laneKeysStr) as string[];
-                    if (laneKeys.some((lk) => this.lastFrames!.has(lk))) {
-                        this.draw(this.lastFrames);
-                    }
-                }
+            if (
+                this.lastFrames &&
+                laneKeys.some((lk) => this.lastFrames!.has(lk))
+            ) {
+                this.scheduleReplay();
             }
         }
     };
 
     readonly unregister = (key: string): void => {
-        const canvas = this.canvases.get(key);
-        const viewKey = canvas ? this.viewKeyOf(key, canvas) : key;
+        const rec = this.panes.get(key);
+        const viewKey = rec?.viewKey ?? key;
         this.canvases.delete(key);
+        this.panes.delete(key);
         this.lastDrawn.delete(key);
         this.lastBufferKeys.delete(key);
-        if (this.siblingCanvases(viewKey).length === 0) {
+        if (this.siblingPanes(viewKey).length === 0) {
+            this.viewGenerations.set(
+                viewKey,
+                (this.viewGenerations.get(viewKey) ?? 0) + 1,
+            );
             this.activeRanges.delete(viewKey);
             this.syncedDefaultRange.delete(viewKey);
             this.lastRangeInputs.delete(viewKey);
@@ -295,27 +384,25 @@ export class ScopeCanvases {
         }
     };
 
-    private writeTrigger(viewKey: string, value: ScopeTriggerEditValue): void {
-        const groupBar = this.groupBarOfView(viewKey);
-        if (groupBar?.onWriteTrigger) {
-            groupBar.onWriteTrigger(value);
-            return;
-        }
-        for (const [, c] of this.siblingCanvases(viewKey)) {
-            const chrome = scopeChromeOf(c);
-            if (chrome?.onWriteTrigger) {
-                chrome.onWriteTrigger(value);
-                break;
-            }
-        }
-    }
-
     private currentTriggerThreshold(viewKey: string): number {
         return (
             this.triggerThresholdOverrides.get(viewKey) ??
             this.triggerThresholds.get(viewKey) ??
             0
         );
+    }
+
+    private triggerEditValue(
+        mode: 'roll' | 'trig' | 'single',
+        thresh: number,
+    ): ScopeTriggerEditValue {
+        if (mode === 'roll') {
+            return false;
+        }
+        if (mode === 'single') {
+            return Math.abs(thresh) < 1e-6 ? 'single' : ['single', thresh];
+        }
+        return Math.abs(thresh) < 1e-6 ? true : thresh;
     }
 
     /** Fetch one snapshot from the engine so UI controls redraw even when paused. */
@@ -328,19 +415,11 @@ export class ScopeCanvases {
         void electronAPI.synthesizer
             .getScopes()
             .then((scopeData) => {
-                if (scopeData.length === 0) {
-                    return;
+                if (scopeData.length > 0) {
+                    this.draw(toScopeFrames(scopeData));
                 }
-                const frames: ScopeFrames = new Map();
-                for (const [bufferKey, data, stats] of scopeData) {
-                    frames.set(scopeBufferKeyToString(bufferKey), {
-                        data,
-                        key: bufferKey,
-                        stats,
-                    });
-                }
-                this.draw(frames);
             })
+            .catch(() => {})
             .finally(() => {
                 this.refreshInFlight = false;
                 if (this.refreshQueued) {
@@ -357,7 +436,8 @@ export class ScopeCanvases {
         if (bufferKeys.length > 0) {
             void electronAPI.synthesizer
                 .setScopeTriggerThreshold(bufferKeys, volts)
-                .then(() => this.refreshScopesFromEngine());
+                .then(() => this.refreshScopesFromEngine())
+                .catch(() => {});
         }
         if (this.lastFrames) {
             this.draw(this.lastFrames);
@@ -366,11 +446,24 @@ export class ScopeCanvases {
 
     private commitTriggerThreshold(viewKey: string, volts: number): void {
         this.triggerThresholds.set(viewKey, volts);
+        const bufferKeys = this.groupBufferKeys(viewKey);
+        if (bufferKeys.length > 0) {
+            void electronAPI.synthesizer
+                .setScopeTriggerThreshold(bufferKeys, volts)
+                .then(() => {
+                    this.triggerThresholdOverrides.delete(viewKey);
+                    this.refreshScopesFromEngine();
+                })
+                .catch(() => {
+                    this.triggerThresholdOverrides.delete(viewKey);
+                });
+        } else {
+            this.triggerThresholdOverrides.delete(viewKey);
+        }
         const mode = this.triggerModes.get(viewKey) ?? 'trig';
-        this.writeTrigger(
-            viewKey,
-            mode === 'single' ? ['single', volts] : volts,
-        );
+        this.writeConfig(viewKey, {
+            trigger: mode === 'single' ? ['single', volts] : volts,
+        });
     }
 
     private toggleTriggerMode(viewKey: string): void {
@@ -381,14 +474,15 @@ export class ScopeCanvases {
         if (bufferKeys.length > 0) {
             void electronAPI.synthesizer
                 .setScopeTriggerMode(bufferKeys, nextMode)
-                .then(() => this.refreshScopesFromEngine());
+                .then(() => this.refreshScopesFromEngine())
+                .catch(() => {});
         }
-        if (nextMode === 'roll') {
-            this.writeTrigger(viewKey, false);
-        } else {
-            const thresh = this.currentTriggerThreshold(viewKey);
-            this.writeTrigger(viewKey, Math.abs(thresh) < 1e-6 ? true : thresh);
-        }
+        this.writeConfig(viewKey, {
+            trigger: this.triggerEditValue(
+                nextMode,
+                this.currentTriggerThreshold(viewKey),
+            ),
+        });
     }
 
     private toggleSingleMode(viewKey: string): void {
@@ -399,17 +493,15 @@ export class ScopeCanvases {
         if (bufferKeys.length > 0) {
             void electronAPI.synthesizer
                 .setScopeTriggerMode(bufferKeys, nextMode)
-                .then(() => this.refreshScopesFromEngine());
+                .then(() => this.refreshScopesFromEngine())
+                .catch(() => {});
         }
-        const thresh = this.currentTriggerThreshold(viewKey);
-        if (nextMode === 'single') {
-            this.writeTrigger(
-                viewKey,
-                Math.abs(thresh) < 1e-6 ? 'single' : ['single', thresh],
-            );
-        } else {
-            this.writeTrigger(viewKey, Math.abs(thresh) < 1e-6 ? true : thresh);
-        }
+        this.writeConfig(viewKey, {
+            trigger: this.triggerEditValue(
+                nextMode,
+                this.currentTriggerThreshold(viewKey),
+            ),
+        });
     }
 
     private rearmSingle(viewKey: string): void {
@@ -417,153 +509,142 @@ export class ScopeCanvases {
         if (bufferKeys.length > 0) {
             void electronAPI.synthesizer
                 .setScopeTriggerMode(bufferKeys, 'arm')
-                .then(() => this.refreshScopesFromEngine());
+                .then(() => this.refreshScopesFromEngine())
+                .catch(() => {});
         }
     }
 
-    private selectRange(viewKey: string, range: [number, number]): void {
+    private selectRange(
+        viewKey: string,
+        range: [number, number],
+        writeToSource = false,
+    ): void {
         this.activeRanges.set(viewKey, range);
         this.syncedDefaultRange.add(viewKey);
         this.groupBarOfView(viewKey)?.setRange(range);
-        for (const [, c] of this.siblingCanvases(viewKey)) {
-            scopeChromeOf(c)?.setRange(range);
+        for (const [, rec] of this.siblingPanes(viewKey)) {
+            scopeChromeOf(rec.canvas)?.setRange(range);
         }
         if (this.lastFrames) {
             this.draw(this.lastFrames);
         }
+        if (writeToSource) {
+            this.writeConfig(viewKey, { range });
+        }
     }
 
     private autoScale(viewKey: string): void {
+        const gen = this.viewGenerations.get(viewKey) ?? 0;
+        const isCurrent = () =>
+            (this.viewGenerations.get(viewKey) ?? 0) === gen &&
+            this.siblingPanes(viewKey).length > 0;
         const bufferKeys = this.groupBufferKeys(viewKey);
-        type AutoFitDecision = {
-            timebase: ScopeTimebaseLiteral | null;
-            trigger: ScopeTriggerEditValue | null;
-            rangeMin: number | null;
-            rangeMax: number | null;
-        };
-        const fitTimebase =
-            bufferKeys.length > 0
-                ? electronAPI.synthesizer
-                      .autoFitScopeTimebase(bufferKeys)
-                      .then((result): AutoFitDecision => {
-                          let timebase: ScopeTimebaseLiteral | null = null;
-                          let value: string | null = null;
-                          if (
-                              result.division === 'beat' ||
-                              result.division === 'bar'
-                          ) {
-                              value = `div:${result.division}`;
-                              timebase = result.division;
-                          } else if (
-                              result.ms !== undefined &&
-                              Number.isFinite(result.ms) &&
-                              result.ms > 0
-                          ) {
-                              const ms = Math.max(1, Math.round(result.ms));
-                              value = `ms:${ms}`;
-                              timebase = ms;
-                          }
-                          if (value !== null) {
-                              this.groupBarOfView(viewKey)?.setTimebaseValue(
-                                  value,
-                              );
-                              for (const [, c] of this.siblingCanvases(
-                                  viewKey,
-                              )) {
-                                  scopeChromeOf(c)?.setTimebaseValue(value);
-                              }
-                          }
+        if (bufferKeys.length === 0) {
+            return;
+        }
 
-                          let trigger: ScopeTriggerEditValue | null = null;
-                          if (result.triggerMode === 'trig') {
-                              const thresh =
-                                  result.triggerThreshold !== undefined &&
-                                  Number.isFinite(result.triggerThreshold)
-                                      ? Math.round(
-                                            result.triggerThreshold * 100,
-                                        ) / 100
-                                      : 0;
-                              this.triggerModes.set(viewKey, 'trig');
-                              this.triggerThresholds.set(viewKey, thresh);
-                              this.triggerThresholdOverrides.delete(viewKey);
-                              trigger = Math.abs(thresh) < 1e-6 ? true : thresh;
-                          } else if (result.triggerMode === 'roll') {
-                              this.triggerModes.set(viewKey, 'roll');
-                              this.triggerThresholdOverrides.delete(viewKey);
-                              trigger = false;
-                          }
-                          const rangeMin =
-                              result.rangeMin !== undefined &&
-                              Number.isFinite(result.rangeMin)
-                                  ? result.rangeMin
-                                  : null;
-                          const rangeMax =
-                              result.rangeMax !== undefined &&
-                              Number.isFinite(result.rangeMax)
-                                  ? result.rangeMax
-                                  : null;
-                          return { rangeMax, rangeMin, timebase, trigger };
-                      })
-                : Promise.resolve<AutoFitDecision>({
-                      rangeMax: null,
-                      rangeMin: null,
-                      timebase: null,
-                      trigger: null,
-                  });
-
-        void fitTimebase.then(
-            async ({ timebase: tbLiteral, trigger, rangeMin, rangeMax }) => {
-                // Pull a fresh snapshot at the newly fitted timebase & trigger mode
-                // (also works while paused) so the canvas redraws immediately.
-                const scopeData = await electronAPI.synthesizer.getScopes();
-                if (scopeData.length > 0) {
-                    const frames: ScopeFrames = new Map();
-                    for (const [bufferKey, data, stats] of scopeData) {
-                        frames.set(scopeBufferKeyToString(bufferKey), {
-                            data,
-                            key: bufferKey,
-                            stats,
-                        });
-                    }
-                    this.draw(frames);
+        void electronAPI.synthesizer
+            .autoScaleScope(bufferKeys)
+            .then(async (result) => {
+                if (!isCurrent()) {
+                    return;
                 }
-                const input = this.lastRangeInputs.get(viewKey);
+                let timebase: ScopeTimebaseLiteral | null = null;
+                let tbValue: string | null = null;
+                if (result.division === 'beat' || result.division === 'bar') {
+                    tbValue = `div:${result.division}`;
+                    timebase = result.division;
+                } else if (
+                    result.ms !== undefined &&
+                    Number.isFinite(result.ms) &&
+                    result.ms > 0
+                ) {
+                    const ms = Math.max(1, Math.round(result.ms));
+                    tbValue = `ms:${ms}`;
+                    timebase = ms;
+                }
+                if (tbValue !== null) {
+                    this.groupBarOfView(viewKey)?.setTimebaseValue(tbValue);
+                    for (const [, rec] of this.siblingPanes(viewKey)) {
+                        scopeChromeOf(rec.canvas)?.setTimebaseValue(tbValue);
+                    }
+                }
+
+                let trigger: ScopeTriggerEditValue | undefined;
+                if (result.triggerMode === 'trig') {
+                    const thresh =
+                        result.triggerThreshold !== undefined &&
+                        Number.isFinite(result.triggerThreshold)
+                            ? Math.round(result.triggerThreshold * 100) / 100
+                            : 0;
+                    this.triggerModes.set(viewKey, 'trig');
+                    this.triggerThresholds.set(viewKey, thresh);
+                    this.triggerThresholdOverrides.delete(viewKey);
+                    trigger = Math.abs(thresh) < 1e-6 ? true : thresh;
+                } else if (result.triggerMode === 'roll') {
+                    this.triggerModes.set(viewKey, 'roll');
+                    this.triggerThresholdOverrides.delete(viewKey);
+                    trigger = false;
+                }
+
+                const rangeMin =
+                    result.rangeMin !== undefined &&
+                    Number.isFinite(result.rangeMin)
+                        ? result.rangeMin
+                        : null;
+                const rangeMax =
+                    result.rangeMax !== undefined &&
+                    Number.isFinite(result.rangeMax)
+                        ? result.rangeMax
+                        : null;
+
+                // Pull a fresh snapshot at the newly fitted timebase & trigger
+                // mode (also works while paused) so the canvas redraws immediately.
+                const scopeData = await electronAPI.synthesizer.getScopes();
+                if (!isCurrent()) {
+                    return;
+                }
+                if (scopeData.length > 0) {
+                    this.draw(toScopeFrames(scopeData));
+                }
+
+                const fallbackInput = this.lastRangeInputs.get(viewKey);
                 const rangeInput =
                     rangeMin !== null && rangeMax !== null
                         ? {
-                              bounds: input?.bounds ?? null,
-                              isGateOrTrig: input?.isGateOrTrig ?? false,
+                              bounds: fallbackInput?.bounds ?? null,
+                              isGateOrTrig:
+                                  fallbackInput?.isGateOrTrig ?? false,
                               max: rangeMax,
                               min: rangeMin,
                           }
-                        : input;
+                        : fallbackInput;
                 const nextRange = rangeInput
                     ? computeAutoRange(rangeInput)
                     : null;
                 if (nextRange) {
-                    this.selectRange(viewKey, nextRange);
+                    this.selectRange(viewKey, nextRange, false);
+                }
+
+                const patch: ScopeConfigPatch = {};
+                if (timebase !== null) {
+                    patch.timebase = timebase;
+                }
+                if (nextRange !== null) {
+                    patch.range = nextRange;
+                }
+                if (trigger !== undefined) {
+                    patch.trigger = trigger;
                 }
                 if (
-                    tbLiteral === null &&
-                    nextRange === null &&
-                    trigger === null
+                    patch.timebase !== undefined ||
+                    patch.range !== undefined ||
+                    patch.trigger !== undefined
                 ) {
-                    return;
+                    this.writeConfig(viewKey, patch);
                 }
-                const groupBar = this.groupBarOfView(viewKey);
-                if (groupBar?.onWriteAutoScale) {
-                    groupBar.onWriteAutoScale(tbLiteral, nextRange, trigger);
-                    return;
-                }
-                for (const [, c] of this.siblingCanvases(viewKey)) {
-                    const chrome = scopeChromeOf(c);
-                    if (chrome?.onWriteAutoScale) {
-                        chrome.onWriteAutoScale(tbLiteral, nextRange, trigger);
-                        return;
-                    }
-                }
-            },
-        );
+            })
+            .catch(() => {});
     }
 
     private selectTimebase(
@@ -572,49 +653,57 @@ export class ScopeCanvases {
         choice: ScopeTimebaseChoice,
     ): void {
         this.groupBarOfView(viewKey)?.setTimebaseValue(value);
-        for (const [, c] of this.siblingCanvases(viewKey)) {
-            scopeChromeOf(c)?.setTimebaseValue(value);
+        for (const [, rec] of this.siblingPanes(viewKey)) {
+            scopeChromeOf(rec.canvas)?.setTimebaseValue(value);
         }
         const bufferKeys = this.groupBufferKeys(viewKey);
-        if (bufferKeys.length === 0) {
-            return;
+        if (bufferKeys.length > 0) {
+            const req =
+                choice.kind === 'ms'
+                    ? electronAPI.synthesizer.setScopeTimebase(
+                          bufferKeys,
+                          choice.ms,
+                          undefined,
+                      )
+                    : electronAPI.synthesizer.setScopeTimebase(
+                          bufferKeys,
+                          undefined,
+                          choice.division,
+                      );
+            void req.then(() => this.refreshScopesFromEngine()).catch(() => {});
         }
-        if (choice.kind === 'ms') {
-            void electronAPI.synthesizer
-                .setScopeTimebase(bufferKeys, choice.ms, undefined)
-                .then(() => this.refreshScopesFromEngine());
-        } else {
-            void electronAPI.synthesizer
-                .setScopeTimebase(bufferKeys, undefined, choice.division)
-                .then(() => this.refreshScopesFromEngine());
-        }
+        this.writeConfig(viewKey, {
+            timebase: choiceToTimebaseLiteral(choice),
+        });
     }
 
-    private applyTriggerSource(viewKey: string, laneKey: string | null): void {
+    private applyTriggerSource(
+        viewKey: string,
+        laneKey: string | null,
+        spec: string | null,
+    ): void {
         this.activeTriggerSource.set(viewKey, laneKey);
         this.syncTriggerRoles(viewKey);
 
+        const currentMode = this.triggerModes.get(viewKey) ?? 'roll';
         const groupKeys = this.groupBufferKeys(viewKey);
-        let masterKey: ScopeBufferKey | undefined = undefined;
+        let masterKey: ScopeBufferKey | undefined;
         if (laneKey) {
-            for (const [paneKey, c] of this.siblingCanvases(viewKey)) {
-                if (this.paneLaneKey(c) === laneKey) {
+            for (const [paneKey, rec] of this.siblingPanes(viewKey)) {
+                if (rec.laneKeys.length === 1 && rec.laneKeys[0] === laneKey) {
                     masterKey = this.lastBufferKeys.get(paneKey)?.[0];
                     break;
                 }
             }
         }
+        const switchingFromRoll = Boolean(laneKey) && currentMode === 'roll';
+        if (switchingFromRoll) {
+            this.triggerModes.set(viewKey, 'trig');
+        }
         if (groupKeys.length > 0) {
-            const ensureTrig =
-                laneKey && (this.triggerModes.get(viewKey) ?? 'roll') === 'roll'
-                    ? (() => {
-                          this.triggerModes.set(viewKey, 'trig');
-                          return electronAPI.synthesizer.setScopeTriggerMode(
-                              groupKeys,
-                              'trig',
-                          );
-                      })()
-                    : Promise.resolve();
+            const ensureTrig = switchingFromRoll
+                ? electronAPI.synthesizer.setScopeTriggerMode(groupKeys, 'trig')
+                : Promise.resolve();
             void ensureTrig
                 .then(() =>
                     electronAPI.synthesizer.setScopeTriggerSource(
@@ -622,8 +711,28 @@ export class ScopeCanvases {
                         masterKey,
                     ),
                 )
-                .then(() => this.refreshScopesFromEngine());
+                .then(() => this.refreshScopesFromEngine())
+                .catch(() => {});
         }
+
+        // Keep source and engine aligned:
+        // - Picking a trigger source while in ROLL switches to TRIG, so also
+        //   clear any explicit `trigger: false` in code.
+        // - Clearing triggerSource (`Per lane`) while triggered writes `trigger`
+        //   explicitly so re-execution stays in TRIG/SINGLE rather than ROLL.
+        const patch: ScopeConfigPatch = { triggerSource: spec };
+        if (switchingFromRoll) {
+            patch.trigger = this.triggerEditValue(
+                'trig',
+                this.currentTriggerThreshold(viewKey),
+            );
+        } else if (!laneKey && currentMode !== 'roll') {
+            patch.trigger = this.triggerEditValue(
+                currentMode,
+                this.currentTriggerThreshold(viewKey),
+            );
+        }
+        this.writeConfig(viewKey, patch);
     }
 
     draw(frames: ScopeFrames): void {
@@ -635,7 +744,6 @@ export class ScopeCanvases {
             viewKey: string;
             canvas: HTMLCanvasElement;
             lanes: Float32Array[];
-            readOffset: number[];
             triggerOffset: number[];
             displaySamples: number[];
             validStart: number[];
@@ -652,7 +760,7 @@ export class ScopeCanvases {
             max: number;
         };
 
-        type GroupRangeAgg = {
+        type GroupAgg = {
             baseRange: [number, number];
             min: number;
             max: number;
@@ -660,21 +768,22 @@ export class ScopeCanvases {
             boundsLo: number;
             boundsHi: number;
             allGateOrTrig: boolean;
+            activeMode: ScopeActiveMode;
+            triggerLevel: number | null;
+            dragging: boolean;
         };
 
         const snapshots: PaneSnapshot[] = [];
-        const groupAggs = new Map<string, GroupRangeAgg>();
+        const groupAggs = new Map<string, GroupAgg>();
 
-        // Pass 1: collect each pane's frame data and aggregate vertical bounds per view.
-        for (const [scopeKey, canvas] of this.canvases.entries()) {
-            const laneKeysStr = canvas.dataset.scopeLaneKeys;
-            if (!laneKeysStr) {
+        // Pass 1: collect each pane's frame data and aggregate vertical bounds & mode per view.
+        for (const [scopeKey, rec] of this.panes.entries()) {
+            const { canvas, laneKeys, viewKey, baseRange } = rec;
+            if (laneKeys.length === 0) {
                 continue;
             }
-            const viewKey = this.viewKeyOf(scopeKey, canvas);
             const lanes: Float32Array[] = [];
             const bufferKeys: ScopeBufferKey[] = [];
-            const readOffset: number[] = [];
             const triggerOffset: number[] = [];
             const displaySamples: number[] = [];
             const validStart: number[] = [];
@@ -694,7 +803,7 @@ export class ScopeCanvases {
             let boundsHi = -Infinity;
             let allGateOrTrig = true;
 
-            for (const laneKey of JSON.parse(laneKeysStr) as string[]) {
+            for (const laneKey of laneKeys) {
                 const entry = frames.get(laneKey);
                 if (!entry) {
                     continue;
@@ -702,7 +811,6 @@ export class ScopeCanvases {
                 const { key, data, stats } = entry;
                 bufferKeys.push(key);
                 lanes.push(data);
-                readOffset.push(stats.readOffset);
                 triggerOffset.push(stats.triggerOffset);
                 const disp = stats.displaySamples ?? 1024;
                 displaySamples.push(disp);
@@ -715,22 +823,34 @@ export class ScopeCanvases {
                 if (stats.timebaseLabel && !timebaseLabel) {
                     timebaseLabel = stats.timebaseLabel;
                 }
-                if (stats.triggerLevel !== undefined && triggerLevel === null) {
+                if (
+                    stats.triggerLevel !== undefined &&
+                    Number.isFinite(stats.triggerLevel) &&
+                    triggerLevel === null
+                ) {
                     triggerLevel = stats.triggerLevel;
                 }
-                if (stats.detectedHz !== undefined && stats.detectedHz > 0) {
+                if (
+                    stats.detectedHz !== undefined &&
+                    Number.isFinite(stats.detectedHz) &&
+                    stats.detectedHz > 0
+                ) {
                     detectedHzs.push(stats.detectedHz);
                 }
                 if (stats.chordName && !chordName) {
                     chordName = stats.chordName;
                 }
-                if (stats.min < min) {
+                if (Number.isFinite(stats.min) && stats.min < min) {
                     min = stats.min;
                 }
-                if (stats.max > max) {
+                if (Number.isFinite(stats.max) && stats.max > max) {
                     max = stats.max;
                 }
-                if (stats.bounds) {
+                if (
+                    stats.bounds &&
+                    Number.isFinite(stats.bounds[0]) &&
+                    Number.isFinite(stats.bounds[1])
+                ) {
                     boundsLo = Math.min(boundsLo, stats.bounds[0]);
                     boundsHi = Math.max(boundsHi, stats.bounds[1]);
                 } else {
@@ -747,23 +867,26 @@ export class ScopeCanvases {
             if (lanes.length === 0) {
                 continue;
             }
+            if (!Number.isFinite(min) || !Number.isFinite(max)) {
+                min = 0;
+                max = 0;
+            }
 
             this.lastBufferKeys.set(scopeKey, bufferKeys);
 
-            const baseRange: [number, number] = [
-                parseFloat(canvas.dataset.scopeRangeMin || '-5'),
-                parseFloat(canvas.dataset.scopeRangeMax || '5'),
-            ];
             let agg = groupAggs.get(viewKey);
             if (!agg) {
                 agg = {
+                    activeMode: 'roll',
                     allBounded: true,
                     allGateOrTrig: true,
                     baseRange,
                     boundsHi: -Infinity,
                     boundsLo: Infinity,
+                    dragging: false,
                     max: -Infinity,
                     min: Infinity,
+                    triggerLevel: null,
                 };
                 groupAggs.set(viewKey, agg);
             }
@@ -782,6 +905,16 @@ export class ScopeCanvases {
             if (!allGateOrTrig) {
                 agg.allGateOrTrig = false;
             }
+            agg.activeMode = mergeActiveMode(
+                agg.activeMode,
+                aggregateActiveModes(activeMode),
+            );
+            if (triggerLevel !== null && agg.triggerLevel === null) {
+                agg.triggerLevel = triggerLevel;
+            }
+            if (scopeChromeOf(canvas)?.isDraggingTrigger()) {
+                agg.dragging = true;
+            }
 
             snapshots.push({
                 activeMode,
@@ -795,7 +928,6 @@ export class ScopeCanvases {
                 max,
                 min,
                 msPerFrames,
-                readOffset,
                 scopeKey,
                 timebaseLabel,
                 triggerLevel,
@@ -806,7 +938,7 @@ export class ScopeCanvases {
             });
         }
 
-        // Settle steady vertical range per `.scope()` view (never auto-drifts).
+        // Settle steady vertical range & sync authoritative engine trigger state per view.
         const sharedRanges = new Map<string, [number, number]>();
         for (const [viewKey, agg] of groupAggs.entries()) {
             const settledBounds: [number, number] | null =
@@ -819,9 +951,26 @@ export class ScopeCanvases {
             this.lastRangeInputs.set(viewKey, {
                 bounds: settledBounds,
                 isGateOrTrig: agg.allGateOrTrig,
-                max: agg.max,
-                min: agg.min,
+                max: Number.isFinite(agg.max) ? agg.max : 0,
+                min: Number.isFinite(agg.min) ? agg.min : 0,
             });
+
+            // Keep trigger mode/threshold synced with authoritative engine stats
+            // so tab switches or zone rebuilds never leave stale toggle state.
+            const observedMode: 'roll' | 'trig' | 'single' =
+                agg.activeMode === 'roll'
+                    ? 'roll'
+                    : agg.activeMode === 'arm' || agg.activeMode === 'single'
+                      ? 'single'
+                      : 'trig';
+            this.triggerModes.set(viewKey, observedMode);
+            if (
+                !agg.dragging &&
+                agg.triggerLevel !== null &&
+                !this.triggerThresholdOverrides.has(viewKey)
+            ) {
+                this.triggerThresholds.set(viewKey, agg.triggerLevel);
+            }
 
             if (!this.syncedDefaultRange.has(viewKey)) {
                 this.syncedDefaultRange.add(viewKey);
@@ -831,8 +980,10 @@ export class ScopeCanvases {
                     this.groupBarOfView(viewKey)?.syncRangeFromDefault(
                         gateDefault,
                     );
-                    for (const [, c] of this.siblingCanvases(viewKey)) {
-                        scopeChromeOf(c)?.syncRangeFromDefault(gateDefault);
+                    for (const [, rec] of this.siblingPanes(viewKey)) {
+                        scopeChromeOf(rec.canvas)?.syncRangeFromDefault(
+                            gateDefault,
+                        );
                     }
                 }
             }
@@ -856,7 +1007,6 @@ export class ScopeCanvases {
                 max,
                 min,
                 msPerFrames,
-                readOffset,
                 timebaseLabel,
                 triggerLevel,
                 triggerOffset,
@@ -865,6 +1015,7 @@ export class ScopeCanvases {
                 viewKey,
             } = snap;
             const range = sharedRanges.get(viewKey) ?? [-5, 5];
+            const agg = groupAggs.get(viewKey);
 
             // Align overlaid full-rate lanes onto one shared time window.
             const allFullRate = envelopeMin.every((e) => e === undefined);
@@ -907,11 +1058,12 @@ export class ScopeCanvases {
                     ? overrideTrig
                     : triggerLevel;
 
+            const paneMode = aggregateActiveModes(activeMode);
             const groupBar = scopeGroupBarOf(canvas);
             const scopeChrome = scopeChromeOf(canvas);
             if (scopeChrome) {
                 scopeChrome.update({
-                    activeMode: activeMode[0] ?? 'roll',
+                    activeMode: paneMode,
                     // Overlaid multi-lane scopes display the chord directly in
                     // their gutter; split scopes show each pane's own note and
                     // show the group chord in the shared top bar.
@@ -930,7 +1082,7 @@ export class ScopeCanvases {
                 updatedGroupBars.add(viewKey);
                 groupBar?.syncTimebaseFromStats(effectiveMs, timebaseLabel);
                 groupBar?.setChordName(chordName);
-                groupBar?.setActiveMode(activeMode[0] ?? 'roll');
+                groupBar?.setActiveMode(agg?.activeMode ?? paneMode);
             }
 
             const drawOptions = {
@@ -944,7 +1096,6 @@ export class ScopeCanvases {
                     max,
                     min,
                     peakToPeak: max - min,
-                    readOffset,
                     triggerLevel: effectiveTriggerLevel,
                     triggerOffset,
                     validEnd,

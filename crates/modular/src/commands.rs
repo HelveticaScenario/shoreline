@@ -75,8 +75,8 @@ pub(crate) struct PatchUpdate {
     /// the displaced stash rides this update back through the garbage queue.
     pub scope_stash_next: ScopeStash,
 
-    /// Multi-lane scope groups for shared auto-timebase coordination and
-    /// optional master/follower trigger alignment; swapped in wholesale.
+    /// Multi-lane scope groups for shared trigger alignment and chord naming;
+    /// swapped in wholesale.
     pub scope_groups_next: Vec<ScopeGroup>,
 
     /// The complete next VU meter membership, built on the main thread with

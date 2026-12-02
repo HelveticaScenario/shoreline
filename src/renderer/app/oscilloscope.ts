@@ -26,14 +26,17 @@ export const scopeBufferKeyFromLane = (
     triggerThreshold?: [number, ScopeMode],
     triggerSource?: ScopeLane,
     timebaseDivision?: string,
-): string => {
-    const trigger = triggerThreshold
-        ? `${triggerThreshold[0]}:${triggerThreshold[1]}`
-        : 'none';
-    const div = timebaseDivision ? `:div=${timebaseDivision}` : '';
-    const trigSrc = formatTriggerSource(triggerSource);
-    return `:module:${lane.moduleId}:${lane.portName}:${lane.lane}:${lane.side ?? 0}:${msPerFrame}:${trigger}${div}${trigSrc}`;
-};
+): string =>
+    scopeBufferKeyToString({
+        lane: lane.lane,
+        moduleId: lane.moduleId,
+        msPerFrame,
+        portName: lane.portName,
+        side: lane.side,
+        timebaseDivision,
+        triggerSource,
+        triggerThreshold,
+    });
 
 export interface ScopeColors {
     bg: string;
@@ -74,22 +77,21 @@ export interface ScopeDrawOptions {
         min: number;
         max: number;
         peakToPeak: number;
-        readOffset: number[];
-        /** Per lane, in samples: see `ScopeStats.triggerOffset`. */
+        /** Per lane, in display columns: see `ScopeStats.triggerOffset`. */
         triggerOffset: number[];
-        /** Per lane, how many samples from the 1024-sample buffer span the plot. */
+        /** Per lane, how many display columns span the plot (up to 1024). */
         displaySamples?: number[];
         /** Per lane inclusive start column of populated samples (`0..=displaySamples`). */
         validStart?: number[];
         /** Per lane exclusive end column of populated samples (`validStart..=displaySamples`). */
         validEnd?: number[];
-        /** Per lane active acquisition mode (`trig` | `roll` | `wait`). */
+        /** Per lane active acquisition mode (`trig` | `roll` | `wait` | `arm` | `single`). */
         activeMode?: ScopeActiveMode[];
         /** Active trigger threshold in volts when triggered. */
         triggerLevel?: number | null;
-        /** Per-lane decimated min envelope when `skip_rate > 0`. */
+        /** Per-lane decimated min envelope when `window_samples > display_samples`. */
         envelopeMin?: (Float32Array | undefined)[];
-        /** Per-lane decimated max envelope when `skip_rate > 0`. */
+        /** Per-lane decimated max envelope when `window_samples > display_samples`. */
         envelopeMax?: (Float32Array | undefined)[];
     };
 }
@@ -174,7 +176,7 @@ export const drawOscilloscope = (
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Trigger level marker line + left-edge pointer
+    // Trigger level marker line
     const trigLevel = stats.triggerLevel;
     if (
         trigLevel !== undefined &&
@@ -215,6 +217,33 @@ export const drawOscilloscope = (
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
+    const strokeSeries = (
+        series: Float32Array,
+        start: number,
+        end: number,
+        offsetX: number,
+        stepX: number,
+    ) => {
+        ctx.beginPath();
+        let penDown = false;
+        for (let i = start; i < end; i++) {
+            const v = series[i];
+            if (!Number.isFinite(v)) {
+                penDown = false;
+                continue;
+            }
+            const x = offsetX + stepX * i;
+            const y = voltageToY(v);
+            if (!penDown) {
+                ctx.moveTo(x, y);
+                penDown = true;
+            } else {
+                ctx.lineTo(x, y);
+            }
+        }
+        ctx.stroke();
+    };
+
     for (const [lane, data] of lanes.entries()) {
         if (!data || data.length < 2) {
             continue;
@@ -234,11 +263,6 @@ export const drawOscilloscope = (
             continue;
         }
         const mode = stats.activeMode?.[lane] ?? 'roll';
-        const rawReadOffset = stats.readOffset[lane] ?? 0;
-        const startOffset =
-            mode === 'roll'
-                ? (rawReadOffset + 1 + data.length - sampleCount) % data.length
-                : rawReadOffset % data.length;
         const stepX = w / (sampleCount - 1);
         const offsetX =
             mode === 'roll' ? 0 : (stats.triggerOffset[lane] ?? 0) * stepX;
@@ -254,82 +278,52 @@ export const drawOscilloscope = (
 
         if (hasEnvelope) {
             // Smooth min/max envelope band: fill the true peak-to-trough region
-            // and stroke the upper and lower contours cleanly (avoiding jagged
-            // per-bucket vertical zig-zags).
+            // and stroke the upper and lower contours cleanly.
             ctx.save();
             ctx.fillStyle = color;
             ctx.globalAlpha = lanes.length > 1 ? 0.28 : 0.38;
             ctx.beginPath();
+            let started = false;
             for (let i = validStart; i < validEnd; i++) {
-                const idx = (i + startOffset) % data.length;
+                const v = envMax![i];
+                if (!Number.isFinite(v)) {
+                    continue;
+                }
                 const x = offsetX + stepX * i;
-                const y = voltageToY(envMax![idx]);
-                if (i === validStart) {
+                const y = voltageToY(v);
+                if (!started) {
                     ctx.moveTo(x, y);
+                    started = true;
                 } else {
                     ctx.lineTo(x, y);
                 }
             }
-            for (let i = validEnd - 1; i >= validStart; i--) {
-                const idx = (i + startOffset) % data.length;
-                const x = offsetX + stepX * i;
-                const y = voltageToY(envMin![idx]);
-                ctx.lineTo(x, y);
+            if (started) {
+                for (let i = validEnd - 1; i >= validStart; i--) {
+                    const v = envMin![i];
+                    if (!Number.isFinite(v)) {
+                        continue;
+                    }
+                    ctx.lineTo(offsetX + stepX * i, voltageToY(v));
+                }
+                ctx.closePath();
+                ctx.fill();
             }
-            ctx.closePath();
-            ctx.fill();
             ctx.restore();
 
             ctx.save();
             ctx.strokeStyle = color;
             ctx.globalAlpha = lanes.length > 1 ? 0.85 : 0.95;
             ctx.lineWidth = 1.25 * dpr;
-
-            // Upper contour
-            ctx.beginPath();
-            for (let i = validStart; i < validEnd; i++) {
-                const idx = (i + startOffset) % data.length;
-                const x = offsetX + stepX * i;
-                const y = voltageToY(envMax![idx]);
-                if (i === validStart) {
-                    ctx.moveTo(x, y);
-                } else {
-                    ctx.lineTo(x, y);
-                }
-            }
-            ctx.stroke();
-
-            // Lower contour
-            ctx.beginPath();
-            for (let i = validStart; i < validEnd; i++) {
-                const idx = (i + startOffset) % data.length;
-                const x = offsetX + stepX * i;
-                const y = voltageToY(envMin![idx]);
-                if (i === validStart) {
-                    ctx.moveTo(x, y);
-                } else {
-                    ctx.lineTo(x, y);
-                }
-            }
-            ctx.stroke();
+            strokeSeries(envMax!, validStart, validEnd, offsetX, stepX);
+            strokeSeries(envMin!, validStart, validEnd, offsetX, stepX);
             ctx.restore();
         } else {
             ctx.save();
             ctx.strokeStyle = color;
             ctx.globalAlpha = lanes.length > 1 ? 0.88 : 1.0;
             ctx.lineWidth = 1.5 * dpr;
-            ctx.beginPath();
-            for (let i = validStart; i < validEnd; i++) {
-                const idx = (i + startOffset) % data.length;
-                const x = offsetX + stepX * i;
-                const y = voltageToY(data[idx]);
-                if (i === validStart) {
-                    ctx.moveTo(x, y);
-                } else {
-                    ctx.lineTo(x, y);
-                }
-            }
-            ctx.stroke();
+            strokeSeries(data, validStart, validEnd, offsetX, stepX);
             ctx.restore();
         }
     }

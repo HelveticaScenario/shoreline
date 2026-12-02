@@ -38,7 +38,7 @@ export declare class Synthesizer {
   setScopeTriggerMode(keys: Array<ScopeBufferKey>, mode: string): void
   setScopeTriggerThreshold(keys: Array<ScopeBufferKey>, threshold: number): void
   setScopeTimebase(keys: Array<ScopeBufferKey>, ms?: number | undefined | null, division?: string | undefined | null): void
-  autoFitScopeTimebase(keys: Array<ScopeBufferKey>): ScopeTimebaseResult
+  autoScaleScope(keys: Array<ScopeBufferKey>): ScopeAutoScaleResult
   setScopeTriggerSource(keys: Array<ScopeBufferKey>, master?: ScopeBufferKey | undefined | null): void
   /**
    * Snapshot every VU meter's current levels (per-channel RMS + windowed
@@ -915,6 +915,31 @@ export type ScopeActiveMode =  'trig'|
 /** Single-shot trigger captured and frozen until re-armed. */
 'single';
 
+/** Acquisition parameters chosen by a one-shot `auto_scale_scope` request. */
+export interface ScopeAutoScaleResult {
+  /** Fixed timebase in milliseconds when an audio-rate window was chosen. */
+  ms?: number
+  /** Musical division (`"beat"` or `"bar"`) when a tempo-synced window was chosen. */
+  division?: string
+  /**
+   * Trigger mode chosen by `AUTO`: `"trig"` for periodic audio, `"roll"` for
+   * slow/gate/aperiodic signals, or `None` when keeping a `SINGLE` capture.
+   */
+  triggerMode?: string
+  /** Trigger threshold in volts chosen when `trigger_mode` is `"trig"`. */
+  triggerThreshold?: number
+  /**
+   * Observed minimum voltage across the group's recent ring history (or held
+   * `SINGLE` capture) for accurate one-shot auto-range fitting.
+   */
+  rangeMin?: number
+  /**
+   * Observed maximum voltage across the group's recent ring history (or held
+   * `SINGLE` capture) for accurate one-shot auto-range fitting.
+   */
+  rangeMax?: number
+}
+
 export interface ScopeBufferKey {
   moduleId: string
   portName: string
@@ -940,10 +965,8 @@ export interface ScopeLane {
   side?: number
 }
 
-export type ScopeMode =  'Wait'|
-'Roll'|
-/** Continuous rising-edge trigger at the configured threshold. */
-'Auto'|
+export type ScopeMode = /** Continuous rising-edge trigger at the configured threshold. */
+'Trig'|
 /** Single-shot trigger: captures one frame on the next rising crossing| then holds. */
 'Single';
 
@@ -960,26 +983,27 @@ export interface ScopeStats {
   min: number
   max: number
   peakToPeak: number
-  readOffset: number
+  /** Monotonic count of full-rate samples written to this scope's ring buffer. */
+  writtenSamples: number
   /**
-   * How far, in buffer samples, the trigger crossing lies before the first
-   * sample (0 to 1); 0 for an untriggered scope. Drawing each sample this
-   * much later pins the crossing to the same spot every frame.
+   * How far, in display columns, the trigger crossing lies before sample 0
+   * (in `[0, 1)`); 0 for rolling scopes. Drawing each sample this much later
+   * pins the crossing to the same spot every frame.
    */
   triggerOffset: number
   /** Effective displayed duration of this frame, in milliseconds. */
   msPerFrame: number
-  /** Number of samples from the 1024-sample buffer spanning the displayed window. */
+  /** Number of display columns (up to 1024) spanning the displayed window. */
   displaySamples: number
   /** First display column (`0..=display_samples`) holding real recorded samples. */
   validStart: number
   /** Exclusive end display column (`valid_start..=display_samples`) holding real recorded samples. */
   validEnd: number
-  /** Whether the scope is currently phase-locked, rolling, or waiting. */
+  /** Whether the scope is currently phase-locked, rolling, waiting, armed, or held. */
   activeMode: ScopeActiveMode
   /** Active trigger threshold in volts when triggered. */
   triggerLevel?: number
-  /** Estimated fundamental frequency in Hz when periodic and locked. */
+  /** Estimated fundamental frequency in Hz when periodic and active. */
   detectedHz?: number
   /**
    * Named chord across lanes of a multi-lane `.scope()` (in mini-notation,
@@ -992,35 +1016,10 @@ export interface ScopeStats {
   outputType: OutputType
   /** Musical division label when the timebase is tempo-synced (e.g. `"1 bar"`). */
   timebaseLabel?: string
-  /** Per-bucket minimum values when decimated (`skip_rate > 0`). */
+  /** Per-column minimum values when decimated (`window_samples > display_samples`). */
   envelopeMin?: Float32Array
-  /** Per-bucket maximum values when decimated (`skip_rate > 0`). */
+  /** Per-column maximum values when decimated (`window_samples > display_samples`). */
   envelopeMax?: Float32Array
-}
-
-/** Acquisition parameters chosen by a one-shot `auto_fit_scope_timebase` request. */
-export interface ScopeTimebaseResult {
-  /** Fixed timebase in milliseconds when an audio-rate window was chosen. */
-  ms?: number
-  /** Musical division (`"beat"` or `"bar"`) when a tempo-synced window was chosen. */
-  division?: string
-  /**
-   * Trigger mode chosen by `AUTO`: `"trig"` for periodic audio, `"roll"` for
-   * slow/gate/aperiodic signals, or `None` when keeping a `SINGLE` capture.
-   */
-  triggerMode?: string
-  /** Trigger threshold in volts chosen when `trigger_mode` is `"trig"`. */
-  triggerThreshold?: number
-  /**
-   * Observed minimum voltage across the group's recent ring history (or held
-   * `SINGLE` capture) for accurate one-shot auto-range fitting.
-   */
-  rangeMin?: number
-  /**
-   * Observed maximum voltage across the group's recent ring history (or held
-   * `SINGLE` capture) for accurate one-shot auto-range fitting.
-   */
-  rangeMax?: number
 }
 
 export interface SignalParamSchema {

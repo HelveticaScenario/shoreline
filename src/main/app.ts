@@ -1335,8 +1335,8 @@ registerIPCHandler('SYNTH_SET_SCOPE_TIMEBASE', (keys, ms, division) =>
     synth.setScopeTimebase(keys, ms, division),
 );
 
-registerIPCHandler('SYNTH_AUTO_FIT_SCOPE_TIMEBASE', (keys) =>
-    synth.autoFitScopeTimebase(keys),
+registerIPCHandler('SYNTH_AUTO_SCALE_SCOPE', (keys) =>
+    synth.autoScaleScope(keys),
 );
 
 registerIPCHandler('SYNTH_SET_SCOPE_TRIGGER_SOURCE', (keys, master) =>

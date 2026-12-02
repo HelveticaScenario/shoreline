@@ -708,8 +708,10 @@ fn safety_clip(x: f32) -> f32 {
 }
 
 pub(crate) use crate::scope_buffer::ScopeBuffer;
-use crate::scope_buffer::{MasterStep, auto_fit_group_timebase};
-use modular_core::types::{ScopeStats, ScopeTimebaseResult};
+use crate::scope_buffer::{
+    MasterStep, align_group_followers, apply_auto_scale_group, prepare_auto_scale_group,
+};
+use modular_core::types::{ScopeAutoScaleResult, ScopeStats};
 
 /// All buffer keys belonging to a single multi-lane `.scope()` call, used on
 /// the audio thread to lock every trace to one master lane's trigger crossings.
@@ -717,6 +719,12 @@ use modular_core::types::{ScopeStats, ScopeTimebaseResult};
 pub(crate) struct ScopeGroup {
     pub keys: Vec<ScopeBufferKey>,
     pub master: Option<ScopeBufferKey>,
+}
+
+impl ScopeGroup {
+    fn matches(&self, keys: &[ScopeBufferKey]) -> bool {
+        keys.len() == self.keys.len() && keys.iter().all(|k| self.keys.contains(k))
+    }
 }
 
 /// Convert a detected audio frequency (Hz) to the nearest MIDI note number
@@ -830,23 +838,68 @@ impl ScopeStash {
         self.len = n;
     }
 
-    /// Push whatever was stashed into `scopes`, which the caller holds locked.
-    /// If samples were lost outright, every buffer resyncs instead.
-    pub(crate) fn settle(&mut self, scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>) {
+    /// Push whatever was stashed into `scopes`, which the caller holds locked,
+    /// preserving master/follower lockstep across `groups`. If samples were
+    /// lost outright, every buffer resyncs instead.
+    pub(crate) fn settle(
+        &mut self,
+        scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
+        groups: &[ScopeGroup],
+    ) {
         if std::mem::take(&mut self.overflowed) {
             for buffer in scopes.values_mut() {
                 buffer.resync();
             }
         } else if self.len > 0 {
+            let mut steps = [MasterStep::Waiting; 256];
+            for group in groups {
+                let Some(ref master_key) = group.master else {
+                    continue;
+                };
+                let Some(master_idx) = self.taps.iter().position(|k| k == master_key) else {
+                    continue;
+                };
+                let master_samples = &self.samples
+                    [master_idx * self.block_size..master_idx * self.block_size + self.len];
+                let mut pos = 0;
+                while pos < self.len {
+                    let chunk_end = self.len.min(pos + steps.len());
+                    let Some(master_buf) = scopes.get_mut(master_key) else {
+                        break;
+                    };
+                    for (j, &v) in master_samples[pos..chunk_end].iter().enumerate() {
+                        steps[j] = master_buf.push_as_master(v);
+                    }
+                    for key in &group.keys {
+                        if key == master_key {
+                            continue;
+                        }
+                        if let Some(idx) = self.taps.iter().position(|k| k == key)
+                            && let Some(buf) = scopes.get_mut(key)
+                        {
+                            let slice = &self.samples
+                                [idx * self.block_size + pos..idx * self.block_size + chunk_end];
+                            for (j, &v) in slice.iter().enumerate() {
+                                buf.push_as_follower(v, steps[j]);
+                            }
+                        }
+                    }
+                    pos = chunk_end;
+                }
+            }
             for (key, stashed) in self
                 .taps
                 .iter()
                 .zip(self.samples.chunks_exact(self.block_size))
             {
+                let handled = groups
+                    .iter()
+                    .any(|g| g.master.is_some() && g.keys.contains(key));
+                if handled {
+                    continue;
+                }
                 if let Some(buffer) = scopes.get_mut(key) {
-                    for &v in &stashed[..self.len] {
-                        buffer.push(v);
-                    }
+                    buffer.push_block(0..self.len, |i| stashed[i]);
                 }
             }
         }
@@ -1092,14 +1145,25 @@ mod scope_buffer_tests {
         let signal = |n: usize| 3.0 * (n as f32 * 0.013).sin();
         for trigger in [
             None,
-            Some((500, ScopeMode::Wait)),
-            Some((500, ScopeMode::Roll)),
+            Some((500, ScopeMode::Trig)),
+            Some((500, ScopeMode::Single)),
         ] {
             for ms_per_frame in [10, 100] {
-                let mut per_sample = ScopeBuffer::new(ms_per_frame, trigger, sample_rate);
-                let mut per_block = ScopeBuffer::new(ms_per_frame, trigger, sample_rate);
-                // Uneven block lengths so blocks straddle the buffer wrap
-                // and the skip counter's period.
+                let mut per_sample = ScopeBuffer::new_with_options(
+                    ms_per_frame,
+                    trigger,
+                    None,
+                    modular_core::types::OutputType::Cv,
+                    sample_rate,
+                );
+                let mut per_block = ScopeBuffer::new_with_options(
+                    ms_per_frame,
+                    trigger,
+                    None,
+                    modular_core::types::OutputType::Cv,
+                    sample_rate,
+                );
+                // Uneven block lengths so blocks straddle the ring wraparound.
                 let mut start = 0;
                 for len in [1, 256, 77, 1024, 513, 3, 2048]
                     .into_iter()
@@ -1611,44 +1675,38 @@ impl AudioState {
         entries
     }
 
+    fn find_group_master(&self, keys: &[ScopeBufferKey]) -> Option<ScopeBufferKey> {
+        self.scope_groups
+            .lock()
+            .iter()
+            .find_map(|g| g.matches(keys).then(|| g.master.clone()).flatten())
+    }
+
     pub(crate) fn set_scope_trigger_mode(&self, keys: &[ScopeBufferKey], mode: &str) {
+        let master = self.find_group_master(keys);
         let mut scope_collection = self.scope_collection.lock();
         for key in keys {
             if let Some(buffer) = scope_collection.get_mut(key) {
                 buffer.set_trigger_mode(mode);
             }
         }
+        if mode == "trig"
+            && let Some(master_key) = master.as_ref()
+        {
+            align_group_followers(keys, Some(master_key), &mut scope_collection);
+        }
     }
 
     pub(crate) fn set_scope_trigger_threshold(&self, keys: &[ScopeBufferKey], threshold: f64) {
-        let master = self.scope_groups.lock().iter().find_map(|g| {
-            (keys.len() == g.keys.len() && keys.iter().all(|k| g.keys.contains(k)))
-                .then(|| g.master.clone())
-                .flatten()
-        });
+        let master = self.find_group_master(keys);
         let mut scope_collection = self.scope_collection.lock();
+        for key in keys {
+            if let Some(buffer) = scope_collection.get_mut(key) {
+                buffer.set_trigger_threshold(threshold as f32);
+            }
+        }
         if let Some(master_key) = master.as_ref() {
-            if let Some(master_buf) = scope_collection.get_mut(master_key) {
-                master_buf.set_trigger_threshold(threshold as f32);
-            }
-            let master_info = scope_collection
-                .get_mut(master_key)
-                .and_then(|buf| buf.latest_trigger_age_and_offset());
-            for key in keys {
-                if key == master_key {
-                    continue;
-                }
-                if let Some(buf) = scope_collection.get_mut(key) {
-                    buf.set_trigger_threshold(threshold as f32);
-                    buf.sync_trigger_role_from_ring(master_info);
-                }
-            }
-        } else {
-            for key in keys {
-                if let Some(buffer) = scope_collection.get_mut(key) {
-                    buffer.set_trigger_threshold(threshold as f32);
-                }
-            }
+            align_group_followers(keys, Some(master_key), &mut scope_collection);
         }
     }
 
@@ -1658,22 +1716,29 @@ impl AudioState {
         ms: Option<f64>,
         division: Option<&str>,
     ) {
+        let master = self.find_group_master(keys);
         let mut scope_collection = self.scope_collection.lock();
         for key in keys {
             if let Some(buffer) = scope_collection.get_mut(key) {
                 buffer.set_timebase_override(ms.map(|v| v as f32), division);
             }
         }
+        if let Some(master_key) = master.as_ref() {
+            align_group_followers(keys, Some(master_key), &mut scope_collection);
+        }
     }
 
-    pub(crate) fn auto_fit_scope_timebase(&self, keys: &[ScopeBufferKey]) -> ScopeTimebaseResult {
-        let master = self.scope_groups.lock().iter().find_map(|g| {
-            (keys.len() == g.keys.len() && keys.iter().all(|k| g.keys.contains(k)))
-                .then(|| g.master.clone())
-                .flatten()
-        });
+    pub(crate) fn auto_scale_scope(&self, keys: &[ScopeBufferKey]) -> ScopeAutoScaleResult {
+        let master = self.find_group_master(keys);
+        // Snapshot slices under a brief lock, run YIN analysis completely
+        // off-lock so the audio thread never stalls, then apply under a brief lock.
+        let work = {
+            let scope_collection = self.scope_collection.lock();
+            prepare_auto_scale_group(keys, master.as_ref(), &scope_collection)
+        };
+        let plan = work.compute();
         let mut scope_collection = self.scope_collection.lock();
-        auto_fit_group_timebase(keys, master.as_ref(), &mut scope_collection)
+        apply_auto_scale_group(keys, master.as_ref(), plan, &mut scope_collection)
     }
 
     pub(crate) fn set_scope_trigger_source(
@@ -1684,7 +1749,7 @@ impl AudioState {
         {
             let mut groups = self.scope_groups.lock();
             for group in groups.iter_mut() {
-                if keys.len() == group.keys.len() && keys.iter().all(|k| group.keys.contains(k)) {
+                if group.matches(keys) {
                     group.master = master.clone();
                     break;
                 }
@@ -1693,25 +1758,7 @@ impl AudioState {
         // Align followers immediately from the existing full-rate rings so
         // changing the trigger source updates the display even while paused.
         let mut scope_collection = self.scope_collection.lock();
-        if let Some(master_key) = master.as_ref() {
-            let master_info = scope_collection
-                .get_mut(master_key)
-                .and_then(|buf| buf.latest_trigger_age_and_offset());
-            for key in keys {
-                if key == master_key {
-                    continue;
-                }
-                if let Some(buf) = scope_collection.get_mut(key) {
-                    buf.sync_trigger_role_from_ring(master_info);
-                }
-            }
-        } else {
-            for key in keys {
-                if let Some(buf) = scope_collection.get_mut(key) {
-                    buf.sync_trigger_role_from_ring(None);
-                }
-            }
-        }
+        align_group_followers(keys, master.as_ref(), &mut scope_collection);
     }
 
     /// Snapshot every VU meter's current levels, resetting each peak window.
@@ -1847,10 +1894,9 @@ impl AudioState {
         let output_types = modular_core::dsp::output_types();
         let mut scope_groups_next: Vec<ScopeGroup> = Vec::new();
         for scope in &scopes {
-            let group_keys: Vec<ScopeBufferKey> = scope
-                .lanes
-                .iter()
-                .map(|lane| ScopeBufferKey {
+            let mut group_keys: Vec<ScopeBufferKey> = Vec::with_capacity(scope.lanes.len());
+            for lane in &scope.lanes {
+                let key = ScopeBufferKey {
                     module_id: lane.module_id.clone(),
                     port_name: lane.port_name.clone(),
                     lane: lane.lane,
@@ -1859,9 +1905,12 @@ impl AudioState {
                     trigger_threshold: scope.trigger_threshold,
                     timebase_division: scope.timebase_division.clone(),
                     trigger_source: scope.trigger_source.clone(),
-                })
-                .collect();
-            if group_keys.len() >= 2 {
+                };
+                if !group_keys.contains(&key) {
+                    group_keys.push(key);
+                }
+            }
+            if group_keys.len() >= 2 && !scope_groups_next.iter().any(|g| g.matches(&group_keys)) {
                 let master = scope.trigger_source.as_ref().and_then(|src| {
                     group_keys
                         .iter()
@@ -2031,10 +2080,11 @@ impl AudioState {
             self.block_size,
         )
         .map_err(napi::Error::from_reason)?;
-        let scope_taps = update
+        let scope_taps: Vec<(&str, &str)> = update
             .scope_next
             .keys()
-            .map(|key| (key.module_id.as_str(), key.port_name.as_str()));
+            .map(|key| (key.module_id.as_str(), key.port_name.as_str()))
+            .collect();
         let meter_taps = update.vu_next.iter().flat_map(|meter| {
             std::iter::once((meter.module_id.as_str(), meter.port_name.as_str())).chain(
                 meter
@@ -2043,9 +2093,13 @@ impl AudioState {
                     .map(|src| (src.module_id.as_str(), src.port_name.as_str())),
             )
         });
+        update.new_patch.settle_connections(
+            &mut settlement,
+            scope_taps.iter().copied().chain(meter_taps),
+        );
         update
             .new_patch
-            .settle_connections(&mut settlement, scope_taps.chain(meter_taps));
+            .store_bounds_for_taps(&mut settlement, scope_taps);
         // Recorded before the update is sent, so a module rebuilt from here
         // on settles as this patch did, and taken back if the send fails.
         self.patch_settlements.lock().push((
@@ -2588,17 +2642,36 @@ impl AudioProcessor {
         self.rebuild_process_order_ptrs();
 
         // Swap in the complete new scope membership built on the main thread.
-        // A key also present in the live map first takes over that buffer's
-        // state (`mem::swap` in place — no allocation), so an unchanged
-        // scope's display stays continuous across the swap. The displaced map
-        // — removed keys' buffers plus the unused fresh ones — rides the husk
-        // back for main-thread drop.
+        // Lock `scope_groups` before `scope_collection` consistently to avoid
+        // lock-order inversions. Carried-over keys (including module ID remaps
+        // tracked in `previous_ids`) swap their live buffers in place (no
+        // allocation), and live UI-selected group masters survive unrelated
+        // patch edits. Displaced maps ride the husk back for main-thread drop.
         {
+            let mut scope_groups = self.scope_groups.lock();
             let mut scope_collection = self.scope_collection.lock();
-            // Samples stashed against the outgoing membership land first.
-            self.scope_stash.settle(&mut scope_collection);
+            // Samples stashed against the outgoing membership land first in lockstep.
+            self.scope_stash
+                .settle(&mut scope_collection, &scope_groups);
             for (key, buffer) in update.scope_next.iter_mut() {
                 if let Some(live) = scope_collection.get_mut(key) {
+                    std::mem::swap(buffer, live);
+                    continue;
+                }
+                if let Some(prev_mod) = previous_ids.previous(&key.module_id)
+                    && prev_mod != key.module_id
+                    && let Some((_, live)) = scope_collection.iter_mut().find(|(k, b)| {
+                        b.total_written > 0
+                            && k.module_id == prev_mod
+                            && k.port_name == key.port_name
+                            && k.lane == key.lane
+                            && k.side == key.side
+                            && k.ms_per_frame == key.ms_per_frame
+                            && k.trigger_threshold == key.trigger_threshold
+                            && k.timebase_division == key.timebase_division
+                            && k.trigger_source == key.trigger_source
+                    })
+                {
                     std::mem::swap(buffer, live);
                 }
             }
@@ -2609,9 +2682,11 @@ impl AudioProcessor {
                 if buffer.total_written > 0 {
                     continue;
                 }
+                let prev_mod = previous_ids.previous(&key.module_id);
                 if let Some((prev_key, prev_buf)) = scope_collection.iter_mut().find(|(k, b)| {
                     b.total_written > 0
-                        && k.module_id == key.module_id
+                        && (k.module_id == key.module_id
+                            || prev_mod.is_some_and(|pm| k.module_id == pm))
                         && k.port_name == key.port_name
                         && k.lane == key.lane
                         && k.side == key.side
@@ -2620,10 +2695,19 @@ impl AudioProcessor {
                     buffer.transfer_history_from(prev_buf, preserve_capture);
                 }
             }
+            // Preserve live UI-selected trigger master on unchanged scope groups
+            // (zero allocation via `mem::swap`).
+            for next_group in update.scope_groups_next.iter_mut() {
+                if next_group.master.is_none()
+                    && let Some(live_group) = scope_groups
+                        .iter_mut()
+                        .find(|g| g.matches(&next_group.keys))
+                    && live_group.master.is_some()
+                {
+                    std::mem::swap(&mut next_group.master, &mut live_group.master);
+                }
+            }
             std::mem::swap(&mut *scope_collection, &mut update.scope_next);
-        }
-        {
-            let mut scope_groups = self.scope_groups.lock();
             std::mem::swap(&mut *scope_groups, &mut update.scope_groups_next);
         }
         std::mem::swap(&mut self.scope_stash, &mut update.scope_stash_next);
@@ -2793,106 +2877,104 @@ impl AudioProcessor {
         let bpm = self.transport_meter.read_bpm() as f32;
         let beats_per_bar = self.transport_meter.snapshot().time_sig_numerator;
         let last_slot = range.end - 1;
-        match self.scope_collection.try_lock() {
-            Some(mut scopes) => {
-                self.scope_stash.settle(&mut scopes);
-                let groups_guard = self.scope_groups.try_lock();
-                if let Some(ref groups) = groups_guard {
-                    let mut steps = [MasterStep::Waiting; 256];
-                    for group in groups.iter() {
-                        let Some(ref master_key) = group.master else {
-                            continue;
-                        };
-                        let mut pos = range.start;
-                        while pos < range.end {
-                            let chunk_end = range.end.min(pos + steps.len());
-                            let mut master_ok = false;
-                            if let Some(master_buf) = scopes.get_mut(master_key)
-                                && let Some(tap) = Tap::resolve(
-                                    sampleables,
-                                    &master_key.module_id,
-                                    &master_key.port_name,
-                                    master_key.lane as usize,
-                                    master_key.side.unwrap_or(0) as usize,
-                                )
-                            {
-                                master_buf.set_transport(bpm, beats_per_bar);
-                                master_buf.set_bounds(Tap::resolve_bounds(
-                                    sampleables,
-                                    &master_key.module_id,
-                                    &master_key.port_name,
-                                    master_key.lane as usize,
-                                    master_key.side.unwrap_or(0) as usize,
-                                    last_slot,
-                                ));
-                                for (j, i) in (pos..chunk_end).enumerate() {
-                                    steps[j] = master_buf.push_as_master(tap.get(i));
-                                }
-                                master_ok = true;
+        fn prepare_tap<'a>(
+            sampleables: &'a HashMap<String, Box<dyn modular_core::Sampleable>>,
+            key: &'a ScopeBufferKey,
+            buf: &mut ScopeBuffer,
+            bpm: f32,
+            beats_per_bar: u32,
+            last_slot: usize,
+        ) -> Option<Tap<'a>> {
+            let tap = Tap::resolve(
+                sampleables,
+                &key.module_id,
+                &key.port_name,
+                key.lane as usize,
+                key.side.unwrap_or(0) as usize,
+            )?;
+            buf.set_transport(bpm, beats_per_bar);
+            buf.set_bounds(Tap::resolve_bounds(
+                sampleables,
+                &key.module_id,
+                &key.port_name,
+                key.lane as usize,
+                key.side.unwrap_or(0) as usize,
+                last_slot,
+            ));
+            Some(tap)
+        }
+
+        // Acquire both scope locks non-blockingly so master/follower groups
+        // never fall through to unaligned per-lane pushing on contention.
+        match (
+            self.scope_groups.try_lock(),
+            self.scope_collection.try_lock(),
+        ) {
+            (Some(groups), Some(mut scopes)) => {
+                self.scope_stash.settle(&mut scopes, &groups);
+                let mut steps = [MasterStep::Waiting; 256];
+                for group in groups.iter() {
+                    let Some(ref master_key) = group.master else {
+                        continue;
+                    };
+                    let mut pos = range.start;
+                    while pos < range.end {
+                        let chunk_end = range.end.min(pos + steps.len());
+                        let mut master_ok = false;
+                        if let Some(master_buf) = scopes.get_mut(master_key)
+                            && let Some(tap) = prepare_tap(
+                                sampleables,
+                                master_key,
+                                master_buf,
+                                bpm,
+                                beats_per_bar,
+                                last_slot,
+                            )
+                        {
+                            for (j, i) in (pos..chunk_end).enumerate() {
+                                steps[j] = master_buf.push_as_master(tap.get(i));
                             }
-                            if master_ok {
-                                for key in &group.keys {
-                                    if key == master_key {
-                                        continue;
-                                    }
-                                    if let Some(buf) = scopes.get_mut(key)
-                                        && let Some(tap) = Tap::resolve(
-                                            sampleables,
-                                            &key.module_id,
-                                            &key.port_name,
-                                            key.lane as usize,
-                                            key.side.unwrap_or(0) as usize,
-                                        )
-                                    {
-                                        buf.set_transport(bpm, beats_per_bar);
-                                        buf.set_bounds(Tap::resolve_bounds(
-                                            sampleables,
-                                            &key.module_id,
-                                            &key.port_name,
-                                            key.lane as usize,
-                                            key.side.unwrap_or(0) as usize,
-                                            last_slot,
-                                        ));
-                                        for (j, i) in (pos..chunk_end).enumerate() {
-                                            buf.push_as_follower(tap.get(i), steps[j]);
-                                        }
-                                    }
-                                }
-                            }
-                            pos = chunk_end;
+                            master_ok = true;
                         }
+                        if master_ok {
+                            for key in &group.keys {
+                                if key == master_key {
+                                    continue;
+                                }
+                                if let Some(buf) = scopes.get_mut(key)
+                                    && let Some(tap) = prepare_tap(
+                                        sampleables,
+                                        key,
+                                        buf,
+                                        bpm,
+                                        beats_per_bar,
+                                        last_slot,
+                                    )
+                                {
+                                    for (j, i) in (pos..chunk_end).enumerate() {
+                                        buf.push_as_follower(tap.get(i), steps[j]);
+                                    }
+                                }
+                            }
+                        }
+                        pos = chunk_end;
                     }
                 }
                 for (key, buffer) in scopes.iter_mut() {
-                    let handled_by_master_group = groups_guard.as_ref().is_some_and(|groups| {
-                        groups
-                            .iter()
-                            .any(|g| g.master.is_some() && g.keys.contains(key))
-                    });
+                    let handled_by_master_group = groups
+                        .iter()
+                        .any(|g| g.master.is_some() && g.keys.contains(key));
                     if handled_by_master_group {
                         continue;
                     }
-                    if let Some(tap) = Tap::resolve(
-                        sampleables,
-                        &key.module_id,
-                        &key.port_name,
-                        key.lane as usize,
-                        key.side.unwrap_or(0) as usize,
-                    ) {
-                        buffer.set_transport(bpm, beats_per_bar);
-                        buffer.set_bounds(Tap::resolve_bounds(
-                            sampleables,
-                            &key.module_id,
-                            &key.port_name,
-                            key.lane as usize,
-                            key.side.unwrap_or(0) as usize,
-                            last_slot,
-                        ));
+                    if let Some(tap) =
+                        prepare_tap(sampleables, key, buffer, bpm, beats_per_bar, last_slot)
+                    {
                         buffer.push_block(range.clone(), |i| tap.get(i));
                     }
                 }
             }
-            None => self.scope_stash.stash(range.clone(), |key, i| {
+            _ => self.scope_stash.stash(range.clone(), |key, i| {
                 Tap::resolve(
                     sampleables,
                     &key.module_id,
@@ -5318,13 +5400,21 @@ mod tests {
     // Scope buffer tests
     // ============================================================================
 
+    fn test_scope(
+        ms_per_frame: u32,
+        trigger: Option<(i32, ScopeMode)>,
+        sample_rate: f32,
+    ) -> ScopeBuffer {
+        ScopeBuffer::new_with_options(ms_per_frame, trigger, None, OutputType::Cv, sample_rate)
+    }
+
     #[test]
     fn triggered_scope_capture_never_spans_a_sample_gap() {
         // 523 Hz at 48 kHz moves at most ~0.35 V per sample at 5 V amplitude.
         let sample_rate = 48_000.0;
         let freq = 523.25;
         let max_step = 0.5;
-        let mut scope = ScopeBuffer::new(0, Some((0, ScopeMode::Wait)), sample_rate);
+        let mut scope = test_scope(21, Some((0, ScopeMode::Trig)), sample_rate);
         let mut checked = 0;
         let mut last_capture = None;
         let mut n: u64 = 0;
@@ -5364,11 +5454,11 @@ mod tests {
     #[test]
     fn a_stashed_block_leaves_the_capture_as_if_never_missed() {
         let key = scope_key("osc");
-        let mut reference = ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0);
+        let mut reference = test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0);
         let mut scopes = HashMap::new();
         scopes.insert(
             key.clone(),
-            ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0),
+            test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0),
         );
         let mut stash = ScopeStash::new(vec![key.clone()], 128);
         let mut n: u64 = 0;
@@ -5381,7 +5471,7 @@ mod tests {
             if block % 5 == 2 {
                 stash.stash(0..128, |_, i| Some(sine_at(start + i as u64, 261.6)));
             } else {
-                stash.settle(&mut scopes);
+                stash.settle(&mut scopes, &[]);
                 let buffer = scopes.get_mut(&key).unwrap();
                 for i in 0..128 {
                     buffer.push(sine_at(start + i, 261.6));
@@ -5389,7 +5479,7 @@ mod tests {
             }
             n += 128;
         }
-        stash.settle(&mut scopes);
+        stash.settle(&mut scopes, &[]);
         let buffer = &scopes[&key];
         assert_eq!(buffer.total_written, reference.total_written);
         assert_eq!(buffer.completed_capture, reference.completed_capture);
@@ -5406,7 +5496,7 @@ mod tests {
         let mut scopes = HashMap::new();
         scopes.insert(
             key.clone(),
-            ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0),
+            test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0),
         );
         for n in 0..1_000 {
             scopes.get_mut(&key).unwrap().push(sine_at(n, 261.6));
@@ -5415,7 +5505,7 @@ mod tests {
         let mut stash = ScopeStash::new(vec![key.clone()], 128);
         stash.stash(0..128, |_, _| Some(0.0));
         stash.stash(0..128, |_, _| Some(0.0));
-        stash.settle(&mut scopes);
+        stash.settle(&mut scopes, &[]);
         assert!(
             !scopes[&key].is_recording(),
             "the capture spanning the gap is abandoned"
@@ -5424,7 +5514,7 @@ mod tests {
 
     #[test]
     fn resync_rearms_on_the_first_real_crossing() {
-        let mut scope = ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0);
+        let mut scope = test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0);
         scope.resync();
         // The first sample after the gap is below the threshold: it only seeds.
         scope.push(-1.0);
@@ -5438,7 +5528,7 @@ mod tests {
 
     #[test]
     fn a_new_buffer_waits_for_a_crossing() {
-        let mut scope = ScopeBuffer::new(500, Some((0, ScopeMode::Wait)), 48_000.0);
+        let mut scope = test_scope(500, Some((0, ScopeMode::Trig)), 48_000.0);
         scope.push(3.0);
         assert!(
             !scope.is_recording(),
@@ -5455,7 +5545,7 @@ mod tests {
         // capture's first sample lands at a different phase after the crossing.
         let sample_rate = 48_000.0;
         let freq = 4186.0;
-        let mut scope = ScopeBuffer::new(0, Some((0, ScopeMode::Wait)), sample_rate);
+        let mut scope = test_scope(21, Some((0, ScopeMode::Trig)), sample_rate);
         let mut last_capture = scope.completed_capture;
         let mut offsets = Vec::new();
         for n in 0..200_000u32 {
@@ -5509,7 +5599,7 @@ mod tests {
                 min: -5.0,
                 max: 5.0,
                 peak_to_peak: 10.0,
-                read_offset: 0,
+                written_samples: 960.0,
                 trigger_offset: 0.0,
                 ms_per_frame: 20.0,
                 display_samples: 960,
@@ -5581,10 +5671,10 @@ mod tests {
 
         let mut u1 = PatchUpdate::default();
         u1.scope_next
-            .insert(key1.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .insert(key1.clone(), test_scope(100, None, 44_100.0));
         let mut u2 = PatchUpdate::default();
         u2.scope_next
-            .insert(key2.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .insert(key2.clone(), test_scope(100, None, 44_100.0));
 
         processor.apply_patch_update(Box::new(u1), 0);
         processor.apply_patch_update(Box::new(u2), 0);
@@ -5609,7 +5699,7 @@ mod tests {
 
         let mut u1 = PatchUpdate::default();
         u1.scope_next
-            .insert(kept.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .insert(kept.clone(), test_scope(100, None, 44_100.0));
         processor.apply_patch_update(Box::new(u1), 0);
         processor
             .scope_collection
@@ -5620,15 +5710,17 @@ mod tests {
 
         let mut u2 = PatchUpdate::default();
         u2.scope_next
-            .insert(kept.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .insert(kept.clone(), test_scope(100, None, 44_100.0));
         u2.scope_next
-            .insert(added.clone(), ScopeBuffer::new(100, None, 44_100.0));
+            .insert(added.clone(), test_scope(100, None, 44_100.0));
         processor.apply_patch_update(Box::new(u2), 0);
 
         let collection = processor.scope_collection.lock();
         let (buf, stats) = collection.get(&kept).unwrap().snapshot_work().finish();
+        assert_eq!(stats.written_samples, 1.0);
         assert_eq!(
-            buf[stats.read_offset as usize], 0.75,
+            buf[buf.len() - 1],
+            0.75,
             "a kept scope's buffer state survives the swap"
         );
         assert!(collection.contains_key(&added));
@@ -5754,14 +5846,14 @@ mod tests {
         let keys = [
             key("blk", 1, None),
             key("smp", 0, None),
-            key("blk", 0, Some((0, ScopeMode::Wait))),
+            key("blk", 0, Some((0, ScopeMode::Trig))),
         ];
         let new_scopes = || -> HashMap<ScopeBufferKey, ScopeBuffer> {
             keys.iter()
                 .map(|k| {
                     (
                         k.clone(),
-                        ScopeBuffer::new(k.ms_per_frame, k.trigger_threshold, SR),
+                        test_scope(k.ms_per_frame, k.trigger_threshold, SR),
                     )
                 })
                 .collect()

@@ -6,7 +6,7 @@ import { hzToVolts, voltsToNoteName } from '../../shared/dsl/sliderUnits';
 
 export const SCOPE_RANGE_STEPS = [0.25, 0.5, 1, 2, 5, 10, 20, 50] as const;
 
-const SNAP_RANGE_STEPS = [0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
+const SNAP_RANGE_STEPS: readonly number[] = [...SCOPE_RANGE_STEPS, 100, 200];
 
 function snapStep(peak: number): number {
     const p = Math.max(0, peak);
@@ -26,9 +26,9 @@ export interface ScopeRangeFitInput {
 }
 
 /**
- * Compute a clean snapped `[min, max]` voltage range for the one-shot `Fit`
- * button from the live signal's observed extremes (falling back to settled
- * bounds or standard modular defaults when silent).
+ * Compute a clean snapped `[min, max]` voltage range for the one-shot `Auto`
+ * button from the signal's observed extremes (falling back to settled bounds
+ * or standard modular defaults when silent).
  */
 export function computeAutoRange(input: ScopeRangeFitInput): [number, number] {
     const { min, max, bounds, isGateOrTrig } = input;
@@ -116,15 +116,12 @@ export function formatTimebase(ms: number, label?: string | null): string {
     return `${Math.round(ms)} ms`;
 }
 
-/** Format a legend voltage tick compactly (`5v`, `0.5v`, `0.25v`, `0v`). */
+/** Format a legend voltage tick compactly (`5.0v`, `0.5v`, `0.25v`, `0v`). */
 export function formatVoltageTick(v: number): string {
     if (Math.abs(v) < 1e-6) {
         return '0v';
     }
     const abs = Math.abs(v);
-    if (abs >= 10 || Math.abs(v - Math.round(v)) < 1e-4) {
-        return `${v.toFixed(Math.abs(v - Math.round(v)) < 1e-4 ? 1 : 1)}v`;
-    }
     if (abs < 0.5) {
         return `${v.toFixed(2)}v`;
     }

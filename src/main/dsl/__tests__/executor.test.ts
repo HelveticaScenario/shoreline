@@ -403,12 +403,12 @@ describe('chaining methods', () => {
         const autoTrig = firstScope(
             'out: $sine("C4").scope({ trigger: true })',
         );
-        expect(autoTrig.triggerThreshold).toEqual([0, 'Auto']);
+        expect(autoTrig.triggerThreshold).toEqual([0, 'Trig']);
 
         const pinnedTrig = firstScope(
             'out: $sine("C4").scope({ trigger: 0.5 })',
         );
-        expect(pinnedTrig.triggerThreshold).toEqual([500, 'Wait']);
+        expect(pinnedTrig.triggerThreshold).toEqual([500, 'Trig']);
         expect(pinnedTrig.msPerFrame).toBe(0);
         expect(pinnedTrig.rangeExplicit).toBeUndefined();
 

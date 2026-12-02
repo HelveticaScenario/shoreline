@@ -31,6 +31,69 @@ function median(values: readonly number[]): number {
 }
 
 /**
+ * Debounces a chord label against single-frame glitches and holds briefly
+ * across transient dropouts. Shared by the split header badge and overlaid
+ * per-pane signal readout.
+ */
+export class ScopeChordStabilizer {
+    private displayed: string | null = null;
+    private lastPublishMs = -Infinity;
+    private lastSeenMs = -Infinity;
+    private pending: string | null = null;
+    private pendingCount = 0;
+
+    update(
+        chordName: string | null,
+        nowMs: number,
+        immediate = false,
+    ): string | null {
+        if (chordName) {
+            this.lastSeenMs = nowMs;
+            if (chordName === this.pending) {
+                this.pendingCount++;
+            } else {
+                this.pending = chordName;
+                this.pendingCount = 1;
+            }
+            const first = this.displayed === null;
+            const settled =
+                this.pendingCount >= 2 &&
+                nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS;
+            if (first || immediate || settled) {
+                this.displayed = chordName;
+                this.lastPublishMs = nowMs;
+            }
+            return this.displayed;
+        }
+
+        this.pending = null;
+        this.pendingCount = 0;
+        if (
+            !immediate &&
+            this.displayed !== null &&
+            nowMs - this.lastSeenMs < DROPOUT_HOLD_MS
+        ) {
+            return this.displayed;
+        }
+        if (
+            this.displayed !== null &&
+            (immediate || nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS)
+        ) {
+            this.displayed = null;
+            this.lastPublishMs = nowMs;
+        }
+        return this.displayed;
+    }
+
+    reset(): void {
+        this.displayed = null;
+        this.pending = null;
+        this.pendingCount = 0;
+        this.lastSeenMs = -Infinity;
+    }
+}
+
+/**
  * Stabilizes the per-scope frequency / note / chord readout so it stays calm
  * and readable instead of flickering at 60 fps:
  * - 5-sample median rejects single-frame octave glitches without smearing note jumps.
@@ -40,6 +103,7 @@ function median(values: readonly number[]): number {
  */
 export class ScopeSignalStabilizer {
     private readonly recentHz: number[] = [];
+    private readonly chord = new ScopeChordStabilizer();
     private displayedHz: number | null = null;
     private displayed: SignalReadoutDisplay = {
         state: 'unknown',
@@ -49,8 +113,6 @@ export class ScopeSignalStabilizer {
     private initialized = false;
     private lastPublishMs = -Infinity;
     private lastDetectedMs = -Infinity;
-    private pendingChord: string | null = null;
-    private pendingChordCount = 0;
 
     update(input: SignalReadoutInput, nowMs: number): SignalReadoutDisplay {
         // 1. Chord readout (overlaid multi-lane scopes).
@@ -58,30 +120,23 @@ export class ScopeSignalStabilizer {
             this.lastDetectedMs = nowMs;
             this.recentHz.length = 0;
             this.displayedHz = null;
-            if (input.chordName === this.pendingChord) {
-                this.pendingChordCount++;
-            } else {
-                this.pendingChord = input.chordName;
-                this.pendingChordCount = 1;
-            }
-            const shouldPublish =
-                !this.initialized ||
-                input.immediate ||
-                (this.pendingChordCount >= 2 &&
-                    nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS);
-            if (shouldPublish) {
+            const stableChord = this.chord.update(
+                input.chordName,
+                nowMs,
+                Boolean(input.immediate || !this.initialized),
+            );
+            if (stableChord) {
                 this.displayed = {
                     state: 'detected',
-                    text: input.chordName,
-                    title: `Detected chord: ${input.chordName}`,
+                    text: stableChord,
+                    title: `Detected chord: ${stableChord}`,
                 };
                 this.initialized = true;
                 this.lastPublishMs = nowMs;
             }
             return this.displayed;
         }
-        this.pendingChord = null;
-        this.pendingChordCount = 0;
+        this.chord.reset();
 
         // 2. Single-pitch readout.
         if (
@@ -90,6 +145,9 @@ export class ScopeSignalStabilizer {
             input.detectedHz > 0
         ) {
             this.lastDetectedMs = nowMs;
+            if (input.immediate) {
+                this.recentHz.length = 0;
+            }
             this.recentHz.push(input.detectedHz);
             if (this.recentHz.length > MEDIAN_WINDOW) {
                 this.recentHz.shift();
@@ -105,6 +163,7 @@ export class ScopeSignalStabilizer {
             if (due) {
                 const prev = this.displayedHz;
                 const withinDeadband =
+                    !input.immediate &&
                     prev !== null &&
                     Math.abs(medHz - prev) <=
                         Math.max(HZ_DEADBAND_ABS, prev * HZ_DEADBAND_RATIO);
@@ -145,56 +204,6 @@ export class ScopeSignalStabilizer {
                 title: '',
             };
             this.initialized = true;
-            this.lastPublishMs = nowMs;
-        }
-        return this.displayed;
-    }
-}
-
-/**
- * Stabilizes the split-scope header bar's chord badge against single-frame
- * glitches and rapid transition flicker.
- */
-export class ScopeChordStabilizer {
-    private displayed: string | null = null;
-    private lastPublishMs = -Infinity;
-    private lastSeenMs = -Infinity;
-    private pending: string | null = null;
-    private pendingCount = 0;
-
-    update(chordName: string | null, nowMs: number): string | null {
-        if (chordName) {
-            this.lastSeenMs = nowMs;
-            if (chordName === this.pending) {
-                this.pendingCount++;
-            } else {
-                this.pending = chordName;
-                this.pendingCount = 1;
-            }
-            const immediate = this.displayed === null;
-            const settled =
-                this.pendingCount >= 2 &&
-                nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS;
-            if (immediate || settled) {
-                this.displayed = chordName;
-                this.lastPublishMs = nowMs;
-            }
-            return this.displayed;
-        }
-
-        this.pending = null;
-        this.pendingCount = 0;
-        if (
-            this.displayed !== null &&
-            nowMs - this.lastSeenMs < DROPOUT_HOLD_MS
-        ) {
-            return this.displayed;
-        }
-        if (
-            this.displayed !== null &&
-            nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS
-        ) {
-            this.displayed = null;
             this.lastPublishMs = nowMs;
         }
         return this.displayed;

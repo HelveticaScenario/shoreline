@@ -8,6 +8,7 @@
     justify-content: flex-end;
     gap: 10px;
     padding: 0 8px;
+    overflow: hidden;
     box-sizing: border-box;
     background: color-mix(
         in srgb,
@@ -371,19 +372,19 @@
     gap: 3px;
 }
 
-.scope-mode-badge[data-trigger-role='source'] {
+.scope-mode-badge[data-mode='trig'][data-trigger-role='source'] {
     color: #e5b567;
     border-color: color-mix(in srgb, #e5b567 65%, transparent);
     background: color-mix(in srgb, #e5b567 14%, var(--bg-primary, #0a0a0a));
 }
 
-.scope-mode-badge[data-trigger-role='source']:hover {
+.scope-mode-badge[data-mode='trig'][data-trigger-role='source']:hover {
     color: #e5b567;
     border-color: color-mix(in srgb, #e5b567 90%, transparent);
     background: color-mix(in srgb, #e5b567 22%, var(--bg-primary, #0a0a0a));
 }
 
-.scope-mode-badge[data-trigger-role='follower'] {
+.scope-mode-badge[data-mode='trig'][data-trigger-role='follower'] {
     color: color-mix(
         in srgb,
         var(--accent-primary, #4ec9b0) 75%,
@@ -596,27 +597,6 @@
     text-align: center;
 }
 
-.scope-group-bar .scope-overlay-polarity[data-polarity='unipolar'] {
-    color: var(--accent-primary, #4ec9b0);
-    border-color: color-mix(
-        in srgb,
-        var(--accent-primary, #4ec9b0) 75%,
-        transparent
-    );
-    background-color: color-mix(
-        in srgb,
-        var(--accent-primary, #4ec9b0) 12%,
-        transparent
-    );
-}
-
-.scope-group-bar .scope-overlay-trigger[data-active='true'],
-.scope-group-bar .scope-overlay-single[data-active='true'] {
-    color: #e5b567;
-    border-color: color-mix(in srgb, #e5b567 75%, transparent);
-    background-color: color-mix(in srgb, #e5b567 12%, transparent);
-}
-
 .scope-group-bar .scope-overlay-rearm {
     min-width: 22px;
     padding: 0 5px;
@@ -649,7 +629,12 @@
     color: var(--accent-primary, #4ec9b0);
     border-color: color-mix(
         in srgb,
-        var(--accent-primary, #4ec9b0) 65%,
+        var(--accent-primary, #4ec9b0) 70%,
+        transparent
+    );
+    background-color: color-mix(
+        in srgb,
+        var(--accent-primary, #4ec9b0) 12%,
         transparent
     );
 }
@@ -657,7 +642,7 @@
 .scope-overlay-trigger[data-active='true'],
 .scope-overlay-single[data-active='true'] {
     color: #e5b567;
-    border-color: color-mix(in srgb, #e5b567 65%, transparent);
+    border-color: color-mix(in srgb, #e5b567 70%, transparent);
     background-color: color-mix(in srgb, #e5b567 12%, transparent);
 }
 
