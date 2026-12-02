@@ -136,14 +136,13 @@ export class ScopeSignalStabilizer {
             }
             return this.displayed;
         }
-        this.chord.reset();
-
         // 2. Single-pitch readout.
         if (
             input.detectedHz !== null &&
             Number.isFinite(input.detectedHz) &&
             input.detectedHz > 0
         ) {
+            this.chord.reset();
             this.lastDetectedMs = nowMs;
             if (input.immediate) {
                 this.recentHz.length = 0;
@@ -191,6 +190,7 @@ export class ScopeSignalStabilizer {
             return this.displayed;
         }
 
+        this.chord.reset();
         this.recentHz.length = 0;
         this.displayedHz = null;
         const due =

@@ -718,12 +718,134 @@ use modular_core::types::{ScopeAutoScaleResult, ScopeStats};
 #[derive(Debug, Clone)]
 pub(crate) struct ScopeGroup {
     pub keys: Vec<ScopeBufferKey>,
-    pub master: Option<ScopeBufferKey>,
+    /// Index into `keys` of the shared trigger master, or `None` for per-lane triggering.
+    pub master_idx: Option<usize>,
 }
 
 impl ScopeGroup {
+    fn master_key(&self) -> Option<&ScopeBufferKey> {
+        self.master_idx.and_then(|i| self.keys.get(i))
+    }
+
     fn matches(&self, keys: &[ScopeBufferKey]) -> bool {
         keys.len() == self.keys.len() && keys.iter().all(|k| self.keys.contains(k))
+    }
+}
+
+fn same_tap_as_prev(live: &ScopeBufferKey, next: &ScopeBufferKey, prev_mod: Option<&str>) -> bool {
+    (live.module_id == next.module_id || prev_mod.is_some_and(|pm| live.module_id == pm))
+        && live.port_name == next.port_name
+        && live.lane == next.lane
+        && live.side == next.side
+}
+
+fn trigger_source_matches_prev(
+    live: &Option<modular_core::types::ScopeLane>,
+    next: &Option<modular_core::types::ScopeLane>,
+    previous_ids: &TransferSourceIds<'_>,
+) -> bool {
+    match (live, next) {
+        (None, None) => true,
+        (Some(l), Some(n)) => {
+            let prev_src = previous_ids.previous(&n.module_id);
+            (l.module_id == n.module_id || prev_src.is_some_and(|pm| l.module_id == pm))
+                && l.port_name == n.port_name
+                && l.lane == n.lane
+                && l.side == n.side
+        }
+        _ => false,
+    }
+}
+
+/// How [`push_scopes_grouped`] asks its caller to feed one buffer over a sub-range.
+enum ScopePushMode<'a> {
+    Master(&'a mut [MasterStep]),
+    Follower(&'a [MasterStep]),
+    Standalone,
+}
+
+/// Push slots `range` into every scope buffer in `scopes`, driving grouped
+/// master/follower lanes in sample-exact lockstep in 256-sample chunks and
+/// falling back to standalone pushing if a group's master cannot be resolved.
+/// Prevents double-pushing keys shared across overlapping groups. Zero heap
+/// allocation (audio-thread safe).
+fn push_scopes_grouped(
+    scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
+    groups: &[ScopeGroup],
+    range: std::ops::Range<usize>,
+    mut drive: impl FnMut(
+        &ScopeBufferKey,
+        &mut ScopeBuffer,
+        std::ops::Range<usize>,
+        ScopePushMode<'_>,
+    ) -> bool,
+) {
+    const MAX_TRACKED_GROUPS: usize = 128;
+    let mut active_groups = [false; MAX_TRACKED_GROUPS];
+    let mut steps = [MasterStep::Waiting; 256];
+
+    let already_pushed = |key: &ScopeBufferKey, up_to: usize, active: &[bool]| {
+        groups[..up_to].iter().enumerate().any(|(idx, g)| {
+            let owned = if idx < MAX_TRACKED_GROUPS {
+                active[idx]
+            } else {
+                g.master_key().is_some()
+            };
+            owned && g.keys.contains(key)
+        })
+    };
+
+    for (gi, group) in groups.iter().enumerate() {
+        let Some(master_key) = group.master_key() else {
+            continue;
+        };
+        if already_pushed(master_key, gi, &active_groups) {
+            continue;
+        }
+        let mut master_ok = false;
+        let mut pos = range.start;
+        while pos < range.end {
+            let chunk_end = range.end.min(pos + steps.len());
+            let chunk_len = chunk_end - pos;
+            let chunk_ok = if let Some(master_buf) = scopes.get_mut(master_key) {
+                drive(
+                    master_key,
+                    master_buf,
+                    pos..chunk_end,
+                    ScopePushMode::Master(&mut steps[..chunk_len]),
+                )
+            } else {
+                false
+            };
+            if !chunk_ok {
+                break;
+            }
+            master_ok = true;
+            for key in &group.keys {
+                if key == master_key || already_pushed(key, gi, &active_groups) {
+                    continue;
+                }
+                if let Some(buf) = scopes.get_mut(key) {
+                    drive(
+                        key,
+                        buf,
+                        pos..chunk_end,
+                        ScopePushMode::Follower(&steps[..chunk_len]),
+                    );
+                }
+            }
+            pos = chunk_end;
+        }
+        if master_ok && gi < MAX_TRACKED_GROUPS {
+            active_groups[gi] = true;
+        }
+    }
+
+    for (key, buffer) in scopes.iter_mut() {
+        if already_pushed(key, groups.len(), &active_groups) {
+            continue;
+        }
+        drive(key, buffer, range.clone(), ScopePushMode::Standalone);
     }
 }
 
@@ -851,57 +973,32 @@ impl ScopeStash {
                 buffer.resync();
             }
         } else if self.len > 0 {
-            let mut steps = [MasterStep::Waiting; 256];
-            for group in groups {
-                let Some(ref master_key) = group.master else {
-                    continue;
+            let taps = &self.taps;
+            let samples = &self.samples;
+            let block_size = self.block_size;
+            push_scopes_grouped(scopes, groups, 0..self.len, |key, buf, sub, mode| {
+                let Some(idx) = taps.iter().position(|k| k == key) else {
+                    return false;
                 };
-                let Some(master_idx) = self.taps.iter().position(|k| k == master_key) else {
-                    continue;
-                };
-                let master_samples = &self.samples
-                    [master_idx * self.block_size..master_idx * self.block_size + self.len];
-                let mut pos = 0;
-                while pos < self.len {
-                    let chunk_end = self.len.min(pos + steps.len());
-                    let Some(master_buf) = scopes.get_mut(master_key) else {
-                        break;
-                    };
-                    for (j, &v) in master_samples[pos..chunk_end].iter().enumerate() {
-                        steps[j] = master_buf.push_as_master(v);
-                    }
-                    for key in &group.keys {
-                        if key == master_key {
-                            continue;
-                        }
-                        if let Some(idx) = self.taps.iter().position(|k| k == key)
-                            && let Some(buf) = scopes.get_mut(key)
-                        {
-                            let slice = &self.samples
-                                [idx * self.block_size + pos..idx * self.block_size + chunk_end];
-                            for (j, &v) in slice.iter().enumerate() {
-                                buf.push_as_follower(v, steps[j]);
-                            }
+                let base = idx * block_size;
+                let slice = &samples[base + sub.start..base + sub.end];
+                match mode {
+                    ScopePushMode::Master(steps) => {
+                        for (j, &v) in slice.iter().enumerate() {
+                            steps[j] = buf.push_as_master(v);
                         }
                     }
-                    pos = chunk_end;
+                    ScopePushMode::Follower(steps) => {
+                        for (j, &v) in slice.iter().enumerate() {
+                            buf.push_as_follower(v, steps[j]);
+                        }
+                    }
+                    ScopePushMode::Standalone => {
+                        buf.push_block(0..slice.len(), |i| slice[i]);
+                    }
                 }
-            }
-            for (key, stashed) in self
-                .taps
-                .iter()
-                .zip(self.samples.chunks_exact(self.block_size))
-            {
-                let handled = groups
-                    .iter()
-                    .any(|g| g.master.is_some() && g.keys.contains(key));
-                if handled {
-                    continue;
-                }
-                if let Some(buffer) = scopes.get_mut(key) {
-                    buffer.push_block(0..self.len, |i| stashed[i]);
-                }
-            }
+                true
+            });
         }
         self.len = 0;
     }
@@ -1679,7 +1776,7 @@ impl AudioState {
         self.scope_groups
             .lock()
             .iter()
-            .find_map(|g| g.matches(keys).then(|| g.master.clone()).flatten())
+            .find_map(|g| g.matches(keys).then(|| g.master_key().cloned()).flatten())
     }
 
     pub(crate) fn set_scope_trigger_mode(&self, keys: &[ScopeBufferKey], mode: &str) {
@@ -1690,9 +1787,7 @@ impl AudioState {
                 buffer.set_trigger_mode(mode);
             }
         }
-        if mode == "trig"
-            && let Some(master_key) = master.as_ref()
-        {
+        if let Some(master_key) = master.as_ref() {
             align_group_followers(keys, Some(master_key), &mut scope_collection);
         }
     }
@@ -1746,19 +1841,24 @@ impl AudioState {
         keys: &[ScopeBufferKey],
         master: Option<ScopeBufferKey>,
     ) {
-        {
+        let resolved_master = {
             let mut groups = self.scope_groups.lock();
+            let mut found = None;
             for group in groups.iter_mut() {
                 if group.matches(keys) {
-                    group.master = master.clone();
+                    group.master_idx = master
+                        .as_ref()
+                        .and_then(|m| group.keys.iter().position(|k| k == m));
+                    found = group.master_key().cloned();
                     break;
                 }
             }
-        }
+            found
+        };
         // Align followers immediately from the existing full-rate rings so
         // changing the trigger source updates the display even while paused.
         let mut scope_collection = self.scope_collection.lock();
-        align_group_followers(keys, master.as_ref(), &mut scope_collection);
+        align_group_followers(keys, resolved_master.as_ref(), &mut scope_collection);
     }
 
     /// Snapshot every VU meter's current levels, resetting each peak window.
@@ -1894,6 +1994,7 @@ impl AudioState {
         let output_types = modular_core::dsp::output_types();
         let mut scope_groups_next: Vec<ScopeGroup> = Vec::new();
         for scope in &scopes {
+            let is_headless = scope.headless.unwrap_or(false);
             let mut group_keys: Vec<ScopeBufferKey> = Vec::with_capacity(scope.lanes.len());
             for lane in &scope.lanes {
                 let key = ScopeBufferKey {
@@ -1910,37 +2011,65 @@ impl AudioState {
                     group_keys.push(key);
                 }
             }
+            let master_idx = if group_keys.len() >= 2 {
+                scope.trigger_source.as_ref().and_then(|src| {
+                    group_keys.iter().position(|k| {
+                        k.module_id == src.module_id
+                            && k.port_name == src.port_name
+                            && k.lane == src.lane
+                            && k.side.unwrap_or(0) == src.side.unwrap_or(0)
+                    })
+                })
+            } else {
+                None
+            };
             if group_keys.len() >= 2 && !scope_groups_next.iter().any(|g| g.matches(&group_keys)) {
-                let master = scope.trigger_source.as_ref().and_then(|src| {
-                    group_keys
-                        .iter()
-                        .find(|k| {
-                            k.module_id == src.module_id
-                                && k.port_name == src.port_name
-                                && k.lane == src.lane
-                                && k.side.unwrap_or(0) == src.side.unwrap_or(0)
-                        })
-                        .cloned()
-                });
                 scope_groups_next.push(ScopeGroup {
                     keys: group_keys.clone(),
-                    master,
+                    master_idx,
                 });
             }
-            for key in group_keys {
-                let output_type = desired_modules
-                    .get(&key.module_id)
-                    .and_then(|m| output_types.get(&m.module_type))
-                    .and_then(|ports| ports.get(&key.port_name))
-                    .copied()
-                    .unwrap_or(OutputType::Cv);
-                let buffer = ScopeBuffer::new_with_options(
-                    key.ms_per_frame,
+            // Keep all lanes of a single scope on the same initial window even
+            // when mixing CV and Gate/Trig outputs with no explicit timebase.
+            let lane_types: Vec<OutputType> = group_keys
+                .iter()
+                .map(|key| {
+                    desired_modules
+                        .get(&key.module_id)
+                        .and_then(|m| output_types.get(&m.module_type))
+                        .and_then(|ports| ports.get(&key.port_name))
+                        .copied()
+                        .unwrap_or(OutputType::Cv)
+                })
+                .collect();
+            let all_gate_or_trig = lane_types
+                .iter()
+                .all(|t| matches!(t, OutputType::Gate | OutputType::Trig));
+
+            for (idx, (key, output_type)) in group_keys.into_iter().zip(lane_types).enumerate() {
+                if let Some(existing) = update.scope_next.get_mut(&key) {
+                    if is_headless {
+                        existing.set_raw_full_rate(true);
+                    }
+                    continue;
+                }
+                let init_ms = if key.ms_per_frame == 0
+                    && key.timebase_division.is_none()
+                    && !all_gate_or_trig
+                {
+                    500
+                } else {
+                    key.ms_per_frame
+                };
+                let mut buffer = ScopeBuffer::new_with_options(
+                    init_ms,
                     key.trigger_threshold,
                     key.timebase_division.as_deref(),
                     output_type,
                     sample_rate,
                 );
+                buffer.set_raw_full_rate(is_headless);
+                buffer.set_trigger_follower(master_idx.is_some_and(|mi| mi != idx));
                 update.scope_next.insert(key, buffer);
             }
         }
@@ -2655,6 +2784,7 @@ impl AudioProcessor {
                 .settle(&mut scope_collection, &scope_groups);
             for (key, buffer) in update.scope_next.iter_mut() {
                 if let Some(live) = scope_collection.get_mut(key) {
+                    live.set_raw_full_rate(buffer.raw_full_rate());
                     std::mem::swap(buffer, live);
                     continue;
                 }
@@ -2669,9 +2799,14 @@ impl AudioProcessor {
                             && k.ms_per_frame == key.ms_per_frame
                             && k.trigger_threshold == key.trigger_threshold
                             && k.timebase_division == key.timebase_division
-                            && k.trigger_source == key.trigger_source
+                            && trigger_source_matches_prev(
+                                &k.trigger_source,
+                                &key.trigger_source,
+                                &previous_ids,
+                            )
                     })
                 {
+                    live.set_raw_full_rate(buffer.raw_full_rate());
                     std::mem::swap(buffer, live);
                 }
             }
@@ -2684,27 +2819,35 @@ impl AudioProcessor {
                 }
                 let prev_mod = previous_ids.previous(&key.module_id);
                 if let Some((prev_key, prev_buf)) = scope_collection.iter_mut().find(|(k, b)| {
-                    b.total_written > 0
-                        && (k.module_id == key.module_id
-                            || prev_mod.is_some_and(|pm| k.module_id == pm))
-                        && k.port_name == key.port_name
-                        && k.lane == key.lane
-                        && k.side == key.side
+                    b.total_written > 0 && same_tap_as_prev(k, key, prev_mod)
                 }) {
                     let preserve_capture = prev_key.trigger_threshold == key.trigger_threshold;
                     buffer.transfer_history_from(prev_buf, preserve_capture);
                 }
             }
-            // Preserve live UI-selected trigger master on unchanged scope groups
-            // (zero allocation via `mem::swap`).
+            // Preserve live UI-selected trigger master across unrelated patch
+            // edits, config edits, and module ID remaps (zero allocation: pure
+            // `usize` index mapping), and reconcile `is_trigger_follower`.
             for next_group in update.scope_groups_next.iter_mut() {
-                if next_group.master.is_none()
-                    && let Some(live_group) = scope_groups
-                        .iter_mut()
-                        .find(|g| g.matches(&next_group.keys))
-                    && live_group.master.is_some()
+                if next_group.master_idx.is_none()
+                    && let Some(live_group) = scope_groups.iter().find(|g| {
+                        g.keys.len() == next_group.keys.len()
+                            && next_group.keys.iter().all(|nk| {
+                                let prev_mod = previous_ids.previous(&nk.module_id);
+                                g.keys.iter().any(|lk| same_tap_as_prev(lk, nk, prev_mod))
+                            })
+                    })
+                    && let Some(live_master) = live_group.master_key()
                 {
-                    std::mem::swap(&mut next_group.master, &mut live_group.master);
+                    next_group.master_idx = next_group.keys.iter().position(|nk| {
+                        let prev_mod = previous_ids.previous(&nk.module_id);
+                        same_tap_as_prev(live_master, nk, prev_mod)
+                    });
+                }
+                for (i, key) in next_group.keys.iter().enumerate() {
+                    if let Some(buf) = update.scope_next.get_mut(key) {
+                        buf.set_trigger_follower(next_group.master_idx.is_some_and(|mi| mi != i));
+                    }
                 }
             }
             std::mem::swap(&mut *scope_collection, &mut update.scope_next);
@@ -2877,104 +3020,50 @@ impl AudioProcessor {
         let bpm = self.transport_meter.read_bpm() as f32;
         let beats_per_bar = self.transport_meter.snapshot().time_sig_numerator;
         let last_slot = range.end - 1;
-        fn prepare_tap<'a>(
-            sampleables: &'a HashMap<String, Box<dyn modular_core::Sampleable>>,
-            key: &'a ScopeBufferKey,
-            buf: &mut ScopeBuffer,
-            bpm: f32,
-            beats_per_bar: u32,
-            last_slot: usize,
-        ) -> Option<Tap<'a>> {
-            let tap = Tap::resolve(
-                sampleables,
-                &key.module_id,
-                &key.port_name,
-                key.lane as usize,
-                key.side.unwrap_or(0) as usize,
-            )?;
-            buf.set_transport(bpm, beats_per_bar);
-            buf.set_bounds(Tap::resolve_bounds(
-                sampleables,
-                &key.module_id,
-                &key.port_name,
-                key.lane as usize,
-                key.side.unwrap_or(0) as usize,
-                last_slot,
-            ));
-            Some(tap)
-        }
 
-        // Acquire both scope locks non-blockingly so master/follower groups
-        // never fall through to unaligned per-lane pushing on contention.
-        match (
-            self.scope_groups.try_lock(),
-            self.scope_collection.try_lock(),
-        ) {
-            (Some(groups), Some(mut scopes)) => {
-                self.scope_stash.settle(&mut scopes, &groups);
-                let mut steps = [MasterStep::Waiting; 256];
-                for group in groups.iter() {
-                    let Some(ref master_key) = group.master else {
-                        continue;
-                    };
-                    let mut pos = range.start;
-                    while pos < range.end {
-                        let chunk_end = range.end.min(pos + steps.len());
-                        let mut master_ok = false;
-                        if let Some(master_buf) = scopes.get_mut(master_key)
-                            && let Some(tap) = prepare_tap(
-                                sampleables,
-                                master_key,
-                                master_buf,
-                                bpm,
-                                beats_per_bar,
-                                last_slot,
-                            )
-                        {
-                            for (j, i) in (pos..chunk_end).enumerate() {
-                                steps[j] = master_buf.push_as_master(tap.get(i));
-                            }
-                            master_ok = true;
+        // Acquire both scope locks non-blockingly (in canonical order) so
+        // master/follower groups never fall through to unaligned per-lane
+        // pushing on contention, and skip locking `scope_collection` if
+        // `scope_groups` is already contended.
+        let mut drained = false;
+        if let Some(groups) = self.scope_groups.try_lock()
+            && let Some(mut scopes) = self.scope_collection.try_lock()
+        {
+            self.scope_stash.settle(&mut scopes, &groups);
+            push_scopes_grouped(&mut scopes, &groups, range.clone(), |key, buf, sub, mode| {
+                let Some((tap, bounds)) = Tap::resolve_with_bounds(
+                    sampleables,
+                    &key.module_id,
+                    &key.port_name,
+                    key.lane as usize,
+                    key.side.unwrap_or(0) as usize,
+                    last_slot,
+                ) else {
+                    return false;
+                };
+                buf.set_transport(bpm, beats_per_bar);
+                buf.set_bounds(bounds);
+                match mode {
+                    ScopePushMode::Master(steps) => {
+                        for (j, i) in sub.enumerate() {
+                            steps[j] = buf.push_as_master(tap.get(i));
                         }
-                        if master_ok {
-                            for key in &group.keys {
-                                if key == master_key {
-                                    continue;
-                                }
-                                if let Some(buf) = scopes.get_mut(key)
-                                    && let Some(tap) = prepare_tap(
-                                        sampleables,
-                                        key,
-                                        buf,
-                                        bpm,
-                                        beats_per_bar,
-                                        last_slot,
-                                    )
-                                {
-                                    for (j, i) in (pos..chunk_end).enumerate() {
-                                        buf.push_as_follower(tap.get(i), steps[j]);
-                                    }
-                                }
-                            }
+                    }
+                    ScopePushMode::Follower(steps) => {
+                        for (j, i) in sub.enumerate() {
+                            buf.push_as_follower(tap.get(i), steps[j]);
                         }
-                        pos = chunk_end;
+                    }
+                    ScopePushMode::Standalone => {
+                        buf.push_block(sub, |i| tap.get(i));
                     }
                 }
-                for (key, buffer) in scopes.iter_mut() {
-                    let handled_by_master_group = groups
-                        .iter()
-                        .any(|g| g.master.is_some() && g.keys.contains(key));
-                    if handled_by_master_group {
-                        continue;
-                    }
-                    if let Some(tap) =
-                        prepare_tap(sampleables, key, buffer, bpm, beats_per_bar, last_slot)
-                    {
-                        buffer.push_block(range.clone(), |i| tap.get(i));
-                    }
-                }
-            }
-            _ => self.scope_stash.stash(range.clone(), |key, i| {
+                true
+            });
+            drained = true;
+        }
+        if !drained {
+            self.scope_stash.stash(range.clone(), |key, i| {
                 Tap::resolve(
                     sampleables,
                     &key.module_id,
@@ -2983,7 +3072,7 @@ impl AudioProcessor {
                     key.side.unwrap_or(0) as usize,
                 )
                 .map(|tap| tap.get(i))
-            }),
+            });
         }
         if let Some(mut meters) = self.vu_collection.try_lock() {
             for meter in meters.iter_mut() {
@@ -5627,7 +5716,7 @@ mod tests {
         ];
         let groups = vec![ScopeGroup {
             keys: entries.iter().map(|(k, _, _)| k.clone()).collect(),
-            master: None,
+            master_idx: None,
         }];
         populate_scope_group_chords(&mut entries, &groups);
         for (_, _, stats) in &entries {
@@ -5638,7 +5727,7 @@ mod tests {
         let mut unison = vec![make_entry(0, Some(261.63)), make_entry(1, Some(261.63))];
         let unison_groups = vec![ScopeGroup {
             keys: unison.iter().map(|(k, _, _)| k.clone()).collect(),
-            master: None,
+            master_idx: None,
         }];
         populate_scope_group_chords(&mut unison, &unison_groups);
         for (_, _, stats) in &unison {
@@ -5653,7 +5742,7 @@ mod tests {
         ];
         let stack_groups = vec![ScopeGroup {
             keys: stack.iter().map(|(k, _, _)| k.clone()).collect(),
-            master: None,
+            master_idx: None,
         }];
         populate_scope_group_chords(&mut stack, &stack_groups);
         assert_eq!(stack[0].2.chord_name.as_deref(), Some("c3,d3,f#3"));
@@ -6183,6 +6272,7 @@ mod tests {
                     split: None,
                     timebase_division: None,
                     trigger_source: None,
+                    headless: None,
                 }],
                 vu_meters: vec![modular_core::types::VuMeterSpec {
                     key: "track".into(),

@@ -22,6 +22,29 @@ pub(crate) enum Tap<'a> {
 }
 
 impl<'a> Tap<'a> {
+    fn from_module(module: &'a dyn Sampleable, module_id: &str, port: &'a str, lane: usize) -> Self {
+        debug_assert!(
+            module.output_connected(port),
+            "a tap reads {module_id}.{port}, which the patch settled as disconnected"
+        );
+        match module.port_view(port) {
+            // An f64 port's lane starts with its nearest f32, which is
+            // all a scope or meter needs.
+            Some(PortView {
+                data,
+                lanes,
+                words,
+                processed,
+            }) => Tap::View {
+                data,
+                stride: lanes * words,
+                offset: (lane % lanes) * words,
+                processed,
+            },
+            None => Tap::Module { module, port, lane },
+        }
+    }
+
     /// `None` when the module is not in the patch.
     ///
     /// The tap is only valid for reads below the slot every module has been
@@ -38,30 +61,26 @@ impl<'a> Tap<'a> {
         // `lane` counts lanes as the DSL does; a mono lane reads the same on
         // either side.
         let channels = module.port_channels(port);
-        Self::resolve_physical(
-            sampleables,
-            module_id,
-            port,
-            lane * channels + side.min(channels - 1),
-        )
+        let physical = lane * channels + side.min(channels - 1);
+        Some(Self::from_module(module, module_id, port, physical))
     }
 
-    /// Read settled bounds for one lane at computed slot `index`, or
-    /// [`Bounds::UNBOUNDED`] when the module is absent or unbounded.
-    pub(crate) fn resolve_bounds(
+    /// Resolve a tap and read its settled bounds at `bounds_slot` in a single
+    /// module lookup.
+    pub(crate) fn resolve_with_bounds(
         sampleables: &'a SampleableMap,
         module_id: &str,
-        port: &str,
+        port: &'a str,
         lane: usize,
         side: usize,
-        index: usize,
-    ) -> Bounds {
-        let Some(module) = sampleables.get(module_id).map(|m| m.as_ref()) else {
-            return Bounds::UNBOUNDED;
-        };
+        bounds_slot: usize,
+    ) -> Option<(Self, Bounds)> {
+        let module = sampleables.get(module_id)?.as_ref();
         let channels = module.port_channels(port);
         let physical = lane * channels + side.min(channels - 1);
-        module.get_bounds_at(port, physical, index)
+        let tap = Self::from_module(module, module_id, port, physical);
+        let bounds = module.get_bounds_at(port, physical, bounds_slot);
+        Some((tap, bounds))
     }
 
     /// Like [`resolve`](Self::resolve), at physical lane `lane` of the port,
@@ -74,26 +93,7 @@ impl<'a> Tap<'a> {
         lane: usize,
     ) -> Option<Self> {
         let module = sampleables.get(module_id)?.as_ref();
-        debug_assert!(
-            module.output_connected(port),
-            "a tap reads {module_id}.{port}, which the patch settled as disconnected"
-        );
-        Some(match module.port_view(port) {
-            // An f64 port's lane starts with its nearest f32, which is
-            // all a scope or meter needs.
-            Some(PortView {
-                data,
-                lanes,
-                words,
-                processed,
-            }) => Tap::View {
-                data,
-                stride: lanes * words,
-                offset: (lane % lanes) * words,
-                processed,
-            },
-            None => Tap::Module { module, port, lane },
-        })
+        Some(Self::from_module(module, module_id, port, lane))
     }
 
     #[inline]

@@ -904,6 +904,11 @@ export interface Scope {
   timebaseDivision?: string
   /** Optional lane/side whose trigger aligns all traces of this scope. */
   triggerSource?: ScopeLane
+  /**
+   * Internal non-visual tap (e.g. `$eq` live spectrum) that reads full-rate
+   * samples without display decimation.
+   */
+  headless?: boolean
 }
 
 /** Live acquisition state reported by a scope buffer. */

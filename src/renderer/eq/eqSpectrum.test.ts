@@ -105,4 +105,24 @@ describe('SpectrumAnalyzer', () => {
         expect(an.push(scope.snapshot(), scope.writtenSamples)).toBe(true);
         expect(an.push(scope.snapshot(), scope.writtenSamples)).toBe(false);
     });
+
+    it('sanitizes NaN/Infinity samples without permanently poisoning binsDb', () => {
+        const an = new SpectrumAnalyzer();
+        const bad = new Float32Array(1024);
+        bad.fill(Number.NaN);
+        an.push(bad, 1024);
+        const good = new Float32Array(1024);
+        for (let step = 1; step <= 6; step++) {
+            for (let i = 0; i < good.length; i++) {
+                good[i] =
+                    5 * Math.sin((2 * Math.PI * 1000 * (step * 1024 + i)) / SR);
+            }
+            an.push(good, (step + 1) * 1024);
+            an.compute(step * 16);
+        }
+        const out = new Float64Array(1);
+        an.sample([1000], out);
+        expect(Number.isFinite(out[0])).toBe(true);
+        expect(out[0]).toBeGreaterThan(-5);
+    });
 });

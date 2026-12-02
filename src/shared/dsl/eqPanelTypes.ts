@@ -3,11 +3,11 @@ export const EQ_MODULE_TYPE = '$eq';
 
 /**
  * Frame window of the headless spectrum scope. Long enough (> 16.6 ms poll
- * cadence) that 60 fps polls never overrun the frame, while staying <= 1024
- * samples (no decimation) at 48 kHz so the renderer's FFT receives full-rate
- * samples.
+ * cadence, with headroom for frame hitches) that 60 fps polls never overrun
+ * the frame; headless scopes bypass display decimation up to 8192 samples so
+ * the renderer's FFT receives full-rate audio even at 96/192 kHz.
  */
-export const EQ_SPECTRUM_MS_PER_FRAME = 20;
+export const EQ_SPECTRUM_MS_PER_FRAME = 40;
 
 /**
  * One EQ showing its panel, emitted by the GraphBuilder beside the patch (like

@@ -3720,6 +3720,10 @@ pub struct Scope {
     /// Optional lane/side whose trigger aligns all traces of this scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_source: Option<ScopeLane>,
+    /// Internal non-visual tap (e.g. `$eq` live spectrum) that reads full-rate
+    /// samples without display decimation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
 }
 
 /// How a split scope arranges its per-lane views.

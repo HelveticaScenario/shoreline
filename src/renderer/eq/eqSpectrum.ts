@@ -119,7 +119,8 @@ export class SpectrumAnalyzer {
         }
         const first = cap - count;
         for (let i = 0; i < count; i++) {
-            this.history[this.head] = frame[first + i];
+            const v = frame[first + i];
+            this.history[this.head] = Number.isFinite(v) ? v : 0;
             this.head = (this.head + 1) % SPECTRUM_FFT_SIZE;
         }
         this.continuous = Math.min(this.continuous + count, SPECTRUM_FFT_SIZE);
@@ -141,7 +142,9 @@ export class SpectrumAnalyzer {
         }
         fft(this.re, this.im);
         const dt =
-            this.lastComputeMs > 0 ? (nowMs - this.lastComputeMs) / 1000 : 0;
+            this.lastComputeMs > 0
+                ? Math.max(0, (nowMs - this.lastComputeMs) / 1000)
+                : 0;
         this.lastComputeMs = nowMs;
         const fall = RELEASE_DB_PER_S * dt;
         const binHz = this.sampleRate / n;
@@ -153,7 +156,15 @@ export class SpectrumAnalyzer {
                 20 * Math.log10(Math.max(amp, 1e-9) / 5) +
                 TILT_DB_PER_OCT * Math.log2((k * binHz) / 1000);
             const prev = this.binsDb[k];
-            this.binsDb[k] = db >= prev ? db : Math.max(db, prev - fall);
+            if (!Number.isFinite(db)) {
+                this.binsDb[k] = Number.isFinite(prev)
+                    ? Math.max(SPECTRUM_FLOOR_DB, prev - fall)
+                    : SPECTRUM_FLOOR_DB;
+            } else if (!Number.isFinite(prev) || db >= prev) {
+                this.binsDb[k] = db;
+            } else {
+                this.binsDb[k] = Math.max(db, prev - fall);
+            }
         }
     }
 

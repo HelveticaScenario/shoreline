@@ -1,7 +1,10 @@
 import type { ScopeActiveMode } from '@modular/core';
 import './scopeChrome.css';
 import { SCOPE_GROUP_BAR_HEIGHT } from '../../shared/dsl/scopeConstants';
-import type { ScopeTriggerEditValue } from '../dsl/scopeSourceEdit';
+import type {
+    ScopeConfigPatch,
+    ScopeTimebaseLiteral,
+} from '../dsl/scopeSourceEdit';
 import { SCOPE_PLOT_PAD_Y_CSS } from './oscilloscope';
 import {
     SCOPE_RANGE_STEPS,
@@ -13,26 +16,12 @@ import {
     ScopeSignalStabilizer,
 } from './scopeSignalStabilizer';
 
-export { SCOPE_GROUP_BAR_HEIGHT };
-
-export type ScopeTimebaseChoice =
-    { kind: 'ms'; ms: number } | { kind: 'division'; division: 'beat' | 'bar' };
-
-export type ScopeTimebaseLiteral = number | 'beat' | 'bar';
-
 export type ScopeTriggerRole = 'self' | 'source' | 'follower';
 
 export interface ScopeTriggerOption {
     laneKey: string;
     label: string;
     spec: string;
-}
-
-export interface ScopeConfigPatch {
-    timebase?: ScopeTimebaseLiteral | null;
-    range?: [number, number] | null;
-    trigger?: ScopeTriggerEditValue;
-    triggerSource?: string | null;
 }
 
 export interface ScopeChromeReadout {
@@ -92,20 +81,27 @@ const stopOnly = (e: Event) => {
     e.stopPropagation();
 };
 
-function parseTimebaseValue(value: string): ScopeTimebaseChoice {
+function parseTimebaseValue(value: string): ScopeTimebaseLiteral {
     if (value === 'div:beat') {
-        return { division: 'beat', kind: 'division' };
+        return 'beat';
     }
     if (value === 'div:bar') {
-        return { division: 'bar', kind: 'division' };
+        return 'bar';
     }
     if (value.startsWith('ms:')) {
         const ms = Number(value.slice(3));
         if (Number.isFinite(ms) && ms > 0) {
-            return { kind: 'ms', ms };
+            return ms;
         }
     }
-    return { kind: 'ms', ms: 500 };
+    return 500;
+}
+
+function timebaseToValue(tb: ScopeTimebaseLiteral): string {
+    if (tb === 'beat' || tb === 'bar') {
+        return `div:${tb}`;
+    }
+    return `ms:${Math.max(1, Math.round(tb))}`;
 }
 
 function formatCompactVolts(v: number): string {
@@ -122,9 +118,18 @@ function ensureOption(
     if (existing.some((opt) => opt.value === value)) {
         return;
     }
+    // Replace any prior dynamic option so repeated Auto clicks never accumulate stale entries.
+    for (const opt of existing) {
+        if (opt.dataset?.custom === 'true') {
+            opt.remove();
+        }
+    }
     const custom = document.createElement('option');
     custom.value = value;
     custom.textContent = label;
+    if (custom.dataset) {
+        custom.dataset.custom = 'true';
+    }
     select.appendChild(custom);
 }
 
@@ -257,10 +262,7 @@ class ScopeScaleControls {
         initialRange: [number, number],
         rangeExplicit: boolean,
         handlers: {
-            onSelectTimebase: (
-                value: string,
-                choice: ScopeTimebaseChoice,
-            ) => void;
+            onSelectTimebase: (timebase: ScopeTimebaseLiteral) => void;
             onSelectRange: (range: [number, number]) => void;
             onAutoScale: () => void;
         },
@@ -325,9 +327,9 @@ class ScopeScaleControls {
         this.timebaseSelect.addEventListener?.('mousedown', stopOnly);
         this.timebaseSelect.addEventListener?.('click', stopOnly);
         this.timebaseSelect.addEventListener?.('change', () => {
-            const next = this.timebaseSelect.value;
-            this.setTimebaseValue(next);
-            handlers.onSelectTimebase(next, parseTimebaseValue(next));
+            const tb = parseTimebaseValue(this.timebaseSelect.value);
+            this.setTimebase(tb);
+            handlers.onSelectTimebase(tb);
         });
 
         this.rangeSelect.addEventListener?.('mousedown', stopOnly);
@@ -362,7 +364,8 @@ class ScopeScaleControls {
         });
     }
 
-    setTimebaseValue(value: string): void {
+    setTimebase(timebase: ScopeTimebaseLiteral): void {
+        const value = timebaseToValue(timebase);
         this.timebaseSynced = true;
         ensureTimebaseOption(this.timebaseSelect, value);
         this.timebaseSelect.value = value;
@@ -475,8 +478,7 @@ export class ScopeGroupBar {
     private readonly chordStabilizer = new ScopeChordStabilizer();
 
     onAutoScale: (() => void) | null = null;
-    onSelectTimebase:
-        ((value: string, choice: ScopeTimebaseChoice) => void) | null = null;
+    onSelectTimebase: ((timebase: ScopeTimebaseLiteral) => void) | null = null;
     onSelectRange: ((range: [number, number]) => void) | null = null;
     onToggleSingleMode: (() => void) | null = null;
     onRearmSingle: (() => void) | null = null;
@@ -509,8 +511,7 @@ export class ScopeGroupBar {
             {
                 onAutoScale: () => this.onAutoScale?.(),
                 onSelectRange: (range) => this.onSelectRange?.(range),
-                onSelectTimebase: (value, choice) =>
-                    this.onSelectTimebase?.(value, choice),
+                onSelectTimebase: (tb) => this.onSelectTimebase?.(tb),
             },
         );
 
@@ -597,8 +598,8 @@ export class ScopeGroupBar {
         }
     }
 
-    setTimebaseValue(value: string): void {
-        this.scaleControls.setTimebaseValue(value);
+    setTimebase(timebase: ScopeTimebaseLiteral): void {
+        this.scaleControls.setTimebase(timebase);
     }
 
     syncTimebaseFromStats(
@@ -629,10 +630,11 @@ export class ScopeGroupBar {
         this.singleControls?.setActiveMode(mode);
     }
 
-    setChordName(chordName: string | null): void {
+    setChordName(chordName: string | null, immediate = false): void {
         const stable = this.chordStabilizer.update(
             chordName,
             performance.now(),
+            immediate,
         );
         setText(this.chordBadge, stable ?? '');
         setData(this.chordBadge, 'empty', stable ? 'false' : 'true');
@@ -670,6 +672,7 @@ export class ScopeChrome {
     private triggerLevel: number | null = null;
     private draggingTrigger = false;
     private activeDragCleanup: (() => void) | null = null;
+    private layoutMeasured = false;
     private readonly showControls: boolean;
     private heightPx: number;
     private lastRange: [number, number] = [-5, 5];
@@ -681,8 +684,7 @@ export class ScopeChrome {
     onDragTriggerThreshold: ((volts: number) => void) | null = null;
     onCommitTriggerThreshold: ((volts: number) => void) | null = null;
     onAutoScale: (() => void) | null = null;
-    onSelectTimebase:
-        ((value: string, choice: ScopeTimebaseChoice) => void) | null = null;
+    onSelectTimebase: ((timebase: ScopeTimebaseLiteral) => void) | null = null;
     onSelectRange: ((range: [number, number]) => void) | null = null;
     onWriteConfig: ((patch: ScopeConfigPatch) => void) | null = null;
     /** Called synchronously right after this canvas's backing store resizes to prevent blank-frame flicker. */
@@ -794,6 +796,7 @@ export class ScopeChrome {
                 if (typeof window !== 'undefined') {
                     window.removeEventListener('mousemove', onMove);
                     window.removeEventListener('mouseup', onUp);
+                    window.removeEventListener('blur', onBlur);
                 }
                 this.activeDragCleanup = null;
                 this.draggingTrigger = false;
@@ -817,11 +820,13 @@ export class ScopeChrome {
                 this.onDragTriggerThreshold?.(nextVolts);
             };
             const onUp = () => finish(true);
+            const onBlur = () => finish(false);
 
             this.activeDragCleanup = () => finish(false);
             if (typeof window !== 'undefined') {
                 window.addEventListener('mousemove', onMove);
                 window.addEventListener('mouseup', onUp);
+                window.addEventListener('blur', onBlur);
             }
         });
 
@@ -835,7 +840,6 @@ export class ScopeChrome {
                     : Math.round((minV + maxV) * 0.5 * 100) / 100;
             this.triggerLevel = resetVolts;
             this.updateTriggerHandle();
-            this.onDragTriggerThreshold?.(resetVolts);
             this.onCommitTriggerThreshold?.(resetVolts);
         });
 
@@ -920,8 +924,7 @@ export class ScopeChrome {
                 {
                     onAutoScale: () => this.onAutoScale?.(),
                     onSelectRange: (range) => this.onSelectRange?.(range),
-                    onSelectTimebase: (value, choice) =>
-                        this.onSelectTimebase?.(value, choice),
+                    onSelectTimebase: (tb) => this.onSelectTimebase?.(tb),
                 },
             );
             scaleGrid.appendChild(this.scaleControls.timebaseSelect);
@@ -966,6 +969,7 @@ export class ScopeChrome {
         if (totalWidth <= 0) {
             return;
         }
+        this.layoutMeasured = true;
         const statsThreshold = this.showControls
             ? MIN_WIDTH_FOR_STATS
             : MIN_WIDTH_FOR_STATS_COMPACT;
@@ -1035,8 +1039,8 @@ export class ScopeChrome {
         }
     }
 
-    setTimebaseValue(value: string): void {
-        this.scaleControls?.setTimebaseValue(value);
+    setTimebase(timebase: ScopeTimebaseLiteral): void {
+        this.scaleControls?.setTimebase(timebase);
     }
 
     syncTimebaseFromStats(
@@ -1046,25 +1050,22 @@ export class ScopeChrome {
         this.scaleControls?.syncTimebaseFromStats(msPerFrame, timebaseLabel);
     }
 
-    setRange(range: [number, number]): void {
+    private applyRangeTicks(range: [number, number]): void {
         this.lastRange = [range[0], range[1]];
-        this.scaleControls?.setRange(range);
         setText(this.tickTop, formatVoltageTick(range[1]));
         setText(this.tickBottom, formatVoltageTick(range[0]));
         this.updateZeroTick(range[0], range[1]);
+    }
+
+    setRange(range: [number, number]): void {
+        this.scaleControls?.setRange(range);
+        this.applyRangeTicks(range);
         this.updateTriggerHandle();
     }
 
     syncRangeFromDefault(range: [number, number]): void {
-        if (!this.scaleControls) {
-            this.setRange(range);
-            return;
-        }
-        this.scaleControls.syncRangeFromDefault(range);
-        this.lastRange = [range[0], range[1]];
-        setText(this.tickTop, formatVoltageTick(range[1]));
-        setText(this.tickBottom, formatVoltageTick(range[0]));
-        this.updateZeroTick(range[0], range[1]);
+        this.scaleControls?.syncRangeFromDefault(range);
+        this.applyRangeTicks(range);
         this.updateTriggerHandle();
     }
 
@@ -1072,6 +1073,13 @@ export class ScopeChrome {
         this.triggerRole = role;
         setData(this.modeBadge, 'triggerRole', role);
         this.refreshModeLabel();
+        this.updateTriggerHandle();
+    }
+
+    setActiveMode(mode: ScopeActiveMode): void {
+        this.activeMode = mode;
+        this.refreshModeLabel();
+        this.updateTriggerHandle();
     }
 
     private refreshModeLabel(): void {
@@ -1099,13 +1107,11 @@ export class ScopeChrome {
 
     /** Update HTML gutters from the latest engine frame, touching DOM only on change. */
     update(readout: ScopeChromeReadout): void {
-        this.updateNarrowLayout();
+        if (!this.layoutMeasured) {
+            this.updateNarrowLayout();
+        }
 
-        const [minV, maxV] = readout.range;
-        this.lastRange = [minV, maxV];
-        setText(this.tickTop, formatVoltageTick(maxV));
-        setText(this.tickBottom, formatVoltageTick(minV));
-        this.updateZeroTick(minV, maxV);
+        this.applyRangeTicks(readout.range);
 
         const justFrozeSingle =
             this.activeMode !== 'single' && readout.activeMode === 'single';

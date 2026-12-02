@@ -332,6 +332,38 @@ impl Patch {
         settlement.connected = Some(connected);
     }
 
+    /// Propagate stored-bounds bits backwards from `queue` across bounded
+    /// producers into `stored`, returning the set of modules whose stored mask
+    /// gained at least one bit.
+    fn propagate_stored_bounds(
+        &self,
+        is_bounded: impl Fn(&str, &str, u64) -> bool,
+        stored: &mut HashMap<String, u64>,
+        queue: &mut Vec<CableSource>,
+    ) -> HashSet<String> {
+        let mut changed: HashSet<String> = HashSet::new();
+        while let Some(source) = queue.pop() {
+            let Some(producer) = self.sampleables.get(&source.module) else {
+                continue;
+            };
+            let Some(i) = producer.port_index(&source.port) else {
+                continue;
+            };
+            let bit = 1u64 << i;
+            if !is_bounded(&source.module, &source.port, bit) {
+                continue;
+            }
+            let entry = stored.entry(source.module.clone()).or_default();
+            if *entry & bit != 0 {
+                continue;
+            }
+            *entry |= bit;
+            changed.insert(source.module.clone());
+            queue.extend(producer.bounds_sources(bit));
+        }
+        changed
+    }
+
     /// Ensure bounded outputs read by external taps (such as scopes) allocate
     /// and populate bounds storage even when no downstream module reads their
     /// bounds. Main thread, before [`connect_all`](Self::connect_all).
@@ -348,31 +380,17 @@ impl Patch {
                 port: port.to_string(),
             })
             .collect();
-        let mut changed_modules: HashSet<String> = HashSet::new();
-        while let Some(source) = queue.pop() {
-            let Some(producer) = self.sampleables.get(&source.module) else {
-                continue;
-            };
-            let Some(i) = producer.port_index(&source.port) else {
-                continue;
-            };
-            if !settlement
-                .bounds
-                .outputs
-                .contains_key(&(source.module.clone(), source.port.clone()))
-            {
-                continue;
-            }
-            let bit = 1u64 << i;
-            let entry = stored.entry(source.module.clone()).or_default();
-            if *entry & bit != 0 {
-                continue;
-            }
-            *entry |= bit;
-            changed_modules.insert(source.module.clone());
-            queue.extend(producer.bounds_sources(bit));
-        }
-        for id in changed_modules {
+        let changed = self.propagate_stored_bounds(
+            |module, port, _| {
+                settlement
+                    .bounds
+                    .outputs
+                    .contains_key(&(module.to_string(), port.to_string()))
+            },
+            &mut stored,
+            &mut queue,
+        );
+        for id in changed {
             if let Some(module) = self.sampleables.get(&id) {
                 module.make_bounded(stored.get(&id).copied().unwrap_or(0));
             }
@@ -451,25 +469,16 @@ impl Patch {
             .values()
             .flat_map(|module| module.bounds_sources(0))
             .collect();
-        while let Some(source) = queue.pop() {
-            let Some(i) = index(&source.module, &source.port) else {
-                continue;
-            };
-            let bit = 1u64 << i;
-            if masks
-                .bounded
-                .get(source.module.as_str())
-                .is_none_or(|mask| mask & bit == 0)
-            {
-                continue;
-            }
-            let entry = stored.entry(source.module.clone()).or_default();
-            if *entry & bit != 0 {
-                continue;
-            }
-            *entry |= bit;
-            queue.extend(self.sampleables[&source.module].bounds_sources(bit));
-        }
+        self.propagate_stored_bounds(
+            |module, _, bit| {
+                masks
+                    .bounded
+                    .get(module)
+                    .is_some_and(|mask| mask & bit != 0)
+            },
+            &mut stored,
+            &mut queue,
+        );
         for (id, module) in &self.sampleables {
             module.make_bounded(stored.get(id).copied().unwrap_or(0));
         }

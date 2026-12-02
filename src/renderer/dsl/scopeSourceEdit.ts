@@ -15,7 +15,9 @@ import {
 } from './listEdits';
 import {
     type TextEdit,
+    applyTextEdit,
     asTextEdit,
+    diffEdit,
     findCallAt,
     findProperty,
     isRewritableLiteral,
@@ -327,6 +329,22 @@ function formatScopeNumber(v: number): string {
     return String(rounded);
 }
 
+export type ScopeTimebaseLiteral = number | 'beat' | 'bar';
+
+export type ScopeTriggerEditValue =
+    boolean | number | 'single' | ['single', number];
+
+export interface ScopeConfigPatch {
+    timebase?: ScopeTimebaseLiteral;
+    range?: [number, number];
+    trigger?: ScopeTriggerEditValue;
+    triggerSource?: string | null;
+}
+
+function quoteString(text: string, layout: CodeStyle): string {
+    return `${layout.quote}${text}${layout.quote}`;
+}
+
 /**
  * Compute the text edit setting `height` on the `.scope(...)` call at
  * `anchorOffset`. Returns `null` when the call cannot be located, already has
@@ -346,33 +364,26 @@ export function editScopeHeight(
         'height',
         String(clampScopeHeight(height, minHeight, maxHeight)),
         layout,
+        isRewritableNumericExpr,
     );
 }
 
 /**
- * Compute the text edit setting `timebase` on `.scope(...)` to a millisecond
- * number or `'beat'` / `'bar'`, or removing it when `value` is `null`.
+ * Compute the text edit setting `timebase` on `.scope(...)` to a positive
+ * integer millisecond number or `'beat'` / `'bar'`.
  */
 export function editScopeTimebase(
     source: string,
     anchorOffset: number,
-    value: number | 'beat' | 'bar' | null,
+    value: ScopeTimebaseLiteral,
     layout: CodeStyle,
 ): TextEdit | null {
-    if (value === null) {
-        return removeScopeProp(
-            source,
-            anchorOffset,
-            'timebase',
-            isRewritableTimebaseLiteral,
-        );
-    }
     if (value === 'beat' || value === 'bar') {
         return editScopeLiteralProp(
             source,
             anchorOffset,
             'timebase',
-            `'${value}'`,
+            quoteString(value, layout),
             layout,
             isRewritableTimebaseLiteral,
         );
@@ -380,7 +391,7 @@ export function editScopeTimebase(
     if (!Number.isFinite(value) || value <= 0) {
         return null;
     }
-    const rounded = value < 1 ? Number(value.toFixed(1)) : Math.round(value);
+    const rounded = Math.max(1, Math.round(value));
     return editScopeLiteralProp(
         source,
         anchorOffset,
@@ -392,23 +403,14 @@ export function editScopeTimebase(
 }
 
 /**
- * Compute the text edit setting `range` on `.scope(...)` to `[min, max]`, or
- * removing it when `range` is `null`.
+ * Compute the text edit setting `range` on `.scope(...)` to `[min, max]`.
  */
 export function editScopeRange(
     source: string,
     anchorOffset: number,
-    range: [number, number] | null,
+    range: [number, number],
     layout: CodeStyle,
 ): TextEdit | null {
-    if (range === null) {
-        return removeScopeProp(
-            source,
-            anchorOffset,
-            'range',
-            isRewritableRangeLiteral,
-        );
-    }
     const [lo, hi] = range;
     if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
         return null;
@@ -423,14 +425,13 @@ export function editScopeRange(
     );
 }
 
-export type ScopeTriggerEditValue =
-    boolean | number | 'single' | ['single', number];
-
 function formatTriggerLiteral(
     value: Exclude<ScopeTriggerEditValue, false>,
+    layout: CodeStyle,
 ): string | null {
+    const single = quoteString('single', layout);
     if (value === 'single') {
-        return "'single'";
+        return single;
     }
     if (Array.isArray(value)) {
         const volts = value[1];
@@ -438,8 +439,8 @@ function formatTriggerLiteral(
             return null;
         }
         return Math.abs(volts) < 1e-6
-            ? "'single'"
-            : `['single', ${formatScopeNumber(volts)}]`;
+            ? single
+            : `[${single}, ${formatScopeNumber(volts)}]`;
     }
     if (typeof value === 'number') {
         return Number.isFinite(value) ? formatScopeNumber(value) : null;
@@ -462,7 +463,7 @@ export function editScopeTrigger(
     layout: CodeStyle,
 ): TextEdit | null {
     if (value !== false) {
-        const literal = formatTriggerLiteral(value);
+        const literal = formatTriggerLiteral(value, layout);
         if (literal === null) {
             return null;
         }
@@ -522,12 +523,65 @@ export function editScopeTriggerSource(
             isRewritableTriggerSourceLiteral,
         );
     }
+    const formatted =
+        layout.quote === "'" ? literal : literal.replace(/'/g, layout.quote);
     return editScopeLiteralProp(
         source,
         anchorOffset,
         'triggerSource',
-        literal,
+        formatted,
         layout,
         isRewritableTriggerSourceLiteral,
     );
+}
+
+/**
+ * Apply a multi-property `ScopeConfigPatch` as a single minimal `TextEdit`,
+ * processing removals (`triggerSource: null`, `trigger: false`) before
+ * updates/additions so lines don't needlessly expand past `printWidth` and
+ * `trigger: false` sees the post-removal `triggerSource` state.
+ */
+export function editScopeConfig(
+    source: string,
+    anchorOffset: number,
+    patch: ScopeConfigPatch,
+    layout: CodeStyle,
+): TextEdit | null {
+    let cur = source;
+    const step = (edit: TextEdit | null): void => {
+        if (edit) {
+            cur = applyTextEdit(cur, edit);
+        }
+    };
+
+    // Removals first
+    if (patch.triggerSource === null) {
+        step(editScopeTriggerSource(cur, anchorOffset, null, layout));
+    }
+    if (patch.trigger === false) {
+        step(editScopeTrigger(cur, anchorOffset, false, layout));
+    }
+
+    // Updates / additions second
+    if (patch.timebase !== undefined) {
+        step(editScopeTimebase(cur, anchorOffset, patch.timebase, layout));
+    }
+    if (patch.range !== undefined) {
+        step(editScopeRange(cur, anchorOffset, patch.range, layout));
+    }
+    if (patch.trigger !== undefined && patch.trigger !== false) {
+        step(editScopeTrigger(cur, anchorOffset, patch.trigger, layout));
+    }
+    if (patch.triggerSource !== undefined && patch.triggerSource !== null) {
+        step(
+            editScopeTriggerSource(
+                cur,
+                anchorOffset,
+                patch.triggerSource,
+                layout,
+            ),
+        );
+    }
+
+    return diffEdit(source, cur);
 }

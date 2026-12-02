@@ -81,4 +81,19 @@ describe('ScopeChordStabilizer', () => {
         // Sustained dropout clears chord
         expect(stab.update(null, 700)).toBeNull();
     });
+
+    test('single-frame chord dropout in ScopeSignalStabilizer does not bypass chord debounce', () => {
+        const stab = new ScopeSignalStabilizer();
+        expect(
+            stab.update({ chordName: 'c3:M7', detectedHz: null }, 0).text,
+        ).toBe('c3:M7');
+        // Transient 1-frame dropout holds 'c3:M7' and keeps chord debounce state intact
+        expect(
+            stab.update({ chordName: null, detectedHz: null }, 16).text,
+        ).toBe('c3:M7');
+        // Single-frame glitch chord right after dropout must NOT publish immediately
+        expect(
+            stab.update({ chordName: 'f#4:dim', detectedHz: null }, 32).text,
+        ).toBe('c3:M7');
+    });
 });

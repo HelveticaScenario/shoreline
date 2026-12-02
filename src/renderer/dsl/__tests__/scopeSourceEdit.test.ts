@@ -5,6 +5,7 @@ import { FIRST_LINE_COLUMN_OFFSET } from '../../../shared/dsl/spanTypes';
 import { applyTextEdit } from '../../inlinePanel/sourceEdit';
 import { codeStyleFromPrettier } from '../listEdits';
 import {
+    editScopeConfig,
     editScopeHeight,
     editScopeRange,
     editScopeTimebase,
@@ -13,7 +14,7 @@ import {
 } from '../scopeSourceEdit';
 
 const layout = codeStyleFromPrettier({
-    quotes: 'single',
+    singleQuote: true,
     tabWidth: 4,
     trailingComma: 'all',
 });
@@ -182,39 +183,41 @@ describe('editScopeTimebase', () => {
         );
     });
 
-    test('removes timebase when returning to auto, collapsing empty config to .scope()', () => {
-        const only = "out: $sine('c4').scope({ timebase: 'beat' })";
-        const collapsed = editScopeTimebase(
-            only,
-            offsetOf(only, 'scope'),
-            null,
+    test('clamps sub-millisecond values to >= 1 and respects layout.quote', () => {
+        const bare = "out: $sine('c4').scope()";
+        const clamped = editScopeTimebase(
+            bare,
+            offsetOf(bare, 'scope'),
+            0.01,
             layout,
         );
-        expect(applyTextEdit(only, collapsed!)).toBe(
-            "out: $sine('c4').scope()",
+        expect(applyTextEdit(bare, clamped!)).toBe(
+            "out: $sine('c4').scope({ timebase: 1 })",
         );
 
-        const withOthers =
-            "out: $sine('c4').scope({ height: 140, timebase: 50 })";
-        const trimmed = editScopeTimebase(
-            withOthers,
-            offsetOf(withOthers, 'scope'),
-            null,
-            layout,
+        const doubleQuoteLayout = { ...layout, quote: '"' as const };
+        const quoted = editScopeConfig(
+            bare,
+            offsetOf(bare, 'scope'),
+            { timebase: 'bar', trigger: 'single' },
+            doubleQuoteLayout,
         );
-        expect(applyTextEdit(withOthers, trimmed!)).toBe(
-            "out: $sine('c4').scope({ height: 140 })",
+        expect(applyTextEdit(bare, quoted!)).toBe(
+            'out: $sine(\'c4\').scope({ timebase: "bar", trigger: "single" })',
         );
+    });
 
-        const first = "out: $sine('c4').scope({ timebase: 50, height: 140 })";
-        const trimmedFirst = editScopeTimebase(
-            first,
-            offsetOf(first, 'scope'),
-            null,
+    test('editScopeConfig applies removals before additions as one atomic edit', () => {
+        const src =
+            "out: $stereo($sine('c4'), $sine('g4')).scope({ split: 'stereo', triggerSource: 'L' })";
+        const edit = editScopeConfig(
+            src,
+            offsetOf(src, 'scope'),
+            { trigger: false, triggerSource: null },
             layout,
         );
-        expect(applyTextEdit(first, trimmedFirst!)).toBe(
-            "out: $sine('c4').scope({ height: 140 })",
+        expect(applyTextEdit(src, edit!)).toBe(
+            "out: $stereo($sine('c4'), $sine('g4')).scope({ split: 'stereo' })",
         );
     });
 });

@@ -103,8 +103,8 @@ describe('scope diagnostic formatters', () => {
         expect(formatFrequencyWithNote(2)).toBe('2.00 Hz');
     });
 
-    test('formatTimebase prefers musical labels and scales units cleanly', () => {
-        expect(formatTimebase(2000, '1 bar')).toBe('1 bar');
+    test('formatTimebase scales units cleanly', () => {
+        expect(formatTimebase(2000)).toBe('2 s');
         expect(formatTimebase(0.5)).toBe('0.5 ms');
         expect(formatTimebase(20)).toBe('20 ms');
         expect(formatTimebase(1500)).toBe('1.5 s');

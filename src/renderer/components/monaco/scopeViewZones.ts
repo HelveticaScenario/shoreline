@@ -17,7 +17,6 @@ import {
 } from '../../app/pianoroll/pianorollChrome';
 import {
     type ScopeChrome,
-    type ScopeConfigPatch,
     type ScopeTriggerOption,
     createScopeChrome,
     createScopeGroupBar,
@@ -26,14 +25,14 @@ import {
 } from '../../app/scopeChrome';
 import { type CodeStyle, codeStyleFromPrettier } from '../../dsl/listEdits';
 import {
+    type ScopeConfigPatch,
+    editScopeConfig,
     editScopeHeight,
-    editScopeRange,
-    editScopeTimebase,
-    editScopeTrigger,
-    editScopeTriggerSource,
 } from '../../dsl/scopeSourceEdit';
 
-const DEFAULT_CODE_STYLE: CodeStyle = codeStyleFromPrettier({});
+const DEFAULT_CODE_STYLE: CodeStyle = codeStyleFromPrettier({
+    singleQuote: true,
+});
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
@@ -139,8 +138,6 @@ export function createScopeViewZones({
         }
     };
 
-    dispose();
-
     const noopHandle: ScopeViewZoneHandle = {
         dispose,
         repositionZones: () => {},
@@ -203,7 +200,7 @@ export function createScopeViewZones({
                     text: edit.text,
                 },
             ],
-            () => selections,
+            () => null,
         );
         if (closeUndo) {
             model.pushStackElement();
@@ -236,49 +233,12 @@ export function createScopeViewZones({
         decorationIndex: number | null,
         patch: ScopeConfigPatch,
     ): void => {
-        const model = editor.getModel?.();
-        if (!model || model.isDisposed()) {
-            return;
-        }
-        model.pushStackElement();
-        if (patch.timebase !== undefined) {
-            applyScopeSourceEdit(
-                decorationIndex,
-                (src, anchor, layout) =>
-                    editScopeTimebase(src, anchor, patch.timebase!, layout),
-                false,
-            );
-        }
-        if (patch.range !== undefined) {
-            applyScopeSourceEdit(
-                decorationIndex,
-                (src, anchor, layout) =>
-                    editScopeRange(src, anchor, patch.range!, layout),
-                false,
-            );
-        }
-        if (patch.trigger !== undefined) {
-            applyScopeSourceEdit(
-                decorationIndex,
-                (src, anchor, layout) =>
-                    editScopeTrigger(src, anchor, patch.trigger!, layout),
-                false,
-            );
-        }
-        if (patch.triggerSource !== undefined) {
-            applyScopeSourceEdit(
-                decorationIndex,
-                (src, anchor, layout) =>
-                    editScopeTriggerSource(
-                        src,
-                        anchor,
-                        patch.triggerSource!,
-                        layout,
-                    ),
-                false,
-            );
-        }
-        model.pushStackElement();
+        applyScopeSourceEdit(
+            decorationIndex,
+            (src, anchor, layout) =>
+                editScopeConfig(src, anchor, patch, layout),
+            true,
+        );
     };
 
     const zones = views.map((view, zoneIndex) => {
@@ -657,6 +617,7 @@ export function createScopeViewZones({
 
             let activeMove: ((e: MouseEvent) => void) | null = null;
             let activeUp: (() => void) | null = null;
+            let activeBlur: (() => void) | null = null;
 
             const stopDrag = (flush: boolean) => {
                 if (activeMove && typeof window !== 'undefined') {
@@ -666,6 +627,10 @@ export function createScopeViewZones({
                 if (activeUp && typeof window !== 'undefined') {
                     window.removeEventListener('mouseup', activeUp);
                     activeUp = null;
+                }
+                if (activeBlur && typeof window !== 'undefined') {
+                    window.removeEventListener('blur', activeBlur);
+                    activeBlur = null;
                 }
                 container.dataset.resizing = 'false';
                 if (typeof document !== 'undefined' && document.body) {
@@ -715,10 +680,14 @@ export function createScopeViewZones({
                 activeUp = () => {
                     stopDrag(moved);
                 };
+                activeBlur = () => {
+                    stopDrag(false);
+                };
 
                 if (typeof window !== 'undefined') {
                     window.addEventListener('mousemove', activeMove);
                     window.addEventListener('mouseup', activeUp);
+                    window.addEventListener('blur', activeBlur);
                 }
             });
 

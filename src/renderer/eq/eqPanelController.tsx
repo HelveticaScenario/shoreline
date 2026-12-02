@@ -143,6 +143,10 @@ export class EqPanelController
             .then((rate) => {
                 if (rate > 0 && rate !== this.sampleRate) {
                     this.sampleRate = rate;
+                    for (const panel of this.panels.values()) {
+                        panel.spectrum.sampleRate = rate;
+                        panel.spectrum.reset();
+                    }
                     this.renderAll();
                 }
             })

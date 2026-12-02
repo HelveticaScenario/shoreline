@@ -98,11 +98,8 @@ export function formatFrequencyWithNote(hz: number): string {
     return `${freqText} · ${voltsToNoteName(volts)}`;
 }
 
-/** Format the scope's active timebase window (e.g. `10 ms`, `1 bar`). */
-export function formatTimebase(ms: number, label?: string | null): string {
-    if (label) {
-        return label;
-    }
+/** Format the scope's active timebase window (e.g. `10 ms`, `1 s`). */
+export function formatTimebase(ms: number): string {
     if (!Number.isFinite(ms) || ms <= 0) {
         return '';
     }

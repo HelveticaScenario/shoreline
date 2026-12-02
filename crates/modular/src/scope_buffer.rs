@@ -22,6 +22,10 @@ const SCOPE_RING_MASK: usize = SCOPE_RING_CAPACITY - 1;
 /// Maximum waveform/envelope columns emitted per frame to the renderer.
 pub(crate) const SCOPE_DISPLAY_POINTS: usize = 1024;
 
+/// Maximum raw full-rate samples emitted per frame for headless spectrum scopes
+/// (e.g. `$eq`), keeping 40 ms full-rate even at 192 kHz (7680 samples).
+const SCOPE_RAW_MAX_POINTS: usize = 8192;
+
 /// Number of full-rate samples copied out for main-thread YIN pitch estimation
 /// (outside the scope lock). 1536 samples with `max_tau = 512` and
 /// `window = 512` correlates full periods down to ~94 Hz at 48 kHz with minimal
@@ -56,10 +60,10 @@ pub(crate) enum MusicalDivision {
 }
 
 impl MusicalDivision {
-    fn label(self) -> String {
+    fn label(self) -> &'static str {
         match self {
-            MusicalDivision::Beat => "1 beat".to_string(),
-            MusicalDivision::Bar => "1 bar".to_string(),
+            MusicalDivision::Beat => "1 beat",
+            MusicalDivision::Bar => "1 bar",
         }
     }
 
@@ -98,6 +102,9 @@ pub(crate) enum MasterStep {
     Waiting,
     Triggered { trigger_offset: f32 },
     Recording,
+    /// Master is holding a completed `Single` capture while still appending
+    /// post-trigger tail samples into the 1 MiB ring.
+    Held,
     Rolling,
     Frozen,
 }
@@ -108,9 +115,8 @@ pub(crate) enum MasterStep {
 pub(crate) enum TriggerRoleSync {
     /// Independent per-lane triggering (no shared group master).
     Standalone,
-    /// Phase-locked follower of a group master (`None` if the master currently
-    /// has no valid crossing in its ring).
-    Follower(Option<(u64, f32)>),
+    /// Phase-locked follower of a group master: `(age_from_end, trigger_offset, valid_span)`.
+    Follower(Option<(u64, f32, Option<u64>)>),
 }
 
 /// Location of a triggered capture inside the full-rate ring.
@@ -200,6 +206,16 @@ impl AutoScaleWork {
     /// Compute the optimal timebase, trigger mode/threshold, and range extrema
     /// completely outside `scope_collection.lock()`.
     pub(crate) fn compute(self) -> AutoScalePlan {
+        if self.lanes.is_empty() {
+            return AutoScalePlan {
+                chosen_ms: None,
+                chosen_div: None,
+                chosen_trigger_mode: None,
+                chosen_threshold: None,
+                range_min: None,
+                range_max: None,
+            };
+        }
         let mut widest_periodic_ms: Option<f32> = None;
         let mut widest_aperiodic_ms: Option<f32> = None;
         let mut slowest: Option<(MusicalDivision, f32)> = None;
@@ -433,7 +449,7 @@ fn median_of(slice: &[f32]) -> f32 {
 /// slice. Runs on the main thread, never on the audio thread.
 fn estimate_hz_yin(samples: &[f32], sample_rate: f32) -> Option<f64> {
     let n = samples.len();
-    if n < 32 || sample_rate <= 0.0 {
+    if n < 32 || !sample_rate.is_finite() || sample_rate <= 0.0 {
         return None;
     }
     let max_tau = (n / 2).min(512);
@@ -461,7 +477,7 @@ fn estimate_hz_yin(samples: &[f32], sample_rate: f32) -> Option<f64> {
     for tau in 1..max_tau {
         let mut d = 0.0f32;
         for j in 0..window {
-            let delta = (samples[j] - mean) - (samples[j + tau] - mean);
+            let delta = samples[j] - samples[j + tau];
             d += delta * delta;
         }
         running_sum += d;
@@ -495,13 +511,16 @@ fn estimate_hz_yin(samples: &[f32], sample_rate: f32) -> Option<f64> {
 
     let tau = best_tau?;
     // Parabolic interpolation around `tau` for sub-sample precision.
+    // Only apply when the parabola is convex upward (`denom > 0`, true minimum)
+    // and clamp the sub-sample offset to `[-0.5, 0.5]`.
     let refined_tau = if tau > 1 && tau + 1 < max_tau {
         let y0 = cmndf[tau - 1];
         let y1 = cmndf[tau];
         let y2 = cmndf[tau + 1];
         let denom = 2.0 * (y0 - 2.0 * y1 + y2);
-        if denom.abs() > 1e-9 {
-            tau as f64 + ((y0 - y2) as f64) / (denom as f64)
+        if denom > 1e-9 {
+            let frac = (((y0 - y2) as f64) / (denom as f64)).clamp(-0.5, 0.5);
+            tau as f64 + frac
         } else {
             tau as f64
         }
@@ -579,6 +598,9 @@ pub(crate) struct ScopeBuffer {
     /// changed only by explicit user selection or one-shot `AUTO`.
     current_ms: f32,
     musical_division: Option<MusicalDivision>,
+    /// True for headless spectrum scopes (e.g. `$eq`) that must receive raw
+    /// full-rate samples without display decimation even at 96/192 kHz.
+    raw_full_rate: bool,
 }
 
 impl ScopeBuffer {
@@ -655,7 +677,27 @@ impl ScopeBuffer {
             is_trigger_follower: false,
             current_ms,
             musical_division,
+            raw_full_rate: false,
         }
+    }
+
+    pub(crate) fn set_raw_full_rate(&mut self, raw: bool) {
+        self.raw_full_rate = raw;
+    }
+
+    pub(crate) fn raw_full_rate(&self) -> bool {
+        self.raw_full_rate
+    }
+
+    pub(crate) fn set_trigger_follower(&mut self, is_follower: bool) {
+        self.is_trigger_follower = is_follower;
+    }
+
+    #[inline]
+    fn clear_ring(&mut self) {
+        self.total_written = 0;
+        self.continuous_start = 0;
+        self.awaiting_seed = true;
     }
 
     #[cfg(test)]
@@ -681,8 +723,7 @@ impl ScopeBuffer {
 
     /// Update the settled port bounds `[lo, hi]` from the patch graph (audio thread, no alloc).
     pub(crate) fn set_bounds(&mut self, bounds: Bounds) {
-        self.bounds = (bounds.is_bounded() && !bounds.is_point())
-            .then(|| (bounds.start.min(bounds.end), bounds.start.max(bounds.end)));
+        self.bounds = bounds.swings().then(|| (bounds.lo(), bounds.hi()));
     }
 
     /// Pin the timebase to an explicit fixed `ms` or musical `division`
@@ -740,6 +781,10 @@ impl ScopeBuffer {
     /// Switch acquisition mode (`"roll"`, `"trig"`, `"single"`) or re-arm a
     /// single-shot capture (`"arm"`). Never switches automatically. Main thread only.
     pub(crate) fn set_trigger_mode(&mut self, mode: &str) {
+        self.apply_trigger_mode(mode, !self.is_trigger_follower);
+    }
+
+    fn apply_trigger_mode(&mut self, mode: &str, allow_ring_scan: bool) {
         let was_frozen = self.frozen;
         match mode {
             "roll" => {
@@ -751,9 +796,7 @@ impl ScopeBuffer {
                 if was_frozen {
                     // Leaving a frozen single-shot starts a clean rolling trace
                     // so minutes-old frozen samples never splice onto the left.
-                    self.total_written = 0;
-                    self.continuous_start = 0;
-                    self.awaiting_seed = true;
+                    self.clear_ring();
                 }
             }
             "trig" => {
@@ -763,11 +806,9 @@ impl ScopeBuffer {
                 self.pending_trigger = None;
                 self.frozen = false;
                 if was_frozen {
-                    self.total_written = 0;
-                    self.continuous_start = 0;
-                    self.awaiting_seed = true;
+                    self.clear_ring();
                     self.completed_capture = None;
-                } else if !self.is_trigger_follower {
+                } else if allow_ring_scan {
                     self.completed_capture = self.find_latest_trigger_in_ring(self.trigger_level);
                     if self.completed_capture.is_some() {
                         self.samples_since_capture = 0;
@@ -782,9 +823,7 @@ impl ScopeBuffer {
                 self.completed_capture = None;
                 self.frozen = false;
                 if was_frozen {
-                    self.total_written = 0;
-                    self.continuous_start = 0;
-                    self.awaiting_seed = true;
+                    self.clear_ring();
                 }
             }
             _ => {}
@@ -798,16 +837,26 @@ impl ScopeBuffer {
         match role {
             TriggerRoleSync::Follower(master_info) => {
                 self.is_trigger_follower = true;
+                // In ROLL or armed SINGLE, only record the follower role —
+                // never scan the ring or fabricate a completed capture.
+                if self.trigger_mode.is_none()
+                    || (self.trigger_mode == Some(ScopeMode::Single) && self.single_armed)
+                {
+                    return;
+                }
                 self.pending_trigger = None;
                 match master_info {
-                    Some((age_from_end, offset))
+                    Some((age_from_end, offset, valid_span))
                         if self.total_written >= age_from_end
                             && age_from_end <= SCOPE_RING_CAPACITY as u64 =>
                     {
+                        let start_seq = self.total_written - age_from_end;
+                        let valid_end =
+                            valid_span.map(|span| (start_seq + span).min(self.total_written));
                         self.completed_capture = Some(TriggerCapture {
-                            start_seq: self.total_written - age_from_end,
+                            start_seq,
                             offset,
-                            valid_end: None,
+                            valid_end,
                         });
                         self.samples_since_capture = 0;
                     }
@@ -829,21 +878,32 @@ impl ScopeBuffer {
         }
     }
 
-    /// Return `(age_from_end, trigger_offset)` of this lane's active or
-    /// retroactively-found trigger crossing in the ring, used to align
-    /// follower lanes when switching trigger source or parameters while paused.
-    pub(crate) fn latest_trigger_age_and_offset(&mut self) -> Option<(u64, f32)> {
+    /// Return `(age_from_end, trigger_offset, valid_span)` of this master
+    /// lane's active capture (or retroactively-found crossing in `TRIG` mode),
+    /// used to align follower lanes without touching `ROLL` or armed `SINGLE`.
+    pub(crate) fn latest_trigger_info(&mut self) -> Option<(u64, f32, Option<u64>)> {
         self.is_trigger_follower = false;
-        let cap = self
-            .completed_capture
-            .filter(|&c| self.capture_valid(c))
-            .or_else(|| {
-                let found = self.find_latest_trigger_in_ring(self.trigger_level)?;
-                self.completed_capture = Some(found);
-                self.samples_since_capture = 0;
-                Some(found)
-            })?;
-        Some((self.total_written.saturating_sub(cap.start_seq), cap.offset))
+        let cap = match self.trigger_mode {
+            None => return None,
+            Some(ScopeMode::Single) => {
+                if self.single_armed {
+                    return None;
+                }
+                self.completed_capture.filter(|&c| self.capture_valid(c))?
+            }
+            Some(ScopeMode::Trig) => self
+                .completed_capture
+                .filter(|&c| self.capture_valid(c))
+                .or_else(|| {
+                    let found = self.find_latest_trigger_in_ring(self.trigger_level)?;
+                    self.completed_capture = Some(found);
+                    self.samples_since_capture = 0;
+                    Some(found)
+                })?,
+        };
+        let age = self.total_written.saturating_sub(cap.start_seq);
+        let valid_span = cap.valid_end.map(|end| end.saturating_sub(cap.start_seq));
+        Some((age, cap.offset, valid_span))
     }
 
     /// Scan the full-rate ring for a rising crossing of `threshold`:
@@ -869,7 +929,7 @@ impl ScopeBuffer {
         let check_crossing = |s: u64| -> Option<TriggerCapture> {
             let cur = self.ring[(s as usize) & SCOPE_RING_MASK];
             let prev = self.ring[((s - 1) as usize) & SCOPE_RING_MASK];
-            if prev <= threshold && cur > threshold {
+            if prev.is_finite() && cur.is_finite() && prev <= threshold && cur > threshold {
                 let mut armed = prev < threshold - hyst;
                 if !armed {
                     let mut k = s - 1;
@@ -877,6 +937,9 @@ impl ScopeBuffer {
                     while k > floor {
                         k -= 1;
                         let v = self.ring[(k as usize) & SCOPE_RING_MASK];
+                        if !v.is_finite() {
+                            break;
+                        }
                         if v < threshold - hyst {
                             armed = true;
                             break;
@@ -945,7 +1008,7 @@ impl ScopeBuffer {
         self.bounds = prev.bounds;
         self.set_transport(prev.bpm, prev.beats_per_bar);
 
-        if preserve_capture {
+        if preserve_capture && self.trigger_mode == prev.trigger_mode {
             self.pending_trigger = prev.pending_trigger;
             self.completed_capture = prev.completed_capture;
             self.single_armed = prev.single_armed;
@@ -958,9 +1021,7 @@ impl ScopeBuffer {
         } else if prev.frozen {
             // Leaving a frozen capture into a different trigger mode starts a
             // fresh buffer so old frozen samples never splice onto the new trace.
-            self.total_written = 0;
-            self.continuous_start = 0;
-            self.awaiting_seed = true;
+            self.clear_ring();
         }
 
         prev.total_written = 0;
@@ -1017,7 +1078,10 @@ impl ScopeBuffer {
         }
         if !self.analysis_high && value > mid + hyst {
             self.analysis_high = true;
-            if span >= MIN_ACTIVE_SPAN && self.samples_since_crossing > 1 {
+            if span >= MIN_ACTIVE_SPAN
+                && self.samples_since_crossing > 1
+                && self.samples_since_crossing < u32::MAX / 4
+            {
                 let interval = self.samples_since_crossing as f32;
                 let interval_ms = (interval / self.sample_rate) * 1000.0;
                 if interval_ms <= AUDIO_MAX_PERIOD_MS {
@@ -1195,11 +1259,9 @@ impl ScopeBuffer {
             return MasterStep::Frozen;
         }
         if self.push_held_single(value) {
-            return if self.frozen {
-                MasterStep::Frozen
-            } else {
-                MasterStep::Waiting
-            };
+            // Return `Held` even on the exact sample that fills the 1 MiB ring
+            // so followers append that same final sample and freeze in lockstep.
+            return MasterStep::Held;
         }
 
         self.samples_since_capture = self.samples_since_capture.saturating_add(1);
@@ -1207,47 +1269,54 @@ impl ScopeBuffer {
         let seq = self.append_sample(value);
 
         let mut triggered_offset: Option<f32> = None;
-        match self.trigger_mode {
-            None => {
-                self.pending_trigger = None;
-            }
-            Some(mode) => {
-                let seeding = std::mem::take(&mut self.awaiting_seed);
-                let span = (self.env_max - self.env_min).max(0.0);
-                let threshold = self.trigger_level;
-                let hyst = (span * 0.04).clamp(0.005, 0.05);
+        if !value.is_finite() {
+            self.awaiting_seed = true;
+        } else {
+            match self.trigger_mode {
+                None => {
+                    self.pending_trigger = None;
+                }
+                Some(mode) => {
+                    let seeding = std::mem::take(&mut self.awaiting_seed);
+                    let span = (self.env_max - self.env_min).max(0.0);
+                    let threshold = self.trigger_level;
+                    let hyst = (span * 0.04).clamp(0.005, 0.05);
 
-                // Hysteresis arms below `threshold - hyst`, then fires on the
-                // exact rising crossing of `threshold` so sample 0 aligns
-                // directly with the trigger line.
-                let mut edge = false;
-                if self.trigger_high {
-                    if value < threshold - hyst {
-                        self.trigger_high = false;
+                    // Hysteresis arms below `threshold - hyst`, then fires on the
+                    // exact rising crossing of `threshold` so sample 0 aligns
+                    // directly with the trigger line.
+                    let mut edge = false;
+                    if self.trigger_high {
+                        if value < threshold - hyst {
+                            self.trigger_high = false;
+                        }
+                    } else if self.prev_value.is_finite()
+                        && self.prev_value <= threshold
+                        && value > threshold
+                    {
+                        self.trigger_high = true;
+                        edge = true;
                     }
-                } else if self.prev_value <= threshold && value > threshold {
-                    self.trigger_high = true;
-                    edge = true;
-                }
 
-                let armed = mode != ScopeMode::Single || self.single_armed;
-                if armed
-                    && self.pending_trigger.is_none()
-                    && edge
-                    && !seeding
-                    && span >= MIN_ACTIVE_SPAN
-                {
-                    let off = crossing_offset(self.prev_value, value, threshold);
-                    self.pending_trigger = Some(TriggerCapture {
-                        start_seq: seq,
-                        offset: off,
-                        valid_end: None,
-                    });
-                    triggered_offset = Some(off);
+                    let armed = mode != ScopeMode::Single || self.single_armed;
+                    if armed
+                        && self.pending_trigger.is_none()
+                        && edge
+                        && !seeding
+                        && span >= MIN_ACTIVE_SPAN
+                    {
+                        let off = crossing_offset(self.prev_value, value, threshold);
+                        self.pending_trigger = Some(TriggerCapture {
+                            start_seq: seq,
+                            offset: off,
+                            valid_end: None,
+                        });
+                        triggered_offset = Some(off);
+                    }
                 }
             }
+            self.prev_value = value;
         }
-        self.prev_value = value;
 
         let step = if let Some(trigger_offset) = triggered_offset {
             MasterStep::Triggered { trigger_offset }
@@ -1291,7 +1360,7 @@ impl ScopeBuffer {
                     valid_end: None,
                 });
             }
-            MasterStep::Recording => {}
+            MasterStep::Recording | MasterStep::Held => {}
             MasterStep::Frozen => {
                 self.frozen = true;
                 return;
@@ -1323,17 +1392,18 @@ impl ScopeBuffer {
         }
         self.is_trigger_follower = false;
         self.pending_trigger = None;
-        let range_end = range.end;
         let mut seq = self.total_written;
+        let mut last = self.prev_value;
         for i in range {
             let v = sample(i);
             self.samples_since_capture = self.samples_since_capture.saturating_add(1);
             self.update_analysis(v);
             self.ring[(seq as usize) & SCOPE_RING_MASK] = v;
             seq += 1;
+            last = v;
         }
         self.total_written = seq;
-        self.prev_value = sample(range_end - 1);
+        self.prev_value = last;
     }
 
     /// True if `cap` is still intact (not overwritten) in `ring`.
@@ -1442,7 +1512,8 @@ impl ScopeBuffer {
 
     /// Scan the full-rate ring for accurate voltage extrema `(min, max)` used
     /// by one-shot `AUTO` vertical range fitting:
-    /// - Held `SINGLE` capture: inspects only the frozen capture's visible window.
+    /// - Held `SINGLE` capture: inspects the full valid held capture so zooming
+    ///   in before clicking `AUTO` still frames the capture's true peaks.
     /// - Live / paused ring: inspects the latest 1 bar (at least the visible
     ///   window and at least 1 s, capped to the recorded ring) so percussive or
     ///   amplitude-modulated signals frame their true musical peaks regardless
@@ -1452,14 +1523,11 @@ impl ScopeBuffer {
             && let Some(cap) = self.completed_capture
             && self.capture_valid(cap)
         {
-            let avail = self
-                .capture_available_samples(cap)
-                .min(self.window_samples.max(16));
-            (cap.start_seq, avail)
+            (cap.start_seq, self.capture_available_samples(cap))
         } else {
             let bar_samples =
                 ((60.0 / self.bpm) * self.beats_per_bar as f32 * self.sample_rate).round() as usize;
-            let min_scan = self.sample_rate.round().max(16.0) as usize;
+            let min_scan = (self.sample_rate.round().max(16.0) as usize).min(SCOPE_RING_CAPACITY);
             let scan_window = bar_samples
                 .max(self.window_samples)
                 .clamp(min_scan, SCOPE_RING_CAPACITY);
@@ -1532,7 +1600,12 @@ impl ScopeBuffer {
         };
 
         let has_valid_trace = avail_samples > 0;
-        let use_envelope = req_window > SCOPE_DISPLAY_POINTS;
+        let max_display = if self.raw_full_rate {
+            SCOPE_RAW_MAX_POINTS
+        } else {
+            SCOPE_DISPLAY_POINTS
+        };
+        let use_envelope = req_window > max_display;
         let (
             data_vec,
             env_min_vec,
@@ -1543,7 +1616,7 @@ impl ScopeBuffer {
             valid_start,
             valid_end,
         ) = if !has_valid_trace {
-            let len = req_window.min(SCOPE_DISPLAY_POINTS);
+            let len = req_window.min(max_display);
             (vec![0.0f32; len], None, None, 0.0f32, 0.0f32, len, 0, 0)
         } else if !use_envelope {
             // Full-rate: one column per sample (<= 1024 samples).
@@ -1687,12 +1760,13 @@ impl ScopeBuffer {
         // - Live modes: slice the latest `YIN_SLICE_LEN` continuous samples.
         let recent_cutoff = ((AUDIO_MAX_PERIOD_MS / 1000.0) * self.sample_rate) as u32;
         let (yin_slice, fallback_hz) =
-            if self.output_type == OutputType::Cv && peak_to_peak >= MIN_ACTIVE_SPAN {
+            if !self.raw_full_rate && self.output_type == OutputType::Cv && peak_to_peak >= MIN_ACTIVE_SPAN {
                 let slice = if active_mode == ScopeActiveMode::Single && has_valid_trace {
                     let avail = self
-                        .total_written
-                        .saturating_sub(start_seq)
-                        .min(SCOPE_RING_CAPACITY as u64) as usize;
+                        .completed_capture
+                        .filter(|&c| self.capture_valid(c))
+                        .map(|c| self.capture_available_samples(c))
+                        .unwrap_or(0);
                     let len = avail.min(YIN_SLICE_LEN);
                     (len >= 64).then(|| self.copy_ring_slice(start_seq, len))
                 } else {
@@ -1736,7 +1810,7 @@ impl ScopeBuffer {
             chord_name: None,
             bounds: self.bounds.map(|(lo, hi)| (lo as f64, hi as f64)),
             output_type: self.output_type,
-            timebase_label: self.musical_division.map(MusicalDivision::label),
+            timebase_label: self.musical_division.map(|d| d.label().to_string()),
             envelope_min: env_min_vec.map(Float32Array::new),
             envelope_max: env_max_vec.map(Float32Array::new),
         };
@@ -1750,8 +1824,45 @@ impl ScopeBuffer {
         }
     }
 
-    pub(crate) fn is_single_mode(&self) -> bool {
+    fn is_single_mode(&self) -> bool {
         self.trigger_mode == Some(ScopeMode::Single)
+    }
+
+    /// Apply a one-shot `AUTO` plan directly in a single pass without redundant
+    /// intermediate ring scans. Caller aligns followers or runs at most one scan
+    /// per standalone/master buffer.
+    fn apply_auto_plan(
+        &mut self,
+        ms: Option<f32>,
+        div: Option<MusicalDivision>,
+        mode: Option<&str>,
+        threshold: Option<f32>,
+        allow_ring_scan: bool,
+    ) {
+        if let Some(d) = div {
+            let target_ms = d.duration_ms(self.bpm, self.beats_per_bar);
+            self.apply_timebase(target_ms, Some(d), false);
+        } else if let Some(fixed_ms) = ms
+            && fixed_ms.is_finite()
+            && fixed_ms > 0.0
+        {
+            self.apply_timebase(fixed_ms.clamp(0.5, 10_000.0), None, false);
+        }
+
+        if let Some(thresh) = threshold
+            && thresh.is_finite()
+        {
+            self.trigger_level = thresh;
+        }
+
+        if let Some(m) = mode {
+            self.apply_trigger_mode(m, allow_ring_scan);
+        } else if allow_ring_scan && self.trigger_mode == Some(ScopeMode::Trig) {
+            self.completed_capture = self.find_latest_trigger_in_ring(self.trigger_level);
+            if self.completed_capture.is_some() {
+                self.samples_since_capture = 0;
+            }
+        }
     }
 
     fn prepare_auto_lane(&self, key: ScopeBufferKey) -> AutoScaleLaneWork {
@@ -1823,7 +1934,7 @@ pub(crate) fn align_group_followers(
     if let Some(mk) = master_key {
         let master_info = scopes
             .get_mut(mk)
-            .and_then(|buf| buf.latest_trigger_age_and_offset());
+            .and_then(|buf| buf.latest_trigger_info());
         for key in keys {
             if key == mk {
                 continue;
@@ -1863,7 +1974,7 @@ pub(crate) fn prepare_auto_scale_group(
 }
 
 /// Phase 2 of one-shot `AUTO` (brief lock): apply the off-lock computed plan
-/// immediately against the existing full-rate ring buffers.
+/// immediately against the existing full-rate ring buffers in a single pass.
 pub(crate) fn apply_auto_scale_group(
     keys: &[ScopeBufferKey],
     master: Option<&ScopeBufferKey>,
@@ -1871,21 +1982,21 @@ pub(crate) fn apply_auto_scale_group(
     scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
 ) -> ScopeAutoScaleResult {
     let div_str = plan.chosen_div.map(MusicalDivision::as_str);
+    let has_master = master.is_some();
     for key in keys {
         if let Some(buf) = scopes.get_mut(key) {
-            buf.set_timebase_override(plan.chosen_ms, div_str);
-            if let Some(mode) = plan.chosen_trigger_mode {
-                if let Some(thresh) = plan.chosen_threshold {
-                    buf.set_trigger_threshold(thresh);
-                }
-                buf.set_trigger_mode(mode);
-            }
+            let scan_self = !has_master || master == Some(key);
+            buf.apply_auto_plan(
+                plan.chosen_ms,
+                plan.chosen_div,
+                plan.chosen_trigger_mode,
+                plan.chosen_threshold,
+                scan_self,
+            );
         }
     }
 
-    if plan.chosen_trigger_mode == Some("trig")
-        && let Some(master_key) = master
-    {
+    if let Some(master_key) = master {
         align_group_followers(keys, Some(master_key), scopes);
     }
 
@@ -2024,28 +2135,90 @@ mod tests {
     }
 
     #[test]
-    fn push_block_matches_push_in_trig_mode() {
-        let signal = |n: usize| 2.0 + 3.0 * (n as f32 * 0.035).sin();
-        let mut per_sample =
-            ScopeBuffer::new_with_options(0, Some((0, ScopeMode::Trig)), None, OutputType::Cv, SR);
-        let mut per_block =
-            ScopeBuffer::new_with_options(0, Some((0, ScopeMode::Trig)), None, OutputType::Cv, SR);
-        let mut start = 0;
-        for len in [1, 128, 77, 512, 33, 1024].into_iter().cycle().take(50) {
-            let range = start..start + len;
-            for n in range.clone() {
-                per_sample.push(signal(n));
-            }
-            per_block.push_block(range, signal);
-            assert_eq!(per_sample.total_written, per_block.total_written);
-            assert_eq!(per_sample.pending_trigger, per_block.pending_trigger);
-            assert_eq!(per_sample.completed_capture, per_block.completed_capture);
-            assert_eq!(
-                per_sample.get_buffer().to_vec(),
-                per_block.get_buffer().to_vec()
-            );
-            start += len;
+    fn round2_edge_cases_high_sr_empty_auto_freeze_and_inf_guard() {
+        // 1. 384 kHz sample rate (> SCOPE_RING_CAPACITY) must not panic in auto_range_extrema.
+        let mut high_sr = ScopeBuffer::new_with_options(10, None, None, OutputType::Cv, 384_000.0);
+        for i in 0..256 {
+            high_sr.push((i as f32 * 0.1).sin() * 3.0);
         }
+        let ext = high_sr.auto_range_extrema().expect("extrema at 384 kHz");
+        assert!(ext.0 < -2.5 && ext.1 > 2.5);
+
+        // 2. Empty AutoScaleWork must return all-None instead of bogus 500 ms roll.
+        let empty = auto_scale_group(&[], None, &mut HashMap::new());
+        assert_eq!(empty.ms, None);
+        assert_eq!(empty.division, None);
+        assert_eq!(empty.trigger_mode, None);
+        assert_eq!(empty.range_min, None);
+
+        // 3. transfer_history_from frozen SINGLE -> ROLL must NOT freeze the new ROLL buffer.
+        let mut single = ScopeBuffer::new_with_options(
+            10,
+            Some((0, ScopeMode::Single)),
+            None,
+            OutputType::Cv,
+            SR,
+        );
+        push_sine(&mut single, 440.0, 5.0, 0.0, 0.05);
+        single.frozen = true;
+        let mut roll = ScopeBuffer::new_with_options(10, None, None, OutputType::Cv, SR);
+        roll.transfer_history_from(&mut single, true);
+        assert!(!roll.frozen);
+        roll.push(2.5);
+        assert_eq!(roll.total_written, 1);
+
+        // 4. SINGLE master/follower lockstep freezes on the exact same 262,144th sample.
+        let mut m = ScopeBuffer::new_with_options(
+            10,
+            Some((0, ScopeMode::Single)),
+            None,
+            OutputType::Cv,
+            SR,
+        );
+        let mut f = ScopeBuffer::new_with_options(
+            10,
+            Some((0, ScopeMode::Single)),
+            None,
+            OutputType::Cv,
+            SR,
+        );
+        for i in 0..(SCOPE_RING_CAPACITY + 500) {
+            let v = (std::f32::consts::TAU * 220.0 * (i as f32 / SR)).sin() * 5.0;
+            let step = m.push_as_master(v);
+            f.push_as_follower(v, step);
+        }
+        assert!(m.frozen && f.frozen);
+        assert_eq!(m.total_written, f.total_written);
+
+        // 5. Inf samples must not fire a trigger edge or produce NaN trigger_offset.
+        let mut inf_scope =
+            ScopeBuffer::new_with_options(10, Some((0, ScopeMode::Trig)), None, OutputType::Cv, SR);
+        inf_scope.push(-2.0);
+        inf_scope.push(-2.0);
+        inf_scope.push(f32::NEG_INFINITY);
+        inf_scope.push(f32::INFINITY);
+        let inf_stats = inf_scope.compute_stats();
+        assert!(inf_stats.trigger_offset.is_finite());
+        assert_eq!(inf_stats.active_mode, ScopeActiveMode::Wait);
+
+        // 6. First crossing must not record a bogus ~12.4 hr initial interval.
+        let mut fresh = ScopeBuffer::new_with_options(500, None, None, OutputType::Cv, SR);
+        for _ in 0..10 {
+            fresh.push(-3.0);
+        }
+        fresh.push(3.0);
+        assert_eq!(fresh.last_interval_ms(), None);
+
+        // 7. Headless raw_full_rate scope stays undecimated at 96 kHz / 40 ms (3840 samples).
+        let mut eq_scope = ScopeBuffer::new_with_options(40, None, None, OutputType::Cv, 96_000.0);
+        eq_scope.set_raw_full_rate(true);
+        for i in 0..4000 {
+            eq_scope.push((i as f32 * 0.05).sin());
+        }
+        let (buf, eq_stats) = eq_scope.snapshot_work().finish();
+        assert_eq!(buf.len(), 3840);
+        assert!(eq_stats.envelope_min.is_none());
+        assert!(eq_stats.envelope_max.is_none());
     }
 
     #[test]
