@@ -12,24 +12,32 @@ import {
     TakenNames,
     toPatchSpan,
     trackCallAt,
+    trackOfValueName,
     type ShorelineDiagnostic,
     type SourceSpan,
     type TrackKind,
 } from '@shoreline/lang';
 import type { OpenDocumentState } from './documentStore';
 import { offsetRangeFromLspRange, rangeFromOffsets } from './lspHelpers';
-import { TscRewording, withoutGeneratedNames } from './tscMessages';
+import {
+    SELF_TYPED_CODE,
+    TscRewording,
+    withoutGeneratedNames,
+} from './tscMessages';
 
 /**
- * The errors `noImplicitAny` adds, which a patch never shows: a name left
- * untyped is `any`. The option itself is on so that an empty array or `let`
- * takes its type from what is put in it.
+ * The errors `noImplicitAny` adds, which a patch shows only for a track whose
+ * type depends on itself: a name left untyped is `any`. The option itself is
+ * on so that an empty array or `let` takes its type from what is put in it.
  */
 const IMPLICIT_ANY_CODES: ReadonlySet<unknown> = new Set([
     7005, 7006, 7008, 7009, 7010, 7011, 7012, 7013, 7014, 7015, 7016, 7017,
     7018, 7019, 7020, 7022, 7023, 7024, 7025, 7026, 7031, 7032, 7033, 7034,
     7051, 7052, 7053, 7055, 7057,
 ]);
+
+/** That a track's declared name is in its own type, which its value says too. */
+const SELF_TYPED_NAME_CODES: ReadonlySet<unknown> = new Set([2502, 2577]);
 
 /** "Cannot find name", also with a suggestion or as a shorthand property. */
 const UNKNOWN_NAME_CODES: ReadonlySet<unknown> = new Set([2304, 2552, 18004]);
@@ -112,7 +120,7 @@ export class TscDiagnosticReader {
     }
 
     private readOne(item: Diagnostic): ReadError | null {
-        if (IMPLICIT_ANY_CODES.has(item.code)) {
+        if (this.isUnsaid(item)) {
             return null;
         }
         const span = this.locate(item);
@@ -139,6 +147,26 @@ export class TscDiagnosticReader {
             },
             span: at,
         };
+    }
+
+    /**
+     * Whether `item` is about a name left untyped, or about the declaration of
+     * a track whose own value says the same.
+     */
+    private isUnsaid(item: Diagnostic): boolean {
+        const { lowered, virtualLines } = this.doc;
+        const virtual = offsetRangeFromLspRange(virtualLines, item.range);
+        if (SELF_TYPED_NAME_CODES.has(item.code)) {
+            return lowered.trackDeclarations.some(
+                ({ end, start }) =>
+                    start <= virtual.start && virtual.start < end,
+            );
+        }
+        const name = lowered.code.slice(virtual.start, virtual.end);
+        return (
+            IMPLICIT_ANY_CODES.has(item.code) &&
+            !(item.code === SELF_TYPED_CODE && trackOfValueName(name) !== null)
+        );
     }
 
     /** Where `range` of the lowered code is in the patch, if it is. */

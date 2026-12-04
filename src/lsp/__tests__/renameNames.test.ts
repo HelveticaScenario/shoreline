@@ -39,9 +39,9 @@ renames('a variable', [
     ],
     [
         'that a track reads',
-        'const |f = () => $saw(1).amp(aa)\naa: f()',
+        'const |f = (): Collection => $saw(1).amp(aa)\naa: f()',
         'g',
-        'const g = () => $saw(1).amp(aa)\naa: g()',
+        'const g = (): Collection => $saw(1).amp(aa)\naa: g()',
     ],
     [
         'to the name a name of another function has',

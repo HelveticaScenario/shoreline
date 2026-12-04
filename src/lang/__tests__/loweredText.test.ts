@@ -15,11 +15,11 @@ describe('the text a patch is lowered to', () => {
           const __sl_t3 = __sl_track(3, $bus().plate());
           const __sl_t4 = __sl_track(4, $sine(seq).track({ sends: [verb, 2] }));
           export {};
-          declare const kick: __SlTap<__SlReturn<() => typeof __sl_t0>>;
-          declare const bass: __SlTap<__SlReturn<() => typeof __sl_t1>>;
-          declare const sc: __SlTap<__SlReturn<() => typeof __sl_t2>>;
-          declare const verb: __SlTap<__SlReturn<() => typeof __sl_t3>>;
-          declare const lead: __SlTap<__SlReturn<() => typeof __sl_t4>>;
+          declare const kick: __SlTap<__SlTrack>;
+          declare const bass: __SlTap<__SlTrack>;
+          declare const sc: __SlTap<__SlReturn<__SlMember<__SlReturn<__SlMember<__SlGroup, "comp">>, "track">>>;
+          declare const verb: __SlTap<__SlReturn<__SlMember<__SlBus, "plate">>>;
+          declare const lead: __SlTap<__SlTrack>;
 
           --- runtime
           const KEY = (octave?: number) => \`a\${octave}(dorian)\`
@@ -52,9 +52,9 @@ describe('the text a patch is lowered to', () => {
           const __sl_t2 = __sl_track(2,
             $saw(2));
           export {};
-          declare const bass: __SlTap<__SlReturn<() => typeof __sl_t0>>;
-          declare const lead: __SlTap<__SlReturn<() => typeof __sl_t1>>;
-          declare const drums: __SlTap<__SlReturn<() => typeof __sl_t2>>;
+          declare const bass: __SlTap<__SlTrack>;
+          declare const lead: __SlTap<__SlTrack>;
+          declare const drums: __SlTap<__SlTrack>;
 
           --- runtime
           const __sl_t0 = __sl_track(0, $saw(1));
@@ -79,7 +79,7 @@ describe('the text a patch is lowered to', () => {
           // @ts-ignore
           let q; const __sl_t0 = __sl_track(0, $sine((q = __sl_bind(1))));
           export {};
-          declare const bass: __SlTap<__SlReturn<() => typeof __sl_t0>>;
+          declare const bass: __SlTap<__SlTrack>;
 
           --- runtime
           // @ts-nocheck
@@ -89,24 +89,28 @@ describe('the text a patch is lowered to', () => {
         `);
     });
 
-    test('a call of a track in a cycle', () => {
+    test('calls of tracks in a list', () => {
         expect(
             bothModes(
-                ['a: $saw(1).amp(b)', 'a.scope()', 'b: $saw(2)'].join('\n'),
+                [
+                    'a: $saw(1).amp(b)',
+                    'a.scope(), b.amp(1).scope(), b.scope()',
+                    'b: $saw(2)',
+                ].join('\n'),
             ),
         ).toMatchInlineSnapshot(`
           "
           --- check
           const __sl_t0 = __sl_track(0, $saw(1).amp(b));
-          void a.scope()
+          void a.scope(), b.amp(1).scope(), (b.scope())
           const __sl_t1 = __sl_track(1, $saw(2));
           export {};
-          declare const a: __SlTap<__SlReturn<() => typeof __sl_t0>>;
-          declare const b: __SlTap<__SlReturn<() => typeof __sl_t1>>;
+          declare const a: __SlTap<__SlTrack>;
+          declare const b: __SlTap<__SlTrack>;
 
           --- runtime
           const __sl_t0 = __sl_track(0, $saw(1).amp(b));
-          a.scope()
+          a.scope(), b.amp(1).scope(), b.scope()
           const __sl_t1 = __sl_track(1, $saw(2));
           "
         `);
@@ -130,8 +134,8 @@ describe('the text a patch is lowered to', () => {
           // hi
           ));const __sl_t1 = __sl_track(1, $sine(seq).amp(bass));
           export {};
-          declare const bass: __SlTap<__SlReturn<() => typeof __sl_t0>>;
-          declare const lead: __SlTap<__SlReturn<() => typeof __sl_t1>>;
+          declare const bass: __SlTap<__SlTrack>;
+          declare const lead: __SlTap<__SlTrack>;
 
           --- runtime
           let seq; const __sl_t0 = __sl_track(0, $saw(seq = $\`c e\`).am(
@@ -145,20 +149,20 @@ describe('the text a patch is lowered to', () => {
     test('text that is left open', () => {
         expect(bothModes(["bass: $noise('pi", 'lead: $saw(`a ${b'].join('\n')))
             .toMatchInlineSnapshot(`
-          "
-          --- check
-          const __sl_t0 = __sl_track(0, $noise('pi
-          ));const __sl_t1 = __sl_track(1, $saw(\`a \${b
-          }\`));
-          export {};
-          declare const bass: __SlTap<__SlReturn<() => typeof __sl_t0>>;
-          declare const lead: __SlTap<__SlReturn<() => typeof __sl_t1>>;
+              "
+              --- check
+              const __sl_t0 = __sl_track(0, $noise('pi
+              ));const __sl_t1 = __sl_track(1, $saw(\`a \${b
+              }\`));
+              export {};
+              declare const bass: __SlTap<__SlTrack>;
+              declare const lead: __SlTap<__SlTrack>;
 
-          --- runtime
-          const __sl_t0 = __sl_track(0, $noise('pi
-          ));const __sl_t1 = __sl_track(1, $saw(\`a \${b
-          }\`));
-          "
-        `);
+              --- runtime
+              const __sl_t0 = __sl_track(0, $noise('pi
+              ));const __sl_t1 = __sl_track(1, $saw(\`a \${b
+              }\`));
+              "
+            `);
     });
 });

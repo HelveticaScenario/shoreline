@@ -54,9 +54,9 @@ renames('a track that', [
     [
         // Tracks that read each other, through a name in generated types.
         'a function reads',
-        'const f = () => $saw(1).amp(aa)\na|a: f()\nbb: $saw(aa)',
+        'const f = (): Collection => $saw(1).amp(aa)\na|a: f()\nbb: $saw(aa)',
         'cc',
-        'const f = () => $saw(1).amp(cc)\ncc: f()\nbb: $saw(cc)',
+        'const f = (): Collection => $saw(1).amp(cc)\ncc: f()\nbb: $saw(cc)',
     ],
     [
         'is a shorthand property',

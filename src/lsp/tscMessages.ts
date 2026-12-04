@@ -13,6 +13,8 @@ import {
 import type { OpenDocumentState } from './documentStore';
 
 const CANNOT_ASSIGN_TO_CONSTANT = 2588;
+/** That a name is in its own initializer: a track's value, which reads itself. */
+export const SELF_TYPED_CODE = 7022;
 
 /** "Not assignable" and "missing properties", of values and arguments. */
 const MISMATCH_CODES: ReadonlySet<unknown> = new Set([
@@ -26,6 +28,8 @@ const SEND_LEVEL_MESSAGE = `${SENDS_MESSAGE} To set a send's level from a track,
 const BUS_AUDIO_MESSAGE =
     "A bus's audio is processed only on its own track: chain the effect onto its $bus().";
 const BUS_AS_SIGNAL_MESSAGE = `A bus track's name is not a signal. ${BUS_AUDIO_MESSAGE}`;
+const SELF_TYPED_HELP =
+    'Write the return type of the function that makes it, as in `function voice(x): Collection`.';
 
 /** Where the type arguments that start at `open` end. */
 function endOfTypeArguments(text: string, open: number): number {
@@ -163,6 +167,16 @@ export class TscRewording {
         }
         if (MISMATCH_CODES.has(code)) {
             return this.rewordMismatch(message, span) ?? { message, span };
+        }
+        // The name is the variable holding the track's value, which the
+        // message then calls by the track's name.
+        const selfTyped =
+            code === SELF_TYPED_CODE && /^'([\w$]+)'/.exec(message);
+        if (selfTyped) {
+            return {
+                message: `The type of track '${selfTyped[1]}' depends on itself. ${SELF_TYPED_HELP}`,
+                span,
+            };
         }
         if (
             this.isOfLib('BusTrackOptions') &&

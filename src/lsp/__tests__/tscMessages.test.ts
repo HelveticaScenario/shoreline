@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { setUpDiagnostics } from './diagnosticsHarness';
 
 const ABOUT_BUSES =
@@ -289,4 +289,28 @@ test.each([
     expect(await errorsIn(`kick: $saw(1)\n;${statement}`)).toEqual([
         [2588, 'kick', "Cannot assign to track 'kick'."],
     ]);
+});
+
+describe('tracks made by functions that read each other', () => {
+    const LOOP = (track: string) =>
+        `The type of track '${track}' depends on itself. Write the return type of the function that makes it, as in \`function voice(x): Collection\`.`;
+
+    test('each say that their type depends on itself', async () => {
+        expect(
+            await errorsIn(
+                'function voice(x) { return $saw(1).amp(x) }\na: voice(b)\nb: voice(a)',
+            ),
+        ).toEqual([
+            [7022, 'a', LOOP('a')],
+            [7022, 'b', LOOP('b')],
+        ]);
+    });
+
+    test('are no error when the function has a written return type', async () => {
+        expect(
+            await errorsIn(
+                'function voice(x): Collection { return $saw(1).amp(x) }\na: voice(b)\nb: voice(a)',
+            ),
+        ).toEqual([]);
+    });
 });

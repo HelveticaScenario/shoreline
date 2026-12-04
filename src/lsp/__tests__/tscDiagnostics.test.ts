@@ -156,7 +156,7 @@ describe('tags and links', () => {
 });
 
 describe('what tsc says of lowered code', () => {
-    const TEXT = 'a: $saw(1)\nb: $sine(a)';
+    const TEXT = 'a: $saw(1)\nb: [$sine(a)][0]';
     const URI = 'file:///lowered.sl';
 
     function open(): OpenDocumentState {

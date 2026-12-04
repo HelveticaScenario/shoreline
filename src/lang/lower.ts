@@ -22,12 +22,7 @@ import {
     SpanEmitter,
     trackValueName,
 } from './spanEmitter';
-import {
-    callsReadToGoOn,
-    cyclicTrackTypes,
-    tapTypeOf,
-    typeOfName,
-} from './trackCycles';
+import { trackCallsInList, trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
 import {
     backtickedPattern,
@@ -154,15 +149,13 @@ class PatchLowerer {
     private emitCheckerText(): void {
         const { emitter } = this;
         emitter.writeSynthetic('\nexport {};\n');
-        const fixedTypes = cyclicTrackTypes(
-            this.parsed.program,
-            this.validation.validTracks,
-        );
         this.validation.validTracks.forEach((track, index) => {
             const start = emitter.code.length;
-            const type =
-                fixedTypes.get(track) ??
-                tapTypeOf(typeOfName(trackValueName(index)));
+            const type = trackTypeOf(
+                track.body,
+                trackValueName(index),
+                this.scopes,
+            );
             emitter.writeSynthetic('declare const ');
             emitter.writeVerbatim(track.name.start, track.name.end);
             emitter.writeSynthetic(`: ${type};\n`);
@@ -183,7 +176,7 @@ class PatchLowerer {
                 isInlineBindingExpression(node) ||
                 isInvalidPatternQuote(node) ||
                 (this.mode === 'check' &&
-                    callsReadToGoOn(node, this.scopes).length > 0)
+                    trackCallsInList(node, this.scopes).length > 0)
             ) {
                 found.push(node);
                 return false;
@@ -259,26 +252,25 @@ class PatchLowerer {
                 PATTERN_QUOTE_ATOM_FEATURES,
             );
         } else {
-            this.emitCalls(node);
+            this.emitList(node);
         }
     }
 
-    /** Writes `node` so that the checker does not read what its calls call. */
-    private emitCalls(node: ShorelineNode): void {
-        const calls = callsReadToGoOn(node, this.scopes);
-        const list =
-            node.type === 'SequenceExpression' ? node.expressions : null;
-        const parts =
-            list ??
-            (node.type === 'ExpressionStatement' ? [node.expression] : []);
+    /**
+     * Writes the list `node` so that the checker does not read the tracks it
+     * calls.
+     */
+    private emitList(node: ShorelineNode): void {
+        const calls = trackCallsInList(node, this.scopes);
+        const list = node.type === 'SequenceExpression' ? node.expressions : [];
         let cursor = node.start;
-        for (const part of parts) {
+        for (const part of list) {
             const { end, start } = outerRange(part);
             this.emitter.writeVerbatim(cursor, start);
             // The last value of a list is the list's own.
             const [before, after] = !calls.includes(part)
                 ? ['', '']
-                : part === list?.at(-1)
+                : part === list.at(-1)
                   ? ['(', ')']
                   : ['void ', ''];
             this.emitter.writeSynthetic(before);
