@@ -72,7 +72,9 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
     { key: 'Delete', command: 'shoreline.liveUi.deleteSelected' },
     { key: 'Backspace', command: 'shoreline.liveUi.deleteSelected' },
     { key: 'Escape', command: 'shoreline.liveUi.deselect' },
+    // `?` takes Shift on some keyboards and not on others.
     { key: 'shift+?', command: 'shoreline.liveUi.toggleShortcuts' },
+    { key: '?', command: 'shoreline.liveUi.toggleShortcuts' },
 
     // VS Code editor command ids that mirror VS Code's own default keybindings
     // so the editor context menu can display the shortcut. Monaco handles the

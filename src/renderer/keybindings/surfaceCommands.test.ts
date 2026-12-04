@@ -135,6 +135,19 @@ describe('through the keymap', () => {
         expect(undo).toHaveBeenCalledOnce();
     });
 
+    test.each(['darwin', 'other'] as const)(
+        "? shows a panel's shortcuts, with or without Shift, on %s",
+        (platform) => {
+            const toggle = vi.fn(() => true);
+            bind(surface, { 'shoreline.liveUi.toggleShortcuts': toggle });
+            focusIn(surface);
+            install(platform);
+            expect(press('?', { shiftKey: true })).toBe(true);
+            expect(press('?')).toBe(true);
+            expect(toggle).toHaveBeenCalledTimes(2);
+        },
+    );
+
     test('a Live UI key never reaches the editor', () => {
         const trigger = vi.fn();
         setActiveEditor({
@@ -147,6 +160,7 @@ describe('through the keymap', () => {
             expect(press(key), key).toBe(false);
         }
         expect(press('?', { shiftKey: true })).toBe(false);
+        expect(press('?')).toBe(false);
         expect(trigger).not.toHaveBeenCalled();
     });
 });
