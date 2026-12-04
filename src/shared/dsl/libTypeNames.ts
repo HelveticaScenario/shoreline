@@ -43,8 +43,7 @@ export function qualifiedMultiOutputInterfaceName(moduleSchema: {
 /**
  * The qualified name of the type a multi-output module's chain method
  * returns: the signal it was chained from with the module's outputs, each
- * typed as that signal too, so a chain from a bus or group stays one
- * through any output.
+ * typed as that signal too.
  */
 export function chainedOutputsTypeName(moduleSchema: { name: string }): string {
     return `${qualifiedMultiOutputInterfaceName(moduleSchema)}${CHAINED_SUFFIX}`;

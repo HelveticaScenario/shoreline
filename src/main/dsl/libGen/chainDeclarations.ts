@@ -79,8 +79,7 @@ function chainSignature(
 /**
  * Render the chain method of `moduleSchema`, with the overload for a range
  * it declares first unless `withDeclared` is false. Its result is typed by the
- * chain interface's `Plain` and `Ranged`, so a chain from `$bus()` keeps its
- * own type.
+ * chain interface's `Plain` and `Ranged`.
  *
  * Only called on schemas passing `qualifiesForChain`, which guarantees
  * `chainMethodName` yields a valid TS identifier for the interface member.

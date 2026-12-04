@@ -44,8 +44,7 @@ export function generateMultiOutputInterface(
     const baseType = getOutputType(outputs.find((o) => o.name === cvOutput)!);
 
     const interfaceName = multiOutputInterfaceName(moduleSchema);
-    // Chained from a bus or group, the module and each output keep the
-    // receiver's own type.
+    // Chained, the module and each output keep the receiver's own type.
     const chained = (type: string) => receiverType(type, 'Plain', 'Ranged');
     const chainedName = `${interfaceName}${CHAINED_SUFFIX}`;
 
