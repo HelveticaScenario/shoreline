@@ -105,9 +105,9 @@ ${renderOptionMembers(PIANOROLL_OPTIONS)}
     declared(
         'Track',
         `/**
- * A signal or bus with how it mixes into the mixer, from \`.track()\`. A
- * track is heard once it is labelled: \`lead: $saw('c3').track({ pan: -2 })\`.
- * Only \`.scope()\` chains on it.
+ * A signal, bus or group with how it mixes into the mixer, from \`.track()\`,
+ * which goes only on a track's whole value:
+ * \`lead: $saw('c3').track({ pan: -2 })\`. Only \`.scope()\` chains on it.
  */
 class Track<S = Collection> {
   private constructor();

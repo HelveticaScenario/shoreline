@@ -555,7 +555,7 @@ export const GLOBALS: FunctionDoc[] = [
         docs: {
             categories: ['mixer'],
             description:
-                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is written `$group(…)`, or `$group(…).track(…)`, is the group, and the function given to `$group` processes the sum it plays.',
+                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays.',
             examples: [
                 {
                     code: 'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp()).track({ gain: 4 })',
@@ -588,7 +588,7 @@ export const GLOBALS: FunctionDoc[] = [
         docs: {
             categories: ['mixer'],
             description:
-                'A send-return bus: the mix, as one stereo lane, of every signal sent to it through the `sends` option of `.track()`. Label it to hear it: a track whose value is written `$bus(…)`, or `$bus(…).track(…)`, is the bus, its name is what `sends` takes, and the function given to `$bus` processes the mix it plays.',
+                'A send-return bus: the mix, as one stereo lane, of every signal sent to it through the `sends` option of `.track()`. Label it to hear it: a track whose value is a bus, written `$bus(…)` or given by a const or function that always gives one, is the bus, its name is what `sends` takes, and the function given to `$bus` processes the mix it plays.',
             examples: [
                 {
                     code: "fx: $bus((mix) => mix.plate())\ntone: $saw('a').track({ sends: [fx, 3] })\nbass: $sine('a2').track({ sends: fx })",

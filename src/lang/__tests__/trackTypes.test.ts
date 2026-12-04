@@ -148,7 +148,6 @@ describe('a track has the type', () => {
 describe('a bus or group held or returned', () => {
     test.each([
         ['const v = $bus()\nverb: v', 'verb', 'BusTap'],
-        ['const v = $bus().track({ gain: 1 })\nverb: v', 'verb', 'BusTap'],
         ['function mk() { return $group() }\ndrums: mk()', 'drums', 'GroupTap'],
         ['const mk = () => $bus()\nverb: mk()', 'verb', 'BusTap'],
         ['verb: true ? $bus() : $bus()', 'verb', 'BusTap'],

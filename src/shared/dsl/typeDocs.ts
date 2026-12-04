@@ -102,7 +102,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 name: 'track',
                 signature: 'track(options?: TrackOptions): Track',
                 description:
-                    'How this signal mixes into its track: gain, pan, spread and sends. A track is heard once its statement is labelled.',
+                    "How this signal mixes into its track: gain, pan, spread and sends. It goes only on a track's whole value.",
                 example:
                     "lead: $c($saw('c3'), $saw('g3')).track({ gain: 3, pan: -2 })",
             },

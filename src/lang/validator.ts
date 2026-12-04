@@ -15,7 +15,14 @@ import {
 } from './ast';
 import { bindingUseErrors } from './bindingUses';
 import { diagnostic, type DiagnosticCode } from './diagnostics';
-import { isFunction, VALUE_WRAPPERS, writtenType } from './nodeQueries';
+import {
+    dotMember,
+    type DotMember,
+    isFunction,
+    unwrapAssertions,
+    VALUE_WRAPPERS,
+    writtenType,
+} from './nodeQueries';
 import {
     BINDING_MESSAGES,
     hoistsIn,
@@ -303,6 +310,32 @@ function declaredNameError(
         : null;
 }
 
+const TRACK_CALL_MESSAGE =
+    "`.track(…)` sets how a track mixes, so it goes only on a track's whole value, as in `lead: $saw('c3').track({ gain: 2 })`.";
+
+/** The method that `call` calls, if it calls one by its dotted name. */
+function calledMethod(call: ShorelineNode): DotMember | null {
+    return call.type === 'CallExpression' ? dotMember(call.callee) : null;
+}
+
+/**
+ * The `.track(…)` call that gives each track its whole value, where one does:
+ * the value itself, or what its `.scope(…)` calls are made on.
+ */
+function trackValueCalls(program: Program): Set<ShorelineNode> {
+    return new Set(
+        program.body.filter(isTrackStatement).flatMap(({ body }) => {
+            let value = unwrapAssertions(body);
+            let method = calledMethod(value);
+            while (method?.name === 'scope') {
+                value = unwrapAssertions(method.object);
+                method = calledMethod(value);
+            }
+            return method?.name === 'track' ? [value] : [];
+        }),
+    );
+}
+
 /** Reports what is wrong with single nodes, and returns the `:=` bindings. */
 function checkNodes(
     program: Program,
@@ -312,7 +345,16 @@ function checkNodes(
     const bindings: AnalyzedBinding[] = [];
     const hoists = hoistsIn(program);
     const scopes = buildScopes(program);
+    const trackValues = trackValueCalls(program);
     walkAst(program, (node, parent, _key, path) => {
+        if (
+            node.type === 'CallExpression' &&
+            node.callee.type === 'MemberExpression' &&
+            calledMethod(node)?.name === 'track' &&
+            !trackValues.has(node)
+        ) {
+            report('TRACK_CALL', node.callee.property, TRACK_CALL_MESSAGE);
+        }
         const misplaced = functionOnlyError(node, source);
         const inFunction = () => path.some((step) => isFunction(step.node));
         const error =

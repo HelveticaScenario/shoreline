@@ -219,7 +219,7 @@ describe('agreement with the runtime', () => {
         `function f(s, m) {\n    return s.xover().wet(m)\n}\nf($clock, $('1 2'))`,
         `function f(m) {\n    return $sine('c').pipeMix((x) => x.lpf('c'), m)\n}\nout: f($('1 2'))`,
         `function f(s) {\n    return $sine('c').range(s, s)\n}\nout: f($('0 1'))`,
-        `function f(s) {\n    return $sine('c').amp($g1([s, s])).track({ gain: $g1(s) })\n}\nout: f($('0 1'))`,
+        `function f(s) {\n    return $sine('c').amp($g1([s, s]))\n}\nout: f($('0 1'))`,
         `function f(s) {\n    return $mix([[s, 2.5]]).amp($step([s, 'c'], s))\n}\nout: f($('0 1'))`,
         `function f(s) {\n    return $quantizer($sine('c'), s)\n}\nout: f($('c, e, g'))`,
         `function f(s) {\n    return $sine('c').erratic(1, { trigger: s, speed: s })\n}\nout: f($('0 1')).track({ gain: $('1 2') })`,

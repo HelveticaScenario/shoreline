@@ -82,7 +82,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
         Track: {
             definition: 'class { scope(config?: ScopeConfig): this }',
             description:
-                'A signal, bus or group with how it mixes into the mixer, from `.track()`. A track is heard once it is labelled. Only `.scope()` chains on it.',
+                "A signal, bus or group with how it mixes into the mixer, from `.track()`, which goes only on a track's whole value. Only `.scope()` chains on it.",
             examples: ["lead: $saw('c3').track({ pan: -2 })"],
             name: 'Track',
             seeAlso: ['TrackOptions', 'Track labels', 'TrackTap'],

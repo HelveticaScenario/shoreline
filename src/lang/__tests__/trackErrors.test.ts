@@ -145,3 +145,33 @@ describe('a track and a namespace', () => {
         expect(errorsIn(source)).toEqual([clashOf('kick')]);
     });
 });
+
+describe('.track(…)', () => {
+    const misplaced = [
+        'track',
+        DIAGNOSTIC_CODES.TRACK_CALL,
+        "`.track(…)` sets how a track mixes, so it goes only on a track's whole value, as in `lead: $saw('c3').track({ gain: 2 })`.",
+    ];
+
+    test.each([
+        "lead: $saw('c3').track({ gain: 2 })",
+        "lead: $saw('c3').track().scope().scope({ msPerFrame: 50 })",
+        "lead: ($saw('c3').track() as Track<Collection>)",
+        "lead: $saw('c3')?.track()",
+        'function mk() { return $bus((mix) => mix.plate()) }\nverb: mk().track({ gain: 2 })',
+    ])('goes on a track’s whole value: %j', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+
+    test.each([
+        "$saw('c3').track()",
+        "lead: $saw('c3').track().lpf(1)",
+        "lead: $saw('c3').track({ gain: 2 }).track()",
+        "lead: true ? $saw('c3').track() : $saw('c4')",
+        "const t = $saw('c3').track()\nlead: t",
+        'function mk() { return $bus((mix) => mix.plate()).track({}) }\nverb: mk()',
+        "lead: $saw('c3').pipe((s) => s.track())",
+    ])('is an error anywhere else: %j', (source) => {
+        expect(errorsIn(source)).toEqual([misplaced]);
+    });
+});

@@ -623,8 +623,8 @@ export class BaseCollection<T extends ModuleOutput> {
     }
 
     /**
-     * How this signal mixes into its track: gain, pan, spread and sends. A
-     * track is heard once labelled (`bass: sig.track({ pan: -2 })`).
+     * How this signal mixes into its track: gain, pan, spread and sends. It
+     * goes only on a track's whole value (`bass: sig.track({ pan: -2 })`).
      */
     track(options: TrackOptions = {}): Track {
         return new Track(this, options);

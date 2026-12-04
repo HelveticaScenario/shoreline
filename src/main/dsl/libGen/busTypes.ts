@@ -66,7 +66,7 @@ class Bus {
   #bus: true;
 
   /**
-   * How the bus mixes into its track.
+   * How the bus mixes into its track. It goes only on the track's whole value.
    *
    * Options:
 ${renderOptionsJsDocList(BUS_TRACK_OPTIONS)}
@@ -116,7 +116,7 @@ class Group {
   #group: true;
 
   /**
-   * How the group mixes into its track.
+   * How the group mixes into its track. It goes only on the track's whole value.
    *
    * Options:
 ${renderOptionsJsDocList(TRACK_OPTIONS)}

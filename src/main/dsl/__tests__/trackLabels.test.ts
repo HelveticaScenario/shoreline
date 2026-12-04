@@ -120,9 +120,13 @@ c: $sine('g4')
         expect(pan?.params.spread).toBe(1);
     });
 
-    test('.track on an unlabelled expression is not heard', () => {
-        const { patch } = runPatch(`$sine('c4').track({ gain: 3 })`);
-        expect(meters(patch)).toEqual([]);
+    test.each([
+        `$sine('c4').track({ gain: 3 })`,
+        `const lead = $sine('c4').track()\nlead: lead`,
+        `function mk() { return $sine('c4').track() }\nlead: mk()`,
+        `lead: true ? $sine('c4').track() : $sine('c5').track()`,
+    ])(".track goes only on a track's whole value: %j", (source) => {
+        expect(() => runPatch(source)).toThrow(/only on a track's whole value/);
     });
 
     test('.track rejects options the label sets', () => {

@@ -77,7 +77,12 @@ class PatchWriter {
             ...groups.map((group) => `$${group}`),
         ]);
         const gap = this.pick([' ', '', '\n    ', ' /* a */ ']);
-        return `${prefix}${this.name('t')}${suffix}:${gap}${this.call(3)}${this.semi()}`;
+        const mix = this.pick([
+            () => '',
+            () => `.track({ gain: ${this.value(1)} })`,
+            () => `.track()\n    .scope()`,
+        ])();
+        return `${prefix}${this.name('t')}${suffix}:${gap}${this.call(3)}${mix}${this.semi()}`;
     }
 
     /** An arrow function's body. */
@@ -101,7 +106,6 @@ class PatchWriter {
             chain += this.pick([
                 () => `.amp(${this.value(depth - 1)})`,
                 () => `\n    .lpf(${this.value(depth - 1)}, 2)`,
-                () => `.track({ gain: ${this.value(depth - 1)} })`,
                 () => `?.amp(${this.value(depth - 1)})`,
                 () => `[${this.value(depth - 1)}]`,
             ])();

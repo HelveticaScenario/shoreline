@@ -196,6 +196,7 @@ first track of each name), and the `:=` bindings.
 | SL1005        | `CONTROL`        | a control whose arguments the Control panel cannot read (`runTable/controlErrors.ts`)                           |
 | SL1006        | `GENERATED_NAME` | a declaration of a reserved `__sl_` name                                                                        |
 | SL1007        | `WHOLE_BINDING`  | a `:=` that is a whole statement or a track's whole value                                                       |
+| SL1008        | `TRACK_CALL`     | a `.track(…)` call that is not a track's whole value, or the call its `.scope(…)` calls are made on             |
 | SL2000–SL2004 |                  | raised by the language server, which has types                                                                  |
 
 `unrunnableForms` is separate from the validator: the language server calls it

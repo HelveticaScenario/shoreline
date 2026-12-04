@@ -301,9 +301,16 @@ lead: $saw('c3').track({ sends: kick })
     });
 
     test('a track has no chain methods but scope', async () => {
-        expect(
-            await labelErrors(`lead: $saw('c3').track().lpf('c4')`),
-        ).toHaveLength(1);
+        expect(await labelErrors(`lead: $saw('c3').track().lpf('c4')`)).toEqual(
+            [
+                ['SL1008', 'track', expect.stringContaining('whole value')],
+                [
+                    2339,
+                    'lpf',
+                    "Property 'lpf' does not exist on type 'Track<CollectionWithRange>'.",
+                ],
+            ],
+        );
     });
 
     test('a name bound to an untyped value is a signal', async () => {

@@ -297,7 +297,7 @@ test.each<[patch: string, text: string, message: string]>([
         "Argument of type 'BusTap' is not assignable to parameter of type 'number'.",
     ],
     [
-        'declare const h: { track(o: { sends: string }): void }\nverb: $bus()\nh.track({ sends: verb })',
+        'declare const h: { mix(o: { sends: string }): void }\nverb: $bus()\nh.mix({ sends: verb })',
         'sends',
         "Type 'BusTap' is not assignable to type 'string'.",
     ],
@@ -353,7 +353,7 @@ describe('a bus or group the patch cannot see', () => {
 
     test.each([
         'const v = $bus()\nverb: v',
-        'const v = $bus().track({ gain: 1 })\nverb: v',
+        'const v = $bus()\nverb: v.track({ gain: 1 })',
         'function mk() { return $group() }\ndrums: mk()',
     ])('is a bus or group where it always is one: %j', async (patch) => {
         expect(await errorsIn(patch)).toEqual([]);

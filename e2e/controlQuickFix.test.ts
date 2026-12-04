@@ -30,7 +30,7 @@ test.describe('control quick-fixes', () => {
     });
 
     test('API method params still get controls', async ({ window }) => {
-        await setPatch(window, `$saw('a3').track(|)`);
+        await setPatch(window, `out: $saw('a3').track(|)`);
         const titles = await actionTitles(window, QUICK_FIX, `'gain'`);
         expect(titles.some((t) => t.includes(`'gain'`))).toBe(true);
     });
