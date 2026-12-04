@@ -74,6 +74,7 @@ import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
 import { installTracks } from './trackLabelRuntime';
+import { rootingCall } from './signalRoots';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -966,8 +967,8 @@ export function executePatchScript(
         // Phase-warp descriptors for $wavetable, $enosc and $pWarp
         $phase,
         // Collection helpers
-        $c: builder.$c.bind(builder),
-        $r,
+        $c: rootingCall('$c', builder.$c.bind(builder)),
+        $r: rootingCall('$r', $r),
         $cartesian,
         // Cartesian signal groups — tag a param value so groups multiply
         // across a module instead of cycling together
@@ -1001,10 +1002,10 @@ export function executePatchScript(
                 videoBuilder[name as keyof VideoGraphBuilder],
             ]),
         ),
-        $buffer,
-        $delay,
-        $super,
-        $cross,
+        $buffer: rootingCall('$buffer', $buffer),
+        $delay: rootingCall('$delay', $delay),
+        $super: rootingCall('$super', $super),
+        $cross: rootingCall('$cross', $cross),
         $wavMeta,
         // Built-in modules
         $clock,

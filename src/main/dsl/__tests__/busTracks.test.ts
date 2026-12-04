@@ -99,12 +99,54 @@ describe('$bus tracks', () => {
         expect(vuLabels(patch)).toEqual(['fx']);
     });
 
-    test('a signal that only reads a bus is not a bus', () => {
+    test.each([
+        ['a first argument', "$lpf($bus(), 'c5')"],
+        ['a later argument', "$lpf($saw('c3'), $bus())"],
+        ['an option', "$saw('c3', { phaseOffset: $bus() })"],
+        ['a list item', "$mix([$saw('c3'), $bus()])"],
+        ['a nested module', "$saw('c3', { fm: $sine($bus()) })"],
+        ['a chain argument', "$saw('c3').lpf($bus())"],
+        ['a const', "$lpf(b, 'c5')"],
+        ['concat', "$saw('c3').lpf('c5').concat($bus())"],
+        ['a lane list', "$c($saw('c3'), $bus())"],
+        ['a built module', "$delay($saw('c3'), $bus())"],
+        ['the same bus twice', '$mix([b, b.plate()])'],
+    ])('a signal built from a bus through %s is the bus', (_, value) => {
         expect(() =>
             runPatch(`const b = $bus()
-                 fx: $lpf(b, 'c5')
+                 fx: ${value}
                  dry: $saw('c3').track({ sends: fx })`),
-        ).toThrow(/sends cannot reach fx, which is not a bus \(line 3\)\./);
+        ).not.toThrow();
+    });
+
+    test.each([
+        [
+            'two buses',
+            '$mix([$bus(), $bus()])',
+            /\$mix takes signals from two buses/,
+        ],
+        [
+            'two groups',
+            '$saw($group(), { fm: $group() })',
+            /\$saw takes signals from two groups/,
+        ],
+        [
+            'a chain on another bus',
+            '$bus().lpf($bus())',
+            /\$lpf takes signals from two buses/,
+        ],
+        [
+            'a method on another bus',
+            '$bus().pipeMix((s) => s, $bus())',
+            /\.pipeMix\(\) takes signals from two buses/,
+        ],
+        [
+            'a built module',
+            '$delay($bus(), $group())',
+            /\$delay takes signals from a bus and a group/,
+        ],
+    ])('a signal built from %s is an error', (_, value, error) => {
+        expect(() => runPatch(`fx: ${value}`)).toThrow(error);
     });
 
     test('a ranged chain result is still rooted at its bus', () => {
@@ -214,7 +256,7 @@ describe('no track reads a bus', () => {
             `const v = $bus()
              verb: v.lpf('c6')
              wet: $saw('c3').lpf(v)`,
-            /track wet uses the audio of bus verb \(line 3\)/,
+            /track wet plays the \$bus that track verb plays/,
         ],
         [
             'a bus passed through a helper',
@@ -222,7 +264,7 @@ describe('no track reads a bus', () => {
              const thru = (s) => [s][0]
              verb: v.plate()
              wet: $c(thru(v)).hpf('c3')`,
-            /track wet uses the audio of bus verb/,
+            /track wet plays the \$bus that track verb plays/,
         ],
         [
             "a bus driving a track's gain",
@@ -237,18 +279,17 @@ describe('no track reads a bus', () => {
              verb: v
              drums: $group().amp($motionFollower(v))
              kick$drums: $sine('c1')`,
-            /track drums uses the audio of bus verb/,
+            /\$amp takes signals from a bus and a group/,
         ],
     ])('%s is an error', (_, patch, error) => {
         expect(() => runPatch(patch)).toThrow(error);
     });
 
-    test("a bus's own chain and another bus may read it", () => {
+    test("a bus's own chain may read it", () => {
         expect(() =>
             runPatch(`const v = $bus()
                  verb: v.plate().lpf(v)
-                 echo: $bus().amp($motionFollower(v))
-                 lead: $saw('c3').track({ sends: [verb, echo] })`),
+                 lead: $saw('c3').track({ sends: verb })`),
         ).not.toThrow();
     });
 });
