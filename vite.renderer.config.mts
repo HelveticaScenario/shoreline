@@ -18,6 +18,14 @@ export default defineConfig({
         sourcemap: true,
     },
     worker: { format: 'es' },
+    // Workers load only once an editor opens, too late for the dev server's
+    // startup scan; a dependency it finds then reloads the whole page.
+    optimizeDeps: {
+        include: [
+            'monaco-editor/esm/vs/editor/editor.worker.js',
+            '@codingame/monaco-vscode-standalone-json-language-features/worker',
+        ],
+    },
     plugins: [
         // MDX compiles to JSX first, so plugin-react's transform sees it.
         { enforce: 'pre', ...mdx({ remarkPlugins: [remarkGfm] }) },
