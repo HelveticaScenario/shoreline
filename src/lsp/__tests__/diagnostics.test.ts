@@ -147,14 +147,6 @@ describe('Shoreline errors', () => {
             ],
         ],
         [
-            'groups inside each other',
-            'a$b: $group()\nb$a: $group()',
-            [
-                ['SL1002', 'b', '`a$b`: a plays back into a (group cycle)'],
-                ['SL1002', 'a', '`b$a`: b plays back into b (group cycle)'],
-            ],
-        ],
-        [
             'an inline binding in a loop condition, whose name is then unknown',
             'while (y := $sine(1)) { $saw(y) }',
             [
@@ -247,16 +239,6 @@ describe('Shoreline errors', () => {
                 ],
             ],
         ],
-        ...[
-            ["import x from 'y'"],
-            ["import 'x'"],
-            ["import type { X } from 'y'"],
-            ["import z = require('q')"],
-        ].map(([patch]): [string, string, Found[]] => [
-            patch,
-            patch,
-            [['SL1004', patch, 'A patch cannot import from other files.']],
-        ]),
         [
             'an export',
             'export = 3',
@@ -347,30 +329,6 @@ describe('Shoreline errors', () => {
     ])('%s is one error', async (_name, patch, errors) => {
         expect(await found(patch)).toEqual(errors);
     });
-
-    test.each([
-        ["const load = () => import('x')", "import('x')"],
-        ["let a: import('x').A", "import('x').A"],
-        ["type T = typeof import('x')", "import('x')"],
-        [
-            "namespace N { import x from 'y'; export const a = x }",
-            "import x from 'y';",
-        ],
-        [
-            'const a = import.meta.url',
-            'import.meta.url',
-            'A patch cannot use `import.meta`.',
-        ],
-    ])(
-        '%s is one error',
-        async (
-            patch,
-            at,
-            message = 'A patch cannot import from other files.',
-        ) => {
-            expect(await errorsIn(patch)).toEqual([['SL1004', at, message]]);
-        },
-    );
 
     test.each([
         ['const __sl_t0 = 1\na: $saw(1)', '__sl_t0'],

@@ -3,6 +3,7 @@
 //! rendering allocates nothing, and module-level behaviour holds.
 
 mod block_common;
+#[path = "../../modular_mod_mi/tests/dx7_common/mod.rs"]
 mod dx7_common;
 
 use block_common::*;

@@ -12,9 +12,9 @@ Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. T
 
 ## Rust tests
 
-- **Command:** `pnpm test:rust:changed` runs `cargo test` only for workspace crates affected by the current diff (propagating dependencies upward, and running `pnpm gen:sp-fixtures` only when `modular_pattern` is affected). `pnpm test:rust` runs the full workspace suite. Run `cargo test -p <crate>` to test a single crate directly.
+- **Command:** `pnpm test:rust:changed` runs `cargo test` only for workspace crates affected by the current diff (propagating dependencies upward). `pnpm test:rust` runs the full workspace suite. Run `cargo test -p <crate>` to test a single crate directly.
 - **Location:** unit tests sit beside the code in each crate's `src/`; integration tests live in `crates/modular_core/tests/` (cross-category/full-patch suites), `crates/modular_pattern/tests/` (`peggy_parser_parity.rs`, `sp_combine_strudel_parity.rs`), `crates/modular_mod_drums/tests/`, and `crates/modular_mod_mi/tests/`. Notable suites:
-    - `dsp_fresh_tests.rs` — every module constructs, validates its params and renders. A module with a required param needs a `minimal_params` case here.
+    - `constructors.rs` — every module constructs, validates its params and renders. A module with a required param needs a `minimal_params` case here. Behaviour of single modules is in domain files beside it (`oscillators.rs`, `utilities.rs`, `keyframes.rs`, `delay_read.rs` and others).
     - `block_<module>.rs` — a block module's Block and Sample paths agree bit for bit and stay allocation-free, using the harness in `tests/block_common`.
     - `bounds.rs` — output bounds stay in lock step with their samples on every read path.
     - `input_metadata.rs` — module param metadata has the required shape and order.

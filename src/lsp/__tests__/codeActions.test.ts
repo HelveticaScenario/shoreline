@@ -44,14 +44,9 @@ const INLINE = 'refactor.inline.variable';
 const USE = 'const a = 1 + 2\nkick: $saw(«a»)';
 const SUM = 'const a = «1 + 2»\nkick: $saw(a)';
 
-test.each([
-    ['can be read offers to extract it', '', [CONSTANT, FUNCTION]],
-    ['cannot be read offers no refactor', '\nconst b = (', []],
-])('a selection in a patch that %s', async (_name, tail, kinds) => {
-    const offered = await kindsAt(`${SUM}${tail}`);
-    expect(offered.filter((kind) => kind?.startsWith('refactor'))).toEqual(
-        kinds,
-    );
+test('a selection in a patch that cannot be read offers no refactor', async () => {
+    const offered = await kindsAt(`${SUM}\nconst b = (`);
+    expect(offered.filter((kind) => kind?.startsWith('refactor'))).toEqual([]);
 });
 
 test.each<[only: string[] | undefined, marked: string, kinds: string[]]>([

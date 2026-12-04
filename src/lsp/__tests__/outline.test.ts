@@ -144,6 +144,7 @@ describe('folding', () => {
         ['a chain', 'a: $saw(1)\n  .lpf(1)\n  .amp(1)\nb: $saw(2)', [[0, 2]]],
         ['a call', 'a: $mix([\n  1,\n  2,\n])', [[0, 2]]],
         ['a comment', '/**\n * Hi\n */\nconst a = 1', [[0, 2]]],
+        ['a template', 'a: $saw($`c\n  e\n`)\nb: $saw(1)', [[0, 1]]],
         [
             'a := in a block',
             'function f() {\n  $saw(x := 1)\n  return x\n}',

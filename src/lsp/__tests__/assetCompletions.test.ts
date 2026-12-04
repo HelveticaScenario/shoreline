@@ -6,7 +6,7 @@ import {
 import { BUILTIN_DX7_VOICES } from '../../shared/builtinDx7';
 import type { WorkspaceAssetEntry } from '../protocol';
 import { completeAt, typed } from './completionHarness';
-import { createLspTestClient, getRealDeclarations } from './lspTestHarness';
+import { createLspTestClient } from './lspTestHarness';
 import { client, startClient } from './sharedClient';
 
 const WAVS = ['/wavs/kick.wav', "/wavs/don't.wav", '/wavs/pads/warm.wav'];
@@ -195,8 +195,6 @@ describe('asset paths', () => {
 });
 
 describe('the kind of file a call takes', () => {
-    const { libSource } = getRealDeclarations();
-
     test.each([
         ["$sampler('/wa|', 5)", WAVS],
         ["$wavetable('c3', '/|')", WAVS],
@@ -231,12 +229,15 @@ describe('the kind of file a call takes', () => {
         expect(await pathsAt(patch)).toEqual(EVERY_PATH);
     });
 
-    test('the lib declares the calls that take a file without being modules', () => {
-        expect(libSource).toMatch(/function \$wavMeta\(path: string/);
-        expect(libSource).toMatch(/\bconst \$v: \{[^]*?\bimage\(path: string/);
-        expect(libSource).toMatch(
-            /\bconst \$v: \{[^]*?\bvideo\(\s*path: string/,
-        );
+    test.each([
+        "$wavMeta('/wavs/kick.wav')",
+        "$v.image('/pictures/photo.png')",
+        "$v.video('/clips/loop.mp4')",
+    ])('%s takes the path it is offered', async (patch) => {
+        const uri = 'file:///asset-call.sl';
+        client.open(uri, patch);
+        expect(await client.diagnostics(uri)).toEqual([]);
+        client.close(uri);
     });
 
     test("a string any file can go in keeps the checker's own values", async () => {

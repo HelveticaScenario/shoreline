@@ -11,12 +11,11 @@
 use std::fs;
 use std::path::PathBuf;
 
-use modular_core::Patch;
-use modular_core::dsp::get_params_deserializers;
-use modular_core::params::DeserializedParams;
 use modular_core::types::ProcessingMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+mod common;
 
 const SAMPLE_RATE: f32 = 48_000.0;
 const BLOCK_SIZE: usize = 64;
@@ -87,22 +86,12 @@ fn every_dsl_ranged_output_has_a_range_in_the_engine() {
         .chain(readers)
         .collect();
 
-    let deserializers = get_params_deserializers();
-    let mut patch = Patch::new();
-    modular_core::insert_modules(
-        &mut patch,
+    let (patch, _) = common::insert(
         specs.iter().map(|(id, module_type, params)| {
-            let cached = deserializers[module_type.as_str()](params.clone())
-                .unwrap_or_else(|e| panic!("{id}: {e:?}"));
             (
-                id.clone(),
-                module_type.clone(),
-                DeserializedParams {
-                    params: cached.params,
-                    lane_count: cached.lane_count,
-                    f64_inputs: false,
-                    channels: 1,
-                },
+                id.as_str(),
+                module_type.as_str(),
+                params.clone(),
                 ProcessingMode::Block,
             )
         }),

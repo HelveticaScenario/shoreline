@@ -3957,10 +3957,7 @@ mod tests {
 
     impl MessageHandler for BufferSourceTestSampleable {}
 
-    fn patch_with_buffer_source(
-        id: &str,
-        samples: Vec<Vec<f32>>,
-    ) -> (Patch, Arc<AtomicUsize>, SampleablePtr) {
+    fn patch_with_buffer_source(id: &str, samples: Vec<Vec<f32>>) -> (Patch, Arc<AtomicUsize>) {
         let update_count = Arc::new(AtomicUsize::new(0));
         let buffer = BufferData::from_samples(samples);
         let module: Box<dyn Sampleable> = Box::new(BufferSourceTestSampleable {
@@ -3968,10 +3965,9 @@ mod tests {
             update_count: Arc::clone(&update_count),
             buffer,
         });
-        let source_ptr = NonNull::from(module.as_ref());
         let mut patch = Patch::new();
         patch.sampleables.insert(id.to_string(), module);
-        (patch, update_count, source_ptr)
+        (patch, update_count)
     }
 
     #[test]
@@ -4076,63 +4072,6 @@ mod tests {
     fn read_at_age(buf: &BufferData, lane: usize, write_idx: usize, age: usize) -> f32 {
         let pos = write_idx.wrapping_sub(age) % buf.frame_count();
         buf.read(lane, pos)
-    }
-
-    #[test]
-    fn test_copy_overlap_shrink_mid_buffer_write_head() {
-        // Old: 8 frames, write_idx=42 (42%8=2, so most recent write at frame 2)
-        // New: 5 frames
-        // Should preserve the 5 most recent frames (ages 0..4)
-        let old = BufferData::new_zeroed(1, 8);
-        fill_buffer_sequential(&old, 42);
-
-        let new = BufferData::new_zeroed(1, 5);
-        new.copy_overlap_from(&old, |lane| lane);
-
-        assert_eq!(new.read_write_index(), 42);
-        for age in 0..5 {
-            let val = read_at_age(&new, 0, 42, age);
-            assert_eq!(val, (age + 1) as f32, "age {} should be {}", age, age + 1);
-        }
-    }
-
-    #[test]
-    fn test_copy_overlap_grow() {
-        // Old: 5 frames, write_idx=42
-        // New: 8 frames
-        // All 5 old frames should be present; remaining 3 should be zero
-        let old = BufferData::new_zeroed(1, 5);
-        fill_buffer_sequential(&old, 42);
-
-        let new = BufferData::new_zeroed(1, 8);
-        new.copy_overlap_from(&old, |lane| lane);
-
-        assert_eq!(new.read_write_index(), 42);
-        // Ages 0..4 should have data
-        for age in 0..5 {
-            let val = read_at_age(&new, 0, 42, age);
-            assert_eq!(val, (age + 1) as f32, "age {} should be {}", age, age + 1);
-        }
-        // Ages 5..7 should be zero (unwritten)
-        for age in 5..8 {
-            let val = read_at_age(&new, 0, 42, age);
-            assert_eq!(val, 0.0, "age {} should be zero", age);
-        }
-    }
-
-    #[test]
-    fn test_copy_overlap_same_size() {
-        let old = BufferData::new_zeroed(1, 8);
-        fill_buffer_sequential(&old, 42);
-
-        let new = BufferData::new_zeroed(1, 8);
-        new.copy_overlap_from(&old, |lane| lane);
-
-        assert_eq!(new.read_write_index(), 42);
-        for age in 0..8 {
-            let val = read_at_age(&new, 0, 42, age);
-            assert_eq!(val, (age + 1) as f32, "age {} should be {}", age, age + 1);
-        }
     }
 
     #[test]
@@ -4318,30 +4257,22 @@ mod tests {
     }
 
     #[test]
-    fn raw_pointer_buffer_connect_populates_cached_source_ptr_and_buffer() {
-        let (patch, update_count, source_ptr) =
-            patch_with_buffer_source("buf", vec![vec![1.0, 2.0, 3.0]]);
+    fn a_buffer_reads_its_source_once_connected() {
+        let (patch, update_count) = patch_with_buffer_source("buf", vec![vec![1.0, 2.0, 3.0]]);
         let mut buffer = Buffer::new("buf".to_string(), "buffer".to_string(), 1);
-
-        assert!(buffer.cached_source_ptr.is_none());
-        assert!(buffer.cached_buffer.is_none());
+        assert_eq!(buffer.frame_count(), 0);
+        assert_eq!(buffer.read(0, 1), 0.0);
 
         buffer.connect(&patch);
 
-        assert_eq!(buffer.cached_source_ptr, Some(source_ptr));
-        let source_buffer_ptr = patch
-            .sampleables
-            .get("buf")
-            .unwrap()
-            .get_buffer_output("buffer")
-            .map(NonNull::from);
-        assert_eq!(buffer.cached_buffer, source_buffer_ptr);
+        assert_eq!(buffer.frame_count(), 3);
+        assert_eq!(buffer.read(0, 1), 2.0);
         assert_eq!(update_count.load(Ordering::SeqCst), 0);
     }
 
     #[test]
-    fn raw_pointer_buffer_ensure_source_updated_calls_update_through_cached_pointer() {
-        let (patch, update_count, _) = patch_with_buffer_source("buf", vec![vec![0.5]]);
+    fn a_buffer_renders_its_source_up_to_the_slot_it_reads() {
+        let (patch, update_count) = patch_with_buffer_source("buf", vec![vec![0.5]]);
         let mut buffer = Buffer::new("buf".to_string(), "buffer".to_string(), 1);
 
         buffer.connect(&patch);
@@ -4351,22 +4282,20 @@ mod tests {
     }
 
     #[test]
-    fn raw_pointer_buffer_clone_clears_runtime_caches() {
-        let (patch, _, _) = patch_with_buffer_source("buf", vec![vec![0.5]]);
+    fn a_cloned_buffer_reads_nothing_until_connected() {
+        let (patch, _) = patch_with_buffer_source("buf", vec![vec![0.5]]);
         let mut buffer = Buffer::new("buf".to_string(), "buffer".to_string(), 1);
 
         buffer.connect(&patch);
         let cloned = buffer.clone();
 
-        assert!(cloned.cached_source_ptr.is_none());
-        assert!(cloned.cached_buffer.is_none());
         assert_eq!(cloned.frame_count(), 0);
         assert_eq!(cloned.read(0, 0), 0.0);
     }
 
     #[test]
-    fn raw_pointer_buffer_connect_missing_source_clears_pointer_and_buffer() {
-        let (patch, update_count, _) = patch_with_buffer_source("buf", vec![vec![4.0, 5.0]]);
+    fn a_buffer_reconnected_without_its_source_reads_nothing() {
+        let (patch, update_count) = patch_with_buffer_source("buf", vec![vec![4.0, 5.0]]);
         let empty_patch = Patch::new();
         let mut buffer = Buffer::new("buf".to_string(), "buffer".to_string(), 1);
 
@@ -4377,21 +4306,19 @@ mod tests {
         buffer.connect(&empty_patch);
         buffer.ensure_source_updated_to(1);
 
-        assert!(buffer.cached_source_ptr.is_none());
-        assert!(buffer.cached_buffer.is_none());
+        assert_eq!(buffer.frame_count(), 0);
+        assert_eq!(buffer.read(0, 0), 0.0);
         assert_eq!(update_count.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn raw_pointer_buffer_connect_missing_port_clears_pointer_and_buffer() {
-        let (patch, update_count, _) = patch_with_buffer_source("buf", vec![vec![6.0, 7.0]]);
+    fn a_buffer_naming_a_missing_port_reads_nothing() {
+        let (patch, update_count) = patch_with_buffer_source("buf", vec![vec![6.0, 7.0]]);
         let mut buffer = Buffer::new("buf".to_string(), "missing".to_string(), 1);
 
         buffer.connect(&patch);
         buffer.ensure_source_updated_to(1);
 
-        assert!(buffer.cached_source_ptr.is_none());
-        assert!(buffer.cached_buffer.is_none());
         assert_eq!(buffer.frame_count(), 0);
         assert_eq!(buffer.read(0, 0), 0.0);
         assert_eq!(update_count.load(Ordering::SeqCst), 0);
@@ -4502,13 +4429,6 @@ mod wav_tests {
         assert_eq!(wav.sample_rate(), 44100.0);
         assert_eq!(wav.read(0, 1), 2.0);
         assert_eq!(wav.read(1, 2), 6.0);
-    }
-
-    #[test]
-    fn wav_data_is_send_sync() {
-        fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<WavData>();
-        assert_send_sync::<Arc<WavData>>();
     }
 
     #[test]

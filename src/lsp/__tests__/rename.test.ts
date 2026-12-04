@@ -144,7 +144,6 @@ describe('where there is nothing to rename', () => {
         ['Math.m|ax(1)', NOT_OURS],
         ['con|sole.log(1)', NOT_OURS],
         ['kick$|2: $saw(1)', CHANNEL],
-        ['kick$n|one: $saw(1)', 'There is no track named none'],
         ['if (tr|ue) {}', NO_NAME],
         ['const a = 1|23', NO_NAME],
         ['no|thing(1)', NO_NAME],

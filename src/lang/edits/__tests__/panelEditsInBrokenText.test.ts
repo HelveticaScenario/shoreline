@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'vitest';
 
 import { computeSetMainGainEdit, computeTrackStateEdit } from '@shoreline/lang';
+import { BROKEN_BESIDE } from './panelEdits';
 import { PROPS, applied, edited } from './trackEdits';
 
 /** Text that does not parse, and typed code around it that does. */
-const BROKEN: [name: string, before: string, after: string][] = [
-    ['an unfinished call', '', '\nfoo('],
+const BROKEN: typeof BROKEN_BESIDE = [
+    ...BROKEN_BESIDE,
     ['an unfinished call above', 'foo(\n', ''],
     ['a declaration without a name', 'const = 3\n', ''],
     [
@@ -61,18 +62,6 @@ describe('typed code beside text that does not parse', () => {
         expect(once).toBe(`${source}\n$setMainGain(4)\n`);
         expect(applied(once, computeSetMainGainEdit(once, 5))).toBe(
             `${source}\n$setMainGain(5)\n`,
-        );
-    });
-
-    test('two declarations of one name are no reason to guess', () => {
-        expect(
-            edited(
-                'const a = 1\nconst a = 2\nlead: f.track({ pan: x as any })',
-                'gain',
-                2,
-            ),
-        ).toBe(
-            'const a = 1\nconst a = 2\nlead: f.track({ pan: x as any, gain: 2 })',
         );
     });
 });

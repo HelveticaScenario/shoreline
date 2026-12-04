@@ -246,48 +246,48 @@ test('a version too many edits ago is lost', () => {
 test.each([
     [
         'the call, for definition',
-        38,
-        44,
+        [' $saw(', ''],
         SpanMapFeature.Definition,
         at(0, 5),
         at(0, 11),
     ],
     [
         'the bound name, for definition',
-        4,
-        7,
+        ['seq', ';'],
         SpanMapFeature.Definition,
         at(0, 11),
         at(0, 14),
     ],
-    ['the bound name, for hover', 4, 7, SpanMapFeature.Hover, null, null],
+    [
+        'the bound name, for hover',
+        ['seq', ';'],
+        SpanMapFeature.Hover,
+        null,
+        null,
+    ],
     [
         'the name bound to, for hover',
-        45,
-        48,
+        ['seq', ' ='],
         SpanMapFeature.Hover,
         at(0, 11),
         at(0, 14),
     ],
     [
         'the name bound to, for definition',
-        45,
-        48,
+        ['seq', ' ='],
         SpanMapFeature.Definition,
         null,
         null,
     ],
 ])(
     'a range of the lowered code maps back for the features it is part of: %s',
-    (_name, virtualStart, virtualEnd, feature, start, end) => {
+    (_name, [text, followedBy], feature, start, end) => {
         openPatch('bass: $saw(seq := 2)');
         const doc = stateOf(uri);
-        expect(doc.lowered.code.split('\n')[0]).toBe(
-            'let seq; const __sl_t0 = __sl_track(0, $saw((seq = __sl_bind(2))));',
-        );
+        const from = doc.lowered.code.indexOf(text + followedBy);
         const range = {
-            end: at(0, virtualEnd),
-            start: at(0, virtualStart),
+            end: at(0, from + text.length),
+            start: at(0, from),
         };
         expect(toPatchRange(doc, range, feature)).toEqual(
             start && { end, start },

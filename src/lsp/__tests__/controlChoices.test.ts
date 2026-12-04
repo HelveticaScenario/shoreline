@@ -6,15 +6,14 @@ import { addChoices, type ParamSpec } from '../controlFixes/controlChoices';
 /** A tenth of a cent, in volts. */
 const TENTH_CENT = 1 / 12000;
 
-/** Every pitch and frequency param in the schemas that declares a default. */
+/** One pitch or frequency param from the schemas for each default they declare. */
 function unitDefaults(): [string, ParamSpec][] {
-    const found: [string, ParamSpec][] = [];
-    const walk = (node: unknown, module: string) => {
+    const found = new Map<string, ParamSpec>();
+    const walk = (node: unknown) => {
         if (Array.isArray(node)) {
-            node.forEach((child) => walk(child, module));
+            node.forEach(walk);
         } else if (node && typeof node === 'object') {
             const record = node as Record<string, unknown>;
-            const name = typeof record.name === 'string' ? record.name : module;
             const meta = record['x-signal'] as ParamSpec | undefined;
             if (
                 meta &&
@@ -22,13 +21,14 @@ function unitDefaults(): [string, ParamSpec][] {
                     meta.paramType === 'frequency') &&
                 meta.defaultValue !== undefined
             ) {
-                found.push([`${name} ${meta.defaultValue}`, meta]);
+                const key = `${meta.paramType} ${meta.defaultValue}`;
+                found.set(key, found.get(key) ?? meta);
             }
-            Object.values(record).forEach((child) => walk(child, name));
+            Object.values(record).forEach(walk);
         }
     };
-    walk(schemasJson, '');
-    return found;
+    walk(schemasJson);
+    return [...found];
 }
 
 /** The value an added control starts at, in volts. */

@@ -76,19 +76,30 @@ mod tests {
     }
 
     #[test]
-    fn process_matches_difference_equation() {
-        // Lock the difference equation: y[n] = x[n] - x[n-1] + R·y[n-1].
-        let coeff = 0.97_f32;
-        let mut dc = DcBlocker::default();
-        let xs = [0.5_f32, -0.2, 0.8, 0.8, 0.0];
-        let mut prev_in = 0.0;
-        let mut prev_out = 0.0;
-        for &x in &xs {
-            let expected = x - prev_in + coeff * prev_out;
-            let got = dc.process(x, coeff);
-            assert_eq!(got, expected);
-            prev_in = x;
-            prev_out = expected;
+    fn corner_is_3_db_down_at_any_sample_rate() {
+        for sample_rate in [48000.0_f32, 96000.0] {
+            let coeff = DcBlocker::coeff(DEFAULT_DC_BLOCK_FC_HZ, sample_rate);
+            let mut dc = DcBlocker::default();
+            let sine =
+                |n: usize| (2.0 * PI * DEFAULT_DC_BLOCK_FC_HZ * n as f32 / sample_rate).sin();
+            // Half a second to settle, then ten whole periods.
+            let settle = (sample_rate / 2.0) as usize;
+            let periods = (10.0 * sample_rate / DEFAULT_DC_BLOCK_FC_HZ) as usize;
+            let mut sum_in = 0.0_f64;
+            let mut sum_out = 0.0_f64;
+            for n in 0..settle + periods {
+                let x = sine(n);
+                let y = dc.process(x, coeff);
+                if n >= settle {
+                    sum_in += (x as f64).powi(2);
+                    sum_out += (y as f64).powi(2);
+                }
+            }
+            let gain_db = 10.0 * (sum_out / sum_in).log10();
+            assert!(
+                (gain_db + 3.0).abs() < 0.3,
+                "{sample_rate} Hz: {gain_db} dB at the corner"
+            );
         }
     }
 

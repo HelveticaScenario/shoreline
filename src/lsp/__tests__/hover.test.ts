@@ -6,7 +6,6 @@ import type {
     SignatureHelp,
 } from 'vscode-languageserver-protocol';
 import { atCursor, shown } from './cursorText';
-import { getRealDeclarations } from './lspTestHarness';
 import { client, startClient } from './sharedClient';
 
 let opened = 0;
@@ -207,21 +206,28 @@ describe('documentation', () => {
         },
     );
 
-    test('every module hovers as a name, with no arguments and with one', async () => {
-        const names = getRealDeclarations()
-            .schemas.map(({ name }) => name)
-            .filter((name) => name.startsWith('$'));
-        expect(names.length).toBeGreaterThan(100);
-        for (const name of names) {
-            const dot = name.lastIndexOf('.') + 1;
-            const at = `${name.slice(0, dot)}|${name.slice(dot)}`;
-            for (const call of ['', '()', '(1)']) {
-                const value = await hover(`t: ${at}${call}`);
-                expect(value, `${name}${call}`).toContain(name.slice(dot));
-                expect(value, `${name}${call}`).not.toMatch(/__sl|__Sl|file:/);
-            }
-        }
-    }, 60_000);
+    describe.each([
+        ['$saw', 'a module whose docs link to others'],
+        ['$signal', 'a module whose docs link nowhere'],
+        ['$buffer', 'a module with no example'],
+        ['$enosc', 'a module with outputs'],
+        ['$tr808.kick', 'a namespaced module whose docs link to others'],
+        ['$tr808.snare', 'a namespaced module whose docs link nowhere'],
+        ['$mi.chorus', 'a module of $mi'],
+        ['$delay', 'a module the DSL builds'],
+    ])('%s, %s,', (name) => {
+        test.each(['', '()', '(1)'])(
+            'hovers as its name with %j after it',
+            async (call) => {
+                const dot = name.lastIndexOf('.') + 1;
+                const value = await hover(
+                    `t: ${name.slice(0, dot)}|${name.slice(dot)}${call}`,
+                );
+                expect(value).toContain(name.slice(dot));
+                expect(value).not.toMatch(/__sl|__Sl|file:/);
+            },
+        );
+    });
 
     test.each(['$saw(1)', '$sine(1).lpf(1)'])(
         '%s names its module',

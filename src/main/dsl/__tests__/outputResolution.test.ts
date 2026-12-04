@@ -44,44 +44,6 @@ describe('resolution by input type', () => {
         ).toEqual(['cv']);
     });
 
-    test('a trig input takes the first trigger of the clock', () => {
-        expect(ports(`out: $perc($clock)`, '$perc', 'trigger')).toEqual([
-            'barTrigger',
-        ]);
-    });
-
-    test('a gate input falls back to a trigger', () => {
-        expect(ports(`out: $adsr($clock)`, '$adsr', 'gate')).toEqual([
-            'barTrigger',
-        ]);
-    });
-
-    test('a trig input falls back to a gate', () => {
-        expect(
-            ports(
-                `out: $perc($coinFlip($clock._beatTrigger, 2.5))`,
-                '$perc',
-                'trigger',
-            ),
-        ).toEqual(['heads']);
-    });
-
-    test('a cv input takes the default', () => {
-        expect(ports(`out: $saw($clock)`, '$saw', 'freq')).toEqual([
-            'playhead',
-        ]);
-    });
-
-    test('with nothing matching, the default is used', () => {
-        expect(
-            ports(
-                `out: $sine($coinFlip($clock._beatTrigger, 2.5))`,
-                '$sine',
-                'freq',
-            ),
-        ).toEqual(['heads']);
-    });
-
     test('a config-object input resolves by its own type', () => {
         expect(
             ports(

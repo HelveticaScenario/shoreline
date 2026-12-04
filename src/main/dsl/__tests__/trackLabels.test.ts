@@ -7,6 +7,7 @@
 import { describe, expect, test } from 'vitest';
 import type { ModuleSpec, PatchGraph } from '@modular/core';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
+import { busSends } from './busSends';
 import { runPatch } from './runPatch';
 
 function meters(patch: PatchGraph): VuMeterDef[] {
@@ -163,7 +164,7 @@ bass$2: $saw('c2').scope()`);
 describe('track label errors', () => {
     test.each([
         ['__x: 1', /not a track label/],
-        ['a-b: 1', /./],
+        ['a-b: 1', /Unexpected token `:`/],
         ['x$63: 1', /channel must be 0-62/],
         ['function f() { inner: 1 }', /top level/],
         ['a: { }', /goes before a signal/],
@@ -197,39 +198,44 @@ describe('track label errors', () => {
 });
 
 describe('track bindings', () => {
-    test("a track's name reads as its final signal", () => {
-        const { patch } = runPatch(`
-kick: $sine('c1')
-bass: $saw('c2').amp(kick)
-`);
-        const cable = (id: string) => ({
-            lane: 0,
-            module: id,
-            port: 'output',
-            type: 'cable',
-        });
+    const cable = (id: string) => ({
+        lane: 0,
+        module: id,
+        port: 'output',
+        type: 'cable',
+    });
+
+    /** Whether some `$amp` of the patch is scaled by kick's final signal:
+     *  its tap after the mute gate. */
+    const ampedByKick = (patch: PatchGraph) => {
         const kickGate = patch.modules.find(
             (m) =>
                 m.moduleType === '$amp' &&
                 JSON.stringify(m.params.input) ===
                     JSON.stringify([cable('__vuTap_kick')]),
         )!;
-        const sidechain = patch.modules.find(
+        return patch.modules.some(
             (m) =>
                 m.moduleType === '$amp' &&
                 JSON.stringify(m.params.factor) ===
                     JSON.stringify([cable(kickGate.id)]),
         );
-        expect(sidechain).toBeDefined();
+    };
+
+    test("a track's name reads as its final signal", () => {
+        const { patch } = runPatch(`
+kick: $sine('c1')
+bass: $saw('c2').amp(kick)
+`);
+        expect(ampedByKick(patch)).toBe(true);
     });
 
     test('a name can be read before its label', () => {
-        expect(() =>
-            runPatch(`
+        const { patch } = runPatch(`
 bass: $saw('c2').amp(kick)
 kick: $sine('c1')
-`),
-        ).not.toThrow();
+`);
+        expect(ampedByKick(patch)).toBe(true);
     });
 
     test("a bus track's name takes sends", () => {
@@ -237,8 +243,7 @@ kick: $sine('c1')
 verb: $bus((mix) => mix.lpf('c5')).track({ gain: 3 })
 lead: $saw('c3').track({ sends: [verb, 2] })
 `);
-        expect(meters(patch).map((m) => m.key)).toEqual(['verb', 'lead']);
-        expect(patch.modules.some((m) => m.moduleType === '$lpf')).toBe(true);
+        expect(busSends(patch, 0)).toEqual(['lead@2']);
     });
 
     test('a send reaches a bus whose label comes later', () => {
@@ -246,8 +251,7 @@ lead: $saw('c3').track({ sends: [verb, 2] })
 lead: $saw('c3').track({ sends: [verb, 2] })
 verb: $bus((mix) => mix.lpf('c5'))
 `);
-        expect(meters(patch).map((m) => m.key)).toEqual(['lead', 'verb']);
-        expect(patch.modules.some((m) => m.moduleType === '$lpf')).toBe(true);
+        expect(busSends(patch, 0)).toEqual(['lead@2']);
     });
 
     test('a send to a later track that is not a bus is an error', () => {
@@ -259,16 +263,9 @@ kick: $sine('c1')
         ).toThrow(/is not a bus/);
     });
 
-    test('a send to anything but a bus is an error', () => {
-        expect(() =>
-            runPatch(`
-kick: $sine('c1')
-lead: $saw('c3').track({ sends: kick })
-`),
-        ).toThrow(/sends/);
-    });
-
     test('a name cannot be assigned', () => {
-        expect(() => runPatch(`kick: $sine('c1')\nkick = 1`)).toThrow();
+        expect(() => runPatch(`kick: $sine('c1')\nkick = 1`)).toThrow(
+            'track kick is bound by its label and cannot be assigned (line 2)',
+        );
     });
 });

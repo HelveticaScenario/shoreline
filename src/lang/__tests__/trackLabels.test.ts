@@ -226,24 +226,36 @@ describe('trackLabels', () => {
         expect(trackNameError(name)).toMatch(message);
     });
 
-    test.each(
-        (
-            'abstract accessor any arguments as assert asserts async await ' +
-            'bigint boolean break case catch class const constructor continue ' +
-            'debugger declare default delete do else enum eval export extends ' +
-            'false finally for from function get global if implements import in ' +
-            'infer instanceof interface intrinsic is keyof let module namespace ' +
-            'never new null number object of out override package private ' +
-            'protected public readonly require return satisfies set static ' +
-            'string super switch symbol this throw true try type typeof unique ' +
-            'unknown using var void while with yield'
-        ).split(' '),
-    )('%s names a track exactly when its label declares one', (name) => {
+    const declaresTrack = (name: string) => {
         const { program, recovered } = parseShoreline(`${name}: $sine(220)`, {
             cache: false,
         });
-        expect(!recovered && isTrackStatement(program.body[0])).toBe(
-            trackNameError(name) === null,
-        );
+        return !recovered && isTrackStatement(program.body[0]);
+    };
+
+    test.each(['type', 'module', 'string', 'of', 'async'])(
+        'a label %s declares a track',
+        (name) => {
+            expect(declaresTrack(name)).toBe(true);
+        },
+    );
+
+    test.each([
+        'class',
+        'arguments',
+        'await',
+        'enum',
+        'eval',
+        'implements',
+        'interface',
+        'let',
+        'package',
+        'private',
+        'protected',
+        'public',
+        'static',
+        'yield',
+    ])('a label %s declares no track', (name) => {
+        expect(declaresTrack(name)).toBe(false);
     });
 });

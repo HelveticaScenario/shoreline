@@ -48,6 +48,8 @@ describe('requote', () => {
         );
         expect(requote(`"C4"`, 'backtick')).toBe(`'C4'`);
         expect(requote(`"it's"`, 'single')).toBe(`"it's"`);
+        expect(requote(`'it\\'s'`, 'single')).toBe(`'it\\'s'`);
+        expect(requote(`'it\\'s'\nf()`, 'double')).toBe(`'it\\'s'\nf()`);
     });
 
     test('keeps a bare string statement quoted in backtick mode', () => {

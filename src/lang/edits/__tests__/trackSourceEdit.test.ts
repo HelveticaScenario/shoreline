@@ -109,15 +109,43 @@ describe('computeTrackStateEdit — the label prefix', () => {
         expect(state(`lead: $saw('c3')`, 'bass', 'mute')).toBeNull();
         expect(state(`_lead: $saw('c3')`, 'lead', 'mute')).toBeNull();
     });
+
+    test('the edit lands on the anchored label, not a newer one of its name', () => {
+        const source = `lead: $sine('c2')\nlead: $saw('c3')`;
+        const anchor = source.lastIndexOf('lead');
+        expect(
+            applied(
+                source,
+                computeTrackStateEdit(source, anchor, 'lead', STATES.mute),
+            ),
+        ).toBe(`lead: $sine('c2')\n_lead: $saw('c3')`);
+    });
+
+    test('an anchor moved inside the label by a typed prefix still finds it', () => {
+        expect(
+            applied(
+                `_lead: $saw('c3')`,
+                computeTrackStateEdit(
+                    `_lead: $saw('c3')`,
+                    1,
+                    'lead',
+                    STATES.both,
+                ),
+            ),
+        ).toBe(`S__lead: $saw('c3')`);
+    });
+
+    test('an anchor no longer on the track is no edit', () => {
+        expect(
+            computeTrackStateEdit(`lead: $saw('c3')`, 9, 'lead', STATES.mute),
+        ).toBeNull();
+        expect(
+            computeTrackStateEdit(`bass: $saw('c3')`, 0, 'lead', STATES.mute),
+        ).toBeNull();
+    });
 });
 
 describe('computeTrackOptionEdit — .track options', () => {
-    test('a track without .track() gains one', () => {
-        expect(option(`lead: $saw('c3')`, 'lead', 'gain', 3)).toBe(
-            `lead: $saw('c3').track({ gain: 3 })`,
-        );
-    });
-
     test('an empty .track() gains its options', () => {
         expect(option(`lead: $saw('c3').track()`, 'lead', 'pan', -2)).toBe(
             `lead: $saw('c3').track({ pan: -2 })`,
@@ -182,12 +210,6 @@ describe('computeTrackOptionEdit — .track options', () => {
         );
     });
 
-    test('a low-precedence expression is wrapped before gaining .track()', () => {
-        expect(
-            option(`lead: up ? $saw('c3') : $sine('c3')`, 'lead', 'gain', 3),
-        ).toBe(`lead: (up ? $saw('c3') : $sine('c3')).track({ gain: 3 })`);
-    });
-
     test.each([
         [`x['track']({ gain: 1 })`, `x['track']({ gain: 3 })`],
         ['x[`track`]({ gain: 1 })', 'x[`track`]({ gain: 3 })'],
@@ -228,46 +250,6 @@ describe('computeTrackOptionEdit — .track options', () => {
 
     test('a track made elsewhere gains no .track()', () => {
         expect(option(`lead: mk('c3')`, 'lead', 'gain', 3, true)).toBeNull();
-    });
-
-    test('the edit lands on the anchored label, not a newer one of its name', () => {
-        const source = `lead: $sine('c2')\nlead: $saw('c3')`;
-        const anchor = source.lastIndexOf('lead');
-        expect(
-            applied(
-                source,
-                computeTrackStateEdit(source, anchor, 'lead', STATES.mute),
-            ),
-        ).toBe(`lead: $sine('c2')\n_lead: $saw('c3')`);
-    });
-
-    test('an anchor moved inside the label by a typed prefix still finds it', () => {
-        expect(
-            applied(
-                `_lead: $saw('c3')`,
-                computeTrackStateEdit(
-                    `_lead: $saw('c3')`,
-                    1,
-                    'lead',
-                    STATES.both,
-                ),
-            ),
-        ).toBe(`S__lead: $saw('c3')`);
-    });
-
-    test('an anchor no longer on the track is no edit', () => {
-        expect(
-            computeTrackStateEdit(`lead: $saw('c3')`, 9, 'lead', STATES.mute),
-        ).toBeNull();
-        expect(
-            computeTrackStateEdit(`bass: $saw('c3')`, 0, 'lead', STATES.mute),
-        ).toBeNull();
-    });
-
-    test('removing the last option drops .track()', () => {
-        expect(
-            option(`lead: $saw('c3').track({ gain: 3 })`, 'lead', 'gain', null),
-        ).toBe(`lead: $saw('c3')`);
     });
 
     test('a new .track() is written in the formatter style', () => {

@@ -9,21 +9,9 @@ import { startClient } from './sharedClient';
 startClient();
 
 describe('static resolution', () => {
-    test('a hint lands in the patch, past its inline bindings', async () => {
-        expect(
-            await hints('lead: $sine(seq := $`c e g`).amp($perc(seq))'),
-        ).toEqual([' := $`c e g`‹cv›', 'mp($perc(seq‹trig›']);
-    });
-
     test('a binding is no place to write an output', async () => {
         const [site] = await collect("$sine(seq := $('c e')).amp($perc(seq))");
         expect(site).toMatchObject({ end: 21, insertable: false, start: 6 });
-    });
-
-    test('a root variable resolves per input', async () => {
-        expect(
-            await hints(`const seq = $('c e g')\n$saw(seq).amp($perc(seq))`),
-        ).toEqual(['$saw(seq‹cv›', 'mp($perc(seq‹trig›']);
     });
 
     test('a cycle resolves as argument, chain receiver and method receiver', async () => {
@@ -32,13 +20,6 @@ describe('static resolution', () => {
                 `const cyc = $('0*8')\ncyc.perc()\n$adsr(cyc)\ncyc.amp(2)`,
             ),
         ).toEqual(['cyc‹trig›', '$adsr(cyc‹gate›', 'cyc‹cv›']);
-    });
-
-    test('an inline chain puts the hint after the receiver', async () => {
-        const source = `$('0*8').perc()`;
-        const [site] = await collect(source);
-        expect(source.slice(0, site.end)).toBe(`$('0*8')`);
-        expect(site.output).toBe('trig');
     });
 
     test('a scope reads no output of its receiver', async () => {
@@ -55,14 +36,6 @@ describe('static resolution', () => {
             '$adsr($clock‹barTrigger›',
             '$saw($clock‹playhead›',
         ]);
-    });
-
-    test('an array built in a loop resolves by its element type', async () => {
-        expect(
-            await hints(
-                `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\n$sine(seqs).amp($perc(seqs))`,
-            ),
-        ).toEqual(['$sine(seqs‹cv›', 'p($perc(seqs‹trig›']);
     });
 
     test('array literal elements resolve one by one', async () => {

@@ -116,11 +116,11 @@ describe('a track has the type', () => {
             'a: ($group() as Group).track({ gain: 1 })!',
             'GroupTap',
         ],
-        ['of a bus, from a const', 'const d = $bus()\na: d', 'BusTap'],
+        ['of any track, from a number', 'a: 1', 'TrackTap'],
         [
-            'of a bus, from a function',
-            'function mk(): Bus { return $bus() }\na: mk()',
-            'BusTap',
+            'of any track, from a value of any type',
+            'a: JSON.parse("1")',
+            'TrackTap',
         ],
         [
             'of any track, from a $bus that is not the global',

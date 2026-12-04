@@ -95,7 +95,7 @@ const readFrom = (stream, handler) => {
     let input = '';
     stream.on('data', (chunk) => {
         input += chunk;
-        for (;;) {
+        while (true) {
             const header = /^Content-Length: (\\d+)\\r\\n\\r\\n/.exec(input);
             if (!header || input.length < header[0].length + Number(header[1])) return;
             const end = header[0].length + Number(header[1]);

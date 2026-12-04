@@ -11,6 +11,7 @@ use modular_runtime::types::ProcessingMode;
 use serde_json::{Value, json};
 
 mod drum_common;
+use modular_mod_drums as registry;
 
 use drum_common::*;
 

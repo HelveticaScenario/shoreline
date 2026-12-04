@@ -133,7 +133,7 @@ function endless(doc: OpenDocumentState, opts: Parameters<typeof run>[2]) {
         doc,
         async (context) => {
             try {
-                for (;;) {
+                while (true) {
                     await typesOf(context, ['a']);
                     state.calls++;
                 }

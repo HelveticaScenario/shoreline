@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 import { formatDsl } from '../../lsp/__tests__/formatDsl';
-import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
 import type { QuoteStyle } from '../../shared/ipcTypes';
 
 function format(code: string, quotes?: QuoteStyle): Promise<string> {
@@ -17,14 +16,10 @@ describe('the quotes a user sets', () => {
         expect(await format('f("x", `y`, $`c e g`)', quotes)).toBe(want);
     });
 
-    test('quotes decides over a raw singleQuote', () => {
-        expect(resolvePrettierOptions({ singleQuote: false })).toMatchObject({
-            quotes: 'double',
-            singleQuote: false,
-        });
-        expect(
-            resolvePrettierOptions({ quotes: 'backtick', singleQuote: false }),
-        ).toMatchObject({ quotes: 'backtick', singleQuote: true });
+    test('singleQuote: false alone gives double quotes', async () => {
+        expect(await formatDsl("f('x')", { singleQuote: false })).toBe(
+            'f("x")',
+        );
     });
 
     test('keeps strings the grammar requires quoted', async () => {

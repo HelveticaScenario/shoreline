@@ -248,38 +248,38 @@ test('run records follow their text, and go when it cannot be followed', async (
     const records = (version: number) => ({
         mono: [],
         outputs: [
-            { callAnchor: text.indexOf('$perc'), output: 'gate', slot: '' },
+            { callAnchor: text.indexOf('amp'), output: 'gate', slot: 'factor' },
         ],
         uri,
         version,
     });
+    const shown = () => hintLabels(client, uri);
     client.open(uri, text, 3);
-    const kept = () => client.server['services'].getRunRecords(uri);
 
     client.server.updateRunRecords(records(3));
-    expect(kept()).toEqual(records(3));
+    expect(await shown()).toEqual(['._gate']);
     client.change(uri, `\n${text}`, 4);
-    expect(kept()).toEqual(records(3));
+    expect(await shown()).toEqual(['._gate']);
 
     client.server.updateRunRecords(records(9));
-    expect(kept()).toBeNull();
+    expect(await shown()).toEqual([]);
 
     client.server.updateRunRecords(records(4));
     client.close(uri);
     client.open(uri, text, 1);
-    expect(kept()).toBeNull();
+    expect(await shown()).toEqual([]);
     client.close(uri);
 
     // Records that come before their patch opens wait for it.
     client.server.updateRunRecords(records(5));
     client.open(uri, text, 5);
-    expect(kept()).toEqual(records(5));
+    expect(await shown()).toEqual(['._gate']);
     client.close(uri);
 
     client.server.updateRunRecords(records(57));
     client.open(uri, text, 1);
     client.change(uri, text, 57);
-    expect(kept()).toBeNull();
+    expect(await shown()).toEqual([]);
     client.close(uri);
 });
 

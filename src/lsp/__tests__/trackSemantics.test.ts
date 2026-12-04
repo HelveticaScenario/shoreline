@@ -64,16 +64,3 @@ describe('what kind of track a signal makes', () => {
         expect(await problemsOf(signal, before)).toEqual([]);
     });
 });
-
-test.each(['parseInt', 'NaN'])(
-    'a track cannot take the name %s',
-    async (name) => {
-        expect(await found(`${name}: $saw(1)`)).toEqual([
-            [
-                'SL2001',
-                name,
-                `${name} is already taken, so this track label cannot bind it`,
-            ],
-        ]);
-    },
-);

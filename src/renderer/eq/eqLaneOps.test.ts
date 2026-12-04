@@ -6,9 +6,9 @@ import { addLane, removeLane, selectLane } from './eqLaneOps';
 import { addSection, changeSection } from './eqPanelOps';
 import type { RawEqSection } from './eqPanelModel';
 
-let frames: ReturnType<typeof stubFrames>;
+// Frames never run, so a change waiting for one stays unwritten.
 beforeEach(() => {
-    frames = stubFrames();
+    stubFrames();
 });
 
 const peak = (gain: number): RawEqSection => ({
@@ -78,7 +78,6 @@ test('selecting another lane writes the change waiting for a frame first', () =>
     selectLane(ctx, panel, 1);
     expect(text()).toBe(TWO_LANES.replace('gain: 1', 'gain: 2'));
     expect(panel.lane).toBe(1);
-    frames.next();
 });
 
 test('adding a section drops the changes logged for a queued run', () => {

@@ -264,6 +264,21 @@ test('an error that comes twice shows once', async () => {
     expect(await diagnose()).toEqual([[2304, 1]]);
 });
 
+test('two errors on the same text both show', async () => {
+    const other: Diagnostic = {
+        ...typeError,
+        code: 2552,
+        message: "Cannot find name 'x'. Did you mean 'X'?",
+    };
+    const { diagnose } = await openPatch('x', {
+        ask: async () => ({ items: [typeError, other] }),
+    });
+    expect(await diagnose()).toEqual([
+        [2304, 1],
+        [2552, 1],
+    ]);
+});
+
 test('a patch without tracks asks only tsc', async () => {
     const { check, diagnose } = await openPatch('x', {
         ask: async () => someErrors,

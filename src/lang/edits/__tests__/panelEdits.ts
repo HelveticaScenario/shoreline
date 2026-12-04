@@ -38,3 +38,16 @@ export function rewritten(
     }));
     return applyEdits(source, edits).text;
 }
+
+/** Text beside a panel's edit that a strict parse refuses: what goes before
+ *  the edited statement, and what goes after it. */
+export const BROKEN_BESIDE: [name: string, before: string, after: string][] = [
+    ['an unfinished call below', '', '\nfoo('],
+    ['two declarations of one name', 'const a = 1\nconst a = 2\n', ''],
+];
+
+/** `BROKEN_BESIDE`, and an unfinished call around the edited call. */
+export const BROKEN_AROUND_CALL: typeof BROKEN_BESIDE = [
+    ...BROKEN_BESIDE,
+    ['an unfinished call around it', 'foo(', ''],
+];

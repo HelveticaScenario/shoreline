@@ -81,12 +81,6 @@ fn approx_eq(a: f32, b: f32, eps: f32) {
 }
 
 #[test]
-fn signal_volts_get_value() {
-    let s = Signal::Volts(-1.23);
-    approx_eq(s.get_value(), -1.23, 1e-6);
-}
-
-#[test]
 fn option_signal_none_value_or() {
     let s: Option<Signal> = None;
     approx_eq(s.value_or(42.0), 42.0, 1e-6);
@@ -101,21 +95,7 @@ fn option_signal_some_value_or() {
 }
 
 #[test]
-fn signal_deserialize_number_as_volts() {
-    let s: Signal = serde_json::from_value(json!(1.25)).unwrap();
-    match s {
-        Signal::Volts(v) => approx_eq(v, 1.25, 1e-6),
-        other => panic!("expected Signal::Volts, got {other:?}"),
-    }
-}
-
-#[test]
-fn signal_deserialize_tagged_variants_still_work() {
-    // Note: Volts are deserialized as bare numbers, not as tagged variants
-    // So {"type":"volts","value":-2.0} is NOT supported - use -2.0 directly
-    let volts: Signal = serde_json::from_value(json!(-2.0)).unwrap();
-    assert!(matches!(volts, Signal::Volts(v) if (v + 2.0).abs() < 1e-6));
-
+fn signal_deserializes_a_cable() {
     let cable: Signal =
         serde_json::from_value(json!({"type":"cable","module":"m1","port":"out"})).unwrap();
     match cable {
@@ -233,19 +213,34 @@ fn enum_tag_derive_generates_payload_free_enum() {
 }
 
 #[test]
-fn message_listener_macro_infers_tags_from_match() {
-    struct L;
+fn message_handlers_dispatch_each_listed_message_to_its_handler() {
+    #[derive(Debug, PartialEq)]
+    enum Received {
+        Clock(ClockMessages),
+        NoteOn(u8, u8, u8),
+        Cc(u8, u8, u8),
+    }
+
+    #[derive(Default)]
+    struct L {
+        received: Vec<Received>,
+    }
 
     impl L {
-        fn on_clock(&mut self, _m: &ClockMessages) -> napi::Result<()> {
+        fn on_clock(&mut self, m: &ClockMessages) -> napi::Result<()> {
+            self.received.push(Received::Clock(*m));
             Ok(())
         }
 
-        fn on_midi_note(&mut self, _msg: &MidiNoteOn) -> napi::Result<()> {
+        fn on_midi_note(&mut self, msg: &MidiNoteOn) -> napi::Result<()> {
+            self.received
+                .push(Received::NoteOn(msg.channel, msg.note, msg.velocity));
             Ok(())
         }
 
-        fn on_midi_cc(&mut self, _msg: &MidiControlChange) -> napi::Result<()> {
+        fn on_midi_cc(&mut self, msg: &MidiControlChange) -> napi::Result<()> {
+            self.received
+                .push(Received::Cc(msg.channel, msg.cc, msg.value));
             Ok(())
         }
     }
@@ -261,7 +256,7 @@ fn message_listener_macro_infers_tags_from_match() {
     });
 
     let s = LSampleable {
-        module: std::cell::UnsafeCell::new(L),
+        module: std::cell::UnsafeCell::new(L::default()),
     };
 
     assert_eq!(
@@ -273,9 +268,34 @@ fn message_listener_macro_infers_tags_from_match() {
         ]
     );
 
-    // Dispatch should call the appropriate handler and return Ok.
-    s.handle_message(&Message::Clock(ClockMessages::Stop))
-        .unwrap();
+    let messages = [
+        Message::Clock(ClockMessages::Stop),
+        Message::MidiNoteOn(MidiNoteOn {
+            device: None,
+            channel: 2,
+            note: 60,
+            velocity: 100,
+        }),
+        Message::MidiCC(MidiControlChange {
+            device: None,
+            channel: 1,
+            cc: 7,
+            value: 64,
+        }),
+        Message::MidiPanic,
+    ];
+    for message in &messages {
+        s.handle_message(message).unwrap();
+    }
+
+    assert_eq!(
+        s.module.into_inner().received,
+        vec![
+            Received::Clock(ClockMessages::Stop),
+            Received::NoteOn(2, 60, 100),
+            Received::Cc(1, 7, 64),
+        ]
+    );
 }
 
 #[test]
@@ -343,65 +363,74 @@ fn collect_cables_buffer_emits_source_module() {
     assert_eq!(sink, vec![source("RECORDER", "out")]);
 }
 
+/// A source whose every output reads `100 * lane + slot`, so a reader shows
+/// which lane and block slot it fetched.
+struct SlotSource {
+    id: &'static str,
+}
+
+impl Sampleable for SlotSource {
+    fn get_id(&self) -> &str {
+        self.id
+    }
+
+    fn get_module_type(&self) -> &str {
+        "slots"
+    }
+
+    fn connect(&self, _patch: &Patch) {}
+
+    fn start_block(&self) {}
+
+    fn ensure_processed_to(&self, _target: usize) {}
+
+    fn ensure_processed(&self) {}
+
+    fn get_value_at(&self, _port: &str, lane: usize, index: usize) -> f32 {
+        (100 * lane + index) as f32
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl MessageHandler for SlotSource {}
+
 #[test]
-fn inject_index_ptr_sets_field_on_cable() {
-    use modular_runtime::types::Connect;
+fn a_cable_reads_the_slot_its_injected_index_names() {
     use std::cell::Cell;
 
-    let cell = Cell::new(7usize);
-    let ptr: *const Cell<usize> = &cell;
-
+    let patch = make_patch_with_sampleable(Box::new(SlotSource { id: "m1" }));
+    let index = Cell::new(0usize);
     let mut s = Signal::cable("m1", "out", 0);
-    s.inject_index_ptr(ptr);
+    s.connect(&patch);
+    s.inject_index_ptr(&index);
 
-    match &s {
-        Signal::Cable { index_ptr, .. } => {
-            assert!(!index_ptr.is_null());
-            // Round-trip through the pointer to confirm it points at our cell.
-            let read = unsafe { (*(*index_ptr)).get() };
-            assert_eq!(read, 7);
-        }
-        _ => panic!("expected Signal::Cable"),
-    }
+    approx_eq(s.get_value(), 0.0, 0.0);
+    index.set(2);
+    approx_eq(s.get_value(), 2.0, 0.0);
 }
 
 #[test]
-fn inject_index_ptr_noop_on_volts() {
-    use modular_runtime::types::Connect;
-    use std::cell::Cell;
-
-    let cell = Cell::new(0usize);
-    let mut s = Signal::Volts(2.5);
-    s.inject_index_ptr(&cell);
-    // Volts has no `index_ptr` field — call must be a no-op (just verify it
-    // doesn't panic, and that the value is preserved).
-    match s {
-        Signal::Volts(v) => assert_eq!(v, 2.5),
-        _ => panic!("expected Signal::Volts"),
-    }
-}
-
-#[test]
-fn inject_index_ptr_through_polysignal_reaches_inner_cables() {
+fn a_poly_signal_passes_its_index_to_every_cable_lane() {
     use modular_runtime::poly::PolySignal;
-    use modular_runtime::types::Connect;
     use std::cell::Cell;
 
-    let cell = Cell::new(42usize);
-    let ptr: *const Cell<usize> = &cell;
-
+    let mut patch = make_patch_with_sampleable(Box::new(SlotSource { id: "A" }));
+    patch
+        .sampleables
+        .insert("B".to_owned(), Box::new(SlotSource { id: "B" }));
+    let index = Cell::new(3usize);
     let mut poly = PolySignal::poly(&[
         Signal::cable("A", "out", 0),
         Signal::Volts(1.0),
         Signal::cable("B", "trig", 1),
     ]);
-    poly.inject_index_ptr(ptr);
+    poly.connect(&patch);
+    poly.inject_index_ptr(&index);
 
-    // Both cable lanes should now point at our cell.
-    for lane in 0..poly.lanes() {
-        if let Some(Signal::Cable { index_ptr, .. }) = poly.get(lane) {
-            assert!(!index_ptr.is_null());
-            assert_eq!(unsafe { (*(*index_ptr)).get() }, 42);
-        }
-    }
+    approx_eq(poly.get_value(0), 3.0, 0.0);
+    approx_eq(poly.get_value(1), 1.0, 0.0);
+    approx_eq(poly.get_value(2), 103.0, 0.0);
 }

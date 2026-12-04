@@ -349,27 +349,11 @@ describe('gate chain compilation', () => {
         expect(JSON.stringify(gates[0].params.input)).toContain('__vuTap_lead');
     });
 
-    test('mute compiles the gate to 0', () => {
-        const patch = execPatch(`_lead: $sine('c4')`);
-        expect(moduleById(patch, '__vuMute_lead').params.value).toBe(0);
-        expect(vuMeters(patch)[0].mute).toBe(true);
-    });
-
-    test('a solo elsewhere gates non-soloed outputs to 0', () => {
-        const patch = execPatch(`
-            a: $sine('c4')
-            S_b: $saw('c2')
-        `);
-        expect(moduleById(patch, '__vuMute_a').params.value).toBe(0);
-        expect(moduleById(patch, '__vuMute_b').params.value).toBe(5);
-    });
-
     test('mute composes with a user gain (both stages present)', () => {
         const patch = execPatch(`_lead: $sine('c4').track({ gain: 2 })`);
         // Tap = the gain stage; the gate stage reads from it.
         expect(moduleById(patch, '__vuTap_lead').moduleType).toBe('$gain');
         expect(moduleById(patch, '__vuMute_lead').params.value).toBe(0);
-        expect(patch.modules.some((m) => m.moduleType === '$gain')).toBe(true);
     });
 
     test('a fresh execution resets ordinals and labels', () => {

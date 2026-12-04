@@ -4,11 +4,20 @@
  */
 
 import { describe, expect, test } from 'vitest';
+import { cable, params } from './patchQueries';
 import { runPatch } from './runPatch';
 
 function vuLabels(patch: ReturnType<typeof runPatch>['patch']): string[] {
     const meters = patch.vuMeters as unknown as { key: string }[];
     return meters.map((m) => m.key).filter((k) => k !== '__main__');
+}
+
+/** What track `key` plays: the input of its pan stage. */
+function played(patch: ReturnType<typeof runPatch>['patch'], key: string) {
+    const pan = JSON.stringify([cable(`__vuPan_${key}`)]);
+    return patch.modules.find(
+        (m) => m.moduleType === '$pan' && JSON.stringify(m.params.pan) === pan,
+    )!.params.input;
 }
 
 const BUS_UNSEEN =
@@ -102,10 +111,10 @@ describe('$bus tracks', () => {
     });
 
     test("a bus name has the bus's controls but no audio", () => {
-        expect(() =>
-            runPatch(`verb: $bus((mix) => mix.lpf('c5'))
-                 dry: $saw('c3').amp(verb.active).gain(verb.level).track({ sends: verb })`),
-        ).not.toThrow();
+        const { patch } = runPatch(`verb: $bus((mix) => mix.lpf('c5'))
+                 dry: $saw('c3').amp(verb.active).gain(verb.level).track({ sends: verb })`);
+        expect(params(patch, '$amp').factor).toEqual([cable('__vuMute_verb')]);
+        expect(params(patch, '$gain').level).toEqual([cable('__vuGain_verb')]);
         // Every track sends to every bus, so reading one would loop back.
         expect(() =>
             runPatch(`verb: $bus((mix) => mix.lpf('c5'))
@@ -124,17 +133,26 @@ describe('$bus tracks', () => {
     });
 
     test('a bus is not a signal', () => {
-        expect(() => runPatch(`fx: $lpf($bus(), 'c5')`)).toThrow();
-        expect(() => runPatch(`fx: $bus().lpf('c5')`)).toThrow();
+        expect(() => runPatch(`fx: $lpf($bus(), 'c5')`)).toThrow(
+            '$lpf at line 1: missing required parameter `type`',
+        );
+        expect(() => runPatch(`fx: $bus().lpf('c5')`)).toThrow(
+            '$bus(...).lpf is not a function (line 1)',
+        );
     });
 
     test('its track plays whatever signal the function returns', () => {
-        expect(() =>
-            runPatch(`low: $bus((mix) => mix.xover()._low)
+        const { patch } = runPatch(`low: $bus((mix) => mix.xover()._low)
                  ranged: $bus((mix) => mix.reverb().range(0, 1))
                  list: $bus((mix) => [mix.plate(), mix.lpf('c5')])
-                 dry: $saw('c3').track({ sends: [low, ranged, list] })`),
-        ).not.toThrow();
+                 dry: $saw('c3').track({ sends: [low, ranged, list] })`);
+        expect(played(patch, 'low')).toEqual([cable('$xover-1', 'low')]);
+        expect(played(patch, 'ranged')).toEqual([cable('$remap-1')]);
+        expect(params(patch, '$remap').input).toEqual([cable('$reverb-1')]);
+        expect(played(patch, 'list')).toEqual([
+            cable('$plate-1'),
+            cable('$lpf-1', '12db'),
+        ]);
     });
 
     test('a second track name in a pair is a send, not a level', () => {
@@ -225,11 +243,15 @@ describe('no track reads a bus', () => {
     });
 
     test("a bus's own function and another bus may read its mix", () => {
-        expect(() =>
-            runPatch(`let mix
+        const { patch } = runPatch(`let mix
                  verb: $bus((m) => (mix = m).plate().lpf(m))
                  echo: $bus((m) => m.amp($motionFollower(mix)))
-                 lead: $saw('c3').track({ sends: [verb, echo] })`),
-        ).not.toThrow();
+                 lead: $saw('c3').track({ sends: [verb, echo] })`);
+        const verbMix = params(patch, '$plate').input;
+        expect(params(patch, '$lpf').cutoff).toEqual(verbMix);
+        expect(params(patch, '$motionFollower').input).toEqual(verbMix);
+        expect(params(patch, '$amp').factor).toEqual([
+            cable('$motionFollower-1', 'both'),
+        ]);
     });
 });

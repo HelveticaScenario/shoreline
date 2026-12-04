@@ -7,13 +7,15 @@ const U2029 = '\u2029';
 /** The text of each line, without its line break. */
 function linesOf(index: LineIndex): string[] {
     const lines: string[] = [];
-    for (let line = 0; ; line++) {
+    let line = 0;
+    while (true) {
         const start = index.offsetAt(line, 0);
         const end = index.offsetAt(line, Infinity);
         if (index.positionAt(start).line !== line) {
             return lines;
         }
         lines.push(index.text.slice(start, end));
+        line++;
     }
 }
 

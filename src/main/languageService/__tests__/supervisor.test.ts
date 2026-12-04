@@ -238,6 +238,18 @@ describe('a stuck server', () => {
         expect(sender.portIds).toEqual(['a', 'reconnect']);
     });
 
+    test('is not killed when a late answer follows a newer one', () => {
+        connect('a');
+        latest().start();
+        latest().answersPings = false;
+        vi.advanceTimersByTime(PING_INTERVAL_MS * 2);
+        latest().send({ id: 2, type: 'pong' });
+        latest().send({ id: 1, type: 'pong' });
+        vi.advanceTimersByTime(PING_INTERVAL_MS * MAX_MISSED_PINGS);
+        expect(kills).toEqual([]);
+        expect(forked).toHaveLength(1);
+    });
+
     test('is killed when it never starts', () => {
         connect('a');
         latest().answersPings = false;

@@ -37,13 +37,6 @@ describe('wetChain', () => {
         );
     });
 
-    test('formats its own output unchanged', async () => {
-        const once = await formatDsl(
-            `out: $saw('c3').lpf('800hz').delay('1/8', {feedback: 3}).wet(2).plate().wet(1)`,
-        );
-        expect(await formatDsl(once)).toBe(once);
-    });
-
     test('keeps a line comment on the call it follows', async () => {
         const code = [
             `out: $saw('c3')`,

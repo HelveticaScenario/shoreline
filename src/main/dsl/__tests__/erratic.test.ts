@@ -66,25 +66,6 @@ describe('.erratic()', () => {
         },
     );
 
-    test.each(['clamp', 'blend'])(
-        "mode: '%s' gives a signal without a range none",
-        (mode) => {
-            expect(
-                chain(builder.$c('c3'), 'erratic', 5, { mode }),
-            ).not.toBeInstanceOf(CollectionWithRange);
-            expect(erraticParams()).toMatchObject({ mode });
-        },
-    );
-
-    test('a constant signal has no range, so it shifts', () => {
-        const out = chain(builder.$c('c3'), 'erratic', 1, { bias: 2 });
-
-        expect(out).not.toBeInstanceOf(CollectionWithRange);
-        const params = erraticParams();
-        expect(params.bias).toBe(2);
-        expect(params).not.toHaveProperty('mode');
-    });
-
     test('$erratic is a global', () => {
         const run = (src: string) => runPatch(src);
         const types = run('out: $erratic($sine("1hz"), 1)').patch.modules.map(

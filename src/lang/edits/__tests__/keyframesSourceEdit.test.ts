@@ -7,7 +7,7 @@ import {
     keyframeLiteralSpans,
 } from '../keyframesSourceEdit';
 import { CODE_STYLE } from './codeStyle';
-import { panelEdited, rewritten } from './panelEdits';
+import { BROKEN_AROUND_CALL, panelEdited, rewritten } from './panelEdits';
 
 /** The edit `op` makes to the `$keyframes` call in `source`, which holds
  *  `count` keyframes. */
@@ -380,11 +380,7 @@ describe('parentheses, types and `?.`', () => {
         ).toBe(`$keyframes?.([(0), (1)], { wrap: false })`);
     });
 
-    it.each([
-        ['an unfinished call elsewhere', '', '\nfoo('],
-        ['two declarations of one name', 'const a = 1\nconst a = 2\n', ''],
-        ['an unfinished call around it', 'foo(', ''],
-    ])('keeps types beside %s', (_, before, after) => {
+    it.each(BROKEN_AROUND_CALL)('keeps types beside %s', (_, before, after) => {
         const patch = (call: string) => `${before}${call}${after}`;
         expect(
             run(patch(`$keyframes([[x as any, 0.5], 1])`), 2, position),

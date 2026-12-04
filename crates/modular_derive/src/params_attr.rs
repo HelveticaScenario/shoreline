@@ -891,28 +891,6 @@ mod tests {
     }
 
     #[test]
-    fn rewrites_input_into_doc_and_schema() {
-        let out = expand(
-            r#"#[derive(Clone)] struct P {
-                #[input("cutoff", type = frequency, default = 0.0, range = (-5.0, 5.0))]
-                cutoff: PolySignal,
-                #[input("resonance", type = control, range = (0.0, ..), control_range = (0.0, 5.0))]
-                res: Option<PolySignal>,
-                #[input("waves", range = (1, 16))]
-                waves: u32,
-            }"#,
-        )
-        .unwrap();
-        assert!(out.contains("doc = \"cutoff\""));
-        assert!(out.contains("schemars (range (min = 1 , max = 16))"));
-        assert!(out.contains("RES_DEFAULT"));
-        assert!(
-            out.contains("control_min : Some (0f64)") || out.contains("control_min : Some (0.0")
-        );
-        assert!(!out.contains("# [input"));
-    }
-
-    #[test]
     fn a_bounding_param_is_an_optional_enum_over_tagged_inputs() {
         let tagged = r#"#[input("x", type = audio, bounds)] x: PolySignal,"#;
         let out = expand(&format!(

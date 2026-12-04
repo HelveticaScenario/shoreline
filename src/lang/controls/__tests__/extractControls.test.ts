@@ -21,12 +21,14 @@ describe('extractControls', () => {
     });
 
     test('records each call site: the callee and just inside the paren', () => {
-        const source = `const a = 1;\n$slider( 'x', 1, 0, 2);\n$btn('b');`;
-        const { sliders, buttons } = extractControls(source);
+        const source = `const g = $cGroup('G');\n$slider( 'x', 1, 0, 2, g);\n$btn('b');`;
+        const { sliders, buttons, groups } = extractControls(source);
         expect(sliders[0].callStart).toBe(source.indexOf('$slider'));
         expect(sliders[0].argsStart).toBe(source.indexOf('$slider(') + 8);
         expect(buttons[0].callStart).toBe(source.indexOf('$btn'));
         expect(buttons[0].argsStart).toBe(source.indexOf('$btn(') + 5);
+        expect(groups[0].callStart).toBe(source.indexOf('$cGroup'));
+        expect(groups[0].argsStart).toBe(source.indexOf('$cGroup(') + 8);
     });
 
     test('converts hz and note sliders to V/Oct volts', () => {
@@ -219,14 +221,6 @@ describe('extractControls groups', () => {
             $slider('cut', 2, 0, 2, a);
         `);
         expect(sliders.map((s) => s.group)).toEqual([['A'], ['B']]);
-    });
-
-    test('a call site records the callee name, for anchors and jumps', () => {
-        const source = `const g = $cGroup('G');\n$slider('x', 1, 0, 2, g);`;
-        const { sliders, groups } = extractControls(source);
-        expect(sliders[0].callStart).toBe(source.indexOf('$slider'));
-        expect(groups[0].callStart).toBe(source.indexOf('$cGroup'));
-        expect(groups[0].argsStart).toBe(source.indexOf("'G'"));
     });
 
     test('a group whose collapsed state is not a literal cannot collapse', () => {

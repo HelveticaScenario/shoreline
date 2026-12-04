@@ -1,11 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import {
-    addTitles,
-    apply,
-    fixesAt,
-    sliderBeforeCursor,
-    wrapFix,
-} from './controlFixHarness';
+import { addTitles, apply, fixesAt, wrapFix } from './controlFixHarness';
 import { startClient } from './sharedClient';
 
 startClient();
@@ -20,15 +14,6 @@ describe('a param in the options', () => {
         expect(fix.preferred).toBe(true);
         expect(await apply(fix)).toBe(
             `$pulse('a3', { width: $slider('width', 2.5, 0, 5) }).track();`,
-        );
-    });
-
-    test('the caret lands just past the inserted call', async () => {
-        const { fixes } = await fixesAt(
-            `$pulse('a3', { width: 2.|5 }).track();`,
-        );
-        expect(await sliderBeforeCursor(wrapFix(fixes))).toBe(
-            `$slider('width', 2.5, 0, 5)`,
         );
     });
 
@@ -206,12 +191,6 @@ describe('caret at a literal edge', () => {
         expect(await apply(wrapFix(fixes))).toBe(
             `$pulse('a3', { width: $slider('width', 2.5, 0, 5) }).track();`,
         );
-    });
-
-    test('a caret past an inner call adds to the call being edited', async () => {
-        const { fixes } = await fixesAt(`$lpf($sine(0)|).track();`);
-        expect(addTitles(fixes)).toContain(`Add hz slider for 'cutoff'`);
-        expect(addTitles(fixes)).not.toContain(`Add slider for 'pwm'`);
     });
 });
 

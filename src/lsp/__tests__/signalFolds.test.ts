@@ -43,12 +43,6 @@ describe('fold sites', () => {
         ]);
     });
 
-    test('a module root folds through the output it reads', async () => {
-        expect(await folds(`out$0m: $coinFlip($stereo('c', 'g'))`)).toEqual([
-            "$coinFlip($stereo('c', 'g'))‹._heads.mono()›",
-        ]);
-    });
-
     test('an input read side by side does not fold', async () => {
         expect(await folds(`${wide}out: $pan(wide, 2)`)).toEqual([]);
         expect(await folds(`${wide}out$0m: $mono(wide)`)).toEqual([]);

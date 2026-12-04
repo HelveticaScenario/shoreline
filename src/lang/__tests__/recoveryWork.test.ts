@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest';
 import { parseShoreline } from '@shoreline/lang';
-import { REREAD_LIMIT } from '../colonPlugin';
 import { tokensRead } from './tokensRead';
 
 const parse = (source: string) => parseShoreline(source, { cache: false });
@@ -18,9 +17,9 @@ test.each([
         expect(parse(nested(40)).recovered).toBe(true);
     });
     expect(deep).toBeLessThanOrEqual(2 * shallow);
-    // Rereading stops once attempts that failed have read REREAD_LIMIT
-    // characters, however deep the nesting.
-    expect(deep).toBeLessThan(2 * REREAD_LIMIT);
+    // Failed attempts stop being reread past a fixed amount of text, however
+    // deep the nesting.
+    expect(deep).toBeLessThan(400_000);
 });
 
 const LINES = Array.from(

@@ -69,8 +69,9 @@ describe('patternFrame', () => {
         expect([4, 5, 6].map(frame.barLabel)).toEqual(['1', '2', '1']);
     });
 
-    test('shows nothing before the clock started', () => {
+    test('draws no chord before the first bar', () => {
         const frame = patternFrame(patternDef(), 0.5);
+        expect(frame.from).toBeLessThan(0);
         expect(frame.chords.map((c) => [c.name, c.time])).toEqual([
             ['c3:M', 'now'],
             ['a2:m', 'next'],

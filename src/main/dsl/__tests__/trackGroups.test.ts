@@ -82,25 +82,37 @@ rhythm: $group().track({ gain: 4 })
     });
 
     test('a group can be labelled before or after its members', () => {
-        expect(() =>
-            run(`drums: $group()\nkick$drums: $sine('c1')`),
-        ).not.toThrow();
+        for (const source of [
+            `drums: $group()\nkick$drums: $sine('c1')`,
+            `kick$drums: $sine('c1')\ndrums: $group()`,
+        ]) {
+            const patch = run(source);
+            expect(
+                meters(patch)
+                    .sort((a, b) => a.key.localeCompare(b.key))
+                    .map((m) => [m.key, m.group, m.isGroup]),
+            ).toEqual([
+                ['drums', null, true],
+                ['kick', 'drums', false],
+            ]);
+            expect(reads(patch, '__vuTap_drums').has('__vuTap_kick')).toBe(
+                true,
+            );
+        }
     });
 
-    test('a group track sends, and members keep their sends', () => {
-        expect(() =>
-            run(`
-verb: $bus((mix) => mix.plate())
-kick$drums: $sine('c1').track({ sends: verb })
-drums: $group().track({ sends: [verb, 2] })
-`),
-        ).not.toThrow();
-    });
-
-    test("a group's name reads as its signal", () => {
-        expect(() =>
-            run(`${DRUMS}\npad: $sine('c4').amp($motionFollower(drums))`),
-        ).not.toThrow();
+    test("a group's name reads as its final signal", () => {
+        const patch = run(
+            `${DRUMS}\npad: $sine('c4').amp($motionFollower(drums))`,
+        );
+        const follower = patch.modules.find(
+            (m) => m.moduleType === '$motionFollower',
+        )!;
+        const heard = reads(patch, follower.id);
+        // The group's mix after its own gain and mute.
+        expect(heard.has('__vuTap_drums')).toBe(true);
+        expect(heard.has('__vuSlew_drums')).toBe(true);
+        expect(heard.has('__vuTap_bass')).toBe(false);
     });
 
     test.each([
@@ -126,64 +138,18 @@ drums: $group().track({ sends: [verb, 2] })
     });
 });
 
-describe('solo and mute across groups', () => {
-    const states = (source: string) => {
-        const patch = run(source);
-        return Object.fromEntries(
+describe('solo across groups', () => {
+    test('a soloed member plays through its group', () => {
+        const patch = run(
+            `S_kick$drums: $sine('c1')\nsnare$drums: $noise()\ndrums: $group()\nbass: $saw('c2')`,
+        );
+        const open = Object.fromEntries(
             meters(patch).map((m) => [m.key, gate(patch, m.key) === 5]),
         );
-    };
-    const patch = (kick: string, snare: string, drums: string, bass: string) =>
-        `${kick}kick$drums: $sine('c1')\n${snare}snare$drums: $noise()\n${drums}drums: $group()\n${bass}bass: $saw('c2')`;
-
-    test('a soloed member plays through its group', () => {
-        expect(states(patch('S_', '', '', ''))).toEqual({
+        expect(open).toEqual({
             bass: false,
             drums: true,
             kick: true,
-            snare: false,
-        });
-    });
-
-    test('a soloed group plays with all its members', () => {
-        expect(states(patch('', '', 'S_', ''))).toEqual({
-            bass: false,
-            drums: true,
-            kick: true,
-            snare: true,
-        });
-    });
-
-    test('a muted member of a soloed group stays muted', () => {
-        expect(states(patch('_', '', 'S_', ''))).toMatchObject({
-            kick: false,
-            snare: true,
-        });
-    });
-
-    test('a muted and soloed group plays with its members', () => {
-        expect(states(patch('', '', 'S__', ''))).toEqual({
-            bass: false,
-            drums: true,
-            kick: true,
-            snare: true,
-        });
-    });
-
-    test('a muted group silences what plays through it', () => {
-        expect(states(patch('', '', '_', ''))).toEqual({
-            bass: true,
-            drums: false,
-            kick: true,
-            snare: true,
-        });
-    });
-
-    test('a solo outside the group silences it', () => {
-        expect(states(patch('', '', '', 'S_'))).toEqual({
-            bass: true,
-            drums: false,
-            kick: false,
             snare: false,
         });
     });

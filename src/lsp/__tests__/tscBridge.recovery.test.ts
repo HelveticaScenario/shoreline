@@ -77,7 +77,7 @@ function crashingFake() {
 
 /** Resolves once the process has ended; a killed process takes a moment to exit. */
 async function exited(pid: number): Promise<void> {
-    for (;;) {
+    while (true) {
         try {
             process.kill(pid, 0);
         } catch {

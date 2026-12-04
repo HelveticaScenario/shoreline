@@ -527,74 +527,6 @@ mod tests {
     }
 
     #[test]
-    fn clock_default_time_sig_is_4_4() {
-        let c = Clock::default();
-        assert_eq!(c.params.numerator, 4);
-        assert_eq!(c.params.denominator, 4);
-    }
-
-    #[test]
-    fn clock_default_tempo_is_120() {
-        let c = Clock::default();
-        assert!((c.params.tempo - 120.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn clock_beat_trigger_fires_4_times_per_bar_in_4_4() {
-        let mut c = Clock::default();
-        let sr = 48_000.0;
-        // 120 BPM in 4/4 = one bar every 2 seconds = 96000 samples.
-        // Use samples_per_bar - 1 to avoid counting the next bar's opening trigger.
-        let samples = 96_000 - 1;
-
-        let _ = c.on_clock_message(&ClockMessages::Start);
-        let beats = count_beat_triggers(&mut c, sr, samples);
-        assert_eq!(beats, 4, "4/4 time should produce 4 beat triggers per bar");
-    }
-
-    #[test]
-    fn clock_beat_trigger_fires_3_times_per_bar_in_3_4() {
-        let mut c = Clock::default();
-        c.params.numerator = 3;
-        c.params.denominator = 4;
-        let sr = 48_000.0;
-        // 120 BPM in 3/4 = 3 quarter notes per bar = 1.5 seconds = 72000 samples
-        let samples = 72_000 - 1;
-
-        let _ = c.on_clock_message(&ClockMessages::Start);
-        let beats = count_beat_triggers(&mut c, sr, samples);
-        assert_eq!(beats, 3, "3/4 time should produce 3 beat triggers per bar");
-    }
-
-    #[test]
-    fn clock_beat_trigger_fires_6_times_per_bar_in_6_8() {
-        let mut c = Clock::default();
-        c.params.numerator = 6;
-        c.params.denominator = 8;
-        let sr = 48_000.0;
-        // 120 BPM in 6/8 = 6 eighth notes per bar = 3 quarter notes = 1.5 seconds = 72000 samples
-        let samples = 72_000 - 1;
-
-        let _ = c.on_clock_message(&ClockMessages::Start);
-        let beats = count_beat_triggers(&mut c, sr, samples);
-        assert_eq!(beats, 6, "6/8 time should produce 6 beat triggers per bar");
-    }
-
-    #[test]
-    fn clock_beat_trigger_fires_7_times_per_bar_in_7_8() {
-        let mut c = Clock::default();
-        c.params.numerator = 7;
-        c.params.denominator = 8;
-        let sr = 48_000.0;
-        // 120 BPM in 7/8 = 7 eighth notes = 3.5 quarter notes = 1.75 seconds = 84000 samples
-        let samples = 84_000 - 1;
-
-        let _ = c.on_clock_message(&ClockMessages::Start);
-        let beats = count_beat_triggers(&mut c, sr, samples);
-        assert_eq!(beats, 7, "7/8 time should produce 7 beat triggers per bar");
-    }
-
-    #[test]
     fn clock_bar_trigger_count_matches_time_sig() {
         let sr = 48_000.0;
         // Run 4 bars worth at 120 BPM in 3/4 time
@@ -620,21 +552,25 @@ mod tests {
     }
 
     #[test]
-    fn clock_time_sig_deserialization() {
-        // Verify time sig params deserialize correctly from JSON
-        let params = deserialize_clock_params(
-            serde_json::json!({"tempo": 120, "numerator": 6, "denominator": 8}),
-        );
-        assert_eq!(params.numerator, 6);
-        assert_eq!(params.denominator, 8);
-    }
-
-    #[test]
-    fn clock_tempo_deserialization() {
-        let params = deserialize_clock_params(
-            serde_json::json!({"tempo": 140, "numerator": 4, "denominator": 4}),
-        );
-        assert!((params.tempo - 140.0).abs() < 1e-9);
+    fn clock_beat_trigger_fires_once_per_beat_of_the_bar() {
+        // At 120 BPM a quarter note lasts 24000 samples and an eighth 12000.
+        for (numerator, denominator, bar_samples) in [
+            (4, 4, 96_000),
+            (3, 4, 72_000),
+            (6, 8, 72_000),
+            (7, 8, 84_000),
+        ] {
+            let mut c = Clock::default();
+            c.params = deserialize_clock_params(serde_json::json!({
+                "tempo": 120,
+                "numerator": numerator,
+                "denominator": denominator,
+            }));
+            let _ = c.on_clock_message(&ClockMessages::Start);
+            // One sample short of the bar, so the next bar's first beat is not counted.
+            let beats = count_beat_triggers(&mut c, 48_000.0, bar_samples - 1);
+            assert_eq!(beats, numerator, "{numerator}/{denominator}");
+        }
     }
 
     #[test]

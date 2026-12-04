@@ -9,7 +9,13 @@ import {
 import type { EqListTarget } from '../eqSourceLocate';
 import type { FieldLiteral, SourceEditResult } from '../panelEdit';
 import { CODE_STYLE } from './codeStyle';
-import { EQ_PATCH, eqAnchor, panelEdited, rewritten } from './panelEdits';
+import {
+    BROKEN_AROUND_CALL,
+    EQ_PATCH,
+    eqAnchor,
+    panelEdited,
+    rewritten,
+} from './panelEdits';
 
 const str = (text: string) => (q: string) => `${q}${text}${q}`;
 const num = (text: string) => () => text;
@@ -371,11 +377,7 @@ describe('computeEqSourceEdit beside parentheses, types and `?.`', () => {
         ).toEqual({ ok: false, reason: 'unsupported' });
     });
 
-    it.each([
-        ['an unfinished call elsewhere', '', '\nfoo('],
-        ['two declarations of one name', 'const a = 1\nconst a = 2\n', ''],
-        ['an unfinished call around it', 'foo(', ''],
-    ])('keeps types beside %s', (_, before, after) => {
+    it.each(BROKEN_AROUND_CALL)('keeps types beside %s', (_, before, after) => {
         const typed = `$eq($saw(), { sections: [{ freq: f as any, q: q! }] })`;
         expect(run(`${before}${typed}${after}`, 1, set)).toBe(
             `${before}$eq($saw(), { sections: [{ freq: f as any, q: q!, gain: 3 }] })${after}`,

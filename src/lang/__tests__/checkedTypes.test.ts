@@ -91,17 +91,6 @@ describe('a track', () => {
         expect(patch.errors).toEqual(['TS2339 nope', 'TS2339 nope2']);
         expect(await tsc.typeAt(patch, 'const r = ', 'bass')).toBe('TrackTap');
     });
-
-    test.each([
-        ['$saw(1)', 'TrackTap'],
-        ['$bus((mix) => mix.plate())', 'BusTap'],
-        ['$group((mix) => mix.comp())', 'GroupTap'],
-        ['1', 'TrackTap'],
-        ['JSON.parse("1")', 'TrackTap'],
-    ])('set to %s is a %s', async (value, type) => {
-        const [patch] = await tsc.check([`a: ${value}\nconst r = a`]);
-        expect(await tsc.typeAt(patch, 'const r = ', 'a')).toBe(type);
-    });
 });
 
 describe('a patch that declares a type named', () => {

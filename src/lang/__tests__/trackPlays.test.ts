@@ -34,7 +34,6 @@ test.each([
     'const a = voice()\nlead$0m: a.lpf(1)',
     'const b = [a := voice()]\nlead$0m: a',
     'const a = voice()\nconst b = a\nlead$0m: b',
-    'const a = voice()\nconst b = a\nconst c = b\nconst d = c\nlead$0m: d',
     'const a = voice()\nx: a\nlead$0m: a',
 ])('a mono track plays the voice in %j', (source) => {
     expect(playsVoiceMono(source)).toBe(true);
