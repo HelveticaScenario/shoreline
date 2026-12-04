@@ -66,17 +66,17 @@ export function isGeneratedName(name: string): boolean {
 export const SHORELINE_PRELUDE_DTS = `export {};
 declare global {
     /**
-     * A bus or a group is the value of a track only where it is written as
-     * \`$bus(…)\` or \`$group(…)\`, which ${SL_MIXER_FN} takes.
+     * A value that can be a bus or a group is a track's only where the patch
+     * reads it as always one, and ${SL_MIXER_FN} takes it.
      * @internal
      */
     function ${SL_TRACK_FN}<T>(
         index: number,
         value: 0 extends 1 & T
             ? T
-            : [T] extends [Bus | Group | Track<Bus> | Track<Group>]
-              ? ${SL_UNMIXED_TYPE}
-              : T,
+            : [Extract<T, Bus | Group | Track<Bus> | Track<Group>>] extends [never]
+              ? T
+              : ${SL_UNMIXED_TYPE},
     ): T;
     /** @internal */
     function ${SL_MIXER_FN}<T>(index: number, value: T): T;

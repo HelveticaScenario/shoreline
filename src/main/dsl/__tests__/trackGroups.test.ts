@@ -116,12 +116,8 @@ drums: $group().track({ sends: [verb, 2] })
             /a bus cannot play into a group/,
         ],
         [
-            `const g = $group()\ndrums: g`,
-            "A group track's value is written as $group(…) itself, not held in a name or returned by a function.",
-        ],
-        [
-            `function mk() { return $group().track({ gain: 2 }) }\ndrums: mk()`,
-            "A group track's value is written as $group(…) itself, not held in a name or returned by a function.",
+            `let g = $group()\ndrums: g`,
+            "This track's value can be a group, but the patch can't tell from how it is written. Give the track $group(…) itself, or a const or function that always gives one.",
         ],
         [`drums: $group(1)`, /\$group takes a function that processes its mix/],
         [`fx: $sine('c3')\nkick$fx: $sine('c1')`, /not a group/],

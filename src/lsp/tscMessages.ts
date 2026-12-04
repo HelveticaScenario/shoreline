@@ -27,22 +27,6 @@ const SEND_LEVEL_MESSAGE = `${SENDS_MESSAGE} To set a send's level from a track,
 const BUS_AUDIO_MESSAGE =
     "A bus's audio is processed only on its own track, in the function given to its $bus.";
 const BUS_AS_SIGNAL_MESSAGE = `A bus track's name is not a signal. ${BUS_AUDIO_MESSAGE}`;
-/** What a track whose value is a bus or group, not written as one, says. */
-const UNWRITTEN_MIXERS: ReadonlyMap<string, string> = new Map(
-    (
-        [
-            ['Bus', 'bus'],
-            ['Group', 'group'],
-        ] as const
-    ).flatMap(([type, kind]) => {
-        const message = unwrittenMixerMessage(kind);
-        return [
-            [type, message],
-            [`Track<${type}>`, message],
-        ];
-    }),
-);
-
 /** Where the type arguments that start at `open` end. */
 function endOfTypeArguments(text: string, open: number): number {
     let depth = 0;
@@ -209,7 +193,9 @@ export class TscRewording {
         const all = readMismatches(message);
         const unwritten =
             all[0]?.target === SL_UNMIXED_TYPE &&
-            UNWRITTEN_MIXERS.get(all[0].source);
+            unwrittenMixerMessage(
+                /\bBus\b/.test(all[0].source) ? 'bus' : 'group',
+            );
         if (unwritten) {
             return [{ message: unwritten, span }];
         }

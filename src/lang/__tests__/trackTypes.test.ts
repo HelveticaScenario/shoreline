@@ -116,11 +116,11 @@ describe('a track has the type', () => {
             'a: ($group() as Group).track({ gain: 1 })!',
             'GroupTap',
         ],
-        ['of any track, from a const', 'const d = $bus()\na: d', 'TrackTap'],
+        ['of a bus, from a const', 'const d = $bus()\na: d', 'BusTap'],
         [
-            'of any track, from a function',
+            'of a bus, from a function',
             'function mk(): Bus { return $bus() }\na: mk()',
-            'TrackTap',
+            'BusTap',
         ],
         [
             'of any track, from a $bus that is not the global',
@@ -145,14 +145,32 @@ describe('a track has the type', () => {
     });
 });
 
-describe('a bus or group not written as its call', () => {
+describe('a bus or group held or returned', () => {
     test.each([
-        ['const v = $bus()\nverb: v', 'v'],
-        ['const v = $bus().track({ gain: 1 })\nverb: v', 'v'],
-        ['function mk() { return $group() }\ndrums: mk()', 'mk()'],
-        ['verb: true ? $bus() : $bus()', 'true ? $bus() : $bus()'],
-    ])('is an error: %j', async (source, value) => {
+        ['const v = $bus()\nverb: v', 'verb', 'BusTap'],
+        ['const v = $bus().track({ gain: 1 })\nverb: v', 'verb', 'BusTap'],
+        ['function mk() { return $group() }\ndrums: mk()', 'drums', 'GroupTap'],
+        ['const mk = () => $bus()\nverb: mk()', 'verb', 'BusTap'],
+        ['verb: true ? $bus() : $bus()', 'verb', 'BusTap'],
+        ['const v = $bus()\nverb: v.track({ gain: 1 })', 'verb', 'BusTap'],
+    ])('is a bus or group track: %j', async (source, name, type) => {
+        expect(await errorsOf(source)).toEqual([]);
+        expect(await trackType(source, name)).toBe(type);
+    });
+
+    test.each([
+        ['let v = $bus()\nverb: v', 'v'],
+        ['verb: true ? $bus() : $saw(1)', 'true ? $bus() : $saw(1)'],
+        ['verb: true ? $bus() : $group()', 'true ? $bus() : $group()'],
+        ['const id = <T,>(x: T) => x\nverb: id($bus())', 'id($bus())'],
+    ])('is an error where the patch cannot tell: %j', async (source, value) => {
         expect(await errorsOf(source)).toEqual([`TS2345 ${value}`]);
+    });
+
+    test('a function that gives itself ends the search', async () => {
+        expect(
+            await errorsOf('function mk() { return mk() }\nlead: mk()'),
+        ).toEqual([]);
     });
 
     test('is a signal where $bus is not the global', async () => {

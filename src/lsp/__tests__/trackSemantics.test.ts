@@ -20,6 +20,7 @@ describe('what kind of track a signal makes', () => {
         ['$group()', ''],
         ['$group((mix) => mix.lpf(1))', ''],
         ['$group().track({ gain: 2 })', ''],
+        ['make()', 'const make = () => $group((mix) => mix.gain(1))'],
     ])('a group: %s %s', async (signal, before) => {
         expect(await problemsOf(signal, before)).toEqual([]);
     });
@@ -30,6 +31,8 @@ describe('what kind of track a signal makes', () => {
         ['$bus().track({ gain: 2 })', ''],
         // Its own name in its signal.
         ['$bus((mix) => mix.plate().wet(x.level))', ''],
+        ['b', 'const b = $bus()'],
+        ['true as boolean ? $bus() : $bus((mix) => mix.plate())', ''],
     ])('a bus: %s %s', async (signal, before) => {
         expect(await problemsOf(signal, before)).toEqual([NOT_A_GROUP, SOLOED]);
     });
@@ -45,13 +48,8 @@ describe('what kind of track a signal makes', () => {
         expect(await problemsOf(signal, before)).toEqual([NOT_A_GROUP]);
     });
 
-    test.each([
-        ['b', 'const b = $bus()'],
-        ['make()', 'const make = () => $group((mix) => mix.gain(1))'],
-        ['true as boolean ? $bus() : $bus((mix) => mix.plate())', ''],
-        ['$bus()', 'const $bus = (x?: unknown) => $saw(1)'],
-    ])(
-        'a plain track, where a bus or group is not written as its global call: %s %s',
+    test.each([['$bus()', 'const $bus = (x?: unknown) => $saw(1)']])(
+        'a plain track, where $bus is not the global: %s %s',
         async (signal, before) => {
             const problems = await problemsOf(signal, before);
             expect(problems).toContain(NOT_A_GROUP);

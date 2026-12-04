@@ -335,17 +335,27 @@ describe('tracks that read each other', () => {
     });
 });
 
-describe('a bus or group not written as its call', () => {
-    const NOT_WRITTEN = (kind: string) =>
-        `A ${kind} track's value is written as $${kind}(…) itself, not held in a name or returned by a function.`;
+describe('a bus or group the patch cannot see', () => {
+    const UNSEEN = (kind: string) =>
+        `This track's value can be a ${kind}, but the patch can't tell from how it is written. Give the track $${kind}(…) itself, or a const or function that always gives one.`;
 
     test.each([
-        ['const v = $bus()\nverb: v', 'v', 'bus'],
-        ['const v = $bus().track({ gain: 1 })\nverb: v', 'v', 'bus'],
-        ['function mk() { return $group() }\ndrums: mk()', 'mk()', 'group'],
+        ['let v = $bus()\nverb: v', 'v', 'bus'],
+        ['verb: true ? $bus() : $saw(1)', 'true ? $bus() : $saw(1)', 'bus'],
+        [
+            'const id = <T,>(x: T) => x\ndrums: id($group())',
+            'id($group())',
+            'group',
+        ],
     ])('is an error: %j', async (patch, text, kind) => {
-        expect(await errorsIn(patch)).toEqual([
-            [2345, text, NOT_WRITTEN(kind)],
-        ]);
+        expect(await errorsIn(patch)).toEqual([[2345, text, UNSEEN(kind)]]);
+    });
+
+    test.each([
+        'const v = $bus()\nverb: v',
+        'const v = $bus().track({ gain: 1 })\nverb: v',
+        'function mk() { return $group() }\ndrums: mk()',
+    ])('is a bus or group where it always is one: %j', async (patch) => {
+        expect(await errorsIn(patch)).toEqual([]);
     });
 });

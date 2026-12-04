@@ -1,46 +1,115 @@
-import { isIdentifier, type ShorelineNode } from './ast';
-import { dotMember, unwrapExpression } from './nodeQueries';
-import type { ScopeIndex } from './scope';
+import { isIdentifier, type Identifier, type ShorelineNode } from './ast';
+import {
+    dotMember,
+    isFunction,
+    resultsOf,
+    returnedValues,
+    unwrapExpression,
+} from './nodeQueries';
+import type { Binding, ScopeIndex } from './scope';
 import { SL_TAP_TYPES } from './spanEmitter';
 
-/** The globals that make a bus or a group track. */
-const MIXERS: ReadonlyMap<string, keyof typeof SL_TAP_TYPES> = new Map([
+type Mixer = 'bus' | 'group';
+
+/** The globals that make a bus or a group. */
+const MIXERS: ReadonlyMap<string, Mixer> = new Map([
     ['$bus', 'bus'],
     ['$group', 'group'],
 ]);
 
-/** The global, `$bus` or `$group`, that `written` calls, if it calls one. */
-function mixerCalled(
-    written: ShorelineNode,
-    scopes: ScopeIndex,
-): string | null {
-    const node = unwrapExpression(written);
-    if (node.type !== 'CallExpression') {
-        return null;
+/**
+ * Reads, from how a value is written, whether it is a bus or a group: a call
+ * of `$bus` or `$group`, its `.track(…)`, or a const, `:=` name or function
+ * of the patch that gives one. It never reads a type, and a track's name is
+ * never a bus or a group, so it never reaches another track's value.
+ */
+class MixerReader {
+    /** The names being read, so a name that holds itself ends the search. */
+    private readonly reading = new Set<Binding>();
+
+    constructor(private readonly scopes: ScopeIndex) {}
+
+    /** The mixer `node` gives however it ends, or null if not always one. */
+    mixerOf(node: ShorelineNode): Mixer | null {
+        return sameMixer(
+            resultsOf(node).map((result) => this.resultMixer(result)),
+        );
     }
-    const { callee } = node;
-    return isIdentifier(callee) &&
-        MIXERS.has(callee.name) &&
-        !scopes.resolve(callee)
-        ? callee.name
-        : null;
+
+    private resultMixer(written: ShorelineNode): Mixer | null {
+        const node = unwrapExpression(written);
+        if (isIdentifier(node)) {
+            return this.read(node, (held) =>
+                isFunction(held) ? null : this.mixerOf(held),
+            );
+        }
+        if (node.type !== 'CallExpression') {
+            return null;
+        }
+        const { callee } = node;
+        if (isIdentifier(callee)) {
+            return this.scopes.resolve(callee)
+                ? this.read(callee, (called) =>
+                      isFunction(called) ? this.returnedMixer(called) : null,
+                  )
+                : (MIXERS.get(callee.name) ?? null);
+        }
+        const member = dotMember(callee);
+        return member?.name === 'track' ? this.mixerOf(member.object) : null;
+    }
+
+    private returnedMixer(
+        fn: Parameters<typeof returnedValues>[0],
+    ): Mixer | null {
+        return sameMixer(
+            returnedValues(fn).map((value) => this.mixerOf(value)),
+        );
+    }
+
+    /** `read` of what the name `id` always holds, one name at a time. */
+    private read(
+        id: Identifier,
+        read: (held: ShorelineNode) => Mixer | null,
+    ): Mixer | null {
+        const binding = this.scopes.resolve(id);
+        const held = binding && this.heldBy(binding);
+        if (!binding || !held || this.reading.has(binding)) {
+            return null;
+        }
+        this.reading.add(binding);
+        try {
+            return read(unwrapExpression(held));
+        } finally {
+            this.reading.delete(binding);
+        }
+    }
+
+    /** What a name always holds: a const's or `:=`'s value, or a function. */
+    private heldBy(binding: Binding): ShorelineNode | null {
+        if (binding.kind !== 'function') {
+            return binding.kind === 'track' ? null : binding.init;
+        }
+        const [declared, ...more] = this.scopes.declarationsOf(binding);
+        const node = declared && !more.length && this.scopes.parentOf(declared);
+        return node && isFunction(node) ? node : null;
+    }
+}
+
+/** The mixer each of `mixers` is, when they are all the same one. */
+function sameMixer(mixers: readonly (Mixer | null)[]): Mixer | null {
+    const [first] = mixers;
+    return first && mixers.every((mixer) => mixer === first) ? first : null;
 }
 
 /**
- * The global that makes the track whose value is `written`: `$bus` or
- * `$group` when the value is written as its call, or as `.track(…)` of its
- * call, under any type assertions.
+ * Whether the track whose value is `value` is a bus or a group track: its
+ * value gives a bus, or a group, however it ends.
  */
 export function trackMixerOf(
-    written: ShorelineNode,
+    value: ShorelineNode,
     scopes: ScopeIndex,
-): string | null {
-    const value = unwrapExpression(written);
-    const track =
-        value.type === 'CallExpression' ? dotMember(value.callee) : null;
-    return track?.name === 'track'
-        ? mixerCalled(track.object, scopes)
-        : mixerCalled(value, scopes);
+): Mixer | null {
+    return new MixerReader(scopes).mixerOf(value);
 }
 
 /**
@@ -49,12 +118,10 @@ export function trackMixerOf(
  * freely.
  */
 export function trackTypeOf(value: ShorelineNode, scopes: ScopeIndex): string {
-    return SL_TAP_TYPES[
-        MIXERS.get(trackMixerOf(value, scopes) ?? '') ?? 'track'
-    ];
+    return SL_TAP_TYPES[trackMixerOf(value, scopes) ?? 'track'];
 }
 
-/** What a track whose value is a bus or a group, not written as its call, says. */
-export function unwrittenMixerMessage(kind: 'bus' | 'group'): string {
-    return `A ${kind} track's value is written as $${kind}(…) itself, not held in a name or returned by a function.`;
+/** What a track whose value may be a bus or a group, unseen, says. */
+export function unwrittenMixerMessage(kind: Mixer): string {
+    return `This track's value can be a ${kind}, but the patch can't tell from how it is written. Give the track $${kind}(…) itself, or a const or function that always gives one.`;
 }

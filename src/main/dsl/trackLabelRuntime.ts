@@ -1,7 +1,7 @@
 /**
  * Runs a patch's track labels. Each label lowers to
- * `const __sl_tN = __sl_track(N, expr)`, or `__sl_mixer` where its value is
- * written as `$bus(…)` or `$group(…)`, so the run hands each track's value to
+ * `const __sl_tN = __sl_track(N, expr)`, or `__sl_mixer` where its value always
+ * gives a bus or a group, so the run hands each track's value to
  * one of them and each track's name becomes a global tap getter the rest of
  * the patch can read.
  */
@@ -61,8 +61,8 @@ export function installTracks(
             },
         });
     }
-    // `__sl_mixer` takes the tracks whose value is written as `$bus(…)` or
-    // `$group(…)`, and `__sl_track` every other.
+    // `__sl_mixer` takes the tracks whose value the patch reads as always a
+    // bus or a group, and `__sl_track` every other.
     for (const [fn, written] of [
         [SL_TRACK_FN, false],
         [SL_MIXER_FN, true],

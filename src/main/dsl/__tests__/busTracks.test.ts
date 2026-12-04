@@ -11,6 +11,9 @@ function vuLabels(patch: ReturnType<typeof runPatch>['patch']): string[] {
     return meters.map((m) => m.key).filter((k) => k !== '__main__');
 }
 
+const BUS_UNSEEN =
+    "This track's value can be a bus, but the patch can't tell from how it is written. Give the track $bus(…) itself, or a const or function that always gives one.";
+
 describe('$bus tracks', () => {
     test("a bus's track plays what is sent to it, through its function", () => {
         const { patch } = runPatch(
@@ -72,12 +75,22 @@ describe('$bus tracks', () => {
             'returned by a function',
             'function mk() { return $bus() }\nverb: mk()',
         ],
+        ['returned by an arrow', 'const mk = () => $bus()\nverb: mk()'],
         ['chosen by a condition', 'verb: true ? $bus() : $bus()'],
-        ['under another name', 'const make = $bus\nverb: make()'],
-    ])('a bus %s is not a bus track', (_, source) => {
-        expect(() => runPatch(source)).toThrow(
-            "A bus track's value is written as $bus(…) itself, not held in a name or returned by a function.",
+    ])('a bus %s is a bus track', (_, source) => {
+        const { patch } = runPatch(
+            `${source}\ndry: $saw('c3').track({ sends: verb })`,
         );
+        expect(vuLabels(patch)).toEqual(['verb', 'dry']);
+    });
+
+    test.each([
+        ['made under another name', 'const make = $bus\nverb: make()'],
+        ['held in a let', 'let b = $bus()\nverb: b'],
+        ['passed through a function', 'const id = (x) => x\nverb: id($bus())'],
+        ['chosen against a signal', "verb: true ? $bus() : $saw('c3')"],
+    ])('a bus %s is refused', (_, source) => {
+        expect(() => runPatch(source)).toThrow(BUS_UNSEEN);
     });
 
     test('a bus under a type assertion is a bus track', () => {
