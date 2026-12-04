@@ -4,7 +4,7 @@ import type {
     FormatStatementResult,
 } from '../../../../lsp/protocol';
 import { FORMAT_STATEMENT_REQUEST } from '../../../../shared/languageTooling';
-import { toLspPosition, toMonacoRange } from '../positions';
+import { toLspPosition, toMonacoEdit } from '../positions';
 import { activeLanguageClient } from './languageClient';
 
 /**
@@ -38,8 +38,5 @@ export async function requestStatementFormat(
     ) {
         return null;
     }
-    return result.edits.map(({ newText, range }) => ({
-        range: toMonacoRange(range),
-        text: newText,
-    }));
+    return result.edits.map(toMonacoEdit);
 }

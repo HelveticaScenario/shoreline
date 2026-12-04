@@ -24,7 +24,8 @@ interface ParsedDeclaration {
 }
 
 interface ParsedFn {
-    source: string;
+    /** The text of a node of the declaration. */
+    slice: (node: ShorelineNode) => string;
     name: string;
     typeParameters: TSTypeParameter[];
     params: ShorelineNode[];
@@ -51,7 +52,7 @@ function parse(declaration: string): ParsedFn {
         name: fn.id.name,
         params: fn.params,
         returnType,
-        source,
+        slice: (node) => source.slice(node.start, node.end),
         typeParameters:
             fn.typeParameters?.type === 'TSTypeParameterDeclaration'
                 ? fn.typeParameters.params
@@ -60,9 +61,8 @@ function parse(declaration: string): ParsedFn {
 }
 
 export function parseDeclaration(declaration: string): ParsedDeclaration {
-    const { source, name, typeParameters, params, returnType } =
+    const { slice, name, typeParameters, params, returnType } =
         parse(declaration);
-    const slice = (node: ShorelineNode) => source.slice(node.start, node.end);
 
     const constraints = new Map<string, string>();
     for (const tp of typeParameters) {
@@ -108,8 +108,7 @@ export function parseDeclaration(declaration: string): ParsedDeclaration {
  * standing in for the first param.
  */
 export function chainDeclaration(declaration: string, returns: string): string {
-    const { source, name, typeParameters, params } = parse(declaration);
-    const slice = (node: ShorelineNode) => source.slice(node.start, node.end);
+    const { slice, name, typeParameters, params } = parse(declaration);
     const tpText =
         typeParameters.length > 0
             ? `<${typeParameters.map(slice).join(', ')}>`

@@ -25,6 +25,16 @@ export function toMonacoRange(range: {
     );
 }
 
+export function toMonacoEdit({
+    newText,
+    range,
+}: {
+    newText: string;
+    range: { start: LspPosition; end: LspPosition };
+}): { range: IRange; text: string } {
+    return { range: toMonacoRange(range), text: newText };
+}
+
 export function rangeOfSpan(
     model: editor.ITextModel,
     { end, start }: SourceSpan,

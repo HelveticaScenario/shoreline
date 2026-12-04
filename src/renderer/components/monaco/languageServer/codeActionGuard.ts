@@ -1,7 +1,7 @@
 import type { IDisposable, IRange } from 'monaco-editor';
 import * as vscode from 'vscode';
 import type { Monaco } from '../../../hooks/useCustomMonaco';
-import { toMonacoRange } from '../positions';
+import { toMonacoEdit } from '../positions';
 import { showEditorMessage } from './languageCommands';
 
 /** Editor command: applies a {@link GuardedEdit}. */
@@ -38,12 +38,7 @@ export function guardCodeActions(
             return false;
         }
         const guarded: GuardedEdit = {
-            edits: entries.flatMap(([, edits]) =>
-                edits.map(({ newText, range }) => ({
-                    range: toMonacoRange(range),
-                    text: newText,
-                })),
-            ),
+            edits: entries.flatMap(([, edits]) => edits.map(toMonacoEdit)),
             uri,
             version,
         };

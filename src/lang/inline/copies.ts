@@ -68,6 +68,15 @@ function ownerOfCallee(call: ShorelineNode): ShorelineNode {
     return callee.type === 'MemberExpression' ? callee.object : callee;
 }
 
+/** `use` with the casts around it, and the node that holds it. */
+function placeOf(
+    use: ShorelineNode,
+    facts: PatchFacts,
+): { outer: ShorelineNode; parent: ShorelineNode | null } {
+    const outer = withAssertions(use, facts.scopes);
+    return { outer, parent: facts.scopes.parentOf(outer) };
+}
+
 /** Whether a use of an object would read the same from a copy of it. */
 function readsAsCopy(
     use: ShorelineNode,
@@ -75,15 +84,13 @@ function readsAsCopy(
     facts: PatchFacts,
 ): boolean {
     const { scopes } = facts;
-    const outer = withAssertions(use, scopes);
-    const parent = scopes.parentOf(outer);
+    const { outer, parent } = placeOf(use, facts);
     switch (parent?.type) {
         case 'MemberExpression': {
             if (parent.object !== outer) {
                 return true;
             }
-            const member = withAssertions(parent, scopes);
-            const call = scopes.parentOf(member);
+            const { outer: member, parent: call } = placeOf(parent, facts);
             if (call?.type === 'CallExpression' && call.callee === member) {
                 return (
                     isFlatObject &&
@@ -125,9 +132,7 @@ function readsAsCopy(
 
 /** Whether a use of a function would do the same with a copy of it. */
 function worksAsCopy(use: ShorelineNode, facts: PatchFacts): boolean {
-    const { scopes } = facts;
-    const outer = withAssertions(use, scopes);
-    const parent = scopes.parentOf(outer);
+    const { outer, parent } = placeOf(use, facts);
     if (parent?.type !== 'CallExpression') {
         return parent?.type === 'UnaryExpression';
     }
@@ -175,8 +180,7 @@ export function readsNameOrCode(
     facts: PatchFacts,
 ): boolean {
     const { scopes } = facts;
-    const outer = withAssertions(use, scopes);
-    const parent = scopes.parentOf(outer);
+    const { outer, parent } = placeOf(use, facts);
     return (
         parent?.type === 'TemplateLiteral' ||
         parent?.type === 'BinaryExpression' ||
