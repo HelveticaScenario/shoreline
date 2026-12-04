@@ -59,7 +59,7 @@ describe('controls by signal type', () => {
             (f) => f.title === `Add hz slider for 'cutoff'`,
         )!;
         expect(await apply(cutoff)).toBe(
-            `$lpf($pulse("a3"), $slider("cutoff", "260hz", "65hz", "1040hz")).track();`,
+            `$lpf($pulse("a3"), $slider("cutoff", "261.63hz", "65.4075hz", "1046.52hz")).track();`,
         );
         const gate = await fixesAt(`$adsr(|).track();`, dq);
         const [button, toggle] = gate.fixes;
@@ -164,13 +164,21 @@ describe('controls by signal type', () => {
         );
     });
 
-    test('a missing frequency param adds an hz slider with a short default', async () => {
+    test('a missing frequency param adds an hz slider at its default', async () => {
         const { fixes } = await fixesAt(`$lpf($pulse('a3')|).track();`);
         const fix = fixes.find(
             (f) => f.title === `Add hz slider for 'cutoff'`,
         )!;
         expect(await apply(fix)).toBe(
-            `$lpf($pulse('a3'), $slider('cutoff', '260hz', '65hz', '1040hz')).track();`,
+            `$lpf($pulse('a3'), $slider('cutoff', '261.63hz', '65.4075hz', '1046.52hz')).track();`,
+        );
+    });
+
+    test('a missing pitch between notes adds an hz slider at its default', async () => {
+        const { fixes } = await fixesAt('cowbell: $tr808.cowbell($`c*4`|)');
+        const fix = fixes.find((f) => f.title === `Add hz slider for 'freq'`)!;
+        expect(await apply(fix)).toBe(
+            "cowbell: $tr808.cowbell($`c*4`, { freq: $slider('freq', '540hz', '135hz', '2160hz') })",
         );
     });
 

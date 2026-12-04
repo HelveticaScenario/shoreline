@@ -7,6 +7,7 @@ import { CALLBACKS } from '../effects/methods';
 import type { PatchFacts } from '../effects/patchFacts';
 import { calleeOf, isGlobal, withAssertions } from '../effects/values';
 import {
+    isClass,
     isFunction,
     literalParts,
     memberName,
@@ -141,13 +142,22 @@ function worksAsCopy(use: ShorelineNode, facts: PatchFacts): boolean {
     );
 }
 
+/**
+ * Whether `value` gives a function or a class, which takes the name of the
+ * variable it is declared with.
+ */
+export function givesCode(value: ShorelineNode): boolean {
+    const node = unwrapAssertions(value);
+    return isFunction(node) || isClass(node);
+}
+
 /** Whether `use`, one of many, may have a `value` that no other use shares. */
 export function mayBeCopied(
     value: ShorelineNode,
     use: ShorelineNode,
     facts: PatchFacts,
 ): boolean {
-    if (isFunction(unwrapAssertions(value))) {
+    if (givesCode(value)) {
         return worksAsCopy(use, facts);
     }
     return (
@@ -156,8 +166,11 @@ export function mayBeCopied(
     );
 }
 
-/** Whether `use` of a function can read its name, or its own code. */
-export function readsFunctionText(
+/**
+ * Whether `use` of a function or class can read its name or its own code. An
+ * object that `new` makes shows the name of what made it.
+ */
+export function readsNameOrCode(
     use: ShorelineNode,
     facts: PatchFacts,
 ): boolean {
@@ -168,6 +181,7 @@ export function readsFunctionText(
         parent?.type === 'TemplateLiteral' ||
         parent?.type === 'BinaryExpression' ||
         (parent?.type === 'MemberExpression' && parent.object === outer) ||
+        (parent?.type === 'NewExpression' && parent.callee === outer) ||
         (parent?.type === 'CallExpression' &&
             parent.callee !== outer &&
             isGlobal(ownerOfCallee(parent), scopes) &&

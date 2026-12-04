@@ -6,8 +6,9 @@
  * none, and everything else a `$slider`. A `control` slider spans the param's
  * control range. A slider for a `pitch` param travels in notes and one for a
  * `frequency` param in hz; wrapping an existing note or hz literal keeps the
- * literal's unit. Unit sliders span two octaves either side of their value,
- * within the param's usable range.
+ * literal's unit. An added slider starts at the param's default, so a pitch
+ * default between notes gets an hz slider. Unit sliders span two octaves
+ * either side of their value, within the param's usable range.
  */
 import {
     formatHzLiteral,
@@ -48,6 +49,10 @@ export interface ControlChoice {
 
 /** Octaves a unit slider spans either side of its value. */
 const UNIT_SPAN_OCTAVES = 2;
+
+/** How far, in volts, an added slider may start from the param's default: a
+ *  tenth of a cent, which no one can hear. */
+const DEFAULT_TOLERANCE = 1 / 12000;
 
 /** Gate-detection high threshold: a literal at or above it reads as on. */
 const GATE_HIGH_THRESHOLD = 1;
@@ -140,12 +145,31 @@ export function addChoices(
         text,
         title: `Add ${what} for '${name}'`,
     });
+    const hzSlider = () => {
+        const hz = hzNear(spec.defaultValue);
+        return [
+            add(
+                'hz slider',
+                unitSlider(
+                    q(label(name)),
+                    'hz',
+                    q(formatHzLiteral(hz)),
+                    hzToVolts(hz),
+                    spec,
+                    quote,
+                ),
+            ),
+        ];
+    };
     switch (spec.paramType) {
         case 'audio':
             return [];
         case 'pitch': {
             const note = voltsToNoteName(spec.defaultValue);
             const volts = parseSliderValue(note).volts;
+            if (Math.abs(volts - spec.defaultValue) > DEFAULT_TOLERANCE) {
+                return hzSlider();
+            }
             return [
                 add(
                     'note slider',
@@ -160,23 +184,8 @@ export function addChoices(
                 ),
             ];
         }
-        case 'frequency': {
-            // Two significant figures keep the generated hz literals short.
-            const hz = Number(voltsToHz(spec.defaultValue).toPrecision(2));
-            return [
-                add(
-                    'hz slider',
-                    unitSlider(
-                        q(label(name)),
-                        'hz',
-                        q(formatHzLiteral(hz)),
-                        hzToVolts(hz),
-                        spec,
-                        quote,
-                    ),
-                ),
-            ];
-        }
+        case 'frequency':
+            return hzSlider();
         case 'gate':
             return [
                 add('button', btn(q(label(name)))),
@@ -197,6 +206,19 @@ export function addChoices(
                 ),
             ];
     }
+}
+
+/** The hz value with the fewest significant figures that is within
+ *  DEFAULT_TOLERANCE of `volts`. */
+function hzNear(volts: number): number {
+    const exact = voltsToHz(volts);
+    for (let digits = 2; digits < 6; digits++) {
+        const hz = Number(exact.toPrecision(digits));
+        if (Math.abs(hzToVolts(hz) - volts) <= DEFAULT_TOLERANCE) {
+            return hz;
+        }
+    }
+    return exact;
 }
 
 /** The one control adding every unset param gives param `name`: a toggle

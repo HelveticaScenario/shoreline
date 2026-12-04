@@ -24,7 +24,7 @@ import { maySkip, runsLate, suspends } from '../runOrder';
 import type { ScopeIndex } from '../scope';
 import { containsSpan } from '../spans';
 import { nodesAround } from '../walk';
-import { mayBeCopied, readsFunctionText } from './copies';
+import { givesCode, mayBeCopied, readsNameOrCode } from './copies';
 import { mutations } from './mutations';
 
 /** A variable whose value may take the place of its name. */
@@ -266,7 +266,7 @@ export function keepsMeaning(
     );
     const bound = inlineNames(value);
     const waits = suspends(value);
-    const givesFunction = isFunction(unwrapAssertions(value));
+    const isCode = givesCode(value);
     const changesAny = found.effects.has('changes');
     const runs = changesAny || found.effects.has('modules');
     // Nothing that depends on the order of code may be between the two.
@@ -287,7 +287,7 @@ export function keepsMeaning(
             (names.own && ownThis) ||
             (waits && deferred) ||
             losesReceiver(value, use, scopes) ||
-            (givesFunction && readsFunctionText(use, facts))
+            (isCode && readsNameOrCode(use, facts))
         ) {
             return false;
         }

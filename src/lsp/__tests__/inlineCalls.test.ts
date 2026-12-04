@@ -127,6 +127,18 @@ refuses('objects that a copy would differ from', [
     ],
     ["a function's name", 'const |f = () => 1\nconsole.log(f.name)\n'],
     ["a function's text", "const |f = () => 1\nconsole.log(f + '')\n"],
+    ["a class's name", 'const |C = class {}\nconsole.log(C.name)\n'],
+    ["a class's text", 'const |C = class {}\nconsole.log(String(C))\n'],
+    ['a class that is compared', 'const |C = class {}\nconsole.log(C === C)\n'],
+    ['the name an object shows', 'const |C = class {}\nconsole.log(new C())\n'],
+    [
+        'the name an object of a function shows',
+        'const |f = function () {}\nconsole.log(new f())\n',
+    ],
+    [
+        'a class that makes and checks',
+        'const |C = class {}\nconsole.log(new C() instanceof C)\n',
+    ],
     ['a member of a list', 'const |x = [[1]][0]\nconsole.log(x === x)\n'],
     [
         'valueOf',

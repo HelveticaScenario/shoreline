@@ -35,7 +35,7 @@ describe('add controls for all unset params', () => {
     test('fills the open positional slots, then the config object', async () => {
         const fix = await addAll(`$lpf($sine(0)|).track();`);
         expect(await apply(fix!)).toBe(
-            `$lpf($sine(0), $slider('cutoff', '260hz', '65hz', '1040hz'), $slider('resonance', 0, 0, 5)).track();`,
+            `$lpf($sine(0), $slider('cutoff', '261.63hz', '65.4075hz', '1046.52hz'), $slider('resonance', 0, 0, 5)).track();`,
         );
     });
 
