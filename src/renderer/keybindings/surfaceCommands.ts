@@ -16,18 +16,6 @@ export type SurfaceCommands = Readonly<Record<string, SurfaceCommand>>;
  *  hears them. */
 export const SURFACE_COMMANDS = [
     { id: 'shoreline.closePanel', label: 'Close the Open Panel or Dialog' },
-    { id: 'shoreline.divider.moveLeft', label: 'Divider: Move Left' },
-    { id: 'shoreline.divider.moveRight', label: 'Divider: Move Right' },
-    { id: 'shoreline.divider.moveUp', label: 'Divider: Move Up' },
-    { id: 'shoreline.divider.moveDown', label: 'Divider: Move Down' },
-    {
-        id: 'shoreline.divider.smallest',
-        label: 'Divider: Make Its Panel the Smallest',
-    },
-    {
-        id: 'shoreline.divider.largest',
-        label: 'Divider: Make Its Panel the Largest',
-    },
     {
         id: 'shoreline.liveUi.deleteSelected',
         label: 'Live UI: Remove the Selected Point',

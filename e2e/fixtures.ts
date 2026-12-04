@@ -10,7 +10,7 @@
  *   - Set E2E_TEST=1 env var so the renderer exposes window.__TEST_API__.
  */
 
-import { test as base, type Page } from '@playwright/test';
+import { test as base, type Locator, type Page } from '@playwright/test';
 import { _electron as electron, type ElectronApplication } from 'playwright';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -122,4 +122,19 @@ export { expect } from '@playwright/test';
 export async function openUntitledBuffer(window: Page): Promise<void> {
     await window.evaluate(() => window.__TEST_API__!.newUntitledFile());
     await window.waitForSelector('.monaco-editor', { timeout: 10_000 });
+}
+
+/** Drags the middle of `target` by `by` pixels with the mouse. */
+export async function dragBy(
+    window: Page,
+    target: Locator,
+    by: { x: number; y: number },
+): Promise<void> {
+    const box = (await target.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await window.mouse.move(x, y);
+    await window.mouse.down();
+    await window.mouse.move(x + by.x, y + by.y, { steps: 8 });
+    await window.mouse.up();
 }

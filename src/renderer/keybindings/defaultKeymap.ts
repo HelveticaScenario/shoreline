@@ -76,33 +76,6 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
     { key: 'Escape', command: 'shoreline.liveUi.deselect' },
     // An open panel or dialog closes before a Live UI panel deselects.
     { key: 'Escape', command: 'shoreline.closePanel' },
-    // A focused divider moves along its own axis.
-    { key: 'ArrowLeft', command: 'shoreline.divider.moveLeft' },
-    {
-        key: 'shift+ArrowLeft',
-        command: 'shoreline.divider.moveLeft',
-        args: { steps: 4 },
-    },
-    { key: 'ArrowRight', command: 'shoreline.divider.moveRight' },
-    {
-        key: 'shift+ArrowRight',
-        command: 'shoreline.divider.moveRight',
-        args: { steps: 4 },
-    },
-    { key: 'ArrowUp', command: 'shoreline.divider.moveUp' },
-    {
-        key: 'shift+ArrowUp',
-        command: 'shoreline.divider.moveUp',
-        args: { steps: 4 },
-    },
-    { key: 'ArrowDown', command: 'shoreline.divider.moveDown' },
-    {
-        key: 'shift+ArrowDown',
-        command: 'shoreline.divider.moveDown',
-        args: { steps: 4 },
-    },
-    { key: 'Home', command: 'shoreline.divider.smallest' },
-    { key: 'End', command: 'shoreline.divider.largest' },
     // `?` takes Shift on some keyboards and not on others.
     { key: 'shift+?', command: 'shoreline.liveUi.toggleShortcuts' },
     { key: '?', command: 'shoreline.liveUi.toggleShortcuts' },
