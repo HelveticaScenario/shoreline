@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { SpanMapFeature } from 'typescript-7/ast';
 import type {
     CompletionList,
@@ -7,45 +7,16 @@ import type {
     Location,
     Position,
 } from 'vscode-languageserver-protocol';
-import { DOCS_EXAMPLE_ROOT } from '../../shared/languageTooling';
 import { toPatchRange, type OpenDocumentState } from '../documentStore';
 import { client, startClient } from './sharedClient';
 
-/** The documents open in tsc, by what the server sent it. */
-const inTsc = new Set<string>();
-let mostExamples = 0;
-
-const isExample = (uri: string) => uri.includes('/docs/');
-const examplesInTsc = () => [...inTsc].filter(isExample).length;
-
 startClient();
-
-beforeAll(() => {
-    const { bridge } = client.server;
-    const closeOverlay = bridge.closeOverlay.bind(bridge);
-    const syncOverlay = bridge.syncOverlay.bind(bridge);
-    vi.spyOn(bridge, 'syncOverlay').mockImplementation((uri, ...rest) => {
-        inTsc.add(uri);
-        mostExamples = Math.max(mostExamples, examplesInTsc());
-        return syncOverlay(uri, ...rest);
-    });
-    vi.spyOn(bridge, 'closeOverlay').mockImplementation((uri) => {
-        inTsc.delete(uri);
-        return closeOverlay(uri);
-    });
-});
-
-beforeEach(() => {
-    mostExamples = 0;
-});
 
 const store = () => client.server['docs'];
 
 function stateOf(uri: string): OpenDocumentState {
     return store().get(uri)!;
 }
-
-const exampleUri = (i: number) => `${DOCS_EXAMPLE_ROOT}ex-${i}.sl`;
 
 function hoverAt(uri: string, position: Position): Promise<Hover | null> {
     return client.request('textDocument/hover', {
@@ -54,41 +25,14 @@ function hoverAt(uri: string, position: Position): Promise<Hover | null> {
     });
 }
 
-/** Hovers `$saw` in an example. */
-function hoverExample(i: number): Promise<Hover | null> {
-    return hoverAt(exampleUri(i), { character: 7, line: 0 });
-}
-
-function openExamples(count: number): void {
-    for (let i = 0; i < count; i++) {
-        client.open(
-            exampleUri(i),
-            `kick: $saw(${110 + i}).nope()\nconst docsOnly${i} = 1`,
-        );
-    }
-}
-
-function closeExamples(count: number): void {
-    for (let i = 0; i < count; i++) {
-        client.close(exampleUri(i));
-    }
-}
-
-test('a docs example is not opened in tsc to be checked', async () => {
-    openExamples(1);
-    expect(await client.diagnostics(exampleUri(0))).toEqual([]);
-    expect(examplesInTsc()).toBe(0);
-    closeExamples(1);
-});
-
-test('a patch does not see the names of a docs example', async () => {
-    const uri = 'file:///patch-beside-examples.sl';
+test('a patch does not see the names of another patch', async () => {
+    const uri = 'file:///patch-beside-another.sl';
+    const other = 'file:///another-patch.sl';
+    client.open(other, 'kick: $saw(110)\nconst otherOnly = 1');
     client.open(
         uri,
-        'const tone = 1\nconst docsOnly0 = tone\nkick: $saw(docsOnly0)',
+        'const tone = 1\nconst otherOnly0 = tone\nkick: $saw(otherOnly0)',
     );
-    openExamples(2);
-    await hoverExample(1);
     expect(await client.diagnostics(uri)).toEqual([]);
     const references = await client.request<Location[]>(
         'textDocument/references',
@@ -106,121 +50,9 @@ test('a patch does not see the names of a docs example', async () => {
     expect(
         items
             .map(({ label }) => label)
-            .filter((label) => label.startsWith('docsOnly')),
-    ).toEqual(['docsOnly0']);
-    closeExamples(2);
-    client.close(uri);
-});
-
-test('at most 16 docs examples are open in tsc', async () => {
-    openExamples(20);
-    for (let i = 0; i < 20; i++) {
-        expect(await hoverExample(i), `example ${i}`).not.toBeNull();
-    }
-    expect(mostExamples).toBe(16);
-    closeExamples(20);
-});
-
-test('a docs example that closes is closed in tsc', async () => {
-    openExamples(2);
-    await hoverExample(0);
-    await hoverExample(1);
-    expect(examplesInTsc()).toBe(2);
-    closeExamples(2);
-    expect(examplesInTsc()).toBe(0);
-});
-
-test('a docs example that changes is hovered as it is now', async () => {
-    openExamples(1);
-    const uri = exampleUri(0);
-    const hoverValue = () =>
-        hoverAt(uri, { character: 7, line: 1 }).then(
-            (hover) => (hover!.contents as { value: string }).value,
-        );
-    expect(await hoverValue()).toContain('const docsOnly0: 1');
-    client.change(uri, "kick: $saw(110).nope()\nconst docsOnly0 = 'a'", 2);
-    expect(await hoverValue()).toContain('const docsOnly0: "a"');
-    closeExamples(1);
-});
-
-test('an example with a running request stays open in tsc', async () => {
-    openExamples(40);
-    const hovers = await Promise.all(
-        Array.from({ length: 40 }, (_, i) => hoverExample(i)),
-    );
-    expect(hovers).not.toContain(null);
-    expect(examplesInTsc()).toBe(16);
-    closeExamples(40);
-});
-
-test('the example used least recently closes first', async () => {
-    openExamples(17);
-    for (let i = 0; i < 16; i++) {
-        await hoverExample(i);
-    }
-    await hoverExample(0);
-    await hoverExample(16);
-    expect(inTsc).toContain(stateOf(exampleUri(0)).virtualUri);
-    expect(inTsc).not.toContain(stateOf(exampleUri(1)).virtualUri);
-    closeExamples(17);
-});
-
-test('a docs example answers hover and definition', async () => {
-    openExamples(1);
-    const textDocument = { uri: exampleUri(0) };
-    const position = { character: 7, line: 0 };
-    expect(await hoverExample(0)).toMatchObject({
-        contents: { value: expect.stringContaining('$saw') },
-    });
-    expect(
-        await client.request('textDocument/definition', {
-            position,
-            textDocument,
-        }),
-    ).not.toEqual([]);
-    closeExamples(1);
-});
-
-test('a docs example has no diagnostics, though it does not parse', async () => {
-    const uri = exampleUri(0);
-    client.open(uri, 'const = nope');
-    expect(await client.diagnostics(uri)).toEqual([]);
-    client.close(uri);
-});
-
-test.each([
-    'codeAction',
-    'completion',
-    'documentHighlight',
-    'documentSymbol',
-    'formatting',
-    'prepareRename',
-    'references',
-    'signatureHelp',
-])('a docs example answers %s with null', async (method) => {
-    openExamples(1);
-    expect(
-        await client.request(`textDocument/${method}`, {
-            context: { diagnostics: [] },
-            position: { character: 7, line: 0 },
-            range: {
-                end: { character: 10, line: 0 },
-                start: { character: 6, line: 0 },
-            },
-            textDocument: { uri: exampleUri(0) },
-        }),
-    ).toBeNull();
-    closeExamples(1);
-});
-
-test.each([
-    'file:///Users/me/shoreline-docs/mine.sl',
-    'file:///Users/me/shoreline-docs/examples/mine.sl',
-    'file:///Users/me/shoreline-docs-examples/mine.sl',
-    'file:///shoreline-docs/mine.sl',
-])('%s is a patch', async (uri) => {
-    client.open(uri, 'kick: $saw(1).nope()');
-    expect(await client.diagnostics(uri)).toMatchObject([{ code: 2339 }]);
+            .filter((label) => label.startsWith('otherOnly')),
+    ).toEqual(['otherOnly0']);
+    client.close(other);
     client.close(uri);
 });
 

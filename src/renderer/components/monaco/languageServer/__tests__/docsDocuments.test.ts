@@ -41,6 +41,18 @@ describe('docs examples', () => {
         expect(sent).toEqual([]);
     });
 
+    test("an example's diagnostics are never asked of the server", async () => {
+        const next = vi.fn();
+        const answer = await docsDocumentsMiddleware().sendRequest(
+            'textDocument/diagnostic',
+            { textDocument: { uri: example(0) } },
+            NO_CANCEL as never,
+            next,
+        );
+        expect(answer).toBeNull();
+        expect(next).not.toHaveBeenCalled();
+    });
+
     /** What the server heard of examples, up to a hover of the second. */
     const heardBeforeHover = async (documents: vscode.TextDocument[]) => {
         await hover(documents[1]);

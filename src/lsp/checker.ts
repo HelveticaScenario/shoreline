@@ -78,7 +78,6 @@ async function runOnSnapshot<T>(
     if (docs.get(doc.uri) !== doc) {
         throw contentModified();
     }
-    docs.ensureSynced(doc);
     const api = await bridge.getSyncedApi(virtualUri, stop);
     if (!api) {
         throw new ResponseError(

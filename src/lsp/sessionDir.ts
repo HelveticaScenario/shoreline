@@ -12,7 +12,6 @@ export interface SessionDirPaths {
     libUri: string;
     preludePath: string;
     patchesDir: string;
-    docsDir: string;
 }
 
 const SHARED_COMPILER_OPTIONS = {
@@ -87,10 +86,9 @@ function createSessionRoot(parent: string): string {
  *   `<root>/shoreline.d.ts`
  *   `<root>/prelude.d.ts`
  *   `<root>/patches/tsconfig.json`
- *   `<root>/docs/tsconfig.json`
  *
- * Open patches and docs examples live strictly in `tsc --lsp`'s in-memory
- * `OverlayFS` under `<root>/patches/<id>.ts` and `<root>/docs/<id>.ts`.
+ * Open patches live strictly in `tsc --lsp`'s in-memory `OverlayFS` under
+ * `<root>/patches/<id>.ts`.
  */
 export class SessionDirectory {
     readonly paths: SessionDirPaths;
@@ -103,13 +101,11 @@ export class SessionDirectory {
         fs.mkdirSync(rawRoot, { recursive: true });
         const root = fs.realpathSync(rawRoot);
         const patchesDir = path.join(root, 'patches');
-        const docsDir = path.join(root, 'docs');
 
         const libPath = path.join(root, 'shoreline.d.ts');
         const preludePath = path.join(root, 'prelude.d.ts');
 
         this.paths = {
-            docsDir,
             libPath,
             libUri: tscUri(libPath),
             patchesDir,
@@ -133,17 +129,21 @@ export class SessionDirectory {
             return;
         }
         const { paths } = this;
-        const config = JSON.stringify(
-            {
-                compilerOptions: SHARED_COMPILER_OPTIONS,
-                include: ['../shoreline.d.ts', '../prelude.d.ts', './**/*.ts'],
-            },
-            null,
-            2,
+        atomicWriteFile(
+            path.join(paths.patchesDir, 'tsconfig.json'),
+            JSON.stringify(
+                {
+                    compilerOptions: SHARED_COMPILER_OPTIONS,
+                    include: [
+                        '../shoreline.d.ts',
+                        '../prelude.d.ts',
+                        './**/*.ts',
+                    ],
+                },
+                null,
+                2,
+            ),
         );
-        for (const dir of [paths.patchesDir, paths.docsDir]) {
-            atomicWriteFile(path.join(dir, 'tsconfig.json'), config);
-        }
         atomicWriteFile(paths.preludePath, SHORELINE_PRELUDE_DTS);
         if (!fs.existsSync(paths.libPath)) {
             atomicWriteFile(paths.libPath, this.libSource);
@@ -158,9 +158,9 @@ export class SessionDirectory {
         atomicWriteFile(this.paths.libPath, this.libSource);
     }
 
-    /** The URI of the file tsc has open for a patch, or a docs example. */
-    virtualUri(id: string, folder: 'patches' | 'docs'): string {
-        return tscUri(path.join(this.paths.root, folder, `${id}.ts`));
+    /** The URI of the file tsc has open for a patch. */
+    virtualUri(id: string): string {
+        return tscUri(path.join(this.paths.patchesDir, `${id}.ts`));
     }
 
     /** Deletes the directory for good: nothing is written to it after. */

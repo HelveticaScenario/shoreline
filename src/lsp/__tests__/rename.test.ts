@@ -13,7 +13,7 @@ import {
     renames,
     taken,
 } from './renameHarness';
-import { client, startClient } from './sharedClient';
+import { startClient } from './sharedClient';
 
 startClient();
 
@@ -153,24 +153,5 @@ describe('where there is nothing to rename', () => {
         await expect(ask('prepareRename', marked)).rejects.toEqual(
             refusal(message),
         );
-    });
-
-    test('a docs example answers nothing', async () => {
-        const uri = 'file:///shoreline-docs/examples/rename.sl';
-        client.open(uri, 'const n = 1');
-        const at = {
-            position: { character: 6, line: 0 },
-            textDocument: { uri },
-        };
-        expect(
-            await client.request('textDocument/prepareRename', at),
-        ).toBeNull();
-        expect(
-            await client.request('textDocument/rename', {
-                ...at,
-                newName: 'x',
-            }),
-        ).toBeNull();
-        client.close(uri);
     });
 });

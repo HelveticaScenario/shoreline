@@ -61,7 +61,6 @@ test('restore puts back every file, with the last declarations', () => {
     session.updateDeclarations('declare const a: 1;\n');
     const before = read(root);
     expect(Object.keys(before).toSorted()).toEqual([
-        path.join('docs', 'tsconfig.json'),
         path.join('patches', 'tsconfig.json'),
         'prelude.d.ts',
         'shoreline.d.ts',

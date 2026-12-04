@@ -42,7 +42,7 @@ function startTsc(): TscHarness {
                     parseShoreline(source, { cache: false }),
                     'check',
                 );
-                const uri = session.virtualUri(`patch-${count++}`, 'patches');
+                const uri = session.virtualUri(`patch-${count++}`);
                 const file = fileURLToPath(uri);
                 fs.writeFileSync(file, lowered.code);
                 return { file, lowered, source };

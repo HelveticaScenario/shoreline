@@ -36,12 +36,7 @@ export function openDocument(
     { services }: RequestContext,
     uri: string,
 ): OpenDocumentState | null {
-    const doc = services.docs.get(uri);
-    if (!doc) {
-        return null;
-    }
-    services.docs.ensureSynced(doc);
-    return doc;
+    return services.docs.get(uri) ?? null;
 }
 
 /** The open document that `params` are about, and the place in it. */

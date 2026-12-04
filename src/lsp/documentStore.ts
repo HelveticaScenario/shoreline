@@ -24,13 +24,10 @@ import {
     type SourceEdit,
     type ValidationResult,
 } from '@shoreline/lang';
-import { isDocsExample } from '../shared/languageTooling';
 import { offsetRangeFromLspRange, rangeFromOffsets } from './lspHelpers';
 import type { SessionDirectory } from './sessionDir';
 import type { TscBridge } from './tscBridge';
 
-/** Docs examples open in the type checker at once. */
-const DOCS_EXAMPLE_LIMIT = 16;
 /** Versions of one document that positions can be followed from. */
 const EDIT_LOG_LIMIT = 1000;
 
@@ -49,7 +46,6 @@ export interface OpenDocumentState {
     lowered: LoweredResult;
     validation: ValidationResult;
     readonly scopes: ScopeIndex;
-    isDocsExample: boolean;
 }
 
 /**
@@ -112,17 +108,12 @@ function applyContentChanges(
 }
 
 /**
- * The client's open patches, which the type checker always has open, and docs
- * examples, which it opens when one is asked about. Maps positions between
- * each document and the code the checker reads.
+ * The client's open patches, which the type checker has open too. Maps
+ * positions between each patch and the code the checker reads.
  */
 export class DocumentStore {
     private readonly docs = new Map<string, OpenDocumentState>();
     private readonly editLogs = new Map<string, LoggedChange[]>();
-    /** Docs examples open in the type checker, least recently used first. */
-    private readonly openExamples = new Set<string>();
-    /** How many running requests hold each document. */
-    private readonly holds = new Map<string, number>();
 
     constructor(
         private readonly sessionDir: SessionDirectory,
@@ -136,7 +127,6 @@ export class DocumentStore {
     private virtualUriOf(uri: string): string {
         return this.sessionDir.virtualUri(
             createHash('sha1').update(uri).digest('hex').slice(0, 16),
-            isDocsExample(uri) ? 'docs' : 'patches',
         );
     }
 
@@ -148,7 +138,6 @@ export class DocumentStore {
     ): OpenDocumentState {
         const { lowered, parsed } = readPatch(text);
         return {
-            isDocsExample: isDocsExample(uri),
             lines: new LineIndex(text),
             lowered,
             opening: prev?.opening ?? Symbol(uri),
@@ -174,53 +163,12 @@ export class DocumentStore {
         );
     }
 
-    /** Opens a docs example in the type checker, if it is not open there. */
-    ensureSynced(doc: OpenDocumentState): void {
-        if (!doc.isDocsExample) {
-            return;
-        }
-        const isOpen = this.openExamples.delete(doc.uri);
-        this.openExamples.add(doc.uri);
-        this.closeSpareExamples();
-        if (!isOpen) {
-            this.sync(doc);
-        }
-    }
-
-    /** Keeps `uri` open in the type checker until the returned call. */
-    hold(uri: string): () => void {
-        this.holds.set(uri, (this.holds.get(uri) ?? 0) + 1);
-        return () => {
-            const left = this.holds.get(uri)! - 1;
-            if (left > 0) {
-                this.holds.set(uri, left);
-                return;
-            }
-            this.holds.delete(uri);
-            this.closeSpareExamples();
-        };
-    }
-
-    private closeSpareExamples(): void {
-        for (const uri of this.openExamples) {
-            if (this.openExamples.size <= DOCS_EXAMPLE_LIMIT) {
-                return;
-            }
-            if (!this.holds.has(uri)) {
-                this.openExamples.delete(uri);
-                this.bridge.closeOverlay(this.virtualUriOf(uri));
-            }
-        }
-    }
-
     onDidOpen(params: DidOpenTextDocumentParams): void {
         const { uri, version, text } = params.textDocument;
         const doc = this.buildState(uri, version, text);
         this.docs.set(uri, doc);
         this.editLogs.set(uri, []);
-        if (!doc.isDocsExample) {
-            this.sync(doc);
-        }
+        this.sync(doc);
     }
 
     onDidChange(params: DidChangeTextDocumentParams): void {
@@ -240,9 +188,7 @@ export class DocumentStore {
         if (log.length > EDIT_LOG_LIMIT) {
             log.shift();
         }
-        if (!next.isDocsExample || this.openExamples.has(uri)) {
-            this.sync(next);
-        }
+        this.sync(next);
     }
 
     onDidClose(params: DidCloseTextDocumentParams): void {
@@ -253,9 +199,7 @@ export class DocumentStore {
         }
         this.docs.delete(uri);
         this.editLogs.delete(uri);
-        if (this.openExamples.delete(uri) || !doc.isDocsExample) {
-            this.bridge.closeOverlay(doc.virtualUri);
-        }
+        this.bridge.closeOverlay(doc.virtualUri);
     }
 
     closeAll(): void {

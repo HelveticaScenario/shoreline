@@ -178,8 +178,8 @@ describe('go to definition', () => {
         }
     });
 
-    test('a docs example answers for the DSL and for itself', async () => {
-        const uri = 'file:///shoreline-docs/examples/navigation.sl';
+    test('a patch goes to the docs for the DSL and to itself for its names', async () => {
+        const uri = 'file:///navigation-targets.sl';
         client.open(uri, 'const n = 1\nk: $saw(n)');
         const at = (line: number, character: number) =>
             client.request<LocationLink[]>('textDocument/definition', {

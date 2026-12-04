@@ -93,13 +93,6 @@ const REQUEST_HANDLERS: Readonly<Record<string, RequestHandler>> = {
     'textDocument/typeDefinition': handleTypeDefinition,
 };
 
-/** What a docs example answers; the rest of a patch's features leave it alone. */
-const DOCS_EXAMPLE_METHODS: ReadonlySet<string> = new Set([
-    'textDocument/definition',
-    'textDocument/diagnostic',
-    'textDocument/hover',
-]);
-
 const INITIALIZE_RESULT: InitializeResult = {
     capabilities: {
         ...CODE_ACTION_CAPABILITIES,
@@ -308,10 +301,6 @@ export class ShorelineLspServer {
         if (uri === undefined) {
             return run();
         }
-        const doc = this.docs.get(uri);
-        if (doc?.isDocsExample && !DOCS_EXAMPLE_METHODS.has(method)) {
-            return null;
-        }
         return this.runOnOneText(uri, run);
     }
 
@@ -324,9 +313,7 @@ export class ShorelineLspServer {
         run: () => Promise<unknown>,
     ): Promise<unknown> {
         const doc = this.docs.get(uri);
-        const release = this.docs.hold(uri);
         const [answer] = await Promise.allSettled([run()]);
-        release();
         if (this.docs.get(uri) !== doc) {
             throw new ResponseError(
                 LSPErrorCodes.ContentModified,

@@ -137,7 +137,7 @@ export async function handleDiagnostic(
 ): Promise<{ kind: 'full'; items: Diagnostic[] }> {
     const { services } = ctx;
     const doc = services.docs.get(params.textDocument.uri);
-    if (!doc || doc.isDocsExample) {
+    if (!doc) {
         return { items: [], kind: 'full' };
     }
     const { failed, tracks, tsc } = await checkTypes(ctx, doc);

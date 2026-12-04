@@ -15,7 +15,7 @@ import {
 test('a request running when tsc is killed answers ContentModified, and the open files come back once', async () => {
     const fixture = openBridge();
     const { bridge, session } = fixture;
-    const uri = session.virtualUri('a', 'patches');
+    const uri = session.virtualUri('a');
     bridge.syncOverlay(uri, 1, MISSPELLED);
     expect(await errorsOf(fixture, uri)).toEqual(NO_SUCH_NAME);
     const firstPid = bridge.pid;
@@ -52,7 +52,7 @@ test('a request running when tsc is killed answers ContentModified, and the open
 test('an edit sent right after tsc is killed is not lost', async () => {
     const fixture = openBridge();
     const { bridge, session } = fixture;
-    const uri = session.virtualUri('a', 'patches');
+    const uri = session.virtualUri('a');
     bridge.syncOverlay(uri, 1, 'export {};\n');
     expect(await errorsOf(fixture, uri)).toEqual([]);
     const recovered = fixture.nextRecovery();
@@ -90,9 +90,7 @@ test('a cancelled request rejects at once and is cancelled in tsc', async () => 
 test('tsc is told of a file once, in order, whenever the edits come', async () => {
     const fixture = openBridge();
     const { bridge, session } = fixture;
-    const [a, b, c] = ['a', 'b', 'c'].map((id) =>
-        session.virtualUri(id, 'patches'),
-    );
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => session.virtualUri(id));
     const textDocuments = (
         sent: Awaited<ReturnType<typeof recordNotifications>>,
     ) =>
@@ -284,7 +282,7 @@ test.each([
 test('text that tsc cannot hold is checked in a form it can', async () => {
     const fixture = openBridge();
     const { bridge, session } = fixture;
-    const uri = session.virtualUri('a', 'patches');
+    const uri = session.virtualUri('a');
     bridge.syncOverlay(uri, 1, `export const a = '\uD800';\n`);
     expect(await errorsOf(fixture, uri)).toEqual([]);
     bridge.syncOverlay(uri, 2, `export const a: string = 1;\n`);
