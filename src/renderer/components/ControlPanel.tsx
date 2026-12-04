@@ -1,5 +1,8 @@
+import { matchKeyBindingPress, parseKeybinding } from 'tinykeys';
+import type { StaticGroup } from '@shoreline/lang';
 import type { ButtonView, SliderView } from '../app/controlBinding';
-import type { StaticGroup } from '../dsl/extractControls';
+import type { HistoryCommand } from '../app/hooks/useControls';
+import type { ChangePhase } from '../inlinePanel/gestures';
 import { ButtonControl } from './controlPanel/ButtonControl';
 import {
     controlTooltip,
@@ -9,15 +12,21 @@ import {
 import { SliderControl } from './controlPanel/SliderControl';
 import './ControlPanel.css';
 
-/** Controls and groups are identified by their call's offset (`callStart`):
- *  labels repeat across groups. */
+/** Controls are identified by their call's offset (`callStart`): labels
+ *  repeat across groups. */
 interface ControlPanelProps {
     sliders: SliderView[];
     buttons: ButtonView[];
     groups: StaticGroup[];
-    onSliderChange: (callStart: number, newValue: number) => void;
+    onSliderChange: (
+        callStart: number,
+        newValue: number,
+        phase: ChangePhase,
+    ) => void;
     onButtonChange: (callStart: number, pressed: boolean) => void;
-    onGroupToggle: (callStart: number, collapsed: boolean) => void;
+    onGroupToggle: (group: StaticGroup, collapsed: boolean) => void;
+    /** Undo or redo in the code the controls write to */
+    onHistory: (command: HistoryCommand) => void;
     /** Move the editor cursor to a source offset */
     onJump: (offset: number) => void;
 }
@@ -26,6 +35,14 @@ type ListHandlers = Pick<
     ControlPanelProps,
     'onSliderChange' | 'onButtonChange' | 'onGroupToggle' | 'onJump'
 >;
+
+const HISTORY_KEYS = (
+    [
+        ['$mod+z', 'undo'],
+        ['$mod+Shift+z', 'redo'],
+        ['$mod+y', 'redo'],
+    ] as const
+).map(([key, command]) => ({ command, press: parseKeybinding(key)[0] }));
 
 function inGroup(item: { group: string[] }, path: string[]): boolean {
     return (
@@ -38,9 +55,21 @@ export function ControlPanel({
     sliders,
     buttons,
     groups,
+    onHistory,
     ...handlers
 }: ControlPanelProps) {
     const jump = useJumpModifier();
+
+    // A control keeps the focus once used, so the editor hears no keys.
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        const history = HISTORY_KEYS.find(({ press }) =>
+            matchKeyBindingPress(e.nativeEvent, press),
+        );
+        if (history) {
+            e.preventDefault();
+            onHistory(history.command);
+        }
+    };
 
     if (sliders.length === 0 && buttons.length === 0 && groups.length === 0) {
         return (
@@ -62,6 +91,7 @@ export function ControlPanel({
     return (
         <div
             className={`control-panel${jump.armed ? ' jump-armed' : ''}`}
+            onKeyDown={handleKeyDown}
             onPointerMove={jump.onPointerMove}
         >
             <ControlList
@@ -177,10 +207,7 @@ function GroupControl({
                     )}
                     onClick={() =>
                         toggleable &&
-                        handlers.onGroupToggle(
-                            group.callStart,
-                            !group.collapsed,
-                        )
+                        handlers.onGroupToggle(group, !group.collapsed)
                     }
                 >
                     <span className="control-group-chevron" aria-hidden />

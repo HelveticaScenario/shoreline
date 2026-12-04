@@ -1,10 +1,12 @@
 import { Keyboard, Pencil } from 'lucide-react';
 import React from 'react';
 
-import type { ChangePhase } from '../inlinePanel/gestures';
 import { type Curve, convertCurve } from './keyframesCurve';
 import type { KeyframeView } from './keyframesModel';
-import type { PenSettings } from './keyframesPanelRuntime';
+import type {
+    KeyframesPanelCallbacks,
+    PenSettings,
+} from './keyframesPanelRuntime';
 import { PEN_MODES, type PenMode } from './keyframesPen';
 
 /**
@@ -24,24 +26,26 @@ function pickCurve(point: KeyframeView, kind: Curve['kind'], next: number) {
 /** Grid divisions the toolbar offers; 0 turns snapping off. */
 export const GRID_DIVISIONS = [0, 3, 4, 6, 8, 12, 16, 32];
 
-export interface KeyframesToolbarProps {
+export interface KeyframesToolbarProps extends Pick<
+    KeyframesPanelCallbacks,
+    | 'onCurve'
+    | 'onGrid'
+    | 'onLane'
+    | 'onPen'
+    | 'onRemove'
+    | 'onSplit'
+    | 'onWrap'
+> {
     points: KeyframeView[];
     laneCount: number;
     lane: number;
     selected: number | null;
     grid: number;
     pen: PenSettings;
-    onPen: (pen: PenSettings) => void;
     help: boolean;
     onHelp: (help: boolean) => void;
     wrap: boolean;
     editable: boolean;
-    onLane: (lane: number) => void;
-    onGrid: (division: number) => void;
-    onWrap: (wrap: boolean) => void;
-    onCurve: (index: number, curve: Curve, phase: ChangePhase) => void;
-    onSplit: (index: number) => void;
-    onRemove: (index: number) => void;
 }
 
 function gridLabel(division: number): string {

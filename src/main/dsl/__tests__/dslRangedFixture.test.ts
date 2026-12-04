@@ -102,6 +102,7 @@ function buildFixture() {
         group: null,
         mono: false,
         name,
+        prefixLength: 0,
         state: { mute: false, solo: false },
     });
     builder.addTrack(track('lifted'), factory('$saw')('c2'));

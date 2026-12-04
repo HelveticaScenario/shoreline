@@ -1,199 +1,27 @@
 /**
- * Prettier 3.10 plugin for Shoreline built directly on `@shoreline/lang` and
- * `prettier/plugins/estree` (no `prettier/plugins/babel` or `typescript` 5.x).
+ * Prettier plugin for Shoreline: parses with `@shoreline/lang` and prints with
+ * Prettier's estree printer.
  */
 import type { AstPath, Doc, Plugin, Printer, SupportOptions } from 'prettier';
 import * as prettierEstree from 'prettier/plugins/estree';
-import {
-    isInlineBindingExpression,
-    isInvalidPatternQuote,
-    isNode,
-    isTrackStatement,
-    type ShorelineNode,
-} from './ast';
+import type { QuoteStyle } from '../shared/ipcTypes';
+import type { OpenNode } from './nodeBase';
 import { parseShoreline } from './parser';
-import { quotedToTemplateBody, rewriteQuotes } from './prettierQuotes';
+import { nodeEnd, nodeStart } from './prettierLocations';
+import { RAW_PATTERN_QUOTE, TRACK } from './prettierShoreline';
+import { toPrettierTree } from './prettierTree';
 import { withWetChains } from './prettierWetChain';
-import { canonicalizeTrackLabel } from './trackLabels';
-
-export { quotedToTemplateBody };
+import { requote } from './requote';
 
 export const SHORELINE_PARSER = 'shoreline';
-export type QuoteStyle = 'single' | 'double' | 'backtick';
+export { sameProgram } from './sameProgram';
+export type { QuoteStyle };
 
 const estreePrinter = (
     prettierEstree as unknown as { printers: { estree: Printer } }
 ).printers.estree;
 
-const NON_CHILD_KEYS = new Set([
-    'comments',
-    'extra',
-    'innerComments',
-    'leadingComments',
-    'loc',
-    'range',
-    'tokens',
-    'trailingComments',
-]);
-
-const SHORELINE_BINDING_TYPE = 'shorelineBindingType';
-
-const TS_SIG_NODE_TYPES = new Set([
-    'TSFunctionType',
-    'TSConstructorType',
-    'TSCallSignatureDeclaration',
-    'TSConstructSignatureDeclaration',
-    'TSMethodSignature',
-    'TSDeclareFunction',
-    'TSDeclareMethod',
-]);
-
-function normalizeForPrettier(
-    node: ShorelineNode,
-    source: string,
-): ShorelineNode {
-    if (isTrackStatement(node)) {
-        const canonicalLabel = canonicalizeTrackLabel(node.label.raw);
-        const normalizedBody = normalizeForPrettier(node.body, source);
-        const exprStmt: ShorelineNode = {
-            end: node.end,
-            expression: normalizedBody,
-            loc: normalizedBody.loc,
-            range: [node.body.start, node.end],
-            start: node.body.start,
-            type: 'ExpressionStatement',
-        };
-        return {
-            body: exprStmt,
-            end: node.end,
-            label: {
-                end: node.label.end,
-                name: canonicalLabel,
-                range: [node.label.start, node.label.end],
-                start: node.label.start,
-                type: 'Identifier',
-            },
-            loc: node.loc,
-            range: node.range,
-            start: node.start,
-            type: 'LabeledStatement',
-        };
-    }
-
-    if (isInlineBindingExpression(node)) {
-        const left = normalizeForPrettier(node.id, source);
-        const right = normalizeForPrettier(node.right, source);
-        if (node.typeAnnotation && isNode(node.typeAnnotation.typeAnnotation)) {
-            const ta = node.typeAnnotation.typeAnnotation;
-            left[SHORELINE_BINDING_TYPE] = source.slice(ta.start, ta.end);
-        }
-        return {
-            end: node.end,
-            left,
-            loc: node.loc,
-            operator: ':=',
-            range: node.range,
-            right,
-            start: node.start,
-            type: 'AssignmentExpression',
-        };
-    }
-
-    if (isInvalidPatternQuote(node)) {
-        return {
-            end: node.end,
-            loc: node.loc,
-            quasi: {
-                end: node.end,
-                expressions: [],
-                quasis: [
-                    {
-                        end: node.end - 1,
-                        start: node.start + 2,
-                        tail: true,
-                        type: 'TemplateElement',
-                        value: { cooked: node.body, raw: node.body },
-                    },
-                ],
-                start: node.start + 1,
-                type: 'TemplateLiteral',
-            },
-            range: node.range,
-            rawShorelinePatternQuote: source.slice(node.start, node.end),
-            start: node.start,
-            tag: {
-                end: node.start + 1,
-                name: '$',
-                start: node.start,
-                type: 'Identifier',
-            },
-            type: 'TaggedTemplateExpression',
-        };
-    }
-
-    if (node.type === 'TSTypeParameter' && typeof node.name === 'string') {
-        const nameStr = node.name;
-        node.name = {
-            end: node.start + nameStr.length,
-            name: nameStr,
-            range: [node.start, node.start + nameStr.length],
-            start: node.start,
-            type: 'Identifier',
-        };
-    }
-
-    if (
-        node.type === 'TSMappedType' &&
-        isNode(node.typeParameter) &&
-        !node.key
-    ) {
-        const tp = node.typeParameter;
-        node.key =
-            typeof tp.name === 'string'
-                ? {
-                      end: tp.start + tp.name.length,
-                      name: tp.name,
-                      range: [tp.start, tp.start + tp.name.length],
-                      start: tp.start,
-                      type: 'Identifier',
-                  }
-                : tp.name;
-        node.constraint = tp.constraint;
-    }
-
-    if (
-        TS_SIG_NODE_TYPES.has(node.type) &&
-        Array.isArray(node.parameters) &&
-        !node.params
-    ) {
-        node.params = node.parameters;
-        delete node.parameters;
-        if (node.typeAnnotation && !node.returnType) {
-            node.returnType = node.typeAnnotation;
-            delete node.typeAnnotation;
-        }
-    }
-
-    for (const key of Object.keys(node)) {
-        if (NON_CHILD_KEYS.has(key)) {
-            continue;
-        }
-        const value = node[key];
-        if (Array.isArray(value)) {
-            for (let i = 0; i < value.length; i++) {
-                if (isNode(value[i])) {
-                    value[i] = normalizeForPrettier(value[i], source);
-                }
-            }
-        } else if (isNode(value)) {
-            node[key] = normalizeForPrettier(value, source);
-        }
-    }
-
-    return node;
-}
-
-function standsAlone(path: AstPath<ShorelineNode>): boolean {
+function standsAlone(path: AstPath<OpenNode>): boolean {
     const { node, parent, key } = path;
     if (!parent) {
         return false;
@@ -204,6 +32,7 @@ function standsAlone(path: AstPath<ShorelineNode>): boolean {
             parent.type === 'NewExpression') &&
             key === 'arguments') ||
         (parent.type === 'ArrayExpression' && key === 'elements') ||
+        parent.type === 'ParenthesizedExpression' ||
         ((parent.type === 'Property' || parent.type === 'ObjectProperty') &&
             parent.value === node)
     );
@@ -218,28 +47,64 @@ function unbracketed(doc: Doc): Doc {
         : doc;
 }
 
-function withInlineBindings(printer: Printer): Printer {
+/** `a: 1, b`, which is a label, where `a: (1, b)` is a track. */
+function isLabelledSequence(path: AstPath<OpenNode>): boolean {
+    const { grandparent, key, node, parent } = path;
+    return (
+        node.type === 'SequenceExpression' &&
+        key === 'expression' &&
+        parent?.type === 'ExpressionStatement' &&
+        grandparent?.type === 'LabeledStatement' &&
+        grandparent[TRACK] !== true
+    );
+}
+
+function isArgumentBinding(path: AstPath<OpenNode>): boolean {
+    const { node } = path;
+    return (
+        node.type === 'AssignmentExpression' &&
+        node.operator === ':=' &&
+        standsAlone(path)
+    );
+}
+
+/** `a: T` as a value, which parses though a patch that holds it cannot run. */
+function printTypeCast(
+    path: AstPath<OpenNode>,
+    print: (key: string) => Doc,
+): Doc {
+    const printed = [print('expression'), print('typeAnnotation')];
+    const isPropertyValue = path.parent?.type === 'Property';
+    return (standsAlone(path) && !isPropertyValue) || path.key === 'left'
+        ? printed
+        : ['(', printed, ')'];
+}
+
+function withShorelineSyntax(printer: Printer): Printer {
     return {
         ...printer,
+        getVisitorKeys: (node, keys) =>
+            node.type === 'TSTypeCastExpression'
+                ? ['expression', 'typeAnnotation']
+                : printer.getVisitorKeys!(node, keys),
         print(path, options, print, args) {
-            const node = path.node as ShorelineNode;
-            if (typeof node.rawShorelinePatternQuote === 'string') {
-                return node.rawShorelinePatternQuote;
+            const node = path.node as OpenNode;
+            const patternQuote = node[RAW_PATTERN_QUOTE];
+            if (typeof patternQuote === 'string') {
+                return patternQuote;
+            }
+            if (node.type === 'TSTypeCastExpression') {
+                return printTypeCast(path, print);
             }
             const printed = printer.print(path, options, print, args);
-            if (typeof node[SHORELINE_BINDING_TYPE] === 'string') {
-                return [printed, ': ', node[SHORELINE_BINDING_TYPE]];
-            }
-            return node.type === 'AssignmentExpression' &&
-                node.operator === ':=' &&
-                standsAlone(path as AstPath<ShorelineNode>)
+            return isArgumentBinding(path) || isLabelledSequence(path)
                 ? unbracketed(printed)
                 : printed;
         },
     };
 }
 
-export const shorelinePrettierOptions: SupportOptions = {
+const shorelinePrettierOptions: SupportOptions = {
     quotes: {
         category: 'Shoreline',
         choices: [
@@ -251,22 +116,6 @@ export const shorelinePrettierOptions: SupportOptions = {
         description: 'String literal quote style for Shoreline patches.',
         type: 'choice',
     },
-    shorelineQuoteStyle: {
-        category: 'Shoreline',
-        choices: [
-            { description: 'Single quotes', value: 'single' },
-            { description: 'Double quotes', value: 'double' },
-            { description: 'Backtick template literals', value: 'backtick' },
-        ],
-        description: 'Alias for `quotes` option.',
-        type: 'choice',
-    },
-    shorelineWetSameLine: {
-        category: 'Shoreline',
-        default: true,
-        description: 'Alias for `wetOnSameLine` option.',
-        type: 'boolean',
-    },
     wetOnSameLine: {
         category: 'Shoreline',
         default: true,
@@ -275,17 +124,7 @@ export const shorelinePrettierOptions: SupportOptions = {
     },
 };
 
-function resolveQuoteOption(
-    options: Record<string, unknown>,
-): QuoteStyle | undefined {
-    const raw = options.shorelineQuoteStyle ?? options.quotes;
-    if (raw === 'single' || raw === 'double' || raw === 'backtick') {
-        return raw;
-    }
-    return undefined;
-}
-
-export const shorelinePrettierPlugin: Plugin = {
+const shorelinePrettierPlugin: Plugin = {
     languages: [
         {
             extensions: ['.sl'],
@@ -297,30 +136,24 @@ export const shorelinePrettierPlugin: Plugin = {
     parsers: {
         [SHORELINE_PARSER]: {
             astFormat: 'estree',
-            locEnd: (node: ShorelineNode) => node.end,
-            locStart: (node: ShorelineNode) => node.start,
+            locEnd: nodeEnd,
+            locStart: nodeStart,
             parse(text: string, options: Record<string, unknown>) {
-                const parsed = parseShoreline(text, { recover: false });
-                const ast = normalizeForPrettier(
-                    parsed.program as unknown as ShorelineNode,
-                    text,
-                );
-                ast.comments = parsed.comments;
-                const quoteStyle = resolveQuoteOption(options);
-                if (quoteStyle) {
-                    if (quoteStyle === 'single') {
-                        options.singleQuote = true;
-                    } else if (quoteStyle === 'double') {
-                        options.singleQuote = false;
-                    }
-                    rewriteQuotes(ast, quoteStyle === 'backtick');
-                }
-                return ast;
+                const parsed = parseShoreline(text, {
+                    cache: false,
+                    recover: false,
+                });
+                // The printer keeps TypeScript's rules for quoting names.
+                options.parser = 'typescript';
+                options.singleQuote = options.quotes !== 'double';
+                return toPrettierTree(parsed);
             },
+            preprocess: (text: string, options: Record<string, unknown>) =>
+                requote(text, options.quotes as QuoteStyle),
         },
     },
     printers: {
-        estree: withInlineBindings(withWetChains(estreePrinter)),
+        estree: withShorelineSyntax(withWetChains(estreePrinter)),
     },
 };
 

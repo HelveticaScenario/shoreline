@@ -1,9 +1,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileNameToDocumentURI } from 'typescript-7/async';
 import { SHORELINE_PRELUDE_DTS } from '@shoreline/lang';
-import type { DocsIndex } from '../shared/dsl/docsIndex';
+import { SESSION_DIR_PREFIX } from '../shared/languageTooling';
 
 export interface SessionDirPaths {
     root: string;
@@ -11,30 +11,31 @@ export interface SessionDirPaths {
     libPath: string;
     libUri: string;
     preludePath: string;
-    preludeUri: string;
-    docsIndexPath: string;
     patchesDir: string;
-    patchesUri: string;
     docsDir: string;
-    docsUri: string;
 }
 
 const SHARED_COMPILER_OPTIONS = {
     allowUnusedLabels: true,
-    erasableSyntaxOnly: true,
+    erasableSyntaxOnly: false,
     lib: ['esnext'],
     module: 'esnext',
     moduleDetection: 'force',
     moduleResolution: 'bundler',
     noEmit: true,
     // Enabled so empty arrays (`const seqs = []`) evolve their element type;
-    // TS7005..7057 implicit-any diagnostics are filtered in `trackSemantics.ts`.
+    // `tscDiagnostics.ts` drops the implicit-any errors this reports.
     noImplicitAny: true,
     skipLibCheck: true,
     strict: false,
     target: 'es2020',
     types: [],
 };
+
+/** The URI tsc gives `file` in its answers. */
+function tscUri(file: string): string {
+    return fileNameToDocumentURI(file.replaceAll(path.sep, '/'));
+}
 
 function atomicWriteFile(filePath: string, content: string): void {
     const dir = path.dirname(filePath);
@@ -44,11 +45,47 @@ function atomicWriteFile(filePath: string, content: string): void {
     fs.renameSync(tmp, filePath);
 }
 
+function isRunning(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        return (err as NodeJS.ErrnoException).code === 'EPERM';
+    }
+}
+
+/** Deletes the session directories in `parent` whose server is gone. */
+function sweepDeadSessions(parent: string): void {
+    for (const name of fs.readdirSync(parent)) {
+        const owner = name.startsWith(SESSION_DIR_PREFIX)
+            ? /^(\d+)-/.exec(name.slice(SESSION_DIR_PREFIX.length))?.[1]
+            : undefined;
+        if (owner === undefined || isRunning(Number(owner))) {
+            continue;
+        }
+        try {
+            fs.rmSync(path.join(parent, name), {
+                force: true,
+                recursive: true,
+            });
+        } catch {
+            // Another user's, or still held open.
+        }
+    }
+}
+
+/** A new directory named after this process, so that a sweep can tell. */
+function createSessionRoot(parent: string): string {
+    sweepDeadSessions(parent);
+    return fs.mkdtempSync(
+        path.join(parent, `${SESSION_DIR_PREFIX}${process.pid}-`),
+    );
+}
+
 /**
  * Manages the isolated temporary session directory for `tsc --lsp`:
  *   `<root>/shoreline.d.ts`
  *   `<root>/prelude.d.ts`
- *   `<root>/docs-index.json`
  *   `<root>/patches/tsconfig.json`
  *   `<root>/docs/tsconfig.json`
  *
@@ -57,44 +94,46 @@ function atomicWriteFile(filePath: string, content: string): void {
  */
 export class SessionDirectory {
     readonly paths: SessionDirPaths;
+    private libSource = 'export {};\n';
+    private removed = false;
 
-    constructor(baseDir?: string) {
-        const rawRoot =
-            baseDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'shoreline-lsp-'));
+    /** `baseDir` is the directory to use, by default a new one in `tempDir`. */
+    constructor(baseDir?: string, tempDir: string = os.tmpdir()) {
+        const rawRoot = baseDir ?? createSessionRoot(tempDir);
         fs.mkdirSync(rawRoot, { recursive: true });
         const root = fs.realpathSync(rawRoot);
         const patchesDir = path.join(root, 'patches');
         const docsDir = path.join(root, 'docs');
-        fs.mkdirSync(patchesDir, { recursive: true });
-        fs.mkdirSync(docsDir, { recursive: true });
 
         const libPath = path.join(root, 'shoreline.d.ts');
         const preludePath = path.join(root, 'prelude.d.ts');
-        const docsIndexPath = path.join(root, 'docs-index.json');
 
         this.paths = {
             docsDir,
-            docsIndexPath,
-            docsUri: pathToFileURL(docsDir).toString(),
             libPath,
-            libUri: pathToFileURL(libPath).toString(),
+            libUri: tscUri(libPath),
             patchesDir,
-            patchesUri: pathToFileURL(patchesDir).toString(),
             preludePath,
-            preludeUri: pathToFileURL(preludePath).toString(),
             root,
-            rootUri: pathToFileURL(root).toString(),
+            rootUri: tscUri(root),
         };
 
-        this.writeConfigs();
-        atomicWriteFile(this.paths.preludePath, SHORELINE_PRELUDE_DTS);
-        if (!fs.existsSync(this.paths.libPath)) {
-            atomicWriteFile(this.paths.libPath, 'export {};\n');
+        if (fs.existsSync(libPath)) {
+            this.libSource = fs.readFileSync(libPath, 'utf8');
         }
+        this.restore();
     }
 
-    private writeConfigs(): void {
-        const tsconfig = JSON.stringify(
+    /**
+     * Puts the files tsc reads in place. The system may delete old temporary
+     * files while the app is open, and tsc cannot start without its folder.
+     */
+    restore(): void {
+        if (this.removed) {
+            return;
+        }
+        const { paths } = this;
+        const config = JSON.stringify(
             {
                 compilerOptions: SHARED_COMPILER_OPTIONS,
                 include: ['../shoreline.d.ts', '../prelude.d.ts', './**/*.ts'],
@@ -102,39 +141,31 @@ export class SessionDirectory {
             null,
             2,
         );
-        atomicWriteFile(
-            path.join(this.paths.patchesDir, 'tsconfig.json'),
-            tsconfig,
-        );
-        atomicWriteFile(
-            path.join(this.paths.docsDir, 'tsconfig.json'),
-            tsconfig,
-        );
-    }
-
-    updateDeclarations(libSource: string, docsIndex?: DocsIndex): void {
-        atomicWriteFile(this.paths.libPath, libSource);
-        if (docsIndex) {
-            atomicWriteFile(
-                this.paths.docsIndexPath,
-                JSON.stringify(docsIndex),
-            );
+        for (const dir of [paths.patchesDir, paths.docsDir]) {
+            atomicWriteFile(path.join(dir, 'tsconfig.json'), config);
+        }
+        atomicWriteFile(paths.preludePath, SHORELINE_PRELUDE_DTS);
+        if (!fs.existsSync(paths.libPath)) {
+            atomicWriteFile(paths.libPath, this.libSource);
         }
     }
 
-    virtualPatchUri(id: string): string {
-        return pathToFileURL(
-            path.join(this.paths.patchesDir, `${id}.ts`),
-        ).toString();
+    updateDeclarations(libSource: string): void {
+        this.libSource = libSource;
+        if (this.removed) {
+            return;
+        }
+        atomicWriteFile(this.paths.libPath, this.libSource);
     }
 
-    virtualDocUri(id: string): string {
-        return pathToFileURL(
-            path.join(this.paths.docsDir, `${id}.ts`),
-        ).toString();
+    /** The URI of the file tsc has open for a patch, or a docs example. */
+    virtualUri(id: string, folder: 'patches' | 'docs'): string {
+        return tscUri(path.join(this.paths.root, folder, `${id}.ts`));
     }
 
+    /** Deletes the directory for good: nothing is written to it after. */
     cleanup(): void {
+        this.removed = true;
         try {
             fs.rmSync(this.paths.root, { force: true, recursive: true });
         } catch {

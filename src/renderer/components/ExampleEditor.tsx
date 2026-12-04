@@ -94,9 +94,8 @@ function optionsFor(
 }
 
 /**
- * A docs example as a read-only editor laid over its static code: hover,
- * inlay hints and navigation as the patch editor gives them, and nothing
- * that edits.
+ * A docs example as a read-only editor laid over its static code, with the
+ * patch editor's hover and go to definition.
  */
 export const ExampleEditor: React.FC<ExampleEditorProps> = ({
     monaco,

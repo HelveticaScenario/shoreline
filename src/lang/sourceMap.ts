@@ -4,133 +4,124 @@ import {
     GREATEST_LOWER_BOUND,
     LEAST_UPPER_BOUND,
 } from '@jridgewell/trace-mapping';
-import { SpanMap, type SpanMapSegment } from 'typescript-7/ast';
-import { LineIndex } from './ast';
+import { SpanMap, type SpanMapFeature } from 'typescript-7/ast';
+import type { CompiledPatch } from './compiledPatch';
+import { LineIndex, V8LineIndex } from './lineIndex';
 import type { TrackCallSpan } from './lower';
+import type { RunTableCall } from './runTable';
+import type { SourceSpan } from './spans';
 
-export interface PatchLocation {
-    /** 1-based line number in Stage 0 `.sl` patch. */
-    line: number;
-    /** 1-based column number (UTF-16 code units) in Stage 0 `.sl` patch. */
-    column: number;
-    /** 0-based UTF-16 offset in Stage 0 `.sl` patch. */
-    offset: number;
+/**
+ * Where the patch has `span` of its lowered code, as `feature` sees it, and
+ * whether as it is there.
+ */
+export function toPatchSpan(
+    spanMap: SpanMap,
+    { end, start }: SourceSpan,
+    feature?: SpanMapFeature,
+): { span: SourceSpan; exact: boolean } | null {
+    const lowered = { end, pos: start };
+    const { fidelity, range } =
+        feature === undefined
+            ? spanMap.virtualToOriginalSpan(lowered)
+            : spanMap.virtualToOriginalSpanForFeature(lowered, feature);
+    return SpanMap.isNone(fidelity)
+        ? null
+        : {
+              exact: SpanMap.isExact(fidelity),
+              span: { end: range.end, start: range.pos },
+          };
 }
 
-export interface RuntimeMapperInput {
-    originalSource: string;
-    loweredCode: string;
-    segments: readonly SpanMapSegment[];
-    trackCallSpans: readonly TrackCallSpan[];
-    sourceMapText?: string;
+/** The call written for a track that `offset` of the lowered code is in. */
+export function trackCallAt(
+    calls: readonly TrackCallSpan[],
+    offset: number,
+): TrackCallSpan | undefined {
+    return calls.find(
+        ({ virtualEnd, virtualStart }) =>
+            virtualStart <= offset && offset <= virtualEnd,
+    );
 }
 
 /**
- * Two-hop position mapper from Stage 3 runnable JS (V8 stack frames) through
- * `transpileModule`'s V3 SourceMap and Stage 2b `SpanMap` back to Stage 0 `.sl`.
+ * Where the patch has `offset` of its lowered code: at the track's label for
+ * code written for a track, or null for other code it does not have.
  */
-export class RuntimePositionMapper {
-    readonly originalLines: LineIndex;
-    readonly loweredLines: LineIndex;
-    readonly spanMap: SpanMap;
-    private readonly traceMap: TraceMap | null;
+export function loweredToPatch(
+    spanMap: SpanMap,
+    trackCallSpans: readonly TrackCallSpan[],
+    offset: number,
+): number | null {
+    const mapped = spanMap.virtualToOriginalPosition(offset);
+    if (!SpanMap.isNone(mapped.fidelity)) {
+        return mapped.position;
+    }
+    return trackCallAt(trackCallSpans, offset)?.labelStart ?? null;
+}
 
-    constructor(private readonly input: RuntimeMapperInput) {
-        this.originalLines = new LineIndex(input.originalSource);
-        this.loweredLines = new LineIndex(input.loweredCode);
-        this.spanMap = new SpanMap(input.segments);
-        this.traceMap = input.sourceMapText
-            ? new TraceMap(input.sourceMapText)
-            : null;
+/** A place in a patch, with its 1-based line and column in the editor. */
+export interface PatchLocation {
+    offset: number;
+    line: number;
+    column: number;
+}
+
+/**
+ * Reads places in a compiled patch's JavaScript as places in its text, and
+ * finds the calls there.
+ */
+export class PatchPositions {
+    private readonly lines: LineIndex;
+    private readonly loweredLines: V8LineIndex;
+    private readonly spanMap: SpanMap;
+    private readonly traceMap: TraceMap;
+    private readonly calls: ReadonlyMap<number, RunTableCall>;
+
+    constructor(private readonly compiled: CompiledPatch) {
+        this.lines = new LineIndex(compiled.source);
+        this.loweredLines = new V8LineIndex(compiled.loweredCode);
+        this.spanMap = new SpanMap(compiled.segments);
+        this.traceMap = new TraceMap(compiled.sourceMapText);
+        this.calls = new Map(
+            compiled.runTable.calls.map((call) => [call.anchor, call]),
+        );
     }
 
-    /** Maps a Stage 2b lowered TS UTF-16 offset back to Stage 0 `.sl`. */
-    loweredOffsetToPatch(tsOffset: number): PatchLocation | null {
-        const mapped = this.spanMap.virtualToOriginalPosition(tsOffset);
-        if (!SpanMap.isNone(mapped.fidelity)) {
-            const pos = this.originalLines.positionAt(mapped.position);
-            return {
-                column: pos.character + 1,
-                line: pos.line + 1,
-                offset: mapped.position,
-            };
-        }
-        // Fallback: error inside synthesized `__sl_track(...)` glue maps to its track label.
-        for (const span of this.input.trackCallSpans) {
-            if (tsOffset >= span.virtualStart && tsOffset <= span.virtualEnd) {
-                const pos = this.originalLines.positionAt(span.labelStart);
-                return {
-                    column: pos.character + 1,
-                    line: pos.line + 1,
-                    offset: span.labelStart,
-                };
-            }
-        }
-        return null;
+    /** The call the patch has at a place. */
+    callAt({ offset }: PatchLocation): RunTableCall | undefined {
+        return this.calls.get(offset);
+    }
+
+    /** The place of an offset into the patch. */
+    at(offset: number): PatchLocation {
+        const { character, line } = this.lines.positionAt(offset);
+        return { column: character + 1, line: line + 1, offset };
     }
 
     /**
-     * Maps a 1-based `(jsLine, jsColumn)` from a V8 stack frame in Stage 3 JS
-     * back to a 1-based `(line, column)` + offset in the Stage 0 `.sl` patch.
+     * Where the patch has what runs at a 1-based line and column of its
+     * JavaScript, if that is in the patch.
      */
-    mapRuntimePositionToPatch(
-        jsLine: number,
-        jsColumn: number,
-    ): PatchLocation | null {
-        let tsOffset: number;
-        if (this.traceMap) {
-            const col0 = Math.max(0, jsColumn - 1);
-            let mapped = originalPositionFor(this.traceMap, {
-                bias: GREATEST_LOWER_BOUND,
-                column: col0,
-                line: jsLine,
-            });
-            if (mapped.line === null || mapped.column === null) {
-                mapped = originalPositionFor(this.traceMap, {
-                    bias: LEAST_UPPER_BOUND,
-                    column: col0,
-                    line: jsLine,
-                });
-            }
-            if (mapped.line === null || mapped.column === null) {
-                return null;
-            }
-            tsOffset = this.loweredLines.offsetAt(
-                mapped.line - 1,
-                mapped.column,
-            );
-        } else {
-            tsOffset = this.loweredLines.offsetAt(
-                jsLine - 1,
-                Math.max(0, jsColumn - 1),
-            );
+    ofRuntime(line: number, column: number): PatchLocation | undefined {
+        if (line < 1) {
+            return undefined;
         }
-        return this.loweredOffsetToPatch(tsOffset);
-    }
-
-    /** Rewrites `at line N[, column M]` and `(line N)` references in an error message. */
-    mapErrorMessage(message: string): string {
-        return message
-            .replace(
-                /\bat line (\d+)(?:, column (\d+))?/g,
-                (match, lineStr: string, colStr?: string) => {
-                    const line = Number(lineStr);
-                    const col = colStr ? Number(colStr) : 1;
-                    const mapped = this.mapRuntimePositionToPatch(line, col);
-                    if (!mapped) {
-                        return match;
-                    }
-                    return colStr
-                        ? `at line ${mapped.line}, column ${mapped.column}`
-                        : `at line ${mapped.line}`;
-                },
-            )
-            .replace(/\(line (\d+)\)/g, (match, lineStr: string) => {
-                const mapped = this.mapRuntimePositionToPatch(
-                    Number(lineStr),
-                    1,
-                );
-                return mapped ? `(line ${mapped.line})` : match;
+        const needle = { column: Math.max(0, column - 1), line };
+        for (const bias of [GREATEST_LOWER_BOUND, LEAST_UPPER_BOUND] as const) {
+            const mapped = originalPositionFor(this.traceMap, {
+                ...needle,
+                bias,
             });
+            if (mapped.line !== null) {
+                const offset = loweredToPatch(
+                    this.spanMap,
+                    this.compiled.trackCallSpans,
+                    this.loweredLines.offsetAt(mapped.line - 1, mapped.column),
+                );
+                return offset === null ? undefined : this.at(offset);
+            }
+        }
+        return undefined;
     }
 }

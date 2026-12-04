@@ -1,85 +1,140 @@
+import type { ModuleSchema } from '@modular/core';
 import {
-    extractCallSiteLiterals,
+    buildRunTable,
+    diagnostic,
+    loweredToPatch,
     lowerShoreline,
     parseShoreline,
-    validateShorelineAst,
+    unrunnableForms,
+    type CompileResult,
+    type LoweredResult,
+    type ParseResult,
+    type RunTable,
+    type ShorelineDiagnostic,
+    type ValidationResult,
 } from '@shoreline/lang';
-import type { DocumentStore } from './documentStore';
-import type {
-    CompileForRuntimeRequest,
-    CompileForRuntimeResponse,
-} from './protocol';
-import type { TscBridge } from './tscBridge';
+import {
+    DiagnosticCategory,
+    type Diagnostic,
+    type TranspileOutput,
+} from 'typescript-7/async';
+import type { CompileForRuntimeRequest } from './protocol';
+import type { ServerServices } from './serverServices';
+
+/** Diagnostics carry their category as a plain number. */
+const ERROR: number = DiagnosticCategory.Error;
+
+/** The comment naming the source map, which ends `transpileModule`'s output. */
+const SOURCE_MAP_COMMENT = /(?:^|\n)\/\/# sourceMappingURL=\S*\s*$/;
+
+/** A patch runs in a strict function, so its own directive says nothing. */
+const STRICT_DIRECTIVE = /^"use strict";/;
+
+type Refusal = Extract<CompileResult, { status: 'refused' }>;
+
+/** A patch as TypeScript, with what its text says about the run. */
+export interface LoweredPatch {
+    source: string;
+    lowered: LoweredResult;
+    runTable: RunTable;
+}
+
+/** Lowers `parsed` to run, unless it has errors. */
+export function lowerPatch(
+    parsed: ParseResult,
+    schemas: readonly ModuleSchema[],
+    validation?: ValidationResult,
+): { status: 'ok'; patch: LoweredPatch } | Refusal {
+    const { source } = parsed;
+    const lowered = lowerShoreline(parsed, 'runtime', validation);
+    const runTable = buildRunTable(parsed, schemas);
+    const diagnostics = [
+        ...lowered.validation.diagnostics,
+        ...runTable.controlErrors,
+        ...unrunnableForms(parsed),
+    ];
+    return diagnostics.length > 0
+        ? { diagnostics, status: 'refused' }
+        : { patch: { lowered, runTable, source }, status: 'ok' };
+}
+
+/** What `transpileModule` made of a lowered patch, or the errors it found. */
+export function emittedPatch(
+    { lowered, runTable, source }: LoweredPatch,
+    output: TranspileOutput,
+): CompileResult {
+    const errors = (output.diagnostics ?? []).filter(
+        ({ category }) => category === ERROR,
+    );
+    if (errors.length > 0) {
+        return {
+            diagnostics: errors.map((e) => emitDiagnostic(source, lowered, e)),
+            status: 'refused',
+        };
+    }
+    return {
+        compiled: {
+            jsCode: output.outputText
+                .replace(SOURCE_MAP_COMMENT, '\n')
+                .replace(STRICT_DIRECTIVE, ''),
+            loweredCode: lowered.code,
+            runTable,
+            segments: lowered.segments,
+            source,
+            sourceMapText: output.sourceMapText ?? '',
+            trackCallSpans: lowered.trackCallSpans,
+        },
+        status: 'ok',
+    };
+}
+
+function emitDiagnostic(
+    source: string,
+    lowered: LoweredResult,
+    { end, pos, text }: Pick<Diagnostic, 'end' | 'pos' | 'text'>,
+): ShorelineDiagnostic {
+    // Generated text outside a track stands for the patch text it comes before.
+    const offset = (at: number) =>
+        loweredToPatch(lowered.spanMap, lowered.trackCallSpans, at) ??
+        lowered.segments.find((s) => s.virtualStart >= at)?.originalStart ??
+        source.length;
+    const start = offset(pos);
+    const last = offset(Math.max(pos, end - 1));
+    return diagnostic(
+        'SYNTAX',
+        { end: Math.max(start, last + 1), start },
+        text,
+    );
+}
 
 /**
- * Compiles a Shoreline patch for the Main `node:vm` runtime, reusing the
- * cached Stage 1 AST when `(uri, version)` matches an open editor buffer.
+ * Compiles a patch for Main to run. An open document with the same text is
+ * already parsed and checked.
  */
 export async function compilePatchForRuntime(
-    docs: DocumentStore,
-    bridge: TscBridge,
-    req: CompileForRuntimeRequest,
-): Promise<CompileForRuntimeResponse> {
+    services: ServerServices,
+    { source, uri }: CompileForRuntimeRequest,
+): Promise<CompileResult> {
     try {
-        const cachedDoc = req.uri ? docs.get(req.uri) : undefined;
-        const parsed =
-            cachedDoc &&
-            (req.version === undefined || cachedDoc.version === req.version) &&
-            cachedDoc.text === req.source
-                ? cachedDoc.parsed
-                : parseShoreline(req.source, { recover: true });
-
-        const validation = validateShorelineAst(
-            parsed.program,
-            req.source,
-            parsed.diagnostics,
+        const doc = uri ? services.docs.get(uri) : undefined;
+        const known = doc?.text === source ? doc : undefined;
+        const result = lowerPatch(
+            known?.parsed ?? parseShoreline(source, { recover: true }),
+            services.getSchemas(),
+            known?.validation,
         );
-        const lowered = lowerShoreline(parsed, 'runtime', validation);
-        const callSiteLiterals = extractCallSiteLiterals(
-            parsed.program,
-            req.source,
-        );
-
-        if (lowered.diagnostics.length > 0) {
-            return {
-                callSiteLiterals,
-                diagnostics: lowered.diagnostics,
-                jsCode: '',
-                loweredCode: lowered.code,
-                requestId: req.requestId,
-                segments: lowered.segments,
-                trackCallSpans: lowered.trackCallSpans,
-                type: 'compileForRuntimeResult',
-            };
+        if (result.status === 'refused') {
+            return result;
         }
-
-        const transpiled = await bridge.transpileModule(
-            lowered.code,
-            'patch.ts',
+        const { patch } = result;
+        const output = await services.bridge.transpileModule(
+            patch.lowered.code,
         );
-
-        return {
-            callSiteLiterals,
-            diagnostics: lowered.diagnostics,
-            jsCode: transpiled.outputText,
-            loweredCode: lowered.code,
-            requestId: req.requestId,
-            segments: lowered.segments,
-            sourceMapText: transpiled.sourceMapText,
-            trackCallSpans: lowered.trackCallSpans,
-            type: 'compileForRuntimeResult',
-        };
+        return emittedPatch(patch, output);
     } catch (err) {
         return {
-            callSiteLiterals: [],
-            diagnostics: [],
-            error: err instanceof Error ? err.message : String(err),
-            jsCode: '',
-            loweredCode: '',
-            requestId: req.requestId,
-            segments: [],
-            trackCallSpans: [],
-            type: 'compileForRuntimeResult',
+            reason: err instanceof Error ? err.message : String(err),
+            status: 'unavailable',
         };
     }
 }

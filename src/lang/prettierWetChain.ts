@@ -1,21 +1,16 @@
 import type { AstPath, Doc, Printer } from 'prettier';
 import { builders } from 'prettier/doc';
-import { isNode, type ShorelineNode } from './ast';
+import { isOpenNode, type OpenNode } from './nodeBase';
+import { isNode } from './ast';
+import { dotMember } from './nodeQueries';
 
 const WET_LABEL = 'dsl-wet-chain';
 
 function isWetCallee(node: unknown): boolean {
-    const member = node as ShorelineNode | undefined;
-    return (
-        member?.type === 'MemberExpression' &&
-        !member.computed &&
-        isNode(member.property) &&
-        member.property.type === 'Identifier' &&
-        member.property.name === 'wet'
-    );
+    return isNode(node) && dotMember(node)?.name === 'wet';
 }
 
-function isWetProperty(path: AstPath<ShorelineNode>): boolean {
+function isWetProperty(path: AstPath<OpenNode>): boolean {
     const { node, parent, grandparent } = path;
     return (
         node.type === 'Identifier' &&
@@ -27,10 +22,13 @@ function isWetProperty(path: AstPath<ShorelineNode>): boolean {
     );
 }
 
-function chainHasWet(node: ShorelineNode): boolean {
-    let current: ShorelineNode | undefined = node;
+function chainHasWet(node: OpenNode): boolean {
+    let current: OpenNode | undefined = node;
     while (current) {
-        if (current.type === 'ChainExpression' && isNode(current.expression)) {
+        if (
+            current.type === 'ChainExpression' &&
+            isOpenNode(current.expression)
+        ) {
             current = current.expression;
             continue;
         }
@@ -41,8 +39,7 @@ function chainHasWet(node: ShorelineNode): boolean {
         ) {
             return true;
         }
-        current = (current.callee ?? current.object) as
-            ShorelineNode | undefined;
+        current = (current.callee ?? current.object) as OpenNode | undefined;
     }
     return false;
 }
@@ -194,21 +191,17 @@ export function withWetChains(printer: Printer): Printer {
         ...printer,
         print(path, options, print, args) {
             const doc = printer.print(path, options, print, args);
-            const wetEnabled =
-                options.wetOnSameLine !== false &&
-                options.shorelineWetSameLine !== false;
-            if (!wetEnabled) {
+            if (options.wetOnSameLine === false) {
                 return doc;
             }
-            const node = path.node as ShorelineNode;
-            if (isWetProperty(path as AstPath<ShorelineNode>)) {
+            const node = path.node as OpenNode;
+            if (isWetProperty(path as AstPath<OpenNode>)) {
                 return builders.label(WET_LABEL, doc);
             }
             if (
                 (node.type === 'CallExpression' ||
                     node.type === 'OptionalCallExpression') &&
-                chainHasWet(node) &&
-                path.parent?.type !== 'MemberExpression'
+                chainHasWet(node)
             ) {
                 const joined = joinWetDoc(doc);
                 if (typeof joined === 'object') {

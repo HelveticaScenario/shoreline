@@ -6,16 +6,13 @@
 
 import { describe, expect, test } from 'vitest';
 import type { ModuleSpec, PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
-import { executePatchScript } from '../executor';
-
-const OPTIONS = { sampleRate: 48_000, workspaceRoot: '/workspace' } as const;
+import { runPatch } from './runPatch';
 
 type Cable = { module: string; type: 'cable' };
 
 function patchOf(source: string): PatchGraph {
-    return executePatchScript(source, schemas, OPTIONS).patch;
+    return runPatch(source).patch;
 }
 
 /**

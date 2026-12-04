@@ -15,30 +15,75 @@ import { execFileSync } from 'child_process';
 
 // if (process.env.APPLE_ID && process.env.APPLE_PASSWORD && process.env.APPLE_TEAM_ID) {
 
-/**
- * Copies the target platform's TypeScript 7 native `tsc` binary into the
- * packaged app (`app.asar.unpacked` via `unpackDir`) so `shoreline-lsp` can
- * spawn `tsc --lsp --stdio` without any TypeScript 5.9 runtime dependency.
- */
-function copyLanguageServer(
-    buildPath: string,
-    platform: string,
-    arch: string,
-): void {
-    const binary = path.join(
+/** The TypeScript 7 package for a platform, from the app's folder. */
+function tscPackageDir(platform: string, arch: string): string {
+    return path.join(
         'node_modules',
         '@typescript',
         `typescript-${platform}-${arch}`,
     );
-    if (fs.existsSync(path.join(__dirname, binary))) {
-        fs.cpSync(path.join(__dirname, binary), path.join(buildPath, binary), {
-            dereference: true,
-            recursive: true,
-        });
-    } else {
-        console.warn(
-            `[forge] ${binary} is not installed; the patch language server will not run in this build.`,
+}
+
+/** The path of `tsc` inside a TypeScript 7 platform package. */
+function tscBinary(platform: string): string {
+    return path.join('lib', platform === 'win32' ? 'tsc.exe' : 'tsc');
+}
+
+/**
+ * Copies the target platform's `tsc` and its type libraries into the packaged
+ * app, where `unpackDir` keeps them outside the archive. Throws when they are
+ * not installed, since patches cannot be checked without them.
+ */
+function copyTypeScript(
+    buildPath: string,
+    platform: string,
+    arch: string,
+): void {
+    const tscDir = tscPackageDir(platform, arch);
+    const source = path.join(__dirname, tscDir);
+    if (!fs.existsSync(path.join(source, tscBinary(platform)))) {
+        throw new Error(
+            `[forge] ${path.join(tscDir, tscBinary(platform))} is not installed. Run \`pnpm install\` on ${platform} ${arch} before packaging.`,
         );
+    }
+    fs.cpSync(source, path.join(buildPath, tscDir), {
+        dereference: true,
+        recursive: true,
+    });
+}
+
+/** The resources folder of a packaged app. */
+function resourcesDir(outputPath: string, platform: string): string {
+    if (platform !== 'darwin') {
+        return path.join(outputPath, 'resources');
+    }
+    const bundle = fs
+        .readdirSync(outputPath)
+        .find((name) => name.endsWith('.app'));
+    if (!bundle) {
+        throw new Error(`[forge] no app bundle in ${outputPath}`);
+    }
+    return path.join(outputPath, bundle, 'Contents', 'Resources');
+}
+
+/** Throws when a packaged app's `tsc` is missing or, when signed, invalid. */
+function verifyPackagedTsc(
+    outputPath: string,
+    platform: string,
+    arch: string,
+    signed: boolean,
+): void {
+    const tsc = path.join(
+        resourcesDir(outputPath, platform),
+        'app.asar.unpacked',
+        tscPackageDir(platform, arch),
+        tscBinary(platform),
+    );
+    if (!fs.existsSync(tsc)) {
+        throw new Error(`[forge] the packaged app has no ${tsc}`);
+    }
+    if (signed) {
+        execFileSync('codesign', ['--verify', '--deep', '--strict', tsc]);
     }
 }
 
@@ -118,6 +163,8 @@ const config: ForgeConfig = {
             platform,
             arch,
         ) => {
+            copyTypeScript(buildPath, platform, arch);
+
             const sourceDir = path.join(__dirname, 'crates', 'modular');
             const targetDir = path.join(
                 buildPath,
@@ -189,8 +236,6 @@ const config: ForgeConfig = {
             // @electron/osx-sign runs after this hook and signs the helper +
             // Syphon.framework (inside-out, hardened runtime, our Developer ID),
             // so library validation passes without extra entitlements.
-            copyLanguageServer(buildPath, platform, arch);
-
             if (platform === 'darwin') {
                 const bridgeDist = path.join(
                     __dirname,
@@ -267,36 +312,12 @@ const config: ForgeConfig = {
                 }
             }
         },
-        postPackage: async (_config, options) => {
-            if (
-                options.platform !== 'darwin' ||
-                !config.packagerConfig?.osxSign
-            ) {
-                return;
-            }
-            for (const outputPath of options.outputPaths) {
-                const unpackedRoot = path.join(
-                    outputPath,
-                    'Shoreline.app',
-                    'Contents',
-                    'Resources',
-                    'app.asar.unpacked',
-                    'node_modules',
-                    '@typescript',
-                );
-                if (!fs.existsSync(unpackedRoot)) {
-                    continue;
-                }
-                for (const dir of fs.readdirSync(unpackedRoot)) {
-                    const tscBin = path.join(unpackedRoot, dir, 'lib', 'tsc');
-                    if (fs.existsSync(tscBin)) {
-                        execFileSync('codesign', [
-                            '--verify',
-                            '--strict',
-                            tscBin,
-                        ]);
-                    }
-                }
+        postPackage: async (_config, { arch, outputPaths, platform }) => {
+            const signed =
+                platform === 'darwin' &&
+                config.packagerConfig?.osxSign !== undefined;
+            for (const outputPath of outputPaths) {
+                verifyPackagedTsc(outputPath, platform, arch, signed);
             }
         },
     },

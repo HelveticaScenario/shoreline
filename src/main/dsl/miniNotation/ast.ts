@@ -17,13 +17,9 @@
  * `{ "Sequence": [[child, weight | null], ...] }`.
  */
 
-/** Source location in the original pattern string, half-open `[start, end)`. */
-export interface SourceSpan {
-    start: number;
-    end: number;
-}
+import type { SourceSpan } from '@shoreline/lang';
 
-/** A value with an associated source location. */
+/** A value with its place in the pattern's text. */
 export interface Located<T> {
     node: T;
     span: SourceSpan;

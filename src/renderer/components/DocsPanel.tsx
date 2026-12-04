@@ -6,7 +6,7 @@ import { CodeExample } from './CodeExample';
 import { LinkifyTypes, TypeLink } from './DocsTypeLinks';
 import { ReferenceBrowser } from './ReferenceBrowser';
 import { useQuoteExample } from '../hooks/useQuoteExample';
-import type { DocsTarget } from './docsCommand';
+import type { DocsTarget } from '../../shared/languageTooling';
 import electronAPI from '../electronAPI';
 import type { DslTypeName, TypeDocumentation } from '../../shared/dsl/typeDocs';
 import {
@@ -15,13 +15,8 @@ import {
     isDslType,
 } from '../../shared/dsl/typeDocs';
 import type { ReferenceEntry } from '../../shared/dsl/referenceDocs';
-import { dslModules } from '../../shared/dsl/dslModuleDocs';
-import {
-    functionToReferenceEntry,
-    moduleToReferenceEntry,
-} from '../../shared/dsl/referenceDocs';
+import { moduleEntries } from '../../shared/dsl/dslModuleDocs';
 import { GLOBAL_ENTRIES } from '../../shared/dsl/globalDocs';
-import { CLOCK_GLOBAL, CLOCK_MODULE } from '../../shared/dsl/libTypeNames';
 import './DocsPanel.css';
 
 /** The pages that browse reference entries. */
@@ -171,7 +166,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
     const [activePage, setActivePage] = useState<Page>('modules');
     const [filters, setFilters] = useState(NO_FILTERS);
     const [guideChapter, setGuideChapter] = useState('welcome');
-    const [moduleEntries, setModuleEntries] = useState<ReferenceEntry[]>([]);
+    const [modules, setModules] = useState<ReferenceEntry[]>([]);
     // The element to scroll to on its page. A fresh object per reveal, so
     // revealing the same entry again scrolls back to it.
     const [revealed, setRevealed] = useState<{
@@ -186,26 +181,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
         electronAPI
             .getSchemas()
             .then((schemaList) => {
-                // Modules named with a leading `_` are internal; hide them
-                // from user-facing docs. The clock is read as `$clock`.
-                const clock = schemaList.find((e) => e.name === CLOCK_MODULE);
-                setModuleEntries(
-                    [
-                        ...schemaList
-                            .filter((e) => !e.name.startsWith('_'))
-                            .map(moduleToReferenceEntry),
-                        ...(clock
-                            ? [
-                                  {
-                                      ...moduleToReferenceEntry(clock),
-                                      name: CLOCK_GLOBAL,
-                                      signature: CLOCK_GLOBAL,
-                                  },
-                              ]
-                            : []),
-                        ...dslModules(schemaList).map(functionToReferenceEntry),
-                    ].sort(byName),
-                );
+                setModules(moduleEntries(schemaList).sort(byName));
             })
             .catch(console.error);
     }, []);
@@ -329,9 +305,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
                 return (
                     <ReferenceBrowser
                         key={page}
-                        entries={
-                            page === 'modules' ? moduleEntries : SORTED_GLOBALS
-                        }
+                        entries={page === 'modules' ? modules : SORTED_GLOBALS}
                         noun={page}
                         searchQuery={filter.searchQuery}
                         onSearchQueryChange={(searchQuery) =>

@@ -1,208 +1,233 @@
-import type {
-    CompletionItem,
-    CompletionList,
-    CompletionParams,
+import {
+    CompletionItemKind,
+    CompletionTriggerKind,
+    type CompletionContext,
+    type CompletionItem,
+    type CompletionList,
+    type CompletionParams,
+    type ServerCapabilities,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import { findInnermostNodeAt, isNode } from '@shoreline/lang';
-import type { QuoteStyle } from '@shoreline/prettier-plugin';
-import type { DocRewriter } from './docRewriter';
-import type { DocumentStore } from './documentStore';
-import { rangeFromOffsets, type OpenDocumentState } from './lspHelpers';
-import type { WorkspaceAssetEntry } from './protocol';
-import type { TscBridge } from './tscBridge';
+import { listedStatements, nodesAt, stringAt } from '@shoreline/lang';
+import { assetCompletions } from './assetCompletions';
+import {
+    toPatchRange,
+    toVirtualPosition,
+    type OpenDocumentState,
+} from './documentStore';
+import { rewrittenDocs } from './hover';
+import { FILE_START } from './lspHelpers';
+import { groupCompletions } from './groupCompletions';
+import { midiStringCompletions, midiValueCompletions } from './midiCompletions';
+import { moduleLabels } from './moduleItems';
+import type { RequestContext, ServerServices } from './serverServices';
+import { askTsc } from './tscQuery';
 
-export interface CompletionContextDeps {
-    docs: DocumentStore;
-    bridge: TscBridge;
-    docRewriter: DocRewriter;
-    libUri: string;
-    getQuoteStyle: () => QuoteStyle;
-    getMidiDevices: () => readonly string[];
-    getAssets: () => readonly WorkspaceAssetEntry[];
+/** Typed before a MIDI device, and before much else that has no completions. */
+const DEVICE_TRIGGER = ':';
+
+/** The ones tsc answers; it fails on any other. */
+const TSC_TRIGGERS = ['.', '"', "'", '`', '/', '#'];
+
+export const COMPLETION_CAPABILITIES: ServerCapabilities = {
+    completionProvider: {
+        resolveProvider: true,
+        triggerCharacters: [...TSC_TRIGGERS, DEVICE_TRIGGER],
+    },
+};
+
+/** Items this server knows, and whether nothing else can go there. */
+interface DirectCompletions {
+    items: CompletionItem[];
+    only: boolean;
 }
 
-function computeDirectCompletions(
+const NONE: DirectCompletions = { items: [], only: false };
+
+function directCompletions(
+    services: ServerServices,
     doc: OpenDocumentState,
     offset: number,
-    midiDevices: readonly string[],
-    assets: readonly WorkspaceAssetEntry[],
-): CompletionItem[] | null {
-    const lineStart = doc.text.lastIndexOf('\n', Math.max(0, offset - 1)) + 1;
-    const linePrefix = doc.text.slice(lineStart, offset);
-
-    // 1. Track `$group` suffix completion (`bass$` or `bass$s`)
-    const groupMatch =
-        /^\s*(?:[sS]__|_[sS]_|[sS]_|_)?[A-Za-z][A-Za-z0-9_]*\$([A-Za-z0-9_]*)$/.exec(
-            linePrefix,
-        );
-    if (groupMatch) {
-        const typed = groupMatch[1];
-        const replaceRange = rangeFromOffsets(
-            doc.lines,
-            offset - typed.length,
-            offset,
-        );
-        return doc.lowered.validation.validTracks.map((t) => ({
-            detail: 'Track group',
-            kind: 6,
-            label: t.name.value,
-            textEdit: { newText: t.name.value, range: replaceRange },
-        }));
+): DirectCompletions {
+    const string = stringAt(doc.parsed, offset);
+    if (string) {
+        const devices = midiStringCompletions(services, doc, string);
+        return devices
+            ? { items: devices, only: true }
+            : (assetCompletions(services, doc, string) ?? NONE);
     }
-
-    // 2. String literal: MIDI `device:` or workspace asset path
-    const hit = findInnermostNodeAt(
-        doc.parsed.program,
-        Math.max(0, offset - 1),
-    );
-    if (
-        hit &&
-        hit.node.type === 'Literal' &&
-        typeof hit.node.value === 'string'
-    ) {
-        const strStart = hit.node.start + 1;
-        const strEnd = Math.max(strStart, hit.node.end - 1);
-        const propAncestor = hit.ancestors.at(-1);
-
-        if (
-            propAncestor?.type === 'Property' &&
-            isNode(propAncestor.key) &&
-            propAncestor.key.type === 'Identifier' &&
-            propAncestor.key.name === 'device'
-        ) {
-            const replaceRange = rangeFromOffsets(doc.lines, strStart, strEnd);
-            return midiDevices.map((dev) => ({
-                detail: 'MIDI input device',
-                kind: 12,
-                label: dev,
-                textEdit: { newText: dev, range: replaceRange },
-            }));
-        }
-
-        const curVal = hit.node.value;
-        if (
-            assets.length > 0 &&
-            (curVal.startsWith('/') ||
-                curVal.startsWith('builtin/') ||
-                curVal.startsWith('./'))
-        ) {
-            const replaceRange = rangeFromOffsets(doc.lines, strStart, strEnd);
-            return assets.map((asset) => ({
-                detail: `Workspace ${asset.kind} asset`,
-                kind: 17,
-                label: asset.path,
-                textEdit: { newText: asset.path, range: replaceRange },
-            }));
-        }
-    }
-
-    return null;
+    const devices = midiValueCompletions(services, doc, offset);
+    return devices
+        ? { items: devices, only: false }
+        : (groupCompletions(doc, offset) ?? NONE);
 }
 
-export async function handleCompletion(
-    deps: CompletionContextDeps,
-    params: CompletionParams,
-    signal: AbortSignal,
-): Promise<CompletionList> {
-    const doc = deps.docs.get(params.textDocument.uri);
-    if (!doc) {
-        return { isIncomplete: false, items: [] };
-    }
-    const offset = doc.lines.offsetAt(
-        params.position.line,
-        params.position.character,
-    );
+/** `context` as tsc takes it. */
+function tscContext(
+    context: CompletionContext | undefined,
+): CompletionContext | undefined {
+    return context?.triggerCharacter === undefined ||
+        TSC_TRIGGERS.includes(context.triggerCharacter)
+        ? context
+        : { triggerKind: CompletionTriggerKind.Invoked };
+}
 
-    const direct = computeDirectCompletions(
-        doc,
-        offset,
-        deps.getMidiDevices(),
-        deps.getAssets(),
-    );
-    if (direct) {
-        return { isIncomplete: false, items: direct };
-    }
+/** Where in a patch a completion goes. */
+interface CompletedPlace {
+    /** In an `import … from`, which a patch cannot have. */
+    inImport: boolean;
+    /** Among the statements of a namespace, which can export. */
+    inNamespace: boolean;
+}
 
-    await deps.docs.ensureSynced(doc);
-    const vPos = deps.docs.projectToVirtualPosition(
-        doc,
-        params.position,
-        SpanMapFeature.Completion,
-    );
-    if (!vPos) {
-        return { isIncomplete: false, items: [] };
-    }
-
-    const raw = await deps.bridge.request<
-        CompletionList | CompletionItem[] | null
-    >(
-        'textDocument/completion',
-        {
-            context: params.context,
-            position: vPos,
-            textDocument: { uri: doc.virtualUri },
-        },
-        signal,
-    );
-
-    const rawItems = Array.isArray(raw) ? raw : (raw?.items ?? []);
-    const items: CompletionItem[] = [];
-    for (const item of rawItems) {
-        if (deps.docRewriter.isInternalName(item.label)) {
-            continue;
-        }
-        const next: CompletionItem = { ...item };
-        if (
-            deps.docRewriter.isExperimentalLabel(item.label) &&
-            (item.kind === 3 || item.kind === 2)
-        ) {
-            next.labelDetails = {
-                ...next.labelDetails,
-                description: 'experimental',
-            };
-        }
-        if (next.textEdit && 'range' in next.textEdit) {
-            const mappedRange = deps.docs.mapVirtualRangeToOriginal(
-                doc,
-                next.textEdit.range,
-            );
-            if (mappedRange) {
-                next.textEdit = { ...next.textEdit, range: mappedRange };
-            } else {
-                delete next.textEdit;
-            }
-        }
-        items.push(next);
-    }
-
+function completedPlace(
+    doc: OpenDocumentState,
+    offset: number,
+): CompletedPlace {
+    const path = nodesAt(doc.parsed.program, offset - 1);
     return {
-        isIncomplete: !Array.isArray(raw) && Boolean(raw?.isIncomplete),
-        items,
+        inImport: path.some(({ type }) => type === 'ImportDeclaration'),
+        inNamespace:
+            path.findLast((node) => listedStatements(node))?.type ===
+            'TSModuleBlock',
     };
 }
 
-export async function handleCompletionResolve(
-    deps: CompletionContextDeps,
+/** Whether a patch can have `item` at `place`. */
+function canUse(
+    { docRewriter }: ServerServices,
+    { kind, label }: CompletionItem,
+    { inNamespace }: CompletedPlace,
+): boolean {
+    switch (kind) {
+        case CompletionItemKind.File:
+        case CompletionItemKind.Folder:
+            return false;
+        case CompletionItemKind.Keyword:
+            return label === 'export' ? inNamespace : label !== 'import';
+        default:
+            return !docRewriter.isInternalName(label);
+    }
+}
+
+/** tsc's item as one of `doc`, or null for one the patch cannot use. */
+function patchItem(
+    services: ServerServices,
+    doc: OpenDocumentState,
     item: CompletionItem,
-    signal: AbortSignal,
-): Promise<CompletionItem> {
-    const resolved = (await deps.bridge
-        .request('completionItem/resolve', item, signal)
-        .catch(() => item)) as CompletionItem;
-    if (resolved?.documentation) {
-        const rawDoc =
-            typeof resolved.documentation === 'string'
-                ? resolved.documentation
-                : resolved.documentation.value;
-        resolved.documentation = {
-            kind: 'markdown',
-            value: deps.docRewriter.rewriteMarkdown(
-                rawDoc,
-                deps.libUri,
-                deps.getQuoteStyle(),
-            ),
+    place: CompletedPlace,
+    isModule: (label: string) => boolean,
+): CompletionItem | null {
+    if (!canUse(services, item, place)) {
+        return null;
+    }
+    const { docRewriter } = services;
+    const { textEdit, ...patch } = item;
+    if (
+        (item.kind === CompletionItemKind.Function ||
+            item.kind === CompletionItemKind.Method) &&
+        docRewriter.isExperimentalLabel(item.label) &&
+        isModule(item.label)
+    ) {
+        patch.labelDetails = {
+            ...item.labelDetails,
+            description: 'experimental',
         };
     }
-    return resolved ?? item;
+    if (!textEdit || !('range' in textEdit)) {
+        return patch;
+    }
+    const range = toPatchRange(doc, textEdit.range, SpanMapFeature.Completion);
+    return range
+        ? { ...patch, textEdit: { newText: textEdit.newText, range } }
+        : { ...patch, insertText: textEdit.newText };
+}
+
+async function tscCompletions(
+    ctx: RequestContext,
+    doc: OpenDocumentState,
+    { context, position }: CompletionParams,
+): Promise<CompletionList> {
+    const { services } = ctx;
+    const offset = doc.lines.offsetAt(position.line, position.character);
+    const place = completedPlace(doc, offset);
+    // No text of an empty patch is in the lowered code, which starts with it.
+    const virtualPosition =
+        doc.lowered.segments.length === 0
+            ? FILE_START.start
+            : toVirtualPosition(doc, position, SpanMapFeature.Completion);
+    if (!virtualPosition || place.inImport) {
+        return { isIncomplete: false, items: [] };
+    }
+    const answer = await askTsc<CompletionList | CompletionItem[]>(
+        ctx,
+        doc,
+        'completion',
+        { context: tscContext(context), position: virtualPosition },
+    );
+    const { isIncomplete, items } =
+        answer && !Array.isArray(answer)
+            ? answer
+            : { isIncomplete: false, items: answer ?? [] };
+    const isModule = moduleLabels(
+        services.getSchemas(),
+        doc,
+        offset,
+        new Set(items.map(({ label }) => label)),
+    );
+    return {
+        isIncomplete,
+        items: items.flatMap(
+            (item) => patchItem(services, doc, item, place, isModule) ?? [],
+        ),
+    };
+}
+
+export async function handleCompletion(
+    ctx: RequestContext,
+    params: CompletionParams,
+): Promise<CompletionList> {
+    const doc = ctx.services.docs.get(params.textDocument.uri);
+    if (!doc) {
+        return { isIncomplete: false, items: [] };
+    }
+    const { items, only } = directCompletions(
+        ctx.services,
+        doc,
+        doc.lines.offsetAt(params.position.line, params.position.character),
+    );
+    if (only || params.context?.triggerCharacter === DEVICE_TRIGGER) {
+        return { isIncomplete: false, items };
+    }
+    const rest = await tscCompletions(ctx, doc, params).catch((err: Error) => {
+        if (items.length === 0 || ctx.signal.aborted) {
+            throw err;
+        }
+        return { isIncomplete: true, items: [] };
+    });
+    return { ...rest, items: [...items, ...rest.items] };
+}
+
+export async function handleCompletionResolve(
+    ctx: RequestContext,
+    item: CompletionItem,
+): Promise<CompletionItem> {
+    // Only items that tsc gave have data. Without docs, an item is still good.
+    if (item.data === undefined) {
+        return item;
+    }
+    const resolved: CompletionItem | null = await ctx.services.bridge
+        .request<CompletionItem | null>(
+            'completionItem/resolve',
+            item,
+            ctx.signal,
+        )
+        .catch(() => null);
+    if (!resolved) {
+        return item;
+    }
+    const { detail, documentation } = resolved;
+    return documentation === undefined
+        ? { ...item, detail }
+        : { ...item, detail, documentation: rewrittenDocs(ctx, documentation) };
 }

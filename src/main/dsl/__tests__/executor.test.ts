@@ -2,7 +2,7 @@
  * Integration tests for the DSL executor pipeline.
  *
  * These tests exercise the full DSL → PatchGraph pipeline:
- *   schemas.json → executePatchScript(source, schemas) → PatchGraph
+ *   schemas.json → runPatch(source) → PatchGraph
  *
  * No Electron, no audio hardware needed — runs in plain Node.js via Vitest.
  */
@@ -12,23 +12,14 @@ import { describe, expect, test } from 'vitest';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { assertControlsPlaced } from '../controlPlacement';
-import { type DSLExecutionResult, executePatchScript } from '../executor';
-import { FIRST_LINE_COLUMN_OFFSET } from '../../../shared/dsl/spanTypes';
+import { loadWav, compiledPatch, runFailure, runPatch } from './runPatch';
 import { enoscScalePresets } from '../../../shared/dsl/enoscScales';
-
-const DEFAULT_EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
+import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function exec(source: string): DSLExecutionResult {
-    return executePatchScript(source, schemas, DEFAULT_EXECUTION_OPTIONS);
-}
-
 function execPatch(source: string): PatchGraph {
-    return exec(source).patch;
+    return runPatch(source).patch;
 }
 
 /** Find a module by type in the patch, excluding the compiler-generated
@@ -49,6 +40,33 @@ function liftedSignals(patch: PatchGraph) {
             !builtIns.has(m.id) &&
             !m.id.startsWith('__vu'),
     );
+}
+
+/** The types of the modules that the meter of track `key` reads, through any cables. */
+function heard(patch: PatchGraph, key: string): Set<string> {
+    const byId = new Map(patch.modules.map((m) => [m.id, m]));
+    const meter = (patch.vuMeters as unknown as VuMeterDef[]).find(
+        (m) => m.key === key,
+    )!;
+    const types = new Set<string>();
+    const seen = new Set<string>();
+    const visit = (id: string) => {
+        const module = byId.get(id);
+        if (!module || seen.has(id)) {
+            return;
+        }
+        seen.add(id);
+        types.add(module.moduleType);
+        JSON.stringify(module.params, (_key, value: unknown) => {
+            const cable = value as { type?: string; module?: string } | null;
+            if (cable?.type === 'cable' && cable.module) {
+                visit(cable.module);
+            }
+            return value;
+        });
+    };
+    visit(meter.moduleId);
+    return types;
 }
 
 /** Count user-created modules (exclude well-known built-ins) */
@@ -1252,13 +1270,13 @@ describe('utilities', () => {
     });
 
     test('$super rejects options that are not an object', () => {
-        expect(() => exec("lead: $super('c3', (f) => $saw(f), 7)")).toThrow(
+        expect(() => runPatch("lead: $super('c3', (f) => $saw(f), 7)")).toThrow(
             /options must be an object/,
         );
     });
 
     test('$super needs a voice callback', () => {
-        expect(() => exec("lead: $super('c3', $saw('c3'))")).toThrow(
+        expect(() => runPatch("lead: $super('c3', $saw('c3'))")).toThrow(
             /builds one voice/,
         );
     });
@@ -1444,33 +1462,35 @@ describe('TypeScript syntax', () => {
     });
 
     test('call sites keep the columns the editor shows', () => {
-        const result = exec(
+        const result = runPatch(
             'const x: number = 1\n  const s: any = $slider("x", 1, 0, 2)',
         );
-        expect(result.sliders[0].sourceLocation).toEqual({
+        expect(result.sliders[0].sourceLocation).toMatchObject({
             column: 18,
             line: 2,
         });
     });
 
-    test('syntax that cannot be stripped is an error', () => {
-        expect(() => execPatch('enum Note { C }\nout: $sine("C4")')).toThrow(
-            /^DSL execution error: TypeScript enum is not supported/,
+    test('syntax that is no JavaScript at all runs', () => {
+        const patch = execPatch(
+            [
+                'enum Note { C = "c4" }',
+                'namespace Freqs { export const a = 440 }',
+                'import a = Freqs.a',
+                'class Voice { constructor(readonly hz: string) {} }',
+                'out: $sine(new Voice(Note.C).hz).scope()',
+                'high: $saw(<any>$hzToV(a)).scope()',
+            ].join('\n'),
         );
-    });
-
-    test('a syntax error in a typed patch names its own line', () => {
-        expect(() =>
-            execPatch(
-                'const level: number = 0.5\nout: $sine("c3"))\nconst b: number = 1',
-            ),
-        ).toThrow(/^DSL execution error: [^(]+ \(line 2\)$/);
+        expect(findModules(patch, '$sine')[0].params.freq).toBe('c4');
+        // 440 Hz is three quarters of an octave above C4.
+        expect(findModules(patch, '$saw')[0].params.freq).toBeCloseTo(0.75);
     });
 });
 
 describe('sliders', () => {
     test('$slider creates a signal module and returns slider def', () => {
-        const result = exec(
+        const result = runPatch(
             'const vol = $slider("Volume", 0.5, 0, 1)\nout: $sine("C4").amp(vol)',
         );
         expect(result.sliders.length).toBe(1);
@@ -1492,7 +1512,7 @@ describe('sliders', () => {
     test('$slider result is re-rangeable via 2-arg .range()', () => {
         // The slider's control declares [100, 8000], so the 2-arg .range()
         // leaves the input range to the engine, which maps from it.
-        const result = exec(
+        const result = runPatch(
             'out: $slider("Cutoff", 1000, 100, 8000).range(0, 5)',
         );
         expect(result.sliders.length).toBe(1);
@@ -1506,21 +1526,21 @@ describe('sliders', () => {
     });
 
     test('$slider records its call site', () => {
-        const result = exec('const a = 1\n  $slider("x", 1, 0, 2)');
-        expect(result.sliders[0].sourceLocation).toEqual({
+        const result = runPatch('const a = 1\n  $slider("x", 1, 0, 2)');
+        expect(result.sliders[0].sourceLocation).toMatchObject({
             column: 3,
             line: 2,
         });
     });
 
     test('$slider number values report the number unit', () => {
-        const result = exec('out: $slider("Level", 2.5, 0, 5)');
+        const result = runPatch('out: $slider("Level", 2.5, 0, 5)');
         expect(result.sliders[0].unit).toBe('number');
         expect(result.sliders[0].value).toBe(2.5);
     });
 
     test('$slider hz strings convert to V/Oct volts', () => {
-        const result = exec(
+        const result = runPatch(
             'out: $sine($slider("Pitch", "440hz", "55hz", "1760hz"))',
         );
         const s = result.sliders[0];
@@ -1532,7 +1552,7 @@ describe('sliders', () => {
     });
 
     test('$slider note strings convert to V/Oct volts', () => {
-        const result = exec('out: $saw($slider("Root", "c4", "c2", "c6"))');
+        const result = runPatch('out: $saw($slider("Root", "c4", "c2", "c6"))');
         const s = result.sliders[0];
         expect(s.unit).toBe('note');
         expect(s.value).toBe(0);
@@ -1541,7 +1561,7 @@ describe('sliders', () => {
     });
 
     test('$slider bare note letter defaults to octave 4', () => {
-        const result = exec('out: $sine($slider("Root", "a", "c2", "c6"))');
+        const result = runPatch('out: $sine($slider("Root", "a", "c2", "c6"))');
         expect(result.sliders[0].value).toBeCloseTo(9 / 12, 10);
     });
 
@@ -1600,7 +1620,7 @@ describe('sliders', () => {
     });
 
     test('control literals may be backtick strings without interpolation', () => {
-        const result = exec(`
+        const result = runPatch(`
             const g = $cGroup(\`Synth\`)
             out: $saw($slider(\`Root\`, \`c3\`, \`c2\`, \`c5\`, g))
             out2: $btn(\`Kick\`)
@@ -1614,7 +1634,7 @@ describe('sliders', () => {
     });
 
     test('$slider labels differing only in punctuation get distinct modules', () => {
-        const result = exec(`
+        const result = runPatch(`
             out: $slider("run fast", 0, -1, 1)
             out2: $slider("run.fast", 0, -1, 1)
         `);
@@ -1627,7 +1647,7 @@ describe('sliders', () => {
 
 describe('control groups', () => {
     test('controls given a group carry its path', () => {
-        const result = exec(`
+        const result = runPatch(`
             const synth = $cGroup("Synth")
             const amp = $cGroup("Amp", { collapsed: true, group: synth })
             out: $saw($slider("Root", "c3", "c2", "c5", synth))
@@ -1642,6 +1662,21 @@ describe('control groups', () => {
         expect(result.buttons.map((b) => [b.group, b.label])).toEqual([
             [['Fx'], 'Kick'],
             [['Synth', 'Amp'], 'Hold'],
+        ]);
+    });
+
+    test('a group in a class static block holds its own controls', () => {
+        const { sliders } = runPatch(`
+            const g = $cGroup("A")
+            class Voice {
+                static {
+                    const g = $cGroup("B")
+                    $slider("s", 1, 0, 5, g)
+                }
+            }
+        `);
+        expect(sliders.map(({ group, label }) => [label, group])).toEqual([
+            ['s', ['B']],
         ]);
     });
 
@@ -1669,7 +1704,7 @@ describe('control groups', () => {
     });
 
     test('labels are unique within a group, not across groups', () => {
-        const result = exec(`
+        const result = runPatch(`
             out: $slider("cut", 1, 0, 2)
             out2: $slider("cut", 1, 0, 2, $cGroup("A"))
             out3: $slider("cut", 1, 0, 2, $cGroup("B"))
@@ -1740,26 +1775,26 @@ describe('control groups', () => {
             execPatch('const a = $cGroup("A")\n$cGroup("B", { ["group"]: a })'),
         ).toThrow('Control "B" at line 2 must be created by');
         // A quoted key is read the same way by both.
-        const result = exec(
+        const result = runPatch(
             'const a = $cGroup("A")\nout: $btn("x", $cGroup("B", { "group": a }))',
         );
         expect(result.buttons[0].group).toEqual(['A', 'B']);
     });
 
     test('a scanned group path that differs from evaluation is rejected', () => {
-        // Line 2 avoids the first-line wrapper column offset.
         const source = 'const a = $cGroup("A")\n$btn("x", a)';
-        const at = { column: 1, line: 2 };
-        expect(() =>
-            assertControlsPlaced(source, [
-                { group: ['A'], label: 'x', sourceLocation: at },
-            ]),
-        ).not.toThrow();
-        expect(() =>
-            assertControlsPlaced(source, [
-                { group: ['Z'], label: 'x', sourceLocation: at },
-            ]),
-        ).toThrow(
+        const { controls } = compiledPatch(source).runTable;
+        const sourceLocation = {
+            column: 1,
+            line: 2,
+            offset: source.indexOf('$btn'),
+        };
+        const place = (group: string[]) =>
+            assertControlsPlaced(controls, [
+                { group, label: 'x', sourceLocation },
+            ]);
+        expect(() => place(['A'])).not.toThrow();
+        expect(() => place(['Z'])).toThrow(
             'Control "x" at line 2 is in group "Z" when evaluated, but the Control panel would place it in "A"',
         );
     });
@@ -1792,18 +1827,17 @@ describe('buttons', () => {
 
     test('$btn creates a gate button backed by a low signal', () => {
         const source = 'out: $sine("c4").amp($adsr($btn("play")))';
-        const result = exec(source);
+        const result = runPatch(source);
         expect(result.buttons.length).toBe(1);
         expect(result.buttons[0]).toEqual({
             group: [],
             label: 'play',
             mode: 'gate',
             moduleId: '__button_play',
-            // V8 call-site columns are 1-based and carry the wrapper indent
-            // on line 1.
             sourceLocation: {
-                column: source.indexOf('$btn') + 1 + FIRST_LINE_COLUMN_OFFSET,
+                column: source.indexOf('$btn') + 1,
                 line: 1,
+                offset: source.indexOf('$btn'),
             },
             value: false,
         });
@@ -1828,7 +1862,7 @@ describe('buttons', () => {
     });
 
     test('button labels differing only in punctuation get distinct modules', () => {
-        const result = exec(`
+        const result = runPatch(`
             out: $btn("run fast")
             out2: $toggleBtn("run.fast", false)
         `);
@@ -1837,7 +1871,7 @@ describe('buttons', () => {
     });
 
     test('$toggleBtn initial true starts the signal high', () => {
-        const result = exec(
+        const result = runPatch(
             'out: $saw("c2").amp(\n    $toggleBtn("drone", true))',
         );
         expect(result.buttons[0]).toEqual({
@@ -1845,7 +1879,7 @@ describe('buttons', () => {
             label: 'drone',
             mode: 'toggle',
             moduleId: '__button_drone',
-            sourceLocation: { column: 5, line: 2 },
+            sourceLocation: { column: 5, line: 2, offset: 25 },
             value: true,
         });
         expect(signalSource(result.patch, '__button_drone')).toBe(5);
@@ -1864,7 +1898,7 @@ describe('buttons', () => {
     });
 
     test('$btn chains through .hold for fixed-length triggers', () => {
-        const result = exec(
+        const result = runPatch(
             'out: $sine("c4").amp($adsr($btn("hit").hold(0.2)))',
         );
         const holds = findModules(result.patch, '$hold');
@@ -1874,7 +1908,7 @@ describe('buttons', () => {
     });
 
     test('$btn result is re-rangeable via 2-arg .range()', () => {
-        const result = exec('out: $btn("mod").range(0, 1)');
+        const result = runPatch('out: $btn("mod").range(0, 1)');
         expect(result.buttons.length).toBe(1);
         const remaps = findModules(result.patch, '$remap');
         expect(remaps.length).toBe(1);
@@ -1970,8 +2004,7 @@ describe('built-in modules', () => {
 
     test('$input is as wide as the reported input device', () => {
         const rootInputWidth = (lanes: number | undefined): number => {
-            const patch = executePatchScript('out: $input[0]', schemas, {
-                ...DEFAULT_EXECUTION_OPTIONS,
+            const patch = runPatch('out: $input[0]', {
                 inputChannels: lanes,
             }).patch;
             const source = patch.modules.find((m) => m.id === 'ROOT_INPUT')!
@@ -1991,8 +2024,7 @@ describe('built-in modules', () => {
 
     test('$input pairs the device channels into stereo lanes', () => {
         const pairs = (lanes: number) => {
-            const patch = executePatchScript('out: $input', schemas, {
-                ...DEFAULT_EXECUTION_OPTIONS,
+            const patch = runPatch('out: $input', {
                 inputChannels: lanes,
             }).patch;
             const stereo = patch.modules.find(
@@ -2238,6 +2270,19 @@ describe('script execution environment', () => {
         );
     }, 15_000);
 
+    test.each([
+        ["var $input = $sine('c')\nout: $input", '$sine'],
+        ['var $sine = $saw\nout: $sine("c4")', '$saw'],
+    ])("a top-level var is the patch's own: %j", (source, played) => {
+        expect(heard(runPatch(source).patch, 'out')).toContain(played);
+    });
+
+    test('a patch runs in strict mode', () => {
+        expect(() => runPatch('undeclared = 1')).toThrow(
+            'undeclared is not defined (line 1)',
+        );
+    });
+
     test('a timeout spent mostly loading wavs blames the disk, not a loop', () => {
         const spinFor = (ms: number) => {
             const end = performance.now() + ms;
@@ -2246,21 +2291,10 @@ describe('script execution environment', () => {
             }
         };
         expect(() =>
-            executePatchScript("$wavMeta('/wavs/kick.wav')", schemas, {
-                ...DEFAULT_EXECUTION_OPTIONS,
+            runPatch("$wavMeta('/wavs/kick.wav')", {
                 loadWav: (path: string) => {
                     spinFor(10_000);
-                    return {
-                        bitDepth: 16,
-                        channels: 1,
-                        cuePoints: [],
-                        duration: 1,
-                        frameCount: 48_000,
-                        loops: [],
-                        mtime: 0,
-                        path,
-                        sampleRate: 48_000,
-                    };
+                    return loadWav(path);
                 },
             }),
         ).toThrow(/loading WAV files — loaded files stay cached/);
@@ -2286,7 +2320,7 @@ describe('script execution environment', () => {
     test('a factory passed directly to array pipe() is located at the pipe call site', () => {
         // The sandbox pipe installer's own `pipe` frame must never win the
         // stack scan — the module belongs to the user's `.pipe($mix)` line.
-        const result = exec(
+        const result = runPatch(
             'const xs = [440, 880].map((f) => $sine($hzToV(f)));\nout: xs.pipe($mix);',
         );
         const mix = findModules(result.patch, '$mix')[0];
@@ -2382,7 +2416,7 @@ describe('pipe vs direct call', () => {
 describe('$buffer()', () => {
     test('creates a buffer module and returns a buffer_ref', () => {
         expect(() =>
-            exec(`
+            runPatch(`
                 const buf = $buffer($sine("C4"), 0.5);
                 if (buf.type !== 'buffer_ref') {
                     throw new Error('expected type "buffer_ref", got ' + buf.type);
@@ -2405,13 +2439,9 @@ describe('$buffer()', () => {
     });
 
     test('rejects non-positive lengthSeconds', () => {
-        expect(() =>
-            executePatchScript(
-                '$buffer($sine("C4"), 0)',
-                schemas,
-                DEFAULT_EXECUTION_OPTIONS,
-            ),
-        ).toThrow(/lengthSeconds must be greater than 0/);
+        expect(() => runPatch('$buffer($sine("C4"), 0)')).toThrow(
+            /lengthSeconds must be greater than 0/,
+        );
     });
 
     test('passes config.id to the $buffer module', () => {
@@ -2576,7 +2606,7 @@ describe('$delay', () => {
 // ─── WAV paths / $sampler / $wavMeta ─────────────────────────────────────────
 
 describe('WAV paths and $wavMeta', () => {
-    const loadWav = (path: string) => ({
+    const loadKnownWav = (path: string) => ({
         channels: path === '/wavs/kick.wav' ? 1 : 2,
         frameCount: 1000,
         path,
@@ -2594,9 +2624,8 @@ describe('WAV paths and $wavMeta', () => {
     });
 
     function execWithWavs(source: string) {
-        return executePatchScript(source, schemas, {
-            ...DEFAULT_EXECUTION_OPTIONS,
-            loadWav,
+        return runPatch(source, {
+            loadWav: loadKnownWav,
         });
     }
 
@@ -2657,8 +2686,7 @@ describe('WAV paths and $wavMeta', () => {
 
     test('a load failure reaches the patch error', () => {
         expect(() =>
-            executePatchScript("out: $sampler('/wavs/snare.wav', 5)", schemas, {
-                ...DEFAULT_EXECUTION_OPTIONS,
+            runPatch("out: $sampler('/wavs/snare.wav', 5)", {
                 loadWav: (path: string) => {
                     throw new Error(`no file ${path} in the workspace folder`);
                 },
@@ -2721,7 +2749,7 @@ describe('WAV paths and $wavMeta', () => {
     });
 
     test('$wavMeta returns every field of the file', () => {
-        const result = executePatchScript(
+        const result = runPatch(
             `const m = $wavMeta('/wavs/loop.wav')
             if (JSON.stringify(m) !== ${JSON.stringify(
                 JSON.stringify({
@@ -2741,9 +2769,7 @@ describe('WAV paths and $wavMeta', () => {
                 }),
             )}) throw new Error('unexpected meta: ' + JSON.stringify(m))
             out: $sine(0)`,
-            schemas,
             {
-                ...DEFAULT_EXECUTION_OPTIONS,
                 loadWav: (path: string) => ({
                     channels: 1,
                     frameCount: 44100,
@@ -2776,26 +2802,8 @@ describe('WAV paths and $wavMeta', () => {
 // ─── $phase DSL helpers ──────────────────────────────────────────────────────
 
 describe('$phase helpers', () => {
-    const loadWav = (path: string) => ({
-        channels: 1,
-        frameCount: 2048,
-        path,
-        sampleRate: 48000,
-        duration: 2048 / 48000,
-        bitDepth: 16,
-        pitch: null,
-        playback: null,
-        bpm: null,
-        beats: null,
-        timeSignature: null,
-        loops: [],
-        cuePoints: [],
-        mtime: 1_700_000_000_000,
-    });
-
     function execWithWavs(source: string) {
-        return executePatchScript(source, schemas, {
-            ...DEFAULT_EXECUTION_OPTIONS,
+        return runPatch(source, {
             loadWav,
         });
     }
@@ -2971,56 +2979,77 @@ describe('$setLanes', () => {
 
 describe('error lines', () => {
     test('a syntax error names its line', () => {
-        expect(() => exec('const a = 1;\nconst b = ;\n')).toThrow(
+        expect(() => runPatch('const a = 1;\nconst b = ;\n')).toThrow(
             /\(line 2\)$/,
         );
     });
 
     test('a runtime error names the line that threw', () => {
-        expect(() => exec('const a = 1;\n\nnotDefined();\n')).toThrow(
+        expect(() => runPatch('const a = 1;\n\nnotDefined();\n')).toThrow(
             /notDefined is not defined \(line 3\)$/,
         );
     });
 
     test('a DSL function error names the line of the call', () => {
         expect(() =>
-            exec('const a = $sine("c4");\n\nout: $sine($hzToV(0));\n'),
+            runPatch('const a = $sine("c4");\n\nout: $sine($hzToV(0));\n'),
         ).toThrow(/Frequency must be positive.* \(line 3\)$/);
     });
 
     test('a message that already names its line is left as it is', () => {
-        expect(() => exec('const a = 1;\nout: $sine("60m");\n')).toThrow(
+        expect(() => runPatch('const a = 1;\nout: $sine("60m");\n')).toThrow(
             /^DSL execution error: \$sine at line 2: Invalid signal format$/,
         );
     });
 
     test.each([
-        'const a = 1;\nconst b = (',
-        'const a = 1;\nconst b = (\n',
-        'const a = 1;\nconst s = `abc',
-        'const a = 1;\nfunction f() {\n  return 1;\n',
-    ])(
-        'input that ends inside an open bracket names no line past the end: %j',
-        (source) => {
-            let message = '';
-            try {
-                exec(source);
-            } catch (error) {
-                message = (error as Error).message;
-            }
-            expect(message).toMatch(/^DSL execution error: /);
-            expect(message).not.toMatch(/\(line \d+\)/);
-        },
-    );
+        ['const a = 1;\nconst b = (', 'This statement is unfinished (line 2)'],
+        [
+            'const a = 1;\nfunction f() {\n  return 1;\n',
+            'This statement is unfinished (line 3)',
+        ],
+        [
+            "const s = 'abc\nconst b = 1\n",
+            'Unterminated string constant (line 1)',
+        ],
+        ["a: 1\nconst s = 'abc\nb: 1", 'Unterminated string constant (line 2)'],
+        ['/* abc\nconst b = 1\n', 'Unterminated comment'],
+        ['const a = 1;\nconst s = `abc', 'Unterminated template'],
+        ['const x: = 3', 'Unexpected token `=` (line 1)'],
+        ["out: $sine('c'))", 'Unexpected token `)` (line 1)'],
+        [
+            "function voice(note: string): any {\n  return $saw(note as any)\n}\nlead: voice('c3')\nout$2: $sine('c3'))",
+            'Unexpected token `)` (line 5)',
+        ],
+        [
+            "interface V { a: number }\nout: $sine('c3'",
+            'This statement is unfinished (line 2)',
+        ],
+        ['return := 1', '`:=` binds a name: write `name := value`. (line 1)'],
+        [
+            'let: 1',
+            '`let`: let cannot name a track, since a patch cannot read it as one (line 1)',
+        ],
+        [
+            "a: 1\nb: $'c e'",
+            "Patterns use backticks: write $`c e`, or call $('c e'). (line 2)",
+        ],
+        [
+            '$slider(name, 1, 0, 5)\nreturn',
+            '$slider() label (argument 1) must be a string literal (line 1)',
+        ],
+    ])('%j is refused in words that name the mistake', (source, message) => {
+        expect(runFailure(source)).toBe(`DSL execution error: ${message}`);
+    });
 
     test("a message that mentions a line of its own still gets the patch's line", () => {
         expect(() =>
-            exec('const a = 1;\n\n\n\nconst x = JSON.parse("{bad");\n'),
+            runPatch('const a = 1;\n\n\n\nconst x = JSON.parse("{bad");\n'),
         ).toThrow(/\(line 1 column 2\) \(line 5\)$/);
     });
 
     test('an error on the first line names line 1', () => {
-        expect(() => exec('throw new Error("boom");')).toThrow(
+        expect(() => runPatch('throw new Error("boom");')).toThrow(
             /boom \(line 1\)$/,
         );
     });

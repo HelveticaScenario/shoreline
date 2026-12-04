@@ -1,108 +1,100 @@
-import type { Options } from 'acorn';
-import { StrictShorelineParser } from './acornPlugin';
 import type {
     Comment,
-    Expression,
-    Identifier,
-    ParseResult,
+    LabeledStatement,
     Program,
     ShorelineDiagnostic,
-    Statement,
+    SourceSpan,
     TrackStatement,
-    TrackSuffix,
 } from './ast';
-import { parseLooseFallback } from './looseRecovery';
+import type { GrammarError } from './lenientPlugin';
+import { containsSpan } from './spans';
+import {
+    parseRecovering,
+    parseStrictly,
+    type BrokenStatement,
+} from './statementRecovery';
 import { parseTrackLabel } from './trackLabels';
 
-/** Promotes valid top-level labelled expressions into `TrackStatement` AST nodes. */
-function promoteTrackStatements(program: Program, source: string): void {
-    program.body = program.body.map((stmt): Statement => {
-        if (stmt.type !== 'LabeledStatement') {
-            return stmt;
-        }
-        const labelNode = stmt.label as Identifier | undefined;
-        const bodyStmt = stmt.body as Statement | undefined;
-        if (
-            !labelNode ||
-            labelNode.type !== 'Identifier' ||
-            !bodyStmt ||
-            bodyStmt.type !== 'ExpressionStatement'
-        ) {
-            return stmt;
-        }
-        const expr = bodyStmt.expression as Expression | undefined;
-        if (!expr || expr.type === 'SequenceExpression') {
-            return stmt;
-        }
-        const parsed = parseTrackLabel(labelNode.name);
-        if ('error' in parsed) {
-            return stmt;
-        }
+export type { BrokenStatement };
 
-        const labelStart = labelNode.start;
-        const labelEnd = labelNode.end;
-        const colonIdx = source.indexOf(':', labelEnd);
-        const colonEnd = colonIdx !== -1 ? colonIdx + 1 : labelEnd + 1;
-        const nameStart = labelStart + parsed.prefixLength;
-        const nameEnd = nameStart + parsed.name.length;
-
-        let suffix: TrackSuffix | null = null;
-        if (parsed.dollarStart !== -1) {
-            const dollarAbs = labelStart + parsed.dollarStart;
-            if (parsed.group !== null) {
-                suffix = {
-                    dollarStart: dollarAbs,
-                    end: labelEnd,
-                    kind: 'group',
-                    start: dollarAbs + 1,
-                    value: parsed.group,
-                };
-            } else {
-                suffix = {
-                    channel: parsed.channel,
-                    dollarStart: dollarAbs,
-                    end: labelEnd,
-                    kind: parsed.mono ? 'mono' : 'stereo',
-                    start: dollarAbs + 1,
-                    value: source.slice(dollarAbs + 1, labelEnd),
-                };
-            }
-        }
-
-        const trackStmt: TrackStatement = {
-            body: expr,
-            colonEnd,
-            end: stmt.end,
-            label: {
-                end: labelEnd,
-                raw: labelNode.name,
-                start: labelStart,
-            },
-            loc: stmt.loc,
-            name: {
-                displayName: parsed.displayName,
-                end: nameEnd,
-                start: nameStart,
-                value: parsed.name,
-            },
-            prefix: {
-                end: nameStart,
-                muted: parsed.state.mute,
-                soloed: parsed.state.solo,
-                start: labelStart,
-            },
-            range: stmt.range,
-            start: stmt.start,
-            suffix,
-            type: 'TrackStatement',
-        };
-        return trackStmt as unknown as Statement;
-    });
+export interface ParseResult {
+    source: string;
+    program: Program;
+    comments: Comment[];
+    diagnostics: ShorelineDiagnostic[];
+    /** In source order; empty when the whole patch parses. */
+    broken: readonly BrokenStatement[];
+    /** Whether any statement is broken. */
+    readonly recovered: boolean;
+    grammarErrors: readonly GrammarError[];
 }
 
-export interface ParseShorelineOptions {
-    /** Allow fallback to `acorn-loose` when strict parsing throws (default: true). */
+/** The broken text that `span` is in, if it is in any. */
+export function brokenAt(
+    { broken }: ParseResult,
+    span: SourceSpan,
+): BrokenStatement | undefined {
+    return broken.find((text) => containsSpan(text, span));
+}
+
+/** The track `statement` declares, or null if its label declares none. */
+function trackStatement(
+    statement: LabeledStatement,
+    source: string,
+): TrackStatement | null {
+    const { body, label } = statement;
+    const value = body.type === 'ExpressionStatement' ? body.expression : null;
+    if (
+        !value ||
+        (value.type === 'SequenceExpression' &&
+            value.extra?.parenStart === undefined) ||
+        // A label is one word, written without escapes.
+        source.slice(label.start, label.end) !== label.name
+    ) {
+        return null;
+    }
+    const parsed = parseTrackLabel(label.name);
+    if ('error' in parsed) {
+        return null;
+    }
+    const nameStart = label.start + parsed.prefixLength;
+    const nameEnd = nameStart + parsed.name.length;
+    return {
+        body: value,
+        colonEnd: source.indexOf(':', label.end) + 1,
+        end: statement.end,
+        label: {
+            end: label.end,
+            parsed,
+            raw: label.name,
+            start: label.start,
+        },
+        loc: statement.loc,
+        ...(statement.loose ? { loose: true } : {}),
+        name: { end: nameEnd, start: nameStart, value: parsed.name },
+        prefix: { end: nameStart, start: label.start },
+        range: statement.range,
+        start: statement.start,
+        suffix:
+            nameEnd < label.end ? { end: label.end, start: nameEnd + 1 } : null,
+        type: 'TrackStatement',
+    };
+}
+
+/** Makes a `TrackStatement` of each top-level label that declares a track. */
+function promoteTrackStatements(program: Program, source: string): void {
+    program.body = program.body.map((statement) =>
+        statement.type === 'LabeledStatement'
+            ? (trackStatement(statement, source) ?? statement)
+            : statement,
+    );
+}
+
+interface ParseShorelineOptions {
+    /** Read past statements that do not parse, rather than throw (default: true). */
     recover?: boolean;
+    /** Reuse and remember results by source text (default: true). */
+    cache?: boolean;
 }
 
 const PARSE_CACHE_LIMIT = 8;
@@ -124,7 +116,8 @@ export function parseShoreline(
     options?: ParseShorelineOptions,
 ): ParseResult {
     const recover = options?.recover ?? true;
-    if (recover) {
+    const cache = recover && (options?.cache ?? true);
+    if (cache) {
         const cached = parseCache.get(source);
         if (cached) {
             parseCache.delete(source);
@@ -133,81 +126,21 @@ export function parseShoreline(
         }
     }
 
-    const comments: Comment[] = [];
-    const acornOptions: Options = {
-        allowAwaitOutsideFunction: false,
-        allowHashBang: false,
-        allowImportExportEverywhere: false,
-        allowReturnOutsideFunction: false,
-        ecmaVersion: 'latest',
-        locations: true,
-        onComment: (block, text, start, end, startLoc, endLoc) => {
-            comments.push({
-                end,
-                loc:
-                    startLoc && endLoc
-                        ? { end: endLoc, start: startLoc }
-                        : undefined,
-                range: [start, end],
-                start,
-                type: block ? 'Block' : 'Line',
-                value: text,
-            });
-        },
-        ranges: true,
-        sourceType: 'module',
+    const { broken, comments, grammarErrors, program } = recover
+        ? parseRecovering(source)
+        : parseStrictly(source);
+    promoteTrackStatements(program, source);
+    const result: ParseResult = {
+        broken,
+        comments,
+        diagnostics: broken.map(({ diagnostic }) => diagnostic),
+        grammarErrors,
+        program,
+        recovered: broken.length > 0,
+        source,
     };
-
-    try {
-        const program = StrictShorelineParser.parse(
-            source,
-            acornOptions,
-        ) as unknown as Program;
-        program.comments = comments;
-        promoteTrackStatements(program, source);
-        const result: ParseResult = {
-            comments,
-            diagnostics: [],
-            program,
-            recovered: false,
-            source,
-        };
-        if (recover) {
-            cacheResult(source, result);
-        }
-        return result;
-    } catch (error) {
-        if (!recover) {
-            throw error;
-        }
-        const err = error as SyntaxError & {
-            pos?: number;
-            raisedAt?: number;
-        };
-        const pos = Math.max(0, Math.min(err.pos ?? 0, source.length));
-        const end = Math.max(
-            pos,
-            Math.min(err.raisedAt ?? pos + 1, source.length),
-        );
-        const diagnostic: ShorelineDiagnostic = {
-            code: 'SL1000',
-            end: end === pos && pos < source.length ? pos + 1 : end,
-            kind: 'syntax',
-            message: err.message.replace(/\s*\(\d+:\d+\)$/, ''),
-            severity: 'error',
-            start: pos,
-        };
-
-        const loose = parseLooseFallback(source);
-        promoteTrackStatements(loose.program, source);
-        const result: ParseResult = {
-            comments: loose.comments,
-            diagnostics: [diagnostic],
-            program: loose.program,
-            recovered: true,
-            source,
-        };
+    if (cache) {
         cacheResult(source, result);
-        return result;
     }
+    return result;
 }

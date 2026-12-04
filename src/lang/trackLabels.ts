@@ -1,3 +1,6 @@
+import { tokTypes } from 'acorn';
+import { isIdentifierText } from 'typescript-7/ast/scanner';
+
 export interface TrackState {
     mute: boolean;
     solo: boolean;
@@ -16,10 +19,6 @@ export interface TrackLabel {
     mono: boolean;
     /** The group track this track plays into instead of output channels. */
     group: string | null;
-    /** Offset in the label where the suffix's group name starts, or -1 if none. */
-    groupStart: number;
-    /** Offset of `$` in the label, or -1 if no suffix. */
-    dollarStart: number;
 }
 
 const MAX_STEREO_CHANNEL = 62;
@@ -27,6 +26,11 @@ const MAX_MONO_CHANNEL = 63;
 
 const FORMAT_HINT =
     "Track labels are name, _name (muted), S_name (soloed) or S__name (both), optionally followed by $channel, $channelm for a mono track, or $group for a group track's name, e.g. bass$2 or kick$drums";
+
+/** The message for the label `name` on a statement that is no value. */
+export function labelTargetMessage(name: string): string {
+    return `\`${name}\`: a track label goes before a signal or a $bus`;
+}
 
 /** Prefix length and state of `text`'s mute/solo prefix (`_`, `s_`/`S_`, `S__`/`_S_`). */
 export function splitTrackPrefix(
@@ -45,11 +49,22 @@ export function splitTrackPrefix(
     return [0, { mute: false, solo: false }];
 }
 
-const IDENTIFIER = /^\p{ID_Start}[\p{ID_Continue}\u200C\u200D]*$/u;
+/** Whether `text` is an identifier with no part that a label reads otherwise. */
+function isLabelWord(text: string): boolean {
+    return (
+        isIdentifierText(text) && !text.includes('$') && !text.startsWith('_')
+    );
+}
 
-const UNBINDABLE = new Set([
+const KEYWORDS: ReadonlySet<string> = new Set(
+    Object.values(tokTypes).flatMap(({ keyword }) => keyword ?? []),
+);
+
+/** Words that are identifiers in some code, but not where a patch reads one. */
+export const UNBINDABLE: ReadonlySet<string> = new Set([
     'arguments',
     'await',
+    'enum',
     'eval',
     'implements',
     'interface',
@@ -69,7 +84,7 @@ function reservedNameError(name: string): string | null {
     if (/^[sS]_/.test(name)) {
         return 'a track name cannot start with s_ or S_, which marks a soloed track';
     }
-    if (UNBINDABLE.has(name)) {
+    if (UNBINDABLE.has(name) || KEYWORDS.has(name)) {
         return `${name} cannot name a track, since a patch cannot read it as one`;
     }
     return null;
@@ -87,23 +102,32 @@ export function trackNameError(name: string): string | null {
         : `\`${name}\` is not a track name. A track name is one word that does not start with a digit or _, e.g. bass_line`;
 }
 
+/** The parts of a label's text, whether or not it is one. */
+export function labelParts(text: string): {
+    prefixLength: number;
+    state: TrackState;
+    name: string;
+    /** The text after the `$`, or null when there is none. */
+    suffix: string | null;
+} {
+    const [prefixLength, state] = splitTrackPrefix(text);
+    const [name, ...suffix] = text.slice(prefixLength).split('$');
+    return {
+        name,
+        prefixLength,
+        state,
+        suffix: suffix.length > 0 ? suffix.join('$') : null,
+    };
+}
+
 /** The track a label declares, or why the label declares none. */
 export function parseTrackLabel(text: string): TrackLabel | { error: string } {
-    const [prefixLength, state] = splitTrackPrefix(text);
-    const rest = text.slice(prefixLength);
-    const dollar = rest.indexOf('$');
-    const name = dollar === -1 ? rest : rest.slice(0, dollar);
-    const suffixText = dollar === -1 ? null : rest.slice(dollar + 1);
+    const { name, prefixLength, state, suffix: suffixText } = labelParts(text);
     const suffix = suffixText === null ? null : /^(\d+)(m?)$/.exec(suffixText);
     const group = suffixText !== null && !suffix ? suffixText : null;
     if (
-        name.length === 0 ||
-        name.startsWith('_') ||
-        !IDENTIFIER.test(name) ||
-        (group !== null &&
-            (!IDENTIFIER.test(group) ||
-                group.startsWith('_') ||
-                /^[sS]_/.test(group)))
+        !isLabelWord(name) ||
+        (group !== null && (!isLabelWord(group) || /^[sS]_/.test(group)))
     ) {
         return { error: `\`${text}\` is not a track label. ${FORMAT_HINT}` };
     }
@@ -122,9 +146,7 @@ export function parseTrackLabel(text: string): TrackLabel | { error: string } {
     return {
         channel,
         displayName: name.replace(/_/g, ' '),
-        dollarStart: dollar === -1 ? -1 : prefixLength + dollar,
         group,
-        groupStart: group === null ? -1 : prefixLength + dollar + 1,
         mono,
         name,
         prefixLength,

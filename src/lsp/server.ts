@@ -1,64 +1,122 @@
 import type { ModuleSchema } from '@modular/core';
-import type {
-    CodeActionParams,
-    CompletionItem,
-    CompletionParams,
-    DefinitionParams,
-    DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams,
-    DocumentFormattingParams,
-    DocumentHighlightParams,
-    DocumentSymbolParams,
-    HoverParams,
-    InlayHintParams,
-    PrepareRenameParams,
-    ReferenceParams,
-    RenameParams,
-    SignatureHelpParams,
+import {
+    ErrorCodes,
+    LSPErrorCodes,
+    ResponseError,
+    type DidChangeTextDocumentParams,
+    type DidCloseTextDocumentParams,
+    type DidOpenTextDocumentParams,
+    type InitializeResult,
 } from 'vscode-languageserver-protocol';
+import type { CompileResult } from '@shoreline/lang';
 import type { DocsIndex } from '../shared/dsl/docsIndex';
-import { handleCompletion, handleCompletionResolve } from './completions';
+import {
+    FORMAT_STATEMENT_REQUEST,
+    type TypeCheckerState,
+} from '../shared/languageTooling';
+import { createCheckerAccess } from './checker';
+import { ClientSession, type LspTransport } from './clientSession';
+import { CODE_ACTION_CAPABILITIES, handleCodeAction } from './codeActions';
+import {
+    COMPLETION_CAPABILITIES,
+    handleCompletion,
+    handleCompletionResolve,
+} from './completions';
+import { handleDiagnostic } from './diagnostics';
 import { DocRewriter } from './docRewriter';
 import { DocumentStore } from './documentStore';
-import { formatShorelineText } from './lspHelpers';
+import { handleFormatStatement, handleFormatting } from './formatting';
+import { handleHover, handleSignatureHelp } from './hover';
+import { handleInlayHint } from './inlayHints';
 import {
+    NAVIGATION_CAPABILITIES,
     handleDefinition,
     handleDocumentHighlight,
-    handleDocumentSymbol,
-    handleHover,
+    handleImplementation,
     handleReferences,
-    handleSignatureHelp,
+    handleTypeDefinition,
 } from './navigation';
+import {
+    handleDocumentSymbol,
+    handleFoldingRange,
+    handleSelectionRange,
+} from './outline';
 import type {
     CompileForRuntimeRequest,
-    CompileForRuntimeResponse,
-    LspStatusState,
-    RunOutputHintRecord,
-    ShorelineLspSettings,
+    RunRecords,
     WorkspaceAssetEntry,
 } from './protocol';
-import { handlePrepareRename, handleRename } from './rename';
-import { compilePatchForRuntime } from './runtimeCompiler';
 import {
-    handleCodeAction,
-    handleDiagnostic,
-    handleFormatting,
-    handleInlayHint,
-} from './serverHandlers';
+    resolvePrettierOptions,
+    type ResolvedPrettierOptions,
+} from '../shared/dsl/prettierOptions';
+import {
+    RENAME_CAPABILITIES,
+    handlePrepareRename,
+    handleRename,
+} from './rename';
+import { compilePatchForRuntime } from './runtimeCompiler';
+import type { RequestContext, ServerServices } from './serverServices';
 import { SessionDirectory } from './sessionDir';
-import { TscBridge, type JsonRpcMessage } from './tscBridge';
-
-export interface LspTransport {
-    onMessage(handler: (msg: JsonRpcMessage) => void): void;
-    send(msg: JsonRpcMessage): void;
-}
+import { TscBridge } from './tscBridge';
 
 export interface ShorelineLspServerOptions {
     sessionDir?: string;
     tscExecutablePath?: string;
-    onStatus?: (state: LspStatusState, message?: string) => void;
+    onStatus?: (state: TypeCheckerState, message?: string) => void;
+    /** The client sent `exit`, after `shutdown` or without it. */
+    onExit?: (afterShutdown: boolean) => void;
 }
+
+/** A handler of one LSP method, whose params the method fixes. */
+type RequestHandler = (ctx: RequestContext, params: any) => Promise<unknown>;
+
+const REQUEST_HANDLERS: Readonly<Record<string, RequestHandler>> = {
+    'completionItem/resolve': handleCompletionResolve,
+    [FORMAT_STATEMENT_REQUEST]: handleFormatStatement,
+    'textDocument/codeAction': handleCodeAction,
+    'textDocument/completion': handleCompletion,
+    'textDocument/definition': handleDefinition,
+    'textDocument/diagnostic': handleDiagnostic,
+    'textDocument/documentHighlight': handleDocumentHighlight,
+    'textDocument/documentSymbol': handleDocumentSymbol,
+    'textDocument/foldingRange': handleFoldingRange,
+    'textDocument/formatting': handleFormatting,
+    'textDocument/hover': handleHover,
+    'textDocument/implementation': handleImplementation,
+    'textDocument/inlayHint': handleInlayHint,
+    'textDocument/prepareRename': handlePrepareRename,
+    'textDocument/references': handleReferences,
+    'textDocument/rename': handleRename,
+    'textDocument/selectionRange': handleSelectionRange,
+    'textDocument/signatureHelp': handleSignatureHelp,
+    'textDocument/typeDefinition': handleTypeDefinition,
+};
+
+/** What a docs example answers; the rest of a patch's features leave it alone. */
+const DOCS_EXAMPLE_METHODS: ReadonlySet<string> = new Set([
+    'textDocument/definition',
+    'textDocument/diagnostic',
+    'textDocument/hover',
+]);
+
+const INITIALIZE_RESULT: InitializeResult = {
+    capabilities: {
+        ...CODE_ACTION_CAPABILITIES,
+        ...COMPLETION_CAPABILITIES,
+        ...NAVIGATION_CAPABILITIES,
+        ...RENAME_CAPABILITIES,
+        diagnosticProvider: {
+            interFileDependencies: false,
+            workspaceDiagnostics: false,
+        },
+        documentFormattingProvider: true,
+        inlayHintProvider: true,
+        positionEncoding: 'utf-16',
+        textDocumentSync: { change: 2, openClose: true },
+    },
+    serverInfo: { name: 'shoreline-lsp', version: '1.0.0' },
+};
 
 /**
  * Shoreline Language Server (`shoreline-lsp`): speaks standard LSP 3.17 to the
@@ -70,230 +128,158 @@ export class ShorelineLspServer {
     readonly bridge: TscBridge;
     private readonly docRewriter = new DocRewriter();
     private readonly docs: DocumentStore;
+    private readonly services: ServerServices;
 
-    private transport: LspTransport | null = null;
-    private serverNextId = 100_000;
-    private readonly inFlight = new Map<string | number, AbortController>();
+    private session: ClientSession | null = null;
 
     private schemas: readonly ModuleSchema[] = [];
-    private midiDevices: readonly string[] = [];
+    private midiInputs: readonly string[] = [];
     private assets: readonly WorkspaceAssetEntry[] = [];
-    private runResults = new Map<string, readonly RunOutputHintRecord[]>();
-    private settings: ShorelineLspSettings = {
-        printWidth: 60,
-        semi: false,
-        shorelineQuoteStyle: 'single',
-        shorelineWetSameLine: true,
-        tabWidth: 2,
-        trailingComma: 'all',
-    };
+    private readonly runRecords = new Map<string, RunRecords>();
+    /** The opening of each patch that its last run compiled. */
+    private readonly runOpenings = new Map<string, symbol>();
+    private hadClient = false;
+    private settings = resolvePrettierOptions();
 
-    constructor(options: ShorelineLspServerOptions = {}) {
+    constructor(private readonly options: ShorelineLspServerOptions = {}) {
         this.sessionDir = new SessionDirectory(options.sessionDir);
         this.bridge = new TscBridge({
+            beforeSpawn: () => this.sessionDir.restore(),
             executablePath: options.tscExecutablePath,
-            onRecovered: () => {
-                this.sendClientRequest('workspace/diagnostic/refresh', null);
-                this.sendClientRequest('workspace/inlayHint/refresh', null);
-            },
+            onRecovered: () => this.refreshClient(),
             onStatus: options.onStatus,
             rootDir: this.sessionDir.paths.root,
             rootUri: this.sessionDir.paths.rootUri,
         });
         this.docs = new DocumentStore(this.sessionDir, this.bridge);
+        this.services = {
+            bridge: this.bridge,
+            checker: createCheckerAccess(this.bridge, this.docs),
+            docRewriter: this.docRewriter,
+            docs: this.docs,
+            getAssets: () => this.assets,
+            getMidiInputs: () => this.midiInputs,
+            getRunRecords: (uri) => {
+                this.dropLostRunRecords(uri);
+                return this.runRecords.get(uri) ?? null;
+            },
+            getSchemas: () => this.schemas,
+            getSettings: () => this.settings,
+            paths: this.sessionDir.paths,
+        };
     }
 
+    /** Serves a client over `transport`, in place of the one before it. */
     attachTransport(transport: LspTransport): void {
-        this.transport = transport;
-        transport.onMessage((msg) => {
-            void this.handleMessage(msg);
+        this.session?.close();
+        const session = new ClientSession(transport, {
+            ended: () => this.forgetClient(),
+            exited: (afterShutdown) => this.options.onExit?.(afterShutdown),
+            notification: (method, params) =>
+                this.handleNotification(method, params),
+            request: (method, params, signal) =>
+                this.handleRequest(method, params, signal),
         });
+        this.session = session;
     }
 
-    async updateDeclarations(
+    private forgetClient(): void {
+        this.hadClient = true;
+        this.docs.closeAll();
+        this.runRecords.clear();
+    }
+
+    updateDeclarations(
         libSource: string,
         docsIndex: DocsIndex,
         schemas: readonly ModuleSchema[],
-    ): Promise<void> {
+    ): void {
         this.schemas = schemas;
-        this.sessionDir.updateDeclarations(libSource, docsIndex);
+        this.sessionDir.updateDeclarations(libSource);
         this.docRewriter.update({ docsIndex, libSource, schemas });
-        await this.bridge.notifyFileChanged(this.sessionDir.paths.libUri);
-        this.sendClientRequest('workspace/diagnostic/refresh', null);
+        this.bridge.notifyFileChanged(this.sessionDir.paths.libUri);
+        this.refreshClient();
     }
 
-    updateMidiDevices(devices: readonly string[]): void {
-        this.midiDevices = devices;
+    updateMidiInputs(inputs: readonly string[]): void {
+        this.midiInputs = inputs;
     }
 
     updateAssets(assets: readonly WorkspaceAssetEntry[]): void {
         this.assets = assets;
     }
 
-    updateRunResults(
-        uri: string,
-        records: readonly RunOutputHintRecord[],
-    ): void {
-        this.runResults.set(uri, records);
-        this.sendClientRequest('workspace/inlayHint/refresh', null);
-    }
-
-    updateSettings(settings: ShorelineLspSettings): void {
-        this.settings = { ...this.settings, ...settings };
-    }
-
-    async compileForRuntime(
-        req: CompileForRuntimeRequest,
-    ): Promise<CompileForRuntimeResponse> {
-        return compilePatchForRuntime(this.docs, this.bridge, req);
-    }
-
-    private sendClientRequest(method: string, params: unknown): void {
-        this.transport?.send({
-            id: this.serverNextId++,
-            jsonrpc: '2.0',
-            method,
-            params,
-        });
-    }
-
-    private async handleMessage(msg: JsonRpcMessage): Promise<void> {
-        if (!msg.method) {
+    updateRunRecords(records: RunRecords): void {
+        if (!this.mayBeOfOpenText(records.uri)) {
             return;
         }
-        if (msg.method === '$/cancelRequest') {
-            const cancelId = (msg.params as { id?: string | number })?.id;
-            if (cancelId !== undefined) {
-                this.inFlight.get(cancelId)?.abort();
-                this.inFlight.delete(cancelId);
-            }
-            return;
-        }
-        if (msg.id === undefined || msg.id === null) {
-            try {
-                await this.handleNotification(msg.method, msg.params);
-            } catch {
-                // Notifications never reply.
-            }
-            return;
-        }
+        this.runRecords.set(records.uri, records);
+        this.dropLostRunRecords(records.uri);
+        this.session?.request('workspace/inlayHint/refresh');
+    }
 
-        const reqId = msg.id;
-        const controller = new AbortController();
-        this.inFlight.set(reqId, controller);
-        try {
-            const result = await this.handleRequest(
-                msg.method,
-                msg.params,
-                controller.signal,
-            );
-            this.transport?.send({
-                id: reqId,
-                jsonrpc: '2.0',
-                result: result === undefined ? null : result,
-            });
-        } catch (err) {
-            const e = err as Error & { code?: number };
-            this.transport?.send({
-                error: {
-                    code: e.code ?? -32603,
-                    message: e.message ?? String(err),
-                },
-                id: reqId,
-                jsonrpc: '2.0',
-            });
-        } finally {
-            this.inFlight.delete(reqId);
+    /** Replaces every setting. */
+    updateSettings(settings: ResolvedPrettierOptions): void {
+        this.settings = settings;
+    }
+
+    compileForRuntime(req: CompileForRuntimeRequest): Promise<CompileResult> {
+        const opening = req.uri && this.docs.get(req.uri)?.opening;
+        if (req.uri && opening) {
+            this.runOpenings.set(req.uri, opening);
+        }
+        return compilePatchForRuntime(this.services, req);
+    }
+
+    /**
+     * Whether a run of `uri` that ends now can be of the text open there.
+     * Versions start over with each opening, so they do not tell.
+     */
+    private mayBeOfOpenText(uri: string): boolean {
+        const opening = this.docs.get(uri)?.opening;
+        const ofRun = this.runOpenings.get(uri);
+        if (opening && ofRun) {
+            return opening === ofRun;
+        }
+        // Main sends the last run to a new server before a patch opens there.
+        return opening !== undefined || (!ofRun && !this.hadClient);
+    }
+
+    private refreshClient(): void {
+        this.session?.request('workspace/diagnostic/refresh');
+        this.session?.request('workspace/inlayHint/refresh');
+    }
+
+    /** Drops the records of a run whose text an open document is too far from. */
+    private dropLostRunRecords(uri: string): void {
+        const records = this.runRecords.get(uri);
+        if (
+            records &&
+            this.docs.get(uri) &&
+            !this.docs.canFollow(uri, records.version)
+        ) {
+            this.runRecords.delete(uri);
         }
     }
 
-    private async handleNotification(
-        method: string,
-        params: unknown,
-    ): Promise<void> {
+    private handleNotification(method: string, params: unknown): void {
         switch (method) {
-            case 'initialized':
-                await this.bridge.start();
+            case 'textDocument/didOpen': {
+                const p = params as DidOpenTextDocumentParams;
+                this.docs.onDidOpen(p);
+                this.dropLostRunRecords(p.textDocument.uri);
                 return;
-            case 'exit':
-                await this.dispose();
-                return;
-            case 'textDocument/didOpen':
-                await this.docs.onDidOpen(params as DidOpenTextDocumentParams);
-                return;
+            }
             case 'textDocument/didChange':
-                await this.docs.onDidChange(
-                    params as DidChangeTextDocumentParams,
-                );
+                this.docs.onDidChange(params as DidChangeTextDocumentParams);
                 return;
             case 'textDocument/didClose': {
                 const p = params as DidCloseTextDocumentParams;
-                this.runResults.delete(p.textDocument.uri);
-                await this.docs.onDidClose(p);
-                return;
-            }
-            case 'shoreline/configure': {
-                const cfg = params as {
-                    libSource?: string;
-                    docsIndex?: DocsIndex;
-                    schemas?: readonly ModuleSchema[];
-                    midiDevices?: readonly string[];
-                    assets?: readonly WorkspaceAssetEntry[];
-                    settings?: ShorelineLspSettings;
-                };
-                if (cfg.settings) {
-                    this.updateSettings(cfg.settings);
-                }
-                if (cfg.midiDevices) {
-                    this.updateMidiDevices(cfg.midiDevices);
-                }
-                if (cfg.assets) {
-                    this.updateAssets(cfg.assets);
-                }
-                if (cfg.libSource !== undefined) {
-                    await this.updateDeclarations(
-                        cfg.libSource,
-                        cfg.docsIndex ?? { bySymbol: {}, entries: [] },
-                        cfg.schemas ?? [],
-                    );
-                }
-                return;
-            }
-            case 'shoreline/runResults': {
-                const p = params as {
-                    uri: string;
-                    records: readonly RunOutputHintRecord[];
-                };
-                this.updateRunResults(p.uri, p.records);
+                this.runRecords.delete(p.textDocument.uri);
+                this.docs.onDidClose(p);
                 return;
             }
         }
-    }
-
-    private navDeps() {
-        return {
-            bridge: this.bridge,
-            docRewriter: this.docRewriter,
-            docs: this.docs,
-            getQuoteStyle: () => this.settings.shorelineQuoteStyle ?? 'single',
-            libUri: this.sessionDir.paths.libUri,
-        };
-    }
-
-    private compDeps() {
-        return {
-            ...this.navDeps(),
-            getAssets: () => this.assets,
-            getMidiDevices: () => this.midiDevices,
-        };
-    }
-
-    private renameDeps() {
-        return {
-            bridge: this.bridge,
-            docs: this.docs,
-            libPath: this.sessionDir.paths.libPath,
-        };
     }
 
     private async handleRequest(
@@ -301,180 +287,60 @@ export class ShorelineLspServer {
         params: unknown,
         signal: AbortSignal,
     ): Promise<unknown> {
-        switch (method) {
-            case 'initialize':
-                await this.bridge.start();
-                return {
-                    capabilities: {
-                        codeActionProvider: {
-                            codeActionKinds: [
-                                'quickfix',
-                                'refactor.extract.constant',
-                                'refactor.extract.function',
-                                'refactor.inline.variable',
-                            ],
-                        },
-                        completionProvider: {
-                            resolveProvider: true,
-                            triggerCharacters: ['.', '"', "'", '/', '$', '#'],
-                        },
-                        definitionProvider: true,
-                        diagnosticProvider: {
-                            interFileDependencies: false,
-                            workspaceDiagnostics: false,
-                        },
-                        documentFormattingProvider: true,
-                        documentHighlightProvider: true,
-                        documentSymbolProvider: true,
-                        hoverProvider: true,
-                        inlayHintProvider: true,
-                        positionEncoding: 'utf-16',
-                        referencesProvider: true,
-                        renameProvider: { prepareProvider: true },
-                        signatureHelpProvider: {
-                            triggerCharacters: ['(', ','],
-                        },
-                        textDocumentSync: { change: 2, openClose: true },
-                    },
-                    serverInfo: { name: 'shoreline-lsp', version: '1.0.0' },
-                };
-            case 'shutdown':
-                await this.dispose();
-                return null;
-            case 'textDocument/diagnostic':
-                return this.onDiagnostic(
-                    params as { textDocument: { uri: string } },
-                    signal,
-                );
-            case 'textDocument/completion':
-                return handleCompletion(
-                    this.compDeps(),
-                    params as CompletionParams,
-                    signal,
-                );
-            case 'completionItem/resolve':
-                return handleCompletionResolve(
-                    this.compDeps(),
-                    params as CompletionItem,
-                    signal,
-                );
-            case 'textDocument/hover':
-                return handleHover(
-                    this.navDeps(),
-                    params as HoverParams,
-                    signal,
-                );
-            case 'textDocument/signatureHelp':
-                return handleSignatureHelp(
-                    this.navDeps(),
-                    params as SignatureHelpParams,
-                    signal,
-                );
-            case 'textDocument/definition':
-                return handleDefinition(
-                    this.navDeps(),
-                    params as DefinitionParams,
-                    signal,
-                );
-            case 'textDocument/references':
-                return handleReferences(
-                    this.navDeps(),
-                    params as ReferenceParams,
-                    signal,
-                );
-            case 'textDocument/documentHighlight':
-                return handleDocumentHighlight(
-                    this.navDeps(),
-                    params as DocumentHighlightParams,
-                    signal,
-                );
-            case 'textDocument/documentSymbol':
-                return handleDocumentSymbol(
-                    this.navDeps(),
-                    params as DocumentSymbolParams,
-                    signal,
-                );
-            case 'textDocument/prepareRename':
-                return handlePrepareRename(
-                    this.renameDeps(),
-                    params as PrepareRenameParams,
-                    signal,
-                );
-            case 'textDocument/rename':
-                return handleRename(
-                    this.renameDeps(),
-                    params as RenameParams,
-                    signal,
-                );
-            case 'textDocument/codeAction':
-                return this.onCodeAction(params as CodeActionParams);
-            case 'textDocument/inlayHint':
-                return this.onInlayHint(params as InlayHintParams);
-            case 'textDocument/formatting':
-                return this.onFormatting(params as DocumentFormattingParams);
-            case 'shoreline/formatText': {
-                const p = params as {
-                    text: string;
-                    settings?: ShorelineLspSettings;
-                };
-                return {
-                    text: await formatShorelineText(p.text, {
-                        ...this.settings,
-                        ...p.settings,
-                    }),
-                };
-            }
-            case 'shoreline/compileForRuntime':
-                return this.compileForRuntime(
-                    params as CompileForRuntimeRequest,
-                );
-            default: {
-                const err = new Error(
-                    `Method not found: ${method}`,
-                ) as Error & {
-                    code?: number;
-                };
-                err.code = -32601;
-                throw err;
-            }
+        if (method === 'initialize') {
+            // Syntax errors and formatting work while the type checker starts,
+            // and without it, so no client waits for it here.
+            this.bridge.start().catch(() => {});
+            return INITIALIZE_RESULT;
         }
+        const handler = Object.hasOwn(REQUEST_HANDLERS, method)
+            ? REQUEST_HANDLERS[method]
+            : undefined;
+        if (!handler) {
+            throw new ResponseError(
+                ErrorCodes.MethodNotFound,
+                `Method not found: ${method}`,
+            );
+        }
+        const run = () => handler({ services: this.services, signal }, params);
+        const uri = (params as { textDocument?: { uri: string } } | null)
+            ?.textDocument?.uri;
+        if (uri === undefined) {
+            return run();
+        }
+        const doc = this.docs.get(uri);
+        if (doc?.isDocsExample && !DOCS_EXAMPLE_METHODS.has(method)) {
+            return null;
+        }
+        return this.runOnOneText(uri, run);
     }
 
-    private handlerDeps() {
-        return {
-            bridge: this.bridge,
-            docs: this.docs,
-            getRunResults: (uri: string) => this.runResults.get(uri) ?? [],
-            getSchemas: () => this.schemas,
-            getSettings: () => this.settings,
-            libPath: this.sessionDir.paths.libPath,
-        };
-    }
-
-    private onDiagnostic(
-        params: { textDocument: { uri: string } },
-        signal: AbortSignal,
-    ) {
-        return handleDiagnostic(this.handlerDeps(), params, signal);
-    }
-
-    private onCodeAction(params: CodeActionParams) {
-        return handleCodeAction(this.handlerDeps(), params);
-    }
-
-    private onInlayHint(params: InlayHintParams) {
-        return handleInlayHint(this.handlerDeps(), params);
-    }
-
-    private onFormatting(params: DocumentFormattingParams) {
-        return handleFormatting(this.handlerDeps(), params);
+    /**
+     * What `run` answers about `uri`. The answer's positions are in the text
+     * `run` began with, so it rejects with ContentModified when that changed.
+     */
+    private async runOnOneText(
+        uri: string,
+        run: () => Promise<unknown>,
+    ): Promise<unknown> {
+        const doc = this.docs.get(uri);
+        const release = this.docs.hold(uri);
+        const [answer] = await Promise.allSettled([run()]);
+        release();
+        if (this.docs.get(uri) !== doc) {
+            throw new ResponseError(
+                LSPErrorCodes.ContentModified,
+                `${uri} changed`,
+            );
+        }
+        if (answer.status === 'rejected') {
+            throw answer.reason;
+        }
+        return answer.value;
     }
 
     async dispose(): Promise<void> {
-        for (const ctrl of this.inFlight.values()) {
-            ctrl.abort();
-        }
-        this.inFlight.clear();
+        this.session?.close();
         await this.bridge.dispose();
         this.sessionDir.cleanup();
     }

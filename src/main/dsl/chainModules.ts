@@ -9,6 +9,7 @@
  */
 
 import { carrySignalRoot } from './signalRoots';
+import { ModuleTree, moduleTree } from './moduleTree';
 import { outputSetOf } from './outputResolution';
 import type { ProcessedModuleSchema } from './paramsSchema';
 import { qualifiesForChain } from './paramsSchema';
@@ -31,12 +32,6 @@ export interface ChainTarget {
     hostOf(receiver: unknown): ChainHost | undefined;
     /** What a chain call on a receiver without a host returns. */
     empty(): unknown;
-}
-
-/** The chain paths below one namespace segment. */
-interface ChainNode {
-    leaves: Set<string>;
-    children: Map<string, ChainNode>;
 }
 
 const DRY = new WeakMap<object, unknown>();
@@ -80,7 +75,9 @@ export interface ChainInstaller {
 }
 
 export function createChainInstaller(target: ChainTarget): ChainInstaller {
-    const root: ChainNode = { children: new Map(), leaves: new Set() };
+    const paths = new Set<string>();
+    /** Each chain path, by its segments. */
+    let tree = new ModuleTree<string>();
     const installed = new Set<string>();
 
     const call = (receiver: unknown, path: string, args: unknown[]) => {
@@ -93,30 +90,29 @@ export function createChainInstaller(target: ChainTarget): ChainInstaller {
         return result;
     };
 
-    const namespace = (
+    /** What `receiver` has at `entry` of the tree. */
+    const member = (
         receiver: unknown,
-        node: ChainNode,
-        path: string,
-    ): unknown =>
+        entry: string | ModuleTree<string> | undefined,
+    ): unknown => {
+        if (typeof entry === 'string') {
+            return (...args: unknown[]) => call(receiver, entry, args);
+        }
         // Unknown names and symbols read as undefined, so `then` and
         // iterator probes stay inert.
-        new Proxy(
-            {},
-            {
-                get: (_target, prop) => {
-                    if (typeof prop !== 'string') {
-                        return undefined;
-                    }
-                    const next = `${path}.${prop}`;
-                    if (node.leaves.has(prop)) {
-                        return (...args: unknown[]) =>
-                            call(receiver, next, args);
-                    }
-                    const child = node.children.get(prop);
-                    return child ? namespace(receiver, child, next) : undefined;
+        return (
+            entry &&
+            new Proxy(
+                {},
+                {
+                    get: (_target, prop) =>
+                        typeof prop === 'string'
+                            ? member(receiver, entry.get(prop))
+                            : undefined,
                 },
-            },
+            )
         );
+    };
 
     const define = (name: string, descriptor: PropertyDescriptor): void => {
         if (installed.has(name)) {
@@ -150,32 +146,21 @@ export function createChainInstaller(target: ChainTarget): ChainInstaller {
         addMethod,
         addModules(schemas) {
             for (const schema of schemas) {
-                if (!qualifiesForChain(schema)) {
-                    continue;
+                if (qualifiesForChain(schema)) {
+                    paths.add(schema.name.slice(1));
                 }
-                const segments = schema.name.slice(1).split('.');
-                const leaf = segments.pop()!;
-                if (segments.length === 0) {
-                    addMethod(leaf);
-                    continue;
+            }
+            tree = moduleTree([...paths].map((path) => [path, path]));
+            for (const [name, entry] of tree) {
+                if (entry instanceof ModuleTree) {
+                    define(name, {
+                        get(this: unknown) {
+                            return member(this, tree.get(name));
+                        },
+                    });
+                } else {
+                    addMethod(name);
                 }
-                let node = root;
-                for (const segment of segments) {
-                    let child = node.children.get(segment);
-                    if (!child) {
-                        child = { children: new Map(), leaves: new Set() };
-                        node.children.set(segment, child);
-                    }
-                    node = child;
-                }
-                node.leaves.add(leaf);
-                const [head] = segments;
-                const headNode = root.children.get(head)!;
-                define(head, {
-                    get(this: unknown) {
-                        return namespace(this, headNode, head);
-                    },
-                });
             }
         },
     };

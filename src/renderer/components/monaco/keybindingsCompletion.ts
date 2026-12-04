@@ -4,10 +4,10 @@
  * from its command registry), and `when` values complete to context keys
  * (VS Code sources these from `RawContextKey.all()`).
  *
- * VS Code drives `command` from a JSON schema and `when` from a dedicated
- * provider; Shoreline unifies both into one Monaco completion provider scoped
- * to the keybindings buffer, which keeps the two sources of suggestions in
- * one place and avoids fighting the existing config.json schema registration.
+ * One completion provider scoped to the keybindings buffer gives both: the
+ * command ids depend on what is registered when the user asks, which the
+ * buffer's JSON schema cannot follow. The schema (see `jsonBuffers`) completes
+ * the property names.
  *
  * Command ids are offered in VS Code's vocabulary: each internal dispatch id is
  * rewritten to its `authoringId` (see `vscodeKeys`), so a user completes (and
@@ -23,9 +23,7 @@ import { CONTEXT_KEY_INFO } from '../../keybindings/contextKeyInfo';
 import { authoringId } from '../../keybindings/vscodeKeys';
 
 export type KeybindingCompletion =
-    | { kind: 'command'; word: string }
-    | { kind: 'when'; word: string }
-    | null;
+    { kind: 'command'; word: string } | { kind: 'when'; word: string } | null;
 
 /**
  * Classify the cursor position from the text before it on the current line:

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../../executor';
+import { runPatch } from '../../__tests__/runPatch';
 import { exec } from './videoExec';
 
 describe('$v media sources', () => {
@@ -161,15 +160,9 @@ describe('$v media sources', () => {
 
         it('names a file the workspace does not have', () => {
             expect(() =>
-                executePatchScript(
-                    `$v.image('/missing.png');`,
-                    schemas as never,
-                    {
-                        mediaExists: () => false,
-                        sampleRate: 48_000,
-                        workspaceRoot: '/workspace',
-                    },
-                ),
+                runPatch(`$v.image('/missing.png');`, {
+                    mediaExists: () => false,
+                }),
             ).toThrow(
                 /\$v\.image: no file "\/missing\.png" in the workspace folder/,
             );

@@ -1,11 +1,13 @@
 import type { PrettierConfig, QuoteStyle } from '../ipcTypes';
 
 export const DEFAULT_PRETTIER_OPTIONS = {
+    bracketSpacing: true,
     printWidth: 60,
     quotes: 'single' as QuoteStyle,
     semi: false,
     tabWidth: 2,
     trailingComma: 'all' as const,
+    useTabs: false,
     wetOnSameLine: true,
 };
 
@@ -34,16 +36,3 @@ export function resolvePrettierOptions(userConfig: PrettierConfig = {}) {
 }
 
 export type ResolvedPrettierOptions = ReturnType<typeof resolvePrettierOptions>;
-
-/** Converts user Prettier config into `shoreline-lsp` settings keys. */
-export function toLspPrettierSettings(userConfig: PrettierConfig = {}) {
-    const resolved = resolvePrettierOptions(userConfig);
-    return {
-        printWidth: resolved.printWidth,
-        semi: resolved.semi,
-        shorelineQuoteStyle: resolved.quotes,
-        shorelineWetSameLine: resolved.wetOnSameLine,
-        tabWidth: resolved.tabWidth,
-        trailingComma: resolved.trailingComma,
-    };
-}

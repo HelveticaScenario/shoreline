@@ -6,7 +6,7 @@ import type {
     PianorollColor,
     PianorollConfig,
 } from '../../shared/dsl/pianorollTypes';
-import { parseSliderValue } from '../../shared/dsl/sliderUnits';
+import { tryParseSliderValue } from '../../shared/dsl/sliderUnits';
 import { PIANOROLL_OPTIONS } from '../../shared/dsl/trackOptions';
 
 /** The settings of a `.pianoroll()` config, checked where it is called. */
@@ -25,17 +25,13 @@ const TAKES = `${CONFIG_KEYS.slice(0, -1).join(', ')} and ${CONFIG_KEYS.at(-1)}`
 const RANGE_ORDER = "pianoroll range is two notes, lowest first: ['c3', 'c5']";
 
 function semitoneOf(value: unknown): number {
-    const wrong = new Error(
-        `pianoroll range takes notes like 'c3' or V/Oct volts, got ${JSON.stringify(value)}`,
-    );
-    if (typeof value !== 'number' && typeof value !== 'string') {
-        throw wrong;
+    const parsed = tryParseSliderValue(value);
+    if (!parsed) {
+        throw new Error(
+            `pianoroll range takes notes like 'c3' or V/Oct volts, got ${JSON.stringify(value)}`,
+        );
     }
-    try {
-        return Math.round(parseSliderValue(value).volts * 12);
-    } catch {
-        throw wrong;
-    }
+    return Math.round(parsed.volts * 12);
 }
 
 /** Check a `.pianoroll()` config, throwing on anything it does not take. */

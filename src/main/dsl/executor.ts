@@ -1,31 +1,28 @@
-import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
-import type { SpanMapSegment } from 'typescript-7/ast';
 import {
-    LineIndex,
-    lowerShoreline,
-    parseShoreline,
-    parseTrackLabel,
-    type TrackCallSpan,
+    PatchPositions,
+    type CompiledPatch,
+    type ResolvedInterpolation,
 } from '@shoreline/lang';
 import {
     DSLContext,
     hz,
     note,
-    setActiveSpanRegistry,
-    setDSLWrapperLineOffset,
-    captureSourceLocation,
     deriveLaneCountChecked,
     spreadNoteLiterals,
 } from './factories';
-import { errorSourceLocation, lineSuffix } from './captureSourceLocation';
+import {
+    captureSourceLocation,
+    errorSourceLocation,
+    lineSuffix,
+    setRunningPatch,
+} from './captureSourceLocation';
 import type {
     AnyCollection,
     BufferOutputRef,
     Signal,
     PolySignal,
-    SourceLocation,
     Collection,
     CollectionWithRange,
 } from './GraphBuilder';
@@ -45,10 +42,7 @@ import type { ChainFunction } from './chainModules';
 import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
-import { analyzeSourceSpans } from './analyzeSource';
-import type { CallSiteSpanRegistry } from './analyzeSource';
-import type { InterpolationResolutionMap } from '../../shared/dsl/spanTypes';
-import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
+import type { SourceLocationInfo } from '../../shared/ipcTypes';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
@@ -62,7 +56,7 @@ import { assertControlsPlaced } from './controlPlacement';
 import type { ModuleChannelsRecord } from '../../shared/dsl/channels';
 import type { OutputResolutionRecord } from '../../shared/dsl/outputResolutionRule';
 import { $, $arrange } from './miniNotation';
-import { DELAY_SITE, SUPER_SITE } from './signalSiteTables';
+import { DELAY_SITE, SUPER_SITE } from '../../shared/dsl/signalSites';
 import { dslModules } from '../../shared/dsl/dslModuleDocs';
 import { chainNames } from '../../shared/dsl/referenceDocs';
 import { outputSetOf } from './outputResolution';
@@ -79,8 +73,7 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import { type RuntimeTrackEntry, trackLabelProgram } from './trackLabelRuntime';
-import { messageAsPatch, PatchPositions, readAsPatch } from './patchPositions';
+import { installTracks } from './trackLabelRuntime';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -96,15 +89,15 @@ export interface DSLExecutionResult {
     /** The generated patch graph */
     patch: PatchGraph;
     /** Map from module ID to source location in DSL code */
-    sourceLocationMap: Map<string, SourceLocation>;
-    /** Interpolation resolution map for template literal const redirects */
-    interpolationResolutions: InterpolationResolutionMap;
+    sourceLocationMap: Map<string, SourceLocationInfo>;
+    /** The named values of each template, by the template's `start:end` */
+    interpolationResolutions: Record<string, ResolvedInterpolation[]>;
     /** Slider definitions created by $slider() DSL function calls */
     sliders: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
     buttons: ButtonDefinition[];
-    /** Full call expression spans for DSL methods (.scope(), $slider(), etc.) */
-    callSiteSpans: CallSiteSpanRegistry;
+    /** The line each call ends on, by its offset in the patch */
+    callEndLines: Record<number, number>;
     /** Inline panels of the EQs showing one */
     eqPanels: EqPanelDef[];
     /** One piano roll per `.pianoroll()` call */
@@ -204,14 +197,6 @@ export interface DSLExecutionOptions {
     loadMediaAudio?: (path: string) => LoadedWav | null;
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
-    /** Precompiled runtime bundle from `shoreline-lsp`'s `compileForRuntime`. */
-    compiled?: {
-        jsCode: string;
-        loweredCode: string;
-        segments: readonly SpanMapSegment[];
-        trackCallSpans: readonly TrackCallSpan[];
-        sourceMapText?: string;
-    };
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -230,125 +215,22 @@ if (typeof Array.prototype.pipe !== 'function') {
     });
 }
 
-/**
- * Strips TypeScript type annotations in place when running synchronously
- * without `shoreline-lsp` precompilation. Top-level `return` is rejected.
- */
-function patchJavaScript(loweredCode: string): string {
-    return stripTypeScriptTypes(loweredCode);
-}
-
 /** The forms in which DSL errors name their own line. */
 const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
 
 /**
- * Execute a DSL script and return the resulting PatchGraph with source locations.
- * The patch runs as the JavaScript its lowered bindings mean, and every
- * position the result and its errors report is read back as the patch's own.
+ * Runs a compiled patch and returns the resulting PatchGraph with source
+ * locations. Every position the result and its errors report is in the patch's
+ * own text.
  */
 export function executePatchScript(
-    source: string,
+    compiled: CompiledPatch,
     schemas: ModuleSchema[],
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
-    const parsed = parseShoreline(source, { recover: true });
-    const lines = new LineIndex(source);
-    const lowered = lowerShoreline(parsed, 'runtime');
+    const { jsCode, runTable, trackCallSpans } = compiled;
+    const positions = new PatchPositions(compiled);
 
-    // Prefer specific Shoreline semantic diagnostics (SL1001..SL1003, e.g.
-    // `let: 1` as a reserved track name) over a generic SL1000 syntax fallback.
-    const semanticRefused = lowered.diagnostics.find(
-        (d) => d.code !== 'SL1000',
-    );
-    if (semanticRefused) {
-        const line = lines.positionAt(semanticRefused.start).line + 1;
-        throw new Error(
-            `DSL execution error: ${semanticRefused.message}${lineSuffix({ line })}`,
-        );
-    }
-    if (parsed.recovered && parsed.diagnostics.length > 0) {
-        const first = parsed.diagnostics[0];
-        const cleanMessage = first.message.replace(/\s*\(\d+:\d+\)$/, '');
-        const line =
-            first.start < source.trimEnd().length &&
-            !/^Unterminated\b/.test(cleanMessage)
-                ? lines.positionAt(first.start).line + 1
-                : undefined;
-        throw new Error(
-            `DSL execution error: ${cleanMessage}${lineSuffix(line ? { line } : undefined)}`,
-        );
-    }
-    const [refused] = lowered.diagnostics;
-    if (refused) {
-        const line = lines.positionAt(refused.start).line + 1;
-        throw new Error(
-            `DSL execution error: ${refused.message}${lineSuffix({ line })}`,
-        );
-    }
-
-    const compiled = options.compiled;
-    const loweredCode = compiled ? compiled.loweredCode : lowered.code;
-    const segments = compiled ? compiled.segments : lowered.segments;
-    const trackCallSpans = compiled
-        ? compiled.trackCallSpans
-        : lowered.trackCallSpans;
-
-    let jsCode: string;
-    if (compiled) {
-        jsCode = compiled.jsCode;
-    } else {
-        try {
-            jsCode = patchJavaScript(loweredCode);
-        } catch (error) {
-            throw new Error(
-                `DSL execution error: ${(error as Error).message}`,
-                { cause: error },
-            );
-        }
-    }
-
-    const tracks: RuntimeTrackEntry[] = [];
-    for (let i = 0; i < trackCallSpans.length; i++) {
-        const span = trackCallSpans[i];
-        const rawLabel = source.slice(span.labelStart, span.labelEnd);
-        const parsedLabel = parseTrackLabel(rawLabel);
-        if (!('error' in parsedLabel)) {
-            tracks.push({ span, track: parsedLabel });
-        }
-    }
-
-    const positions = new PatchPositions({
-        jsCode,
-        loweredCode,
-        originalSource: source,
-        segments,
-        sourceMapText: compiled?.sourceMapText,
-        trackCallSpans,
-    });
-    try {
-        return readAsPatch(
-            runPatchText(jsCode, tracks, positions, schemas, options),
-            positions,
-        );
-    } catch (error) {
-        if (error instanceof Error) {
-            error.message = messageAsPatch(error.message, positions);
-        }
-        throw error;
-    }
-}
-
-/**
- * Run `source`, a patch's runnable JS body, whose labels declare `tracks`;
- * every position the result reports is in that text.
- */
-function runPatchText(
-    source: string,
-    tracks: readonly RuntimeTrackEntry[],
-    positions: PatchPositions,
-    schemas: ModuleSchema[],
-    options: DSLExecutionOptions,
-): DSLExecutionResult {
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
     const context = new DSLContext(schemas);
@@ -1131,34 +1013,16 @@ function runPatchText(
 
     // Console.log(dslGlobals);
 
-    // Build the script body - count wrapper lines for source mapping.
-    // Stack-trace line numbers are relative to the compiled vm script: the
-    // template literal's leading newline, the 'use strict' line, and the
-    // IIFE opener put user code at line 4 in stack traces.
-    const wrapperLineCount = 3;
-    setDSLWrapperLineOffset(wrapperLineCount);
+    // The patch is the body of a strict function, so its `var`s and functions
+    // are its own names, like its `const`s. It starts a line, so its columns are
+    // V8's.
+    const scriptBody = `'use strict'; (function () {
+${jsCode}
+})();`;
+    const wrapperLines = 1;
 
-    // Analyze source code to extract argument spans before execution
-    // The registry maps call-site keys (line:column) to argument span info
-    const {
-        registry: spanRegistry,
-        interpolationResolutions,
-        callSiteSpans,
-    } = analyzeSourceSpans(source, schemas);
-    setActiveSpanRegistry(spanRegistry);
-    setActiveInterpolationResolutions(interpolationResolutions);
+    setRunningPatch({ positions, wrapperLines });
     setActiveCycleFactory($cycle);
-
-    const trackLabels = trackLabelProgram(tracks, positions);
-
-    // Block-scoped strict script: top-level `const`/`let` stay isolated,
-    // top-level `return` is illegal, and user code starts on line 4 column 5.
-    const scriptBody = `
-    'use strict';
-    {
-    ${source}
-    }
-  `;
 
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of
@@ -1181,7 +1045,7 @@ function runPatchText(
             enumerable: true,
             get: readStereoInput,
         });
-        trackLabels.install(sandbox, builder);
+        installTracks(sandbox, builder, trackCallSpans, positions);
         // The sandbox is its own realm: array literals in the patch script use
         // the sandbox's Array.prototype, so pipe() must be installed there too
         // (mirroring the host-side installation above). The explicit filename
@@ -1199,7 +1063,7 @@ function runPatchText(
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
-        assertControlsPlaced(source, [
+        assertControlsPlaced(runTable.controls, [
             ...controls.sliders,
             ...controls.buttons,
             ...controls.groups,
@@ -1224,10 +1088,17 @@ function runPatchText(
 
         return {
             buttons: controls.buttons,
-            callSiteSpans,
+            callEndLines: Object.fromEntries(
+                runTable.calls.map(({ anchor, endLine }) => [anchor, endLine]),
+            ),
             eqPanels: resultBuilder.getEqPanels(),
             keyframesPanels: resultBuilder.getKeyframesPanels(),
-            interpolationResolutions,
+            interpolationResolutions: Object.fromEntries(
+                runTable.interpolations.map(({ parts, span }) => [
+                    `${span.start}:${span.end}`,
+                    parts,
+                ]),
+            ),
             moduleChannels: resultBuilder.moduleChannelRecords,
             outputResolutions: resultBuilder.outputResolver.records,
             patch,
@@ -1265,16 +1136,9 @@ function runPatchText(
                 ? (error as { message: string }).message
                 : null;
         if (message !== null) {
-            // A position past the patch's last line is the wrapper's closing
-            // line, where V8 reports input that ends inside an open bracket.
-            const location = errorSourceLocation(error);
-            const inSource =
-                location && location.line <= source.split('\n').length
-                    ? location
-                    : undefined;
             const located = DSL_LINE_TEXT.test(message)
                 ? message
-                : message + lineSuffix(inSource);
+                : message + lineSuffix(errorSourceLocation(error));
             throw new Error(`DSL execution error: ${located}`, {
                 cause: error,
             });
@@ -1283,10 +1147,7 @@ function runPatchText(
     } finally {
         // The spans are baked into module state via ARGUMENT_SPANS_KEY, and
         // patterns play only while the script runs.
-        setActiveSpanRegistry(null);
+        setRunningPatch(null);
         setActiveCycleFactory(null);
-        // NOTE: Do NOT clear interpolation resolutions here. They are read
-        // Asynchronously by moduleStateTracking during decoration polling and
-        // Must persist until the next execution replaces them.
     }
 }

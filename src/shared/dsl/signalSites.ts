@@ -1,6 +1,6 @@
 /**
- * Shared types for module call-site input classes, channel behaviour, and
- * collection chain methods.
+ * What module calls and the chain methods of collections read at each call
+ * site, and the channels they give.
  */
 import type { AssetArguments } from './assetArguments';
 import type { Channels } from './channels';
@@ -27,16 +27,28 @@ export interface ModuleSiteInfo {
  * What a global gives: its channels, or `collection` for a builder whose
  * lanes are its arguments (`$c`).
  */
-export type GlobalChannels = Channels | 'collection';
+type GlobalChannels = Channels | 'collection';
 
 /**
  * Methods on an output or collection that read it, and the signals among
  * their arguments, as `cv`. Each lists the fields of its options object that
  * read another class.
  */
-export type ChainMethods = Readonly<
+type ChainMethods = Readonly<
     Record<string, Readonly<Record<string, OutputClass>>>
 >;
+
+/**
+ * `pipe` and `pipeMix` are absent: they run user code, whose own calls are
+ * separate call sites.
+ */
+export const CHAIN_METHODS: ChainMethods = {
+    pianoroll: { gate: 'gate' },
+    range: {},
+    scope: {},
+    track: {},
+    wet: {},
+};
 
 /**
  * Chain methods that read no single output of their receiver: `scope` draws
@@ -48,21 +60,70 @@ export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set([
     'pianoroll',
 ]);
 
+/** A module the DSL builds from others; its docs say whether it chains. */
+export type BuiltSiteInfo = Omit<ModuleSiteInfo, 'chainable'>;
+
+/** `$delay(input, time, { feedback })`. */
+export const DELAY_SITE: BuiltSiteInfo = {
+    buffers: [],
+    monoOutputs: [],
+    folds: [],
+    inputs: { feedback: 'cv', input: 'cv', time: 'cv' },
+    positional: ['input', 'time'],
+    stereo: 'lift',
+};
+
+/** `$super(freq, cb, { detune, width })`: a stereo unison stack of `cb`'s voice. */
+export const SUPER_SITE: BuiltSiteInfo = {
+    buffers: [],
+    folds: [],
+    inputs: { detune: 'cv', freq: 'cv', width: 'cv' },
+    monoOutputs: [],
+    positional: ['freq', 'cb'],
+    stereo: 'stereo',
+};
+
+/** `$cross(count, playhead, range)`: keyframes of constants, played by `playhead`. */
+export const CROSS_SITE: ModuleSiteInfo = {
+    buffers: [],
+    chainable: false,
+    folds: [],
+    inputs: { playhead: 'cv' },
+    monoOutputs: [],
+    positional: ['count', 'playhead', 'range', 'curve'],
+    stereo: 'lift',
+};
+
+/** Members of a type, by its qualified name, that are mono whatever the value they hang off carries. */
+export const MONO_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+    // A tap's controls follow the track's fader, pan and mute, not its audio.
+    TrackTap: ['active', 'level', 'panning'],
+    VideoFile: ['_playhead'],
+};
+
 /**
- * Everything about the DSL's call-site input classes and channels; plain data.
+ * The globals that are signals or make them without being a module call.
+ * Patterns and panel controls are mono; `$input` pairs device channels.
  */
+export const GLOBAL_CHANNELS: Readonly<Record<string, GlobalChannels>> = {
+    $: 'mono',
+    $arrange: 'mono',
+    $btn: 'mono',
+    $c: 'collection',
+    $clock: 'mono',
+    $input: 'stereo',
+    $inputMono: 'mono',
+    $r: 'collection',
+    $slider: 'mono',
+    $toggleBtn: 'mono',
+};
+
+/** What module schemas say of the DSL's calls. */
 export interface SignalSiteTables {
     /** Outputs of each root type, keyed by its qualified type name. */
     roots: Record<string, ResolvableOutput[]>;
     /** Module calls, keyed by dotted call name (`$tr808.kick`). */
     modules: Record<string, ModuleSiteInfo>;
-    chainMethods: ChainMethods;
-    /** DSL globals that are, or make, signals other than module calls. */
-    globals: Record<string, GlobalChannels>;
-    /** Qualified type names of values that are always mono, such as patterns. */
-    monoTypes: string[];
-    /** Members that are mono on a value of each qualified type name. */
-    monoMembers: Record<string, string[]>;
     /** The file kind of each positional argument of the calls that take files. */
     assets: AssetArguments;
 }

@@ -4,9 +4,58 @@ import {
     SpanMapKind,
     type SpanMapSegment,
 } from 'typescript-7/ast';
+import { NAME_PART } from './nodeQueries';
 
 export const SL_TRACK_FN = '__sl_track';
+/** Names the type of an inline binding's value, keeping literal types. */
+export const SL_BIND_FN = '__sl_bind';
 export const SL_TAP_TYPE = '__SlTap';
+/** The value a track of each kind has at the least. */
+export const SL_BUS_TYPE = '__SlBus';
+export const SL_GROUP_TYPE = '__SlGroup';
+export const SL_TRACK_TYPE = '__SlTrack';
+export const SL_RETURN_TYPE = '__SlReturn';
+export const SL_MEMBER_TYPE = '__SlMember';
+
+const GENERATED_VALUE_NAME = /^__sl_/;
+const GENERATED_NAME = /^__(?:sl_|Sl)/;
+const TRACK_VALUE_NAME = /^__sl_t(\d+)$/;
+
+/** What the generated names are to a patch. */
+export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
+    [SL_BUS_TYPE, 'BusSignal'],
+    [SL_GROUP_TYPE, 'GroupSignal'],
+    [SL_MEMBER_TYPE, 'Collection'],
+    [SL_RETURN_TYPE, 'Collection'],
+    [SL_TAP_TYPE, 'TrackTap'],
+    [SL_TRACK_TYPE, 'Collection'],
+    [SL_BIND_FN, ':='],
+    [SL_TRACK_FN, 'track'],
+]);
+
+/** Each name in a text that only lowered code has. */
+export const GENERATED_NAMES = /(?<![\w$])__(?:sl_|Sl)[\w$]*/g;
+
+/** The variable that lowered code puts the value of track `index` in. */
+export function trackValueName(index: number): string {
+    return `__sl_t${index}`;
+}
+
+/** The index of the track whose value is in the variable `name`, if any. */
+export function trackOfValueName(name: string): number | null {
+    const index = TRACK_VALUE_NAME.exec(name)?.[1];
+    return index === undefined ? null : Number(index);
+}
+
+/** Whether lowered code can declare a value named `name`. */
+export function isGeneratedValueName(name: string): boolean {
+    return GENERATED_VALUE_NAME.test(name);
+}
+
+/** Whether lowered code can declare a value or a type named `name`. */
+export function isGeneratedName(name: string): boolean {
+    return GENERATED_NAME.test(name);
+}
 
 /**
  * Internal ambient declarations loaded by `shoreline-lsp`'s project alongside
@@ -14,36 +63,53 @@ export const SL_TAP_TYPE = '__SlTap';
  */
 export const SHORELINE_PRELUDE_DTS = `export {};
 declare global {
-    interface __SlTrackOptions {
-        muted: boolean;
-        soloed: boolean;
-        channel?: number;
-        mono?: boolean;
-        group?: unknown;
-    }
     /** @internal */
-    function ${SL_TRACK_FN}<T>(
-        index: number,
-        name: string,
-        opts: __SlTrackOptions,
-        value: T,
-    ): T;
+    function ${SL_TRACK_FN}<T>(index: number, value: T): T;
     /** @internal */
-    type ${SL_TAP_TYPE}<T> = 0 extends 1 & T
+    function ${SL_BIND_FN}<
+        T extends
+            string | number | boolean | bigint | symbol | null | undefined | object,
+    >(value: T): T;
+    /** @internal */
+    function ${SL_BIND_FN}<T>(value: T): T;
+    /**
+     * A value with an error in it is of any type. Only in a tuple does it leave
+     * the track its own type.
+     * @internal
+     */
+    type ${SL_TAP_TYPE}<T> = [unknown] extends [T]
         ? TrackTap
         : [T] extends [BusRooted | Track<BusRooted>]
           ? BusTap
           : [T] extends [GroupRooted | Track<GroupRooted>]
             ? GroupTap
             : TrackTap;
+    /** @internal */
+    type ${SL_BUS_TYPE} = BusRooted;
+    /** @internal */
+    type ${SL_GROUP_TYPE} = GroupRooted;
+    /** @internal */
+    type ${SL_TRACK_TYPE} = Collection;
+    /** @internal */
+    type ${SL_RETURN_TYPE}<F> = F extends (...args: never) => infer R ? R : any;
+    /** @internal */
+    type ${SL_MEMBER_TYPE}<T, K> = K extends keyof T ? T[K] : any;
 }
 `;
+
+/** What the checker answers at a `:=` name's generated declaration. */
+export const LET_DECL_FEATURES =
+    SpanMapFeature.Definition |
+    SpanMapFeature.References |
+    SpanMapFeature.DocumentHighlights |
+    SpanMapFeature.Rename |
+    SpanMapFeature.DocumentSymbols;
 
 export class SpanEmitter {
     code = '';
     readonly segments: SpanMapSegment[] = [];
 
-    constructor(private readonly source: string) {}
+    constructor(readonly source: string) {}
 
     writeSynthetic(text: string): void {
         if (text.length > 0) {
@@ -111,31 +177,57 @@ export class SpanEmitter {
     }
 }
 
+/** A span map that can read the patch it maps from. */
+export class PatchSpanMap extends SpanMap {
+    constructor(
+        segments: readonly SpanMapSegment[],
+        readonly source: string,
+    ) {
+        super(segments);
+    }
+}
+
+/** A name, or the `.` a member name goes after, up to the end of the text. */
+const NAME_OR_DOT = new RegExp(String.raw`(?:${NAME_PART}|(?<!\.\.)\.)$`, 'u');
+
 /**
  * Maps an original UTF-16 offset to the best virtual offset for `feature`.
- * Prefers a segment strictly containing `originalOffset` over a preceding
- * segment that merely ends at `originalOffset`.
+ * Where generated text separates two segments that meet at the offset, the
+ * name that ends there is meant, or else the text that starts there.
  */
 export function projectOriginalPosition(
-    spanMap: SpanMap,
+    spanMap: PatchSpanMap,
     originalOffset: number,
     feature: SpanMapFeature,
 ): number | null {
-    const interior = spanMap.segments.find(
+    const segments = spanMap.segments.filter(
         (seg) =>
             ((seg.features as number) & (feature as number)) ===
-                (feature as number) &&
+            (feature as number),
+    );
+    const following = segments.find(
+        (seg) =>
             seg.originalStart <= originalOffset &&
             originalOffset < seg.originalEnd,
     );
-    if (interior) {
-        return interior.kind === SpanMapKind.Verbatim
-            ? interior.virtualStart + (originalOffset - interior.originalStart)
-            : interior.virtualStart;
+    if (following && following.originalStart < originalOffset) {
+        return following.kind === SpanMapKind.Verbatim
+            ? following.virtualStart +
+                  (originalOffset - following.originalStart)
+            : following.virtualStart;
     }
-    const candidates = spanMap.originalToVirtualPositions(
-        originalOffset,
-        feature,
-    );
-    return candidates.length > 0 ? candidates[0].position : null;
+    const ending = segments.find((seg) => seg.originalEnd === originalOffset);
+    if (
+        ending &&
+        (!following ||
+            NAME_OR_DOT.test(
+                spanMap.source.slice(
+                    Math.max(0, originalOffset - 3),
+                    originalOffset,
+                ),
+            ))
+    ) {
+        return ending.virtualEnd;
+    }
+    return following?.virtualStart ?? null;
 }

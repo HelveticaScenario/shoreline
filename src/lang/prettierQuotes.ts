@@ -1,28 +1,15 @@
-import { isNode, type ShorelineNode } from './ast';
+import type { QuoteStyle } from '../shared/ipcTypes';
+import { openNode, type BaseNode } from './nodeBase';
 
-const NON_CHILD_KEYS = new Set([
-    'comments',
-    'extra',
-    'innerComments',
-    'leadingComments',
-    'loc',
-    'range',
-    'tokens',
-    'trailingComments',
-]);
-
-const KEYED_TYPES = new Set([
-    'ClassAccessorProperty',
-    'ClassMethod',
-    'ClassPrivateProperty',
-    'ClassProperty',
-    'MethodDefinition',
-    'ObjectMethod',
-    'ObjectProperty',
-    'Property',
-    'PropertyDefinition',
-    'TSPropertySignature',
-    'TSMethodSignature',
+/** The key that holds the name of each node whose name may be quoted or not. */
+const NAME_KEYS: ReadonlyMap<string, string> = new Map([
+    ['MethodDefinition', 'key'],
+    ['Property', 'key'],
+    ['PropertyDefinition', 'key'],
+    ['TSAbstractMethodDefinition', 'key'],
+    ['TSEnumMember', 'id'],
+    ['TSMethodSignature', 'key'],
+    ['TSPropertySignature', 'key'],
 ]);
 
 const MODULE_SOURCE_TYPES = new Set([
@@ -32,28 +19,54 @@ const MODULE_SOURCE_TYPES = new Set([
     'ImportExpression',
 ]);
 
-const MODULE_NAME_TYPES = new Set([
-    'ExportNamespaceSpecifier',
+/** Nodes whose every string must be quoted. */
+const QUOTED_TYPES = new Set([
     'ExportSpecifier',
     'ImportAttribute',
     'ImportSpecifier',
+    'TSExternalModuleReference',
+    'TSImportType',
+    'TSLiteralType',
 ]);
 
-function requiresQuotedString(parent: ShorelineNode, key: string): boolean {
-    if (KEYED_TYPES.has(parent.type)) {
-        return key === 'key' && !parent.computed;
-    }
+/**
+ * Whether the expression at `key` of `parent` is a whole statement or a whole
+ * track, where a template literal would tag the line before it or a quoted
+ * string would read as a directive.
+ */
+export function standsAlone(parent: BaseNode, key: string): boolean {
+    return (
+        (parent.type === 'ExpressionStatement' && key === 'expression') ||
+        (parent.type === 'TrackStatement' && key === 'body')
+    );
+}
+
+/** Whether what is at `key` of `parent` is its name, quoted or not. */
+export function isPlainName(parent: BaseNode, key: string): boolean {
+    return NAME_KEYS.get(parent.type) === key && !openNode(parent).computed;
+}
+
+/** Whether a string at `key` of `parent` must stay a quoted string. */
+export function requiresQuotedString(parent: BaseNode, key: string): boolean {
     if (MODULE_SOURCE_TYPES.has(parent.type)) {
-        return key === 'source';
-    }
-    if (parent.type === 'ExpressionStatement' && key === 'expression') {
-        return true;
+        return key === 'source' || key === 'exported';
     }
     return (
-        MODULE_NAME_TYPES.has(parent.type) ||
-        parent.type === 'JSXAttribute' ||
-        parent.type === 'TSLiteralType'
+        isPlainName(parent, key) ||
+        (parent.type === 'TSModuleDeclaration' && key === 'id') ||
+        QUOTED_TYPES.has(parent.type) ||
+        standsAlone(parent, key)
     );
+}
+
+/** Escapes a quoted string's body for a template literal. */
+export function templateBody(quotedBody: string): string {
+    return quotedBody.replace(/\\[\s\S]|`|\$\{/g, (match) => {
+        if (match === "\\'" || match === '\\"') {
+            return match[1];
+        }
+        return match === '`' || match === '${' ? `\\${match}` : match;
+    });
 }
 
 /**
@@ -61,121 +74,64 @@ function requiresQuotedString(parent: ShorelineNode, key: string): boolean {
  * if it contains legacy octal or `\8`/`\9` escapes forbidden in templates.
  */
 export function quotedToTemplateBody(quotedBody: string): string | null {
-    let out = '';
-    for (let i = 0; i < quotedBody.length; i++) {
-        const ch = quotedBody[i];
-        if (ch === '\\') {
-            const next = quotedBody[i + 1];
-            if (
-                /[1-9]/.test(next) ||
-                (next === '0' && /\d/.test(quotedBody[i + 2] ?? ''))
-            ) {
-                return null;
-            }
-            out += next === "'" || next === '"' ? next : ch + next;
-            i++;
-        } else if (ch === '`') {
-            out += '\\`';
-        } else if (ch === '$' && quotedBody[i + 1] === '{') {
-            out += '\\$';
-        } else {
-            out += ch;
+    for (const [escape] of quotedBody.matchAll(/\\(?:0\d|[\s\S])/g)) {
+        if (/[1-9]$|0\d/.test(escape)) {
+            return null;
         }
     }
-    return out;
+    return templateBody(quotedBody);
 }
 
-function literalToTemplate(node: ShorelineNode): ShorelineNode | null {
-    if (typeof node.value !== 'string' || typeof node.raw !== 'string') {
-        return null;
+/**
+ * A string between quotes: `body` as written between `from`, or between
+ * neither quote, with the escapes its own quote needs. The quote is the
+ * style's own, or the other one when that needs fewer escapes.
+ */
+export function quotedString(
+    body: string,
+    from: string | null,
+    quotes: QuoteStyle,
+): string {
+    const preferred = quotes === 'double' ? '"' : "'";
+    const alternate = preferred === "'" ? '"' : "'";
+    const count = (q: string) => body.split(q).length - 1;
+    const quote = count(preferred) > count(alternate) ? alternate : preferred;
+    if (from === quote) {
+        return `${quote}${body}${quote}`;
     }
-    const body = quotedToTemplateBody(node.raw.slice(1, -1));
-    if (body === null) {
-        return null;
-    }
-    return {
-        end: node.end,
-        expressions: [],
-        loc: node.loc,
-        quasis: [
-            {
-                end: node.end - 1,
-                start: node.start + 1,
-                tail: true,
-                type: 'TemplateElement',
-                value: { cooked: node.value, raw: body },
-            },
-        ],
-        range: [node.start, node.end],
-        start: node.start,
-        type: 'TemplateLiteral',
-    };
+    const inner = body.replace(
+        /\\([\s\S])|(["'])/g,
+        (escape, escaped: string | undefined, bare: string | undefined) => {
+            if (escaped === '"' || escaped === "'") {
+                return escaped === quote ? escape : escaped;
+            }
+            return bare === quote ? `\\${bare}` : escape;
+        },
+    );
+    return `${quote}${inner}${quote}`;
 }
 
-function templateToLiteral(
-    node: ShorelineNode,
-    parent: ShorelineNode,
-): ShorelineNode | null {
-    const expressions = node.expressions as unknown[];
+/**
+ * The quoted string that a plain template literal at `key` of `parent`, whose
+ * text is `body`, is written as; null when it stays a template.
+ */
+export function templateToQuoted(
+    body: string,
+    parent: BaseNode,
+    key: string,
+    quotes: QuoteStyle,
+): string | null {
     if (
-        !Array.isArray(expressions) ||
-        expressions.length > 0 ||
+        quotes === 'backtick' ||
         parent.type === 'TaggedTemplateExpression' ||
-        parent.type === 'ExpressionStatement'
+        standsAlone(parent, key) ||
+        /[\n\r\u2028\u2029]/.test(body) ||
+        quotedToTemplateBody(body) === null
     ) {
         return null;
     }
-    const [quasi] = node.quasis as {
-        value: { cooked: string | null; raw: string };
-    }[];
-    const { cooked, raw } = quasi.value;
-    if (cooked === null || /[\n\r\u2028\u2029]/.test(raw)) {
-        return null;
-    }
-    const body = raw.replace(/\\([\s\S])/g, (escape, ch: string) =>
+    const plain = body.replace(/\\([\s\S])/g, (escape, ch: string) =>
         ch === '`' || ch === '$' ? ch : escape,
     );
-    return {
-        end: node.end,
-        loc: node.loc,
-        range: [node.start, node.end],
-        raw: `"${body}"`,
-        start: node.start,
-        type: 'Literal',
-        value: cooked,
-    };
-}
-
-export function rewriteQuotes(node: ShorelineNode, toBackticks: boolean): void {
-    for (const key of Object.keys(node)) {
-        if (NON_CHILD_KEYS.has(key)) {
-            continue;
-        }
-        const value = node[key];
-        const children = Array.isArray(value) ? value : [value];
-        children.forEach((child, index) => {
-            if (!isNode(child)) {
-                return;
-            }
-            let replacement: ShorelineNode | null = null;
-            if (toBackticks) {
-                if (
-                    child.type === 'Literal' &&
-                    typeof child.value === 'string' &&
-                    !requiresQuotedString(node, key)
-                ) {
-                    replacement = literalToTemplate(child);
-                }
-            } else if (child.type === 'TemplateLiteral') {
-                replacement = templateToLiteral(child, node);
-            }
-            if (replacement === null) {
-                rewriteQuotes(child, toBackticks);
-            } else if (Array.isArray(value)) {
-                value[index] = replacement;
-            } else {
-                node[key] = replacement;
-            }
-        });
-    }
+    return quotedString(plain, null, quotes);
 }

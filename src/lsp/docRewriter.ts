@@ -1,113 +1,57 @@
 import type { ModuleSchema } from '@modular/core';
-import { SyntaxKind } from 'typescript-7/ast';
-import { createScanner } from 'typescript-7/ast/scanner';
-import { LineIndex, SL_TAP_TYPE, SL_TRACK_FN } from '@shoreline/lang';
+import { isGeneratedName, LineIndex } from '@shoreline/lang';
 import type { QuoteStyle } from '@shoreline/prettier-plugin';
+import { requoteMarkdown } from '../lang/requote';
 import {
     lookupDocsTargetAtPosition,
     lookupDocsTargetByName,
     type DocsIndex,
-    type DocsTarget,
 } from '../shared/dsl/docsIndex';
+import { OPEN_DOCS_COMMAND, type DocsTarget } from '../shared/languageTooling';
 
-export const OPEN_DOCS_COMMAND = 'shoreline.openDocs';
-
-const LIB_LINK_RE = /\[([^\]]*)\]\(([^)#\s]+)#(\d+),(\d+)-(\d+),(\d+)\)/g;
-const CODE_FENCE_RE =
-    /(```(?:js|javascript|ts|typescript|shoreline)\n)([\s\S]*?)(```)/g;
-
-/** Requotes string/template literals inside a JS/TS snippet using TypeScript 7's scanner. */
-export function requoteSnippet(code: string, quoteStyle: QuoteStyle): string {
-    const scanner = createScanner(true, undefined, code);
-    let out = '';
-    let last = 0;
-
-    for (;;) {
-        const kind = scanner.scan();
-        if (kind === SyntaxKind.EndOfFile) {
-            break;
-        }
-        const start = scanner.getTokenStart();
-        const end = scanner.getTokenEnd();
-        const raw = code.slice(start, end);
-
-        if (kind === SyntaxKind.StringLiteral) {
-            const body = raw.slice(1, -1);
-            if (quoteStyle === 'backtick') {
-                // Avoid rewriting object keys or legacy octals
-                const prev = code.slice(0, start).trimEnd();
-                const next = code.slice(end).trimStart();
-                const isKey = next.startsWith(':') && !next.startsWith(':=');
-                const isImport = /\bfrom$/.test(prev);
-                if (!isKey && !isImport && !/\\[1-9]|\\0\d/.test(body)) {
-                    const escaped = body
-                        .replace(/\\(['"])/g, '$1')
-                        .replace(/`/g, '\\`')
-                        .replace(/\$\{/g, '\\${');
-                    out += code.slice(last, start) + `\`${escaped}\``;
-                    last = end;
-                }
-            } else {
-                const targetQuote = quoteStyle === 'single' ? "'" : '"';
-                if (raw[0] !== targetQuote && !raw.includes(targetQuote)) {
-                    const unescaped = body.replace(
-                        new RegExp(`\\\\${raw[0]}`, 'g'),
-                        raw[0],
-                    );
-                    out +=
-                        code.slice(last, start) +
-                        `${targetQuote}${unescaped}${targetQuote}`;
-                    last = end;
-                }
-            }
-        } else if (
-            kind === SyntaxKind.NoSubstitutionTemplateLiteral &&
-            quoteStyle !== 'backtick'
-        ) {
-            const prev = code.slice(0, start);
-            const isTagged = /[$\w)\]]$/.test(prev);
-            const body = raw.slice(1, -1);
-            if (!isTagged && !/[\n\r]/.test(body)) {
-                const targetQuote = quoteStyle === 'single' ? "'" : '"';
-                if (!body.includes(targetQuote)) {
-                    const cleaned = body.replace(/\\([`$])/g, '$1');
-                    out +=
-                        code.slice(last, start) +
-                        `${targetQuote}${cleaned}${targetQuote}`;
-                    last = end;
-                }
-            }
-        }
-    }
-
-    return out + code.slice(last);
-}
-
-/** Requotes fenced code blocks inside Markdown documentation. */
-export function requoteMarkdown(
-    markdown: string,
-    quoteStyle: QuoteStyle,
-): string {
-    return markdown.replace(
-        CODE_FENCE_RE,
-        (_match, open: string, body: string, close: string) =>
-            `${open}${requoteSnippet(body, quoteStyle)}${close}`,
-    );
-}
+/**
+ * The end of a `{@link}` to a declaration, from after its text. tsc writes one
+ * as a link to the declaration's place.
+ */
+const FILE_LINK_END_RE = /\]\((file:[^)#\s]+)#(\d+),(\d+)-\d+,\d+\)/g;
+/** How tsc opens an example written without a fence of its own. */
+const TSC_EXAMPLE_FENCE_RE = /^```tsx$/gm;
 
 function openDocsUri(target: DocsTarget): string {
     return `command:${OPEN_DOCS_COMMAND}?${encodeURIComponent(JSON.stringify([target]))}`;
+}
+
+/**
+ * Where the `[` is of a link whose text ends where `markdown` does: the one
+ * that pairs with its `]`, or the last when the text has a `]` of its own.
+ */
+function linkStart(markdown: string): number {
+    const paragraph = markdown.lastIndexOf('\n\n') + 1;
+    let depth = 1;
+    for (let i = markdown.length - 1; i >= paragraph; i--) {
+        if (markdown[i - 1] !== '\\' && '[]'.includes(markdown[i])) {
+            depth += markdown[i] === ']' ? 1 : -1;
+            if (depth === 0) {
+                return i;
+            }
+        }
+    }
+    return markdown.lastIndexOf('[');
+}
+
+/** The text of a link with its brackets escaped, outside of code. */
+function escapeBrackets(text: string): string {
+    return text
+        .split(/(`[^`]*`)/)
+        .map((part, i) => (i % 2 ? part : part.replace(/[[\]]/g, '\\$&')))
+        .join('');
 }
 
 export class DocRewriter {
     private libLines: LineIndex | null = null;
     private docsIndex: DocsIndex | null = null;
     private experimentalNames = new Set<string>();
-    private internalNames = new Set<string>([
-        SL_TRACK_FN,
-        SL_TAP_TYPE,
-        '__SlTrackOptions',
-    ]);
+    private internalNames: ReadonlySet<string> = new Set();
 
     update(params: {
         libSource?: string;
@@ -116,12 +60,9 @@ export class DocRewriter {
     }): void {
         if (params.libSource !== undefined) {
             this.libLines = new LineIndex(params.libSource);
-            this.internalNames = new Set([
-                SL_TRACK_FN,
-                SL_TAP_TYPE,
-                '__SlTrackOptions',
-                ...(params.libSource.match(/\b__\w+/g) ?? []),
-            ]);
+            this.internalNames = new Set(
+                params.libSource.match(/\b__\w+/g) ?? [],
+            );
         }
         if (params.docsIndex !== undefined) {
             this.docsIndex = params.docsIndex;
@@ -142,53 +83,50 @@ export class DocRewriter {
     }
 
     isInternalName(name: string): boolean {
-        return (
-            name.startsWith('__sl_') ||
-            name.startsWith('__Sl') ||
-            this.internalNames.has(name)
-        );
+        return isGeneratedName(name) || this.internalNames.has(name);
     }
 
     isExperimentalLabel(label: string): boolean {
         return this.experimentalNames.has(label);
     }
 
-    /** Rewrites `{@link}` links to `shoreline.d.ts`, hides `__SlTap`, and applies quote style. */
+    /**
+     * tsc's documentation as the editor shows it: a `{@link}` to a name the DSL
+     * declares opens its Docs page, one to any other name is plain text, and
+     * code examples are quoted the user's way.
+     */
     rewriteMarkdown(
         markdown: string,
         libUri: string,
         quoteStyle: QuoteStyle,
     ): string {
-        const normalizedLib = libUri.toLowerCase();
-        let text = markdown.replace(
-            LIB_LINK_RE,
-            (match, linkText: string, url: string, l1: string, c1: string) => {
-                const isLib =
-                    url.toLowerCase() === normalizedLib ||
-                    url.toLowerCase().endsWith('/shoreline.d.ts');
-                if (!isLib) {
-                    return match;
-                }
-                let target: DocsTarget | null = null;
-                if (this.docsIndex && this.libLines) {
-                    target =
-                        lookupDocsTargetAtPosition(
-                            this.docsIndex,
-                            this.libLines,
-                            Math.max(0, Number(l1) - 1),
-                            Math.max(0, Number(c1) - 1),
-                        ) ?? lookupDocsTargetByName(this.docsIndex, linkText);
-                }
-                return target
-                    ? `[${linkText}](${openDocsUri(target)})`
-                    : linkText;
-            },
+        let linked = '';
+        let end = 0;
+        for (const match of markdown.matchAll(FILE_LINK_END_RE)) {
+            const [whole, uri, line, column] = match;
+            const before = linked + markdown.slice(end, match.index);
+            const start = linkStart(before);
+            const text = before.slice(start + 1);
+            linked =
+                before.slice(0, Math.max(start, 0)) +
+                (uri === libUri
+                    ? this.docsLink(text, Number(line) - 1, Number(column) - 1)
+                    : escapeBrackets(text));
+            end = match.index + whole.length;
+        }
+        linked += markdown.slice(end);
+        return requoteMarkdown(
+            linked.replace(TSC_EXAMPLE_FENCE_RE, '```js'),
+            quoteStyle,
         );
+    }
 
-        // Hide internal `__SlTap<typeof __sl_tN>` noise in hover type displays
-        text = text.replace(/:\s*__SlTap<typeof\s+__sl_t\d+>/g, ': TrackTap');
-
-        return requoteMarkdown(text, quoteStyle);
+    private docsLink(text: string, line: number, character: number): string {
+        const target =
+            this.lookupDocsAtLibPosition(line, character) ??
+            (this.docsIndex && lookupDocsTargetByName(this.docsIndex, text));
+        const shown = escapeBrackets(text);
+        return target ? `[${shown}](${openDocsUri(target)})` : shown;
     }
 
     lookupDocsAtLibPosition(

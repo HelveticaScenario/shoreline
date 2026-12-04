@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState } from 'react';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
-import { requote } from '../../dsl/requote';
+import { requote } from '../../../lang/requote';
 import { findBuffer } from '../bufferList';
 import { bufferReducer, initialBufferState } from '../bufferState';
 import {

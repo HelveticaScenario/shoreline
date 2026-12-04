@@ -1,8 +1,15 @@
 import {
-    walkAst,
+    isInlineBindingExpression,
+    isNode,
+    outerRange,
     type InlineBindingExpression,
+    type Program,
     type ShorelineNode,
 } from './ast';
+import { isFunction, isListed, LOOP_TYPES } from './nodeQueries';
+import { oncePer } from './oncePer';
+import { maySkipValue, suspends } from './runOrder';
+import { walkAst, type AncestorStep } from './walk';
 
 export const BINDING_MESSAGES = {
     NOT_A_NAME: '`:=` binds a name: write `name := value`.',
@@ -14,8 +21,10 @@ export const BINDING_MESSAGES = {
         'Inline bindings (`:=`) are not supported in a branch of `?:`, `&&`, `||`, `??` or `?.` that uses `await` or `yield` yet.',
 } as const;
 
+/** The code a `:=` name's declaration goes before or around. */
 export interface HoistTarget {
     kind: 'statement' | 'braceless' | 'arrow' | 'branch';
+    /** The text to replace: a value's parentheses belong to it. */
     start: number;
     end: number;
     node: ShorelineNode;
@@ -30,60 +39,20 @@ export interface AnalyzedBinding {
     hoist: HoistTarget;
 }
 
-export interface AncestorStep {
-    node: ShorelineNode;
-    childKey: string;
+function targetOf(kind: HoistTarget['kind'], node: ShorelineNode): HoistTarget {
+    return { ...outerRange(node), kind, node };
 }
 
-export const FUNCTION_TYPES = new Set([
-    'FunctionDeclaration',
-    'FunctionExpression',
-    'ArrowFunctionExpression',
-]);
-
-const LOOP_TYPES = new Set([
-    'ForStatement',
-    'ForInStatement',
-    'ForOfStatement',
-    'WhileStatement',
-    'DoWhileStatement',
-]);
-
-const STATEMENT_CONTAINER_TYPES = new Set([
-    'Program',
-    'BlockStatement',
-    'SwitchCase',
-    'StaticBlock',
-]);
-
-function containsSuspend(root: ShorelineNode): boolean {
-    let found = false;
-    walkAst(root, (node) => {
-        if (found) {
-            return false;
-        }
-        if (node !== root && FUNCTION_TYPES.has(node.type)) {
-            return false;
-        }
-        if (
-            node.type === 'AwaitExpression' ||
-            node.type === 'YieldExpression'
-        ) {
-            found = true;
-            return false;
-        }
-    });
-    return found;
-}
+export type HoistResolution = { target: HoistTarget } | { error: string };
 
 /**
- * Determines where an `InlineBindingExpression` hoists its `let` declaration,
+ * Determines where code at `binding` hoists a `let` declaration to,
  * or returns a Shoreline diagnostic message if the position is unsupported.
  */
 export function resolveHoistTarget(
-    binding: InlineBindingExpression,
-    ancestors: readonly AncestorStep[],
-): { target: HoistTarget } | { error: string } {
+    binding: ShorelineNode,
+    ancestors: readonly Readonly<AncestorStep>[],
+): HoistResolution {
     let child: ShorelineNode = binding;
     for (let i = ancestors.length - 1; i >= 0; i--) {
         const { node: parent, childKey } = ancestors[i];
@@ -91,7 +60,7 @@ export function resolveHoistTarget(
         if (parent.type === 'PropertyDefinition' && childKey === 'value') {
             return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
         }
-        if (FUNCTION_TYPES.has(parent.type) && childKey === 'params') {
+        if (isFunction(parent) && childKey === 'params') {
             return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
         }
 
@@ -104,31 +73,17 @@ export function resolveHoistTarget(
             return { error: BINDING_MESSAGES.UNSUPPORTED_IN_LOOP_HEAD };
         }
 
-        const isShortCircuitBranch =
-            (parent.type === 'ConditionalExpression' &&
-                (childKey === 'consequent' || childKey === 'alternate')) ||
-            (parent.type === 'LogicalExpression' && childKey === 'right') ||
-            (parent.type === 'CallExpression' &&
-                parent.optional === true &&
-                childKey === 'arguments') ||
-            (parent.type === 'MemberExpression' &&
-                parent.optional === true &&
-                childKey === 'property');
-
-        if (isShortCircuitBranch) {
-            if (containsSuspend(child)) {
+        if (maySkipValue(ancestors[i])) {
+            if (suspends(child)) {
                 return {
                     error: BINDING_MESSAGES.UNSUPPORTED_IN_SUSPENDING_BRANCH,
                 };
             }
-            return {
-                target: {
-                    end: child.end,
-                    kind: 'branch',
-                    node: child,
-                    start: child.start,
-                },
-            };
+            const value =
+                child.type === 'SpreadElement' && isNode(child.argument)
+                    ? child.argument
+                    : child;
+            return { target: targetOf('branch', value) };
         }
 
         if (
@@ -136,14 +91,7 @@ export function resolveHoistTarget(
             childKey === 'body' &&
             child.type !== 'BlockStatement'
         ) {
-            return {
-                target: {
-                    end: child.end,
-                    kind: 'arrow',
-                    node: child,
-                    start: child.start,
-                },
-            };
+            return { target: targetOf('arrow', child) };
         }
 
         const isBracelessBody =
@@ -153,28 +101,11 @@ export function resolveHoistTarget(
             child.type !== 'BlockStatement';
 
         if (isBracelessBody) {
-            return {
-                target: {
-                    end: child.end,
-                    kind: 'braceless',
-                    node: child,
-                    start: child.start,
-                },
-            };
+            return { target: targetOf('braceless', child) };
         }
 
-        if (
-            STATEMENT_CONTAINER_TYPES.has(parent.type) &&
-            (childKey === 'body' || childKey === 'consequent')
-        ) {
-            return {
-                target: {
-                    end: child.end,
-                    kind: 'statement',
-                    node: child,
-                    start: child.start,
-                },
-            };
+        if (isListed(ancestors[i])) {
+            return { target: targetOf('statement', child) };
         }
 
         child = parent;
@@ -182,3 +113,14 @@ export function resolveHoistTarget(
 
     return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
 }
+
+/** Every `:=` in `program`, and where its name is declared. */
+export const hoistsIn = oncePer((program: Program) => {
+    const found = new Map<InlineBindingExpression, HoistResolution>();
+    walkAst(program, (node, _parent, _key, path) => {
+        if (isInlineBindingExpression(node)) {
+            found.set(node, resolveHoistTarget(node, path));
+        }
+    });
+    return found;
+});

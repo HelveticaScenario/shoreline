@@ -61,6 +61,14 @@ export function elementSlot(slot: string, index: number): string {
     return `${slot}.${index}`;
 }
 
+/** The slot of the array an element's slot is in, if `slot` is one. */
+export function arraySlotOf(slot: string): string | undefined {
+    const dot = slot.lastIndexOf('.');
+    return dot !== -1 && /^\d+$/.test(slot.slice(dot + 1))
+        ? slot.slice(0, dot)
+        : undefined;
+}
+
 /** The slot of a chain method's argument `index`. */
 export function argumentSlot(index: number): string {
     return String(index);
@@ -72,9 +80,8 @@ export function optionSlot(index: number, key: string): string {
 }
 
 /**
- * One contextual resolution made while a patch ran. `line`/`column` are the
- * call site as V8 reports it (first-line columns carry
- * `FIRST_LINE_COLUMN_OFFSET`). `slot` names the value within that call: for a
+ * One contextual resolution made while a patch ran, by the call at `callAnchor`
+ * in the patch. `slot` names the value within that call: for a
  * module call or `$delay`, the param name or the path into a param that
  * nests signals; for a chain method, `RECEIVER_SLOT`, an `argumentSlot` or an
  * `optionSlot`; `MIX_SLOT` for the mix amount of `.pipeMix`; any of them through
@@ -82,8 +89,7 @@ export function optionSlot(index: number, key: string): string {
  * the chosen output.
  */
 export interface OutputResolutionRecord {
-    line: number;
-    column: number;
+    callAnchor: number;
     slot: string;
     output: string;
 }

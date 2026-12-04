@@ -2,8 +2,8 @@
 
 A patch is written in Shoreline, which is TypeScript with two additions:
 track labels and inline bindings. Anything TypeScript lets you write works in
-a patch: functions, loops, arrays, objects, and types. Types are checked as you
-type, and stripped before the patch runs, so they never change the sound.
+a patch: functions, loops, arrays, objects, enums, namespaces, and types. Types
+are checked as you type, and never change the sound.
 
 ```ts
 function voice(note: Signal, level: number = 3) {
@@ -14,8 +14,11 @@ chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
 ```
 
 Types are optional. Leave them out and the editor still knows what each module
-gives back, so completion and checking keep working. TypeScript that has to be
-converted rather than stripped to run, like `enum`, is marked as an error.
+gives back, so completion and checking keep working.
+
+A patch is one file that runs from top to bottom, so it can't `import` or
+`export`, and `return` and `await` only work inside a function. To skip some
+tracks, comment them out.
 
 ## Naming as you go
 
@@ -36,7 +39,12 @@ lead: $saw(notes).amp($perc(notes))
 
 A name takes its type from its value, so `notes` above is a pattern without
 saying so. To give a name a type of your own, write `name: Type := value`,
-as in `` seq: Pattern := $`c2 eb2` ``.
+as in `` $saw(seq: Pattern := $`c2 eb2`) ``. Do that inside a call or
+parentheses: at the start of a statement `seq:` is a track label, so write
+`` const seq: Pattern = $`c2 eb2` `` there.
+
+A name keeps its first value, and can only be used after the place that makes
+it.
 
 ## Where a name can be used
 
@@ -68,8 +76,8 @@ use `:=` yet; the editor says so where you write it.
 
 A track label also makes a name: `bass:` names the track `bass`, and so do
 `_bass:`, `S_bass$2:` and `bass$drums:`, since the mute, solo and output parts
-of a label aren't part of the name. The name can be used anywhere in the
-patch, even above its label.
+of a label aren't part of the name. The name itself can't start with `_`, `s_`
+or `S_`. It can be used anywhere in the patch, even above its label.
 
 The name stands for the track as you hear it: after its gain, its pan and its
 mute. That makes it the thing to listen to when one track should react to

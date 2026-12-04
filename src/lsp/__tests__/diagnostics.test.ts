@@ -1,0 +1,397 @@
+import { describe, expect, test } from 'vitest';
+import { textAt } from './cursorText';
+import { setUpDiagnostics, type Found } from './diagnosticsHarness';
+
+const server = setUpDiagnostics();
+const { errorsIn, found } = server;
+
+const workedPatch = [
+    'const KEY = (octave?: number) => `a${octave}(dorian)`',
+    '$setTempo(130)',
+    '',
+    'kick: $tr909.kick($`0 0 0 <0!3 [0 0]>`)',
+    'bass$sc: $saw(seq := $`<0 4 9 2>`.scale(KEY(1))).amp($perc(seq))',
+    'sc: $group().comp({ sidechain: kick }).track({ gain: 4.7 })',
+    'verb: $bus().plate()',
+    'lead: $sine(seq).track({ sends: [verb, 2] })',
+].join('\n');
+
+test('worked example patch has zero type or Shoreline diagnostics', async () => {
+    expect(await found(workedPatch)).toEqual([]);
+});
+
+test('allows non-erasable TypeScript and untyped parameters', async () => {
+    expect(
+        await found(
+            'enum Mode { A, B }\nnamespace U { export const f = 2 }\nclass P { constructor(public f: number) {} }\nkick: $saw(Mode.A + U.f + new P(3).f)',
+        ),
+    ).toEqual([]);
+    expect(await found('const fn = (x) => $saw(x)\nkick: fn(220)')).toEqual([]);
+});
+
+describe('Shoreline errors', () => {
+    const LABEL = 'a track label goes before a signal or a $bus';
+    test.each<[name: string, patch: string, errors: Found[]]>([
+        [
+            'a pattern in single quotes',
+            "kick: $tr909.kick($'0 0')",
+            [
+                [
+                    'SL1001',
+                    "$'0 0'",
+                    "Patterns use backticks: write $`0 0`, or call $('0 0').",
+                ],
+            ],
+        ],
+        [
+            'a pattern in double quotes',
+            'kick: $sine($"c e")',
+            [
+                [
+                    'SL1001',
+                    '$"c e"',
+                    'Patterns use backticks: write $`c e`, or call $("c e").',
+                ],
+            ],
+        ],
+        [
+            'a nested label, whose name is then unknown',
+            'if (true) { kick: $saw(1) }\nlead: $saw(kick)',
+            [
+                [
+                    'SL1002',
+                    'kick',
+                    '`kick`: labels declare tracks, so they only go at the top level of a patch',
+                ],
+            ],
+        ],
+        [
+            'a label before a declaration',
+            'kick: class Kick {}\nlead: $saw(kick)\nnew Kick()',
+            [['SL1002', 'kick', `\`kick\`: ${LABEL}`]],
+        ],
+        [
+            'a label before a loop',
+            'kick: while (true) { break kick }',
+            [['SL1002', 'kick', `\`kick\`: ${LABEL}`]],
+        ],
+        [
+            'a label before two values',
+            'kick: $saw(1), $saw(2)\nlead: $saw(kick)',
+            [['SL1002', 'kick', '`kick`: a track takes one expression']],
+        ],
+        [
+            'a label with no such channel',
+            'kick$99: $saw(1)\nlead: $saw(kick)',
+            [
+                [
+                    'SL1002',
+                    'kick$99',
+                    "`kick$99`: a stereo track's channel must be 0-62, got 99",
+                ],
+            ],
+        ],
+        [
+            'two tracks of one name',
+            'kick: $saw(1)\n_kick: $saw(2)\nlead: $saw(kick)',
+            [
+                [
+                    'SL1002',
+                    '_kick',
+                    '`_kick`: there is already a track named kick',
+                ],
+            ],
+        ],
+        [
+            'a track named as a variable is',
+            'const kick = 1\nkick: $saw(2)\nlead: $saw(kick)',
+            [
+                [
+                    'SL1002',
+                    'kick',
+                    '`kick`: kick is already declared, and a track label declares its name too',
+                ],
+            ],
+        ],
+        [
+            'a track named as an inline binding is',
+            'lead: $saw(kick := 1).amp(kick)\nkick: $saw(2)',
+            [
+                [
+                    'SL1002',
+                    'kick',
+                    '`kick`: kick is already declared, and a track label declares its name too',
+                ],
+            ],
+        ],
+        [
+            'a group that no track is',
+            'kick$drums: $saw(1)',
+            [
+                [
+                    'SL1002',
+                    'drums',
+                    '`kick$drums`: there is no track named drums',
+                ],
+            ],
+        ],
+        [
+            'a group inside itself',
+            'bass$bass: $group()',
+            [
+                [
+                    'SL1002',
+                    'bass',
+                    '`bass$bass`: bass plays back into bass (group cycle)',
+                ],
+            ],
+        ],
+        [
+            'groups inside each other',
+            'a$b: $group()\nb$a: $group()',
+            [
+                ['SL1002', 'b', '`a$b`: a plays back into a (group cycle)'],
+                ['SL1002', 'a', '`b$a`: b plays back into b (group cycle)'],
+            ],
+        ],
+        [
+            'an inline binding in a loop condition, whose name is then unknown',
+            'while (y := $sine(1)) { $saw(y) }',
+            [
+                [
+                    'SL1003',
+                    'y := $sine(1)',
+                    "Inline bindings (`:=`) are not supported in a loop's condition or update yet.",
+                ],
+            ],
+        ],
+        [
+            'an inline binding of something other than a name',
+            '$saw(3 := 4)',
+            [['SL1003', ':=', '`:=` binds a name: write `name := value`.']],
+        ],
+        [
+            'an inline binding called before it has a value',
+            'lead: $saw($saw := 2)',
+            [
+                [
+                    'SL1003',
+                    '$saw',
+                    '`$saw` is used before `$saw :=` gives it a value.',
+                ],
+            ],
+        ],
+        [
+            'a return outside a function',
+            'kick: $saw(1)\nreturn',
+            [
+                [
+                    'SL1004',
+                    'return',
+                    '`return` only works inside a function. To skip tracks, comment them out.',
+                ],
+            ],
+        ],
+        [
+            'an await outside a function',
+            'await 1',
+            [
+                [
+                    'SL1004',
+                    'await',
+                    '`await` only works inside an async function.',
+                ],
+            ],
+        ],
+        ...[
+            ["import x from 'y'"],
+            ["import 'x'"],
+            ["import type { X } from 'y'"],
+            ["import z = require('q')"],
+        ].map(([patch]): [string, string, Found[]] => [
+            patch,
+            patch,
+            [['SL1004', patch, 'A patch cannot import from other files.']],
+        ]),
+        [
+            'an export',
+            'export = 3',
+            [
+                [
+                    'SL1004',
+                    'export',
+                    'A patch cannot use `export`, except inside a namespace.',
+                ],
+            ],
+        ],
+        [
+            'an argument with a name',
+            'kick: $saw(freq: pitch)',
+            [
+                [
+                    'SL1004',
+                    'freq: pitch',
+                    '`freq: pitch` is not a value. Write `pitch`, or `{ freq: pitch }` for an option.',
+                ],
+            ],
+        ],
+        [
+            'a control whose label is no literal',
+            'const name = "cutoff"\nkick: $saw($slider(name, 1, 0, 5))',
+            [
+                [
+                    'SL1005',
+                    'name',
+                    '$slider() label (argument 1) must be a string literal',
+                ],
+            ],
+        ],
+        [
+            'a control with an argument of the wrong type',
+            'kick: $saw($slider(1, 2, 0, 5))',
+            [
+                [
+                    'SL1005',
+                    '1',
+                    '$slider() label (argument 1) must be a string literal',
+                ],
+            ],
+        ],
+        [
+            "a track named as one of JavaScript's globals is",
+            'console: $sine(220)',
+            [
+                [
+                    'SL2001',
+                    'console',
+                    'console is already taken, so this track label cannot bind it',
+                ],
+            ],
+        ],
+        [
+            'a soloed bus',
+            'S_verb: $bus().plate()',
+            [['SL2002', 'S_', 'verb is a bus, and a bus cannot be soloed']],
+        ],
+        [
+            'a bus in a group',
+            'sc: $group()\nverb$sc: $bus().plate()',
+            [
+                [
+                    'SL2003',
+                    'sc',
+                    'verb is a bus, and a bus cannot play into a group',
+                ],
+            ],
+        ],
+        [
+            'a group that is another kind of track',
+            'kick: $saw(110)\nbass$kick: $saw(220)',
+            [
+                [
+                    'SL2004',
+                    'kick',
+                    'kick is not a group. A group is a track whose signal is $group() or methods chained on it',
+                ],
+            ],
+        ],
+        [
+            'an assignment to a track',
+            'kick: $saw(110)\nkick = $sine(220)',
+            [[2588, 'kick', "Cannot assign to track 'kick'."]],
+        ],
+    ])('%s is one error', async (_name, patch, errors) => {
+        expect(await found(patch)).toEqual(errors);
+    });
+
+    test.each([
+        ["const load = () => import('x')", "import('x')"],
+        ["let a: import('x').A", "import('x').A"],
+        ["type T = typeof import('x')", "import('x')"],
+        [
+            "namespace N { import x from 'y'; export const a = x }",
+            "import x from 'y';",
+        ],
+        [
+            'const a = import.meta.url',
+            'import.meta.url',
+            'A patch cannot use `import.meta`.',
+        ],
+    ])(
+        '%s is one error',
+        async (
+            patch,
+            at,
+            message = 'A patch cannot import from other files.',
+        ) => {
+            expect(await errorsIn(patch)).toEqual([['SL1004', at, message]]);
+        },
+    );
+
+    test.each([
+        ['const __sl_t0 = 1\na: $saw(1)', '__sl_t0'],
+        ['function __sl_bind() {}\na: $saw(b := 1).amp(b)', '__sl_bind'],
+        ['const f = (__sl_x) => __sl_x', '__sl_x'],
+        ['a: $saw(__sl_b := 1).amp(__sl_b)', '__sl_b'],
+    ])('%j declares a name Shoreline keeps', async (patch, name) => {
+        const items = await server.allDiagnosticsFor(patch);
+        expect(
+            items.map((item) => [
+                item.code,
+                textAt(patch, item.range),
+                item.message,
+            ]),
+        ).toEqual([
+            [
+                'SL1006',
+                name,
+                `\`${name}\` cannot be declared: Shoreline keeps names that start with \`__sl_\` for itself.`,
+            ],
+        ]);
+    });
+
+    test('an error inside a refused inline binding shows beside it', async () => {
+        expect(
+            (await found('while (y := nope) { $saw(y) }')).map(
+                ([code, text]) => [code, text],
+            ),
+        ).toEqual([
+            ['SL1003', 'y := nope'],
+            [2304, 'nope'],
+        ]);
+    });
+
+    test('an error inside a wrong control argument shows beside it', async () => {
+        expect(
+            (await found("kick: $saw($slider('x', nope + 1, 0, 5))")).map(
+                ([code, text]) => [code, text],
+            ),
+        ).toEqual([
+            ['SL1005', 'nope + 1'],
+            [2304, 'nope'],
+        ]);
+    });
+
+    test('a name that an inline binding clashes with is one error each', async () => {
+        const clash = "Cannot redeclare block-scoped variable 'x'.";
+        expect(await errorsIn('const x = 1\nlead: $saw(x := 2)')).toEqual([
+            [2451, 'x', clash],
+            [2451, 'x', clash],
+        ]);
+        expect(await errorsIn('function x() {}\nlead: $saw(x := 2)')).toEqual([
+            [2300, 'x', "Duplicate identifier 'x'."],
+            [2300, 'x', "Duplicate identifier 'x'."],
+        ]);
+    });
+
+    test('a local variable named as a track is assigned as any other', async () => {
+        expect(
+            await errorsIn(
+                'kick: $saw(1)\nfunction f() { const kick = 1; kick = 2 }\nkick = $saw(2)',
+            ),
+        ).toEqual([
+            [2588, 'kick', "Cannot assign to 'kick' because it is a constant."],
+            [2588, 'kick', "Cannot assign to track 'kick'."],
+        ]);
+    });
+});

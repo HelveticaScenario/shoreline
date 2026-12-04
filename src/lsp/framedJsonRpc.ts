@@ -1,5 +1,3 @@
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 
 export interface JsonRpcMessage {
@@ -11,21 +9,39 @@ export interface JsonRpcMessage {
     error?: { code: number; message: string; data?: unknown };
 }
 
+/** The headers of a frame are `Content-Length` and `Content-Type`. */
+const HEADER_START = 'content-';
+const MAX_HEADER_BYTES = 1024;
+
+/** Whether `buffer` starts like a frame, as far as it goes. */
+function startsFrame(buffer: Buffer): boolean {
+    const start = buffer.subarray(0, HEADER_START.length).toString('latin1');
+    return HEADER_START.startsWith(start.toLowerCase());
+}
+
+export interface FrameHandlers {
+    /** Takes each frame's JSON, which may be any value. */
+    onMessage(msg: JsonRpcMessage): void;
+    /** Called once, when a frame cannot be read: nothing after it is. */
+    onBroken?(error: Error): void;
+}
+
 /** Content-Length framed JSON-RPC 2.0 stream transport. */
 export class FramedJsonRpc {
     private buffer: Buffer = Buffer.alloc(0);
     private expectedLength: number | null = null;
-    private readonly handlers: ((msg: JsonRpcMessage) => void)[] = [];
+    private broken = false;
 
     constructor(
         readable: Readable,
         private readonly writable: Writable,
+        private readonly handlers: FrameHandlers,
     ) {
         readable.on('data', (chunk: Buffer) => this.onChunk(chunk));
-    }
-
-    onMessage(handler: (msg: JsonRpcMessage) => void): void {
-        this.handlers.push(handler);
+        // A stream to a process that has just died emits an error, which throws
+        // if nothing listens. The process's exit reports the death.
+        readable.on('error', () => {});
+        writable.on('error', () => {});
     }
 
     send(message: JsonRpcMessage): void {
@@ -41,6 +57,9 @@ export class FramedJsonRpc {
     }
 
     private onChunk(chunk: Buffer): void {
+        if (this.broken) {
+            return;
+        }
         this.buffer =
             this.buffer.length === 0
                 ? chunk
@@ -48,6 +67,14 @@ export class FramedJsonRpc {
         for (;;) {
             if (this.expectedLength === null) {
                 const sep = this.buffer.indexOf('\r\n\r\n');
+                const headerBytes = sep < 0 ? this.buffer.length : sep;
+                if (
+                    !startsFrame(this.buffer) ||
+                    headerBytes > MAX_HEADER_BYTES
+                ) {
+                    this.break(new Error('JSON-RPC stream has other text'));
+                    return;
+                }
                 if (sep < 0) {
                     return;
                 }
@@ -55,7 +82,8 @@ export class FramedJsonRpc {
                 const match = /Content-Length:\s*(\d+)/i.exec(header);
                 this.buffer = this.buffer.subarray(sep + 4);
                 if (!match) {
-                    continue;
+                    this.break(new Error('JSON-RPC frame without a length'));
+                    return;
                 }
                 this.expectedLength = Number(match[1]);
             }
@@ -67,63 +95,28 @@ export class FramedJsonRpc {
                 .toString('utf8');
             this.buffer = this.buffer.subarray(this.expectedLength);
             this.expectedLength = null;
+            let message: JsonRpcMessage;
             try {
-                const parsed = JSON.parse(body) as JsonRpcMessage;
-                for (const handler of this.handlers) {
-                    handler(parsed);
-                }
-            } catch {
-                // Ignore malformed frames.
-            }
-        }
-    }
-}
-
-/**
- * Resolves the native TypeScript 7 `tsc` binary, rewriting `app.asar` to
- * `app.asar.unpacked` for packaged Electron builds.
- */
-export function resolveTscExecutable(searchFrom?: string): string {
-    const exeName = process.platform === 'win32' ? 'tsc.exe' : 'tsc';
-    const pkgDir = `@typescript/typescript-${process.platform}-${process.arch}`;
-    const rel = path.join('node_modules', pkgDir, 'lib', exeName);
-
-    const resourcesPath = (process as unknown as { resourcesPath?: string })
-        .resourcesPath;
-    const roots = [
-        searchFrom,
-        typeof __dirname === 'string' ? __dirname : undefined,
-        process.cwd(),
-        resourcesPath
-            ? path.join(resourcesPath, 'app.asar.unpacked')
-            : undefined,
-    ].filter((r): r is string => typeof r === 'string' && r.length > 0);
-
-    for (const startDir of roots) {
-        let dir = path.resolve(startDir);
-        for (let i = 0; i < 12; i++) {
-            const candidate = path
-                .join(dir, rel)
-                .replace(
-                    `${path.sep}app.asar${path.sep}`,
-                    `${path.sep}app.asar.unpacked${path.sep}`,
+                message = JSON.parse(body) as JsonRpcMessage;
+            } catch (err) {
+                this.break(
+                    new Error(`JSON-RPC frame is not JSON: ${String(err)}`),
                 );
-            if (fs.existsSync(candidate)) {
-                return candidate;
+                return;
             }
-            const rawCandidate = path.join(dir, rel);
-            if (fs.existsSync(rawCandidate)) {
-                return rawCandidate;
+            try {
+                this.handlers.onMessage(message);
+            } catch (err) {
+                console.error('JSON-RPC message handler failed:', err);
             }
-            const parent = path.dirname(dir);
-            if (parent === dir) {
-                break;
-            }
-            dir = parent;
         }
     }
 
-    throw new Error(
-        `TypeScript 7 native binary not found (${rel}). Ensure ${pkgDir} is installed and unpacked.`,
-    );
+    private break(error: Error): void {
+        this.broken = true;
+        this.buffer = Buffer.alloc(0);
+        // Stdout carries frames in `--stdio` mode.
+        console.error(error.message);
+        this.handlers.onBroken?.(error);
+    }
 }

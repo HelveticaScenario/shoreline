@@ -1,421 +1,274 @@
-import type {
-    DefinitionParams,
-    DocumentHighlight,
-    DocumentHighlightParams,
-    DocumentSymbol,
-    DocumentSymbolParams,
-    Hover,
-    HoverParams,
-    Location,
-    LocationLink,
-    MarkupContent,
-    Range,
-    ReferenceParams,
-    SignatureHelp,
-    SignatureHelpParams,
+import {
+    DocumentHighlightKind,
+    type DefinitionParams,
+    type DocumentHighlight,
+    type DocumentHighlightParams,
+    type ImplementationParams,
+    type Location,
+    type LocationLink,
+    type ReferenceParams,
+    type ServerCapabilities,
+    type TypeDefinitionParams,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import type { QuoteStyle } from '@shoreline/prettier-plugin';
+import { getNameOfDeclaration } from 'typescript-7/ast/utils';
+import { fileNameToDocumentURI } from 'typescript-7/async';
+import {
+    LineIndex,
+    type AnalyzedBinding,
+    type Identifier,
+} from '@shoreline/lang';
 import { docsPageUri } from '../shared/dsl/docsIndex';
-import type { DocRewriter } from './docRewriter';
-import type { DocumentStore } from './documentStore';
-import type { TscBridge } from './tscBridge';
+import { toPatchRange, type OpenDocumentState } from './documentStore';
+import {
+    FILE_START,
+    offsetRangeFromLspRange,
+    rangeFromOffsets,
+    rangeKey,
+} from './lspHelpers';
+import { HINT_TIMEOUT_MS } from './checker';
+import type { RequestContext } from './serverServices';
+import {
+    askTscAt,
+    bindingAssignment,
+    bindingAt,
+    declarationRange,
+    declarationSpan,
+    inPatch,
+    openDocument,
+    openDocumentAt,
+} from './tscQuery';
 
-export interface NavigationDeps {
-    docs: DocumentStore;
-    bridge: TscBridge;
-    docRewriter: DocRewriter;
-    libUri: string;
-    getQuoteStyle: () => QuoteStyle;
-}
+export const NAVIGATION_CAPABILITIES: ServerCapabilities = {
+    definitionProvider: true,
+    documentHighlightProvider: true,
+    documentSymbolProvider: true,
+    foldingRangeProvider: true,
+    hoverProvider: true,
+    implementationProvider: true,
+    referencesProvider: true,
+    selectionRangeProvider: true,
+    signatureHelpProvider: {
+        retriggerCharacters: [')'],
+        triggerCharacters: ['(', ',', '<'],
+    },
+    typeDefinitionProvider: true,
+};
 
-export async function handleHover(
-    deps: NavigationDeps,
-    params: HoverParams,
-    signal: AbortSignal,
-): Promise<Hover | null> {
-    const doc = deps.docs.get(params.textDocument.uri);
-    if (!doc) {
-        return null;
-    }
-    await deps.docs.ensureSynced(doc);
-    const vPos = deps.docs.projectToVirtualPosition(
-        doc,
-        params.position,
-        SpanMapFeature.Hover,
-        true,
-    );
-    if (!vPos) {
-        return null;
-    }
-
-    const hover = await deps.bridge.request<Hover | null>(
-        'textDocument/hover',
-        { position: vPos, textDocument: { uri: doc.virtualUri } },
-        signal,
-    );
-    if (!hover) {
-        return null;
-    }
-
-    const quote = deps.getQuoteStyle();
-    const rewrite = (content: Hover['contents']): MarkupContent => {
-        if (typeof content === 'string') {
-            return {
-                kind: 'markdown',
-                value: deps.docRewriter.rewriteMarkdown(
-                    content,
-                    deps.libUri,
-                    quote,
-                ),
-            };
-        }
-        if (Array.isArray(content)) {
-            const joined = content
-                .map((c) =>
-                    typeof c === 'string'
-                        ? c
-                        : `\`\`\`${c.language}\n${c.value}\n\`\`\``,
-                )
-                .join('\n\n');
-            return {
-                kind: 'markdown',
-                value: deps.docRewriter.rewriteMarkdown(
-                    joined,
-                    deps.libUri,
-                    quote,
-                ),
-            };
-        }
-        const raw =
-            'kind' in content
-                ? content.value
-                : `\`\`\`${content.language}\n${content.value}\n\`\`\``;
-        return {
-            kind: 'markdown',
-            value: deps.docRewriter.rewriteMarkdown(raw, deps.libUri, quote),
-        };
-    };
-
-    const mappedRange = hover.range
-        ? (deps.docs.mapVirtualRangeToOriginal(doc, hover.range) ?? undefined)
-        : undefined;
-
-    return {
-        contents: rewrite(hover.contents),
-        range: mappedRange,
-    };
-}
-
-export async function handleSignatureHelp(
-    deps: NavigationDeps,
-    params: SignatureHelpParams,
-    signal: AbortSignal,
-): Promise<SignatureHelp | null> {
-    const doc = deps.docs.get(params.textDocument.uri);
-    if (!doc) {
-        return null;
-    }
-    await deps.docs.ensureSynced(doc);
-    const vPos = deps.docs.projectToVirtualPosition(
-        doc,
-        params.position,
-        SpanMapFeature.SignatureHelp,
-    );
-    if (!vPos) {
-        return null;
-    }
-
-    const help = await deps.bridge.request<SignatureHelp | null>(
-        'textDocument/signatureHelp',
-        {
-            context: params.context,
-            position: vPos,
-            textDocument: { uri: doc.virtualUri },
-        },
-        signal,
-    );
-    if (!help) {
-        return null;
-    }
-
-    const quote = deps.getQuoteStyle();
-    for (const sig of help.signatures) {
-        if (sig.documentation) {
-            const raw =
-                typeof sig.documentation === 'string'
-                    ? sig.documentation
-                    : sig.documentation.value;
-            sig.documentation = {
-                kind: 'markdown',
-                value: deps.docRewriter.rewriteMarkdown(
-                    raw,
-                    deps.libUri,
-                    quote,
-                ),
-            };
-        }
-        for (const p of sig.parameters ?? []) {
-            if (p.documentation) {
-                const raw =
-                    typeof p.documentation === 'string'
-                        ? p.documentation
-                        : p.documentation.value;
-                p.documentation = {
-                    kind: 'markdown',
-                    value: deps.docRewriter.rewriteMarkdown(
-                        raw,
-                        deps.libUri,
-                        quote,
-                    ),
-                };
-            }
-        }
-    }
-
-    return help;
-}
-
-export async function handleDefinition(
-    deps: NavigationDeps,
-    params: DefinitionParams,
-    signal: AbortSignal,
-): Promise<LocationLink[]> {
-    const doc = deps.docs.get(params.textDocument.uri);
-    if (!doc) {
-        return [];
-    }
-    await deps.docs.ensureSynced(doc);
-    const vPos = deps.docs.projectToVirtualPosition(
-        doc,
-        params.position,
-        SpanMapFeature.Definition,
-        true,
-    );
-    if (!vPos) {
-        return [];
-    }
-
-    const raw = await deps.bridge.request<
-        Location | Location[] | LocationLink[] | null
-    >(
-        'textDocument/definition',
-        { position: vPos, textDocument: { uri: doc.virtualUri } },
-        signal,
-    );
-    if (!raw) {
-        return [];
-    }
-
-    const list = Array.isArray(raw) ? raw : [raw];
-    const links: LocationLink[] = [];
-    const libUriLower = deps.libUri.toLowerCase();
-
-    for (const item of list) {
-        const targetUri = 'targetUri' in item ? item.targetUri : item.uri;
-        const targetRange =
-            'targetRange' in item ? item.targetRange : item.range;
-        const targetSelRange =
-            'targetSelectionRange' in item
-                ? item.targetSelectionRange
-                : targetRange;
-        const originSelectionRange =
-            'originSelectionRange' in item && item.originSelectionRange
-                ? (deps.docs.mapVirtualRangeToOriginal(
-                      doc,
-                      item.originSelectionRange,
-                  ) ?? undefined)
-                : undefined;
-
-        if (
-            targetUri.toLowerCase() === libUriLower ||
-            targetUri.toLowerCase().endsWith('/shoreline.d.ts')
-        ) {
-            const docsTarget = deps.docRewriter.lookupDocsAtLibPosition(
-                targetSelRange.start.line,
-                targetSelRange.start.character,
-            );
-            if (docsTarget) {
-                const zeroRange: Range = {
-                    end: { character: 0, line: 0 },
-                    start: { character: 0, line: 0 },
-                };
-                links.push({
-                    originSelectionRange,
-                    targetRange: zeroRange,
-                    targetSelectionRange: zeroRange,
-                    targetUri: docsPageUri(docsTarget),
+/**
+ * Where tsc's `targets` are: in the patch, or on the Docs page of a name the
+ * DSL declares. A target anywhere else has nowhere to show.
+ */
+function toLinks(
+    { services }: RequestContext,
+    doc: OpenDocumentState,
+    targets: readonly (Location | LocationLink)[],
+    feature: SpanMapFeature,
+): LocationLink[] {
+    const { docRewriter, paths } = services;
+    const links = new Map<string, LocationLink>();
+    for (const item of targets) {
+        const link: LocationLink =
+            'targetUri' in item
+                ? item
+                : {
+                      targetRange: item.range,
+                      targetSelectionRange: item.range,
+                      targetUri: item.uri,
+                  };
+        const origin = link.originSelectionRange
+            ? (toPatchRange(doc, link.originSelectionRange, feature) ??
+              undefined)
+            : undefined;
+        if (link.targetUri === paths.libUri) {
+            const { character, line } = link.targetSelectionRange.start;
+            const page = docRewriter.lookupDocsAtLibPosition(line, character);
+            if (page) {
+                const targetUri = docsPageUri(page);
+                links.set(targetUri, {
+                    originSelectionRange: origin,
+                    targetRange: FILE_START,
+                    targetSelectionRange: FILE_START,
+                    targetUri,
                 });
             }
-            continue;
-        }
-
-        if (targetUri === doc.virtualUri) {
-            const mappedRange = deps.docs.mapVirtualRangeToOriginal(
+        } else if (link.targetUri === doc.virtualUri) {
+            const selection = toPatchRange(
                 doc,
-                targetRange,
+                link.targetSelectionRange,
+                feature,
             );
-            const mappedSel =
-                deps.docs.mapVirtualRangeToOriginal(doc, targetSelRange) ??
-                mappedRange;
-            if (mappedRange && mappedSel) {
-                links.push({
-                    originSelectionRange,
-                    targetRange: mappedRange,
-                    targetSelectionRange: mappedSel,
+            if (selection) {
+                links.set(rangeKey(selection), {
+                    originSelectionRange: origin,
+                    targetRange: declarationRange(
+                        doc,
+                        link.targetRange,
+                        selection,
+                        feature,
+                    ),
+                    targetSelectionRange: selection,
                     targetUri: doc.uri,
                 });
             }
         }
     }
+    return [...links.values()];
+}
 
-    return links;
+type Targets = Location | (Location | LocationLink)[] | null;
+
+function listOf(targets: Targets): (Location | LocationLink)[] {
+    return Array.isArray(targets) ? targets : targets ? [targets] : [];
+}
+
+async function linksFor(
+    ctx: RequestContext,
+    method: string,
+    { position, textDocument }: DefinitionParams | ImplementationParams,
+    feature: SpanMapFeature,
+): Promise<LocationLink[]> {
+    const doc = openDocument(ctx, textDocument.uri);
+    if (!doc) {
+        return [];
+    }
+    const found = await askTscAt<Targets>(ctx, doc, method, position, feature);
+    return toLinks(ctx, doc, listOf(found), feature);
+}
+
+export function handleDefinition(
+    ctx: RequestContext,
+    params: DefinitionParams,
+): Promise<LocationLink[]> {
+    return linksFor(ctx, 'definition', params, SpanMapFeature.Definition);
+}
+
+export function handleImplementation(
+    ctx: RequestContext,
+    params: ImplementationParams,
+): Promise<LocationLink[]> {
+    return linksFor(
+        ctx,
+        'implementation',
+        params,
+        SpanMapFeature.Implementation,
+    );
+}
+
+/** Where the types of a `:=` name's value are declared. */
+async function valueTypeDeclarations(
+    { services, signal }: RequestContext,
+    doc: OpenDocumentState,
+    { nameEnd }: AnalyzedBinding,
+): Promise<Location[]> {
+    return services.checker.withChecker(
+        doc,
+        { signal, timeoutMs: HINT_TIMEOUT_MS },
+        async (context) => {
+            const node = bindingAssignment(context, nameEnd);
+            if (!node) {
+                return [];
+            }
+            const type = await context.checker.getTypeAtLocation(node);
+            const symbols = await Promise.all(
+                (type.isUnionType() ? await type.getTypes() : [type]).map(
+                    (part) => part.getSymbol(),
+                ),
+            );
+            const handles = symbols.flatMap((s) => s?.declarations ?? []);
+            const found = await Promise.all(handles.map((h) => h.resolve()));
+            return found
+                .filter((d) => d !== undefined)
+                .map((declaration) => {
+                    const file = declaration.getSourceFile();
+                    const name =
+                        getNameOfDeclaration(declaration) ?? declaration;
+                    return {
+                        range: rangeFromOffsets(new LineIndex(file.text), {
+                            end: name.end,
+                            start: name.getStart(file),
+                        }),
+                        uri: fileNameToDocumentURI(file.fileName),
+                    };
+                });
+        },
+    );
+}
+
+export async function handleTypeDefinition(
+    ctx: RequestContext,
+    params: TypeDefinitionParams,
+): Promise<LocationLink[]> {
+    const at = openDocumentAt(ctx, params);
+    if (!at) {
+        return [];
+    }
+    const { doc, offset } = at;
+    const binding = bindingAt(doc, offset);
+    const named = binding
+        ? doc.scopes.resolve(binding.node.id as Identifier)
+        : null;
+    // tsc tells the type of a `:=` name only where the name is read.
+    const use = named ? doc.scopes.references(named)[0] : undefined;
+    const feature = SpanMapFeature.TypeDefinition;
+    const found =
+        binding && !use
+            ? await valueTypeDeclarations(ctx, doc, binding)
+            : await askTscAt<Targets>(
+                  ctx,
+                  doc,
+                  'typeDefinition',
+                  use ? doc.lines.positionAt(use.start) : params.position,
+                  feature,
+              );
+    return toLinks(ctx, doc, listOf(found), feature);
 }
 
 export async function handleReferences(
-    deps: NavigationDeps,
+    ctx: RequestContext,
     params: ReferenceParams,
-    signal: AbortSignal,
 ): Promise<Location[]> {
-    const doc = deps.docs.get(params.textDocument.uri);
+    const doc = openDocument(ctx, params.textDocument.uri);
     if (!doc) {
         return [];
     }
-    await deps.docs.ensureSynced(doc);
-    const vPos = deps.docs.projectToVirtualPosition(
+    const feature = SpanMapFeature.References;
+    const found = await askTscAt<Location[]>(
+        ctx,
         doc,
+        'references',
         params.position,
-        SpanMapFeature.References,
-        true,
+        feature,
+        { context: params.context },
     );
-    if (!vPos) {
-        return [];
-    }
-
-    const raw = await deps.bridge.request<Location[] | null>(
-        'textDocument/references',
-        {
-            context: params.context,
-            position: vPos,
-            textDocument: { uri: doc.virtualUri },
-        },
-        signal,
-    );
-
-    const seen = new Set<string>();
-    const out: Location[] = [];
-    for (const loc of raw ?? []) {
-        if (loc.uri !== doc.virtualUri) {
-            continue;
-        }
-        const range = deps.docs.mapVirtualRangeToOriginal(doc, loc.range);
-        if (!range) {
-            continue;
-        }
-        const key = `${range.start.line}:${range.start.character}:${range.end.line}:${range.end.character}`;
-        if (!seen.has(key)) {
-            seen.add(key);
-            out.push({ range, uri: doc.uri });
-        }
-    }
-    return out;
+    const own = (found ?? []).filter(({ uri }) => uri === doc.virtualUri);
+    return inPatch(doc, own, feature).map(({ range }) => ({
+        range,
+        uri: doc.uri,
+    }));
 }
 
 export async function handleDocumentHighlight(
-    deps: NavigationDeps,
+    ctx: RequestContext,
     params: DocumentHighlightParams,
-    signal: AbortSignal,
 ): Promise<DocumentHighlight[]> {
-    const doc = deps.docs.get(params.textDocument.uri);
+    const doc = openDocument(ctx, params.textDocument.uri);
     if (!doc) {
         return [];
     }
-    await deps.docs.ensureSynced(doc);
-    const vPos = deps.docs.projectToVirtualPosition(
+    const feature = SpanMapFeature.DocumentHighlights;
+    const found = await askTscAt<DocumentHighlight[]>(
+        ctx,
         doc,
+        'documentHighlight',
         params.position,
-        SpanMapFeature.DocumentHighlights,
-        true,
+        feature,
     );
-    if (!vPos) {
-        return [];
-    }
-
-    const raw = await deps.bridge.request<DocumentHighlight[] | null>(
-        'textDocument/documentHighlight',
-        { position: vPos, textDocument: { uri: doc.virtualUri } },
-        signal,
-    );
-
-    const seen = new Set<string>();
-    const out: DocumentHighlight[] = [];
-    for (const h of raw ?? []) {
-        const range = deps.docs.mapVirtualRangeToOriginal(doc, h.range);
-        if (!range) {
-            continue;
-        }
-        const key = `${range.start.line}:${range.start.character}:${range.end.line}:${range.end.character}`;
-        if (!seen.has(key)) {
-            seen.add(key);
-            out.push({ kind: h.kind, range });
-        }
-    }
-    return out;
-}
-
-export async function handleDocumentSymbol(
-    deps: NavigationDeps,
-    params: DocumentSymbolParams,
-    signal: AbortSignal,
-): Promise<DocumentSymbol[]> {
-    const doc = deps.docs.get(params.textDocument.uri);
-    if (!doc) {
-        return [];
-    }
-    await deps.docs.ensureSynced(doc);
-
-    const raw = await deps.bridge.request<DocumentSymbol[] | null>(
-        'textDocument/documentSymbol',
-        { textDocument: { uri: doc.virtualUri } },
-        signal,
-    );
-
-    const mapSym = (sym: DocumentSymbol): DocumentSymbol | null => {
-        if (deps.docRewriter.isInternalName(sym.name)) {
-            return null;
-        }
-        const selRange = deps.docs.mapVirtualRangeToOriginal(
-            doc,
-            sym.selectionRange,
-        );
-        if (!selRange) {
-            return null;
-        }
-        const range =
-            deps.docs.mapVirtualRangeToOriginal(doc, sym.range) ?? selRange;
-        const children = (sym.children ?? [])
-            .map(mapSym)
-            .filter((c): c is DocumentSymbol => c !== null);
-        return {
-            ...sym,
-            children: children.length > 0 ? children : undefined,
-            range,
-            selectionRange: selRange,
-        };
-    };
-
-    const seen = new Set<string>();
-    const out: DocumentSymbol[] = [];
-    for (const sym of raw ?? []) {
-        const mapped = mapSym(sym);
-        if (!mapped) {
-            continue;
-        }
-        const key = `${mapped.name}:${mapped.selectionRange.start.line}:${mapped.selectionRange.start.character}`;
-        if (!seen.has(key)) {
-            seen.add(key);
-            out.push(mapped);
-        }
-    }
-    return out;
+    return inPatch(doc, found ?? [], feature).map(({ kind, range }) => ({
+        // tsc reads the declaration it has for a `:=` name as no write.
+        kind: declarationSpan(doc, offsetRangeFromLspRange(doc.lines, range))
+            ? DocumentHighlightKind.Write
+            : kind,
+        range,
+    }));
 }

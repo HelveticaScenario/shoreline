@@ -1,242 +1,179 @@
-import type {
-    PrepareRenameParams,
-    Range,
-    RenameParams,
-    TextEdit,
-    WorkspaceEdit,
+import {
+    LSPErrorCodes,
+    ResponseError,
+    type PrepareRenameParams,
+    type Range,
+    type RenameParams,
+    type ServerCapabilities,
+    type TextEdit,
+    type WorkspaceEdit,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
 import {
-    LineIndex,
-    findInnermostNodeAt,
-    projectOriginalPosition,
-    trackNameError,
+    applyEdits,
+    memberProblem,
+    renamedPatch,
+    renameProblem,
+    type PatchRename,
 } from '@shoreline/lang';
-import type { DocumentStore } from './documentStore';
-import type { OpenDocumentState } from './lspHelpers';
-import { isGlobalNameTaken } from './trackSemantics';
-import type { TscBridge } from './tscBridge';
+import {
+    toPatchRange,
+    toVirtualPosition,
+    type OpenDocumentState,
+} from './documentStore';
+import { offsetRangeFromLspRange, versionedWorkspaceEdit } from './lspHelpers';
+import { renameTypeProblem } from './renameTypes';
+import { hasCode } from './responseError';
+import type { RequestContext } from './serverServices';
+import { askTsc, inPatch, openDocumentAt } from './tscQuery';
 
-export interface RenameDeps {
-    docs: DocumentStore;
-    bridge: TscBridge;
-    libPath: string;
+const NOTHING_TO_RENAME = 'There is no name to rename here';
+const NOT_OF_THE_PATCH = 'Only a name the patch declares can be renamed';
+
+export const RENAME_CAPABILITIES: ServerCapabilities = {
+    renameProvider: { prepareProvider: true },
+};
+
+function refused(reason: string): ResponseError {
+    return new ResponseError(LSPErrorCodes.RequestFailed, reason);
 }
 
-function classifyRenameOffset(
-    doc: OpenDocumentState,
-    offset: number,
-): { isTrack: boolean; adjustedOffset: number; forbidden: boolean } {
-    for (const track of doc.lowered.validation.validTracks) {
-        if (offset >= track.label.start && offset <= track.label.end) {
-            if (offset <= track.name.end) {
-                return {
-                    adjustedOffset: Math.max(offset, track.name.start),
-                    forbidden: false,
-                    isTrack: true,
-                };
-            }
-            if (
-                track.suffix?.kind === 'group' &&
-                offset >= track.suffix.start &&
-                offset <= track.suffix.end
-            ) {
-                return {
-                    adjustedOffset: offset,
-                    forbidden: false,
-                    isTrack: true,
-                };
-            }
-            return { adjustedOffset: offset, forbidden: true, isTrack: false };
-        }
+/** Refuses a place after the name in a track's label. */
+function checkSuffix({ validation }: OpenDocumentState, offset: number): void {
+    const track = validation.validTracks.find(
+        ({ label, name }) => name.end < offset && offset <= label.end,
+    );
+    if (!track || offset < track.label.start) {
+        return;
     }
-    const hit = findInnermostNodeAt(doc.parsed.program, offset);
-    if (
-        hit &&
-        hit.node.type === 'Identifier' &&
-        typeof hit.node.name === 'string' &&
-        doc.lowered.validation.validTrackByName.has(hit.node.name)
-    ) {
-        return { adjustedOffset: offset, forbidden: false, isTrack: true };
+    const { group } = track.label.parsed;
+    if (group === null) {
+        throw refused("Rename a track from its name, not its label's channel");
     }
-    return { adjustedOffset: offset, forbidden: false, isTrack: false };
+    if (!validation.validTrackByName.has(group)) {
+        throw refused(`There is no track named ${group}`);
+    }
+}
+
+async function openForRename(
+    ctx: RequestContext,
+    params: PrepareRenameParams,
+): Promise<{ doc: OpenDocumentState; position: Range['start'] } | null> {
+    const at = openDocumentAt(ctx, params);
+    if (!at) {
+        return null;
+    }
+    const { doc, offset } = at;
+    checkSuffix(doc, offset);
+    const position = toVirtualPosition(
+        doc,
+        params.position,
+        SpanMapFeature.Rename,
+        true,
+    );
+    if (!position) {
+        throw refused(NOTHING_TO_RENAME);
+    }
+    return { doc, position };
 }
 
 export async function handlePrepareRename(
-    deps: RenameDeps,
+    ctx: RequestContext,
     params: PrepareRenameParams,
-    signal: AbortSignal,
 ): Promise<{ range: Range; placeholder: string } | null> {
-    const doc = deps.docs.get(params.textDocument.uri);
-    if (!doc) {
+    const at = await openForRename(ctx, params);
+    if (!at) {
         return null;
     }
-    await deps.docs.ensureSynced(doc);
-
-    const rawOffset = doc.lines.offsetAt(
-        params.position.line,
-        params.position.character,
-    );
-    const info = classifyRenameOffset(doc, rawOffset);
-    if (info.forbidden) {
-        return null;
+    const { doc, position } = at;
+    const [answer, definitions] = await Promise.all([
+        askTsc<{ range: Range } | Range>(ctx, doc, 'prepareRename', {
+            position,
+        }),
+        askTsc<{ targetUri: string }[]>(ctx, doc, 'definition', { position }),
+    ]).catch((err: unknown) => {
+        throw hasCode(err, LSPErrorCodes.RequestFailed)
+            ? refused(
+                  err.message.includes('standard')
+                      ? NOT_OF_THE_PATCH
+                      : NOTHING_TO_RENAME,
+              )
+            : err;
+    });
+    if (
+        definitions?.length &&
+        !definitions.some((d) => d.targetUri === doc.virtualUri)
+    ) {
+        throw refused(NOT_OF_THE_PATCH);
     }
-
-    const vOffset = projectOriginalPosition(
-        doc.lowered.spanMap,
-        info.adjustedOffset,
-        SpanMapFeature.Rename,
-    );
-    if (vOffset === null) {
-        return null;
+    const range =
+        answer &&
+        toPatchRange(
+            doc,
+            'range' in answer ? answer.range : answer,
+            SpanMapFeature.Rename,
+        );
+    if (!range) {
+        throw refused(NOTHING_TO_RENAME);
     }
-    const vPos = new LineIndex(doc.lowered.code).positionAt(vOffset);
-
-    const raw = await deps.bridge.request<
-        { range: Range; placeholder: string } | Range | null
-    >(
-        'textDocument/prepareRename',
-        { position: vPos, textDocument: { uri: doc.virtualUri } },
-        signal,
-    );
-    if (!raw) {
-        return null;
-    }
-
-    const vRange = 'range' in raw ? raw.range : raw;
-    const mappedRange = deps.docs.mapVirtualRangeToOriginal(doc, vRange, true);
-    if (!mappedRange) {
-        return null;
-    }
-
-    const placeholder =
-        'placeholder' in raw
-            ? raw.placeholder
-            : doc.text.slice(
-                  doc.lines.offsetAt(
-                      mappedRange.start.line,
-                      mappedRange.start.character,
-                  ),
-                  doc.lines.offsetAt(
-                      mappedRange.end.line,
-                      mappedRange.end.character,
-                  ),
-              );
-    return { placeholder, range: mappedRange };
+    const { end, start } = offsetRangeFromLspRange(doc.lines, range);
+    return { placeholder: doc.text.slice(start, end), range };
 }
 
-function requestFailed(message: string): Error {
-    const err = new Error(message) as Error & { code?: number };
-    err.code = -32803;
-    return err;
+/** tsc's edits in the patch, once each. A name in generated code needs none. */
+function editsInPatch(
+    ctx: RequestContext,
+    doc: OpenDocumentState,
+    edit: WorkspaceEdit,
+): TextEdit[] {
+    const files = Object.entries(edit.changes ?? {});
+    if (files.some(([uri]) => uri !== doc.virtualUri)) {
+        throw refused(NOT_OF_THE_PATCH);
+    }
+    const edits = files.flatMap(([, changes]) => changes);
+    return inPatch(doc, edits, SpanMapFeature.Rename);
 }
 
 export async function handleRename(
-    deps: RenameDeps,
+    ctx: RequestContext,
     params: RenameParams,
-    signal: AbortSignal,
 ): Promise<WorkspaceEdit | null> {
-    const doc = deps.docs.get(params.textDocument.uri);
-    if (!doc) {
+    const at = await openForRename(ctx, params);
+    if (!at) {
         return null;
     }
-    await deps.docs.ensureSynced(doc);
-
-    const rawOffset = doc.lines.offsetAt(
-        params.position.line,
-        params.position.character,
-    );
-    const info = classifyRenameOffset(doc, rawOffset);
-    if (info.forbidden) {
-        throw requestFailed('Cannot rename a channel suffix');
+    const { doc, position } = at;
+    const { newName } = params;
+    const answer = await askTsc<WorkspaceEdit>(ctx, doc, 'rename', {
+        newName,
+        position,
+    });
+    if (!answer) {
+        // Only tsc's answer to a prepared rename says what is wrong.
+        await handlePrepareRename(ctx, params);
+        throw refused(NOTHING_TO_RENAME);
     }
-
-    if (info.isTrack) {
-        const nameErr = trackNameError(params.newName);
-        if (nameErr) {
-            throw requestFailed(nameErr);
-        }
-        if (doc.lowered.validation.validTrackByName.has(params.newName)) {
-            throw requestFailed(
-                `There is already a track named ${params.newName}`,
-            );
-        }
-        const taken = await isGlobalNameTaken(
-            params.newName,
-            deps.bridge,
-            deps.libPath,
-        );
-        if (taken) {
-            throw requestFailed(
-                `${params.newName} is already taken by a global and cannot name a track`,
-            );
-        }
-    }
-
-    const vOffset = projectOriginalPosition(
-        doc.lowered.spanMap,
-        info.adjustedOffset,
-        SpanMapFeature.Rename,
-    );
-    if (vOffset === null) {
-        return null;
-    }
-    const vPos = new LineIndex(doc.lowered.code).positionAt(vOffset);
-
-    const rawEdit = await deps.bridge.request<WorkspaceEdit | null>(
-        'textDocument/rename',
-        {
-            newName: params.newName,
-            position: vPos,
-            textDocument: { uri: doc.virtualUri },
-        },
-        signal,
-    );
-    if (!rawEdit) {
-        return null;
-    }
-
-    const rawEdits: TextEdit[] = [];
-    if (rawEdit.changes?.[doc.virtualUri]) {
-        rawEdits.push(...rawEdit.changes[doc.virtualUri]);
-    }
-    for (const change of rawEdit.documentChanges ?? []) {
-        if (
-            'textDocument' in change &&
-            change.textDocument.uri === doc.virtualUri
-        ) {
-            rawEdits.push(...(change.edits as TextEdit[]));
-        }
-    }
-
-    const seen = new Set<string>();
-    const mappedEdits: TextEdit[] = [];
-    for (const edit of rawEdits) {
-        const origRange = deps.docs.mapVirtualRangeToOriginal(
-            doc,
-            edit.range,
-            true,
-        );
-        if (!origRange) {
-            continue;
-        }
-        const key = `${origRange.start.line}:${origRange.start.character}:${origRange.end.line}:${origRange.end.character}`;
-        if (!seen.has(key)) {
-            seen.add(key);
-            mappedEdits.push({ newText: edit.newText, range: origRange });
-        }
-    }
-
-    if (mappedEdits.length === 0) {
-        return null;
-    }
-
-    return {
-        documentChanges: [
-            {
-                edits: mappedEdits,
-                textDocument: { uri: doc.uri, version: doc.version },
-            },
-        ],
+    const edits = editsInPatch(ctx, doc, answer);
+    const rename: PatchRename = {
+        edited: applyEdits(
+            doc.text,
+            edits.map(({ newText, range }) => ({
+                ...offsetRangeFromLspRange(doc.lines, range),
+                text: newText,
+            })),
+        ),
+        newName,
     };
+    if (rename.edited.text === doc.text) {
+        return versionedWorkspaceEdit(doc, []);
+    }
+    const renamed = renamedPatch(rename);
+    const problem =
+        renameProblem(doc, rename, renamed) ??
+        memberProblem(renamed.program, rename) ??
+        (await renameTypeProblem(ctx, doc, rename, renamed));
+    if (problem) {
+        throw refused(problem);
+    }
+    return versionedWorkspaceEdit(doc, edits);
 }

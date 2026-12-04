@@ -1,12 +1,34 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import path from 'path';
+
+/** Tests that measure how long something takes. */
+const TIMING_TESTS = 'src/**/*.timing.test.ts';
 
 export default defineConfig({
     test: {
-        include: [
-            'src/**/*.test.ts',
-            'src/**/*.test.tsx',
-            'crates/modular/__test__/**/*.test.ts',
+        projects: [
+            {
+                extends: true,
+                test: {
+                    exclude: [...configDefaults.exclude, TIMING_TESTS],
+                    include: [
+                        'src/**/*.test.ts',
+                        'src/**/*.test.tsx',
+                        'crates/modular/__test__/**/*.test.ts',
+                    ],
+                    name: 'unit',
+                },
+            },
+            {
+                extends: true,
+                test: {
+                    fileParallelism: false,
+                    include: [TIMING_TESTS],
+                    name: 'timing',
+                    // After the other tests, which would slow these down.
+                    sequence: { groupOrder: 1 },
+                },
+            },
         ],
         // Native N-API modules don't work with worker threads
         pool: 'forks',

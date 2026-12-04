@@ -1,10 +1,4 @@
-import React, {
-    useEffect,
-    useEffectEvent,
-    useMemo,
-    useRef,
-    useState,
-} from 'react';
+import React, { useEffect, useEffectEvent, useMemo, useState } from 'react';
 
 import {
     drawEq,
@@ -15,10 +9,11 @@ import {
 import { readEqColors } from './eqCanvasLayers';
 import { type EqGeometry, makeGeometry } from './eqGeometry';
 import { fitCanvas } from '../inlinePanel/canvas';
-import type { ChangePhase } from '../inlinePanel/gestures';
 import { PanelBadges } from '../inlinePanel/PanelBadges';
-import { useElementWidth } from '../inlinePanel/useElementWidth';
-import type { EqSectionChange, EqSectionView } from './eqPanelModel';
+import { handleSelectionKeys } from '../inlinePanel/selectionKeys';
+import { usePanelGraph } from '../inlinePanel/usePanelGraph';
+import type { EqSectionView } from './eqPanelModel';
+import type { PanelCallbacks } from './eqPanelRuntime';
 import { EqToolbar } from './EqToolbar';
 import { useEqGraphGestures } from './useEqGraphGestures';
 import type { SpectrumAnalyzer } from './eqSpectrum';
@@ -29,7 +24,7 @@ export const EQ_GRAPH_HEIGHT = 170;
 /** Graph plus toolbar; the view zone reserves exactly this. */
 export const EQ_PANEL_HEIGHT = EQ_GRAPH_HEIGHT + 34;
 
-export interface EqPanelProps {
+export interface EqPanelProps extends PanelCallbacks {
     /** The edited list's sections. */
     sections: EqSectionView[];
     /** Every lane's list in the per-lane form, else null. */
@@ -46,25 +41,6 @@ export interface EqPanelProps {
     /** Shown when the code can no longer be updated from the panel. */
     notice: string | null;
     spectrum: SpectrumAnalyzer;
-    /** Calls back after each new spectrum frame; returns an unsubscribe. */
-    subscribeFrames: (cb: () => void) => () => void;
-    onSelect: (index: number | null) => void;
-    onLane: (list: number) => void;
-    /** A gesture step (`move`) or its end (`commit`, flushes the code). */
-    onChange: (
-        index: number,
-        change: EqSectionChange,
-        phase: ChangePhase,
-        codeOnly: boolean,
-    ) => void;
-    onAdd: (freqHz: number, gainDb: number) => void;
-    onRemove: (index: number) => void;
-    /** Add a lane list copying the edited one (splits the shared form). */
-    onAddLane: () => void;
-    onRemoveLane: (list: number) => void;
-    /** Write the audio's values over a section's code-only edits (`fields`,
-     *  or all when null). */
-    onRevert: (index: number, fields: (keyof EqSectionChange)[] | null) => void;
 }
 
 /**
@@ -109,11 +85,8 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
         onRevert,
     } = props;
 
-    const rootRef = useRef<HTMLDivElement>(null);
-    const wrapRef = useRef<HTMLDivElement>(null);
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-    const width = useElementWidth(wrapRef);
-    const [hovered, setHovered] = useState<number | null>(null);
+    const { canvasRef, hovered, rootRef, setHovered, width, wrapRef } =
+        usePanelGraph();
     const [overHandle, setOverHandle] = useState(false);
 
     const geometry: EqGeometry | null =
@@ -155,7 +128,7 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
 
     useEffect(() => {
         paint(canvasRef.current, scene);
-    }, [scene]);
+    }, [canvasRef, scene]);
 
     const paintFrame = useEffectEvent(() => paint(canvasRef.current, scene));
     useEffect(() => subscribeFrames(() => paintFrame()), [subscribeFrames]);
@@ -177,19 +150,8 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
         setOverHandle,
     });
 
-    const handleKeyDown = (e: React.KeyboardEvent) => {
-        if (
-            (e.key === 'Delete' || e.key === 'Backspace') &&
-            selected !== null
-        ) {
-            e.preventDefault();
-            e.stopPropagation();
-            onRemove(selected);
-        } else if (e.key === 'Escape' && selected !== null) {
-            e.stopPropagation();
-            onSelect(null);
-        }
-    };
+    const handleKeyDown = (e: React.KeyboardEvent) =>
+        handleSelectionKeys(e, selected, { onRemove, onSelect });
 
     return (
         <div
@@ -209,16 +171,11 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
                               : 'inline-panel-canvas eq-canvas'
                     }
                     style={{ height: EQ_GRAPH_HEIGHT }}
-                    onPointerDown={gestures.onPointerDown}
-                    onPointerMove={gestures.onPointerMove}
-                    onPointerUp={gestures.onPointerUp}
-                    onPointerCancel={gestures.onPointerCancel}
+                    {...gestures}
                     onPointerLeave={() => {
                         setHovered(null);
                         setOverHandle(false);
                     }}
-                    onDoubleClick={gestures.onDoubleClick}
-                    onContextMenu={gestures.onContextMenu}
                 />
                 <PanelBadges notice={notice} editable={editable} />
             </div>

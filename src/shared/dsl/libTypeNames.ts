@@ -7,6 +7,9 @@
 export const CLOCK_MODULE = '_clock';
 export const CLOCK_GLOBAL = '$clock';
 
+/** The lib types of a pattern, each a root of `$cycle`'s outputs. */
+export const PATTERN_TYPES: readonly string[] = ['Pattern', 'ScalePattern'];
+
 /** Appended to a multi-output interface's name for its chained form. */
 export const CHAINED_SUFFIX = 'Of';
 

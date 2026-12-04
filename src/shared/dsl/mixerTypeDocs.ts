@@ -65,7 +65,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
             description:
                 "A group track's final signal as its label's name reads: a `TrackTap` whose name other tracks' labels end in to play into the group.",
             examples: [
-                'kick$drums: $tr808.kick($`c ~ c ~`)\ndrums: $group()\nbass: $saw($`c2 ~ c2 c2`).amp(drums.range(5, 2))',
+                'kick$drums: $tr808.kick($`c ~ c ~`)\ndrums: $group()\nbass: $saw($`c2*8`).amp($motionFollower(drums).range(5, 0))',
             ],
             name: 'GroupTap',
             seeAlso: ['GroupSignal', 'TrackTap'],

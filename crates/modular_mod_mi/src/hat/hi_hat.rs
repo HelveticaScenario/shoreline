@@ -130,7 +130,7 @@ const HI_HAT_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Eighths",
             code: r#"
-                const trigger = $`c*8`.c
+                const trigger = $`c*8`
                 const hat = $mi.hiHat('a3', { trigger })
                 hats: hat
             "#,
@@ -138,7 +138,7 @@ const HI_HAT_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Open, noisy hat on the off-beat",
             code: r#"
-                const trigger = $`~ c`.c
+                const trigger = $`~ c`
                 const hat = $mi.hiHat('a3', {
                   trigger,
                   tone: 4,
@@ -151,7 +151,7 @@ const HI_HAT_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Drifting into the ring hat",
             code: r#"
-                const trigger = $`c*16`.c
+                const trigger = $`c*16`
                 const hat = $mi.hiHat('a3', {
                   trigger,
                   mix: $sine('0.1hz').range(0, 5),

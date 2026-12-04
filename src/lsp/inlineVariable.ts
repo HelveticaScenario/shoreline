@@ -1,204 +1,162 @@
-import { fileURLToPath } from 'node:url';
+import type { ModuleSchema } from '@modular/core';
 import type { CodeAction } from 'vscode-languageserver-protocol';
-import { SpanMap, SpanMapFeature } from 'typescript-7/ast';
+import { SpanMapFeature } from 'typescript-7/ast';
+import { SymbolFlags } from 'typescript-7/async';
 import {
-    isIdentifier,
-    isNode,
-    projectOriginalPosition,
-    walkAst,
-    type ShorelineNode,
+    type Identifier,
+    type ScopeIndex,
+    freeNames,
+    inlinedText,
+    inlineTarget,
+    keepsMeaning,
+    type InlineTarget,
 } from '@shoreline/lang';
-import {
-    BATCH_TIMEOUT_MS,
-    findRemoteNodeBySpan,
-    formatShorelineText,
-    isValidShoreline,
-    minimalTextEdits,
-    versionedWorkspaceEdit,
-    withTimeout,
-    type OpenDocumentState,
-} from './lspHelpers';
-import type { ShorelineLspSettings } from './protocol';
-import type { TscBridge } from './tscBridge';
+import { REFACTOR_TIMEOUT_MS, type CheckerContext } from './checker';
+import type { OpenDocumentState } from './documentStore';
+import { EditChecker } from './editCheck';
+import { formatChangedStatements, minimalTextEdits } from './formatting';
+import { versionedWorkspaceEdit } from './lspHelpers';
+import type { RequestContext } from './serverServices';
 
-export async function computeInlineVariableRefactor(
-    doc: OpenDocumentState,
-    ident: ShorelineNode & { name: string },
-    bridge: TscBridge,
-    settings: ShorelineLspSettings,
-): Promise<CodeAction | null> {
-    let declStmt: ShorelineNode | null = null;
-    let declInit: ShorelineNode | null = null;
-    let declIdStart = -1;
-    let declIdEnd = -1;
+const ANY_MEANING =
+    SymbolFlags.Value | SymbolFlags.Type | SymbolFlags.Namespace;
 
-    walkAst(doc.parsed.program, (node) => {
-        if (
-            node.type === 'VariableDeclaration' &&
-            node.kind === 'const' &&
-            Array.isArray(node.declarations) &&
-            node.declarations.length === 1
-        ) {
-            const d = node.declarations[0];
-            if (
-                isNode(d) &&
-                isIdentifier(d.id) &&
-                d.id.name === ident.name &&
-                isNode(d.init)
-            ) {
-                declStmt = node;
-                declInit = d.init;
-                declIdStart = d.id.start;
-                declIdEnd = d.id.end;
-            }
-        }
-    });
+/** Where `use`'s name begins in the lowered code. */
+function virtualStart(use: Identifier, context: CheckerContext): number | null {
+    return context.toVirtual(use.start, SpanMapFeature.References);
+}
 
-    if (!declStmt || !declInit) {
-        return null;
+/** Whether the checker finds the same uses of the variable. */
+async function checkerAgrees(
+    target: InlineTarget,
+    context: CheckerContext,
+): Promise<boolean> {
+    const { checker, program, sourceFile } = context;
+    const at = virtualStart(target.name, context);
+    const file = sourceFile.fileName;
+    const symbol =
+        at === null ? undefined : await checker.getSymbolAtPosition(file, at);
+    if (!symbol || symbol.declarations.length !== 1) {
+        return false;
     }
-    const api = await bridge.getApi();
-    if (!api) {
-        return null;
-    }
-
-    const refSpans = await withTimeout(
-        (async () => {
-            const file = fileURLToPath(doc.virtualUri);
-            const snapshot = await api.getCurrentLanguageServerSnapshot();
-            try {
-                const project = await snapshot.getDefaultProjectForFile(file);
-                const sourceFile = await project?.program.getSourceFile(file);
-                if (
-                    !project ||
-                    !sourceFile ||
-                    sourceFile.text !== doc.lowered.code
-                ) {
-                    return null;
-                }
-                const vStart = projectOriginalPosition(
-                    doc.lowered.spanMap,
-                    declIdStart,
-                    SpanMapFeature.References,
-                );
-                const vEnd = projectOriginalPosition(
-                    doc.lowered.spanMap,
-                    declIdEnd - 1,
-                    SpanMapFeature.References,
-                );
-                if (vStart === null || vEnd === null) {
-                    return null;
-                }
-                const rNode = findRemoteNodeBySpan(
-                    sourceFile,
-                    vStart,
-                    vEnd + 1,
-                );
-                if (!rNode) {
-                    return null;
-                }
-                const sym = await project.checker.getSymbolAtLocation(rNode);
-                if (!sym) {
-                    return null;
-                }
-                const handles =
-                    await project.checker.getReferencesToSymbolInFile(
-                        file,
-                        sym,
-                    );
-                const spans: { start: number; end: number }[] = [];
-                const seen = new Set<string>();
-                for (const h of handles) {
-                    const resolved = await h.resolve(project);
-                    if (!resolved) {
-                        continue;
-                    }
-                    const slice = sourceFile.text.slice(
-                        resolved.pos,
-                        resolved.end,
-                    );
-                    const trimStart =
-                        resolved.pos +
-                        (slice.length - slice.trimStart().length);
-                    const mapped = doc.lowered.spanMap.virtualToOriginalSpan({
-                        end: resolved.end,
-                        pos: trimStart,
-                    });
-                    if (!SpanMap.isExact(mapped.fidelity)) {
-                        continue;
-                    }
-                    const s = mapped.range.pos;
-                    const e = mapped.range.end;
-                    if (s === declIdStart && e === declIdEnd) {
-                        continue;
-                    }
-                    const key = `${s}:${e}`;
-                    if (!seen.has(key)) {
-                        seen.add(key);
-                        spans.push({ end: e, start: s });
-                    }
-                }
-                return spans;
-            } finally {
-                await snapshot.dispose();
-            }
-        })(),
-        BATCH_TIMEOUT_MS,
-        null,
+    const handles = await checker.getReferencesToSymbolInFile(file, symbol);
+    const nodes = await Promise.all(
+        handles.map((handle) => handle.resolve(program.getProject())),
     );
-
-    if (!refSpans || refSpans.length === 0) {
-        return null;
+    const found = new Set<number>();
+    for (const node of nodes) {
+        const mapped = node
+            ? context.toOriginal({
+                  end: node.end,
+                  start: node.getStart(sourceFile),
+              })
+            : null;
+        if (!mapped?.exact) {
+            return false;
+        }
+        found.add(mapped.span.start);
     }
+    const expected = new Set(
+        [target.name, ...target.uses].map(({ start }) => start),
+    );
+    return (
+        found.size === expected.size &&
+        [...expected].every((start) => found.has(start))
+    );
+}
 
-    const initNode = declInit as ShorelineNode;
-    const stmtNode = declStmt as ShorelineNode;
-    const initRaw = doc.text.slice(initNode.start, initNode.end);
-    const needsParens =
-        initNode.type === 'BinaryExpression' ||
-        initNode.type === 'LogicalExpression' ||
-        initNode.type === 'ConditionalExpression' ||
-        initNode.type === 'ArrowFunctionExpression' ||
-        initNode.type === 'ObjectExpression';
-    const replacement = needsParens ? `(${initRaw})` : initRaw;
+/** Whether each name in the value means the same at every use. */
+async function namesMeanTheSame(
+    target: InlineTarget,
+    scopes: ScopeIndex,
+    context: CheckerContext,
+): Promise<boolean> {
+    const { api, checker, sourceFile } = context;
+    const places = [target.name, ...target.uses].map((use) =>
+        virtualStart(use, context),
+    );
+    if (places.includes(null)) {
+        return false;
+    }
+    const names = freeNames(target.value, scopes);
+    const resolved: Promise<number | undefined>[][] = [];
+    {
+        using _batch = api.batchContext();
+        for (const name of names) {
+            resolved.push(
+                places.map(async (position) => {
+                    const symbol = await checker.resolveName(
+                        name,
+                        ANY_MEANING,
+                        {
+                            document: sourceFile.fileName,
+                            position: position!,
+                        },
+                    );
+                    return symbol?.id;
+                }),
+            );
+        }
+    }
+    const ids = await Promise.all(resolved.map((all) => Promise.all(all)));
+    return ids.every(([declared, ...used]) =>
+        used.every((id) => id === declared),
+    );
+}
 
-    let stmtDeleteEnd = stmtNode.end;
-    if (doc.text[stmtDeleteEnd] === '\n') {
-        stmtDeleteEnd++;
-    } else if (
-        doc.text[stmtDeleteEnd] === '\r' &&
-        doc.text[stmtDeleteEnd + 1] === '\n'
+/** The words in the names of modules, which are methods of signals too. */
+function wordsOf(schemas: readonly ModuleSchema[]): Set<string> {
+    return new Set(
+        schemas.flatMap(({ name }) => name.replace(/^\$/, '').split('.')),
+    );
+}
+
+/**
+ * Puts the value of the variable `name` in place of each use.
+ * Null when it names none, or the patch could then do something else.
+ */
+export async function computeInlineVariableRefactor(
+    { services, signal }: RequestContext,
+    doc: OpenDocumentState,
+    name: Identifier,
+): Promise<CodeAction | null> {
+    const { parsed, scopes } = doc;
+    const target = inlineTarget(parsed, name);
+    const schemas = services.getSchemas();
+    if (
+        !target ||
+        !keepsMeaning(parsed.program, target, scopes, wordsOf(schemas))
     ) {
-        stmtDeleteEnd += 2;
-    }
-
-    const pieces = [
-        { end: stmtDeleteEnd, start: stmtNode.start, text: '' },
-        ...refSpans.map((r) => ({
-            end: r.end,
-            start: r.start,
-            text: replacement,
-        })),
-    ].sort((a, b) => b.start - a.start);
-
-    let candidate = doc.text;
-    for (const p of pieces) {
-        candidate =
-            candidate.slice(0, p.start) + p.text + candidate.slice(p.end);
-    }
-    if (!isValidShoreline(candidate)) {
         return null;
     }
-
-    const formatted = await formatShorelineText(candidate, settings).catch(
-        () => candidate,
+    const inlined = inlinedText(target, parsed, scopes);
+    if (!inlined) {
+        return null;
+    }
+    const edits = new EditChecker(doc, schemas);
+    const code = edits.lowered(inlined.text);
+    if (code === null) {
+        return null;
+    }
+    const isSafe = await services.checker.withChecker(
+        doc,
+        { signal, timeoutMs: REFACTOR_TIMEOUT_MS },
+        async (context) =>
+            (await checkerAgrees(target, context)) &&
+            (await namesMeanTheSame(target, scopes, context)) &&
+            (await edits.hasTypes(context, code)),
+    );
+    if (!isSafe) {
+        return null;
+    }
+    const formatted = await formatChangedStatements(
+        inlined.text,
+        inlined.spans,
+        services.getSettings(),
     );
     return {
-        edit: versionedWorkspaceEdit(
-            doc,
-            minimalTextEdits(doc.lines, doc.text, formatted),
-        ),
+        edit: versionedWorkspaceEdit(doc, minimalTextEdits(doc, formatted)),
         kind: 'refactor.inline.variable',
-        title: `Inline variable '${ident.name}'`,
+        title: `Inline variable '${target.name.name}'`,
     };
 }

@@ -1,318 +1,397 @@
 /**
  * Main-process supervisor for the `shoreline-lsp` Electron `utilityProcess`.
  *
- * Manages lifecycle, pushes declarations (`shoreline.d.ts` + `docs-index.json`
- * + schemas), settings, MIDI devices, and workspace assets over `parentPort`,
- * brokers direct Renderer↔LSP `MessageChannelMain` handoffs (so JSON-RPC never
- * crosses Main), and exposes `compileForRuntime` for `DSL_EXECUTE`.
+ * Starts it, restarts it after a crash or a hang, and connects the renderer to
+ * it over a `MessageChannelMain`, so JSON-RPC never crosses Main. It remembers
+ * the latest state it told a server, and tells it to every new one.
  */
-import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
     MessageChannelMain,
     utilityProcess,
     type UtilityProcess,
     type WebContents,
 } from 'electron';
-import type { ModuleSchema } from '@modular/core';
 import {
     LANGUAGE_SERVER_CONNECT_CHANNEL,
     type PrettierConfig,
 } from '../../shared/ipcTypes';
-import { buildDocsIndex, type DocsIndex } from '../../shared/dsl/docsIndex';
-import { toLspPrettierSettings } from '../../shared/dsl/prettierOptions';
+import type { CompileResult } from '@shoreline/lang';
+import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
 import type {
-    CompileForRuntimeResponse,
-    LspStatusState,
+    LanguageStatus,
+    TypeCheckerState,
+} from '../../shared/languageTooling';
+import type {
+    CompileForRuntimeRequest,
     LspToMainMessage,
     MainToLspMessage,
-    ShorelineLspSettings,
+    RunRecords,
     WorkspaceAssetEntry,
 } from '../../lsp/protocol';
+import { CompileRequests } from './compileRequests';
+import { LivenessPing } from './livenessPing';
+import { deleteSessionDir, killProcess } from './orphans';
+import { RestartLimit } from '../../shared/restartLimit';
 
-const BACKOFF_MS = [100, 500, 2000];
-const CRASH_WINDOW_MS = 60_000;
-const COMPILE_TIMEOUT_MS = 3000;
+/** How long a server asked to shut down gets before it is killed. */
+const SHUTDOWN_GRACE_MS = 500;
 
-function resolveLspEntryPath(): string {
-    const candidates = [
-        path.join(__dirname, 'shoreline-lsp.cjs'),
-        path.join(__dirname, 'shoreline-lsp.js'),
-        path.join(__dirname, 'entry.cjs'),
-        path.join(__dirname, 'entry.js'),
-    ];
-    for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) {
-            return candidate;
-        }
-    }
-    return candidates[0];
-}
+/** The id of a port the renderer did not ask for, sent after a restart. */
+const RECONNECT_ID = 'reconnect';
+
+type Declarations = Omit<
+    Extract<MainToLspMessage, { type: 'declarationsUpdated' }>,
+    'type'
+>;
+
+const runRecordsKey = (uri: string) => `runRecords ${uri}`;
+
+const RESTART_WAITS_MS = [100, 500, 2000];
 
 export interface LspSupervisorOptions {
-    getDeclarations: () => {
-        libSource: string;
-        schemas: readonly ModuleSchema[];
-    };
-    onStatus?: (state: LspStatusState, message?: string) => void;
+    /** Builds the declarations, which hold for the whole launch. */
+    getDeclarations: () => Declarations;
+    onStatus?: (status: LanguageStatus) => void;
 }
 
 export class LspSupervisor {
     private child: UtilityProcess | null = null;
-    private ready = false;
     private shuttingDown = false;
-    private crashTimestamps: number[] = [];
+    private readonly restarts = new RestartLimit(RESTART_WAITS_MS);
+    private hung = false;
     private restartTimer: ReturnType<typeof setTimeout> | null = null;
+    private sessionDir: string | null = null;
+    private tscPid: number | null = null;
 
-    private cachedDocsIndex: { libSource: string; index: DocsIndex } | null =
-        null;
-    private settings: ShorelineLspSettings | null = null;
-    private midiDevices: readonly string[] | null = null;
-    private assets: readonly WorkspaceAssetEntry[] | null = null;
-    private connectedSender: WebContents | null = null;
+    private server: LanguageStatus['server'] = 'starting';
+    private serverMessage: string | undefined;
+    private typeChecker: TypeCheckerState = 'starting';
+    private typeCheckerMessage: string | undefined;
+    private lastStatus: LanguageStatus | null = null;
 
-    private readonly pendingCompiles = new Map<
-        string,
-        {
-            resolve: (res: CompileForRuntimeResponse | null) => void;
-            timer: ReturnType<typeof setTimeout>;
-        }
-    >();
+    /** The last message of each kind of state, which every new server gets. */
+    private readonly remembered = new Map<string, MainToLspMessage>();
+
+    private client: {
+        sender: WebContents;
+        /** A connect request that has no port yet. */
+        unansweredId: string | null;
+    } | null = null;
+
+    private readonly compiles = new CompileRequests((req) => this.post(req));
+    private readonly liveness = new LivenessPing(
+        (id) => this.post({ id, type: 'ping' }),
+        () => this.killStuckServer(),
+    );
 
     constructor(private readonly options: LspSupervisorOptions) {}
 
-    /** Ensures `shoreline-lsp` is running. */
-    ensureStarted(): void {
+    get status(): LanguageStatus {
+        return {
+            message: this.serverMessage ?? this.typeCheckerMessage,
+            server: this.server,
+            typeChecker: this.typeChecker,
+        };
+    }
+
+    /**
+     * Connects a renderer window to `shoreline-lsp`, starting it if needed. A
+     * server that has failed answers once it starts again.
+     */
+    connectClient(sender: WebContents, requestId: string): void {
+        if (this.client) {
+            // The new client's document versions start again from 1.
+            for (const [key, { type }] of this.remembered) {
+                if (type === 'runResultsUpdated') {
+                    this.remembered.delete(key);
+                }
+            }
+        }
+        this.client = { sender, unansweredId: requestId };
+        if (this.server !== 'failed') {
+            this.ensureStarted();
+        }
+        this.handOffPort();
+    }
+
+    updateSettings(config: PrettierConfig): void {
+        this.remember('settings', {
+            settings: resolvePrettierOptions(config),
+            type: 'settingsUpdated',
+        });
+    }
+
+    updateMidiInputs(inputs: string[]): void {
+        this.remember('midi', { inputs, type: 'midiInputsChanged' });
+    }
+
+    updateAssets(assets: readonly WorkspaceAssetEntry[]): void {
+        this.remember('assets', { assets, type: 'assetsChanged' });
+    }
+
+    updateRunRecords(records: RunRecords): void {
+        // Equal records are sent again: the server drops a run's records when
+        // its patch closes, and versions start over when it opens.
+        const message = { records, type: 'runResultsUpdated' } as const;
+        this.remembered.set(runRecordsKey(records.uri), message);
+        this.post(message);
+    }
+
+    /** Stops sending the records of a patch whose editor model is gone. */
+    forgetRunRecords(uri: string): void {
+        this.remembered.delete(runRecordsKey(uri));
+    }
+
+    /**
+     * Compiles a patch in the language server, waiting for one that starts or
+     * restarts. It is unavailable at once when the server has failed.
+     */
+    compileForRuntime(
+        req: Pick<CompileForRuntimeRequest, 'source' | 'uri'>,
+        signal?: AbortSignal,
+    ): Promise<CompileResult> {
+        if (this.server === 'starting') {
+            this.ensureStarted();
+        }
+        return this.compiles.request(req, signal);
+    }
+
+    /** Starts whatever has stopped: the server, or its type checker. */
+    retry(): void {
+        if (this.child) {
+            this.post({ type: 'retryTypeChecker' });
+            return;
+        }
+        this.restarts.reset();
+        this.ensureStarted();
+        this.handOffPort();
+    }
+
+    shutdown(): void {
+        this.shuttingDown = true;
+        this.cancelRestart();
+        this.liveness.stop();
+        this.compiles.serverFailed('Shoreline is quitting.');
+        const child = this.child;
+        if (!child) {
+            return;
+        }
+        this.post({ type: 'shutdown' });
+        this.child = null;
+        this.killTsc();
+        deleteSessionDir(this.sessionDir);
+        setTimeout(() => child.kill(), SHUTDOWN_GRACE_MS);
+    }
+
+    private ensureStarted(): void {
         if (this.child || this.shuttingDown) {
             return;
         }
-        const entryPath = resolveLspEntryPath();
+        this.cancelRestart();
+        const entryPath = path.join(__dirname, 'shoreline-lsp.mjs');
         if (!fs.existsSync(entryPath)) {
-            this.options.onStatus?.(
-                'error',
-                `shoreline-lsp bundle missing at ${entryPath}`,
+            this.setServer(
+                'failed',
+                `The language server is missing from this build (${entryPath}).`,
             );
             return;
         }
-        this.ready = false;
-        this.options.onStatus?.('starting');
+        // A restart lasts through the new server's start.
+        if (this.server !== 'restarting') {
+            this.setServer('starting');
+        }
         const child = utilityProcess.fork(entryPath, [], {
             serviceName: 'shoreline-lsp',
             stdio: 'pipe',
         });
         this.child = child;
+        this.hung = false;
+        this.sessionDir = null;
+        this.tscPid = null;
+        this.liveness.start();
 
-        child.stderr?.on('data', (chunk: Buffer) => {
-            const text = chunk.toString('utf8').trim();
-            if (text) {
-                console.error('[shoreline-lsp]', text);
-            }
-        });
-
-        child.on('message', (raw: unknown) => {
-            this.handleMessage(raw as LspToMainMessage);
-        });
-
-        child.on('exit', (code) => {
-            if (this.child !== child) {
-                return;
-            }
-            this.child = null;
-            this.ready = false;
-            this.failPendingCompiles();
-            if (this.shuttingDown) {
-                return;
-            }
-            console.warn(`[shoreline-lsp] exited unexpectedly (code=${code})`);
-            this.scheduleRestart();
-        });
-    }
-
-    /** Connects a renderer window directly to `shoreline-lsp` via MessagePort. */
-    connectClient(sender: WebContents, requestId: string): void {
-        this.connectedSender = sender;
-        this.ensureStarted();
-        if (!this.child) {
-            return;
-        }
-        const { port1, port2 } = new MessageChannelMain();
-        this.child.postMessage(
-            {
-                clientId: requestId,
-                type: 'portHandoff',
-            } satisfies MainToLspMessage,
-            [port2],
-        );
-        sender.postMessage(LANGUAGE_SERVER_CONNECT_CHANNEL, { id: requestId }, [
-            port1,
-        ]);
-    }
-
-    updateSettings(config: PrettierConfig): void {
-        this.settings = toLspPrettierSettings(config);
-        this.post({ settings: this.settings, type: 'settingsUpdated' });
-    }
-
-    updateMidiDevices(devices: readonly string[]): void {
-        this.midiDevices = devices;
-        this.post({ devices, type: 'midiDevicesChanged' });
-    }
-
-    updateAssets(assets: readonly WorkspaceAssetEntry[]): void {
-        this.assets = assets;
-        this.post({ assets, type: 'assetsChanged' });
-    }
-
-    /** Compiles a patch via `shoreline-lsp` (`api.transpileModule`), or null if unavailable. */
-    compileForRuntime(
-        source: string,
-        uri?: string,
-        version?: number,
-    ): Promise<CompileForRuntimeResponse | null> {
-        if (!this.child || !this.ready) {
-            return Promise.resolve(null);
-        }
-        const requestId = crypto.randomUUID();
-        return new Promise((resolve) => {
-            const timer = setTimeout(() => {
-                this.pendingCompiles.delete(requestId);
-                resolve(null);
-            }, COMPILE_TIMEOUT_MS);
-            this.pendingCompiles.set(requestId, { resolve, timer });
-            this.post({
-                requestId,
-                source,
-                type: 'compileForRuntime',
-                uri,
-                version,
-            });
-        });
-    }
-
-    shutdown(): void {
-        this.shuttingDown = true;
-        if (this.restartTimer) {
-            clearTimeout(this.restartTimer);
-            this.restartTimer = null;
-        }
-        this.failPendingCompiles();
-        if (this.child) {
-            try {
-                this.child.postMessage({
-                    type: 'shutdown',
-                } satisfies MainToLspMessage);
-            } catch {
-                // Ignore if already closed.
-            }
-            const target = this.child;
-            this.child = null;
-            setTimeout(() => {
-                try {
-                    target.kill();
-                } catch {
-                    // Already exited.
+        // Unread output fills its pipe, which would block the server.
+        for (const stream of [child.stdout, child.stderr]) {
+            stream?.on('data', (chunk: Buffer) => {
+                const text = chunk.toString('utf8').trim();
+                if (text) {
+                    console.error('[shoreline-lsp]', text);
                 }
-            }, 500);
+            });
         }
-    }
-
-    private post(msg: MainToLspMessage): void {
-        if (!this.child) {
-            return;
-        }
-        try {
-            this.child.postMessage(msg);
-        } catch {
-            // Child closed; exit listener handles restart.
-        }
+        child.on('message', (raw: unknown) => {
+            if (this.child === child) {
+                this.handleMessage(raw as LspToMainMessage);
+            }
+        });
+        // Without a listener, a fatal error in the server throws in Main. The
+        // report is left out because it lists the environment variables.
+        child.on('error', (type, location) => {
+            console.error(`[shoreline-lsp] ${type} in ${location}`);
+        });
+        child.on('exit', (code) => {
+            if (this.child === child) {
+                console.warn(`[shoreline-lsp] exited (code ${code})`);
+                this.handleExit();
+            }
+        });
     }
 
     private handleMessage(msg: LspToMainMessage): void {
-        if (msg.type === 'ready') {
-            this.ready = true;
-            this.pushAllState();
-            this.options.onStatus?.('ready');
-            return;
-        }
-        if (msg.type === 'status') {
-            this.options.onStatus?.(msg.state, msg.message);
-            return;
-        }
-        if (msg.type === 'compileForRuntimeResult') {
-            const pending = this.pendingCompiles.get(msg.requestId);
-            if (pending) {
-                clearTimeout(pending.timer);
-                this.pendingCompiles.delete(msg.requestId);
-                pending.resolve(msg);
-            }
+        switch (msg.type) {
+            case 'ready':
+                this.sessionDir = msg.sessionDir;
+                this.refreshDeclarations();
+                this.remembered.forEach((message) => this.post(message));
+                this.setServer('ready');
+                return;
+            case 'pong':
+                this.liveness.answer(msg.id);
+                return;
+            case 'typeChecker':
+                this.tscPid = msg.pid;
+                this.typeChecker = msg.state;
+                this.typeCheckerMessage = msg.message;
+                this.publishStatus();
+                return;
+            case 'compileForRuntimeResult':
+                this.compiles.answer(msg.requestId, msg.result);
+                return;
         }
     }
 
-    private pushAllState(): void {
-        const { libSource, schemas } = this.options.getDeclarations();
-        if (
-            !this.cachedDocsIndex ||
-            this.cachedDocsIndex.libSource !== libSource
-        ) {
-            this.cachedDocsIndex = {
-                index: buildDocsIndex(libSource, schemas),
-                libSource,
-            };
+    private handleExit(): void {
+        this.child = null;
+        this.liveness.stop();
+        this.compiles.serverLost();
+        this.killTsc();
+        this.typeChecker = 'starting';
+        this.typeCheckerMessage = undefined;
+        this.scheduleRestart();
+    }
+
+    /** Kills a dead server's type checker, which runs on until it notices. */
+    private killTsc(): void {
+        if (this.tscPid !== null) {
+            killProcess(this.tscPid);
         }
-        this.post({
-            docsIndex: this.cachedDocsIndex.index,
-            libSource,
-            schemas,
-            type: 'declarationsUpdated',
-        });
-        if (this.settings) {
-            this.post({ settings: this.settings, type: 'settingsUpdated' });
-        }
-        if (this.midiDevices) {
-            this.post({
-                devices: this.midiDevices,
-                type: 'midiDevicesChanged',
-            });
-        }
-        if (this.assets) {
-            this.post({ assets: this.assets, type: 'assetsChanged' });
+    }
+
+    private killStuckServer(): void {
+        console.warn('[shoreline-lsp] stopped answering; restarting it');
+        this.hung = true;
+        const pid = this.child?.pid;
+        if (pid === undefined) {
+            this.child?.kill();
+        } else {
+            killProcess(pid);
         }
     }
 
     private scheduleRestart(): void {
-        const now = Date.now();
-        this.crashTimestamps = this.crashTimestamps.filter(
-            (t) => now - t < CRASH_WINDOW_MS,
-        );
-        this.crashTimestamps.push(now);
-        if (this.crashTimestamps.length > BACKOFF_MS.length) {
-            this.options.onStatus?.(
-                'paused',
-                'Language server crashed repeatedly; restart Shoreline to recover.',
+        const delay = this.restarts.delayAfter(this.hung ? 'hang' : 'crash');
+        if (delay === null) {
+            this.setServer(
+                'failed',
+                `The language server keeps ${this.hung ? 'freezing' : 'crashing'}.`,
             );
             return;
         }
-        const delay = BACKOFF_MS[this.crashTimestamps.length - 1];
-        this.options.onStatus?.('restarting');
+        this.setServer('restarting');
         this.restartTimer = setTimeout(() => {
-            this.restartTimer = null;
             this.ensureStarted();
-            if (
-                this.child &&
-                this.connectedSender &&
-                !this.connectedSender.isDestroyed()
-            ) {
-                this.connectClient(this.connectedSender, 'reconnect');
-            }
+            this.handOffPort();
         }, delay);
     }
 
-    private failPendingCompiles(): void {
-        for (const pending of this.pendingCompiles.values()) {
-            clearTimeout(pending.timer);
-            pending.resolve(null);
+    private cancelRestart(): void {
+        if (this.restartTimer) {
+            clearTimeout(this.restartTimer);
+            this.restartTimer = null;
         }
-        this.pendingCompiles.clear();
+    }
+
+    /** Gives the renderer and the server the two ends of a fresh channel. */
+    private handOffPort(): void {
+        if (!this.child || !this.client || this.client.sender.isDestroyed()) {
+            return;
+        }
+        const { sender, unansweredId } = this.client;
+        const id = unansweredId ?? RECONNECT_ID;
+        this.client.unansweredId = null;
+        const { port1, port2 } = new MessageChannelMain();
+        this.child.postMessage(
+            { clientId: id, type: 'portHandoff' } satisfies MainToLspMessage,
+            [port2],
+        );
+        sender.postMessage(LANGUAGE_SERVER_CONNECT_CHANNEL, { id }, [port1]);
+    }
+
+    private post(msg: MainToLspMessage): void {
+        this.child?.postMessage(msg);
+    }
+
+    private remember(key: string, message: MainToLspMessage): void {
+        if (!isDeepStrictEqual(message, this.remembered.get(key))) {
+            this.remembered.set(key, message);
+            this.post(message);
+        }
+    }
+
+    /** Keeps the last declarations that worked when making them fails. */
+    private refreshDeclarations(): void {
+        try {
+            const declarations = this.options.getDeclarations();
+            if (!declarations.libSource.trim()) {
+                throw new Error('the declarations are empty');
+            }
+            this.remembered.set('declarations', {
+                ...declarations,
+                type: 'declarationsUpdated',
+            });
+        } catch (error) {
+            console.warn(
+                `[shoreline-lsp] could not make the DSL declarations; ${
+                    this.remembered.has('declarations')
+                        ? 'keeping the last ones'
+                        : 'patches are checked without them'
+                }:`,
+                error,
+            );
+        }
+    }
+
+    private setServer(
+        server: LanguageStatus['server'],
+        message?: string,
+    ): void {
+        this.server = server;
+        this.serverMessage = message;
+        this.publishStatus();
+        switch (server) {
+            case 'ready':
+                this.compiles.serverReady();
+                return;
+            case 'failed':
+                this.compiles.serverFailed(message ?? 'It has failed.');
+                return;
+            default:
+                this.compiles.serverStarting();
+        }
+    }
+
+    private publishStatus(): void {
+        const status = this.status;
+        if (isDeepStrictEqual(status, this.lastStatus)) {
+            return;
+        }
+        this.lastStatus = status;
+        if (status.message) {
+            console.warn('[shoreline-lsp]', status.message);
+        }
+        this.options.onStatus?.(status);
     }
 }

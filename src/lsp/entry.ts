@@ -6,9 +6,10 @@
  *      for Vitest integration tests and external editors.
  */
 import * as fs from 'node:fs';
-import { ShorelineLspServer, type LspTransport } from './server';
+import type { LspTransport } from './clientSession';
+import { FramedJsonRpc, type JsonRpcMessage } from './framedJsonRpc';
 import type { LspToMainMessage, MainToLspMessage } from './protocol';
-import { FramedJsonRpc, type JsonRpcMessage } from './tscBridge';
+import { ShorelineLspServer } from './server';
 
 interface ElectronParentPort {
     on(
@@ -35,21 +36,16 @@ function getParentPort(): ElectronParentPort | undefined {
 }
 
 function messagePortTransport(port: ElectronMessagePort): LspTransport {
-    const handlers: ((msg: JsonRpcMessage) => void)[] = [];
-    port.on('message', (event) => {
-        const msg = event.data as JsonRpcMessage;
-        for (const handler of handlers) {
-            handler(msg);
-        }
-    });
-    port.start();
     return {
+        close: () => port.close(),
+        onClose: (handler) => port.on('close', handler),
         onMessage(handler) {
-            handlers.push(handler);
+            port.on('message', (event) =>
+                handler(event.data as JsonRpcMessage),
+            );
+            port.start();
         },
-        send(msg) {
-            port.postMessage(msg);
-        },
+        send: (msg) => port.postMessage(msg),
     };
 }
 
@@ -61,56 +57,72 @@ function parseCliFlag(name: string): string | undefined {
     return undefined;
 }
 
+/** Reports a failure the server survives. */
+function logFailure(err: unknown): void {
+    console.error('[shoreline-lsp]', err);
+}
+
 function runUtilityProcess(parentPort: ElectronParentPort): void {
     const post = (msg: LspToMainMessage) => parentPort.postMessage(msg);
     const server = new ShorelineLspServer({
+        tscExecutablePath: parseCliFlag('--tsc'),
         onStatus(state, message) {
-            post({ message, state, type: 'status' });
+            post({
+                message,
+                pid: server.bridge.pid ?? null,
+                state,
+                type: 'typeChecker',
+            });
         },
     });
-
-    let activePort: ElectronMessagePort | null = null;
 
     parentPort.on('message', (event) => {
         const msg = event.data;
         switch (msg.type) {
             case 'portHandoff': {
                 const transferred = event.ports?.[0];
-                if (!transferred) {
-                    return;
+                if (transferred) {
+                    server.attachTransport(messagePortTransport(transferred));
                 }
-                if (activePort) {
-                    try {
-                        activePort.close();
-                    } catch {
-                        // Ignore already closed port.
-                    }
-                }
-                activePort = transferred;
-                server.attachTransport(messagePortTransport(transferred));
                 return;
             }
             case 'declarationsUpdated':
-                void server.updateDeclarations(
-                    msg.libSource,
-                    msg.docsIndex,
-                    msg.schemas,
-                );
+                try {
+                    server.updateDeclarations(
+                        msg.libSource,
+                        msg.docsIndex,
+                        msg.schemas,
+                    );
+                } catch (err) {
+                    logFailure(err);
+                }
                 return;
-            case 'midiDevicesChanged':
-                server.updateMidiDevices(msg.devices);
+            case 'midiInputsChanged':
+                server.updateMidiInputs(msg.inputs);
                 return;
             case 'assetsChanged':
                 server.updateAssets(msg.assets);
                 return;
             case 'runResultsUpdated':
-                server.updateRunResults(msg.uri, msg.records);
+                server.updateRunRecords(msg.records);
                 return;
             case 'settingsUpdated':
                 server.updateSettings(msg.settings);
                 return;
             case 'compileForRuntime':
-                void server.compileForRuntime(msg).then((res) => post(res));
+                void server.compileForRuntime(msg).then((result) =>
+                    post({
+                        requestId: msg.requestId,
+                        result,
+                        type: 'compileForRuntimeResult',
+                    }),
+                );
+                return;
+            case 'ping':
+                post({ id: msg.id, type: 'pong' });
+                return;
+            case 'retryTypeChecker':
+                server.bridge.retry().catch(logFailure);
                 return;
             case 'shutdown':
                 void server.dispose().finally(() => process.exit(0));
@@ -126,7 +138,18 @@ function runStdio(): void {
     const docsIndexPath = parseCliFlag('--docs-index');
     const schemasPath = parseCliFlag('--schemas');
 
-    const server = new ShorelineLspServer();
+    const server = new ShorelineLspServer({
+        onExit: (afterShutdown) => end(afterShutdown ? 0 : 1),
+        tscExecutablePath: parseCliFlag('--tsc'),
+    });
+    let ending = false;
+    // A client may send `exit` and then close stdin; the first decides the code.
+    const end = (code: number) => {
+        if (!ending) {
+            ending = true;
+            void server.dispose().finally(() => process.exit(code));
+        }
+    };
     if (declarationsPath && fs.existsSync(declarationsPath)) {
         const libSource = fs.readFileSync(declarationsPath, 'utf8');
         const docsIndex =
@@ -137,18 +160,22 @@ function runStdio(): void {
             schemasPath && fs.existsSync(schemasPath)
                 ? JSON.parse(fs.readFileSync(schemasPath, 'utf8'))
                 : [];
-        void server.updateDeclarations(libSource, docsIndex, schemas);
+        server.updateDeclarations(libSource, docsIndex, schemas);
     }
 
-    const framed = new FramedJsonRpc(process.stdin, process.stdout);
+    let framed: FramedJsonRpc;
     server.attachTransport({
-        onMessage: (handler) => framed.onMessage(handler),
+        close() {},
+        onClose: (handler) => process.stdin.on('end', handler),
+        onMessage(handler) {
+            framed = new FramedJsonRpc(process.stdin, process.stdout, {
+                onBroken: () => end(1),
+                onMessage: handler,
+            });
+        },
         send: (msg) => framed.send(msg),
     });
-
-    process.stdin.on('end', () => {
-        void server.dispose().finally(() => process.exit(0));
-    });
+    process.stdin.on('end', () => end(0));
 }
 
 const parentPort = getParentPort();

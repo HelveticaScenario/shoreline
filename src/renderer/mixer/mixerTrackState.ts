@@ -1,8 +1,7 @@
 import { gateParams } from '../../shared/dsl/controlRanges';
 import { trackGates } from '../../shared/dsl/trackGates';
-import type { TrackState } from '@shoreline/lang';
+import { computeTrackStateEdit, type TrackState } from '@shoreline/lang';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
-import { computeTrackStateEdit } from '../dsl/trackSourceEdit';
 import type { MixerParts } from './mixerParts';
 
 const gatesOf = (outputs: VuMeterDef[]) =>

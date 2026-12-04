@@ -1,32 +1,25 @@
-import { LineIndex, parseShoreline } from '@shoreline/lang';
-import { findControlCalls } from '../../shared/dsl/controlCalls';
-import { callSiteKey } from './astPosition';
+import type { PatchLocation, RunTable } from '@shoreline/lang';
 
 /**
- * Reject any control or group the static scan does not place where
- * evaluation put it.
+ * Reject any control or group that the Control panel, which reads the patch's
+ * text alone, does not place where the run put it.
  */
 export function assertControlsPlaced(
-    source: string,
+    placements: RunTable['controls'],
     controls: Array<{
         label: string;
         group: string[];
-        sourceLocation?: { line: number; column: number };
+        sourceLocation?: PatchLocation;
     }>,
 ): void {
-    const parsed = parseShoreline(source, { recover: true });
-    const lines = new LineIndex(source);
     const placed = new Map(
-        findControlCalls(parsed.program).map(
-            ({ name, group }) =>
-                [callSiteKey(lines, name.start), group] as const,
-        ),
+        placements.map(({ anchor, group }) => [anchor, group]),
     );
     for (const { label, group, sourceLocation: loc } of controls) {
         if (!loc) {
             continue;
         }
-        const scanned = placed.get(`${loc.line}:${loc.column}`);
+        const scanned = placed.get(loc.offset);
         if (!scanned) {
             throw new Error(
                 `Control "${label}" at line ${loc.line} must be created by a direct $slider/$btn/$toggleBtn/$cGroup call whose group, if given, is a $cGroup(...) call or a const bound to one ($cGroup params written as an object literal), so the Control panel can place it`,

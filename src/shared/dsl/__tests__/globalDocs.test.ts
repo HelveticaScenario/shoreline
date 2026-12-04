@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest';
 
 import schemas from '@modular/core/schemas.json';
-import { buildLibSource } from '../../../main/dsl/typescriptLibGen';
+import { buildDeclarations } from '../../../main/dsl/typescriptLibGen';
 import { VIDEO_GLOBALS } from '../../../main/dsl/videoLibGen';
 import { dslModules } from '../dslModuleDocs';
 import { GLOBAL_ENTRIES, GLOBALS } from '../globalDocs';
 import { functionName } from '../referenceDocs';
-import { chainDeclaration, parseDeclaration } from '../tsDeclaration';
+import { chainDeclaration, parseDeclaration } from '@shoreline/lang';
 
 const entry = (name: string) => GLOBAL_ENTRIES.find((e) => e.name === name)!;
 
@@ -26,7 +26,7 @@ test('every function documents exactly its first declaration’s params', () => 
 });
 
 describe('the generated lib', () => {
-    const lib = buildLibSource(schemas);
+    const lib = buildDeclarations(schemas).libSource;
 
     test('declares every function as its docs do', () => {
         for (const fn of FUNCTIONS) {
@@ -51,15 +51,6 @@ describe('the generated lib', () => {
         ].map((m) => m[1]);
         expect(declared.filter((name) => !documented.has(name))).toEqual([]);
     });
-});
-
-test('a chain form drops the receiver and keeps the rest as written', () => {
-    expect(
-        chainDeclaration(
-            '$echo<T extends Signal>(input: Collection, time?: T, ...taps: number[]): Collection',
-            'Plain',
-        ),
-    ).toBe('echo<T extends Signal>(time?: T, ...taps: number[]): Plain');
 });
 
 describe('reference entries', () => {

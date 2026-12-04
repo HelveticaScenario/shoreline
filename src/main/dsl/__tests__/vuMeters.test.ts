@@ -7,24 +7,14 @@
 
 import { describe, expect, test } from 'vitest';
 import type { ModuleSpec, PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import {
     DEFAULT_OUTPUT_GAIN,
     type VuMeterDef,
 } from '../../../shared/dsl/vuMeterTypes';
-import { type DSLExecutionResult, executePatchScript } from '../executor';
-
-const DEFAULT_EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
-
-function exec(source: string): DSLExecutionResult {
-    return executePatchScript(source, schemas, DEFAULT_EXECUTION_OPTIONS);
-}
+import { runPatch } from './runPatch';
 
 function execPatch(source: string): PatchGraph {
-    return exec(source).patch;
+    return runPatch(source).patch;
 }
 
 function vuMeters(patch: PatchGraph): VuMeterDef[] {
@@ -159,7 +149,7 @@ describe('vuMeters emission', () => {
 
     test("a meter's source location is its track's label", () => {
         const patch = execPatch(`const f = 1\n  lead: $sine('c4')`);
-        expect(vuMeters(patch)[0].sourceLocation).toEqual({
+        expect(vuMeters(patch)[0].sourceLocation).toMatchObject({
             column: 3,
             line: 2,
         });
@@ -673,7 +663,7 @@ describe('$trackTap', () => {
 
     test('a name no track has throws', () => {
         expect(() =>
-            exec(`
+            runPatch(`
                 lead: $sine('c4')
                 $signal($trackTap('laed'), { id: 'probe' })
             `),
@@ -681,6 +671,6 @@ describe('$trackTap', () => {
     });
 
     test('an empty name throws', () => {
-        expect(() => exec(`$trackTap('')`)).toThrow(/non-empty string/);
+        expect(() => runPatch(`$trackTap('')`)).toThrow(/non-empty string/);
     });
 });

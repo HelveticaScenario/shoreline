@@ -5,15 +5,11 @@
 
 import { describe, expect, test } from 'vitest';
 import type { PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 
 function run(source: string): PatchGraph {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    }).patch;
+    return runPatch(source).patch;
 }
 
 const meters = (patch: PatchGraph) =>

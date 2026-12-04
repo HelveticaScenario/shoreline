@@ -1,0 +1,292 @@
+import { expect, test } from 'vitest';
+import { setUpDiagnostics } from './diagnosticsHarness';
+
+const ABOUT_BUSES =
+    'A bus is a track whose signal is $bus() or methods chained on it.';
+const SENDS = `\`sends\` takes a bus track's name, a [name, level] pair, or an array of them. ${ABOUT_BUSES}`;
+const SEND_LEVEL = `${SENDS} To set a send's level from a track, wrap the track's name, as in [bus, $c(name)].`;
+const BUS_AUDIO =
+    "A bus's audio is processed only on its own track: chain the effect onto its $bus().";
+
+const { diagnosticsFor, errorsIn } = setUpDiagnostics();
+
+test.each<[name: string, patch: string, text: string, message: string]>([
+    [
+        'a track sent to another',
+        'a: $saw(1)\nlead: $sine(2).track({ sends: a })',
+        'a',
+        SENDS,
+    ],
+    [
+        'a track sent to another at a level',
+        'a: $saw(1)\nlead: $sine(2).track({ sends: [a, 2] })',
+        'a',
+        SENDS,
+    ],
+    [
+        'a wrong send after a right one',
+        'a: $saw(1)\nverb: $bus()\nlead: $sine(2).track({ sends: [[verb, 2], [a, 1]] })',
+        'a',
+        SENDS,
+    ],
+    [
+        'a send to a group',
+        'g: $group()\nlead: $saw(1).track({ sends: g })',
+        'g',
+        SENDS,
+    ],
+    [
+        'a send to a signal',
+        'lead: $sine(2).track({ sends: [$saw(1), 2] })',
+        '$saw(1)',
+        SENDS,
+    ],
+    [
+        'a send to a bus with no track',
+        'lead: $sine(2).track({ sends: $bus() })',
+        '$bus()',
+        SENDS,
+    ],
+    [
+        'options with a wrong send',
+        'const o = { sends: $saw(1) }\nlead: $sine(2).track(o)',
+        'o',
+        SENDS,
+    ],
+    [
+        'a track as the level of a send',
+        'a: $saw(1)\nverb: $bus()\nlead: $sine(2).track({ sends: [verb, a] })',
+        'a',
+        SEND_LEVEL,
+    ],
+    [
+        'a bus as the level of a send',
+        'verb: $bus()\nroom: $bus()\nlead: $sine(2).track({ sends: [[verb, room]] })',
+        'room',
+        SEND_LEVEL,
+    ],
+    [
+        'a bus as the level of a later send',
+        'verb: $bus()\nlead: $sine(1).track({ sends: [[verb, 1], [verb, verb]] })',
+        'verb',
+        SEND_LEVEL,
+    ],
+    [
+        'a constant that holds a group as a send',
+        'g: $group()\nverb: $bus()\nconst n = g\nlead: $sine(1).track({ sends: [[verb, 1], [n, 1]] })',
+        'n',
+        SENDS,
+    ],
+    [
+        'a signal as a send after a constant that holds a bus',
+        'verb: $bus()\nconst v = verb\nlead: $sine(1).track({ sends: [[v, 2], [$saw(1), 2]] })',
+        '$saw(1)',
+        SENDS,
+    ],
+    [
+        'a send whose value is not known, after a right one',
+        'verb: $bus()\nconst f = () => $saw(1)\nlead: $sine(1).track({ sends: [[verb, 1], [f(), 1]] })',
+        '[[verb, 1], [f(), 1]]',
+        SENDS,
+    ],
+    [
+        'a send of one part',
+        'verb: $bus()\nlead: $sine(1).track({ sends: [[verb, 1], [verb]] })',
+        '[verb]',
+        SENDS,
+    ],
+    [
+        'a number in a list of sends',
+        'verb: $bus()\nlead: $sine(1).track({ sends: [verb, verb, 3] })',
+        '3',
+        SENDS,
+    ],
+    [
+        'a wrong send in parentheses',
+        'a: $saw(1)\nlead: $sine(1).track({ sends: [[(a), 1]] })',
+        'a',
+        SENDS,
+    ],
+    [
+        'a wrong send in a shorthand property',
+        'a: $saw(1)\nconst sends = a\nlead: $sine(1).track({ sends })',
+        'sends',
+        SENDS,
+    ],
+    [
+        'a wrong send in typed options',
+        'verb: $bus()\nconst o: TrackOptions = { sends: [[verb, 1], [verb, verb]] }\no',
+        'verb',
+        SEND_LEVEL,
+    ],
+    ['a wrong value of type Send', 'const s: Send = $saw(1)\ns', 's', SENDS],
+    [
+        'a wrong value of type SendLevel',
+        'const s: SendLevel = {}\ns',
+        's',
+        SEND_LEVEL,
+    ],
+    [
+        'a text that is no level, after a right send',
+        "verb: $bus()\nlead: $sine(1).track({ sends: [[verb, 1], [verb, 'x']] })",
+        "'x'",
+        `Type '"x"' is not assignable to type 'Signal'.`,
+    ],
+    [
+        'a bus in a list of signals',
+        'verb: $bus()\nlead: $mix([verb, $saw(1)])',
+        'verb',
+        `A bus track's name is not a signal. ${BUS_AUDIO}`,
+    ],
+    [
+        'a bus as a signal that is joined',
+        'verb: $bus()\nlead: $saw(1).concat(verb)',
+        'verb',
+        `A bus track's name is not a signal. ${BUS_AUDIO}`,
+    ],
+    [
+        'a send of a bus',
+        'verb: $bus()\nroom: $bus().track({ sends: verb })',
+        'sends',
+        'A bus cannot send to another bus.',
+    ],
+    [
+        'a bus as a signal',
+        'verb: $bus()\nlead: $saw(verb)',
+        'verb',
+        `A bus track's name is not a signal. ${BUS_AUDIO}`,
+    ],
+    [
+        'a bus as a signal of one of several signatures',
+        'verb: $bus()\nlead: $saw(1).amp(verb)',
+        'verb',
+        `A bus track's name is not a signal. ${BUS_AUDIO}`,
+    ],
+    [
+        'a bus as a signal inside a send',
+        'verb: $bus()\nlead: $sine(1).track({ sends: [verb, $saw(verb)] })',
+        'verb',
+        `A bus track's name is not a signal. ${BUS_AUDIO}`,
+    ],
+    [
+        'an effect on the name of a bus',
+        "verb: $bus()\nlead: verb.lpf('c4')",
+        'lpf',
+        `Property 'lpf' does not exist on a bus track. ${BUS_AUDIO}`,
+    ],
+    [
+        'a signal as a bus',
+        'const bus: BusTap = $saw(1)\nbus',
+        'bus',
+        `This is not a bus. ${ABOUT_BUSES}`,
+    ],
+])(
+    '%s is told in the words of the mixer',
+    async (_name, patch, text, message) => {
+        expect((await errorsIn(patch)).map(([, ...error]) => error)).toEqual([
+            [text, message],
+        ]);
+    },
+);
+
+test('the level of a later send is on the level, not on the bus', async () => {
+    const [error] = await diagnosticsFor(
+        'verb: $bus()\nlead: $sine(1).track({ sends: [[verb, 1], [verb, verb]] })',
+    );
+    expect(error.range.start).toEqual({ character: 49, line: 1 });
+});
+
+test.each<[patch: string, text: string, message: string]>([
+    [
+        "const a: 'x' = 'Send me'\na",
+        'a',
+        `Type '"Send me"' is not assignable to type '"x"'.`,
+    ],
+    [
+        "declare const h: { on(e: 'Send' | 'Stop'): void }\nh.on('stop')",
+        "'stop'",
+        `Argument of type '"stop"' is not assignable to parameter of type '"Send" | "Stop"'.`,
+    ],
+    [
+        'type Send = { go: number }\nconst s: Send = 3\ns',
+        's',
+        "Type 'number' is not assignable to type 'Send'.",
+    ],
+    [
+        'type SendLevel = 1 | 2\nconst v: SendLevel = 3\nv',
+        'v',
+        "Type '3' is not assignable to type 'SendLevel'.",
+    ],
+    [
+        'const f = <Send>(): Send => 3\nf()',
+        '3',
+        "Type 'number' is not assignable to type 'Send'.\n  'Send' could be instantiated with an arbitrary type which could be unrelated to 'number'.",
+    ],
+    [
+        'type Signal = { go: 1 }\nverb: $bus()\nconst s: Signal = verb\ns',
+        's',
+        "Property 'go' is missing in type 'BusTap' but required in type 'Signal'.",
+    ],
+    [
+        'class BusTap { go = 1 }\nconst b: BusTap = 3\nb',
+        'b',
+        "Type 'number' is not assignable to type 'BusTap'.",
+    ],
+    [
+        'class BusTap { go = 1 }\nnew BusTap().nope',
+        'nope',
+        "Property 'nope' does not exist on type 'BusTap'.",
+    ],
+    [
+        'interface BusTrackOptions { go: 1 }\nconst o: BusTrackOptions = { go: 1, sends: 2 }\no',
+        'sends',
+        "Object literal may only specify known properties, and 'sends' does not exist in type 'BusTrackOptions'.",
+    ],
+    [
+        'verb: $bus()\nconst f = (x: { a: number }) => x\nf(verb)',
+        'verb',
+        "Property 'a' is missing in type 'BusTap' but required in type '{ a: number; }'.",
+    ],
+    [
+        'verb: $bus()\n$setTempo(verb)',
+        'verb',
+        "Argument of type 'BusTap' is not assignable to parameter of type 'number'.",
+    ],
+    [
+        'verb: $bus()\n$sampler(verb, 1)',
+        'verb',
+        "Argument of type 'BusTap' is not assignable to parameter of type 'string'.",
+    ],
+    [
+        "verb: $bus()\nconst m = new Map<string, number>()\nm.set('a', verb)",
+        'verb',
+        "Argument of type 'BusTap' is not assignable to parameter of type 'number'.",
+    ],
+    [
+        'declare const h: { track(o: { sends: string }): void }\nverb: $bus()\nh.track({ sends: verb })',
+        'sends',
+        "Type 'BusTap' is not assignable to type 'string'.",
+    ],
+    ['kick: $saw(__sleepy)', '__sleepy', "Cannot find name '__sleepy'."],
+])(
+    "%j keeps tsc's words, which are about something else",
+    async (patch, text, message) => {
+        expect((await errorsIn(patch)).map(([, ...error]) => error)).toEqual([
+            [text, message],
+        ]);
+    },
+);
+
+test.each([
+    '({ kick } = { kick: 1 })',
+    '({ kick = 2 } = {} as { kick?: any })',
+    '({ kick: kick } = { kick: 1 })',
+    '[kick] = [1]',
+    '[{ kick }] = [{ kick: 1 }]',
+    'for ({ kick } of [{ kick: 1 }]) {}',
+    'kick++',
+])('%j assigns to the track', async (statement) => {
+    expect(await errorsIn(`kick: $saw(1)\n;${statement}`)).toEqual([
+        [2588, 'kick', "Cannot assign to track 'kick'."],
+    ]);
+});

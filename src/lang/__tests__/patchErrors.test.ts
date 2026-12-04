@@ -1,0 +1,344 @@
+import { describe, expect, test } from 'vitest';
+import {
+    BINDING_MESSAGES,
+    DIAGNOSTIC_CODES,
+    lowerShoreline,
+    parseShoreline,
+} from '@shoreline/lang';
+import { errorsIn } from './errorsIn';
+
+describe('what a patch cannot hold at its top level', () => {
+    const returns =
+        '`return` only works inside a function. To skip tracks, comment them out.';
+    const awaits = '`await` only works inside an async function.';
+    const imports = 'A patch cannot import from other files.';
+    const exports = 'A patch cannot use `export`, except inside a namespace.';
+
+    test.each([
+        ['kick: $saw(1)\nreturn\nlead: $sine(2)', 'return', returns],
+        ['if (true) { return $saw(1) }', 'return', returns],
+        ['for (const x of []) return', 'return', returns],
+        ['await 5', 'await', awaits],
+        ['kick: $saw(await x)', 'await', awaits],
+        ['for await (const x of xs) {}', 'await', awaits],
+        ['await using x = y', 'await', awaits],
+        [
+            "import { x } from 'y'\nkick: $saw(x)",
+            "import { x } from 'y'",
+            imports,
+        ],
+        ["import * as y from 'y'", "import * as y from 'y'", imports],
+        ["import 'y'", "import 'y'", imports],
+        ["import type { X } from 'y'", "import type { X } from 'y'", imports],
+        ["import x = require('y')", "import x = require('y')", imports],
+        [
+            'namespace N { import x = require("y") }',
+            'import x = require("y")',
+            imports,
+        ],
+        [
+            'declare module "x" { import a from "b" }',
+            'import a from "b"',
+            imports,
+        ],
+        ["kick: $saw((() => import('y'))())", "import('y')", imports],
+        ["let x: import('y').X<number>", "import('y').X<number>", imports],
+        ["type X = typeof import('y')", "import('y')", imports],
+        [
+            'const f = () => import.meta.url',
+            'import.meta.url',
+            'A patch cannot use `import.meta`.',
+        ],
+        ['export const x = 1', 'export', exports],
+        ['export type A = number', 'export', exports],
+        ['export interface A {}', 'export', exports],
+        ['export enum A {}', 'export', exports],
+        ['export {}', 'export', exports],
+        ["export * from 'y'", "export * from 'y'", imports],
+        ["export * as z from 'y'", "export * as z from 'y'", imports],
+        ["export { a } from 'y'", "export { a } from 'y'", imports],
+        ["export type { A } from 'y'", "export type { A } from 'y'", imports],
+        [
+            "export import x = require('y')",
+            "export import x = require('y')",
+            imports,
+        ],
+        [
+            'declare module "x" { export * from "y" }',
+            'export * from "y"',
+            imports,
+        ],
+        [
+            'namespace N { namespace M { export * from "y" } }',
+            'export * from "y"',
+            imports,
+        ],
+        ['export default 1', 'export', exports],
+        ['export import z = N.q', 'export', exports],
+        ['export = 1', 'export', exports],
+        ['export as namespace X', 'export', exports],
+    ])('%s', (source, text, message) => {
+        expect(errorsIn(source)).toEqual([
+            [text, DIAGNOSTIC_CODES.PATCH_SYNTAX, message],
+        ]);
+    });
+
+    test.each([
+        'function f() { return 1 }',
+        'const f = async () => { await 1; for await (const x of y) {} }',
+        'class A { m() { return 1 } }',
+        'const o = { get x() { return 1 } }',
+        'namespace N { export const q = 1 }',
+        'namespace N { export namespace M { export enum E { A } } }',
+        'import z = N.q',
+        'namespace N { export import z = M.q }',
+        'const f = function () { return new.target }',
+        'enum E { A }\nconst enum F { B }',
+        'class P { constructor(public f: number) {} }',
+    ])('%s is fine', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+
+    test('a return leaves the rest of the patch as it is', () => {
+        const source = 'if (x) return\nkick: $saw(seq := 1).amp(seq)';
+        const { code, validation } = lowerShoreline(
+            parseShoreline(source, { cache: false }),
+            'check',
+        );
+        expect(validation.bindings.map((b) => b.name)).toEqual(['seq']);
+        expect(code).toContain('$saw((seq = __sl_bind(1))).amp(seq)');
+    });
+});
+
+describe('a name that lowered code keeps for itself', () => {
+    test.each([
+        ['const __sl_t0 = 1', '__sl_t0', '__sl_t0'],
+        ['let { a: [__sl_x] } = y', '__sl_x', '__sl_x'],
+        ['function __sl_bind() {}', '__sl_bind', '__sl_bind'],
+        ['const f = (__sl_x: number) => 1', '__sl_x', '__sl_x'],
+        ['class __sl_A {}', '__sl_A', '__sl_A'],
+        ['a: $saw(__sl_x := 1)', '__sl_x', '__sl_x'],
+        ['const \\u{5f}_sl_t0 = 1', '\\u{5f}_sl_t0', '__sl_t0'],
+        ['const f = (\\u005f_sl_x?: number) => 1', '\\u005f_sl_x', '__sl_x'],
+    ])('%s', (source, written, name) => {
+        expect(errorsIn(source)).toEqual([
+            [
+                written,
+                DIAGNOSTIC_CODES.GENERATED_NAME,
+                `\`${name}\` cannot be declared: Shoreline keeps names that start with \`__sl_\` for itself.`,
+            ],
+        ]);
+    });
+
+    test.each([
+        'const a = { __sl_x: 1 }.__sl_x',
+        "const a = '__sl_x'",
+        'class A { __sl_x = 1 }',
+        'enum E { __sl_x }',
+        'const __slow = 1',
+    ])('%s is fine', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+});
+
+describe('a name written before an argument', () => {
+    test.each([
+        ['$sine(v: 5)', 'v: 5', '5'],
+        ['$sine(freq: 220).amp(1)', 'freq: 220', '220'],
+        ['$sine(220).amp(level: x)', 'level: x', 'x'],
+        ['$sine((v: 5))', 'v: 5', '5'],
+        ['const f = () => $sine(v: 5)', 'v: 5', '5'],
+    ])('%s', (source, text, value) => {
+        expect(errorsIn(source)).toEqual([
+            [
+                text,
+                DIAGNOSTIC_CODES.PATCH_SYNTAX,
+                `\`${text}\` is not a value. Write \`${value}\`, or \`{ ${text} }\` for an option.`,
+            ],
+        ]);
+    });
+
+    test.each([
+        '$sine(v: number := 5)',
+        'const f = (v: 5) => v',
+        '$sine({ v: 5 })',
+        'f<number>(x)',
+    ])('%s is fine', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+});
+
+describe('a name bound with :=', () => {
+    const written = (name: string) =>
+        `\`${name}\` cannot get a new value: \`:=\` sets a name once, like \`const\`.`;
+    const early = (name: string) =>
+        `\`${name}\` is used before \`${name} :=\` gives it a value.`;
+
+    test.each([
+        ['$saw(seq := 1)\nseq = 5', ['seq']],
+        ['seq = 5\n$saw(seq := 1)', ['seq']],
+        ['$saw(n := 1)\nn += 1', ['n']],
+        ['$saw(n := 1)\nn++', ['n']],
+        ['$saw(n := 1)\n--n', ['n']],
+        ['$saw(n := 1);\n[n] = [2]', ['n']],
+        ['$saw(n := 1);\n({ a: n = 3, ...n } = o)', ['n', 'n']],
+        ['$saw(n := 1)\nfor (n of [2]) {}', ['n']],
+        ['$saw(n := 1)\nfor (n in {}) {}', ['n']],
+        ['$saw(n := 1)\nconst f = () => { n = 2 }', ['n']],
+        ['const f = (x) => [n := x, n = 2]', ['n']],
+        ['c ? [n := 1, n++] : 0', ['n']],
+    ])('gets no new value: %s', (source, names) => {
+        expect(errorsIn(source)).toEqual(
+            names.map((name) => [
+                name,
+                DIAGNOSTIC_CODES.INLINE_BINDING,
+                written(name),
+            ]),
+        );
+    });
+
+    test.each([
+        '$saw(n := 1)\nconst f = (n) => { n = 2 }',
+        '$saw(n := 1)\n{ let n = 2; n = 3 }',
+        'const f = (x) => $saw(n := x)\nlet n = 1\nn = 2',
+        '$saw(n := 1)\no.n = 2',
+        '$saw(n := 1)\nconst o = { n: 2 }',
+        '$saw(n := 1)\nn.value = 2',
+    ])('shares no value with another n: %s', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+
+    test.each([
+        'out: $sine(a).amp(a := 1)',
+        'out: $sine(1, { fm: a }).amp(a := $sine(3))',
+        'out: $sine(a := $sine(a))',
+        'out: $sine(a := [1, ...a])',
+        'const x = [a, a := 1]',
+        'const f = (n) => $sine(a).amp(a := n)',
+        'c ? $sine(a).amp(a := 1) : 0',
+        'o[a] = (a := 1)',
+        'out: $sine(`${a} c`).amp(a := 1)',
+        'if (c) $sine(a).amp(a := 1)',
+        'out: $sine(x ? a : 1).amp(a := 1)',
+        'class C { static x = a; [(a := 1)] = 2 }',
+    ])('is not read before it has a value: %s', (source) => {
+        expect(errorsIn(source)).toEqual([
+            ['a', DIAGNOSTIC_CODES.INLINE_BINDING, early('a')],
+        ]);
+    });
+
+    test.each([
+        'out: $sine(a := 1).amp(a)',
+        'out: $sine(() => a).amp(a := 1)',
+        'out: $sine(function () { return a }).amp(a := 1)',
+        'out: $sine(a := () => a)',
+        'class C { x = a; [(a := 1)] = 2 }',
+        'const { x = a } = { y: (a := 1) }',
+        '({ x = a } = { y: (a := 1) })',
+        'for (const { x = a } of (a := [])) {}',
+        'const x: typeof a = (a := 1)',
+        'out: $sine(x as typeof a).amp(a := 1)',
+        'out: $sine((a) => a).amp(a := 1)',
+        'for (const x of (a := [1])) { $sine(a) }',
+        'if (c) $sine(1)\nelse if (a := 1) $sine(a)',
+        'out: $sine(o.a).amp(a := 1)',
+        'out: $sine({ a: 1 }).amp(a := 1)',
+    ])('can be read: %s', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+
+    test('is the early one of two uses that are wrong', () => {
+        expect(
+            errorsIn('out: $sine(a, b).amp(a := 1, b := 2)').map(([t]) => t),
+        ).toEqual(['a', 'b']);
+    });
+});
+
+describe('where := cannot go', () => {
+    const {
+        NOT_A_NAME,
+        UNSUPPORTED_IN_LOOP_HEAD,
+        UNSUPPORTED_IN_SIGNATURE,
+        UNSUPPORTED_IN_SUSPENDING_BRANCH,
+    } = BINDING_MESSAGES;
+
+    test.each([
+        ['x.y := 1', ':=', NOT_A_NAME],
+        ['while (a := 1) {}', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['do {} while (a := 1)', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['for (; a := 1;) {}', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['for (;; a := 1) {}', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['function f(p = (a := 1)) {}', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
+        ['const f = (p = (a := 1)) => p', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
+        ['function f({ p = (a := 1) }) {}', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
+        [
+            'class C { constructor(public p = (a := 1)) {} }',
+            'a := 1',
+            UNSUPPORTED_IN_SIGNATURE,
+        ],
+        ['class C { x = (a := 1) }', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
+        ['class C { static x = (a := 1) }', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
+        [
+            'async function f(x) { return x ? $sine(a := await x) : 0 }',
+            'a := await x',
+            UNSUPPORTED_IN_SUSPENDING_BRANCH,
+        ],
+        [
+            'async function f(x) { return x?.y(a := 1, await x) ?? o?.y(await (b := 1)) }',
+            'b := 1',
+            UNSUPPORTED_IN_SUSPENDING_BRANCH,
+        ],
+        [
+            'async function f(x) { x ??= [a := 1, await x] }',
+            'a := 1',
+            UNSUPPORTED_IN_SUSPENDING_BRANCH,
+        ],
+        [
+            'function* f(x) { return x && (a := yield x) }',
+            'a := yield x',
+            UNSUPPORTED_IN_SUSPENDING_BRANCH,
+        ],
+    ])('%s', (source, text, message) => {
+        expect(errorsIn(source)).toEqual([
+            [text, DIAGNOSTIC_CODES.INLINE_BINDING, message],
+        ]);
+    });
+
+    test.each(['f(a?: number := 1)', '(a?: number := 1)'])(
+        'a name that may be left out: %s',
+        (source) => {
+            expect(errorsIn(source)).toEqual([
+                [
+                    'a?: number',
+                    DIAGNOSTIC_CODES.PATCH_SYNTAX,
+                    '`a?: number` is not a value. Write `number`, or `{ a?: number }` for an option.',
+                ],
+                [':=', DIAGNOSTIC_CODES.INLINE_BINDING, NOT_A_NAME],
+            ]);
+        },
+    );
+
+    test.each([
+        'async function f(x) { return x ? (async () => [a := await x])() : 0 }',
+        'async function f(x) { return $sine(a := await x) }',
+    ])('%s is fine', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+});
+
+test('text that does not parse has only its syntax error', () => {
+    const source = [
+        'kick: $saw(1)',
+        "broken: $sine($'0 0', a, a := 1, ",
+        'lead: $saw(220)',
+    ].join('\n');
+    expect(errorsIn(source).map(([, code]) => code)).toEqual([
+        DIAGNOSTIC_CODES.SYNTAX,
+    ]);
+});
+
+test('errors are in the order of their places', () => {
+    expect(
+        errorsIn("a$b: $group()\n$'c'\nreturn").map(([text]) => text),
+    ).toEqual(['b', "$'c'", 'return']);
+});

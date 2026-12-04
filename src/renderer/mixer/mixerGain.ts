@@ -1,3 +1,8 @@
+import {
+    computeSetMainGainEdit,
+    computeTrackOptionEdit,
+    formatControlValue,
+} from '@shoreline/lang';
 import { outGainParams } from '../../shared/dsl/controlRanges';
 import {
     DEFAULT_OUTPUT_GAIN,
@@ -6,11 +11,8 @@ import {
     outGainToDb,
     type VuMeterDef,
 } from '../../shared/dsl/vuMeterTypes';
-import {
-    computeSetMainGainEdit,
-    computeTrackOptionEdit,
-} from '../dsl/trackSourceEdit';
 import type { MixerParts } from './mixerParts';
+import type { ControlEdit } from './mixerSourceEdits';
 
 /** The output a fader gesture on `key` sets, when its gain is one it can. */
 function faderTarget(
@@ -23,25 +25,35 @@ function faderTarget(
         : null;
 }
 
-/** Write `gain` into the source: the track's `gain` option (removed for
- *  null), or $setMainGain for the master. */
-function writeGain(
-    { edits }: MixerParts,
+/** Writes `gain` into the source: the track's `gain` option, removed at
+ *  unity when `unityRemoved`, or $setMainGain for the master. */
+function gainEdit(
     output: VuMeterDef,
-    gain: number | null,
-): void {
+    gain: number,
+    unityRemoved = false,
+): ControlEdit {
+    const text = formatControlValue(gain);
     if (output.main) {
-        if (gain !== null) {
-            edits.apply(output.key, (source) =>
-                computeSetMainGainEdit(source, gain),
-            );
-        }
-        return;
+        return {
+            makeEdit: (source) => computeSetMainGainEdit(source, gain),
+            text,
+        };
     }
+    const value = unityRemoved && gain === UNITY_OUT_GAIN ? null : gain;
     const fromTrack = output.fromTrack === true;
-    edits.apply(output.key, (source, anchor, name) =>
-        computeTrackOptionEdit(source, anchor, name, 'gain', gain, fromTrack),
-    );
+    return {
+        makeEdit: (source, anchor, name, style) =>
+            computeTrackOptionEdit(
+                source,
+                anchor,
+                name,
+                'gain',
+                value,
+                fromTrack,
+                style,
+            ),
+        text: value === null ? null : text,
+    };
 }
 
 /** Drive the gain's lifted control and show `gain` as the audio's value. */
@@ -62,8 +74,6 @@ function setLiveGain(
     store.setGhostProp(output.key, 'gain', undefined);
 }
 
-const timerKey = (key: string) => `${key}:gain`;
-
 /** The gain faders of the mixer's meters. */
 export class MixerGain {
     constructor(private readonly parts: MixerParts) {}
@@ -71,9 +81,8 @@ export class MixerGain {
     /**
      * Fader drag on a meter: drive the gain live and repaint the triangle
      * at once (the meter loop only runs while the clock does); the source
-     * write is throttled. A code-only drag leaves the audio and the solid
-     * triangle alone and moves only the ghost triangle, writing the source
-     * at the same rate.
+     * follows once per frame. A code-only drag leaves the audio and the solid
+     * triangle alone and moves only the ghost triangle.
      */
     change(key: string, db: number, codeOnly: boolean): void {
         const { parts } = this;
@@ -88,12 +97,7 @@ export class MixerGain {
             snappedDb <= -60
                 ? 0
                 : Number(dbToOutGain(snappedDb).toPrecision(4));
-        const write = () => {
-            const current = faderTarget(parts, key);
-            if (current) {
-                writeGain(parts, current, gain);
-            }
-        };
+        const edit = gainEdit(output, gain);
 
         if (codeOnly) {
             if (!output.main && !output.sourceLocation) {
@@ -108,7 +112,7 @@ export class MixerGain {
                 gain === output.gain.value ? undefined : gain,
             );
             meters.redraw(key);
-            edits.schedule(timerKey(key), write);
+            edits.drag(key, 'gain', edit);
             return;
         }
 
@@ -117,7 +121,7 @@ export class MixerGain {
         }
         setLiveGain(parts, output, gain);
         meters.redraw(key, gain === 0 ? -Infinity : snappedDb);
-        edits.schedule(timerKey(key), write);
+        edits.drag(key, 'gain', edit);
     }
 
     /** Drag released: flush the final gain into the source immediately. */
@@ -134,9 +138,8 @@ export class MixerGain {
         if (gain === null) {
             return;
         }
-        edits.cancel(timerKey(key));
         if (output.gain.moduleId) {
-            writeGain(parts, output, gain);
+            edits.release(key, 'gain', gainEdit(output, gain));
         }
     }
 
@@ -155,12 +158,7 @@ export class MixerGain {
         ) {
             return;
         }
-        edits.cancel(timerKey(key));
-        writeGain(
-            parts,
-            output,
-            !output.main && audioGain === UNITY_OUT_GAIN ? null : audioGain,
-        );
+        edits.release(key, 'gain', gainEdit(output, audioGain, true));
         store.setGhostProp(key, 'gain', undefined);
         meters.redraw(key);
     }
@@ -170,13 +168,12 @@ export class MixerGain {
     reset(key: string): void {
         const { parts } = this;
         const { edits, meters } = parts;
-        edits.cancel(timerKey(key));
         const output = faderTarget(parts, key);
         if (!output) {
             return;
         }
         const resetValue = output.main ? DEFAULT_OUTPUT_GAIN : UNITY_OUT_GAIN;
-        writeGain(parts, output, output.main ? resetValue : null);
+        edits.release(key, 'gain', gainEdit(output, resetValue, true));
         setLiveGain(parts, output, resetValue);
         meters.redraw(key, outGainToDb(resetValue));
     }

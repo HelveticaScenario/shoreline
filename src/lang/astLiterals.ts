@@ -1,144 +1,76 @@
-import { isIdentifier, isNode, type Literal, type ShorelineNode } from './ast';
+import { isIdentifier, isNode, type ShorelineNode } from './ast';
 
-/** Extracts a signed numeric literal (`42`, `-3.5`, `+1`), or null. */
-export function signedNumericLiteral(
-    node: ShorelineNode | null | undefined,
-): number | null {
-    if (!node) {
-        return null;
-    }
-    if (
+/** The number that `node` is the literal of, or null. */
+function numericLiteral(node: unknown): number | null {
+    return isNode(node) &&
         node.type === 'Literal' &&
-        typeof (node as unknown as Literal).value === 'number'
-    ) {
-        return (node as unknown as Literal).value as number;
-    }
-    if (
-        node.type === 'UnaryExpression' &&
-        (node.operator === '-' || node.operator === '+') &&
-        isNode(node.argument) &&
-        node.argument.type === 'Literal' &&
-        typeof (node.argument as unknown as Literal).value === 'number'
-    ) {
-        const val = (node.argument as unknown as Literal).value as number;
-        return node.operator === '-' ? -val : val;
-    }
-    return null;
+        typeof node.value === 'number'
+        ? node.value
+        : null;
 }
 
 /** Extracts a bare or negated numeric literal (`42`, `-3.5`; rejects unary `+`), or null. */
 export function negatableNumber(
     node: ShorelineNode | null | undefined,
 ): number | null {
-    if (!node) {
-        return null;
+    if (node?.type === 'UnaryExpression' && node.operator === '-') {
+        const value = numericLiteral(node.argument);
+        return value === null ? null : -value;
     }
-    if (
-        node.type === 'Literal' &&
-        typeof (node as unknown as Literal).value === 'number'
-    ) {
-        return (node as unknown as Literal).value as number;
-    }
-    if (
-        node.type === 'UnaryExpression' &&
-        node.operator === '-' &&
-        isNode(node.argument) &&
-        node.argument.type === 'Literal' &&
-        typeof (node.argument as unknown as Literal).value === 'number'
-    ) {
-        return -((node.argument as unknown as Literal).value as number);
-    }
-    return null;
+    return numericLiteral(node);
+}
+
+/** Extracts a signed numeric literal (`42`, `-3.5`, `+1`), or null. */
+export function signedNumericLiteral(
+    node: ShorelineNode | null | undefined,
+): number | null {
+    return node?.type === 'UnaryExpression' && node.operator === '+'
+        ? numericLiteral(node.argument)
+        : negatableNumber(node);
 }
 
 /** Extracts a boolean literal (`true` | `false`), or null. */
 export function booleanLiteral(
     node: ShorelineNode | null | undefined,
 ): boolean | null {
-    if (
-        node &&
-        node.type === 'Literal' &&
-        typeof (node as unknown as Literal).value === 'boolean'
-    ) {
-        return (node as unknown as Literal).value as boolean;
+    if (node && node.type === 'Literal' && typeof node.value === 'boolean') {
+        return node.value;
     }
     return null;
 }
 
-/** Extracts a string literal value (including simple no-substitution template literals if requested). */
+/** The value of a string, or of a template that nothing is put in. */
 export function stringLiteral(
     node: ShorelineNode | null | undefined,
-    allowSimpleTemplate = false,
 ): string | null {
     if (!node) {
         return null;
     }
-    if (
-        node.type === 'Literal' &&
-        typeof (node as unknown as Literal).value === 'string'
-    ) {
-        return (node as unknown as Literal).value as string;
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+        return node.value;
     }
-    if (
-        allowSimpleTemplate &&
-        node.type === 'TemplateLiteral' &&
-        Array.isArray(node.expressions) &&
-        node.expressions.length === 0 &&
-        Array.isArray(node.quasis) &&
-        node.quasis.length === 1
-    ) {
-        const quasi = node.quasis[0] as {
-            value?: { cooked?: string; raw?: string };
-        };
-        return quasi.value?.cooked ?? quasi.value?.raw ?? null;
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
+        const { cooked, raw } = node.quasis[0].value;
+        return cooked ?? raw;
     }
     return null;
 }
 
-/** Returns the static property name of an object `Property` key (`foo`, `'foo'`, `123`), or null. */
-export function propertyName(prop: ShorelineNode): string | null {
-    if (
-        prop.type !== 'Property' ||
-        prop.computed === true ||
-        !isNode(prop.key)
-    ) {
-        return null;
-    }
-    if (isIdentifier(prop.key)) {
-        return prop.key.name;
-    }
-    if (prop.key.type === 'Literal') {
-        const val = (prop.key as unknown as Literal).value;
-        if (typeof val === 'string' || typeof val === 'number') {
-            return String(val);
-        }
-    }
-    return null;
+/** A string, or a number that is negated or not: a control takes no `+`. */
+export function controlLiteral(node: ShorelineNode): number | string | null {
+    return stringLiteral(node) ?? negatableNumber(node);
 }
 
-/** Returns the dotted identifier chain of a callee (`$tr909.kick` -> `"$tr909.kick"`), or null. */
-export function dottedName(
-    node: ShorelineNode | null | undefined,
-): string | null {
-    if (!node) {
-        return null;
-    }
-    if (isIdentifier(node)) {
-        return node.name;
-    }
-    if (
-        node.type === 'MemberExpression' &&
-        node.computed === false &&
-        isNode(node.object) &&
-        isIdentifier(node.property)
-    ) {
-        const prefix = dottedName(node.object);
-        return prefix ? `${prefix}.${node.property.name}` : null;
-    }
-    if (node.type === 'ChainExpression' && isNode(node.expression)) {
-        return dottedName(node.expression);
-    }
-    return null;
+/** Whether `node` is a string or number whose text can be replaced. */
+export function isRewritableLiteral(node: ShorelineNode): boolean {
+    return stringLiteral(node) !== null || signedNumericLiteral(node) !== null;
+}
+
+/** The arguments of a call, less any that is missing from broken text. */
+export function callArguments(call: ShorelineNode): ShorelineNode[] {
+    return 'arguments' in call && Array.isArray(call.arguments)
+        ? call.arguments.filter(isNode)
+        : [];
 }
 
 /** True when `node` is a tagged pattern template `` $`...` ``. */
@@ -149,17 +81,4 @@ export function isPatternTag(node: ShorelineNode | null | undefined): boolean {
         isIdentifier(node.tag) &&
         node.tag.name === '$'
     );
-}
-
-/** Unwraps `ChainExpression` or TS assertion wrappers if present. */
-export function unwrapExpression(node: ShorelineNode): ShorelineNode {
-    let cur = node;
-    while (
-        (cur.type === 'ChainExpression' && isNode(cur.expression)) ||
-        (cur.type === 'TSAsExpression' && isNode(cur.expression)) ||
-        (cur.type === 'TSSatisfiesExpression' && isNode(cur.expression))
-    ) {
-        cur = cur.expression;
-    }
-    return cur;
 }

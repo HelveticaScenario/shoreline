@@ -16,6 +16,7 @@ import {
     xToFreq,
     yToGain,
 } from './eqGeometry';
+import { pointOn } from '../inlinePanel/canvas';
 import { FINE_SCALE, isCodeOnly } from './eqGestures';
 import type { EqPanelProps } from './EqPanel';
 
@@ -36,15 +37,6 @@ interface DragState {
     nodeY: number;
     moveFreq: boolean;
     moveGain: boolean;
-}
-
-/** The values a gesture starts from: the ghost for code-only gestures. */
-function gestureBase(
-    live: EqSectionView,
-    ghost: EqSectionView | null,
-    codeOnly: boolean,
-): EqSectionView {
-    return codeOnly && ghost ? ghost : live;
 }
 
 interface GraphGestureArgs extends Pick<
@@ -85,10 +77,9 @@ export function useEqGraphGestures({
     const dragRef = useRef<DragState | null>(null);
     const wheelTimerRef = useRef<number | null>(null);
 
-    const localPoint = (e: { clientX: number; clientY: number }) => {
-        const rect = canvasRef.current!.getBoundingClientRect();
-        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    };
+    /** The values a gesture starts from: the ghost for code-only gestures. */
+    const baseOf = (index: number, codeOnly: boolean): EqSectionView =>
+        (codeOnly && ghosts[index]) || sections[index];
 
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
         e.stopPropagation();
@@ -96,17 +87,13 @@ export function useEqGraphGestures({
             return;
         }
         rootRef.current?.focus({ preventScroll: true });
-        const { x, y } = localPoint(e);
+        const { x, y } = pointOn(canvasRef, e);
         const codeOnly = isCodeOnly(e);
         if (codeOnly && !editable) {
             return;
         }
         if (selected !== null && sections[selected]) {
-            const base = gestureBase(
-                sections[selected],
-                ghosts[selected] ?? null,
-                codeOnly,
-            );
+            const base = baseOf(selected, codeOnly);
             if (!base.driven.q && hitTestQHandle(geometry, base, x, y)) {
                 e.currentTarget.setPointerCapture(e.pointerId);
                 dragRef.current = {
@@ -129,11 +116,7 @@ export function useEqGraphGestures({
         if (index === null) {
             return;
         }
-        const base = gestureBase(
-            sections[index],
-            ghosts[index] ?? null,
-            codeOnly,
-        );
+        const base = baseOf(index, codeOnly);
         const pos = nodePosition(geometry, base);
         if (!pos) {
             return;
@@ -160,7 +143,7 @@ export function useEqGraphGestures({
         if (!geometry) {
             return;
         }
-        const { x, y } = localPoint(e);
+        const { x, y } = pointOn(canvasRef, e);
         const drag = dragRef.current;
         if (!drag || drag.pointerId !== e.pointerId) {
             const hit = hitTestNode(geometry, sections, x, y);
@@ -176,11 +159,7 @@ export function useEqGraphGestures({
             return;
         }
         if (drag.mode === 'q') {
-            const base = gestureBase(
-                sections[drag.index],
-                ghosts[drag.index] ?? null,
-                drag.codeOnly,
-            );
+            const base = baseOf(drag.index, drag.codeOnly);
             if (base.freqHz !== null) {
                 const octaves =
                     2 * Math.abs(Math.log2(xToFreq(geometry, x) / base.freqHz));
@@ -230,7 +209,7 @@ export function useEqGraphGestures({
         if (!geometry || dragRef.current) {
             return;
         }
-        const { x, y } = localPoint(e);
+        const { x, y } = pointOn(canvasRef, e);
         const index = hitTestNode(geometry, sections, x, y);
         if (index === null) {
             return;
@@ -252,7 +231,7 @@ export function useEqGraphGestures({
         if (!geometry) {
             return;
         }
-        const { x, y } = localPoint(e);
+        const { x, y } = pointOn(canvasRef, e);
         const index = hitTestNode(geometry, sections, x, y);
         if (index === null) {
             if (sections.length < MAX_EQ_SECTIONS) {
@@ -261,11 +240,7 @@ export function useEqGraphGestures({
             return;
         }
         const codeOnly = isCodeOnly(e);
-        const base = gestureBase(
-            sections[index],
-            ghosts[index] ?? null,
-            codeOnly,
-        );
+        const base = baseOf(index, codeOnly);
         if (typeHasGain(base.type) && !base.driven.gain) {
             onChange(index, { gainDb: 0 }, 'commit', codeOnly);
         }
@@ -280,7 +255,7 @@ export function useEqGraphGestures({
         if (!geometry) {
             return;
         }
-        const { x, y } = localPoint(e);
+        const { x, y } = pointOn(canvasRef, e);
         const index = hitTestNode(geometry, sections, x, y);
         if (index === null) {
             return;
@@ -291,11 +266,7 @@ export function useEqGraphGestures({
         if (codeOnly && !editable) {
             return;
         }
-        const base = gestureBase(
-            sections[index],
-            ghosts[index] ?? null,
-            codeOnly,
-        );
+        const base = baseOf(index, codeOnly);
         if (base.driven.q || base.q === null) {
             return;
         }

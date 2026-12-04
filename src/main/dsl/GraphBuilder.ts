@@ -62,7 +62,12 @@ import { isPatternPayload, patternSignal } from './patterns';
 import { signalRootOf, carrySignalRoot, setSignalRoot } from './signalRoots';
 import { isPlainObject } from './plainObject';
 import { trackGates } from '../../shared/dsl/trackGates';
-import { trackNameKey } from '@shoreline/lang';
+import {
+    type PatchLocation,
+    type TrackLabel,
+    trackNameKey,
+} from '@shoreline/lang';
+import type { SourceLocationInfo } from '../../shared/ipcTypes';
 import {
     assertSignalGroupsTopLevelOnly,
     expandSignalGroups,
@@ -86,7 +91,7 @@ export const PORT_MAX_LANES = 64;
  * ignored by Rust but flows through to the renderer via IPC.
  */
 export type ScopeWithLocation = Scope & {
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
     /** Feeds an editor panel, never drawn as a scope view of its own. */
     headless?: boolean;
 };
@@ -176,21 +181,10 @@ export interface TrackOptions {
 
 const TRACK_OPTION_NAMES = new Set(['gain', 'pan', 'spread', 'sends']);
 
-/** A track as its label declares it. */
-export interface TrackDeclaration {
-    name: string;
-    displayName: string;
-    state: { mute: boolean; solo: boolean };
-    channel: number;
-    mono: boolean;
-    /** The group track this track plays into instead of output channels. */
-    group: string | null;
-}
-
 /** A `.scope()` on a track, drawn from the track's mixdown. */
 interface TrackScope {
     config?: ScopeConfig;
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /** VU meter / mute / solo state shared by both out group kinds */
@@ -203,7 +197,7 @@ interface OutGroupVuState {
     /** Source-order position across all out groups; assigned by addTrack */
     ordinal: number;
     /** Location of the track's label in the DSL source */
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
     scopes: TrackScope[];
     /** Whether the label's value was a `.track(...)` result. */
     fromTrack: boolean;
@@ -807,18 +801,6 @@ export type FactoryFunction = (
 ) => Collection | CollectionWithRange;
 
 /**
- * Source location information for mapping validation errors back to DSL code.
- */
-export interface SourceLocation {
-    /** 1-based line number in the DSL source */
-    line: number;
-    /** 1-based column number in the DSL source */
-    column: number;
-    /** Whether the module ID was explicitly set by the user */
-    idIsExplicit: boolean;
-}
-
-/**
  * GraphBuilder manages the construction of a PatchGraph from DSL code.
  * It tracks modules, generates deterministic IDs, and builds the final graph.
  *
@@ -853,14 +835,14 @@ export class GraphBuilder implements ChainHost {
     /** Monotonic source-order counter for out groups */
     private outGroupOrdinal = 0;
     private factoryRegistry = new Map<string, FactoryFunction>();
-    private sourceLocationMap = new Map<string, SourceLocation>();
+    private sourceLocationMap = new Map<string, SourceLocationInfo>();
     /** Track all deferred outputs for string replacement during toPatch */
     private deferredOutputs = new Map<string, DeferredModuleOutput>();
     /** `$trackTap` taps, resolved against their track by name in toPatch */
     private trackTaps: {
         label: string;
         tap: PendingTrackTap;
-        sourceLocation?: { line: number; column: number };
+        sourceLocation?: PatchLocation;
     }[] = [];
     /** Global tempo for ROOT_CLOCK in BPM (default: 120) */
     private tempo: number = 120;
@@ -887,7 +869,7 @@ export class GraphBuilder implements ChainHost {
     private pendingSends: {
         track: string;
         sends: unknown;
-        sourceLocation?: { line: number; column: number };
+        sourceLocation?: PatchLocation;
     }[] = [];
     private endOfChainCb: (
         mixed: Collection,
@@ -942,7 +924,7 @@ export class GraphBuilder implements ChainHost {
     private addModule(
         moduleType: string,
         explicitId?: string,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): ModuleNode {
         const id = this.generateId(moduleType, explicitId);
 
@@ -959,9 +941,8 @@ export class GraphBuilder implements ChainHost {
         // Store source location for error mapping
         if (sourceLocation) {
             this.sourceLocationMap.set(id, {
-                column: sourceLocation.column,
+                ...sourceLocation,
                 idIsExplicit: Boolean(explicitId),
-                line: sourceLocation.line,
             });
         }
 
@@ -984,7 +965,7 @@ export class GraphBuilder implements ChainHost {
     buildModule<T>(
         moduleType: string,
         explicitId: string | undefined,
-        sourceLocation: { line: number; column: number } | undefined,
+        sourceLocation: PatchLocation | undefined,
         build: (node: ModuleNode) => T,
     ): T {
         const previousCounter = this.counters.get(moduleType);
@@ -1995,7 +1976,7 @@ export class GraphBuilder implements ChainHost {
     addPianoroll(
         items: ModuleOutput[],
         config: PianorollConfig,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): void {
         if (isSignalValue(config)) {
             throw new Error(
@@ -2060,7 +2041,7 @@ export class GraphBuilder implements ChainHost {
      * Get the source location map for error reporting.
      * Maps module IDs to their source locations in the DSL code.
      */
-    getSourceLocationMap(): Map<string, SourceLocation> {
+    getSourceLocationMap(): Map<string, SourceLocationInfo> {
         return this.sourceLocationMap;
     }
 
@@ -2069,9 +2050,9 @@ export class GraphBuilder implements ChainHost {
      * signal or its `.track()`.
      */
     addTrack(
-        declaration: TrackDeclaration,
+        declaration: TrackLabel,
         value: unknown,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): void {
         if (this.processingEndOfChain) {
             throw new Error(
@@ -2220,7 +2201,7 @@ export class GraphBuilder implements ChainHost {
     private resolveSends(
         track: string,
         sends: unknown,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): [Bus, PolySignal | undefined][] {
         const entries =
             this.sendTarget(sends) !== undefined || this.isSendPair(sends)
@@ -2258,7 +2239,7 @@ export class GraphBuilder implements ChainHost {
     addTrackTap(
         label: string,
         tap: PendingTrackTap,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ): void {
         this.trackTaps.push({ label, sourceLocation, tap });
     }
@@ -2274,7 +2255,7 @@ export class GraphBuilder implements ChainHost {
     addScope(
         value: ModuleOutput | ModuleOutput[],
         config: ScopeConfig = {},
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ) {
         const {
             msPerFrame = 500,
@@ -2325,7 +2306,7 @@ export class GraphBuilder implements ChainHost {
         set: OutputSet,
         value: ModuleOutput[],
         config: ScopeConfig | undefined,
-        sourceLocation?: { line: number; column: number },
+        sourceLocation?: PatchLocation,
     ) {
         this.scopeRoots.set(this.addScope(value, config, sourceLocation), set);
     }

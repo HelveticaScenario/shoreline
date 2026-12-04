@@ -1,62 +1,70 @@
-import { SpanMap, SpanMapFeature, type SpanMapSegment } from 'typescript-7/ast';
+import { SpanMapFeature, type SpanMapSegment } from 'typescript-7/ast';
 import {
-    forEachChildNode,
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
+    outerRange,
     type InlineBindingExpression,
-    type ParseResult,
-    type ShorelineDiagnostic,
     type ShorelineNode,
+    type SourceSpan,
     type TrackStatement,
 } from './ast';
-import { SL_TAP_TYPE, SL_TRACK_FN, SpanEmitter } from './spanEmitter';
+import { BrokenNames, writeBrokenText } from './brokenText';
+import { typeIsReadEarly } from './bindingUses';
+import type { AnalyzedBinding, HoistTarget } from './hoistAnalysis';
+import type { BrokenStatement, ParseResult } from './parser';
+import { buildScopes, type ScopeIndex } from './scope';
 import {
-    templateBody,
+    LET_DECL_FEATURES,
+    PatchSpanMap,
+    SL_BIND_FN,
+    SL_TRACK_FN,
+    SpanEmitter,
+    trackValueName,
+} from './spanEmitter';
+import {
+    callsReadToGoOn,
+    cyclicTrackTypes,
+    tapTypeOf,
+    typeOfName,
+} from './trackCycles';
+import type { TrackLabel } from './trackLabels';
+import {
+    backtickedPattern,
     validateShorelineAst,
-    type AnalyzedBinding,
-    type HoistTarget,
     type ValidationResult,
 } from './validator';
 
 export {
     SHORELINE_PRELUDE_DTS,
+    SL_BIND_FN,
     SL_TAP_TYPE,
     SL_TRACK_FN,
     projectOriginalPosition,
 } from './spanEmitter';
+import { walkAst } from './walk';
 
 export type LowerMode = 'check' | 'runtime';
 
 export interface TrackCallSpan {
-    index: number;
-    name: string;
+    label: TrackLabel;
     labelStart: number;
     labelEnd: number;
-    nameStart: number;
-    nameEnd: number;
     virtualStart: number;
     virtualEnd: number;
-    bodyVirtualStart: number;
-    bodyVirtualEnd: number;
+    /** Where the patch has the track's value. */
+    valueStart: number;
 }
 
 export interface LoweredResult {
-    mode: LowerMode;
     code: string;
-    spanMap: SpanMap;
+    spanMap: PatchSpanMap;
     segments: readonly SpanMapSegment[];
     trackCallSpans: TrackCallSpan[];
+    /** The lowered text that declares each valid track's name. */
+    trackDeclarations: readonly SourceSpan[];
     validation: ValidationResult;
-    diagnostics: ShorelineDiagnostic[];
 }
-
-const LET_DECL_FEATURES =
-    SpanMapFeature.Definition |
-    SpanMapFeature.References |
-    SpanMapFeature.DocumentHighlights |
-    SpanMapFeature.Rename |
-    SpanMapFeature.DocumentSymbols;
 
 const BINDING_SITE_FEATURES =
     SpanMapFeature.Hover |
@@ -70,291 +78,337 @@ const PATTERN_QUOTE_ATOM_FEATURES =
     SpanMapFeature.SignatureHelp |
     SpanMapFeature.Completion;
 
-/**
- * Lowers a parsed Shoreline patch to virtual TypeScript (`mode: 'check'`) or
- * runtime TypeScript (`mode: 'runtime'`) with a bidirectional `SpanMap`.
- */
-export function lowerShoreline(
-    parsed: ParseResult,
-    mode: LowerMode,
-    existingValidation?: ValidationResult,
-): LoweredResult {
-    const { program, source } = parsed;
-    const validation =
-        existingValidation ??
-        validateShorelineAst(program, source, parsed.diagnostics);
+/** Generated text around a hoist target, outside its declarations. */
+const HOIST_WRAPPERS: Record<HoistTarget['kind'], [string, string]> = {
+    arrow: ['{ ', '; }'],
+    braceless: ['{ ', ' }'],
+    branch: ['(() => { ', '; })()'],
+    statement: ['', ''],
+};
 
-    const emitter = new SpanEmitter(source);
-    const trackCallSpans: TrackCallSpan[] = [];
+/** Writes one patch as TypeScript. */
+class PatchLowerer {
+    readonly emitter: SpanEmitter;
+    readonly trackCallSpans: TrackCallSpan[] = [];
+    readonly trackDeclarations: SourceSpan[] = [];
+    private readonly source: string;
+    private readonly scopes: ScopeIndex;
+    private readonly trackIndexes: ReadonlyMap<TrackStatement, number>;
+    private readonly bindings: ReadonlyMap<ShorelineNode, AnalyzedBinding>;
+    private readonly hoists: ReadonlyMap<ShorelineNode, AnalyzedBinding[]>;
+    private readonly brokenNames: BrokenNames;
 
-    const trackIndexByNode = new Map<TrackStatement, number>();
-    validation.validTracks.forEach((track, index) => {
-        trackIndexByNode.set(track, index);
-    });
+    constructor(
+        private readonly parsed: ParseResult,
+        private readonly mode: LowerMode,
+        private readonly validation: ValidationResult,
+    ) {
+        this.source = parsed.source;
+        this.scopes = buildScopes(parsed.program);
+        this.emitter = new SpanEmitter(parsed.source);
+        this.brokenNames = new BrokenNames(this.emitter, this.scopes);
+        this.trackIndexes = new Map(
+            validation.validTracks.map((track, index) => [track, index]),
+        );
+        const { bindings } = validation;
+        this.bindings = new Map(bindings.map((b) => [b.node, b]));
+        this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
+    }
 
-    const bindingByNode = new Map<InlineBindingExpression, AnalyzedBinding>();
-    const hoistsByTargetNode = new Map<
-        ShorelineNode,
-        { hoist: HoistTarget; bindings: AnalyzedBinding[] }
-    >();
-    for (const binding of validation.bindings) {
-        bindingByNode.set(binding.node, binding);
-        const existing = hoistsByTargetNode.get(binding.hoist.node);
-        if (existing) {
-            existing.bindings.push(binding);
-        } else {
-            hoistsByTargetNode.set(binding.hoist.node, {
-                bindings: [binding],
-                hoist: binding.hoist,
-            });
+    emitPatch(): void {
+        const { broken, program } = this.parsed;
+        const pieces: (SourceSpan & { emit: () => void })[] = [
+            ...broken.map((span) => ({
+                emit: () => this.emitBroken(span),
+                end: span.end,
+                start: span.start,
+            })),
+            ...program.body
+                .filter(
+                    ({ start }) =>
+                        !broken.some((b) => b.start <= start && start < b.end),
+                )
+                .map((node) => ({
+                    emit: () => this.emitRange(node, node),
+                    end: node.end,
+                    start: node.start,
+                })),
+        ];
+        pieces.sort((a, b) => a.start - b.start);
+        let cursor = 0;
+        for (const { emit, end, start } of pieces) {
+            this.emitter.writeVerbatim(cursor, start);
+            emit();
+            cursor = end;
+        }
+        this.emitter.writeVerbatim(cursor, this.source.length);
+        if (this.mode === 'check') {
+            this.emitCheckerText();
         }
     }
 
-    if (mode === 'check') {
-        emitter.writeSynthetic('export {};\n');
-        for (let i = 0; i < validation.validTracks.length; i++) {
-            const track = validation.validTracks[i];
+    /**
+     * Makes the patch a module with its tracks' names. It goes last, so that a
+     * comment for the checker can be the first thing in the file.
+     */
+    private emitCheckerText(): void {
+        const { emitter } = this;
+        emitter.writeSynthetic('\nexport {};\n');
+        const fixedTypes = cyclicTrackTypes(
+            this.parsed.program,
+            this.validation.validTracks,
+        );
+        this.validation.validTracks.forEach((track, index) => {
+            const start = emitter.code.length;
+            const type =
+                fixedTypes.get(track) ??
+                tapTypeOf(typeOfName(trackValueName(index)));
             emitter.writeSynthetic('declare const ');
-            emitter.writeVerbatim(
-                track.name.start,
-                track.name.end,
-                SpanMapFeature.All,
-            );
-            emitter.writeSynthetic(`: ${SL_TAP_TYPE}<typeof __sl_t${i}>;\n`);
-        }
+            emitter.writeVerbatim(track.name.start, track.name.end);
+            emitter.writeSynthetic(`: ${type};\n`);
+            this.trackDeclarations.push({ end: emitter.code.length, start });
+        });
     }
 
-    const emitLetDecls = (bindings: readonly AnalyzedBinding[]): void => {
-        for (const binding of bindings) {
-            emitter.writeSynthetic('let ');
-            emitter.writeVerbatim(
-                binding.nameStart,
-                binding.nameEnd,
-                LET_DECL_FEATURES,
-            );
-            if (binding.typeSpan) {
-                emitter.writeSynthetic(': ');
-                emitter.writeVerbatim(
-                    binding.typeSpan.start,
-                    binding.typeSpan.end,
-                    SpanMapFeature.All,
-                );
+    /** Nodes inside `root`, or `root` itself, that are not written as they are. */
+    private rewrittenNodes(
+        root: ShorelineNode,
+        hoisted: ShorelineNode | null,
+    ): ShorelineNode[] {
+        const found: ShorelineNode[] = [];
+        walkAst(root, (node) => {
+            if (
+                (node !== hoisted && this.hoists.has(node)) ||
+                isTrackStatement(node) ||
+                isInlineBindingExpression(node) ||
+                isInvalidPatternQuote(node) ||
+                (this.mode === 'check' &&
+                    callsReadToGoOn(node, this.scopes).length > 0)
+            ) {
+                found.push(node);
+                return false;
             }
-            emitter.writeSynthetic(';\n');
-        }
-    };
-
-    const collectDirectRewrites = (
-        node: ShorelineNode,
-        skipSelfHoist: boolean,
-        out: ShorelineNode[],
-    ): void => {
-        if (!skipSelfHoist && hoistsByTargetNode.has(node)) {
-            out.push(node);
-            return;
-        }
-        if (
-            isTrackStatement(node) ||
-            isInlineBindingExpression(node) ||
-            isInvalidPatternQuote(node)
-        ) {
-            out.push(node);
-            return;
-        }
-        forEachChildNode(node, (child) => {
-            collectDirectRewrites(child, false, out);
         });
-    };
+        return found.sort((a, b) => a.start - b.start || b.end - a.end);
+    }
 
-    const emitRangeWithChildRewrites = (
-        container: ShorelineNode,
-        rangeStart: number,
-        rangeEnd: number,
-        skipContainerSelf: boolean,
-    ): void => {
-        const rewrites: ShorelineNode[] = [];
-        if (skipContainerSelf) {
-            forEachChildNode(container, (child) => {
-                if (child.start >= rangeStart && child.end <= rangeEnd) {
-                    collectDirectRewrites(child, false, rewrites);
-                }
-            });
-        } else {
-            collectDirectRewrites(container, false, rewrites);
-        }
-        rewrites.sort((a, b) => a.start - b.start || b.end - a.end);
-
-        let cursor = rangeStart;
-        for (const child of rewrites) {
-            if (child.start < cursor) {
+    /**
+     * Writes `range`, whose nodes are all in `root`. The declarations that go
+     * before or around `hoisted` are written already.
+     */
+    private emitRange(
+        root: ShorelineNode,
+        range: SourceSpan,
+        hoisted: ShorelineNode | null = null,
+    ): void {
+        let cursor = range.start;
+        for (const node of this.rewrittenNodes(root, hoisted)) {
+            const hoist = node === hoisted ? undefined : this.hoists.get(node);
+            const replaced = hoist?.[0].hoist ?? node;
+            // Shorthand properties hold one node twice.
+            if (replaced.start < cursor) {
                 continue;
             }
-            emitter.writeVerbatim(cursor, child.start);
-            emitNode(child, false);
-            cursor = child.end;
+            this.emitter.writeVerbatim(cursor, replaced.start);
+            if (hoist) {
+                this.emitHoist(hoist);
+            } else {
+                this.emitNode(node);
+            }
+            cursor = replaced.end;
         }
-        emitter.writeVerbatim(cursor, rangeEnd);
-    };
+        this.emitter.writeVerbatim(cursor, range.end);
+    }
 
-    const emitNode = (node: ShorelineNode, hoistHandled: boolean): void => {
-        const hoistEntry = !hoistHandled
-            ? hoistsByTargetNode.get(node)
-            : undefined;
-        if (hoistEntry) {
-            const { hoist, bindings } = hoistEntry;
-            if (hoist.kind === 'statement') {
-                emitLetDecls(bindings);
-                emitNode(node, true);
-                return;
+    private emitHoist(bindings: readonly AnalyzedBinding[]): void {
+        const { hoist: target } = bindings[0];
+        const [before, after] = HOIST_WRAPPERS[target.kind];
+        this.emitter.writeSynthetic(before);
+        for (const binding of bindings) {
+            const { nameEnd, nameStart, typeSpan } = binding;
+            this.emitter.writeSynthetic('let ');
+            this.emitter.writeVerbatim(nameStart, nameEnd, LET_DECL_FEATURES);
+            if (typeSpan) {
+                this.emitter.writeSynthetic(': ');
+                this.emitter.writeVerbatim(typeSpan.start, typeSpan.end);
+            } else if (
+                this.mode === 'check' &&
+                typeIsReadEarly(binding, this.scopes)
+            ) {
+                this.emitter.writeSynthetic(': any');
             }
-            if (hoist.kind === 'braceless') {
-                emitter.writeSynthetic('{ ');
-                emitLetDecls(bindings);
-                emitNode(node, true);
-                emitter.writeSynthetic(' }');
-                return;
-            }
-            if (hoist.kind === 'arrow') {
-                emitter.writeSynthetic('{ ');
-                emitLetDecls(bindings);
-                emitter.writeSynthetic('return ');
-                emitNode(node, true);
-                emitter.writeSynthetic('; }');
-                return;
-            }
-            emitter.writeSynthetic('(() => { ');
-            emitLetDecls(bindings);
-            emitter.writeSynthetic('return ');
-            emitNode(node, true);
-            emitter.writeSynthetic('; })()');
-            return;
+            this.emitter.writeSynthetic('; ');
         }
+        if (target.kind === 'arrow' || target.kind === 'branch') {
+            this.emitter.writeSynthetic('return ');
+        }
+        this.emitRange(target.node, target, target.node);
+        this.emitter.writeSynthetic(after);
+    }
 
+    private emitNode(node: ShorelineNode): void {
         if (isTrackStatement(node)) {
-            const trackIdx = trackIndexByNode.get(node);
-            const hasTrailingSemi = source
-                .slice(node.body.end, node.end)
-                .includes(';');
-            if (trackIdx === undefined) {
-                emitter.writeSynthetic('void (');
-                emitRangeWithChildRewrites(
-                    node.body,
-                    node.body.start,
-                    node.body.end,
-                    false,
-                );
-                emitter.writeSynthetic(hasTrailingSemi ? ');' : ')');
-                return;
-            }
-
-            const virtualStart = emitter.code.length;
-            emitter.writeSynthetic(
-                `const __sl_t${trackIdx} = ${SL_TRACK_FN}(${trackIdx}, ${JSON.stringify(node.name.value)}, { muted: ${node.prefix.muted}, soloed: ${node.prefix.soloed}`,
-            );
-            if (node.suffix) {
-                if (node.suffix.kind === 'stereo') {
-                    emitter.writeSynthetic(`, channel: ${node.suffix.channel}`);
-                } else if (node.suffix.kind === 'mono') {
-                    emitter.writeSynthetic(
-                        `, channel: ${node.suffix.channel}, mono: true`,
-                    );
-                } else if (
-                    node.suffix.kind === 'group' &&
-                    validation.validTrackByName.has(node.suffix.value)
-                ) {
-                    if (mode === 'check') {
-                        emitter.writeSynthetic(', group: ');
-                        emitter.writeVerbatim(
-                            node.suffix.start,
-                            node.suffix.end,
-                            SpanMapFeature.All,
-                        );
-                    } else {
-                        emitter.writeSynthetic(
-                            `, group: ${JSON.stringify(node.suffix.value)}`,
-                        );
-                    }
-                }
-            }
-            emitter.writeSynthetic(' }, ');
-            const bodyVirtualStart = emitter.code.length;
-            emitRangeWithChildRewrites(
-                node.body,
-                node.body.start,
-                node.body.end,
-                false,
-            );
-            const bodyVirtualEnd = emitter.code.length;
-            emitter.writeSynthetic(hasTrailingSemi ? ');' : ')');
-            const virtualEnd = emitter.code.length;
-
-            trackCallSpans.push({
-                bodyVirtualEnd,
-                bodyVirtualStart,
-                index: trackIdx,
-                labelEnd: node.label.end,
-                labelStart: node.label.start,
-                name: node.name.value,
-                nameEnd: node.name.end,
-                nameStart: node.name.start,
-                virtualEnd,
-                virtualStart,
-            });
-            return;
-        }
-
-        if (isInlineBindingExpression(node)) {
-            const binding = bindingByNode.get(node);
-            if (!binding) {
-                emitRangeWithChildRewrites(
-                    node.right,
-                    node.right.start,
-                    node.right.end,
-                    false,
-                );
-                return;
-            }
-            emitter.writeSynthetic('(');
-            emitter.writeVerbatim(
-                binding.nameStart,
-                binding.nameEnd,
-                BINDING_SITE_FEATURES,
-            );
-            emitter.writeSynthetic(' = ');
-            emitRangeWithChildRewrites(
-                node.right,
-                node.right.start,
-                node.right.end,
-                false,
-            );
-            emitter.writeSynthetic(')');
-            return;
-        }
-
-        if (isInvalidPatternQuote(node)) {
-            const templateText = `$\`${templateBody(node.body)}\``;
-            emitter.writeAtom(
-                templateText,
+            this.emitTrack(node);
+        } else if (isInlineBindingExpression(node)) {
+            this.emitBinding(node);
+        } else if (isInvalidPatternQuote(node)) {
+            this.emitter.writeAtom(
+                backtickedPattern(node),
                 node.start,
                 node.end,
                 PATTERN_QUOTE_ATOM_FEATURES,
             );
+        } else {
+            this.emitCalls(node);
+        }
+    }
+
+    /** Writes `node` so that the checker does not read what its calls call. */
+    private emitCalls(node: ShorelineNode): void {
+        const calls = callsReadToGoOn(node, this.scopes);
+        const list =
+            node.type === 'SequenceExpression' ? node.expressions : null;
+        const parts =
+            list ??
+            (node.type === 'ExpressionStatement' ? [node.expression] : []);
+        let cursor = node.start;
+        for (const part of parts) {
+            const { end, start } = outerRange(part);
+            this.emitter.writeVerbatim(cursor, start);
+            // The last value of a list is the list's own.
+            const [before, after] = !calls.includes(part)
+                ? ['', '']
+                : part === list?.at(-1)
+                  ? ['(', ')']
+                  : ['void ', ''];
+            this.emitter.writeSynthetic(before);
+            this.emitRange(part, { end, start });
+            this.emitter.writeSynthetic(after);
+            cursor = end;
+        }
+        this.emitter.writeVerbatim(cursor, node.end);
+    }
+
+    private emitBinding(node: InlineBindingExpression): void {
+        const binding = this.bindings.get(node);
+        const value = outerRange(node.right);
+        if (!binding) {
+            this.emitRange(node.right, value);
             return;
         }
+        const bind = this.mode === 'check' && !binding.typeSpan;
+        this.emitter.writeSynthetic('(');
+        this.emitter.writeVerbatim(
+            binding.nameStart,
+            binding.nameEnd,
+            BINDING_SITE_FEATURES,
+        );
+        this.emitter.writeSynthetic(bind ? ` = ${SL_BIND_FN}(` : ' = ');
+        this.emitRange(node.right, value);
+        this.emitter.writeSynthetic(bind ? '))' : ')');
+    }
 
-        emitRangeWithChildRewrites(node, node.start, node.end, true);
-    };
+    private emitTrack(track: TrackStatement): void {
+        const { emitter } = this;
+        const index = this.trackIndexes.get(track);
+        const body = outerRange(track.body);
+        const semicolon =
+            track.end > body.end && this.source[track.end - 1] === ';';
+        const writeValue = () => {
+            emitter.writeVerbatim(track.colonEnd, body.start);
+            this.emitRange(track.body, body);
+            emitter.writeSynthetic(semicolon ? ')' : ');');
+            emitter.writeVerbatim(body.end, track.end);
+        };
+        if (index === undefined) {
+            emitter.writeSynthetic('void (');
+            writeValue();
+        } else {
+            this.emitTrackCall(track, index, writeValue);
+        }
+    }
 
-    emitRangeWithChildRewrites(program, 0, source.length, true);
+    /** Writes a track's call. `writeValue` writes its value and the call's end. */
+    private emitTrackCall(
+        track: TrackStatement,
+        index: number,
+        writeValue: () => void,
+    ): void {
+        const { emitter } = this;
+        const { body, label, suffix } = track;
+        const { group } = label.parsed;
+        if (
+            this.mode === 'check' &&
+            group !== null &&
+            suffix &&
+            this.validation.validTrackByName.has(group)
+        ) {
+            emitter.writeSynthetic('void ');
+            emitter.writeVerbatim(suffix.start, suffix.end);
+            emitter.writeSynthetic('; ');
+        }
+        const virtualStart = emitter.code.length;
+        emitter.writeSynthetic(
+            `const ${trackValueName(index)} = ${SL_TRACK_FN}(${index},`,
+        );
+        writeValue();
+        this.trackCallSpans.push({
+            label: label.parsed,
+            labelEnd: label.end,
+            labelStart: label.start,
+            valueStart: outerRange(body).start,
+            virtualEnd: emitter.code.length,
+            virtualStart,
+        });
+    }
 
-    const spanMap = new SpanMap(emitter.segments);
+    /**
+     * Writes text that does not parse as it stands, closed off so that the
+     * statements after it are read on their own. Its tracks and `:=` names are
+     * declared for the rest of the patch.
+     */
+    private emitBroken(span: BrokenStatement): void {
+        if (span.tooDeep) {
+            // tsc would take minutes to check it.
+            return;
+        }
+        const tracks = this.validation.validTracks.filter(
+            ({ start }) => span.start <= start && start < span.end,
+        );
+        const firstStart = tracks[0]?.start ?? span.end;
+        if (firstStart > span.start) {
+            const text = this.brokenNames.declare(span, span.start, firstStart);
+            writeBrokenText(this.emitter, text, ';');
+        }
+        tracks.forEach((track, i) => {
+            const end = tracks[i + 1]?.start ?? span.end;
+            const text = this.brokenNames.declare(span, track.colonEnd, end);
+            this.emitTrackCall(track, this.trackIndexes.get(track)!, () =>
+                writeBrokenText(this.emitter, text, ');'),
+            );
+        });
+    }
+}
+
+/**
+ * Lowers a parsed patch to TypeScript: for the checker, as a module with the
+ * tracks' names declared, or to run. Both put each track and `:=` name the same
+ * way, and map every position back to the patch.
+ */
+export function lowerShoreline(
+    parsed: ParseResult,
+    mode: LowerMode,
+    validation: ValidationResult = validateShorelineAst(parsed),
+): LoweredResult {
+    const lowerer = new PatchLowerer(parsed, mode, validation);
+    lowerer.emitPatch();
+    const { emitter, trackCallSpans, trackDeclarations } = lowerer;
     return {
         code: emitter.code,
-        diagnostics: validation.diagnostics,
-        mode,
         segments: emitter.segments,
-        spanMap,
+        spanMap: new PatchSpanMap(emitter.segments, parsed.source),
         trackCallSpans,
+        trackDeclarations,
         validation,
     };
 }

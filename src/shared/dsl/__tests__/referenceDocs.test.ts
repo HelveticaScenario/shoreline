@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 
 import referenceCategories from '@modular/core/referenceCategories.json';
 import schemas from '@modular/core/schemas.json';
-import { buildLibSource } from '../../../main/dsl/typescriptLibGen';
-import { formatDsl } from '../../../lsp/lspHelpers';
+import { buildDeclarations } from '../../../main/dsl/typescriptLibGen';
+import { formatDsl } from '../../../lsp/__tests__/formatDsl';
 import { dslModules } from '../dslModuleDocs';
 import { GLOBAL_ENTRIES } from '../globalDocs';
 import type { DocContent } from '../referenceDocs';
@@ -165,7 +165,7 @@ test('every entry has well-formed docs', () => {
 });
 
 describe('docs in the generated lib and the reference', () => {
-    const lib = buildLibSource(schemas);
+    const lib = buildDeclarations(schemas).libSource;
 
     test('every entry carries its description and first example', () => {
         for (const { docs, name } of ENTRIES.filter((e) => inLib(e.name))) {

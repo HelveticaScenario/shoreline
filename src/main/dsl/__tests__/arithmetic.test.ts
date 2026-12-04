@@ -13,7 +13,7 @@ import {
     CollectionWithRange,
     type GraphBuilder,
 } from '../GraphBuilder';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 
 let builder: GraphBuilder;
 
@@ -36,10 +36,7 @@ function chain(receiver: unknown, method: string, ...args: unknown[]) {
 }
 
 function run(source: string) {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    }).patch.modules;
+    return runPatch(source).patch.modules;
 }
 
 describe('arithmetic methods', () => {

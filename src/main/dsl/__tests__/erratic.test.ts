@@ -13,7 +13,7 @@ import {
     CollectionWithRange,
     type GraphBuilder,
 } from '../GraphBuilder';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 
 let builder: GraphBuilder;
 
@@ -86,11 +86,7 @@ describe('.erratic()', () => {
     });
 
     test('$erratic is a global', () => {
-        const run = (src: string) =>
-            executePatchScript(src, schemas, {
-                sampleRate: 48_000,
-                workspaceRoot: '/workspace',
-            });
+        const run = (src: string) => runPatch(src);
         const types = run('out: $erratic($sine("1hz"), 1)').patch.modules.map(
             (m) => m.moduleType,
         );

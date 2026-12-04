@@ -86,9 +86,6 @@ export const test = base.extend<TestFixtures>({
             ipcMain.handle('modular:fs:get-workspace', () => ({
                 path: workspace,
             }));
-
-            ipcMain.removeHandler('modular:fs:list-files');
-            ipcMain.handle('modular:fs:list-files', () => []);
         }, tmpWorkspace);
 
         await provide(app);

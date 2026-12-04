@@ -1,0 +1,291 @@
+/** Signal sites of patches, as the server's checker tells them. */
+
+import { describe, expect, test } from 'vitest';
+import { siteOfRecord } from '../signalSites/runResults';
+import { runRecords } from './runRecords';
+import { collect, hints } from './signalSiteHarness';
+import { startClient } from './sharedClient';
+
+startClient();
+
+describe('static resolution', () => {
+    test('a hint lands in the patch, past its inline bindings', async () => {
+        expect(
+            await hints('lead: $sine(seq := $`c e g`).amp($perc(seq))'),
+        ).toEqual([' := $`c e g`‹cv›', 'mp($perc(seq‹trig›']);
+    });
+
+    test('a binding is no place to write an output', async () => {
+        const [site] = await collect("$sine(seq := $('c e')).amp($perc(seq))");
+        expect(site).toMatchObject({ end: 21, insertable: false, start: 6 });
+    });
+
+    test('a root variable resolves per input', async () => {
+        expect(
+            await hints(`const seq = $('c e g')\n$saw(seq).amp($perc(seq))`),
+        ).toEqual(['$saw(seq‹cv›', 'mp($perc(seq‹trig›']);
+    });
+
+    test('a cycle resolves as argument, chain receiver and method receiver', async () => {
+        expect(
+            await hints(
+                `const cyc = $('0*8')\ncyc.perc()\n$adsr(cyc)\ncyc.amp(2)`,
+            ),
+        ).toEqual(['cyc‹trig›', '$adsr(cyc‹gate›', 'cyc‹cv›']);
+    });
+
+    test('an inline chain puts the hint after the receiver', async () => {
+        const source = `$('0*8').perc()`;
+        const [site] = await collect(source);
+        expect(source.slice(0, site.end)).toBe(`$('0*8')`);
+        expect(site.output).toBe('trig');
+    });
+
+    test('a scope reads no output of its receiver', async () => {
+        expect(await hints('$perc($`0`.scope())\n$`c e`.scope()')).toEqual([
+            '$`0`.scope()‹trig›',
+        ]);
+    });
+
+    test('the clock resolves by input', async () => {
+        expect(
+            await hints(`$perc($clock)\n$adsr($clock)\n$saw($clock)`),
+        ).toEqual([
+            '$perc($clock‹barTrigger›',
+            '$adsr($clock‹barTrigger›',
+            '$saw($clock‹playhead›',
+        ]);
+    });
+
+    test('an array built in a loop resolves by its element type', async () => {
+        expect(
+            await hints(
+                `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\n$sine(seqs).amp($perc(seqs))`,
+            ),
+        ).toEqual(['$sine(seqs‹cv›', 'p($perc(seqs‹trig›']);
+    });
+
+    test('array literal elements resolve one by one', async () => {
+        expect(
+            await hints(`const a = $('c')\nconst b = $('e')\n$perc([a, b])`),
+        ).toEqual(['$perc([a‹trig›', '$perc([a, b‹trig›']);
+    });
+
+    test('a config-object input resolves by its own type', async () => {
+        expect(
+            await hints(`const seq = $('c e')\n$saw('c', { restart: seq })`),
+        ).toEqual(['restart: seq‹trig›']);
+    });
+
+    test('options under a cast resolve as bare ones do', async () => {
+        expect(
+            await hints(
+                `const seq = $('c e')\n$saw('c', { restart: seq } as any)`,
+            ),
+        ).toEqual(['restart: seq‹trig›']);
+    });
+
+    test('a chain method argument reads cv', async () => {
+        expect(
+            await hints(`const seq = $('0 2 5')\n$sine('c').amp(seq)`),
+        ).toEqual(["'c').amp(seq‹cv›"]);
+    });
+
+    test('a lane of a root resolves per input', async () => {
+        expect(
+            await hints(
+                `const seq = $('c e')\n$saw(seq[0]).amp($perc(seq[0]))`,
+            ),
+        ).toEqual(['$saw(seq[0]‹cv›', '$perc(seq[0]‹trig›']);
+    });
+
+    test('named outputs, plain signals and pattern params get no site', async () => {
+        expect(
+            await hints(
+                `const seq = $('c e g')\nout: $saw(seq._cv).amp($perc(seq._trig))\n$sine('c').amp(2)\n$cycle($('c'))`,
+            ),
+        ).toEqual([]);
+    });
+
+    test('a signal group resolves the values inside it', async () => {
+        expect(
+            await hints(`const seq = $('c e')\n$perc($g1([seq, seq]))`),
+        ).toEqual(['erc($g1([seq‹trig›', 'g1([seq, seq‹trig›']);
+    });
+
+    test('a mix amount reads cv', async () => {
+        expect(
+            await hints(
+                `const seq = $('1 2')\n$sine('c').lpf('c').wet(seq)\n$sine('c').pipeMix((x) => x, seq)`,
+            ),
+        ).toEqual([
+            "c').lpf('c')‹12db›",
+            "'c').wet(seq‹cv›",
+            'x) => x, seq‹cv›',
+        ]);
+    });
+
+    test('a chain method option resolves by its own class', async () => {
+        expect(
+            await hints(
+                `const seq = $('c e')\nout: $sine('c').erratic(1, { trigger: seq, speed: seq }).track({ gain: seq })`,
+            ),
+        ).toEqual([
+            'trigger: seq‹trig›',
+            ', speed: seq‹cv›',
+            '({ gain: seq‹cv›',
+        ]);
+    });
+
+    test('$delay resolves its signals as a call and as a chain', async () => {
+        expect(
+            await hints(
+                `const seq = $('1 2')\n$delay(seq, seq, { feedback: seq })\n$sine('c').delay(seq)`,
+            ),
+        ).toEqual([
+            '$delay(seq‹cv›',
+            'lay(seq, seq‹cv›',
+            'eedback: seq‹cv›',
+            "').delay(seq‹cv›",
+        ]);
+    });
+
+    test('$super resolves its signals as a call and as a chain', async () => {
+        expect(
+            await hints(
+                `const seq = $('1 2')\n$super(seq, (f) => $saw(f), { width: seq })\nseq.super((f) => $saw(f), { detune: seq })`,
+            ),
+        ).toEqual([
+            '$super(seq‹cv›',
+            'f) => $saw(f‹output›',
+            '{ width: seq‹cv›',
+            'seq‹cv›',
+            'f) => $saw(f‹output›',
+            ' detune: seq‹cv›',
+        ]);
+    });
+
+    test('only a chain method reads its receiver', async () => {
+        expect(
+            await hints(`const seq = $('c e')\nseq.length\nseq.toString()`),
+        ).toEqual([]);
+    });
+
+    test('only a value a member can follow is insertable', async () => {
+        const sites = await collect(
+            `const seq = $('c e')\nconst seqs = [seq, seq]\n$perc(seq)\n$perc(seqs)\n$perc(true ? seq : seq)\n$perc((seq))`,
+        );
+        expect(sites.map((site) => site.insertable)).toEqual([
+            true,
+            false,
+            false,
+            true,
+        ]);
+    });
+
+    test('a tagged $ template is insertable', async () => {
+        const sites = await collect('$perc($`c e`)');
+        expect(sites.map((site) => site.insertable)).toEqual([true]);
+    });
+
+    test('a shorthand property is not insertable', async () => {
+        const sites = await collect(
+            `const trigger = $('c e')\n$perc(0, { trigger })`,
+        );
+        expect(sites.map((site) => site.insertable)).toEqual([false]);
+    });
+
+    test('a slice or chunk of a root resolves per input', async () => {
+        expect(
+            await hints(
+                `const seq = $('c e')\n$perc(seq.slice(0, 1))\n$saw(seq.chunk(1))`,
+            ),
+        ).toEqual(['.slice(0, 1)‹trig›', 'seq.chunk(1)‹cv›']);
+    });
+
+    test('arguments after a spread are not placed', async () => {
+        expect(
+            await hints(
+                `const seq = $('c e')\n$saw(...[seq], { restart: seq })`,
+            ),
+        ).toEqual([]);
+    });
+
+    test('a name shared with Object.prototype is not a root or a module', async () => {
+        expect(
+            await hints(
+                `const seq = $('c e')\n$perc(seq.toString)\nfunction valueOf() {}\nvalueOf[0]\ntoString(seq)`,
+            ),
+        ).toEqual([]);
+    });
+
+    test('an untyped value is left for the runtime', async () => {
+        expect(
+            await hints(
+                `function voice(s) {\n    return $saw(s).amp($perc(s))\n}`,
+            ),
+        ).toEqual(['eturn $saw(s‹?›', '.amp($perc(s‹?›']);
+    });
+});
+
+describe('agreement with the runtime', () => {
+    const sources = [
+        `const seq = $('c e g')\nout: $saw(seq).amp($perc(seq))`,
+        `out: $saw($('c e g')).amp($perc($('c*4')))`,
+        `const cyc = $('0*8')\nout: cyc.perc()\nout2: $adsr(cyc)\nout3: cyc.amp(2)`,
+        `out: $('0*8').adsr()`,
+        `const seqs = []\nfor (let i = 0; i < 3; i++) {\n    seqs.push($('c e g'))\n}\nout: $sine(seqs).amp($perc(seqs))`,
+        `const a = $('c')\nconst b = $('e')\nout: $perc([a, b])`,
+        `const seq = $('c e')\nout: $saw(seq, { restart: seq })`,
+        `function voice(s) {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))`,
+        `out: $perc($clock)\nout2: $tr808.kick($clock)`,
+        `const seq = $('c e')\nout: seq\nout2: $sine('c').amp(seq)`,
+        'out: $perc($`0`.scope())\nfunction f(s) {\n    return $adsr(s.scope())\n}\nf($`0 1`)',
+        `out: $sine('c').lpf($('c5 c6'))`,
+        `const seq = $('c e')\nout: $saw($g1([seq, seq]), { restart: $g2(seq) })`,
+        `function f(s, m) {\n    return s.xover().wet(m)\n}\nf($clock, $('1 2'))`,
+        `function f(m) {\n    return $sine('c').pipeMix((x) => x.lpf('c'), m)\n}\nout: f($('1 2'))`,
+        `function f(s) {\n    return $sine('c').range(s, s)\n}\nout: f($('0 1'))`,
+        `function f(s) {\n    return $sine('c').amp($g1([s, s])).track({ gain: $g1(s) })\n}\nout: f($('0 1'))`,
+        `function f(s) {\n    return $mix([[s, 2.5]]).amp($step([s, 'c'], s))\n}\nout: f($('0 1'))`,
+        `function f(s) {\n    return $quantizer($sine('c'), s)\n}\nout: f($('c, e, g'))`,
+        `function f(s) {\n    return $sine('c').erratic(1, { trigger: s, speed: s })\n}\nout: f($('0 1')).track({ gain: $('1 2') })`,
+        `function f(s) {\n    return $delay(s, s, { feedback: s, feedbackCb: (m) => m.lpf(s) })\n}\nf($('0 1'))`,
+        `function f(s) {\n    return $sine('c').delay(s).wet(s)\n}\nf($('0 1'))`,
+        `const seq = $('[c,e] [g,b]')\nout: $perc(seq.slice(1))\nout2: $saw(seq.chunk(1)).amp($perc(seq[1]))\nout3: seq.slice(1).perc()`,
+        'lead: $sine(seq := $`c e g`).amp($perc(seq))',
+        "out: $saw(seq := $('c e'))\nout2: $sine(n: Pattern := $('g')).amp($perc(seq)).lpf(n)",
+        "function f(s) {\n    return $saw(v := s).amp($perc(v))\n}\nout: f($('c e'))",
+    ];
+
+    test.each(sources)('%s', async (source) => {
+        const sites = await collect(source);
+        const { outputs } = runRecords(source);
+        expect(outputs.length).toBeGreaterThan(0);
+        for (const record of outputs) {
+            const site = siteOfRecord(sites, {
+                anchor: record.callAnchor,
+                slot: record.slot,
+            });
+            expect(site, JSON.stringify(record)).toBeDefined();
+            if (site!.output !== null) {
+                expect(site!.output, JSON.stringify(record)).toBe(
+                    record.output,
+                );
+            }
+        }
+        // Every site is either resolved statically or filled by a record.
+        for (const site of sites.filter((s) => s.output === null)) {
+            expect(
+                outputs.some(
+                    (r) =>
+                        siteOfRecord(sites, {
+                            anchor: r.callAnchor,
+                            slot: r.slot,
+                        }) === site,
+                ),
+                JSON.stringify(site),
+            ).toBe(true);
+        }
+    });
+});

@@ -4,23 +4,13 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
-
-const EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
-
-function run(source: string) {
-    return executePatchScript(source, schemas, EXECUTION_OPTIONS);
-}
+import { runPatch } from './runPatch';
 
 type Cable = { module: string; port: string; lane?: number };
 
 /** The cables feeding `param` of the first module of `moduleType`. */
 function cables(source: string, moduleType: string, param: string): Cable[] {
-    const module = run(source).patch.modules.find(
+    const module = runPatch(source).patch.modules.find(
         (m) => m.moduleType === moduleType,
     );
     const value = (module!.params as Record<string, unknown>)[param];
@@ -127,7 +117,7 @@ for (let i = 0; i < 3; i++) {
     seqs.push($('c e g'))
 }
 out: $sine(seqs).amp($perc(seqs))`;
-        const { patch } = run(source);
+        const { patch } = runPatch(source);
         expect(
             patch.modules.filter((m) => m.moduleType === '$cycle'),
         ).toHaveLength(3);
@@ -183,7 +173,7 @@ describe('a root read as a signal itself', () => {
 
 describe('a scoped root', () => {
     function scopedPorts(source: string): string[] {
-        return run(source).patch.scopes.flatMap((s) =>
+        return runPatch(source).patch.scopes.flatMap((s) =>
             s.lanes.map((l) => l.portName),
         );
     }
@@ -216,7 +206,7 @@ describe('a scoped root', () => {
 
     test('is recorded only where it is plugged in', () => {
         expect(
-            run('out: $perc($`0`.scope())').outputResolutions.map(
+            runPatch('out: $perc($`0`.scope())').outputResolutions.map(
                 ({ slot, output }) => `${slot} ${output}`,
             ),
         ).toEqual(['trigger trig']);
@@ -257,7 +247,7 @@ describe('a scoped root', () => {
 
 describe('a call that throws', () => {
     test('leaves the next call recording as usual', () => {
-        const { outputResolutions } = run(
+        const { outputResolutions } = runPatch(
             `const seq = $('c e')\ntry { $sine('c').amp('nope') } catch {}\nout: $adsr(seq)`,
         );
         expect(outputResolutions.map((r) => `${r.slot} ${r.output}`)).toEqual([
@@ -268,8 +258,9 @@ describe('a call that throws', () => {
 
 describe('resolution records', () => {
     function records(source: string) {
-        return run(source).outputResolutions.map(
-            ({ line, slot, output }) => `${line} ${slot} ${output}`,
+        return runPatch(source).outputResolutions.map(
+            ({ callAnchor, slot, output }) =>
+                `${source.slice(0, callAnchor).split('\n').length} ${slot} ${output}`,
         );
     }
 

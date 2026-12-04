@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent } from 'react';
 import type { editor } from 'monaco-editor';
+import type { CodeStyle } from '@shoreline/lang';
+import { DOCS_PAGE_SCHEME } from '../../../shared/dsl/docsIndex';
 import electronAPI from '../../electronAPI';
 import {
     buildEditorMenuItems,
@@ -8,11 +10,14 @@ import {
 import { dispatchCommand } from '../../keybindings/dispatch';
 import { installWorkspacePathDrop } from '../monaco/workspacePathDrop';
 import { definitionAtViaLsp } from '../monaco/languageServer/languageClient';
-import type { EditorCodeFormat } from './codeFormat';
 
 /** How long a go-to may take to land before the peek opens anyway. */
 const GO_TO_LANDING_MS = 1000;
 
+/**
+ * Resolves once the caret of `editor` sits in [start, end] of its model, or
+ * after {@link GO_TO_LANDING_MS} if it never does.
+ */
 function caretWithin(
     editor: editor.IStandaloneCodeEditor,
     start: number,
@@ -45,11 +50,18 @@ function caretWithin(
     });
 }
 
+/** Monaco's Cmd/Ctrl + hover link: its preview of the definition's source. */
+interface DefinitionLink extends editor.IEditorContribution {
+    getPreviewValue(model: editor.ITextModel, ...rest: unknown[]): unknown;
+}
+
+const DEFINITION_LINK = 'editor.contrib.gotodefinitionatposition';
+
 interface EditorMouseGesturesParams {
     editor: editor.IStandaloneCodeEditor | null;
     /** Whether the module schemas have loaded; peeking a symbol waits for them. */
     dslReady: boolean;
-    codeFormat: EditorCodeFormat;
+    codeStyle: CodeStyle;
 }
 
 /**
@@ -60,15 +72,20 @@ interface EditorMouseGesturesParams {
 export function useEditorMouseGestures({
     editor,
     dslReady,
-    codeFormat,
+    codeStyle,
 }: EditorMouseGesturesParams) {
-    const currentFormat = useEffectEvent(() => codeFormat);
+    const currentStyle = useEffectEvent(() => codeStyle);
 
+    // A native Electron menu, built from the command registry, whose chosen
+    // item goes through the shared command path. Monaco's built-in menu is
+    // disabled in the editor options.
     useEffect(() => {
         if (!editor) {
             return;
         }
         const contextSub = editor.onContextMenu((e) => {
+            // Focus on every right-click (editor convention) so the native
+            // clipboard roles act on this editor.
             editor.focus();
             placeContextMenuCaret(editor, e.target.position);
             void electronAPI.showContextMenu({
@@ -81,12 +98,34 @@ export function useEditorMouseGestures({
             if (action.command !== 'editor' || !action.commandId) {
                 return;
             }
+            // Registry commands run via the registry; editor actions and core
+            // editor commands are triggered on this editor. Clipboard roles
+            // never round-trip: they are handled natively in the main process.
+            // Refocus first: the native menu took focus, and editor commands
+            // (Go to Definition, etc.) need the editor focused to act.
             editor.focus();
             dispatchCommand(action.commandId);
         });
         return () => {
             contextSub.dispose();
             disposeCommandSub();
+        };
+    }, [editor]);
+
+    // Cmd/Ctrl + hover previews no docs page: the hover beside it shows the
+    // same docs in full.
+    useEffect(() => {
+        const link = editor?.getContribution<DefinitionLink>(DEFINITION_LINK);
+        if (!link) {
+            return;
+        }
+        const preview = link.getPreviewValue.bind(link);
+        link.getPreviewValue = (model, ...rest) =>
+            model.uri.scheme === DOCS_PAGE_SCHEME
+                ? undefined
+                : preview(model, ...rest);
+        return () => {
+            Reflect.deleteProperty(link, 'getPreviewValue');
         };
     }, [editor]);
 
@@ -105,6 +144,10 @@ export function useEditorMouseGestures({
                 return;
             }
             editor.focus();
+            // Monaco's own Cmd/Ctrl + click goes to the definition, which
+            // opens the docs of a name they cover; anything else peeks, at
+            // the clicked name. A go-to within this buffer moves the caret,
+            // which would close the peek, so the peek waits for it to land.
             void definitionAtViaLsp(model, position)
                 .catch(() => null)
                 .then(async (found) => {
@@ -134,7 +177,7 @@ export function useEditorMouseGestures({
         }
         const drop = installWorkspacePathDrop(
             editor,
-            () => currentFormat().quote,
+            () => currentStyle().quote,
         );
         return () => drop.dispose();
     }, [editor]);

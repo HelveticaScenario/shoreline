@@ -1,127 +1,148 @@
+import { tokTypes, type Options, type Parser, type TokenType } from 'acorn';
 import { LooseParser } from 'acorn-loose';
-import type { Comment, Program } from './ast';
+import {
+    isIdentifier,
+    type InlineBindingExpression,
+    type InvalidPatternQuote,
+    type Program,
+    type ShorelineNode,
+    type SourceSpan,
+    type Statement,
+} from './ast';
+import { isBindingColon } from './colonPlugin';
+import type { BaseNode } from './nodeBase';
+import type { AcornError } from './parserInternals';
 
-/**
- * Length-preserving pre-pass used only when falling back to `acorn-loose`,
- * preserving exact UTF-16 offsets across `:=` and `$'...'`.
- */
-export function neutralizeShorelineForLoose(source: string): string {
-    let out = '';
-    let i = 0;
-    const len = source.length;
-    while (i < len) {
-        const ch = source[i];
-        if (ch === '/' && source[i + 1] === '/') {
-            const nl = source.indexOf('\n', i + 2);
-            const end = nl === -1 ? len : nl;
-            out += source.slice(i, end);
-            i = end;
-            continue;
-        }
-        if (ch === '/' && source[i + 1] === '*') {
-            const close = source.indexOf('*/', i + 2);
-            const end = close === -1 ? len : close + 2;
-            out += source.slice(i, end);
-            i = end;
-            continue;
-        }
-        if (ch === "'" || ch === '"') {
-            const prevDollar =
-                out.length > 0 &&
-                out[out.length - 1] === '$' &&
-                (out.length === 1 || !/[$\w]/.test(out[out.length - 2]));
-            const q = ch;
-            let j = i + 1;
-            while (j < len && source[j] !== q && source[j] !== '\n') {
-                if (source[j] === '\\') {
-                    j += 2;
-                } else {
-                    j++;
-                }
-            }
-            if (j < len && source[j] === q) {
-                if (prevDollar) {
-                    const inner = source.slice(i + 1, j).replace(/`/g, ' ');
-                    out += `\`${inner}\``;
-                } else {
-                    out += source.slice(i, j + 1);
-                }
-                i = j + 1;
-                continue;
-            }
-            out += source.slice(i, j);
-            i = j;
-            continue;
-        }
-        if (ch === '`') {
-            let j = i + 1;
-            let depth = 0;
-            while (j < len) {
-                if (source[j] === '\\') {
-                    j += 2;
-                    continue;
-                }
-                if (source[j] === '`' && depth === 0) {
-                    j++;
-                    break;
-                }
-                if (source[j] === '$' && source[j + 1] === '{') {
-                    depth++;
-                    j += 2;
-                    continue;
-                }
-                if (source[j] === '}' && depth > 0) {
-                    depth--;
-                }
-                j++;
-            }
-            out += source.slice(i, j);
-            i = j;
-            continue;
-        }
-        if (
-            ch === ':' &&
-            source[i + 1] === '=' &&
-            source[i + 2] !== '=' &&
-            source[i + 2] !== '>'
-        ) {
-            out += ' =';
-            i += 2;
-            continue;
-        }
-        out += ch;
-        i++;
-    }
-    return out;
+interface Token {
+    type: TokenType;
+    start: number;
+    end: number;
 }
 
-export function parseLooseFallback(source: string): {
-    program: Program;
-    comments: Comment[];
-} {
-    const comments: Comment[] = [];
-    const neutralized = neutralizeShorelineForLoose(source);
-    const program = LooseParser.parse(neutralized, {
-        allowImportExportEverywhere: true,
-        allowReturnOutsideFunction: false,
-        ecmaVersion: 'latest',
-        locations: true,
-        onComment: (block, text, start, endPos, startLoc, endLoc) => {
-            comments.push({
-                end: endPos,
-                loc:
-                    startLoc && endLoc
-                        ? { end: endLoc, start: startLoc }
-                        : undefined,
-                range: [start, endPos],
-                start,
-                type: block ? 'Block' : 'Line',
-                value: text,
-            });
-        },
-        ranges: true,
-        sourceType: 'script',
-    }) as unknown as Program;
-    program.comments = comments;
-    return { comments, program };
+type StartPos = unknown;
+
+/** The part of acorn-loose's parser the Shoreline syntax builds on. */
+interface LooseInternals {
+    readonly input: string;
+    readonly tok: Token;
+    next(): void;
+    readToken(): Token;
+    resetTo(pos: number): void;
+    lineEnd(pos: number): number;
+    expect(type: TokenType): boolean | undefined;
+    storeCurrentPos(): StartPos;
+    startNodeAt(pos: StartPos): BaseNode;
+    finishNode<T extends ShorelineNode>(
+        node: Omit<T, 'type'>,
+        type: T['type'],
+    ): T;
+    parseMaybeAssign(noIn?: boolean): ShorelineNode;
+    parseSubscripts(
+        base: ShorelineNode,
+        start: StartPos,
+        ...rest: unknown[]
+    ): ShorelineNode;
+    parse(): Program;
+}
+
+const Base = LooseParser as unknown as {
+    new (input: string, options: Options): LooseInternals;
+    BaseParser: typeof Parser;
+};
+
+/** acorn-loose, with `:=` and `$'...'`. It reads JavaScript, without types. */
+class LooseShorelineParser extends Base {
+    /** Reads on from the next line after an error that acorn-loose throws. */
+    readToken(): Token {
+        try {
+            return super.readToken();
+        } catch (error) {
+            if (!(error instanceof SyntaxError)) {
+                throw error;
+            }
+            this.resetTo(this.lineEnd((error as AcornError).raisedAt));
+            return this.readToken();
+        }
+    }
+
+    parseMaybeAssign(noIn?: boolean): ShorelineNode {
+        const start = this.storeCurrentPos();
+        const left = super.parseMaybeAssign(noIn);
+        if (
+            this.tok.type !== tokTypes.colon ||
+            !isBindingColon(this.input, this.tok.end)
+        ) {
+            return left;
+        }
+        const node = this.startNodeAt(start);
+        const operatorStart = this.tok.start;
+        this.next();
+        const operatorEnd = this.tok.end;
+        this.expect(tokTypes.eq);
+        const right = this.parseMaybeAssign(noIn);
+        return this.finishNode<InlineBindingExpression>(
+            Object.assign(node, {
+                id: left,
+                typeAnnotation: null,
+                operatorStart,
+                operatorEnd,
+                right,
+            }),
+            'InlineBindingExpression',
+        );
+    }
+
+    parseSubscripts(
+        base: ShorelineNode,
+        start: StartPos,
+        ...rest: unknown[]
+    ): ShorelineNode {
+        const { tok } = this;
+        if (
+            !isIdentifier(base) ||
+            base.name !== '$' ||
+            tok.type !== tokTypes.string ||
+            tok.start !== base.end
+        ) {
+            return super.parseSubscripts(base, start, ...rest);
+        }
+        const rawString = this.input.slice(tok.start, tok.end);
+        const node = this.startNodeAt(start);
+        this.next();
+        return super.parseSubscripts(
+            this.finishNode<InvalidPatternQuote>(
+                Object.assign(node, { rawString }),
+                'InvalidPatternQuote',
+            ),
+            start,
+            ...rest,
+        );
+    }
+}
+
+/**
+ * The statements of a span that does not parse, as far as they can be read.
+ * Each is marked `loose`. Null for code nested deeper than the call stack.
+ */
+export function parseLoosely(
+    source: string,
+    { start, end }: SourceSpan,
+    options: Options,
+): Statement[] | null {
+    // Blanks keep every offset and line.
+    const blank = source.slice(0, start).replace(/[^\n\r\u2028\u2029]/g, ' ');
+    const text = blank + source.slice(start, end);
+    let body: Statement[];
+    try {
+        ({ body } = new LooseShorelineParser(text, options).parse());
+    } catch (error) {
+        if (error instanceof RangeError) {
+            return null;
+        }
+        throw error;
+    }
+    for (const statement of body) {
+        statement.loose = true;
+    }
+    return body;
 }

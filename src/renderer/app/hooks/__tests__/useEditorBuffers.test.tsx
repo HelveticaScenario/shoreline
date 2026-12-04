@@ -24,8 +24,8 @@
  */
 
 import { act, createElement, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { mount } from '../../../__tests__/mount';
 
 const api = vi.hoisted(() => ({
     filesystem: {
@@ -48,9 +48,6 @@ type Hook = ReturnType<typeof useEditorBuffers>;
 
 const WORKSPACE = '/workspace';
 
-let root: Root | null = null;
-let container: HTMLElement | null = null;
-
 function renderBuffersHook() {
     const hookRef = { current: null as unknown as Hook };
     function Probe() {
@@ -65,12 +62,7 @@ function renderBuffersHook() {
         });
         return null;
     }
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() => {
-        root!.render(createElement(Probe));
-    });
+    mount(createElement(Probe));
     return hookRef;
 }
 
@@ -82,9 +74,6 @@ async function flush(ms = 0) {
 }
 
 beforeEach(() => {
-    (
-        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-    ).IS_REACT_ACT_ENVIRONMENT = true;
     window.localStorage.clear();
     vi.clearAllMocks();
     api.filesystem.watchOpenFiles.mockResolvedValue(undefined);
@@ -94,17 +83,9 @@ beforeEach(() => {
 /** Deliver a change event as the main process's file watcher would. */
 function emitFileChange(filePath: string, content: string) {
     const listener = api.filesystem.onFileChanged.mock.lastCall?.[0] as
-        | ((change: { filePath: string; content: string }) => void)
-        | undefined;
+        ((change: { filePath: string; content: string }) => void) | undefined;
     act(() => listener?.({ content, filePath }));
 }
-
-afterEach(() => {
-    act(() => root?.unmount());
-    root = null;
-    container?.remove();
-    container = null;
-});
 
 describe('buffer identity is the absolute file path', () => {
     test('saving an untitled buffer resolves the dialog result against the workspace root', async () => {

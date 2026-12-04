@@ -12,10 +12,6 @@ export default defineConfig({
                 import.meta.dirname,
                 'src/lang/index.ts',
             ),
-            '@shoreline/prettier-plugin': path.resolve(
-                import.meta.dirname,
-                'src/lang/prettierPlugin.ts',
-            ),
         },
     },
     build: {
