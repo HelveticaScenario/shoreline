@@ -1002,7 +1002,7 @@ export function executePatchScript(
                 videoBuilder[name as keyof VideoGraphBuilder],
             ]),
         ),
-        $buffer,
+        $buffer: rootingCall('$buffer', $buffer),
         $delay: rootingCall('$delay', $delay),
         $super: rootingCall('$super', $super),
         $cross: rootingCall('$cross', $cross),
