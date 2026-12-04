@@ -248,9 +248,14 @@ function wholeBindingError(
     source: string,
 ): (SourceSpan & { message: string }) | null {
     // A type around it is erased, so it is as whole as what holds the type.
-    const at = path.findLastIndex(
+    let at = path.findLastIndex(
         ({ node: around }) => !VALUE_WRAPPERS.has(around.type),
     );
+    // Each item of a comma list is as whole as the list.
+    const listed = path[at]?.node.type === 'SequenceExpression';
+    if (listed) {
+        at -= 1;
+    }
     const holder = path[at]?.node;
     const outer = path[at - 1]?.node;
     const declared = source.slice(node.start, node.operatorStart).trimEnd();
@@ -280,7 +285,7 @@ function wholeBindingError(
     return {
         end,
         message: `${intro} statement. Write \`const ${name} = ${value}\`.`,
-        start: (labeled ?? holder).start,
+        start: listed ? node.start : (labeled ?? holder).start,
     };
 }
 

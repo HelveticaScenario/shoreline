@@ -374,6 +374,15 @@ describe('a := names a value inside a larger expression', () => {
         ]);
     });
 
+    test('each `:=` in a comma list that is a whole statement is refused', () => {
+        const message = (name: string, value: string) =>
+            `\`:=\` names a value inside a larger expression, not a whole statement. Write \`const ${name} = ${value}\`.`;
+        expect(errorsIn('x := 1, y := 2')).toEqual([
+            ['x :=', DIAGNOSTIC_CODES.WHOLE_BINDING, message('x', '1')],
+            ['y :=', DIAGNOSTIC_CODES.WHOLE_BINDING, message('y', '2')],
+        ]);
+    });
+
     test.each([
         ['lead: (n := $saw(1)) as Collection', 'lead: (n :=', 'track'],
         ['lead: (n := $saw(1))!', 'lead: (n :=', 'track'],
@@ -400,7 +409,6 @@ describe('a := names a value inside a larger expression', () => {
         'f(x := 1)',
         'const f = () => x := 1',
         'const y = (x := 1)',
-        'x := 1, y := 2',
     ])('%j is fine', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });
