@@ -191,7 +191,6 @@ describe('computeTrackOptionEdit — .track options', () => {
     test.each([
         [`x['track']({ gain: 1 })`, `x['track']({ gain: 3 })`],
         ['x[`track`]({ gain: 1 })', 'x[`track`]({ gain: 3 })'],
-        [`(v := x.track)({ gain: 1 })`, `(v := x.track)({ gain: 3 })`],
         [`(x.track as F)({ gain: 1 })`, `(x.track as F)({ gain: 3 })`],
     ])("%s is the track's own .track()", (value, rewritten) => {
         expect(option(`lead: ${value}`, 'lead', 'gain', 3)).toBe(
@@ -199,13 +198,23 @@ describe('computeTrackOptionEdit — .track options', () => {
         );
     });
 
-    test.each([
-        [`x['track']({ gain: 1 })`, `x`],
-        [`(v := x.track)({ gain: 1 })`, `(v := x.track)()`],
-    ])('removing the last option of %s', (value, removed) => {
-        expect(option(`lead: ${value}`, 'lead', 'gain', null)).toBe(
-            `lead: ${removed}`,
-        );
+    test.each([[`x['track']({ gain: 1 })`, `x`]])(
+        'removing the last option of %s',
+        (value, removed) => {
+            expect(option(`lead: ${value}`, 'lead', 'gain', null)).toBe(
+                `lead: ${removed}`,
+            );
+        },
+    );
+
+    test('a call of a member that a := names is no edit', () => {
+        expect(
+            option(`lead: (v := x.track)({ gain: 1 })`, 'lead', 'gain', 3),
+        ).toBeNull();
+        expect(
+            option(`lead: (v := x.track)({ gain: 1 })`, 'lead', 'gain', null),
+        ).toBeNull();
+        expect(option(`lead: (v := x.amp)(2)`, 'lead', 'gain', 3)).toBeNull();
     });
 
     test('a call of a member whose name is worked out is no edit', () => {

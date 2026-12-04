@@ -11,7 +11,6 @@
  */
 import {
     isIdentifier,
-    isInlineBindingExpression,
     isNode,
     isTrackStatement,
     outerRange,
@@ -91,12 +90,25 @@ export function computeTrackStateEdit(
     return text === raw ? null : { end, start, text };
 }
 
-/** The member `e` calls, under casts and `:=` names, as in `x.method(...)`,
- *  `x['method'](...)` and `(v := x.method)(...)`. */
+/** The member `e` calls, under casts, as in `x.method(...)` and
+ *  `x['method'](...)`. */
 function calledMember(e: ShorelineNode): MemberExpression | null {
     const callee =
-        e.type === 'CallExpression' ? unwrapExpression(e.callee) : null;
+        e.type === 'CallExpression' ? unwrapAssertions(e.callee) : null;
     return callee?.type === 'MemberExpression' ? callee : null;
+}
+
+/** Whether the call `e` may be of a `track` that no edit can reach: a member
+ *  whose name is worked out, or one a `:=` names, which runs without the
+ *  value it is read off. */
+function mayCallTrack(e: ShorelineNode): boolean {
+    const callee =
+        e.type === 'CallExpression' ? unwrapAssertions(e.callee) : null;
+    const read = callee && unwrapExpression(callee);
+    return (
+        read?.type === 'MemberExpression' &&
+        (read !== callee || memberName(read) === null)
+    );
 }
 
 /** The expression the `.method(...)` call `e` is made on, or null for any
@@ -179,13 +191,10 @@ export function computeTrackOptionsEdit(
     if (trackCall) {
         return inCall({ ...trackCall, parsed: value.parsed });
     }
-    // A member whose name is worked out may be `track` itself.
-    const { node } = unscoped(value.node);
-    const member = calledMember(node);
     if (
         appended === null ||
         fromTrack ||
-        (member && memberName(member) === null)
+        mayCallTrack(unscoped(value.node).node)
     ) {
         return null;
     }
@@ -355,11 +364,7 @@ function removeOption(
         return { ...span, text: '' };
     }
     const receiver = receiverOf(call, 'track');
-    // A `:=` name of the method keeps naming it.
-    const named =
-        'callee' in call &&
-        isInlineBindingExpression(unwrapAssertions(call.callee));
-    if (!receiver || scoped || named) {
+    if (!receiver || scoped) {
         return { end: close, start: open, text: '' };
     }
     const { end, start } = outerRange(receiver);
