@@ -1,5 +1,8 @@
-import { inlines, refuses } from './inlineHarness';
-import { startClient } from './sharedClient';
+import { expect, test } from 'vitest';
+import { answerWork } from './answerWork';
+import { inlines, openInline, refuses } from './inlineHarness';
+import { applyCodeAction } from './lspTestHarness';
+import { client, startClient } from './sharedClient';
 
 startClient();
 
@@ -329,3 +332,25 @@ inlines('leaves the rest of the patch as it is', [
         'const a = 1\r\n\r\nkick: $saw(220, a)\r\n',
     ],
 ]);
+
+test('ten times the uses ask tsc the same and read ten times the text', async () => {
+    const tracks = (count: number, value: string, factor: string) =>
+        Array.from(
+            { length: count },
+            (_, i) => `t${i}: $saw(${factor} * 2).amp(${value})\n`,
+        ).join('');
+    const inlining = async (count: number) => {
+        const { ask, uri } = openInline(
+            `const |freq = 1 + 2\n${tracks(count, 'freq', 'freq')}`,
+        );
+        const work = await answerWork(client, uri, ask);
+        const { text } = await applyCodeAction(client, uri, work.answer[0]);
+        expect(text).toBe(`${tracks(count, '1 + 2', '(1 + 2)')}const z = 1\n`);
+        return work;
+    };
+    const few = await inlining(30);
+    const many = await inlining(300);
+    expect(many.questions).toBe(few.questions);
+    expect(many.batches).toBe(few.batches);
+    expect(many.tokens).toBeLessThanOrEqual(11 * few.tokens);
+});

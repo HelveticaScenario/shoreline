@@ -45,10 +45,16 @@ describe('serializeForIPC', () => {
         for (let i = 0; i < 32; i++) {
             node = { a: node, b: node };
         }
-        const start = performance.now();
         const result = serializeForIPC(node);
-        expect(performance.now() - start).toBeLessThan(1000);
         expect(JSON.stringify(result)).toContain('"[Truncated]"');
+        const objects = (value: unknown): number =>
+            typeof value === 'object' && value !== null
+                ? Object.values(value).reduce(
+                      (n: number, v) => n + objects(v),
+                      1,
+                  )
+                : 0;
+        expect(objects(result)).toBeLessThanOrEqual(10_000);
     });
 
     test('Maps and Sets with shared values serialize fully', () => {

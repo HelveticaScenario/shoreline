@@ -6,16 +6,19 @@ import { client } from './sharedClient';
 
 let count = 0;
 
-/** Opens a patch, and gives the ways to inline the name that `|` is before. */
-export async function inlineActions(
-    marked: string,
-): Promise<{ actions: CodeAction[]; uri: string }> {
+/**
+ * Opens a patch, and gives the request for the ways to inline the name that
+ * `|` is before.
+ */
+export function openInline(marked: string): {
+    ask: () => Promise<CodeAction[]>;
+    uri: string;
+} {
     const uri = `file:///inline-${count++}.sl`;
     const { position, text } = atCursor(marked);
     client.open(uri, text);
-    const actions = await client.request<CodeAction[]>(
-        'textDocument/codeAction',
-        {
+    const ask = () =>
+        client.request<CodeAction[]>('textDocument/codeAction', {
             context: {
                 diagnostics: [],
                 only: ['refactor.inline'],
@@ -23,9 +26,8 @@ export async function inlineActions(
             },
             range: { end: position, start: position },
             textDocument: { uri },
-        },
-    );
-    return { actions, uri };
+        });
+    return { ask, uri };
 }
 
 /**
@@ -36,7 +38,8 @@ async function inline(marked: string): Promise<{
     text: string;
     added: string[];
 } | null> {
-    const { actions, uri } = await inlineActions(marked);
+    const { ask, uri } = openInline(marked);
+    const actions = await ask();
     try {
         if (actions.length === 0) {
             return null;

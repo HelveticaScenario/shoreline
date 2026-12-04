@@ -26,7 +26,7 @@ Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. T
 ## Vitest unit and integration tests
 
 - **Command:** `pnpm test:unit` (`vitest run`). Requires the native module; `pnpm build-native-test` is the quickest build of it.
-- **Config:** `vitest.config.mts`. Tests run in a single forked process because the N-API module cannot load in worker threads. Files named `*.timing.test.ts` measure how long something takes, so they run one at a time after all the others.
+- **Config:** `vitest.config.mts`. Tests run in a single forked process because the N-API module cannot load in worker threads.
 - **Location:** `src/**/*.test.ts(x)`, mostly in `__tests__` folders beside the code, and `crates/modular/__test__/napi.test.ts` for the N-API boundary. Notable suites:
     - `src/main/dsl/__tests__/executor.test.ts` — DSL source to `PatchGraph`, without Electron.
     - `patchCompiler.test.ts` — what compiling a patch refuses, and that the suites compile as the language server does. Tests run patches through `runPatch.ts`, which asks the real `tsc`, started once per worker. Vitest gives each test file a worker of its own.

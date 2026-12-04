@@ -17,7 +17,7 @@ export function isBindingColon(input: string, colonEnd: number): boolean {
 }
 
 /** How many characters of one statement may be read again. */
-const REREAD_LIMIT = 200_000;
+export const REREAD_LIMIT = 200_000;
 
 /** What the rest of the parser reads of the colons around an expression. */
 export interface ColonParser extends ParserInternals {

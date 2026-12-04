@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { LSPErrorCodes, type Diagnostic } from 'vscode-languageserver-protocol';
-import { LineIndex } from '@shoreline/lang';
+import { LineIndex, parseShoreline } from '@shoreline/lang';
+import { tokensRead } from '../../lang/__tests__/tokensRead';
 import { closestName } from '../spellingFixes';
+import { answerWork } from './answerWork';
 import { atCursor } from './cursorText';
 import { applyCodeAction, whileCheckerIsDown } from './lspTestHarness';
 import { open, quickFixes } from './quickFixHarness';
@@ -264,5 +266,71 @@ describe('while the type checker is down', () => {
         await expect(
             fixesWhileDown(`$pulse('a3', { width: |2 })`, []),
         ).rejects.toMatchObject({ code: LSPErrorCodes.ServerCancelled });
+    });
+});
+
+describe('a longer patch adds to an answer no more than reading its added text twice', () => {
+    const repeat = (count: number, text: (n: number) => string) =>
+        Array.from({ length: count }, (_, n) => text(n)).join('');
+    const item = (n: number) =>
+        `  $saw('c${n % 6}', { shape: 1 }).lpf('${n + 1}00hz', 1),\n`;
+    const voice = (n: number) =>
+        `  const v${n} = $saw('c${n % 6}')\n    .lpf('${n + 1}00hz', 1)\n  v${n}.out()\n`;
+    const link = (n: number) => `  .lpf('${n + 1}00hz', 1)\n`;
+
+    test.each<[string, (size: number) => string]>([
+        [
+            'short statements',
+            (size) =>
+                `${repeat(60 * size, (n) => `v${n}: $saw('c2')\n${link(n)}  .out()\n`)}a: $comp($pulse('2hz')|)\n`,
+        ],
+        [
+            'a long list',
+            (size) =>
+                `out: $mix([\n${repeat(125 * size, item)}  $comp($pulse('2hz')|),\n${repeat(125 * size, item)}]).out()\n`,
+        ],
+        [
+            'a list on one line',
+            (size) =>
+                `out: $mix([${repeat(40 * size, item).replaceAll('\n', '')} $comp($pulse('2hz')|)])\n`,
+        ],
+        [
+            'a long function',
+            (size) =>
+                `function f() {\n${repeat(40 * size, voice)}  $comp($pulse('2hz')|)\n${repeat(40 * size, voice)}}\n`,
+        ],
+        [
+            // Each call around the control is a question of its own, so only
+            // the calls before it grow.
+            'a long chain',
+            (size) =>
+                `out: $saw('c2')\n${repeat(20 * size, link)}  .add($comp($pulse('2hz')|))\n${repeat(20, link)}`,
+        ],
+        [
+            'a statement that is not finished',
+            (size) =>
+                `${repeat(60 * size, (n) => `v${n}: $saw('c2')\n${link(n)}`)}a: $comp($pulse('2hz'|)\n`,
+        ],
+    ])('in %s', async (_name, patch) => {
+        const answering = async (size: number) => {
+            const { position, text } = atCursor(patch(size));
+            const uri = open(text);
+            const range = { end: position, start: position };
+            const work = await answerWork(client, uri, () =>
+                quickFixes(uri, range, []),
+            );
+            expect(work.answer.length).toBeGreaterThan(5);
+            const read = await tokensRead(() =>
+                parseShoreline(text, { cache: false }),
+            );
+            return { ...work, read };
+        };
+        const short = await answering(1);
+        const long = await answering(2);
+        expect(long.questions).toBe(short.questions);
+        expect(long.batches).toBe(short.batches);
+        expect(long.tokens - short.tokens).toBeLessThanOrEqual(
+            2 * (long.read - short.read),
+        );
     });
 });

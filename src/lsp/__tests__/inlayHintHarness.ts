@@ -1,6 +1,7 @@
 import { expect, vi } from 'vitest';
 import type { InlayHint } from 'vscode-languageserver-protocol';
 import { LineIndex } from '@shoreline/lang';
+import { checkerOf } from './answerWork';
 import { EVERYTHING } from './cursorText';
 import { applyEdits } from './lspTestHarness';
 import { runRecords } from './runRecords';
@@ -43,16 +44,7 @@ export function setUpInlayHints() {
         client.server.updateRunRecords(runRecords(text, { uri, version }));
     }
 
-    /** The API a request about the open `uri` asks tsc through. */
-    async function apiOf(uri: string) {
-        const { bridge } = client.server;
-        const doc = client.server['services'].docs.get(uri)!;
-        const api = await bridge.getSyncedApi(doc.virtualUri);
-        return (api as any).client as {
-            apiRequest(method: string): Promise<unknown>;
-            sendRequestWithTiming(): Promise<unknown>;
-        };
-    }
+    const apiOf = (uri: string) => checkerOf(client, uri);
 
     /** Calls `onAsk` as `api` asks tsc each question, until the spy is restored. */
     function watchQuestions(

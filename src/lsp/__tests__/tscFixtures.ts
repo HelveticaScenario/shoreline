@@ -139,24 +139,18 @@ export function openFake(body: string): ReturnType<typeof fakeTsc> {
 }
 
 /**
- * How long `promise` took to settle, and the code it rejected with: null when
- * it resolved, undefined when its error has none.
+ * The code `promise` rejected with: null when it resolved, undefined when its
+ * error has none.
  */
 export async function outcome(promise: Promise<unknown>): Promise<{
     code: number | null | undefined;
     message: string | undefined;
-    ms: number;
 }> {
-    const start = performance.now();
     const error = await promise.then(
         () => null,
         (err: Error & { code?: number }) => err,
     );
-    return {
-        code: error && error.code,
-        message: error?.message,
-        ms: performance.now() - start,
-    };
+    return { code: error && error.code, message: error?.message };
 }
 
 /** Records every notification sent to any tsc, while `run` runs. */
