@@ -52,28 +52,23 @@ test('keybindings.json takes comments, completes commands and marks mistakes', a
         .toBe(true);
 
     const suggest = window.locator('.suggest-widget.visible');
-    // The dev server may reload the page as it first loads the JSON language.
-    await expect(async () => {
-        await setFile(
-            window,
-            '// mine\n[\n    { "key": "cmd+k", "command": "|" }, // last\n]\n',
-        );
-        await window.keyboard.press('Escape');
-        await window.evaluate(() =>
-            window.monaco.editor
-                .getEditors()
-                .find((e) =>
-                    e.getModel()?.uri.path.endsWith('keybindings.json'),
-                )!
-                .trigger('e2e', 'editor.action.triggerSuggest', {}),
-        );
-        await window.keyboard.type('newUntitledF');
-        await expect(
-            suggest.locator('.label-name', {
-                hasText: 'workbench.action.files.newUntitledFile',
-            }),
-        ).toBeVisible({ timeout: 3_000 });
-    }).toPass({ timeout: 30_000 });
+    await setFile(
+        window,
+        '// mine\n[\n    { "key": "cmd+k", "command": "|" }, // last\n]\n',
+    );
+    await window.keyboard.press('Escape');
+    await window.evaluate(() =>
+        window.monaco.editor
+            .getEditors()
+            .find((e) => e.getModel()?.uri.path.endsWith('keybindings.json'))!
+            .trigger('e2e', 'editor.action.triggerSuggest', {}),
+    );
+    await window.keyboard.type('newUntitledF');
+    await expect(
+        suggest.locator('.label-name', {
+            hasText: 'workbench.action.files.newUntitledFile',
+        }),
+    ).toBeVisible({ timeout: 15_000 });
     await suggest
         .locator('.monaco-list-row', {
             hasText: 'workbench.action.files.newUntitledFile',
