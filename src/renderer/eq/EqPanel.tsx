@@ -10,8 +10,9 @@ import { readEqColors } from './eqCanvasLayers';
 import { type EqGeometry, makeGeometry } from './eqGeometry';
 import { fitCanvas } from '../inlinePanel/canvas';
 import { PanelBadges } from '../inlinePanel/PanelBadges';
-import { handleSelectionKeys } from '../inlinePanel/selectionKeys';
+import { selectionCommands } from '../inlinePanel/selectionCommands';
 import { usePanelGraph } from '../inlinePanel/usePanelGraph';
+import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import type { EqSectionView } from './eqPanelModel';
 import type { PanelCallbacks } from './eqPanelRuntime';
 import { EqToolbar } from './EqToolbar';
@@ -150,16 +151,13 @@ export function EqPanel(props: EqPanelProps): React.ReactElement {
         setOverHandle,
     });
 
-    const handleKeyDown = (e: React.KeyboardEvent) =>
-        handleSelectionKeys(e, selected, { onRemove, onSelect });
+    useSurfaceCommands(
+        rootRef,
+        selectionCommands(selected, { onRemove, onSelect }),
+    );
 
     return (
-        <div
-            className="inline-panel eq-panel"
-            ref={rootRef}
-            tabIndex={-1}
-            onKeyDown={handleKeyDown}
-        >
+        <div className="inline-panel eq-panel" ref={rootRef} tabIndex={-1}>
             <div className="inline-panel-graph eq-panel-graph" ref={wrapRef}>
                 <canvas
                     ref={canvasRef}

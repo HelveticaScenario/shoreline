@@ -20,6 +20,7 @@ import { listCommands } from '../../keybindings/commands';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import { EDITOR_COMMAND_CATALOG } from '../../keybindings/editorCommandCatalog';
 import { CONTEXT_KEY_INFO } from '../../keybindings/contextKeyInfo';
+import { LIVE_UI_COMMANDS } from '../../keybindings/surfaceCommands';
 import { authoringId } from '../../keybindings/vscodeKeys';
 
 export type KeybindingCompletion =
@@ -49,8 +50,8 @@ export function detectKeybindingCompletion(
 /**
  * Every command id offerable in a `command` value, with a display label. Ids
  * are collected in Shoreline's internal dispatch form (registry, then the
- * editor's supported actions, then the curated catalog — earlier sources win a
- * label), then rewritten to VS Code's vocabulary via `authoringId` so an
+ * editor's supported actions, then the curated catalog and the Live UI
+ * panels' commands — earlier sources win a label), then rewritten to VS Code's vocabulary via `authoringId` so an
  * aliased command is offered under its VS Code id and not its dispatch target.
  */
 export function knownCommands(): Array<{ id: string; label: string }> {
@@ -66,7 +67,7 @@ export function knownCommands(): Array<{ id: string; label: string }> {
             }
         }
     }
-    for (const command of EDITOR_COMMAND_CATALOG) {
+    for (const command of [...EDITOR_COMMAND_CATALOG, ...LIVE_UI_COMMANDS]) {
         if (!byId.has(command.id)) {
             byId.set(command.id, command.label);
         }

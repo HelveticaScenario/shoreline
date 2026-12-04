@@ -1,8 +1,9 @@
-import { matchKeyBindingPress, parseKeybinding } from 'tinykeys';
+import { useRef } from 'react';
 import type { StaticGroup } from '@shoreline/lang';
 import type { ButtonView, SliderView } from '../app/controlBinding';
 import type { HistoryCommand } from '../app/hooks/useControls';
 import type { ChangePhase } from '../inlinePanel/gestures';
+import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import { ButtonControl } from './controlPanel/ButtonControl';
 import {
     controlTooltip,
@@ -36,14 +37,6 @@ type ListHandlers = Pick<
     'onSliderChange' | 'onButtonChange' | 'onGroupToggle' | 'onJump'
 >;
 
-const HISTORY_KEYS = (
-    [
-        ['$mod+z', 'undo'],
-        ['$mod+Shift+z', 'redo'],
-        ['$mod+y', 'redo'],
-    ] as const
-).map(([key, command]) => ({ command, press: parseKeybinding(key)[0] }));
-
 function inGroup(item: { group: string[] }, path: string[]): boolean {
     return (
         item.group.length === path.length &&
@@ -59,17 +52,20 @@ export function ControlPanel({
     ...handlers
 }: ControlPanelProps) {
     const jump = useJumpModifier();
+    const panelRef = useRef<HTMLDivElement>(null);
 
-    // A control keeps the focus once used, so the editor hears no keys.
-    const handleKeyDown = (e: React.KeyboardEvent) => {
-        const history = HISTORY_KEYS.find(({ press }) =>
-            matchKeyBindingPress(e.nativeEvent, press),
-        );
-        if (history) {
-            e.preventDefault();
-            onHistory(history.command);
-        }
-    };
+    // A control keeps the focus once used, so the editor's own keys would not
+    // reach the code the controls write to.
+    useSurfaceCommands(panelRef, {
+        redo: () => {
+            onHistory('redo');
+            return true;
+        },
+        undo: () => {
+            onHistory('undo');
+            return true;
+        },
+    });
 
     if (sliders.length === 0 && buttons.length === 0 && groups.length === 0) {
         return (
@@ -91,7 +87,7 @@ export function ControlPanel({
     return (
         <div
             className={`control-panel${jump.armed ? ' jump-armed' : ''}`}
-            onKeyDown={handleKeyDown}
+            ref={panelRef}
             onPointerMove={jump.onPointerMove}
         >
             <ControlList

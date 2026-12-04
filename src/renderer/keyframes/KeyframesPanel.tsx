@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
+import { CommandKeyChips } from '../components/KeyChips';
 import { fitCanvas } from '../inlinePanel/canvas';
 import { PanelBadges } from '../inlinePanel/PanelBadges';
-import { handleSelectionKeys } from '../inlinePanel/selectionKeys';
+import { selectionCommands } from '../inlinePanel/selectionCommands';
 import { usePanelGraph } from '../inlinePanel/usePanelGraph';
+import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import {
     type KeyframesGeometry,
     drawKeyframes,
@@ -124,25 +126,27 @@ export function KeyframesPanelView(
         setHovered,
     });
 
-    const handleKeyDown = (e: React.KeyboardEvent) => {
-        if (e.key === '?') {
-            e.preventDefault();
-            e.stopPropagation();
-            setHelp(!help);
-        } else if (e.key === 'Escape' && help) {
-            e.stopPropagation();
+    const selection = selectionCommands(selected, { onRemove, onSelect });
+    useSurfaceCommands(rootRef, {
+        ...selection,
+        'shoreline.liveUi.deselect': (args) => {
+            if (!help) {
+                return selection['shoreline.liveUi.deselect'](args);
+            }
             setHelp(false);
-        } else {
-            handleSelectionKeys(e, selected, { onRemove, onSelect });
-        }
-    };
+            return true;
+        },
+        'shoreline.liveUi.toggleShortcuts': () => {
+            setHelp(!help);
+            return true;
+        },
+    });
 
     return (
         <div
             className="inline-panel keyframes-panel"
             ref={rootRef}
             tabIndex={-1}
-            onKeyDown={handleKeyDown}
         >
             <div className="inline-panel-graph keyframes-graph" ref={wrapRef}>
                 <canvas
@@ -168,10 +172,18 @@ export function KeyframesPanelView(
                         onClick={() => setHelp(false)}
                     >
                         <dl>
-                            {KEYFRAMES_SHORTCUTS.map(({ action, keys }) => (
-                                <React.Fragment key={keys}>
-                                    <dt>{keys}</dt>
-                                    <dd>{action}</dd>
+                            {KEYFRAMES_SHORTCUTS.map((shortcut) => (
+                                <React.Fragment key={shortcut.action}>
+                                    <dt>
+                                        {'keys' in shortcut ? (
+                                            shortcut.keys
+                                        ) : (
+                                            <CommandKeyChips
+                                                command={shortcut.command}
+                                            />
+                                        )}
+                                    </dt>
+                                    <dd>{shortcut.action}</dd>
                                 </React.Fragment>
                             ))}
                         </dl>

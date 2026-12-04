@@ -204,7 +204,7 @@ export function KeyframesToolbar(
                     }
                     aria-pressed={props.help}
                     aria-label="Shortcuts"
-                    title="Mouse and keyboard shortcuts (?)"
+                    title="Mouse and keyboard shortcuts"
                     onClick={() => props.onHelp(!props.help)}
                 >
                     <Keyboard size={13} strokeWidth={1.75} aria-hidden />

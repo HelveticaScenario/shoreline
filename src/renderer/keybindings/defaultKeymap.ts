@@ -25,7 +25,8 @@ export type DefaultKeybinding = {
      * macOS-specific binding, used instead of `key` on darwin. Lets a default
      * faithfully encode Monaco's per-platform bindings (e.g. fold is
      * Ctrl+Shift+[ on Windows/Linux but Cmd+Alt+[ on macOS). An empty `key`
-     * with a `mac` means the binding exists only on macOS.
+     * with a `mac` means the binding exists only on macOS, and an empty `mac`
+     * that it exists everywhere else.
      */
     mac?: string;
     command: string;
@@ -62,6 +63,16 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
         command: 'shoreline.togglePerformanceWindow',
     },
     { key: 'Control+Shift+h', command: 'shoreline.togglePerformanceCode' },
+    // Undo and redo, as Monaco binds them. The Control Panel runs them too,
+    // since its controls write to the code.
+    { key: '$mod+z', command: 'undo' },
+    { key: '$mod+shift+z', command: 'redo' },
+    { key: '$mod+y', mac: '', command: 'redo' },
+    // The Live UI panels' own keys, which act only while a panel has the focus.
+    { key: 'Delete', command: 'shoreline.liveUi.deleteSelected' },
+    { key: 'Backspace', command: 'shoreline.liveUi.deleteSelected' },
+    { key: 'Escape', command: 'shoreline.liveUi.deselect' },
+    { key: 'shift+?', command: 'shoreline.liveUi.toggleShortcuts' },
 
     // VS Code editor command ids that mirror VS Code's own default keybindings
     // so the editor context menu can display the shortcut. Monaco handles the

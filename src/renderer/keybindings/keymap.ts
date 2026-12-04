@@ -71,7 +71,9 @@ export function mergeKeymap(
         // A default may carry a macOS-specific binding; an empty source means
         // the binding does not exist on this platform.
         const source =
-            platform === 'darwin' && entry.mac ? entry.mac : entry.key;
+            platform === 'darwin' && entry.mac !== undefined
+                ? entry.mac
+                : entry.key;
         const key = toTinykeys(source, platform);
         if (key === null) {
             continue;
