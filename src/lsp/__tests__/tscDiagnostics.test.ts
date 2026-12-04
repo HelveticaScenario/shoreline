@@ -244,10 +244,7 @@ describe('what tsc says of lowered code', () => {
             "'b' is used in 'TrackTap'",
         ],
         ['__sl_track and __sl_bind', 'track and :='],
-        [
-            '__SlBus<A<B>, C>[] | __SlGroup<(x: A) => B>',
-            'BusSignal[] | GroupSignal',
-        ],
+        ['__SlBus<A<B>, C>[] | __SlGroup<(x: A) => B>', 'Bus[] | Group'],
         [
             "'__SlMember<__SlTrack, \"x\">' of '__SlReturn'",
             "'Collection' of 'Collection'",

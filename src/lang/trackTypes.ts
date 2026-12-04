@@ -24,7 +24,7 @@ import {
     SL_TRACK_TYPE,
 } from './spanEmitter';
 
-/** The modules that start the chain of a bus or a group. */
+/** The globals that make a bus or a group, which a track can be. */
 const ROOT_TYPES: ReadonlyMap<string, string> = new Map([
     ['$bus', SL_BUS_TYPE],
     ['$group', SL_GROUP_TYPE],

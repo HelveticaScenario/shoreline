@@ -109,7 +109,7 @@ written further down:
 ```js
 lead: $sine('c5').track({ sends: [verb, 2] })
 keys: $saw('c4:M7').lpf('c5').track({ sends: verb })
-verb: $bus().plate().track({ gain: 3 })
+verb: $bus((mix) => mix.plate()).track({ gain: 3 })
 ```
 
 A group's name is its mix of every track that plays into it, so a whole group
@@ -118,7 +118,7 @@ can drive a sidechain too:
 ```js
 kick$drums: $tr808.kick($`c ~ c ~`)
 snare$drums: $tr808.snare($`~ c ~ c`)
-drums: $group().comp()
+drums: $group((mix) => mix.comp())
 bass: $saw($`c2*8`).lpf('c4').comp({ sidechain: drums, ratio: 4 })
 ```
 

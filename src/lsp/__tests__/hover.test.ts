@@ -85,7 +85,10 @@ describe('hover on a track', () => {
         ['ve|rb: $bus()', 'const verb: BusTap'],
         ['dru|ms: $group()', 'const drums: GroupTap'],
         // Tracks that read each other.
-        ['a|a: $bus().amp(bb)\nbb: $bus().amp(aa)', 'const aa: BusTap'],
+        [
+            'a|a: $bus((mix) => mix.amp(bb))\nbb: $bus((mix) => mix.amp(aa))',
+            'const aa: BusTap',
+        ],
         [
             'const f = () => $saw(1).amp(aa)\na|a: f().amp(bb)\nbb: $saw(aa)',
             'const aa: TrackTap',
@@ -100,7 +103,7 @@ describe('hover on a track', () => {
             'drums: $group()',
             'kick$drums: $saw(seq := $`c2`).amp($perc(seq))',
             'lead: make().amp(kick)',
-            'verb: $bus().plate().amp(lead)',
+            'verb: $bus((mix) => mix.plate().amp(lead))',
             'const all = { drums, kick, lead, verb }',
         ].join('\n');
         for (let i = 0; i < text.length; i++) {

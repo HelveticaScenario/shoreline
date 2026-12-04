@@ -403,16 +403,16 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A label in front of a top-level statement sends its signal to the mixer as a track. ' +
             "The name is the track's name in the mixer, with underscores shown as spaces, and reads as the track's final signal in the rest of the patch " +
-            "(and, for a track that starts from `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mixer's mute and solo buttons rewrite this prefix. " +
+            "(and, for a track whose value is `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mixer's mute and solo buttons rewrite this prefix. " +
             'Because of the prefix, a name cannot start with `_`, `s_` or `S_`. Format Document writes every prefix as `_`, `S_` or `S__`. ' +
             '`name$2` plays the track in stereo on channels 2 and 3, and `name$2m` in mono on channel 2; without a suffix a track plays in stereo on channels 0 and 1. ' +
-            '`name$drums` plays the track into the group track `drums` instead of the output: a group is a track that starts from `$group()`, and it alone reaches the output, through its own suffix. ' +
+            '`name$drums` plays the track into the group track `drums` instead of the output: a group is a track whose value is `$group()`, and it alone reaches the output, through its own suffix. ' +
             'Names are unique, and any other label is an error. An unlabelled statement is not heard.',
         examples: [
             "lead: $saw('c3')                 // Stereo on channels 0 and 1",
             "_pad$2: $sine('c4:M7')  // Muted, on channels 2 and 3",
             'S_click$4m: $noise()             // Soloed, mono on channel 4',
-            'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group().comp()  // Both drums through one compressor',
+            'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp())  // Both drums through one compressor',
             "kick: $tr808.kick($`c ~ c ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))  // Ducks under the kick",
         ],
         name: 'Track labels',
@@ -429,7 +429,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "tone: $sine('c').track({ pan: -2.5 })           // Pan left",
             "chord: $saw('c3:m7').track({ spread: 5 })  // Lanes fanned edge to edge",
             "tone: $sine('c').track({ gain: $perc($pulse('8hz')), pan: $sine('1hz') })  // Modulated",
-            "verb: $bus().plate()\necho: $bus().delay(0.3)\ntone: $sine('c').track({ sends: [verb, [echo, 2]] })  // Also feed two buses",
+            "verb: $bus((mix) => mix.plate())\necho: $bus((mix) => mix.delay(0.3))\ntone: $sine('c').track({ sends: [verb, [echo, 2]] })  // Also feed two buses",
         ],
         name: 'TrackOptions',
         seeAlso: ['Track labels', 'Collection', 'Poly<Signal>'],
@@ -466,13 +466,11 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     Accidental: type('Note'),
     AlignmentMode: type('ScalePattern'),
     BaseCollection: type('Collection'),
-    BusRooted: type('BusSignal'),
     CaseVariants: type('Scale'),
     ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
     DropFirst: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
-    GroupRooted: type('GroupSignal'),
     LaneSum: type('LaneSum<Signal>'),
     ModeString: type('Scale'),
     ModuleChain: type('Collection'),
@@ -481,9 +479,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     PatternModule: type('Pattern'),
     PhaseWarpDescriptor: type('PhaseWarp'),
     Poly: type('Poly<Signal>'),
-    RangedBusSignal: type('BusSignal'),
     RangedCollection: type('CollectionWithRange'),
-    RangedGroupSignal: type('GroupSignal'),
     SendLevel: type('Send'),
     Transpose: type('ScalePattern'),
 };

@@ -79,7 +79,7 @@ describe('a patch after an edit', () => {
         for (let version = 2; version < 32; version++) {
             server.client.change(
                 uri,
-                `S_verb${version}: $bus().plate()`,
+                `S_verb${version}: $bus((mix) => mix.plate())`,
                 version,
             );
             expect(

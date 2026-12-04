@@ -83,7 +83,7 @@ function busSends(patch: PatchGraph, index: number): string[] {
     });
 }
 
-const BUSES = `a$2m: $bus().lpf('c8')\nb$3m: $bus().hpf('c0')\n`;
+const BUSES = `a$2m: $bus((mix) => mix.lpf('c8'))\nb$3m: $bus((mix) => mix.hpf('c0'))\n`;
 
 describe('track sends', () => {
     test.each([
@@ -151,7 +151,7 @@ describe('sends from groups', () => {
 
     test("a member's send passes through its group's stage", () => {
         const built = patchOf(
-            `${BUSES}drums: $group().lpf('c4').track({ gain: 2, pan: 1 })\nkick$drums: $sine('c1').track({ sends: a })`,
+            `${BUSES}drums: $group((mix) => mix.lpf('c4')).track({ gain: 2, pan: 1 })\nkick$drums: $sine('c1').track({ sends: a })`,
         );
         expect(busSends(built, 0)).toEqual(['drums@0', 'kick>drums@5']);
         // The group's own filter plays only on the group track.

@@ -112,7 +112,7 @@ export async function checkTracks(
             report(
                 'NOT_A_GROUP',
                 suffix,
-                `${parsed.group} is not a group. A group is a track whose signal is $group() or methods chained on it`,
+                `${parsed.group} is not a group. A group is a track whose value is $group()`,
             );
         }
     });

@@ -59,7 +59,6 @@ import {
     outputSetOf,
 } from './outputResolution';
 import { isPatternPayload, patternSignal } from './patterns';
-import { signalRootOf, carrySignalRoot, setSignalRoot } from './signalRoots';
 import { isPlainObject } from './plainObject';
 import { trackGates } from '../../shared/dsl/trackGates';
 import {
@@ -274,89 +273,158 @@ interface SendGroup {
     level: PolySignal;
 }
 
+/** What a `$bus()` or `$group()` callback makes of its mix. */
+type MixProcessor = (mix: Collection) => unknown;
+
 /**
- * A send-return bus: `$bus()`. Its signal is one lane, the mix of every send
- * to it, known only once every track has run, so it is deferred until
- * `toPatch`. Sends name the bus by the track rooted at its signal.
+ * `process` applied to `mix`, the signal a bus's or group's track plays.
+ * `kind` names the global for messages.
+ */
+function processMix(
+    kind: '$bus' | '$group',
+    mix: Collection,
+    process: unknown,
+): unknown {
+    if (process === undefined) {
+        return mix;
+    }
+    if (typeof process !== 'function') {
+        throw new Error(
+            `${kind} takes a function that processes its mix, as in ${KIND_EXAMPLES[kind]}`,
+        );
+    }
+    const played = (process as MixProcessor)(mix);
+    if (played === undefined) {
+        throw new Error(
+            `the function given to ${kind} returns nothing: return the signal its track plays, as in ${KIND_EXAMPLES[kind]}`,
+        );
+    }
+    return played;
+}
+
+const KIND_EXAMPLES = {
+    $bus: 'verb: $bus(mix => mix.plate())',
+    $group: 'drums: $group(mix => mix.comp())',
+} as const;
+
+/**
+ * A send-return bus: what `$bus()` gives. Its mix is one lane, the sum of
+ * every send to it, known only once every track has run, so it is deferred
+ * until `toPatch`. Sends name the bus by the track that plays it. It is not
+ * a signal, and its state is private so that nothing reads it as one.
  */
 export class Bus {
-    private builder: GraphBuilder;
-    private sendGroups: SendGroup[] = [];
-    private readonly mix: DeferredModuleOutput;
-    readonly signal: Collection;
-    /** The track rooted at this bus's signal. */
-    trackName: string | undefined;
+    readonly #builder: GraphBuilder;
+    readonly #sendGroups: SendGroup[] = [];
+    readonly #mix: DeferredModuleOutput;
+    readonly #played: unknown;
+    #trackName: string | undefined;
 
-    constructor(builder: GraphBuilder) {
-        this.builder = builder;
-        this.mix = new DeferredModuleOutput(builder);
-        this.signal = new Collection(this.mix);
-        setSignalRoot(this.signal, this);
+    constructor(builder: GraphBuilder, process: unknown) {
+        this.#builder = builder;
+        this.#mix = new DeferredModuleOutput(builder);
         builder.addBus(this);
+        this.#played = processMix('$bus', new Collection(this.#mix), process);
+    }
+
+    /** The signal the bus's track plays: its mix, through its function. */
+    get played(): unknown {
+        return this.#played;
+    }
+
+    /** The track that plays this bus. */
+    get trackName(): string | undefined {
+        return this.#trackName;
+    }
+
+    set trackName(name: string | undefined) {
+        this.#trackName = name;
+    }
+
+    /** How the bus mixes into its track. */
+    track(options: TrackOptions): Track {
+        return new Track(this, options);
     }
 
     addSend(outputs: ModuleOutput[], level: PolySignal): void {
-        this.sendGroups.push({ level, outputs });
+        this.#sendGroups.push({ level, outputs });
     }
 
     /** The module mixing the sends, once finalized; null with none. */
     mixModuleId(): string | null {
-        return this.sendGroups.length === 0
+        return this.#sendGroups.length === 0
             ? null
-            : (this.mix.resolve()?.moduleId ?? null);
+            : (this.#mix.resolve()?.moduleId ?? null);
     }
 
-    /** Build the mix of the sends and point the bus's signal at it. */
+    /** Build the mix of the sends and point the bus's mix at it. */
     finalize() {
-        if (this.sendGroups.length === 0) {
-            this.mix.set(0);
+        if (this.#sendGroups.length === 0) {
+            this.#mix.set(0);
             return;
         }
-        const mixed = this.builder.getFactory('$mix')(
-            this.sendGroups.map((e) =>
-                this.builder.getFactory('$amp')(
-                    this.builder.$c(e.outputs),
-                    e.level,
-                ),
+        const builder = this.#builder;
+        const mixed = builder.getFactory('$mix')(
+            this.#sendGroups.map((e) =>
+                builder.getFactory('$amp')(builder.$c(e.outputs), e.level),
             ),
         );
-        this.mix.set(this.builder.getFactory('$setLanes')(mixed, 1).items[0]);
+        this.#mix.set(builder.getFactory('$setLanes')(mixed, 1).items[0]);
     }
 }
 
 /**
- * A group: `$group()`. Its signal is one stereo lane, the sum of the final
- * output of every track whose label names the group's track, known only once
- * every track is built, so it is deferred until `toPatch`.
+ * A group: what `$group()` gives. Its mix is one stereo lane, the sum of the
+ * final output of every track whose label names the group's track, known
+ * only once every track is built, so it is deferred until `toPatch`. It is
+ * not a signal, and its state is private so that nothing reads it as one.
  */
 export class Group {
-    private builder: GraphBuilder;
-    private members: ModuleOutput[][] = [];
-    private readonly mix: DeferredModuleOutput;
-    readonly signal: Collection;
-    /** The track rooted at this group's signal. */
-    trackName: string | undefined;
+    readonly #builder: GraphBuilder;
+    readonly #members: ModuleOutput[][] = [];
+    readonly #mix: DeferredModuleOutput;
+    readonly #played: unknown;
+    #trackName: string | undefined;
 
-    constructor(builder: GraphBuilder) {
-        this.builder = builder;
-        this.mix = new DeferredModuleOutput(builder);
-        this.signal = new Collection(this.mix);
-        setSignalRoot(this.signal, this);
+    constructor(builder: GraphBuilder, process: unknown) {
+        this.#builder = builder;
+        this.#mix = new DeferredModuleOutput(builder);
         builder.addGroup(this);
+        this.#played = processMix('$group', new Collection(this.#mix), process);
+    }
+
+    /** The signal the group's track plays: its mix, through its function. */
+    get played(): unknown {
+        return this.#played;
+    }
+
+    /** The track that plays this group. */
+    get trackName(): string | undefined {
+        return this.#trackName;
+    }
+
+    set trackName(name: string | undefined) {
+        this.#trackName = name;
+    }
+
+    /** How the group mixes into its track. */
+    track(options: TrackOptions): Track {
+        return new Track(this, options);
     }
 
     addMember(outputs: ModuleOutput[]): void {
-        this.members.push(outputs);
+        this.#members.push(outputs);
     }
 
-    /** Build the sum of the members and point the group's signal at it. */
+    /** Build the sum of the members and point the group's mix at it. */
     finalize() {
-        if (this.members.length === 0) {
-            this.mix.set(0);
+        if (this.#members.length === 0) {
+            this.#mix.set(0);
             return;
         }
-        const mixed = this.builder.getFactory('$mix')(this.members);
-        this.mix.set(this.builder.getFactory('$setLanes')(mixed, 1).items[0]);
+        const builder = this.#builder;
+        const mixed = builder.getFactory('$mix')(this.#members);
+        this.#mix.set(builder.getFactory('$setLanes')(mixed, 1).items[0]);
     }
 }
 
@@ -461,7 +529,6 @@ export class BaseCollection<T extends ModuleOutput> {
     slice(start?: number, end?: number): this {
         const ctor = this.constructor as new (...args: T[]) => this;
         const sliced = new ctor(...this.items.slice(start, end));
-        carrySignalRoot(sliced, this);
         const set = outputSetOf(this);
         if (set) {
             sliceRoot(sliced, set, this.items.length, start, end);
@@ -506,7 +573,6 @@ export class BaseCollection<T extends ModuleOutput> {
         }
         const joined = new ctor(...this.items, ...(that.items as T[]));
         concatRoots(joined, this, that);
-        carrySignalRoot(joined, this);
         return joined;
     }
 
@@ -528,7 +594,6 @@ export class BaseCollection<T extends ModuleOutput> {
         }
         const ctor = this.constructor as new (...args: T[]) => this;
         const scoped = new ctor(...this.items);
-        carrySignalRoot(scoped, this);
         carryDrySource(scoped, this);
         const scopedSet: OutputSet = {
             outputs: set.outputs,
@@ -577,11 +642,9 @@ export class BaseCollection<T extends ModuleOutput> {
         if (arrays.length === 0) {
             return pipelineFunc(this);
         }
-        const piped = this.items[0].builder.$c(
+        return this.items[0].builder.$c(
             ...arrays[0].map((item) => pipelineFunc(this, item) as PolySignal),
         );
-        carrySignalRoot(piped, this);
-        return piped;
     }
 
     pipeMix(
@@ -589,9 +652,7 @@ export class BaseCollection<T extends ModuleOutput> {
         mix: PolySignal = 2.5,
     ): Collection {
         const result = pipelineFunc(this);
-        const mixed = crossfadeMix(this.items[0].builder, this, result, mix);
-        carrySignalRoot(mixed, this);
-        return mixed;
+        return crossfadeMix(this.items[0].builder, this, result, mix);
     }
 
     /**
@@ -603,9 +664,7 @@ export class BaseCollection<T extends ModuleOutput> {
         if (!builder) {
             return new Collection();
         }
-        const mixed = wetMix(builder, this, mix);
-        carrySignalRoot(mixed, this);
-        return mixed;
+        return wetMix(builder, this, mix);
     }
 
     /** A one-lane collection reads as its lane, so it interpolates into patterns. */
@@ -644,7 +703,6 @@ function sliceRoot(
                       ) => AnyCollection
                   )(...indices.map((i) => value.items[i]))
                 : value;
-        carrySignalRoot(values[name], value);
     }
     markRoot(sliced, {
         outputs: set.outputs,
@@ -677,7 +735,6 @@ function concatRoots(joined: object, a: object, b: AnyCollection): void {
         values[name] = value.concat(
             matching ? (matching.values[name] as AnyCollection) : b,
         );
-        carrySignalRoot(values[name], value);
     }
     markRoot(joined, {
         outputs: set.outputs,
@@ -737,9 +794,7 @@ export class Collection extends BaseCollection<ModuleOutput> {
         inMin: PolySignal,
         inMax: PolySignal,
     ): CollectionWithRange {
-        const ranged = remapRange(this.items, outMin, outMax, inMin, inMax);
-        carrySignalRoot(ranged, this);
-        return ranged;
+        return remapRange(this.items, outMin, outMax, inMin, inMax);
     }
 }
 
@@ -758,9 +813,7 @@ export class CollectionWithRange extends BaseCollection<ModuleOutput> {
         inMin?: PolySignal,
         inMax?: PolySignal,
     ): CollectionWithRange {
-        const ranged = remapRange(this.items, outMin, outMax, inMin, inMax);
-        carrySignalRoot(ranged, this);
-        return ranged;
+        return remapRange(this.items, outMin, outMax, inMin, inMax);
     }
 }
 
@@ -1577,7 +1630,7 @@ export class GraphBuilder implements ChainHost {
                         const target = this.groupsByName.get(group.group);
                         if (!target) {
                             throw new Error(
-                                `track ${group.label} cannot play into ${group.group}, which is not a group. A group is a track whose signal is $group() or methods chained on it${lineSuffix(group.sourceLocation)}`,
+                                `track ${group.label} cannot play into ${group.group}, which is not a group. A group is a track whose value is $group()${lineSuffix(group.sourceLocation)}`,
                             );
                         }
                         target.addMember(outputSignals);
@@ -1768,7 +1821,7 @@ export class GraphBuilder implements ChainHost {
                 // audio would feed back into it.
                 tap.resolveControls(
                     sources,
-                    `${label} is a bus, so its audio can't be used here${lineSuffix(sourceLocation)}. A bus's audio is processed only on its own track: chain the effect onto ${label}'s $bus() instead. Its name still works in sends, and .active, .level and .panning read its mixer controls.`,
+                    `${label} is a bus, so its audio can't be used here${lineSuffix(sourceLocation)}. A bus's audio is processed only on its own track: process it in the function given to ${label}'s $bus() instead. Its name still works in sends, and .active, .level and .panning read its mixer controls.`,
                 );
             } else {
                 tap.resolve(sources);
@@ -1892,7 +1945,7 @@ export class GraphBuilder implements ChainHost {
         );
         if (feedback) {
             throw new Error(
-                `track ${feedback.track.label} uses the audio of bus ${feedback.bus}${lineSuffix(feedback.track.sourceLocation)}. A bus's audio is processed only on its own track: chain the effect onto ${feedback.bus}'s $bus() instead.`,
+                `track ${feedback.track.label} uses the audio of bus ${feedback.bus}${lineSuffix(feedback.track.sourceLocation)}. A bus's audio is processed only on its own track: process it in the function given to ${feedback.bus}'s $bus() instead.`,
             );
         }
 
@@ -2053,7 +2106,7 @@ export class GraphBuilder implements ChainHost {
 
     /**
      * Register the track a label declares, from the labelled value: a
-     * signal or its `.track()`.
+     * signal, a bus or group, or the `.track()` of one.
      */
     addTrack(
         declaration: TrackLabel,
@@ -2067,7 +2120,10 @@ export class GraphBuilder implements ChainHost {
         }
         const { name, channel, mono } = declaration;
         const track = value instanceof Track ? value : undefined;
-        const source = track ? track.source : value;
+        const labelled = track ? track.source : value;
+        const bus = labelled instanceof Bus ? labelled : undefined;
+        const ownGroup = labelled instanceof Group ? labelled : undefined;
+        const source = (bus ?? ownGroup)?.played ?? labelled;
         const options = track?.options ?? {};
         if (
             mono &&
@@ -2091,9 +2147,6 @@ export class GraphBuilder implements ChainHost {
         if (outputs.length === 0) {
             throw new Error(`track ${name} has no signal`);
         }
-        const root = signalRootOf(source);
-        const bus = root instanceof Bus ? root : undefined;
-        const ownGroup = root instanceof Group ? root : undefined;
         if (ownGroup) {
             if (ownGroup.trackName !== undefined) {
                 throw new Error(
@@ -2220,7 +2273,7 @@ export class GraphBuilder implements ChainHost {
             return new Error(
                 target === undefined
                     ? `track ${track}: sends takes a bus track's name, a [name, level] pair, or an array of them${lineSuffix(sourceLocation)}`
-                    : `track ${track}: sends cannot reach ${target}, which is not a bus${lineSuffix(sourceLocation)}. A bus is a track whose signal is $bus() or methods chained on it; to set a send's level from a track, wrap its name, as in [bus, $c(name)]`,
+                    : `track ${track}: sends cannot reach ${target}, which is not a bus${lineSuffix(sourceLocation)}. A bus is a track whose value is $bus(); to set a send's level from a track, wrap its name, as in [bus, $c(name)]`,
             );
         };
         if (!Array.isArray(entries)) {

@@ -94,8 +94,8 @@ describe('a track', () => {
 
     test.each([
         ['$saw(1)', 'TrackTap'],
-        ['$bus().plate()', 'BusTap'],
-        ['$group().comp()', 'GroupTap'],
+        ['$bus((mix) => mix.plate())', 'BusTap'],
+        ['$group((mix) => mix.comp())', 'GroupTap'],
         ['1', 'TrackTap'],
         ['JSON.parse("1")', 'TrackTap'],
     ])('set to %s is a %s', async (value, type) => {

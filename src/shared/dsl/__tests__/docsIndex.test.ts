@@ -32,13 +32,7 @@ const { docsIndex, libSource } = buildDeclarations(schemas);
 const libLines = new LineIndex(libSource);
 
 /** JavaScript's own names, and the DSL's internal ones: no page covers them. */
-const NO_PAGE = new Set([
-    'Array',
-    'Console',
-    '__busRoot',
-    '__groupRoot',
-    'console',
-]);
+const NO_PAGE = new Set(['Array', 'Console', 'console']);
 
 /** Whether no page covers the name at `path`. Arrays' `pipe` is the DSL's own. */
 const isOffPage = (path: readonly string[]) =>
@@ -338,7 +332,7 @@ describe('a name', () => {
         ['$enosc.concat', 'module $enosc'],
         ['Array.pipe', 'type Collection'],
         ['Poly', 'type Poly<Signal>'],
-        ['RangedBusSignal', 'type BusSignal'],
+        ['Bus.track', 'type Bus'],
         ['LpfOutputsOf._24db', 'module $lpf'],
         ['$tr808.HiHatOutputs', 'module $tr808.hiHat'],
         ['_clockOutputs', 'module $clock'],

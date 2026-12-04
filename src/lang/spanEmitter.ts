@@ -23,8 +23,8 @@ const TRACK_VALUE_NAME = /^__sl_t(\d+)$/;
 
 /** What the generated names are to a patch. */
 export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
-    [SL_BUS_TYPE, 'BusSignal'],
-    [SL_GROUP_TYPE, 'GroupSignal'],
+    [SL_BUS_TYPE, 'Bus'],
+    [SL_GROUP_TYPE, 'Group'],
     [SL_MEMBER_TYPE, 'Collection'],
     [SL_RETURN_TYPE, 'Collection'],
     [SL_TAP_TYPE, 'TrackTap'],
@@ -79,15 +79,15 @@ declare global {
      */
     type ${SL_TAP_TYPE}<T> = [unknown] extends [T]
         ? TrackTap
-        : [T] extends [BusRooted | Track<BusRooted>]
+        : [T] extends [Bus | Track<Bus>]
           ? BusTap
-          : [T] extends [GroupRooted | Track<GroupRooted>]
+          : [T] extends [Group | Track<Group>]
             ? GroupTap
             : TrackTap;
     /** @internal */
-    type ${SL_BUS_TYPE} = BusRooted;
+    type ${SL_BUS_TYPE} = Bus;
     /** @internal */
-    type ${SL_GROUP_TYPE} = GroupRooted;
+    type ${SL_GROUP_TYPE} = Group;
     /** @internal */
     type ${SL_TRACK_TYPE} = Collection;
     /** @internal */

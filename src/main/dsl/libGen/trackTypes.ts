@@ -72,7 +72,7 @@ ${renderOptionMembers(TRACK_OPTIONS)}
     declared(
         'BusTrackOptions',
         `/**
- * Options of {@link BusSignal.track}: those of {@link TrackOptions} but
+ * Options of {@link Bus.track}: those of {@link TrackOptions} but
  * \`sends\`, since a bus cannot send to another bus.
  */
 interface BusTrackOptions {

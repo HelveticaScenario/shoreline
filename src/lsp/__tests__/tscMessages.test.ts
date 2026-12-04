@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { setUpDiagnostics } from './diagnosticsHarness';
 
-const ABOUT_BUSES =
-    'A bus is a track whose signal is $bus() or methods chained on it.';
+const ABOUT_BUSES = 'A bus is a track whose value is $bus().';
 const SENDS = `\`sends\` takes a bus track's name, a [name, level] pair, or an array of them. ${ABOUT_BUSES}`;
 const SEND_LEVEL = `${SENDS} To set a send's level from a track, wrap the track's name, as in [bus, $c(name)].`;
 const BUS_AUDIO =
-    "A bus's audio is processed only on its own track: chain the effect onto its $bus().";
+    "A bus's audio is processed only on its own track, in the function given to its $bus.";
 
 const { diagnosticsFor, errorsIn } = setUpDiagnostics();
 

@@ -234,7 +234,7 @@ kick: $sine('c1')
 
     test("a bus track's name takes sends", () => {
         const { patch } = runPatch(`
-verb: $bus().lpf('c5').track({ gain: 3 })
+verb: $bus((mix) => mix.lpf('c5')).track({ gain: 3 })
 lead: $saw('c3').track({ sends: [verb, 2] })
 `);
         expect(meters(patch).map((m) => m.key)).toEqual(['verb', 'lead']);
@@ -244,7 +244,7 @@ lead: $saw('c3').track({ sends: [verb, 2] })
     test('a send reaches a bus whose label comes later', () => {
         const { patch } = runPatch(`
 lead: $saw('c3').track({ sends: [verb, 2] })
-verb: $bus().lpf('c5')
+verb: $bus((mix) => mix.lpf('c5'))
 `);
         expect(meters(patch).map((m) => m.key)).toEqual(['lead', 'verb']);
         expect(patch.modules.some((m) => m.moduleType === '$lpf')).toBe(true);

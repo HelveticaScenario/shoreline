@@ -76,7 +76,7 @@ describe('reference entries', () => {
             name: 'args',
             rest: true,
         });
-        expect(entry('$bus').signature).toBe('$bus()');
+        expect(entry('$bus').signature).toBe('$bus(process?)');
     });
 
     test('a type param shows as its constraint', () => {

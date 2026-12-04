@@ -172,7 +172,7 @@ test.each([
     ['comp', '$saw(1).c|', 'experimental'],
     ['$saw', '$s|', undefined],
     ['comp', '$`c`.c|', 'experimental'],
-    ['comp', "$group().lpfLadder('c6').c|", 'experimental'],
+    ['comp', "$group((mix) => mix.lpfLadder('c6').c|)", 'experimental'],
     ['$comp', '{ const $comp = 1 }\n$c|', 'experimental'],
     ['comp', 'const x = { comp: 1 }\nx.|', undefined],
     ['comp', 'const x = { comp() {} }\nx.|', undefined],

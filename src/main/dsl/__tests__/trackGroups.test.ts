@@ -44,7 +44,7 @@ function reads(patch: PatchGraph, id: string): Set<string> {
 const DRUMS = `
 kick$drums: $sine('c1')
 snare$drums: $noise()
-drums$2: $group().lpf('c8').track({ gain: 3 })
+drums$2: $group((mix) => mix.lpf('c8')).track({ gain: 3 })
 bass: $saw('c2')
 `;
 
@@ -90,7 +90,7 @@ rhythm: $group().track({ gain: 4 })
     test('a group track sends, and members keep their sends', () => {
         expect(() =>
             run(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 kick$drums: $sine('c1').track({ sends: verb })
 drums: $group().track({ sends: [verb, 2] })
 `),
@@ -112,15 +112,15 @@ drums: $group().track({ sends: [verb, 2] })
         [`a$a: $group()`, /plays back into a/],
         [`a$b: $group()\nb$a: $group()`, /plays back into/],
         [
-            `verb$fx: $bus().plate()\nfx: $group()`,
+            `verb$fx: $bus((mix) => mix.plate())\nfx: $group()`,
             /a bus cannot play into a group/,
         ],
         [
-            `const g = $group()\none: g.lpf('c5')\ntwo: g.hpf('c3')`,
+            `const g = $group()\none: g\ntwo: g.track({ gain: 2 })`,
             /a group has one track/,
         ],
-        [`drums: $group(1)`, /takes no arguments/],
-        [`fx: $lpf($group(), 'c5')\nkick$fx: $sine('c1')`, /not a group/],
+        [`drums: $group(1)`, /\$group takes a function that processes its mix/],
+        [`fx: $sine('c3')\nkick$fx: $sine('c1')`, /not a group/],
     ])('%s', (source, message) => {
         expect(() => run(source)).toThrow(message);
     });

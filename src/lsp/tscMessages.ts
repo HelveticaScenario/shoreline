@@ -21,12 +21,11 @@ const MISMATCH_CODES: ReadonlySet<unknown> = new Set([
     2322, 2345, 2739, 2740, 2741, 2769,
 ]);
 
-const ABOUT_BUSES =
-    'A bus is a track whose signal is $bus() or methods chained on it.';
+const ABOUT_BUSES = 'A bus is a track whose value is $bus().';
 const SENDS_MESSAGE = `\`sends\` takes a bus track's name, a [name, level] pair, or an array of them. ${ABOUT_BUSES}`;
 const SEND_LEVEL_MESSAGE = `${SENDS_MESSAGE} To set a send's level from a track, wrap the track's name, as in [bus, $c(name)].`;
 const BUS_AUDIO_MESSAGE =
-    "A bus's audio is processed only on its own track: chain the effect onto its $bus().";
+    "A bus's audio is processed only on its own track, in the function given to its $bus.";
 const BUS_AS_SIGNAL_MESSAGE = `A bus track's name is not a signal. ${BUS_AUDIO_MESSAGE}`;
 const SELF_TYPED_HELP =
     'Start it from something whose type is written: a function with a return type, as in `function voice(x): Collection`, or a const with a type, as in `const v: Collection = …`.';

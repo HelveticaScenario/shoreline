@@ -22,7 +22,7 @@ class PatchWriter {
     write(): string {
         const groups = this.random(2) ? ['sc'] : [];
         for (const group of groups) {
-            this.lines.push(`${group}: $group().comp()`);
+            this.lines.push(`${group}: $group((mix) => mix.comp())`);
         }
         const count = 1 + this.random(7);
         for (let i = 0; i < count; i++) {

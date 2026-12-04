@@ -399,23 +399,9 @@ export function executePatchScript(
     const $trackTap = (label: string): TrackTap =>
         createTrackTap(builder, label);
 
-    const $bus = (...args: unknown[]): Collection => {
-        if (args.length > 0) {
-            throw new Error(
-                '$bus takes no arguments: it is the mix of what tracks send to it, so chain on it, as in verb: $bus().plate()',
-            );
-        }
-        return new Bus(builder).signal;
-    };
+    const $bus = (process?: unknown): Bus => new Bus(builder, process);
 
-    const $group = (...args: unknown[]): Collection => {
-        if (args.length > 0) {
-            throw new Error(
-                '$group takes no arguments: it is the sum of the tracks whose labels name its track, as in kick$drums: … and drums: $group().comp()',
-            );
-        }
-        return new Group(builder).signal;
-    };
+    const $group = (process?: unknown): Group => new Group(builder, process);
 
     const $setEndOfChainCb = (
         cb: (mixed: Collection) => Collection | CollectionWithRange,

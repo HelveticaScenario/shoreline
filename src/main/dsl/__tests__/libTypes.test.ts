@@ -72,7 +72,7 @@ describe('generated DSL lib', () => {
             await errorsIn(`
                 $enosc('c3').concat($sine('c3'))._root.scope();
                 out: $saw('c3').lpf('c5').concat($enosc('c3'))._24db;
-                verb: $bus().lpf('c5').concat($sine('c3'));
+                verb: $bus((mix) => mix.lpf('c5').concat($sine('c3')));
             `),
         ).toEqual([]);
     });
@@ -173,10 +173,10 @@ describe('track labels in the editor', () => {
     test("a bus track's name takes sends and has the bus's controls", async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate().wet(2).track({ gain: 3 })
-echo: $bus().mi.chorus().delay(0.25)
-const b = $bus()
-room: b.pipe((s) => s.lpf('c5'))
+verb: $bus((mix) => mix.plate().wet(2)).track({ gain: 3 })
+echo: $bus((mix) => mix.mi.chorus().delay(0.25))
+const b = $bus((mix) => mix.pipe((s) => s.lpf('c5')))
+room: b
 kick: $sine('c1')
 bass: $saw('c2').amp(kick.active).track({ sends: [verb, 2] })
 lead: $saw('c3').track({ pan: kick.panning, sends: [verb, [echo, 2], room] }).scope()
@@ -210,32 +210,32 @@ bass = $sine('c3')
     test("a bus track's name plays no audio", async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 pad: $sine('c4').amp($motionFollower(verb))
 `),
         ).toHaveLength(1);
     });
 
-    test('ranged chain results and concat keep a bus chain a bus', async () => {
+    test("a bus's function may return any signal", async () => {
         expect(
             await labelErrors(`
-verb: $bus().reverb()
-fold: $bus().fold(2).lpf('c5')
-wide: $bus().concat($sine('c3'))
+verb: $bus((mix) => mix.reverb())
+fold: $bus((mix) => mix.fold(2).lpf('c5'))
+wide: $bus((mix) => mix.concat($sine('c3')))
 lead: $saw('c3').track({ sends: [verb, fold, wide] })
 `),
         ).toEqual([]);
         expect(
             await labelErrors(`
 a: $bus()
-b: $bus().reverb().track({ sends: a })
+b: $bus((mix) => mix.reverb()).track({ sends: a })
 `),
         ).toHaveLength(1);
         expect(
             await labelErrors(`
-low: $bus().xover()._low
-steep: $bus().lpf('c5')._24db.plate()
-ladder: $bus().lpfLadder('c5')._12db
+low: $bus((mix) => mix.xover()._low)
+steep: $bus((mix) => mix.lpf('c5')._24db.plate())
+ladder: $bus((mix) => mix.lpfLadder('c5')._12db)
 lead: $saw('c3').track({ sends: [low, steep, ladder] })
 `),
         ).toEqual([]);
@@ -244,49 +244,35 @@ lead: $saw('c3').track({ sends: [low, steep, ladder] })
     test('a send level is any signal but a track name', async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 kick: $sine('c1')
 a: $saw('c3').track({ sends: [verb, 2] })
 b: $saw('c3').track({ sends: [verb, $sine('1hz').range(0, 5)] })
 c: $saw('c3').track({ sends: [[verb, $c(kick)], [verb, 'c4'], [verb, [1, 2]]] })
 d: $saw('c3').track({ sends: [verb, kick.level] })
-x: $bus().reverb().concat($sine('c3'))
+x: $bus((mix) => mix.reverb().concat($sine('c3')))
 `),
         ).toEqual([]);
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 kick: $sine('c1')
 a: $saw('c3').track({ sends: [verb, kick] })
 `),
         ).toHaveLength(1);
     });
 
-    test('a signal that only reads a bus is not a send target', async () => {
-        expect(
-            await labelErrors(`
-fx: $lpf($bus(), 'c5')
-lead: $saw('c3').track({ sends: fx })
-`),
-        ).toHaveLength(1);
+    test('a bus or group is not a signal', async () => {
+        expect(await labelErrors(`fx: $lpf($bus(), 'c5')`)).toHaveLength(1);
+        expect(await labelErrors(`fx: $bus().lpf('c5')`)).toHaveLength(1);
+        expect(await labelErrors(`fx: $group().lpf('c5')`)).toHaveLength(1);
     });
 
-    test('every built-in chained on a bus keeps it a send target', async () => {
-        expect(
-            await labelErrors(`
-ranged: $bus().lpf('c5').range(0, 1, -5, 5)
-remapped: $bus().reverb().range(0, 1)
-listed: $bus().pipe((s, cut) => s.lpf(cut), ['200hz', '2000hz'])
-lead: $saw('c3').track({ sends: [ranged, remapped, listed] })
-`),
-        ).toEqual([]);
-    });
-
-    test('a bus signal itself, and a bus track sending, are errors', async () => {
+    test('a bus itself, and a bus track sending, are errors', async () => {
         expect(
             await labelErrors(`
 const b = $bus()
-verb: b.plate()
+verb: b
 lead: $saw('c3').track({ sends: b })
 `),
         ).toHaveLength(1);
@@ -336,7 +322,7 @@ lead.lpf(2)
         expect(
             await labelErrors(`
 lead: $saw('c3').track({ sends: verb })
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 `),
         ).toEqual([]);
     });
@@ -359,9 +345,9 @@ bass.nothing
     test('a group chain is a group, and sends and nesting type-check', async () => {
         expect(
             await labelErrors(`
-verb: $bus().plate()
+verb: $bus((mix) => mix.plate())
 kick$drums: $sine('c1').track({ sends: verb })
-drums$rhythm: $group().reverb().lpf('c5').track({ gain: 3, sends: [verb, 2] })
+drums$rhythm: $group((mix) => mix.reverb().lpf('c5')).track({ gain: 3, sends: [verb, 2] })
 rhythm$2: $group()
 pad: $sine('c4').amp($motionFollower(drums)).amp(drums.active)
 `),
@@ -372,7 +358,7 @@ pad: $sine('c4').amp($motionFollower(drums)).amp(drums.active)
         expect(
             await labelErrors(`
 kick$drums: $sine('c1')
-drums$rhythm: $group().reverb()
+drums$rhythm: $group((mix) => mix.reverb())
 rhythm: $group()
 `),
         ).toEqual([]);
@@ -382,9 +368,9 @@ rhythm: $group()
         expect(
             await labelErrors(`
 kick$drums: $sine('c1')
-drums$rhythm: $group().lpf('c7')
+drums$rhythm: $group((mix) => mix.lpf('c7'))
 hat$rhythm: $noise()
-rhythm: $group().lpfLadder('c6')._12db
+rhythm: $group((mix) => mix.lpfLadder('c6')._12db)
 `),
         ).toEqual([]);
     });
@@ -395,7 +381,7 @@ rhythm: $group().lpfLadder('c6')._12db
 kick$bass: $sine('c1')
 bass: $saw('c2')
 hat$fx: $noise()
-fx: $lpf($group(), 'c5')
+fx: $sine('c5')
 `),
         ).toEqual([
             [
@@ -414,13 +400,13 @@ fx: $lpf($group(), 'c5')
     test('a group the editor cannot type is left to the run', async () => {
         expect(
             await labelErrors(`
-function fx(s) { return s.lpf('c5') }
+function fx(g) { return g }
 kick$drums: $sine('c1')
 drums: fx($group())
 hat$perc: $noise().amp(perc.active)
-perc: $group().amp(hat.active)
+perc: $group((mix) => mix.amp(hat.active))
 wide$pads: $sine('c4')
-pads: $group().reverb().concat($sine('c3'))
+pads: $group((mix) => mix.reverb().concat($sine('c3')))
 `),
         ).toEqual([]);
     });
@@ -428,7 +414,7 @@ pads: $group().reverb().concat($sine('c3'))
     test('a bus track with a group suffix is flagged', async () => {
         expect(
             await labelErrors(`
-verb$fx: $bus().plate()
+verb$fx: $bus((mix) => mix.plate())
 fx: $group()
 `),
         ).toEqual([
@@ -443,7 +429,7 @@ fx: $group()
     });
 
     test('a soloed bus track is flagged on its prefix', async () => {
-        const patch = `S_verb: $bus().reverb()\n_S_echo: $bus().delay(0.25).track({ gain: 2 })\n_fx: $bus()\nS_lead: $saw('c3')`;
+        const patch = `S_verb: $bus((mix) => mix.reverb())\n_S_echo: $bus((mix) => mix.delay(0.25)).track({ gain: 2 })\n_fx: $bus()\nS_lead: $saw('c3')`;
         const found = await errorsIn(patch);
         expect(found.map(([, text]) => text)).toEqual(['S_', '_S_']);
     });

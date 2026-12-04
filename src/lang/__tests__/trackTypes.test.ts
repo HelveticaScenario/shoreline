@@ -19,15 +19,15 @@ describe('tracks that read each other', () => {
         ['two tracks', 'a: $saw(1).amp(b)\nb: $saw(2).amp(a)'],
         [
             'a group fed by a track that it sidechains',
-            'a$sc: $saw(1)\nsc: $group().comp({ sidechain: a })',
+            'a$sc: $saw(1)\nsc: $group((mix) => mix.comp({ sidechain: a }))',
         ],
         [
             'a group that reads a track in it that reads the group',
-            'sc: $group().amp(a)\na$sc: $saw(1).amp(sc)',
+            'sc: $group((mix) => mix.amp(a))\na$sc: $saw(1).amp(sc)',
         ],
         [
             'a bus and the track that sends to it',
-            'verb: $bus().plate().amp(a)\na: $saw(1).track({ sends: [verb, 2] })',
+            'verb: $bus((mix) => mix.plate().amp(a))\na: $saw(1).track({ sends: [verb, 2] })',
         ],
         ['a const', 'const d = $saw(1).amp(a)\na: d'],
         ['a := name', 'a: $saw(s := $sine(b)).amp(s)\nb: $saw(s)'],
@@ -84,55 +84,55 @@ describe('tracks that read each other', () => {
 describe('a track has the type', () => {
     test.each([
         ['of any track, from a module', 'a: $saw(1).amp(a)', 'TrackTap'],
-        ['of a bus, from $bus', 'a: $bus().plate().amp(a)', 'BusTap'],
+        [
+            'of a bus, from $bus',
+            'a: $bus((mix) => mix.plate().amp(a))',
+            'BusTap',
+        ],
         [
             'of a group, from $group',
-            'a: $group().comp({ sidechain: a })',
+            'a: $group((mix) => mix.comp({ sidechain: a }))',
             'GroupTap',
         ],
         [
             'of a bus, from a bus track',
-            'a: $bus().amp(a).track({ gain: 1 })',
+            'a: $bus((mix) => mix.amp(a)).track({ gain: 1 })',
             'BusTap',
         ],
         [
             'of a bus, from a bus mapped to a range',
-            'a: $bus().range(0, 1, -5, 5).amp(a)',
+            'a: $bus((mix) => mix.range(0, 1, -5, 5).amp(a))',
             'BusTap',
         ],
         [
             'of its value, from a bus that a function it is given changes',
-            'a: $bus().pipe((s) => s.plate())',
+            'a: $bus((mix) => mix.pipe((s) => s.plate()))',
             'BusTap',
         ],
         [
             'of a bus, through a const',
-            'const d = $bus()\na: d.amp(a)',
+            'const d = $bus((mix) => mix.amp(a))\na: d',
             'BusTap',
         ],
         [
             'of a bus, through a := name',
-            'b: $mix(d := $bus())\na: d.amp(a)',
+            'const t = [d := $bus()]\na: d',
             'BusTap',
         ],
-        [
-            'of a bus, behind a type and a !',
-            'a: ($bus()!.amp(a) as BusRooted)',
-            'BusTap',
-        ],
+        ['of a bus, behind a type and a !', 'a: ($bus()! as Bus)', 'BusTap'],
         [
             'that the return type of its function says',
-            'function mk(): BusSignal { return $bus().amp(a) }\na: mk().amp(a)',
+            'function mk(): Bus { return $bus((mix) => mix.amp(a)) }\na: mk()',
             'BusTap',
         ],
         [
             'that the return type of its function says, through a const',
-            'function mk(): BusSignal { return $bus().amp(a) }\nconst d = mk()\na: d.amp(a)',
+            'function mk(): Bus { return $bus((mix) => mix.amp(a)) }\nconst d = mk()\na: d',
             'BusTap',
         ],
         [
             'of a part of what its function returns',
-            'function mk(): { b: BusSignal } { return { b: $bus().amp(a) } }\na: mk().b.plate()',
+            'function mk(): { b: Bus } { return { b: $bus((mix) => mix.amp(a)) } }\na: mk().b',
             'BusTap',
         ],
         [
@@ -147,7 +147,7 @@ describe('a track has the type', () => {
         ],
         [
             'of its value, from a function whose return type is chosen',
-            'function mk<K extends boolean>(k: K): K extends true ? BusSignal : Collection { return $bus() as never }\na: mk(true)',
+            'function mk<K extends boolean>(k: K): K extends true ? Bus : Collection { return $bus() as never }\na: mk(true)',
             'BusTap',
         ],
         [
@@ -157,17 +157,17 @@ describe('a track has the type', () => {
         ],
         [
             'of its value, from a function with no written return type',
-            'function mk() { return $bus() }\na: mk().amp(1)',
+            'function mk() { return $bus() }\na: mk()',
             'BusTap',
         ],
         [
             'of its value, where a local name is the name of the track',
-            'a: [$bus()][0].amp([1].map((a) => a)[0])',
+            'a: [$bus()][[0].map((a) => a)[0]]',
             'BusTap',
         ],
         [
             'of its value, where it reads its group',
-            'a$sc: [$bus()][0].amp(sc)\nsc: $group()',
+            'a$sc: [$bus((mix) => mix.amp(sc))][0]\nsc: $group()',
             'BusTap',
         ],
     ])('%s', async (_, source, type) => {
@@ -175,12 +175,12 @@ describe('a track has the type', () => {
     });
 
     test.each([
-        'const buses = { v: $bus() }\nverb: buses.v.plate().amp(lead)',
-        'const { v } = { v: $bus() }\nverb: v.amp(lead)',
-        'verb: (true ? $bus() : $bus()).amp(lead)',
-        'verb: [$bus()][0].amp(lead)',
-        'const mk = () => ({ b: $bus() })\nverb: mk().b.amp(lead)',
-        'let b = $bus()\nb = $bus()\nverb: b.amp(lead)',
+        'const buses = { v: $bus((mix) => mix.plate().amp(lead)) }\nverb: buses.v',
+        'const { v } = { v: $bus((mix) => mix.amp(lead)) }\nverb: v',
+        'verb: true ? $bus((mix) => mix.amp(lead)) : $bus()',
+        'verb: [$bus((mix) => mix.amp(lead))][0]',
+        'const mk = () => ({ b: $bus((mix) => mix.amp(lead)) })\nverb: mk().b',
+        'let b = $bus()\nb = $bus((mix) => mix.amp(lead))\nverb: b',
     ])(
         'of a bus, from its value, which reads a track that sends to it: %s',
         async (verb) => {
@@ -195,7 +195,7 @@ describe('a track has the type', () => {
     test('of a bus, where a send needs one', async () => {
         expect(
             await errorsOf(
-                'a: $saw(1).track({ sends: [verb, 1] })\nverb: voice(1)\nfunction voice(x) { return $bus().amp(a) }',
+                'a: $saw(1).track({ sends: [verb, 1] })\nverb: voice(1)\nfunction voice(x) { return $bus((mix) => mix.amp(a)) }',
             ),
         ).toEqual([]);
         expect(

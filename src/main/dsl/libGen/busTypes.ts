@@ -1,5 +1,6 @@
 import {
     BUS_TRACK_OPTIONS,
+    TRACK_OPTIONS,
     renderOptionsJsDocList,
 } from '../../../shared/dsl/trackOptions';
 import { declared, extending, type LibText } from './libText';
@@ -52,23 +53,17 @@ interface ControlGroupParams {
     group?: ControlGroup;
 }`,
     ),
-    `/** @internal */
-const __busRoot: unique symbol;`,
-    extending(
-        'BaseCollection',
-        declared(
-            'BusSignal',
-            `/**
- * The signal of a send-return bus, from {@link $bus}: one stereo lane, the
- * mix of everything sent to it. Chain methods keep it a bus signal, so
- * \`$bus().plate().wet(2)\` is one too, and so is any output of a chained
- * module with several (\`$bus().lpf('c5')._24db\`). The track labelling it
- * is the bus's track, whose name tracks send to.
+    declared(
+        'Bus',
+        `/**
+ * A send-return bus, from {@link $bus}: what tracks send to by its track's
+ * name. It is not a signal: its track plays its mix, through the function
+ * given to \`$bus\`.
  */
-class BusSignal extends BaseCollection<BusSignal, RangedBusSignal> {
+class Bus {
   private constructor();
-  /** Sets a bus signal apart from any other. */
-  readonly [__busRoot]: true;
+  /** Sets a bus apart from any other value. */
+  #bus: true;
 
   /**
    * How the bus mixes into its track.
@@ -77,59 +72,18 @@ class BusSignal extends BaseCollection<BusSignal, RangedBusSignal> {
 ${renderOptionsJsDocList(BUS_TRACK_OPTIONS)}
    * @param options Track options ({@link BusTrackOptions})
    * @example
-   * verb: $bus().plate().track({ gain: 3 })
+   * verb: $bus(mix => mix.plate()).track({ gain: 3 })
    * keys: $saw('c3').track({ sends: [verb, 2] })
    */
-  override track(options?: BusTrackOptions): Track<this>;
-
-  /**
-   * This bus signal's lane followed by those of \`other\`, still rooted at
-   * the bus.
-   * @param other Any signal
-   */
-  override concat(other: Collection | CollectionWithRange | BusRooted): this;
+  track(options?: BusTrackOptions): Track<Bus>;
 }`,
-        ),
-    ),
-    extending(
-        'RangedCollection',
-        declared(
-            'RangedBusSignal',
-            `/**
- * A {@link BusSignal} whose range the engine knows, as chain methods such as
- * \`.reverb()\` give on a bus signal.
- */
-class RangedBusSignal extends RangedCollection<BusSignal, RangedBusSignal> {
-  private constructor();
-  /** Sets a bus signal apart from any other. */
-  readonly [__busRoot]: true;
-
-  /**
-   * How the bus mixes into its track.
-   * @param options Track options ({@link BusTrackOptions})
-   */
-  override track(options?: BusTrackOptions): Track<this>;
-
-  /**
-   * This bus signal's lane followed by those of \`other\`, still rooted at
-   * the bus.
-   * @param other Any signal
-   */
-  override concat(other: Collection | CollectionWithRange | BusRooted): this;
-}`,
-        ),
-    ),
-    declared(
-        'BusRooted',
-        `/** A signal rooted at a bus: \`$bus()\` or methods chained on it. */
-type BusRooted = BusSignal | RangedBusSignal;`,
     ),
     declared(
         'BusTap',
         `/**
  * A bus track, as its label's name reads: what the \`sends\` option of other
  * tracks takes, with the bus's mixer controls. It has no audio: a bus's audio
- * is processed only on its own track, by chaining onto its \`$bus()\`.
+ * is processed only on its own track, in the function given to \`$bus\`.
  */
 class BusTap {
   private constructor();
@@ -149,58 +103,30 @@ class BusTap {
   readonly panning: CollectionWithRange;
 }`,
     ),
-    `/** @internal */
-const __groupRoot: unique symbol;`,
-    extending(
-        'BaseCollection',
-        declared(
-            'GroupSignal',
-            `/**
- * The signal of a group, from {@link $group}: one stereo lane, the sum of
- * the tracks that play into it. Chain methods keep it a group signal,
- * whichever output of a chained module is read. The track labelling it is
- * the group's track, whose name other tracks' labels end in.
- */
-class GroupSignal extends BaseCollection<GroupSignal, RangedGroupSignal> {
-  private constructor();
-  /** Sets a group signal apart from any other. */
-  readonly [__groupRoot]: true;
-
-  /**
-   * This group signal's lane followed by those of \`other\`, still rooted
-   * at the group.
-   * @param other Any signal
-   */
-  override concat(other: Collection | CollectionWithRange | GroupRooted): this;
-}`,
-        ),
-    ),
-    extending(
-        'RangedCollection',
-        declared(
-            'RangedGroupSignal',
-            `/**
- * A {@link GroupSignal} whose range the engine knows, as chain methods such
- * as \`.reverb()\` give on a group signal.
- */
-class RangedGroupSignal extends RangedCollection<GroupSignal, RangedGroupSignal> {
-  private constructor();
-  /** Sets a group signal apart from any other. */
-  readonly [__groupRoot]: true;
-
-  /**
-   * This group signal's lane followed by those of \`other\`, still rooted
-   * at the group.
-   * @param other Any signal
-   */
-  override concat(other: Collection | CollectionWithRange | GroupRooted): this;
-}`,
-        ),
-    ),
     declared(
-        'GroupRooted',
-        `/** A signal rooted at a group: \`$group()\` or methods chained on it. */
-type GroupRooted = GroupSignal | RangedGroupSignal;`,
+        'Group',
+        `/**
+ * A group, from {@link $group}: the sum of the tracks whose labels name its
+ * track. It is not a signal: its track plays the sum, through the function
+ * given to \`$group\`.
+ */
+class Group {
+  private constructor();
+  /** Sets a group apart from any other value. */
+  #group: true;
+
+  /**
+   * How the group mixes into its track.
+   *
+   * Options:
+${renderOptionsJsDocList(TRACK_OPTIONS)}
+   * @param options Track options ({@link TrackOptions})
+   * @example
+   * kick$drums: $tr808.kick($\`c ~ c ~\`)
+   * drums: $group(mix => mix.comp()).track({ gain: 4 })
+   */
+  track(options?: TrackOptions): Track<Group>;
+}`,
     ),
     extending(
         'TrackTap',

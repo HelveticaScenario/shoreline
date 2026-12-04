@@ -11,8 +11,8 @@ const workedPatch = [
     '',
     'kick: $tr909.kick($`0 0 0 <0!3 [0 0]>`)',
     'bass$sc: $saw(seq := $`<0 4 9 2>`.scale(KEY(1))).amp($perc(seq))',
-    'sc: $group().comp({ sidechain: kick }).track({ gain: 4.7 })',
-    'verb: $bus().plate()',
+    'sc: $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 })',
+    'verb: $bus((mix) => mix.plate())',
     'lead: $sine(seq).track({ sends: [verb, 2] })',
 ].join('\n');
 
@@ -314,12 +314,12 @@ describe('Shoreline errors', () => {
         ],
         [
             'a soloed bus',
-            'S_verb: $bus().plate()',
+            'S_verb: $bus((mix) => mix.plate())',
             [['SL2002', 'S_', 'verb is a bus, and a bus cannot be soloed']],
         ],
         [
             'a bus in a group',
-            'sc: $group()\nverb$sc: $bus().plate()',
+            'sc: $group()\nverb$sc: $bus((mix) => mix.plate())',
             [
                 [
                     'SL2003',
@@ -335,7 +335,7 @@ describe('Shoreline errors', () => {
                 [
                     'SL2004',
                     'kick',
-                    'kick is not a group. A group is a track whose signal is $group() or methods chained on it',
+                    'kick is not a group. A group is a track whose value is $group()',
                 ],
             ],
         ],

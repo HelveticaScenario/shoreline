@@ -515,7 +515,7 @@ test.describe('vu meter panel', () => {
             window,
             [
                 `dry: $sine($hzToV(440)).track({ sends: [fx, 5] })`,
-                `fx$2: $bus().lpf('c8')`,
+                `fx$2: $bus((mix) => mix.lpf('c8'))`,
             ],
             'fx',
         );
@@ -546,7 +546,7 @@ test.describe('vu meter panel', () => {
             [
                 `lead: $sine($hzToV(440))`,
                 `pad: $saw($hzToV(220)).track({ sends: [verb, $sine(1).range(0, 5)] })`,
-                `fx$2: $bus().lpf('c8')`,
+                `fx$2: $bus((mix) => mix.lpf('c8'))`,
                 `verb$4: $bus()`,
             ],
             'verb',
@@ -666,7 +666,7 @@ test.describe('vu meter panel', () => {
             [
                 `kick$drums: $sine($hzToV(55))`,
                 `hats$drums: $noise()`,
-                `drums$rhythm: $group().lpf('c8')`,
+                `drums$rhythm: $group((mix) => mix.lpf('c8'))`,
                 `bass$rhythm: $saw($hzToV(110))`,
                 `rhythm: $group()`,
                 `lead: $sine($hzToV(440))`,

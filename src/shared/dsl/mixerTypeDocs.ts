@@ -4,10 +4,10 @@ import type { CheckedTypeDocumentation } from './typeDocs';
 export const MIXER_TYPE_NAMES = [
     'Track',
     'TrackTap',
-    'BusSignal',
+    'Bus',
     'BusTap',
     'BusTrackOptions',
-    'GroupSignal',
+    'Group',
     'GroupTap',
     'Send',
 ] as const;
@@ -16,48 +16,46 @@ type MixerTypeName = (typeof MIXER_TYPE_NAMES)[number];
 
 export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
     {
-        BusSignal: {
-            definition: 'class extends Collection: one stereo lane',
+        Bus: {
+            definition: 'class { track(options?: BusTrackOptions) }',
             description:
-                'The signal of a send-return bus, from `$bus()`: the mix of everything sent to it. ' +
-                'Chain methods keep it a bus signal, so `$bus().plate().wet(2)` is one too, and so is any output of a chained module. ' +
-                "The track labelling it is the bus's track, whose name other tracks send to. A ranged chain gives a `RangedBusSignal`, the same with a known range.",
+                "A send-return bus, from `$bus()`: what other tracks send to by its track's name. " +
+                'It is not a signal: its track plays the mix of everything sent to it, through the function given to `$bus`.',
             examples: [
-                'verb: $bus().plate()\nlead: $saw($`c3 e3 g3`).track({ sends: [verb] })',
+                'verb: $bus((mix) => mix.plate())\nlead: $saw($`c3 e3 g3`).track({ sends: [verb] })',
             ],
-            name: 'BusSignal',
+            name: 'Bus',
             seeAlso: ['BusTap', 'BusTrackOptions', 'Send', 'Track labels'],
         },
         BusTap: {
             definition: 'class { active; level; panning }',
             description:
-                "A bus track as its label's name reads: what other tracks' `sends` take. It has no audio of its own, since a bus's audio is processed on its own track by chaining onto its `$bus()`. " +
+                "A bus track as its label's name reads: what other tracks' `sends` take. It has no audio of its own, since a bus's audio is processed on its own track, in the function given to its `$bus`. " +
                 "It carries the bus's mixer controls.",
             examples: [
-                "echo: $bus().delay(0.3)\nlead: $saw('c3').track({ sends: [[echo, 2]] })",
+                "echo: $bus((mix) => mix.delay(0.3))\nlead: $saw('c3').track({ sends: [[echo, 2]] })",
             ],
             name: 'BusTap',
-            seeAlso: ['BusSignal', 'Send'],
+            seeAlso: ['Bus', 'Send'],
         },
         BusTrackOptions: {
             definition:
                 '{ gain?: Poly<Signal>; pan?: Poly<Signal>; spread?: LaneSum<Signal> }',
             description:
                 "Options of a bus's `.track()`: those of `TrackOptions` but `sends`, since a bus cannot send to another bus.",
-            examples: ['verb: $bus().plate().track({ gain: 2 })'],
+            examples: ['verb: $bus((mix) => mix.plate()).track({ gain: 2 })'],
             name: 'BusTrackOptions',
-            seeAlso: ['TrackOptions', 'BusSignal'],
+            seeAlso: ['TrackOptions', 'Bus'],
         },
-        GroupSignal: {
-            definition: 'class extends Collection: one stereo lane',
+        Group: {
+            definition: 'class { track(options?: TrackOptions) }',
             description:
-                'The signal of a group, from `$group()`: the sum of the tracks that play into it. ' +
-                "Chain methods keep it a group signal. The track labelling it is the group's track, whose name other tracks' labels end in. " +
-                'A ranged chain gives a `RangedGroupSignal`, the same with a known range.',
+                "A group, from `$group()`: the tracks whose labels end in its track's name play into it. " +
+                'It is not a signal: its track plays their sum, through the function given to `$group`.',
             examples: [
-                'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group().comp()',
+                'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp())',
             ],
-            name: 'GroupSignal',
+            name: 'Group',
             seeAlso: ['GroupTap', 'Track labels'],
         },
         GroupTap: {
@@ -68,7 +66,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
                 'kick$drums: $tr808.kick($`c ~ c ~`)\ndrums: $group()\nbass: $saw($`c2*8`).amp($motionFollower(drums).range(5, 0))',
             ],
             name: 'GroupTap',
-            seeAlso: ['GroupSignal', 'TrackTap'],
+            seeAlso: ['Group', 'TrackTap'],
         },
         Send: {
             definition: 'BusTap | [bus: BusTap, level: SendLevel]',
@@ -76,7 +74,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
                 "A send to a bus in a track's `sends`, named by the bus's track name: the name alone sends at full level, and `[name, level]` at a linear level (5 is full, 0 none). " +
                 "The level is any signal but a track's name; wrap one to use it as a level: `[bus, $c(name)]`.",
             examples: [
-                "verb: $bus().plate()\necho: $bus().delay(0.3)\nlead: $saw('c3').track({ sends: [verb, [echo, 2]] })",
+                "verb: $bus((mix) => mix.plate())\necho: $bus((mix) => mix.delay(0.3))\nlead: $saw('c3').track({ sends: [verb, [echo, 2]] })",
             ],
             name: 'Send',
             seeAlso: ['BusTap', 'TrackOptions'],
@@ -84,7 +82,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
         Track: {
             definition: 'class { scope(config?: ScopeConfig): this }',
             description:
-                'A signal or bus with how it mixes into the mixer, from `.track()`. A track is heard once it is labelled. Only `.scope()` chains on it.',
+                'A signal, bus or group with how it mixes into the mixer, from `.track()`. A track is heard once it is labelled. Only `.scope()` chains on it.',
             examples: ["lead: $saw('c3').track({ pan: -2 })"],
             name: 'Track',
             seeAlso: ['TrackOptions', 'Track labels', 'TrackTap'],

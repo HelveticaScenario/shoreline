@@ -5,7 +5,7 @@ const { found } = setUpDiagnostics();
 
 const SOLOED = 'x is a bus, and a bus cannot be soloed';
 const NOT_A_GROUP =
-    'x is not a group. A group is a track whose signal is $group() or methods chained on it';
+    'x is not a group. A group is a track whose value is $group()';
 
 describe('what kind of track a signal makes', () => {
     /** What is wrong with playing into `x`, and with soloing it. */
@@ -18,22 +18,22 @@ describe('what kind of track a signal makes', () => {
 
     test.each([
         ['$group()', ''],
-        ['$group().lpf(1)', ''],
+        ['$group((mix) => mix.lpf(1))', ''],
         ['g', 'const g = $group()'],
-        ['make()', 'const make = () => $group().gain(1)'],
-        ['true as boolean ? $group() : $group().lpf(1)', ''],
+        ['make()', 'const make = () => $group((mix) => mix.gain(1))'],
+        ['true as boolean ? $group() : $group((mix) => mix.lpf(1))', ''],
     ])('a group: %s %s', async (signal, before) => {
         expect(await problemsOf(signal, before)).toEqual([]);
     });
 
     test.each([
         ['$bus()', ''],
-        ['$bus().plate()', ''],
+        ['$bus((mix) => mix.plate())', ''],
         ['b', 'const b = $bus()'],
-        ['make()', 'const make = () => $bus().plate()'],
-        ['true as boolean ? $bus() : $bus().plate()', ''],
+        ['make()', 'const make = () => $bus((mix) => mix.plate())'],
+        ['true as boolean ? $bus() : $bus((mix) => mix.plate())', ''],
         // Its own name in its signal.
-        ['$bus().plate().wet(x.level)', ''],
+        ['$bus((mix) => mix.plate().wet(x.level))', ''],
     ])('a bus: %s %s', async (signal, before) => {
         expect(await problemsOf(signal, before)).toEqual([NOT_A_GROUP, SOLOED]);
     });

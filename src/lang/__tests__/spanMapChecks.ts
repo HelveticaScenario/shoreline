@@ -61,8 +61,8 @@ export const WORKED_EXAMPLE = [
     '',
     'kick: $tr909.kick($`0 0 0 <0!3 [0 0]>`)',
     'bass$sc: $saw(seq := $`<0 4 9 2>`.scale(KEY(1))).amp($perc(seq))',
-    'sc: $group().comp({ sidechain: kick }).track({ gain: 4.7 })',
-    'verb: $bus().plate()',
+    'sc: $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 })',
+    'verb: $bus((mix) => mix.plate())',
     'lead: $sine(seq).track({ sends: [verb, 2] })',
 ].join('\n');
 

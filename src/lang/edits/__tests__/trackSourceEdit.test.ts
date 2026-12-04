@@ -348,9 +348,9 @@ describe('computeTrackOptionEdit — .track options', () => {
     });
 
     test('a bus gains .track() like a signal', () => {
-        expect(option(`verb: $bus().plate()`, 'verb', 'gain', 3)).toBe(
-            `verb: $bus().plate().track({ gain: 3 })`,
-        );
+        expect(
+            option(`verb: $bus((mix) => mix.plate())`, 'verb', 'gain', 3),
+        ).toBe(`verb: $bus((mix) => mix.plate()).track({ gain: 3 })`);
     });
 
     test('a name bound to a .track() elsewhere is not edited', () => {

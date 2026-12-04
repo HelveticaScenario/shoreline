@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { completeAt } from './completionHarness';
 import { client, startClient } from './sharedClient';
 
-const TRACKS = `drums: $group().comp()
+const TRACKS = `drums: $group((mix) => mix.comp())
 sc: $group()
 bass: $saw('c2')
 verb: $bus()
@@ -71,9 +71,9 @@ f: $mix([g])
 g2: $saw(inner)
 h: inner.hpf('c3')
 i: loop(1)
-j: $group().lpfLadder('c6')._12db
-k: $group().lpfLadder('c6')._12db.lpf('c3')
-l: $group().lpfLadder('c6')?._12db!
+j: $group((mix) => mix.lpfLadder('c6')._12db)
+k: $group((mix) => mix.lpfLadder('c6')._12db.lpf('c3'))
+l: $group((mix) => mix.lpfLadder('c6'))?._12db!
 m: $saw('c2').lpfLadder('c6')._12db
 n: a.level
 kick$|`;
