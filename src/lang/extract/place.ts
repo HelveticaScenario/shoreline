@@ -45,7 +45,7 @@ export function constantPlace(value: PlacedNode): Place | null {
     let { node, path } = value;
     let conditional = false;
     let perInstance = false;
-    for (;;) {
+    while (true) {
         const resolved = resolveHoistTarget(node, path);
         const chain = [...path.map((step) => step.node), node];
         if ('target' in resolved && resolved.target.kind !== 'branch') {

@@ -251,7 +251,7 @@ export class TscBridge {
 
     /** A tsc that is ready and its API, after any restarts that takes. */
     private async attachedTsc(): Promise<{ api: API<true>; tsc: TscProcess }> {
-        for (;;) {
+        while (true) {
             try {
                 await this.start();
                 const { tsc } = this;

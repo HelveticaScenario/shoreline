@@ -128,7 +128,7 @@ export interface TrackCall extends ParsedNode {
 function unscoped(expression: ShorelineNode): Omit<TrackCall, 'parsed'> {
     let node = unwrapAssertions(expression);
     let scoped = false;
-    for (;;) {
+    while (true) {
         const scopedSignal = receiverOf(node, 'scope');
         if (!scopedSignal) {
             return { node, scoped };

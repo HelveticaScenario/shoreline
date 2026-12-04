@@ -131,7 +131,7 @@ export function openParen(call: ShorelineNode, source: string): number | null {
     }
     const { callee, typeArguments } = call;
     let at = isNode(typeArguments) ? typeArguments.end : outerRange(callee).end;
-    for (;;) {
+    while (true) {
         BLANK_OR_COMMENT.lastIndex = at;
         at += BLANK_OR_COMMENT.exec(source)![0].length;
         if (!source.startsWith('?.', at)) {

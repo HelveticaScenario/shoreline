@@ -180,7 +180,7 @@ export async function handleSignatureHelp(
     );
     // tsc has a `:=` name, its type and the operator outside the call.
     let offset = named?.nameStart ?? at.offset;
-    for (;;) {
+    while (true) {
         const position: Position = doc.lines.positionAt(offset);
         const help = await askTscAt<SignatureHelp>(
             ctx,

@@ -1896,7 +1896,7 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
     }
 
     const fileName = defaultPath || `untitled${PATCH_EXTENSION}`;
-    for (;;) {
+    while (true) {
         const result = await dialog.showSaveDialog({
             defaultPath: path.join(currentWorkspaceRoot, fileName),
             filters: [

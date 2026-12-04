@@ -33,7 +33,7 @@ class Frame implements AncestorStep {
 
     /** The next child, whose key is then `childKey`, or null after the last. */
     next(): ShorelineNode | null {
-        for (;;) {
+        while (true) {
             if (this.items) {
                 while (this.nextItem < this.items.length) {
                     const item = this.items[this.nextItem++];

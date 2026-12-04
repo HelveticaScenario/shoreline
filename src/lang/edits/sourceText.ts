@@ -82,7 +82,7 @@ export function trimmed(
     span: SourceSpan,
 ): SourceSpan {
     let { end, start } = span;
-    for (;;) {
+    while (true) {
         while (start < end && /\s/.test(text[start])) {
             start++;
         }

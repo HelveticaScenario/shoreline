@@ -64,7 +64,7 @@ export class FramedJsonRpc {
             this.buffer.length === 0
                 ? chunk
                 : Buffer.concat([this.buffer, chunk]);
-        for (;;) {
+        while (true) {
             if (this.expectedLength === null) {
                 const sep = this.buffer.indexOf('\r\n\r\n');
                 const headerBytes = sep < 0 ? this.buffer.length : sep;

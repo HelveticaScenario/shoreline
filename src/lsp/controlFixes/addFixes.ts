@@ -126,7 +126,7 @@ function addAllFix(
         // A rest param resolves at every index, so the run stops at a param
         // it has already filled.
         const filled = new Set<string>();
-        for (;;) {
+        while (true) {
             const param = resolved.argParam(count);
             if (
                 !param?.knownDefault ||

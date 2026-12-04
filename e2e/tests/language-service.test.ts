@@ -185,7 +185,7 @@ test.describe('the language server', () => {
         );
         fs.writeFileSync(
             hungry,
-            'const kept = []; for (;;) kept.push(new Array(1e7).fill(1.5));',
+            'const kept = []; while (true) kept.push(new Array(1e7).fill(1.5));',
         );
         // Every server runs out of memory, until `roomy` is set.
         await electronApp.evaluate(({ app, utilityProcess }, hungryServer) => {

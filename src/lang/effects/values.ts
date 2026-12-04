@@ -28,7 +28,7 @@ export function withAssertions(
     scopes: ScopeIndex,
 ): ShorelineNode {
     let outer = node;
-    for (;;) {
+    while (true) {
         const parent = scopes.parentOf(outer);
         if (!parent || unwrapAssertions(parent) === parent) {
             return outer;
@@ -69,7 +69,7 @@ export function isGlobal(
 export function rootOf(node: ShorelineNode, scopes: ScopeIndex): ShorelineNode {
     const seen = new Set<Binding>();
     let root = unwrapAssertions(node);
-    for (;;) {
+    while (true) {
         const next = openNode(root)[CHAIN_KEYS[root.type] ?? ''];
         if (isNode(next)) {
             root = unwrapAssertions(next);

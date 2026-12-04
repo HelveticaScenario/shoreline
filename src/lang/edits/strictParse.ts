@@ -124,7 +124,7 @@ export function strictTrackValue(
     let text = ' '.repeat(start) + source.slice(start, brokenText.end);
     let firstStray = source.length;
     let lastStray = -1;
-    for (;;) {
+    while (true) {
         const parsed = parseShoreline(text, { cache: false });
         const found = parsed.program.body.at(0);
         if (!isTrackStatement(found) || found.label.start !== start) {

@@ -41,7 +41,7 @@ export async function completionsWhileTyping(
             : '';
     const asked = line();
     const before = asked.slice(0, position.character);
-    for (;;) {
+    while (true) {
         const { version } = document;
         const typed = line().length - asked.length;
         const result = await next(document, position, context, token);

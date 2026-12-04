@@ -78,7 +78,7 @@ export function lookupDocsTargetByName(
     name: string,
 ): DocsTarget | null {
     let symbol = name.replace(/^`+|`+$/g, '').trim();
-    for (;;) {
+    while (true) {
         const found = ownPage(index, symbol);
         if (found) {
             return found;

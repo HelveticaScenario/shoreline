@@ -38,7 +38,7 @@ function fail(message) {
 /** Waits until `read` answers something other than null, and returns it. */
 async function until(what, timeout, read) {
     const deadline = Date.now() + timeout;
-    for (;;) {
+    while (true) {
         const value = read();
         if (value !== null) {
             return value;

@@ -24,7 +24,7 @@ export function slotPath(
 ): { call: CallExpression; index: number; path: SlotStep[] } | null {
     const path: SlotStep[] = [];
     let at = node;
-    for (;;) {
+    while (true) {
         const parent = scopes.parentOf(at);
         if (parent?.type === 'CallExpression') {
             const index = writtenArguments(parent).indexOf(at);
