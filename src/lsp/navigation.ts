@@ -242,10 +242,14 @@ export async function handleReferences(
         { context: params.context },
     );
     const own = (found ?? []).filter(({ uri }) => uri === doc.virtualUri);
-    return inPatch(doc, own, feature).map(({ range }) => ({
-        range,
-        uri: doc.uri,
-    }));
+    // tsc reads the declaration it has for a `:=` name as a use.
+    const isDeclaration = ({ range }: Location) =>
+        !params.context.includeDeclaration &&
+        declarationSpan(doc, offsetRangeFromLspRange(doc.lines, range)) !==
+            null;
+    return inPatch(doc, own, feature)
+        .filter((place) => !isDeclaration(place))
+        .map(({ range }) => ({ range, uri: doc.uri }));
 }
 
 export async function handleDocumentHighlight(

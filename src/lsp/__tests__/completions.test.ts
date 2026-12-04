@@ -77,6 +77,15 @@ describe('a patch is offered', () => {
         expect(labels.filter((label) => label.startsWith('__'))).toEqual([]);
     });
 
+    test.each(['lead: $saw(seq: num|ber := 1)', 'const c: _|'])(
+        'no type of an internal module at %j',
+        async (patch) => {
+            const { labels } = await complete(patch);
+            expect(labels).not.toContain('_clockOutputs');
+            expect(labels).not.toContain('_clockOutputsOf');
+        },
+    );
+
     test.each(['sharedt|', 'localt|', 'trackt|', 'x: $saw(sharedt|)'])(
         'nothing from another open patch at %s',
         async (patch) => {

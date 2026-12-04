@@ -261,6 +261,14 @@ describe('references', () => {
         ]);
     });
 
+    test.each([
+        ['a track', 'kick: $saw(1)\nlead: $saw(ki|ck)', ['1:11 kick']],
+        ['a := name', 'lead: $saw(seq := 3)\nbass: $saw(s|eq)', ['1:11 seq']],
+        ['a const', 'const seq = 3\nbass: $saw(s|eq)', ['1:11 seq']],
+    ])('of %s, without its declaration', async (_, marked, expected) => {
+        expect(await references(marked, false)).toEqual(expected);
+    });
+
     test('in a loop of tracks that read each other', async () => {
         const marked = 'const f = () => $saw(aa)\na|a: f()\nbb: $saw(aa)';
         expect(await references(marked)).toEqual([

@@ -34,6 +34,7 @@ async function openPatch(
 ) {
     const ask = vi.fn(answers.ask);
     const bridge = {
+        closeOverlay() {},
         request: ask,
         syncOverlay() {},
     } as unknown as ServerServices['bridge'];
@@ -237,6 +238,22 @@ describe('a check that is interrupted', () => {
             code: LSPErrorCodes.ContentModified,
         });
         expect(ask).toHaveBeenCalledOnce();
+    });
+
+    test('by closing the patch stops without logging', async () => {
+        const { diagnose, docs } = await openPatch('x', {
+            async ask() {
+                docs.onDidClose({ textDocument: { uri: URI } });
+                throw new ResponseError(
+                    ErrorCodes.InternalError,
+                    'no project found for URI',
+                );
+            },
+        });
+        await expect(diagnose()).rejects.toMatchObject({
+            code: ErrorCodes.InternalError,
+        });
+        expect(logged).not.toHaveBeenCalled();
     });
 });
 

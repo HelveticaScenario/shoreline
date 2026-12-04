@@ -14,6 +14,12 @@ import { OPEN_DOCS_COMMAND, type DocsTarget } from '../shared/languageTooling';
  * as a link to the declaration's place.
  */
 const FILE_LINK_END_RE = /\]\((file:[^)#\s]+)#(\d+),(\d+)-\d+,\d+\)/g;
+/**
+ * A name the library declares for an internal module, which starts with `_`.
+ * An output starts with `_` too, but the library declares it as a member.
+ */
+const INTERNAL_DECLARATION_RE =
+    /\b(?:class|const|enum|function|interface|namespace|type)\s+(_\w+)/g;
 /** How tsc opens an example written without a fence of its own. */
 const TSC_EXAMPLE_FENCE_RE = /^```tsx$/gm;
 
@@ -60,9 +66,13 @@ export class DocRewriter {
     }): void {
         if (params.libSource !== undefined) {
             this.libLines = new LineIndex(params.libSource);
-            this.internalNames = new Set(
-                params.libSource.match(/\b__\w+/g) ?? [],
-            );
+            this.internalNames = new Set([
+                ...(params.libSource.match(/\b__\w+/g) ?? []),
+                ...Array.from(
+                    params.libSource.matchAll(INTERNAL_DECLARATION_RE),
+                    ([, name]) => name,
+                ),
+            ]);
         }
         if (params.docsIndex !== undefined) {
             this.docsIndex = params.docsIndex;

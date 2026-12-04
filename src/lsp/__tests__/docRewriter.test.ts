@@ -89,7 +89,10 @@ test.each([
     ['__sl_track(index: number)', true],
     ['__SlTap', true],
     ['__busRoot', true],
+    ['_clockOutputs', true],
+    ['_clockOutputsOf', true],
     ['$saw', false],
+    ['_gate', false],
     ['__mine', false],
 ])('%s is internal: %s', (name, internal) => {
     expect(rewriter.isInternalName(name)).toBe(internal);

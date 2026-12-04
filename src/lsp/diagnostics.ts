@@ -65,13 +65,14 @@ async function checkTypes(
             part.status === 'rejected' ? [part.reason as unknown] : [],
         );
         const interrupted = errors.find(wasInterrupted);
-        if (interrupted) {
-            if (signal.aborted || services.docs.get(doc.uri) !== doc) {
-                throw interrupted;
-            }
-            if (tries < MAX_TRIES) {
-                continue;
-            }
+        // Nothing shows the check of a text that changed or closed, so its
+        // failure is not logged: tsc fails on a text it has already closed.
+        const isGone = signal.aborted || services.docs.get(doc.uri) !== doc;
+        if (errors.length > 0 && isGone) {
+            throw interrupted ?? errors[0];
+        }
+        if (interrupted && tries < MAX_TRIES) {
+            continue;
         }
         // The editor shows by itself that tsc is down.
         const isDown = tsc.status === 'rejected' && isNotReady(tsc.reason);
