@@ -3027,6 +3027,10 @@ describe('error lines', () => {
         ],
         ['return := 1', '`:=` binds a name: write `name := value`. (line 1)'],
         [
+            'a: $saw(1)\nseq: Pattern := $`c e`',
+            '`:=` names a value inside a larger expression, not a whole track. Write `const seq: Pattern = $`c e`` to name the value, or `seq: $`c e`` for a track. (line 2)',
+        ],
+        [
             'let: 1',
             '`let`: let cannot name a track, since a patch cannot read it as one (line 1)',
         ],

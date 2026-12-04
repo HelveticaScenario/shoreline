@@ -119,8 +119,8 @@ describe('findControlCalls', () => {
 
     test.each([
         [
-            'on its own line',
-            "g := $cGroup('G')\nk: $sine($slider('s', 1, 0, 5, g))",
+            'in an earlier statement',
+            "$cGroup('A', { group: g := $cGroup('G') })\nk: $sine($slider('s', 1, 0, 5, g))",
         ],
         [
             'in an earlier argument',
@@ -136,7 +136,7 @@ describe('findControlCalls', () => {
         ],
         [
             'in a function',
-            "function f() { g := $cGroup('G'); return $slider('s', 1, 0, 5, g) }",
+            "function f() { const h = [g := $cGroup('G')]; return $slider('s', 1, 0, 5, g) }",
         ],
         [
             'in an arrow',
@@ -157,8 +157,7 @@ describe('findControlCalls', () => {
     test('a group named with := can be the parent of another', () => {
         expect(
             calls(`
-                g := $cGroup('G');
-                const h = $cGroup('H', { group: g });
+                const h = $cGroup('H', { group: g := $cGroup('G') });
                 $btn('b', h);
             `).at(-1),
         ).toEqual(['$btn', 'b', ['G', 'H']]);
@@ -167,7 +166,7 @@ describe('findControlCalls', () => {
     test('a := group that is reassigned, or out of reach, is not reported', () => {
         expect(
             calls(`
-                g := $cGroup('G');
+                const k = [g := $cGroup('G')];
                 g = $cGroup('H');
                 $btn('a', g);
                 const c = true ? (h := $cGroup('I')) : 0;
@@ -198,7 +197,7 @@ describe('findControlCalls', () => {
         "function $slider() {}\n$slider('a', 1, 0, 5)",
         "function $slider(a: string): void\nfunction $slider(a: any) {}\n$slider('a', 1, 0, 5)",
         "class $slider {}\n$slider('a', 1, 0, 5)",
-        "$slider := f\n$slider('a', 1, 0, 5)",
+        "const k = ($slider := f)\n$slider('a', 1, 0, 5)",
     ])('a name the patch gives its own value is no control: %s', (source) => {
         expect(calls(source)).toEqual([]);
     });

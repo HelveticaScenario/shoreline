@@ -282,12 +282,12 @@ describe('controls', () => {
 
     test('a control is keyed where its call is, with its group', () => {
         const { calls, controls } = runTable(
-            "g := $cGroup('A')\n$slider('s', 1, 0, 5, g)",
+            "const g = $cGroup('A')\n$slider('s', 1, 0, 5, g)",
         );
-        expect(calls.map((c) => c.anchor)).toEqual([5, 18]);
+        expect(calls.map((c) => c.anchor)).toEqual([10, 23]);
         expect(controls).toEqual([
-            { anchor: 5, group: [] },
-            { anchor: 18, group: ['A'] },
+            { anchor: 10, group: [] },
+            { anchor: 23, group: ['A'] },
         ]);
     });
 

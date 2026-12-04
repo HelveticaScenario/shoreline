@@ -33,7 +33,7 @@ import {
 import { templateBody } from './prettierQuotes';
 import { buildScopes, type Binding, type ScopeIndex } from './scope';
 import { labelTargetMessage, parseTrackLabel } from './trackLabels';
-import { walkAst } from './walk';
+import { walkAst, type AncestorStep } from './walk';
 
 /** The `` $`...` `` that a `$'...'` or `$"..."` stands for. */
 export function backtickedPattern({ rawString }: InvalidPatternQuote): string {
@@ -224,6 +224,62 @@ function analyzeBinding(
     };
 }
 
+/** `text` for a message, or `…` when it is too long to quote. */
+function quoted(text: string): string {
+    return text.length > 40 || text.includes('\n') ? '…' : text;
+}
+
+/** Whether `node` is a statement that is a `:=` and nothing more. */
+function isWholeBinding(node: ShorelineNode): boolean {
+    return (
+        node.type === 'ExpressionStatement' &&
+        isInlineBindingExpression(node.expression) &&
+        isIdentifier(node.expression.id)
+    );
+}
+
+/**
+ * The error for a `:=` that is a whole statement or a track's whole value. A
+ * label before it reads as the name the patch means to declare.
+ */
+function wholeBindingError(
+    node: InlineBindingExpression,
+    path: readonly AncestorStep[],
+    source: string,
+): (SourceSpan & { message: string }) | null {
+    const holder = path.at(-1)?.node;
+    const outer = path.at(-2)?.node;
+    const declared = source.slice(node.start, node.operatorStart).trimEnd();
+    const value = quoted(source.slice(node.right.start, node.right.end));
+    const end = node.operatorEnd;
+    const intro = '`:=` names a value inside a larger expression, not a whole';
+    if (isTrackStatement(holder)) {
+        const { label, name } = holder;
+        const named =
+            label.raw === name.value && !node.typeAnnotation
+                ? `\`const ${label.raw}: ${declared} = ${value}\` to name the value, or `
+                : '';
+        return {
+            end,
+            message: `${intro} track. Write ${named}\`${label.raw}: ${value}\` for a track.`,
+            start: label.start,
+        };
+    }
+    if (holder?.type !== 'ExpressionStatement') {
+        return null;
+    }
+    const labeled =
+        outer?.type === 'LabeledStatement' && !node.typeAnnotation
+            ? outer
+            : null;
+    const name = labeled ? `${labeled.label.name}: ${declared}` : declared;
+    return {
+        end,
+        message: `${intro} statement. Write \`const ${name} = ${value}\`.`,
+        start: (labeled ?? holder).start,
+    };
+}
+
 /** The error for the name `node` declares, if it cannot be declared. */
 function declaredNameError(
     node: ShorelineNode,
@@ -262,7 +318,12 @@ function checkNodes(
         if (nameError) {
             report('GENERATED_NAME', nameError, nameError.message);
         }
-        if (node.type === 'LabeledStatement' && parent !== program) {
+        // The error for a lone `:=` covers the label before it.
+        if (
+            node.type === 'LabeledStatement' &&
+            parent !== program &&
+            !isWholeBinding(node.body)
+        ) {
             const { label } = node;
             report(
                 'TRACK_LABEL',
@@ -273,8 +334,12 @@ function checkNodes(
             report('PATTERN_QUOTE', node, patternQuoteMessage(node));
         } else if (isInlineBindingExpression(node)) {
             const binding = analyzeBinding(node, hoists.get(node)!, report);
+            const whole = binding && wholeBindingError(node, path, source);
             if (binding) {
                 bindings.push(binding);
+            }
+            if (whole) {
+                report('WHOLE_BINDING', whole, whole.message);
             }
         }
     });

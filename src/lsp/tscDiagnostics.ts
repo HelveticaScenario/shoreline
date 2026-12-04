@@ -47,6 +47,12 @@ const ASSIGNMENT_CODES: ReadonlySet<unknown> = new Set([
     2539, 2540, 2588, 2628, 2629, 2630, 2631, 2632,
 ]);
 
+/** The patch's own errors on text that tsc reads as something else. */
+const MISREAD_CODES: ReadonlySet<string> = new Set([
+    DIAGNOSTIC_CODES.PATCH_SYNTAX,
+    DIAGNOSTIC_CODES.WHOLE_BINDING,
+]);
+
 /** What an item of tsc's is in the patch. */
 interface ReadError {
     item: Diagnostic;
@@ -203,7 +209,7 @@ export class TscDiagnosticReader {
         const code = Number(item.code);
         const isSyntaxError = code >= 1000 && code < 2000;
         const covered = this.ownErrors.some((own) =>
-            isSyntaxError || own.code === DIAGNOSTIC_CODES.PATCH_SYNTAX
+            isSyntaxError || MISREAD_CODES.has(own.code)
                 ? overlaps(own, span)
                 : item.severity === DiagnosticSeverity.Error &&
                   isSameSpan(own, span),

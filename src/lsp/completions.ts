@@ -8,14 +8,20 @@ import {
     type ServerCapabilities,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import { listedStatements, nodesAt, stringAt } from '@shoreline/lang';
+import {
+    bindingReadAt,
+    listedStatements,
+    nodesAt,
+    stringAt,
+    type AnalyzedBinding,
+} from '@shoreline/lang';
 import { assetCompletions } from './assetCompletions';
 import {
     toPatchRange,
     toVirtualPosition,
     type OpenDocumentState,
 } from './documentStore';
-import { rewrittenDocs } from './hover';
+import { bindingTypes, rewrittenDocs } from './hover';
 import { FILE_START } from './lspHelpers';
 import { groupCompletions } from './groupCompletions';
 import { midiStringCompletions, midiValueCompletions } from './midiCompletions';
@@ -177,10 +183,52 @@ async function tscCompletions(
     );
     return {
         isIncomplete,
-        items: items.flatMap(
-            (item) => patchItem(services, doc, item, place, isModule) ?? [],
+        items: await withBindingDetails(
+            ctx,
+            doc,
+            offset,
+            items.flatMap(
+                (item) => patchItem(services, doc, item, place, isModule) ?? [],
+            ),
         ),
     };
+}
+
+/**
+ * `items` with each `:=` name's detail: the name and its type as the patch
+ * reads it. tsc's own detail calls such a name `let` and often `any`.
+ */
+async function withBindingDetails(
+    ctx: RequestContext,
+    doc: OpenDocumentState,
+    offset: number,
+    items: CompletionItem[],
+): Promise<CompletionItem[]> {
+    const { program } = doc.parsed;
+    const { bindings } = doc.validation;
+    const names = new Set(bindings.map(({ name }) => name));
+    const named = new Map<CompletionItem, AnalyzedBinding>();
+    for (const item of items) {
+        const binding =
+            item.kind === CompletionItemKind.Variable &&
+            names.has(item.label) &&
+            bindingReadAt(program, bindings, item.label, offset);
+        if (binding) {
+            named.set(item, binding);
+        }
+    }
+    if (named.size === 0) {
+        return items;
+    }
+    const types = await bindingTypes(ctx, doc, [...named.values()]).catch(
+        () => new Map<AnalyzedBinding, string>(),
+    );
+    return items.map((item) => {
+        const type = types.get(named.get(item)!);
+        return type === undefined
+            ? item
+            : { ...item, detail: `${item.label}: ${type}` };
+    });
 }
 
 export async function handleCompletion(
@@ -226,7 +274,9 @@ export async function handleCompletionResolve(
     if (!resolved) {
         return item;
     }
-    const { detail, documentation } = resolved;
+    // A detail the item has already is one this server gave it.
+    const detail = item.detail ?? resolved.detail;
+    const { documentation } = resolved;
     return documentation === undefined
         ? { ...item, detail }
         : { ...item, detail, documentation: rewrittenDocs(ctx, documentation) };

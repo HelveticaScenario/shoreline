@@ -178,13 +178,17 @@ describe('a := name gives its literal to each call that uses it', () => {
             ['14 pattern source=`c`', "19 pattern factor='<1 2>'"],
         ],
         ['but not through another name', "$sine(x := (y := 'c'))", []],
-        ['but not once it is reassigned', "x := 'c'\nx = 'd'\n$sine(x)", []],
+        [
+            'but not once it is reassigned',
+            "const k = [x := 'c']\nx = 'd'\n$sine(x)",
+            [],
+        ],
     ])('%s', (_how, source, expected) => {
         expect(entries(source)).toEqual(expected);
     });
 
     test.each([
-        ['declared above', "root := 'c4'\n$(`${root} e4`)", ["'c4'@0+2"]],
+        ['declared above', "$saw(root := 'c4')\n$(`${root} e4`)", ["'c4'@0+2"]],
         ['in place', "$(`${x := 'c4'} e4`)", ["'c4'@0+2"]],
         [
             'in place under a cast',
@@ -193,12 +197,12 @@ describe('a := name gives its literal to each call that uses it', () => {
         ],
         [
             'holding a template',
-            "root := 'c4'\n$(`g4 ${p := `${root} e4`}`)",
+            "$saw(root := 'c4')\n$(`g4 ${p := `${root} e4`}`)",
             ['`${root} e4`@3+5'],
         ],
         [
             'after one holding a number',
-            "n := 12\nr := 'c4'\n$(`${n} ${r}`)",
+            "$saw(n := 12)\n$saw(r := 'c4')\n$(`${n} ${r}`)",
             ["'c4'@3+2"],
         ],
     ])('in a template, %s', (_where, source, expected) => {

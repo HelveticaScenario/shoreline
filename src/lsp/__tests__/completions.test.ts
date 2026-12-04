@@ -193,6 +193,17 @@ test('a config key is put in by its name alone', async () => {
 });
 
 describe('resolving an item', () => {
+    test.each([
+        ['a: $saw(freq := 220)\nb: $saw(f|)', 'freq', 'freq: 220'],
+        ['a: $saw(notes := $`c e`)\nb: $saw(n|)', 'notes', 'notes: Pattern'],
+        ['a: $saw(freq: number := 220)\nb: $saw(f|)', 'freq', 'freq: number'],
+        ['const g = () => $saw(f|)\na: $saw(freq := 220)', 'freq', 'freq: 220'],
+    ])('%s shows the := name %s as %s', async (patch, label, detail) => {
+        const item = await itemAt(patch, label);
+        expect(item.detail).toBe(detail);
+        expect((await resolve(item)).detail).toBe(detail);
+    });
+
     test('adds its docs, whose links open the Docs panel', async () => {
         const item = await resolve(await itemAt('$c|', '$comp'));
         expect(item.detail).toContain('function $comp(input:');

@@ -326,6 +326,66 @@ describe('where := cannot go', () => {
     });
 });
 
+describe('a := names a value inside a larger expression', () => {
+    test.each([
+        [
+            'seq: Pattern := $`c2 eb2`',
+            'seq: Pattern :=',
+            '`:=` names a value inside a larger expression, not a whole track. Write `const seq: Pattern = $`c2 eb2`` to name the value, or `seq: $`c2 eb2`` for a track.',
+        ],
+        [
+            'lead: n := $saw(1)',
+            'lead: n :=',
+            '`:=` names a value inside a larger expression, not a whole track. Write `const lead: n = $saw(1)` to name the value, or `lead: $saw(1)` for a track.',
+        ],
+        [
+            'lead: (n := $saw(1))',
+            'lead: (n :=',
+            '`:=` names a value inside a larger expression, not a whole track. Write `const lead: n = $saw(1)` to name the value, or `lead: $saw(1)` for a track.',
+        ],
+        [
+            'S_lead$2: n := $saw(1)',
+            'S_lead$2: n :=',
+            '`:=` names a value inside a larger expression, not a whole track. Write `S_lead$2: $saw(1)` for a track.',
+        ],
+        [
+            'x := 1',
+            'x :=',
+            '`:=` names a value inside a larger expression, not a whole statement. Write `const x = 1`.',
+        ],
+        [
+            '(x := 1)',
+            '(x :=',
+            '`:=` names a value inside a larger expression, not a whole statement. Write `const x = 1`.',
+        ],
+        [
+            'function f() {\n  x: number := 1\n}',
+            'x: number :=',
+            '`:=` names a value inside a larger expression, not a whole statement. Write `const x: number = 1`.',
+        ],
+        [
+            'if (true) {\n  x := $saw(1)\n    .lpf(1)\n}',
+            'x :=',
+            '`:=` names a value inside a larger expression, not a whole statement. Write `const x = …`.',
+        ],
+    ])('%j is refused', (source, text, message) => {
+        expect(errorsIn(source)).toEqual([
+            [text, DIAGNOSTIC_CODES.WHOLE_BINDING, message],
+        ]);
+    });
+
+    test.each([
+        'lead: $saw(n := 1)',
+        'lead: (n := $saw(1)).lpf(n)',
+        'f(x := 1)',
+        'const f = () => x := 1',
+        'const y = (x := 1)',
+        'x := 1, y := 2',
+    ])('%j is fine', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+});
+
 test('text that does not parse has only its syntax error', () => {
     const source = [
         'kick: $saw(1)',

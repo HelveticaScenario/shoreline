@@ -182,6 +182,50 @@ describe('Shoreline errors', () => {
             ],
         ],
         [
+            'a typed := at the start of a statement, which is a track',
+            'seq: Pattern := $`c2 eb2`\nlead: $saw(seq)',
+            [
+                [
+                    'SL1007',
+                    'seq: Pattern :=',
+                    '`:=` names a value inside a larger expression, not a whole track. Write `const seq: Pattern = $`c2 eb2`` to name the value, or `seq: $`c2 eb2`` for a track.',
+                ],
+            ],
+        ],
+        [
+            'a := as a whole track',
+            'lead: n := $saw(1)\nbass: $saw(n)',
+            [
+                [
+                    'SL1007',
+                    'lead: n :=',
+                    '`:=` names a value inside a larger expression, not a whole track. Write `const lead: n = $saw(1)` to name the value, or `lead: $saw(1)` for a track.',
+                ],
+            ],
+        ],
+        [
+            'a := as a whole statement',
+            'x := 1\nlead: $saw(x)',
+            [
+                [
+                    'SL1007',
+                    'x :=',
+                    '`:=` names a value inside a larger expression, not a whole statement. Write `const x = 1`.',
+                ],
+            ],
+        ],
+        [
+            'a typed := as a whole statement in a function',
+            'function f() {\n  x: number := 1\n  return $saw(x)\n}\nlead: f()',
+            [
+                [
+                    'SL1007',
+                    'x: number :=',
+                    '`:=` names a value inside a larger expression, not a whole statement. Write `const x: number = 1`.',
+                ],
+            ],
+        ],
+        [
             'a return outside a function',
             'kick: $saw(1)\nreturn',
             [

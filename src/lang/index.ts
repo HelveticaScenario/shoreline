@@ -1,6 +1,7 @@
 export * from './ast';
 export * from './walk';
 export * from './lineIndex';
+export { bindingNameAt, bindingReadAt } from './bindingNames';
 export {
     BINDING_MESSAGES,
     resolveHoistTarget,

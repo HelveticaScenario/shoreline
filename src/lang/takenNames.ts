@@ -91,6 +91,7 @@ export function refusedNames(
     const refusals: ReadonlySet<unknown> = new Set([
         DIAGNOSTIC_CODES.INLINE_BINDING,
         DIAGNOSTIC_CODES.TRACK_LABEL,
+        DIAGNOSTIC_CODES.WHOLE_BINDING,
     ]);
     if (!errors.some(({ code }) => refusals.has(code))) {
         return names;

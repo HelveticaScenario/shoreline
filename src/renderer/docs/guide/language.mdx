@@ -37,11 +37,15 @@ const notes = $`c3 eb3 g3 bb3`
 lead: $saw(notes).amp($perc(notes))
 ```
 
+`:=` always goes inside something larger, like a call, a list or a chain. A
+line that is nothing but `` notes := $`c3 eb3` ``, or a track that is nothing
+but one, like `lead: n := $saw('c3')`, is an error: write
+`` const notes = $`c3 eb3` `` for a name on a line of its own.
+
 A name takes its type from its value, so `notes` above is a pattern without
 saying so. To give a name a type of your own, write `name: Type := value`,
-as in `` $saw(seq: Pattern := $`c2 eb2`) ``. Do that inside a call or
-parentheses: at the start of a statement `seq:` is a track label, so write
-`` const seq: Pattern = $`c2 eb2` `` there.
+as in `` $saw(seq: Pattern := $`c2 eb2`) ``. At the start of a line `seq:` is
+a track label, so write `` const seq: Pattern = $`c2 eb2` `` there.
 
 A name keeps its first value, and can only be used after the place that makes
 it.

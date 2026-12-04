@@ -7,17 +7,16 @@ import type {
     SignatureHelpParams,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import type { AnalyzedBinding } from '@shoreline/lang';
+import {
+    bindingNameAt,
+    type AnalyzedBinding,
+    type SourceSpan,
+} from '@shoreline/lang';
 import { HINT_TIMEOUT_MS } from './checker';
 import { toPatchRange, type OpenDocumentState } from './documentStore';
 import { rangeFromOffsets } from './lspHelpers';
 import type { RequestContext } from './serverServices';
-import {
-    askTscAt,
-    bindingAssignment,
-    bindingAt,
-    openDocumentAt,
-} from './tscQuery';
+import { askTscAt, bindingAssignment, openDocumentAt } from './tscQuery';
 
 type Documentation = Hover['contents'];
 
@@ -48,39 +47,66 @@ export function rewrittenDocs(
 }
 
 /**
- * Hover on a `:=` name with no written type. tsc gives such a name no type
- * where it is written, so this shows its value's.
+ * The type each of `bindings` has as the patch reads it: its written type, or
+ * else its value's. tsc gives a name with no written type no type of its own.
  */
-async function bindingHover(
+export async function bindingTypes(
     { services, signal }: RequestContext,
     doc: OpenDocumentState,
-    { name, nameEnd, nameStart }: AnalyzedBinding,
-): Promise<Hover | null> {
-    const type = await services.checker.withChecker(
+    bindings: readonly AnalyzedBinding[],
+): Promise<Map<AnalyzedBinding, string>> {
+    const types = new Map<AnalyzedBinding, string>();
+    for (const binding of bindings) {
+        const { typeSpan } = binding;
+        if (typeSpan) {
+            types.set(binding, doc.text.slice(typeSpan.start, typeSpan.end));
+        }
+    }
+    const inferred = bindings.filter(({ typeSpan }) => !typeSpan);
+    if (inferred.length === 0) {
+        return types;
+    }
+    const found = await services.checker.withChecker(
         doc,
         { signal, timeoutMs: HINT_TIMEOUT_MS },
-        async (context) => {
-            const { checker } = context;
-            const node = bindingAssignment(context, nameEnd);
-            return node
-                ? checker.typeToString(
-                      await checker.getTypeAtLocation(node),
-                      node,
-                  )
-                : null;
-        },
+        (context) =>
+            Promise.all(
+                inferred.map(async ({ nameEnd }) => {
+                    const node = bindingAssignment(context, nameEnd);
+                    const { checker } = context;
+                    return node
+                        ? checker.typeToString(
+                              await checker.getTypeAtLocation(node),
+                              node,
+                          )
+                        : null;
+                }),
+            ),
     );
-    return type === null
+    inferred.forEach((binding, i) => {
+        const type = found[i];
+        if (type !== null) {
+            types.set(binding, type);
+        }
+    });
+    return types;
+}
+
+/** Hover on a `:=` name, where it is made or read: the name and its type. */
+async function bindingHover(
+    ctx: RequestContext,
+    doc: OpenDocumentState,
+    { binding, name }: { binding: AnalyzedBinding; name: SourceSpan },
+): Promise<Hover | null> {
+    const type = (await bindingTypes(ctx, doc, [binding])).get(binding);
+    return type === undefined
         ? null
         : {
               contents: {
                   kind: 'markdown',
-                  value: `\`\`\`typescript\nlet ${name}: ${type}\n\`\`\``,
+                  value: `\`\`\`typescript\n${binding.name}: ${type}\n\`\`\``,
               },
-              range: rangeFromOffsets(doc.lines, {
-                  end: nameEnd,
-                  start: nameStart,
-              }),
+              range: rangeFromOffsets(doc.lines, name),
           };
 }
 
@@ -93,9 +119,13 @@ export async function handleHover(
         return null;
     }
     const { doc, offset } = at;
-    const binding = bindingAt(doc, offset);
-    if (binding?.typeSpan === null) {
-        return bindingHover(ctx, doc, binding);
+    const named = bindingNameAt(
+        doc.parsed.program,
+        doc.validation.bindings,
+        offset,
+    );
+    if (named) {
+        return bindingHover(ctx, doc, named);
     }
     const feature = SpanMapFeature.Hover;
     const hover = await askTscAt<Hover>(

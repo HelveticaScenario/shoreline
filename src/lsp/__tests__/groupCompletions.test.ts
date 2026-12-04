@@ -65,7 +65,7 @@ describe("a track's group", () => {
 a: g
 b: (g.lpf('c4') as any)!
 c: $group()?.comp()
-d: inner := $group()
+d: (inner := $group()).comp()
 e: $saw('c2').amp(g)
 f: $mix([g])
 g2: $saw(inner)

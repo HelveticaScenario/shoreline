@@ -43,13 +43,13 @@ describe('a patch', () => {
         const source = lines(
             'a: /* note */ (',
             '  seq := $`c e`',
-            ')',
-            'b: x := $`c e`',
+            ').fast(2)',
+            'b: (x := $`c e`).fast(2)',
         );
         const { outputResolutions } = runPatch(source);
         expect(
             outputResolutions.map((at) => wordAt(source, at.callAnchor)),
-        ).toEqual(['(', 'x']);
+        ).toEqual(['(', '(']);
     });
 
     test.each([

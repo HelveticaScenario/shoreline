@@ -44,14 +44,22 @@ const code = (text: string) => `\`\`\`typescript\n${text}\n\`\`\``;
 
 describe('hover on a := name', () => {
     test.each([
-        ['bass: $saw(s|eq := $`c2 e2`)', 'let seq: Pattern'],
-        ['bass: $saw(|seq := $`c2 e2`)', 'let seq: Pattern'],
-        ['bass: $saw(seq| := $`c2 e2`)', 'let seq: Pattern'],
-        ["bass: $saw(n|ote := 'c4')", 'let note: "c4"'],
-        ["bass: $saw(p|air := $sine('c4'))", 'let pair: CollectionWithRange'],
-        ['const f = (a: number) => $saw(o|ut := a)', 'let out: number'],
-        ['bass: $saw(a := (b|b := 220))', 'let bb: 220'],
-        ['bass: $saw(n|um: number := 220)', 'let num: number'],
+        ['bass: $saw(s|eq := $`c2 e2`)', 'seq: Pattern'],
+        ['bass: $saw(|seq := $`c2 e2`)', 'seq: Pattern'],
+        ['bass: $saw(seq| := $`c2 e2`)', 'seq: Pattern'],
+        ["bass: $saw(n|ote := 'c4')", 'note: "c4"'],
+        ["bass: $saw(p|air := $sine('c4'))", 'pair: CollectionWithRange'],
+        ['const f = (a: number) => $saw(o|ut := a)', 'out: number'],
+        ['bass: $saw(a := (b|b := 220))', 'bb: 220'],
+        ['bass: $saw(n|um: number := 220)', 'num: number'],
+        ['bass: $saw(f|req := 220)\nlead: $saw(freq)', 'freq: 220'],
+        ['bass: $saw(freq := 220)\nlead: $saw(f|req)', 'freq: 220'],
+        ['bass: $saw(freq: number := 220)\nlead: $saw(fr|eq)', 'freq: number'],
+        [
+            'const f = () => $saw(n|otes)\nbass: $saw(notes := $`c2`)',
+            'notes: Pattern',
+        ],
+        ['function f() {\n  return $saw(x := 2).amp(x|)\n}', 'x: 2'],
     ])('%s shows %s', async (marked, text) => {
         expect((await hover(marked))?.trim()).toBe(code(text));
     });

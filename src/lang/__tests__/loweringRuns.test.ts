@@ -59,10 +59,10 @@ describe('a lowered patch runs with the values it means', () => {
             'const { x = (a := 1) } = {} as any\nlog(a)',
             [1],
         ],
-        ['a bare statement', 'a := 1\nlog(a)', [1]],
+        ['the start of a statement', 'a := 1, log(a)', [1]],
         [
             'an earlier line that ends a value',
-            'const x = 1\na := 2\nlog(x, a)',
+            'const x = 1\na := 2, log(x, a)',
             [1, 2],
         ],
         ['a block', '{ log(a := 1) }\nlog(typeof a)', [1, 'undefined']],
