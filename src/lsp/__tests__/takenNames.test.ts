@@ -17,6 +17,12 @@ describe('a track with the name of a global', () => {
         ['NaN', 'const f = (n: number) => n\nf(NaN)'],
         ['NaN', 'NaN + 1'],
         ['NaN', '2 * NaN'],
+        ['console', 'const o = { ...console }\no.log(1)'],
+        ['console', 'const o: Console = { ...console }\no'],
+        ['console', 'const f = (o: Console) => o\nf({ ...console })'],
+        ['Math', 'const o: Math = { abs: Math.abs, ...Math }\no'],
+        ['Array', 'const f = (a: number[]) => a\nf([1, ...Array])'],
+        ['console', 'const { log, ...rest } = console\nlog(1)\nrest'],
     ])('%s is one error, with none in %j', async (name, use) => {
         expect(
             (await errorsIn(`${name}: $saw(1)\n${use}`)).map(([code, text]) => [
@@ -32,6 +38,8 @@ describe('a track with the name of a global', () => {
         ['const f = (Math: number) => Math.nope\nf(1)', [2339, 'nope']],
         ['console.nope', [2339, 'nope']],
         ["const n: number = 'x'\nn", [2322, 'n']],
+        ['const o: Console = { ...{ n: 1 } }\no', [2740, 'o']],
+        ['const o = { ...{ n: 1 } }\no.nope', [2339, 'nope']],
     ])('hides no error about anything else: %j', async (use, error) => {
         expect(
             (await errorsIn(`Math: $saw(1)\n${use}`)).map(([code, text]) => [

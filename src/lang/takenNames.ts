@@ -40,22 +40,59 @@ export class TakenNames {
             return parent?.type === 'VariableDeclarator' && node === parent.id
                 ? node.start === span.start && this.isUse(parent.init)
                 : isSameSpan(node, span) &&
-                      (this.isUse(node) || this.isFromUse(node, parent));
+                      (this.isUse(node) ||
+                          this.isFromUse(node, parent) ||
+                          this.isTakenApart(path.slice(0, i + 1)));
         });
     }
 
-    /** Whether `node` is a use, or is read off one. */
-    private isUse(node: unknown): boolean {
-        if (!isNode(node)) {
+    /**
+     * Whether `node` is a use, is read off one, spreads one, or is a `const`
+     * holding one.
+     */
+    private isUse(node: unknown, followed = new Set<unknown>()): boolean {
+        if (!isNode(node) || followed.has(node)) {
             return false;
         }
-        if (node.type === 'MemberExpression') {
-            return this.isUse(node.object);
+        followed.add(node);
+        switch (node.type) {
+            case 'MemberExpression':
+                return this.isUse(node.object, followed);
+            case 'SpreadElement':
+                return this.isUse(node.argument, followed);
+            case 'ArrayExpression':
+            case 'ObjectExpression': {
+                const parts =
+                    node.type === 'ArrayExpression'
+                        ? node.elements
+                        : node.properties;
+                return parts.some(
+                    (part) =>
+                        part?.type === 'SpreadElement' &&
+                        this.isUse(part, followed),
+                );
+            }
         }
+        if (!isIdentifier(node)) {
+            return false;
+        }
+        const binding = buildScopes(this.program).resolve(node);
+        return binding?.kind === 'track'
+            ? this.names.has(node.name)
+            : this.isUse(binding?.init, followed);
+    }
+
+    /** Whether the last of `path` is a key of a pattern that takes a use apart. */
+    private isTakenApart(path: readonly ShorelineNode[]): boolean {
+        const [declarator, pattern, property, key] = path.slice(-4);
         return (
-            isIdentifier(node) &&
-            this.names.has(node.name) &&
-            buildScopes(this.program).resolve(node)?.kind === 'track'
+            path.length >= 4 &&
+            declarator.type === 'VariableDeclarator' &&
+            pattern === declarator.id &&
+            pattern.type === 'ObjectPattern' &&
+            property.type === 'Property' &&
+            isSameSpan(key, property.key) &&
+            this.isUse(declarator.init)
         );
     }
 
