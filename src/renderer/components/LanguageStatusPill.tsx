@@ -41,12 +41,18 @@ function noticeFor(status: LanguageStatus): Notice | null {
                 text: 'Type checking is unavailable',
             };
     }
-    return null;
+    return status.declarationsWarning
+        ? {
+              detail: status.declarationsWarning,
+              text: 'Types may be out of date',
+          }
+        : null;
 }
 
 /**
- * Says when the language service or its type checker is not working. What
- * plays goes on meanwhile, and runs wait. Hidden while both work or first start.
+ * Says when the language service or its type checker is not working, or when
+ * the DSL's types could not be rebuilt. What plays goes on meanwhile, and runs
+ * wait. Hidden while all works or first starts.
  */
 export function LanguageStatusPill() {
     const [status, setStatus] = useState<LanguageStatus | null>(null);

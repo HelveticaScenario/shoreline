@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, createElement } from 'react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount, unmount } from '../../__tests__/mount';
 import type { LanguageStatus } from '../../../shared/languageTooling';
 
@@ -135,6 +135,47 @@ test.each<
         expect(shown()).toEqual(expected);
     },
 );
+
+describe('when the DSL types could not be rebuilt', () => {
+    const WARNING =
+        "The DSL's types could not be rebuilt, so patches are checked against the last ones that worked.";
+    const warn = (
+        server: LanguageStatus['server'],
+        typeChecker: LanguageStatus['typeChecker'],
+        message?: string,
+    ) =>
+        act(() => {
+            for (const listener of api.listeners) {
+                listener({
+                    declarationsWarning: WARNING,
+                    message,
+                    server,
+                    typeChecker,
+                });
+            }
+        });
+
+    test('says so while all else works', () => {
+        warn('ready', 'ready');
+        expect(shown()).toEqual({
+            retry: false,
+            role: 'status',
+            text: 'Types may be out of date',
+            title: WARNING,
+        });
+    });
+
+    test('a stopped service says so first', () => {
+        warn('ready', 'paused', 'The type checker keeps crashing.');
+        expect(shown()).toMatchObject({ text: 'Type checking paused' });
+    });
+
+    test('the notice clears once the types are made again', () => {
+        warn('ready', 'ready');
+        report('ready', 'ready');
+        expect(notice()).toBeNull();
+    });
+});
 
 test('a notice clears once the service is back', () => {
     report('failed', 'starting', 'The language server keeps crashing.');

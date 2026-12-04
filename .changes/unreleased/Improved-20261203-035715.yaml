@@ -1,3 +1,3 @@
 kind: Improved
-body: If the checks behind the editor stop or restart, a note in the window says so, with Retry when they need your help. Patches keep playing and running meanwhile. A patch that could only be checked in part gets a warning.
+body: If the checks behind the editor stop or restart, a note in the window says so, with Retry when they need your help. Patches keep playing and running meanwhile. A patch that could only be checked in part gets a warning, and the note says when the editor's types for the modules may be out of date.
 time: 2026-12-03T03:57:15.59804-05:00

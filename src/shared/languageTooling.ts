@@ -45,4 +45,6 @@ export interface LanguageStatus {
     server: 'starting' | 'ready' | 'restarting' | 'failed';
     typeChecker: TypeCheckerState;
     message?: string;
+    /** Why the DSL's types may be out of date: making them failed. */
+    declarationsWarning?: string;
 }
