@@ -34,7 +34,7 @@ describe('the generated lib', () => {
                 expect(lib).toContain(`function ${declaration};`);
                 if (fn.chainable) {
                     expect(lib).toContain(
-                        `  ${chainDeclaration(declaration, 'Plain')};`,
+                        `  ${chainDeclaration(declaration, 'Collection')};`,
                     );
                 }
             }

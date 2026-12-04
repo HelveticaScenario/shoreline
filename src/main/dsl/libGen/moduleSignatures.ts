@@ -92,18 +92,6 @@ export function rangedArgs(
 }
 
 /**
- * `type` as a chain from a receiver gives it: the receiver's own plain or
- * ranged type for a collection, anything else unchanged.
- */
-export function receiverType(
-    type: string,
-    plain: string,
-    ranged: string,
-): string {
-    return { Collection: plain, CollectionWithRange: ranged }[type] ?? type;
-}
-
-/**
  * Get the return type for a module factory based on its outputs
  */
 export function getFactoryReturnType(moduleSchema: Schema): string {

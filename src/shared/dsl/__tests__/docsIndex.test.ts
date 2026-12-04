@@ -19,9 +19,9 @@ import {
 import { dslModules } from '../dslModuleDocs';
 import { GLOBAL_ENTRIES } from '../globalDocs';
 import {
-    chainedOutputsTypeName,
     CLOCK_GLOBAL,
     CLOCK_MODULE,
+    qualifiedMultiOutputInterfaceName,
 } from '../libTypeNames';
 import { functionName } from '../referenceDocs';
 import { DOCS_ALIASES, DSL_TYPE_NAMES } from '../typeDocs';
@@ -147,7 +147,7 @@ describe('the generated index', () => {
 
     test('every declaration, member and parameter is on a page, but for the skip list', () => {
         for (const [kind, least] of [
-            ['declaration', 400],
+            ['declaration', 300],
             ['member', 1000],
             ['param', 1000],
         ] as const) {
@@ -238,7 +238,9 @@ describe('a position', () => {
             ) {
                 continue;
             }
-            const alias = aliases.get(chainedOutputsTypeName(schema))!;
+            const alias = aliases.get(
+                qualifiedMultiOutputInterfaceName(schema),
+            )!;
             for (const output of schema.outputs) {
                 const member = `_${outputName(output.name)}: `;
                 const at = libSource.indexOf(member, alias.start);
@@ -333,7 +335,7 @@ describe('a name', () => {
         ['Array.pipe', 'type Collection'],
         ['Poly', 'type Poly<Signal>'],
         ['Bus.track', 'type Bus'],
-        ['LpfOutputsOf._24db', 'module $lpf'],
+        ['LpfOutputs._24db', 'module $lpf'],
         ['$tr808.HiHatOutputs', 'module $tr808.hiHat'],
         ['_clockOutputs', 'module $clock'],
         ['$phase.mirror', 'type PhaseWarp'],

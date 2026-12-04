@@ -82,7 +82,6 @@ describe('a patch is offered', () => {
         async (patch) => {
             const { labels } = await complete(patch);
             expect(labels).not.toContain('_clockOutputs');
-            expect(labels).not.toContain('_clockOutputsOf');
         },
     );
 

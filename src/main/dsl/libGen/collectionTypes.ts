@@ -24,12 +24,12 @@ export const COLLECTION_TYPES: readonly LibText[] = [
  * chainable DSP methods. Indexing and iteration give one-lane collections
  * of the same type, so \`osc[0]\` is still a signal with every method.
  */
-interface BaseCollection<Plain = Collection, Ranged = CollectionWithRange> extends ModuleChain<Plain, Ranged> {}`,
+interface BaseCollection extends ModuleChain {}`,
         ),
     ),
     declared(
         'BaseCollection',
-        `class BaseCollection<Plain = Collection, Ranged = CollectionWithRange> {
+        `class BaseCollection {
   /** Number of lanes in the collection */
   readonly length: number;
   /** Lane \`index\` as a one-lane collection */
@@ -189,7 +189,7 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
    * // Mix with custom balance
    * lead: $saw('c4').pipeMix(s => $lpf(s, '1000hz'), 1.0)
    */
-  pipeMix(pipeFn: (self: this) => Collection | CollectionWithRange, mix?: Poly<Signal> ): Plain;
+  pipeMix(pipeFn: (self: this) => Collection | CollectionWithRange, mix?: Poly<Signal> ): Collection;
 
   /**
    * Crossfade the signal this one was chained from against it. Follows a
@@ -202,7 +202,7 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
    *
    * @example keys: $saw('c3').plate().wet(1.5)
    */
-  wet(mix?: Poly<Signal>): Plain;
+  wet(mix?: Poly<Signal>): Collection;
 }`,
     ),
     extending(
@@ -236,7 +236,7 @@ class Collection extends BaseCollection {
         declared(
             'RangedCollection',
             `/** A signal whose range the engine knows: a {@link CollectionWithRange}. */
-class RangedCollection<Plain, Ranged extends Plain> extends BaseCollection<Plain, Ranged> {
+class RangedCollection extends BaseCollection {
   /** Sets a ranged collection apart from one whose range is unknown. */
   #ranged: true;
   protected constructor();
@@ -274,7 +274,7 @@ class RangedCollection<Plain, Ranged extends Plain> extends BaseCollection<Plain
  * @see {@link Collection} - for signals without a known range
  * @see {@link $r} - helper to create CollectionWithRange
  */
-class CollectionWithRange extends RangedCollection<Collection, CollectionWithRange> {
+class CollectionWithRange extends RangedCollection {
   protected constructor();
 }`,
         ),

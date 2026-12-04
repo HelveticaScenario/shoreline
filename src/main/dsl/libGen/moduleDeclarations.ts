@@ -1,10 +1,8 @@
 import type { Schema, Schemas } from '../../../shared/dsl/schemaTypeResolver';
 import { enoscScalePresets } from '../../../shared/dsl/enoscScales';
 import {
-    CHAINED_SUFFIX,
     CLOCK_GLOBAL,
     CLOCK_MODULE,
-    chainedOutputsTypeName,
     multiOutputInterfaceName,
     qualifiedMultiOutputInterfaceName,
 } from '../../../shared/dsl/libTypeNames';
@@ -21,7 +19,6 @@ import {
     getOutputType,
     rangedArgs,
     rangedParams,
-    receiverType,
 } from './moduleSignatures';
 
 /**
@@ -44,48 +41,17 @@ export function generateMultiOutputInterface(
     const baseType = getOutputType(outputs.find((o) => o.name === cvOutput)!);
 
     const interfaceName = multiOutputInterfaceName(moduleSchema);
-    // Chained, the module and each output keep the receiver's own type.
-    const chained = (type: string) => receiverType(type, 'Plain', 'Ranged');
-    const chainedName = `${interfaceName}${CHAINED_SUFFIX}`;
-
-    const ownPage = page(
-        'module',
-        moduleSchema.name === CLOCK_MODULE ? CLOCK_GLOBAL : moduleSchema.name,
-    );
-    const chainedPath = chainedOutputsTypeName(moduleSchema);
     return [
         extending(
             baseType,
             documented(
-                chainedPath,
-                ownPage,
-                ...jsDocComment(
-                    [
-                        `The outputs of ${moduleSchema.name} chained from a signal of type \`Plain\`, or \`Ranged\` where one has a range.`,
-                    ],
-                    indent,
-                ),
-                `${indent}export type ${chainedName}<Plain, Ranged> = ${chained(baseType)} & {`,
-                `${indent}  /** This module's outputs, each followed by the lanes of \`other\`. */`,
-                `${indent}  concat(other: ${baseType}): ${chainedName}<Plain, Ranged>;`,
-                ...outputs.flatMap((output) => {
-                    const doc = withMeta(
-                        output.description,
-                        formatOutputMeta(output),
-                    );
-                    return [
-                        ...(doc ? [`${indent}  /** ${doc} */`] : []),
-                        `${indent}  readonly _${outputName(output.name)}: ${chained(getOutputType(output))};`,
-                    ];
-                }),
-                `${indent}};`,
-            ),
-        ),
-        extending(
-            chainedPath,
-            documented(
                 qualifiedMultiOutputInterfaceName(moduleSchema),
-                ownPage,
+                page(
+                    'module',
+                    moduleSchema.name === CLOCK_MODULE
+                        ? CLOCK_GLOBAL
+                        : moduleSchema.name,
+                ),
                 ...jsDocComment(
                     [
                         `Output type for ${moduleSchema.name} module.`,
@@ -95,7 +61,20 @@ export function generateMultiOutputInterface(
                     ],
                     indent,
                 ),
-                `${indent}export interface ${interfaceName} extends ${chainedName}<Collection, CollectionWithRange> {}`,
+                `${indent}export interface ${interfaceName} extends ${baseType} {`,
+                `${indent}  /** This module's outputs, each followed by the lanes of \`other\`. */`,
+                `${indent}  concat(other: ${baseType}): this;`,
+                ...outputs.flatMap((output) => {
+                    const doc = withMeta(
+                        output.description,
+                        formatOutputMeta(output),
+                    );
+                    return [
+                        ...(doc ? [`${indent}  /** ${doc} */`] : []),
+                        `${indent}  readonly _${outputName(output.name)}: ${getOutputType(output)};`,
+                    ];
+                }),
+                `${indent}}`,
             ),
         ),
     ];

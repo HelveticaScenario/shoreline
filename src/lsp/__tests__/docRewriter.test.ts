@@ -89,7 +89,6 @@ test.each([
     ['__sl_track(index: number)', true],
     ['__SlTap', true],
     ['_clockOutputs', true],
-    ['_clockOutputsOf', true],
     ['$saw', false],
     ['_gate', false],
     ['__mine', false],

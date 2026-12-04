@@ -11,7 +11,6 @@ import { GLOBAL_ASSET_ARGUMENTS } from '../shared/dsl/assetArguments';
 import { dslModules } from '../shared/dsl/dslModuleDocs';
 import {
     PATTERN_TYPES,
-    chainedOutputsTypeName,
     qualifiedMultiOutputInterfaceName,
 } from '../shared/dsl/libTypeNames';
 import { functionName } from '../shared/dsl/referenceDocs';
@@ -105,10 +104,8 @@ function buildSignalSiteTables(
             tables.assets[schema.name] = assets;
         }
         if ((schema.outputs ?? []).length > 1) {
-            const outputs = resolvableOutputs(schema);
-            tables.roots[qualifiedMultiOutputInterfaceName(schema)] = outputs;
-            // Chained, the module is typed by its own alias.
-            tables.roots[chainedOutputsTypeName(schema)] = outputs;
+            tables.roots[qualifiedMultiOutputInterfaceName(schema)] =
+                resolvableOutputs(schema);
         }
         // A pattern is the root of its `$cycle`.
         if (schema.name === '$cycle') {

@@ -1,6 +1,6 @@
 import type { ModuleSchema } from '@modular/core';
 import type { Schema, Schemas } from '../../../shared/dsl/schemaTypeResolver';
-import { chainedOutputsTypeName } from '../../../shared/dsl/libTypeNames';
+import { qualifiedMultiOutputInterfaceName } from '../../../shared/dsl/libTypeNames';
 import type { FunctionDoc } from '../../../shared/dsl/referenceDocs';
 import { chainDeclaration, parseDeclaration } from '@shoreline/lang';
 import { jsDocComment } from '../jsDoc';
@@ -18,7 +18,6 @@ import {
     getFactoryReturnType,
     rangedArgs,
     rangedParams,
-    receiverType,
 } from './moduleSignatures';
 
 /**
@@ -38,7 +37,7 @@ function renderRangedChainMethod(
     const ranged = rangedArgs(moduleSchema, args, tagged, null);
     const lines = [
         ...doc,
-        `${indent}${chainMethodName(moduleSchema.name)}(${ranged.join(', ')}): Ranged;`,
+        `${indent}${chainMethodName(moduleSchema.name)}(${ranged.join(', ')}): CollectionWithRange;`,
     ];
     // The ranged overload already covers a declared range while the receiver
     // is the declaring module's only tagged param, as for `$clamp`.
@@ -78,8 +77,8 @@ function chainSignature(
 
 /**
  * Render the chain method of `moduleSchema`, with the overload for a range
- * it declares first unless `withDeclared` is false. Its result is typed by the
- * chain interface's `Plain` and `Ranged`.
+ * it declares first unless `withDeclared` is false. Its result is the
+ * factory's.
  *
  * Only called on schemas passing `qualifiesForChain`, which guarantees
  * `chainMethodName` yields a valid TS identifier for the interface member.
@@ -95,18 +94,14 @@ function renderChainMethod(
     // multi-output interface is named in full.
     const returnType =
         (moduleSchema.outputs ?? []).length > 1
-            ? `${chainedOutputsTypeName(moduleSchema)}<Plain, Ranged>`
-            : receiverType(
-                  getFactoryReturnType(moduleSchema),
-                  'Plain',
-                  'Ranged',
-              );
+            ? qualifiedMultiOutputInterfaceName(moduleSchema)
+            : getFactoryReturnType(moduleSchema);
     const lines: string[] = [];
     const declaring = declaredRangeArgs(moduleSchema, args);
     if (declaring && withDeclared) {
         lines.push(
             ...doc,
-            `${indent}${methodName}(${declaring.join(', ')}): Ranged;`,
+            `${indent}${methodName}(${declaring.join(', ')}): CollectionWithRange;`,
         );
     }
     lines.push(
@@ -156,7 +151,7 @@ const chainInterfaceName = ({ name }: ChainNamespace): string =>
 function renderChainInterface(namespace: ChainNamespace): LibText[] {
     const name = chainInterfaceName(namespace);
     return [
-        `interface ${name}<Plain = Collection, Ranged = CollectionWithRange> {`,
+        `interface ${name} {`,
         ...leaves(namespace.tree).map((s) =>
             documented(
                 `${name}.${chainMethodName(s.name)}`,
@@ -169,7 +164,7 @@ function renderChainInterface(namespace: ChainNamespace): LibText[] {
             return documented(
                 `${name}.${segment}`,
                 page('namespace', child.name),
-                `  readonly ${segment}: ${chainInterfaceName(child)}<Plain, Ranged>;`,
+                `  readonly ${segment}: ${chainInterfaceName(child)};`,
             );
         }),
     ];
@@ -205,7 +200,7 @@ function renderBuiltChainMethods(builtModules: FunctionDoc[]): LibText[] {
                         indent: '  ',
                         lead: chainLead(name),
                     }),
-                    `  ${chainDeclaration(declaration, 'Plain')};`,
+                    `  ${chainDeclaration(declaration, 'Collection')};`,
                 );
             }),
         );
@@ -249,7 +244,7 @@ export function chainDeclarations(
         declared(
             'RangedCollection',
             '/** Chain methods that keep a ranged signal ranged. */',
-            'interface RangedCollection<Plain, Ranged extends Plain> {',
+            'interface RangedCollection {',
             ...leaves(tree).flatMap((s) => {
                 const overloads = renderRangedChainMethod(s, '  ');
                 return overloads
