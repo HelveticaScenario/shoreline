@@ -34,6 +34,7 @@ import { sourceMethods } from './videoSources';
 import { warpMethods } from './videoWarps';
 import {
     describe,
+    fitOf,
     type AudioSignal,
     type VideoInputs,
     type VideoNodeExtra,
@@ -362,15 +363,30 @@ export class VideoGraphBuilder implements VideoCore {
             }
             return value;
         };
+        const laneBounds = lanes.map((lane) =>
+            this.host.drawingBoundsOf?.(lane),
+        );
+        const allDrawings = laneBounds.every((b) => b !== undefined);
+        let halfX = 0;
+        let halfY = 0;
+        for (const bounds of laneBounds) {
+            const [hx, hy] = bounds ?? [5, 5];
+            if (hx > halfX) halfX = hx;
+            if (hy > halfY) halfY = hy;
+        }
+        const defaultXRange: [number, number] = [-halfX, halfX];
+        const defaultYRange: [number, number] = [-halfY, halfY];
+        const fit = fitOf(fn, config?.fit, allDrawings ? 'cover' : 'stretch');
         const scope = this.scopes.push({
+            fit,
             intensity: setting('intensity'),
             lineWidth: setting('lineWidth'),
             persistence: setting('persistence'),
             samples,
             traces,
             upsample: config?.upsample ?? false,
-            xRange: voltRange(fn, 'xRange', config?.xRange),
-            yRange: voltRange(fn, 'yRange', config?.yRange),
+            xRange: voltRange(fn, 'xRange', config?.xRange, defaultXRange),
+            yRange: voltRange(fn, 'yRange', config?.yRange, defaultYRange),
         });
         return this.addNode('scopeXY', {}, { scope: scope - 1 });
     };
@@ -763,14 +779,22 @@ function boundedNumber(
     return value;
 }
 
-/** A `[min, max]` window in volts, [-5, 5] when absent. */
-function voltRange(fn: string, name: string, value: unknown): [number, number] {
-    if (value === undefined) return [-5, 5];
+/** A `[min, max]` window in volts, `fallback` when absent. */
+function voltRange(
+    fn: string,
+    name: string,
+    value: unknown,
+    fallback: [number, number] = [-5, 5],
+): [number, number] {
+    if (value === undefined) return fallback;
     if (
         !Array.isArray(value) ||
         value.length !== 2 ||
-        !value.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
-        value[0] >= value[1]
+        !value.every(
+            (v) => typeof v === 'number' && Number.isFinite(Math.fround(v)),
+        ) ||
+        value[0] >= value[1] ||
+        !Number.isFinite(Math.fround(value[1] - value[0]))
     ) {
         throw new Error(
             `${fn}: ${name} must be [min, max] in volts with min < max, got ${describe(value)}`,

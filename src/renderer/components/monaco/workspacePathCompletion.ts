@@ -10,6 +10,7 @@ import type { IPosition, IRange, editor, languages } from 'monaco-editor';
 import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import type { AssetKind } from '../../../shared/assetFiles';
 import {
+    BUILTIN_DRAWINGS,
     BUILTIN_PREFIX,
     BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
@@ -119,6 +120,7 @@ const ASSET_DETAILS: Record<AssetKind, string> = {
     wav: 'WAV file',
     image: 'Image',
     video: 'Video',
+    drawing: 'SVG drawing',
     syx: 'DX7 voices',
 };
 
@@ -214,6 +216,11 @@ const BUILTIN_SUGGESTIONS: PathSuggestion[] = [
         path,
         kind: 'wav' as const,
         detail: ASSET_DETAILS.wav,
+    })),
+    ...BUILTIN_DRAWINGS.map(({ path }) => ({
+        path,
+        kind: 'drawing' as const,
+        detail: ASSET_DETAILS.drawing,
     })),
     ...BUILTIN_DX7_VOICES.flatMap(({ path, name }) =>
         voiceSuggestions(path, [name]),

@@ -23,6 +23,7 @@ describe('asset kind of a string literal', () => {
         expect(kindAt("$wavetable('c3', '/|')")).toBe('wav');
         expect(kindAt("$grains('c3', 'builtin/|', 5)")).toBe('wav');
         expect(kindAt("$mi.sixOp('c3', '/dx7/|')")).toBe('syx');
+        expect(kindAt("$svg('builtin/|', $ramp('20hz'))")).toBe('drawing');
     });
 
     test('the chain form of a module counts its receiver', () => {

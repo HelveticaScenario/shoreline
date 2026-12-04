@@ -10,6 +10,7 @@ pub mod audio_in;
 pub mod block_input;
 pub mod block_port;
 pub mod bounds;
+pub mod drawing;
 pub mod fm;
 pub mod module_docs;
 pub mod module_state;

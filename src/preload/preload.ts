@@ -181,6 +181,12 @@ export interface ElectronAPI {
             IPCHandlers[typeof IPC_CHANNELS.MIDI_TRY_RECONNECT]
         >;
     };
+    trace: {
+        open: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_OPEN]>;
+        render: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_RENDER]>;
+        close: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_CLOSE]>;
+        frame: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_FRAME]>;
+    };
     // Filesystem operations
     filesystem: {
         selectWorkspace: Promisify<
@@ -504,6 +510,13 @@ const electronAPI: ElectronAPI = {
     onMenuOpenModuleProfile: menuEventHandler(
         MENU_CHANNELS.OPEN_MODULE_PROFILE,
     ),
+
+    trace: {
+        open: (...args) => invokeIPC('TRACE_OPEN', ...args),
+        render: (...args) => invokeIPC('TRACE_RENDER', ...args),
+        close: (...args) => invokeIPC('TRACE_CLOSE', ...args),
+        frame: (...args) => invokeIPC('TRACE_FRAME', ...args),
+    },
 
     // UI operations
     showContextMenu: (options) => invokeIPC('SHOW_CONTEXT_MENU', options),

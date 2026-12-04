@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+    BUILTIN_DRAWINGS,
     BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
     MI_TABLES_INTRO,
@@ -48,6 +49,23 @@ export const BuiltinDocs: React.FC = () => {
                         <code>{sample.path}</code>
                     </h4>
                     <p>{sample.description}</p>
+                </div>
+            ))}
+            <h3>Drawings</h3>
+            <p className="types-intro">
+                SVG line drawings for <code>$svg</code> to trace:
+            </p>
+            <CodeExample
+                code={quote(
+                    `$scopeXY($svg('${BUILTIN_DRAWINGS[0].path}', $ramp('20hz')))`,
+                )}
+            />
+            {BUILTIN_DRAWINGS.map((drawing) => (
+                <div key={drawing.path} className="module-card">
+                    <h4>
+                        <code>{drawing.path}</code>
+                    </h4>
+                    <p>{drawing.description}</p>
                 </div>
             ))}
             <h3>DX7 Voices</h3>

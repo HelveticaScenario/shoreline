@@ -199,6 +199,12 @@ export function deriveLaneCountChecked(
     return deriveResult.laneCount;
 }
 
+/** Resolved SVG drawing: the wire `drawing_ref` plus optional viewBox aspect. */
+export interface ResolvedDrawing {
+    ref: { type: 'drawing_ref'; path: string; mtime: number };
+    aspect?: number;
+}
+
 // Return type for module factories: one output is a collection; several are
 // the root collection with every output by name as `_<name>`.
 type PolyOutput = Collection | CollectionWithRange;
@@ -307,6 +313,13 @@ export class DSLContext {
     ) => {
         throw new Error(`${module}: WAV loading is not available`);
     };
+    private resolveDrawing: (
+        module: string,
+        path: unknown,
+        blend?: boolean,
+    ) => ResolvedDrawing = (module) => {
+        throw new Error(`${module}: drawing loading is not available`);
+    };
     private resolveDx7Voice: (module: string, value: unknown) => unknown = (
         module,
     ) => {
@@ -343,6 +356,21 @@ export class DSLContext {
      */
     setWavResolver(resolve: (module: string, path: unknown) => unknown): void {
         this.resolveWav = resolve;
+    }
+
+    /**
+     * Sets how a drawing param's path becomes the engine's reference;
+     * `module` names the module in errors. `blend` is true when the module
+     * needs pairwise morph tables built for blended playback.
+     */
+    setDrawingResolver(
+        resolve: (
+            module: string,
+            path: unknown,
+            blend?: boolean,
+        ) => ResolvedDrawing,
+    ): void {
+        this.resolveDrawing = resolve;
     }
 
     /**
@@ -411,6 +439,9 @@ export class DSLContext {
         const processed = processModuleSchema(schema);
         const wavParamNames = processed.params
             .filter((p) => p.isWavInput)
+            .map((p) => p.name);
+        const drawingParamNames = processed.params
+            .filter((p) => p.isDrawingInput)
             .map((p) => p.name);
         const dx7VoiceParamNames = processed.params
             .filter((p) => p.isDx7VoiceInput)
@@ -496,6 +527,22 @@ export class DSLContext {
                     params[name] = this.resolveWav(schema.name, params[name]);
                 }
             }
+            let drawingAspect: number | undefined;
+            for (const name of drawingParamNames) {
+                const { ref, aspect } = this.resolveDrawing(
+                    schema.name,
+                    params[name],
+                    params.blend === true,
+                );
+                if (
+                    typeof aspect === 'number' &&
+                    Number.isFinite(aspect) &&
+                    aspect > 0
+                ) {
+                    drawingAspect = aspect;
+                }
+                params[name] = ref;
+            }
             for (const name of dx7VoiceParamNames) {
                 if (!isDx7VoiceRef(params[name])) {
                     params[name] = this.resolveDx7Voice(
@@ -548,6 +595,12 @@ export class DSLContext {
                                       Object.values(params),
                                   );
                     this.builder.setModuleChannels(node.id, channels);
+                    if (drawingParamNames.length > 0) {
+                        this.builder.setDrawingAspect(
+                            node.id,
+                            drawingAspect ?? 1,
+                        );
+                    }
                     // The editor reads the channels of a module its file
                     // decides from these, as only a run can tell them.
                     if (sourceLocation && schema.stereo === 'derived') {

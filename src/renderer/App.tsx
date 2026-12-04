@@ -19,6 +19,7 @@ import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
 import { AppUpdates } from './components/AppUpdates';
+import { TraceTool } from './components/traceTool/TraceTool';
 import { AudioControls } from './components/AudioControls';
 import { AudioDeviceBanner } from './components/AudioDeviceBanner';
 import { AudioPanicDialog } from './components/AudioPanicDialog';
@@ -407,6 +408,7 @@ function App() {
             />
             <SaveConflicts files={files} showError={errors.show} />
             <AppUpdates />
+            <TraceTool />
         </div>
     );
 }

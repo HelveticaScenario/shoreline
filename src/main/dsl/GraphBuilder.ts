@@ -835,6 +835,8 @@ export class GraphBuilder implements ChainHost {
     private rangedPorts = new Set<string>();
     /** Each module's channels as the DSL settles them; unlisted is mono. */
     private moduleChannels = new Map<string, Channels>();
+    /** Aspect ratio (width / height) of each drawing-bearing module (`$svg`). */
+    private moduleDrawingAspect = new Map<string, number>();
     private counters = new Map<string, number>();
     private schemas: ProcessedModuleSchema[] = [];
     private schemaByName = new Map<string, ProcessedModuleSchema>();
@@ -997,6 +999,7 @@ export class GraphBuilder implements ChainHost {
             this.modules.delete(id);
             this.sourceLocationMap.delete(id);
             this.moduleChannels.delete(id);
+            this.moduleDrawingAspect.delete(id);
             for (const port of [...this.rangedPorts]) {
                 if (port.startsWith(`${id}:`)) {
                     this.rangedPorts.delete(port);
@@ -1029,6 +1032,143 @@ export class GraphBuilder implements ChainHost {
     /** Set the channels module `id`'s lane-following outputs carry. */
     setModuleChannels(id: string, channels: Channels): void {
         this.moduleChannels.set(id, channels);
+    }
+
+    /** Record the aspect ratio (width / height) of a drawing module (`$svg`). */
+    setDrawingAspect(id: string, aspect: number): void {
+        if (Number.isFinite(aspect) && aspect > 0) {
+            this.moduleDrawingAspect.set(id, aspect);
+        }
+    }
+
+    /**
+     * Natural voltage half-extents `[halfX, halfY]` (in volts, within ±5 V) of
+     * the `$svg` drawing(s) feeding `lane`, or `undefined` if `lane` is mono or
+     * includes any non-drawing signal. Follows only stereo-preserving audio
+     * inputs and lane indices so modulation cables (FM, cutoff, sidechain,
+     * gain) and sibling polyphonic lanes never misclassify unrelated signals.
+     */
+    drawingBoundsOf(lane: ModuleOutput): [number, number] | undefined {
+        if (this.moduleDrawingAspect.size === 0) return undefined;
+        if (this.channelsOf(lane) === 'mono') return undefined;
+
+        const STEREO_SIGNAL_PARAMS = new Set([
+            'input',
+            'inputs',
+            'value',
+            'a',
+            'b',
+            'buffer',
+        ]);
+        const visiting = new Set<string>();
+
+        const unionBounds = (
+            a: [number, number] | undefined,
+            b: [number, number] | undefined,
+        ): [number, number] | undefined => {
+            if (a === undefined || b === undefined) return undefined;
+            return [Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+        };
+
+        const resolveValue = (
+            value: unknown,
+            laneIndex: number,
+            summing: boolean,
+        ): [number, number] | undefined => {
+            if (Array.isArray(value)) {
+                if (value.length === 0) return undefined;
+                if (summing) {
+                    let acc: [number, number] | undefined;
+                    for (const item of value) {
+                        const b = resolveValue(item, laneIndex, false);
+                        if (b === undefined) return undefined;
+                        acc = acc === undefined ? b : unionBounds(acc, b);
+                    }
+                    return acc;
+                }
+                return resolveValue(
+                    value[laneIndex % value.length],
+                    laneIndex,
+                    false,
+                );
+            }
+            if (isPlainObject(value)) {
+                if (
+                    value.type === 'cable' &&
+                    typeof value.module === 'string'
+                ) {
+                    const targetLane =
+                        typeof value.lane === 'number' ? value.lane : 0;
+                    return resolveNode(value.module, targetLane);
+                }
+                if (
+                    value.type === 'buffer_ref' &&
+                    typeof value.module === 'string'
+                ) {
+                    return resolveNode(value.module, laneIndex);
+                }
+            }
+            return undefined;
+        };
+
+        const resolveNode = (
+            id: string,
+            laneIndex: number,
+        ): [number, number] | undefined => {
+            const key = `${id}:${laneIndex}`;
+            if (visiting.has(key)) return undefined;
+            visiting.add(key);
+            try {
+                const aspect = this.moduleDrawingAspect.get(id);
+                if (aspect !== undefined) {
+                    return aspect >= 1 ? [5, 5 / aspect] : [5 * aspect, 5];
+                }
+                const deferred = this.deferredOutputs.get(id);
+                if (deferred) {
+                    const target = deferred.resolve();
+                    return target
+                        ? resolveNode(target.moduleId, target.lane)
+                        : undefined;
+                }
+                const spec = this.modules.get(id);
+                if (!spec) return undefined;
+                const schema = this.schemaByName.get(spec.moduleType);
+                if (
+                    !schema ||
+                    schema.stereo === 'mono' ||
+                    spec.moduleType === '$stereo' ||
+                    spec.moduleType === '$fromMidSide' ||
+                    spec.moduleType === '$stereoFold'
+                ) {
+                    return undefined;
+                }
+                let acc: [number, number] | undefined;
+                for (const p of schema.params) {
+                    if (
+                        !(p.name in spec.params) ||
+                        (!STEREO_SIGNAL_PARAMS.has(p.name) &&
+                            p.kind !== 'buffer')
+                    ) {
+                        continue;
+                    }
+                    const b = resolveValue(
+                        spec.params[p.name],
+                        laneIndex,
+                        p.name === 'inputs' ||
+                            p.kind === 'signalArray' ||
+                            Boolean(p.isLaneSumInput) ||
+                            spec.moduleType === '$setLanes',
+                    );
+                    if (b === undefined) return undefined;
+                    acc = acc === undefined ? b : unionBounds(acc, b);
+                }
+                return acc;
+            } finally {
+                visiting.delete(key);
+            }
+        };
+
+        return resolveNode(lane.moduleId, lane.lane);
     }
 
     /** The channels each lane of output `port` of module `id` carries. */

@@ -16,6 +16,7 @@ import { BUILTIN_DX7_VOICES } from '../../../shared/builtinDx7';
 import {
     BUILTIN_PREFIX,
     BUILTIN_SAMPLES,
+    BUILTIN_DRAWINGS,
     BUILTIN_WAVETABLES,
 } from '../../../shared/builtinAssets';
 
@@ -388,6 +389,7 @@ describe('workspace path completion', () => {
         const builtins = [
             ...BUILTIN_WAVETABLES,
             ...BUILTIN_SAMPLES,
+            ...BUILTIN_DRAWINGS,
             ...BUILTIN_DX7_VOICES,
         ].map((a) => `'${a.path}'`);
         for (const typed of ['b', 'builtin', 'builtin/', 'builtin/tables/be']) {
@@ -446,6 +448,14 @@ describe('workspace path completion', () => {
             [...BUILTIN_WAVETABLES, ...BUILTIN_SAMPLES].map(
                 (a) => `'${a.path}'`,
             ),
+        );
+        const drawings = await complete(
+            "$svg('builtin/', $ramp('20hz'))",
+            15,
+            'drawing',
+        );
+        expect(drawings?.suggestions.map((s) => s.insertText)).toEqual(
+            BUILTIN_DRAWINGS.map((a) => `'${a.path}'`),
         );
     });
 
