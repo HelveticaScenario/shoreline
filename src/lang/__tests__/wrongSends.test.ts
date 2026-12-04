@@ -29,18 +29,22 @@ function placed(line: string, at: string) {
 
 const lead = (sends: string) => `lead: $saw(1).track({ sends: ${sends} })`;
 
-/** What is blamed for an error at `at` in the `sends` option `sends`. */
+/** What is blamed for an error at `at` in the `sends` option `sends`, each
+ *  part apart by a comma. */
 function blamed(sends: string, at = 'sends', before = ''): string | null {
     const line = `${before}${lead(sends)}`;
     const { place, reader, source } = placed(line, at);
-    const blame = place && reader.blame(place);
-    if (!blame) {
+    const blames = place ? reader.blame(place) : [];
+    if (blames.length === 0) {
         return null;
     }
-    const { end, isLevel, isVague, start } = blame;
-    return [source.slice(start, end), isLevel && 'level', isVague && 'vague']
-        .filter(Boolean)
-        .join(' ');
+    return blames
+        .map(({ end, isLevel, isVague, start }) =>
+            [source.slice(start, end), isLevel && 'level', isVague && 'vague']
+                .filter(Boolean)
+                .join(' '),
+        )
+        .join(', ');
 }
 
 describe('where an error stands in a sends option', () => {
@@ -83,6 +87,8 @@ describe('what is blamed for an error on the option', () => {
         ['[[bus, kick]]', 'kick level'],
         ['[[bus]]', '[bus]'],
         ['[[bus, 1, 2]]', '[bus, 1, 2]'],
+        ['[kick, drums]', 'kick, drums level'],
+        ['[[kick, 2], bus, [bus2, kick], 3]', 'kick, kick level, 3'],
     ])('%s blames %s', (sends, blame) => {
         expect(blamed(sends)).toBe(blame);
     });
@@ -103,10 +109,12 @@ describe('what is blamed for an error on the option', () => {
 
 describe('what is blamed for an error on a part', () => {
     test.each([
-        // The wrong part inside it.
-        ['[[kick, 2], drums]', '[kick, 2]', 'kick'],
-        // Another wrong part, when the one tsc names is right.
+        // The wrong part inside it, and every other.
+        ['[[kick, 2], drums]', '[kick, 2]', 'kick, drums'],
+        ['[[kick, 2], drums]', 'drums', 'kick, drums'],
+        // The wrong parts, when the one tsc names is right.
         ['[bus, bus2, kick]', 'bus', 'kick'],
+        ['[kick, bus, 2]', 'bus', 'kick, 2'],
         // All of the option, when no part is known to be wrong.
         ['[bus, other]', 'bus', '[bus, other] vague'],
         // Nothing beside a part that may be wrong itself.

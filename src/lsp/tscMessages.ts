@@ -139,20 +139,21 @@ export class TscRewording {
         );
     }
 
-    /** What `item`, which is at `span`, says, and where. */
-    reword(item: Diagnostic, span: SourceSpan): Reworded {
+    /** What `item`, which is at `span`, says, and where: an item about a
+     *  `sends` option says it of each wrong part. */
+    reword(item: Diagnostic, span: SourceSpan): Reworded[] {
         const said =
             typeof item.message === 'string'
                 ? item.message
                 : item.message.value;
-        const reworded = this.inShorelineWords(
-            { code: item.code, message: said },
-            span,
-        );
-        return {
-            ...reworded,
-            message: withoutGeneratedNames(reworded.message, this.doc),
-        };
+        const code = item.code;
+        const reworded = MISMATCH_CODES.has(code)
+            ? (this.rewordMismatch(said, span) ?? [{ message: said, span }])
+            : [this.inShorelineWords({ code, message: said }, span)];
+        return reworded.map((one) => ({
+            ...one,
+            message: withoutGeneratedNames(one.message, this.doc),
+        }));
     }
 
     private inShorelineWords(
@@ -164,9 +165,6 @@ export class TscRewording {
             return name && this.doc.scopes.resolve(name)?.kind === 'track'
                 ? { message: `Cannot assign to track '${name.name}'.`, span }
                 : { message, span };
-        }
-        if (MISMATCH_CODES.has(code)) {
-            return this.rewordMismatch(message, span) ?? { message, span };
         }
         // The name is the variable holding the track's value, which the
         // message then calls by the track's name.
@@ -202,7 +200,10 @@ export class TscRewording {
             ?.some((name) => this.patchTypes.has(name));
     }
 
-    private rewordMismatch(message: string, span: SourceSpan): Reworded | null {
+    private rewordMismatch(
+        message: string,
+        span: SourceSpan,
+    ): Reworded[] | null {
         const all = readMismatches(message);
         const known = all.filter(({ source, target }) =>
             this.isOfLib(`${source} ${target}`),
@@ -216,21 +217,25 @@ export class TscRewording {
             (isEntry && wantsBus) ||
             (place && isBusSignal && this.sends.isMistaken(place))
         ) {
-            const wrong = place && this.sends.blame(place);
-            const isLevel = wrong
-                ? wrong.isLevel
-                : known.some(({ target }) => target === 'SendLevel');
-            return {
-                isVague: wrong?.isVague,
+            const wrong = place ? this.sends.blame(place) : [];
+            const wantsLevel = known.some(
+                ({ target }) => target === 'SendLevel',
+            );
+            const blamed =
+                wrong.length > 0
+                    ? wrong
+                    : [{ ...span, isLevel: wantsLevel, isVague: false }];
+            return blamed.map(({ end, isLevel, isVague, start }) => ({
+                isVague,
                 message: isLevel ? SEND_LEVEL_MESSAGE : SENDS_MESSAGE,
-                span: wrong ?? span,
-            };
+                span: { end, start },
+            }));
         }
         if (isBusSignal) {
-            return { message: BUS_AS_SIGNAL_MESSAGE, span };
+            return [{ message: BUS_AS_SIGNAL_MESSAGE, span }];
         }
         return wantsBus
-            ? { message: `This is not a bus. ${ABOUT_BUSES}`, span }
+            ? [{ message: `This is not a bus. ${ABOUT_BUSES}`, span }]
             : null;
     }
 }

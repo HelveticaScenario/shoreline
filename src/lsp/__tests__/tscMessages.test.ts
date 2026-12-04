@@ -189,6 +189,41 @@ test.each<[name: string, patch: string, text: string, message: string]>([
     },
 );
 
+test.each<[patch: string, errors: [text: string, message: string][]]>([
+    [
+        'a: $saw(1)\nb: $saw(2)\nverb: $bus()\nlead: $sine(2).track({ sends: [verb, a, b] })',
+        [
+            ['a', SENDS],
+            ['b', SENDS],
+        ],
+    ],
+    [
+        'a: $saw(1)\nb: $saw(2)\nverb: $bus()\nlead: $sine(2).track({ sends: [[a, 1], [b, 2]] })',
+        [
+            ['a', SENDS],
+            ['b', SENDS],
+        ],
+    ],
+    [
+        'a: $saw(1)\nverb: $bus()\nlead: $sine(2).track({ sends: [[a, 1], [verb, verb]] })',
+        [
+            ['a', SENDS],
+            ['verb', SEND_LEVEL],
+        ],
+    ],
+    [
+        'a: $saw(1)\nb: $saw(2)\nlead: $sine(2).track({ sends: [a, b] })',
+        [
+            ['a', SENDS],
+            ['b', SEND_LEVEL],
+        ],
+    ],
+])('every wrong send in %j is told at once', async (patch, errors) => {
+    expect((await errorsIn(patch)).map(([, ...error]) => error)).toEqual(
+        errors,
+    );
+});
+
 test('the level of a later send is on the level, not on the bus', async () => {
     const [error] = await diagnosticsFor(
         'verb: $bus()\nlead: $sine(1).track({ sends: [[verb, 1], [verb, verb]] })',

@@ -68,28 +68,31 @@ export class SendsReader {
     ) {}
 
     /**
-     * What to blame for an error at `place`, or null for the place itself. tsc
-     * reports some wrong sends on the option's name or on a correct entry.
+     * What to blame for an error at `place`: every wrong part of its option,
+     * or none for the place itself. tsc reports a wrong send on the option's
+     * name or on a correct entry, and only the first of several.
      */
-    blame({ part, value }: SendsPlace): Blame | null {
+    blame({ part, value }: SendsPlace): Blame[] {
         const wrong = this.wrongParts(value);
-        const inPart = wrong.find(
+        const isInPart = wrong.some(
             (span) => part === null || containsSpan(part, span),
         );
-        if (inPart) {
-            return { ...inPart, isVague: false };
+        if (
+            !isInPart &&
+            (part === null || (!entriesOf(part) && !this.isBus(part)))
+        ) {
+            return [];
         }
-        if (part === null || (!entriesOf(part) && !this.isBus(part))) {
-            return null;
-        }
-        return wrong[0]
-            ? { ...wrong[0], isVague: false }
-            : {
-                  end: value.end,
-                  isLevel: false,
-                  isVague: true,
-                  start: value.start,
-              };
+        return wrong.length > 0
+            ? wrong.map((span) => ({ ...span, isVague: false }))
+            : [
+                  {
+                      end: value.end,
+                      isLevel: false,
+                      isVague: true,
+                      start: value.start,
+                  },
+              ];
     }
 
     /**

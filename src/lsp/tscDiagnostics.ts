@@ -110,24 +110,33 @@ export class TscDiagnosticReader {
         ) {
             return [];
         }
-        const found = items.flatMap((item) => this.readOne(item) ?? []);
+        const found = items.flatMap((item) => this.readOne(item));
         return found
             .filter(
-                ({ isVague, span }) =>
-                    !isVague ||
-                    !found.some(
-                        (other) =>
-                            !other.isVague &&
-                            other.item.severity === DiagnosticSeverity.Error &&
-                            containsSpan(span, other.span),
-                    ),
+                ({ isVague, item, span }, i) =>
+                    // Two items of tsc's can stand for one mistake.
+                    !found
+                        .slice(0, i)
+                        .some(
+                            (earlier) =>
+                                isSameSpan(earlier.span, span) &&
+                                earlier.item.message === item.message,
+                        ) &&
+                    (!isVague ||
+                        !found.some(
+                            (other) =>
+                                !other.isVague &&
+                                other.item.severity ===
+                                    DiagnosticSeverity.Error &&
+                                containsSpan(span, other.span),
+                        )),
             )
             .map(({ item }) => item);
     }
 
-    private readOne(item: Diagnostic): ReadError | null {
+    private readOne(item: Diagnostic): ReadError[] {
         if (this.isUnsaid(item)) {
-            return null;
+            return [];
         }
         const span = this.locate(item);
         if (
@@ -136,23 +145,25 @@ export class TscDiagnosticReader {
             this.isRepeated(item, span) ||
             this.takenNames.isUsedAt(span)
         ) {
-            return null;
+            return [];
         }
         const { doc } = this;
-        const said = this.rewording.reword(item, span);
         const { relatedInformation, ...rest } = item;
         const related = this.readRelated(relatedInformation ?? []);
-        const { isVague = false, message, span: at } = said;
-        return {
-            isVague,
-            item: {
-                ...rest,
-                message,
-                range: rangeFromOffsets(doc.lines, at),
-                ...(related.length > 0 ? { relatedInformation: related } : {}),
-            },
-            span: at,
-        };
+        return this.rewording
+            .reword(item, span)
+            .map(({ isVague = false, message, span: at }) => ({
+                isVague,
+                item: {
+                    ...rest,
+                    message,
+                    range: rangeFromOffsets(doc.lines, at),
+                    ...(related.length > 0
+                        ? { relatedInformation: related }
+                        : {}),
+                },
+                span: at,
+            }));
     }
 
     /**
