@@ -157,8 +157,7 @@ describe('state', () => {
             expect.any(Error),
         );
         expect(statuses.at(-1)).toMatchObject({
-            declarationsWarning:
-                "The DSL's types could not be rebuilt, so patches are checked against the last ones that worked.",
+            declarations: 'stale',
             server: 'ready',
         });
     });
@@ -169,13 +168,13 @@ describe('state', () => {
             throw new Error('no declarations');
         });
         latest().ready();
-        expect(statuses.at(-1)!.declarationsWarning).toBeDefined();
+        expect(statuses.at(-1)!.declarations).toBe('missing');
         declareWith(() => DECLARATIONS);
         latest().crash();
         vi.advanceTimersByTime(100);
         latest().ready();
         expect(statuses.at(-1)).toMatchObject({ server: 'ready' });
-        expect(statuses.at(-1)!.declarationsWarning).toBeUndefined();
+        expect(statuses.at(-1)!.declarations).toBeUndefined();
     });
 
     test('a server with no declarations at all still starts', () => {
@@ -186,9 +185,7 @@ describe('state', () => {
         latest().start();
         expect(server()).toBe('ready');
         expect(latest().of('declarationsUpdated')).toEqual([]);
-        expect(supervisor.status.declarationsWarning).toBe(
-            "The DSL's types could not be made, so patches are checked without them.",
-        );
+        expect(supervisor.status.declarations).toBe('missing');
     });
 });
 

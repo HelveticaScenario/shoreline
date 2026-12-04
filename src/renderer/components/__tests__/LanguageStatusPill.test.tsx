@@ -136,42 +136,50 @@ test.each<
     },
 );
 
-describe('when the DSL types could not be rebuilt', () => {
-    const WARNING =
-        "The DSL's types could not be rebuilt, so patches are checked against the last ones that worked.";
+describe('when the DSL types could not be made', () => {
     const warn = (
-        server: LanguageStatus['server'],
-        typeChecker: LanguageStatus['typeChecker'],
+        declarations: LanguageStatus['declarations'],
+        typeChecker: LanguageStatus['typeChecker'] = 'ready',
         message?: string,
     ) =>
         act(() => {
             for (const listener of api.listeners) {
                 listener({
-                    declarationsWarning: WARNING,
+                    declarations,
                     message,
-                    server,
+                    server: 'ready',
                     typeChecker,
                 });
             }
         });
 
-    test('says so while all else works', () => {
-        warn('ready', 'ready');
+    test('says the types may be out of date while the last ones are used', () => {
+        warn('stale');
         expect(shown()).toEqual({
             retry: false,
             role: 'status',
             text: 'Types may be out of date',
-            title: WARNING,
+            title: "The DSL's types could not be rebuilt, so patches are checked against the last ones that worked.",
+        });
+    });
+
+    test('says the types are unavailable when none were ever made', () => {
+        warn('missing');
+        expect(shown()).toEqual({
+            retry: false,
+            role: 'status',
+            text: 'Types are unavailable',
+            title: "The DSL's types could not be made, so patches are checked without them.",
         });
     });
 
     test('a stopped service says so first', () => {
-        warn('ready', 'paused', 'The type checker keeps crashing.');
+        warn('stale', 'paused', 'The type checker keeps crashing.');
         expect(shown()).toMatchObject({ text: 'Type checking paused' });
     });
 
     test('the notice clears once the types are made again', () => {
-        warn('ready', 'ready');
+        warn('stale');
         report('ready', 'ready');
         expect(notice()).toBeNull();
     });

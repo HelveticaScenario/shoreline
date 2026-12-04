@@ -45,6 +45,9 @@ export interface LanguageStatus {
     server: 'starting' | 'ready' | 'restarting' | 'failed';
     typeChecker: TypeCheckerState;
     message?: string;
-    /** Why the DSL's types may be out of date: making them failed. */
-    declarationsWarning?: string;
+    /**
+     * Set while making the DSL's types fails: `stale` when patches are checked
+     * against the last ones that were made, `missing` when none ever were.
+     */
+    declarations?: 'stale' | 'missing';
 }

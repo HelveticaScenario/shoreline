@@ -957,13 +957,6 @@ registerIPCHandler('GET_SCHEMAS', () => schemas);
 registerIPCHandler('SYPHON_TOGGLE', () => toggleSyphonPublish());
 registerIPCHandler('SYPHON_IS_SUPPORTED', () => SyphonBridge.supported);
 
-// DSL declarations - cached since schemas don't change at runtime
-let cachedDeclarations: ReturnType<typeof buildDeclarations> | null = null;
-function getDeclarations() {
-    cachedDeclarations ??= buildDeclarations(schemas);
-    return cachedDeclarations;
-}
-
 function sendLanguageStatus(status: LanguageStatus) {
     if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC_CHANNELS.LANGUAGE_STATUS, status);
@@ -971,7 +964,7 @@ function sendLanguageStatus(status: LanguageStatus) {
 }
 
 const lspSupervisor = new LspSupervisor({
-    getDeclarations: () => ({ ...getDeclarations(), schemas }),
+    getDeclarations: () => ({ ...buildDeclarations(schemas), schemas }),
     onStatus: sendLanguageStatus,
 });
 lspSupervisor.updateSettings(configStore.load().prettier ?? {});

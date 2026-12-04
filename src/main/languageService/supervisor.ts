@@ -70,7 +70,7 @@ export class LspSupervisor {
     private serverMessage: string | undefined;
     private typeChecker: TypeCheckerState = 'starting';
     private typeCheckerMessage: string | undefined;
-    private declarationsWarning: string | undefined;
+    private declarations: LanguageStatus['declarations'];
     private lastStatus: LanguageStatus | null = null;
 
     /** The last message of each kind of state, which every new server gets. */
@@ -92,7 +92,7 @@ export class LspSupervisor {
 
     get status(): LanguageStatus {
         return {
-            declarationsWarning: this.declarationsWarning,
+            declarations: this.declarations,
             message: this.serverMessage ?? this.typeCheckerMessage,
             server: this.server,
             typeChecker: this.typeChecker,
@@ -357,7 +357,7 @@ export class LspSupervisor {
                 ...declarations,
                 type: 'declarationsUpdated',
             });
-            this.declarationsWarning = undefined;
+            this.declarations = undefined;
         } catch (error) {
             const kept = this.remembered.has('declarations');
             console.warn(
@@ -368,9 +368,7 @@ export class LspSupervisor {
                 }:`,
                 error,
             );
-            this.declarationsWarning = kept
-                ? "The DSL's types could not be rebuilt, so patches are checked against the last ones that worked."
-                : "The DSL's types could not be made, so patches are checked without them.";
+            this.declarations = kept ? 'stale' : 'missing';
         }
     }
 
