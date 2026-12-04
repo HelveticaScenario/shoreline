@@ -175,8 +175,7 @@ describe('track labels in the editor', () => {
             await labelErrors(`
 verb: $bus((mix) => mix.plate().wet(2)).track({ gain: 3 })
 echo: $bus((mix) => mix.mi.chorus().delay(0.25))
-const b = $bus((mix) => mix.pipe((s) => s.lpf('c5')))
-room: b
+room: $bus((mix) => mix.pipe((s) => s.lpf('c5')))
 kick: $sine('c1')
 bass: $saw('c2').amp(kick.active).track({ sends: [verb, 2] })
 lead: $saw('c3').track({ pan: kick.panning, sends: [verb, [echo, 2], room] }).scope()
@@ -272,7 +271,6 @@ a: $saw('c3').track({ sends: [verb, kick] })
         expect(
             await labelErrors(`
 const b = $bus()
-verb: b
 lead: $saw('c3').track({ sends: b })
 `),
         ).toHaveLength(1);

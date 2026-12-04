@@ -6,6 +6,7 @@ import {
     nameAt,
     sendsPlaceAt,
     SendsReader,
+    SL_UNMIXED_TYPE,
     trackOfValueName,
     type SourceSpan,
     type TrackKind,
@@ -13,8 +14,6 @@ import {
 import type { OpenDocumentState } from './documentStore';
 
 const CANNOT_ASSIGN_TO_CONSTANT = 2588;
-/** That a name is in its own initializer: a track's value, which reads itself. */
-export const SELF_TYPED_CODE = 7022;
 
 /** "Not assignable" and "missing properties", of values and arguments. */
 const MISMATCH_CODES: ReadonlySet<unknown> = new Set([
@@ -27,8 +26,19 @@ const SEND_LEVEL_MESSAGE = `${SENDS_MESSAGE} To set a send's level from a track,
 const BUS_AUDIO_MESSAGE =
     "A bus's audio is processed only on its own track, in the function given to its $bus.";
 const BUS_AS_SIGNAL_MESSAGE = `A bus track's name is not a signal. ${BUS_AUDIO_MESSAGE}`;
-const SELF_TYPED_HELP =
-    'Start it from something whose type is written: a function with a return type, as in `function voice(x): Collection`, or a const with a type, as in `const v: Collection = …`.';
+/** What a track whose value is a bus or group, not written as one, says. */
+const UNWRITTEN_MIXERS: ReadonlyMap<string, string> = new Map(
+    [
+        ['Bus', 'bus', '$bus'],
+        ['Group', 'group', '$group'],
+    ].flatMap(([type, kind, global]) => {
+        const message = `A ${kind} track's value is written as ${global}(…) itself, not held in a name or returned by a function.`;
+        return [
+            [type, message],
+            [`Track<${type}>`, message],
+        ];
+    }),
+);
 
 /** Where the type arguments that start at `open` end. */
 function endOfTypeArguments(text: string, open: number): number {
@@ -165,16 +175,6 @@ export class TscRewording {
                 ? { message: `Cannot assign to track '${name.name}'.`, span }
                 : { message, span };
         }
-        // The name is the variable holding the track's value, which the
-        // message then calls by the track's name.
-        const selfTyped =
-            code === SELF_TYPED_CODE && /^'([\w$]+)'/.exec(message);
-        if (selfTyped) {
-            return {
-                message: `The type of track '${selfTyped[1]}' depends on itself. ${SELF_TYPED_HELP}`,
-                span,
-            };
-        }
         if (
             this.isOfLib('BusTrackOptions') &&
             /'sends' does not exist in type 'BusTrackOptions'/.test(message)
@@ -204,6 +204,12 @@ export class TscRewording {
         span: SourceSpan,
     ): Reworded[] | null {
         const all = readMismatches(message);
+        const unwritten =
+            all[0]?.target === SL_UNMIXED_TYPE &&
+            UNWRITTEN_MIXERS.get(all[0].source);
+        if (unwritten) {
+            return [{ message: unwritten, span }];
+        }
         const known = all.filter(({ source, target }) =>
             this.isOfLib(`${source} ${target}`),
         );

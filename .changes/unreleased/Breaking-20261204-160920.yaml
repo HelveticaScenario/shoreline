@@ -1,6 +1,6 @@
 kind: Breaking
 body: |-
-    A bus or group takes its processing as a function: `$bus` and `$group` pass it their mix and play what it returns. They are no longer signals, so effects no longer chain onto them:
+    A bus or group takes its processing as a function: `$bus` and `$group` pass it their mix and play what it returns. They are no longer signals, so effects no longer chain onto them, and a bus or group track's value is written as `$bus(…)` or `$group(…)` itself, not held in a const first:
 
     ```js
     // before

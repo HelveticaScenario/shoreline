@@ -11,15 +11,15 @@ describe('the text a patch is lowered to', () => {
 
           const __sl_t0 = __sl_track(0, $tr909.kick($\`0 0 0 <0!3 [0 0]>\`));
           let seq; void sc; const __sl_t1 = __sl_track(1, $saw((seq = __sl_bind($\`<0 4 9 2>\`.scale(KEY(1))))).amp($perc(seq)));
-          const __sl_t2 = __sl_track(2, $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 }));
-          const __sl_t3 = __sl_track(3, $bus((mix) => mix.plate()));
+          const __sl_t2 = __sl_mixer(2, $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 }));
+          const __sl_t3 = __sl_mixer(3, $bus((mix) => mix.plate()));
           const __sl_t4 = __sl_track(4, $sine(seq).track({ sends: [verb, 2] }));
           export {};
-          declare const kick: __SlTap<__SlTrack>;
-          declare const bass: __SlTap<__SlTrack>;
-          declare const sc: __SlTap<__SlReturn<__SlMember<__SlGroup, "track">>>;
-          declare const verb: __SlTap<__SlBus>;
-          declare const lead: __SlTap<__SlTrack>;
+          declare const kick: __SlTrackTap;
+          declare const bass: __SlTrackTap;
+          declare const sc: __SlGroupTap;
+          declare const verb: __SlBusTap;
+          declare const lead: __SlTrackTap;
 
           --- runtime
           const KEY = (octave?: number) => \`a\${octave}(dorian)\`
@@ -52,9 +52,9 @@ describe('the text a patch is lowered to', () => {
           const __sl_t2 = __sl_track(2,
             $saw(2));
           export {};
-          declare const bass: __SlTap<__SlTrack>;
-          declare const lead: __SlTap<__SlTrack>;
-          declare const drums: __SlTap<__SlTrack>;
+          declare const bass: __SlTrackTap;
+          declare const lead: __SlTrackTap;
+          declare const drums: __SlTrackTap;
 
           --- runtime
           const __sl_t0 = __sl_track(0, $saw(1));
@@ -79,39 +79,12 @@ describe('the text a patch is lowered to', () => {
           // @ts-ignore
           let q; const __sl_t0 = __sl_track(0, $sine((q = __sl_bind(1))));
           export {};
-          declare const bass: __SlTap<__SlTrack>;
+          declare const bass: __SlTrackTap;
 
           --- runtime
           // @ts-nocheck
           // @ts-ignore
           let q; const __sl_t0 = __sl_track(0, $sine((q = 1)));
-          "
-        `);
-    });
-
-    test('calls of tracks in a list', () => {
-        expect(
-            bothModes(
-                [
-                    'a: $saw(1).amp(b)',
-                    'a.scope(), b.amp(1).scope(), b.scope()',
-                    'b: $saw(2)',
-                ].join('\n'),
-            ),
-        ).toMatchInlineSnapshot(`
-          "
-          --- check
-          const __sl_t0 = __sl_track(0, $saw(1).amp(b));
-          void a.scope(), b.amp(1).scope(), (b.scope())
-          const __sl_t1 = __sl_track(1, $saw(2));
-          export {};
-          declare const a: __SlTap<__SlTrack>;
-          declare const b: __SlTap<__SlTrack>;
-
-          --- runtime
-          const __sl_t0 = __sl_track(0, $saw(1).amp(b));
-          a.scope(), b.amp(1).scope(), b.scope()
-          const __sl_t1 = __sl_track(1, $saw(2));
           "
         `);
     });
@@ -134,8 +107,8 @@ describe('the text a patch is lowered to', () => {
           // hi
           ));const __sl_t1 = __sl_track(1, $sine(seq).amp(bass));
           export {};
-          declare const bass: __SlTap<__SlTrack>;
-          declare const lead: __SlTap<__SlTrack>;
+          declare const bass: __SlTrackTap;
+          declare const lead: __SlTrackTap;
 
           --- runtime
           let seq; const __sl_t0 = __sl_track(0, $saw(seq = $\`c e\`).am(
@@ -155,8 +128,8 @@ describe('the text a patch is lowered to', () => {
               ));const __sl_t1 = __sl_track(1, $saw(\`a \${b
               }\`));
               export {};
-              declare const bass: __SlTap<__SlTrack>;
-              declare const lead: __SlTap<__SlTrack>;
+              declare const bass: __SlTrackTap;
+              declare const lead: __SlTrackTap;
 
               --- runtime
               const __sl_t0 = __sl_track(0, $noise('pi

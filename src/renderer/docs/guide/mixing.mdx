@@ -24,7 +24,8 @@ lead: $saw('c4:m7').lpf('c6').track({ gain: 4, pan: -2, spread: 3 })
 
 A bus is a track that other tracks send to, which is how several of them
 share one effect. `$bus` takes a function that gets the mix of everything sent
-to the bus and returns what its track plays. To feed a bus from a track, list
+to the bus and returns what its track plays. A bus track's value is written as
+`$bus(…)` itself, or `$bus(…).track(…)`, never held in a const first. To feed a bus from a track, list
 the bus in that track's `sends`, either alone or with a level, where 5 is full:
 
 ```js
@@ -37,7 +38,8 @@ keys: $saw('c4:M7').lpf('c5').track({ sends: verb })
 
 A track labelled `name$group` plays into the group track `group` instead of
 going to the outputs. The group mixes its tracks together, and the function
-given to `$group` processes that mix like any other signal:
+given to `$group` processes that mix like any other signal. As with a bus, the
+group track's value is written as `$group(…)` itself:
 
 ```js
 kick$drums: $tr808.kick($`c ~ c ~`)

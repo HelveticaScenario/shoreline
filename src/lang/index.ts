@@ -18,6 +18,7 @@ export {
     GENERATED_NAMES,
     GENERATED_WORDS,
     isGeneratedName,
+    SL_UNMIXED_TYPE,
     trackOfValueName,
     trackValueName,
 } from './spanEmitter';

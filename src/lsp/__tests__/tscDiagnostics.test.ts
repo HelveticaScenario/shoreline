@@ -156,7 +156,7 @@ describe('tags and links', () => {
 });
 
 describe('what tsc says of lowered code', () => {
-    const TEXT = 'a: $saw(1)\nb: [$sine(a)][0]';
+    const TEXT = 'a: $saw(1)\nb: $bus()';
     const URI = 'file:///lowered.sl';
 
     function open(): OpenDocumentState {
@@ -189,8 +189,8 @@ describe('what tsc says of lowered code', () => {
 
     test.each([
         ['in a track call', 'const __sl_t1', 1],
-        ['in the type of the first name', '__SlTap<', 0],
-        ['in the type of the second name', '() => typeof __sl_t1', 1],
+        ['in the type of the first name', '__SlTrackTap', 0],
+        ['in the type of the second name', '__SlBusTap', 1],
     ])('is an error on the label when %s', (_, at, line) => {
         expect(read(at)).toEqual([line, 0, 1, 'wrong']);
     });
@@ -235,19 +235,12 @@ describe('what tsc says of lowered code', () => {
     });
 
     test.each([
+        ["Type '__SlTrackTap' is wrong.", "Type 'TrackTap' is wrong."],
+        ["'__sl_t1' is used in '__SlBusTap'", "'b' is used in 'BusTap'"],
+        ['__sl_track, __sl_mixer and __sl_bind', 'track, track and :='],
         [
-            "Type '__SlTap<__SlReturn<() => typeof __sl_t0>>' is wrong.",
-            "Type 'TrackTap' is wrong.",
-        ],
-        [
-            "'__sl_t1' is used in '__SlTap<typeof __sl_t1>'",
-            "'b' is used in 'TrackTap'",
-        ],
-        ['__sl_track and __sl_bind', 'track and :='],
-        ['__SlBus<A<B>, C>[] | __SlGroup<(x: A) => B>', 'Bus[] | Group'],
-        [
-            "'__SlMember<__SlTrack, \"x\">' of '__SlReturn'",
-            "'Collection' of 'Collection'",
+            '__SlUnmixed<A<B>, C>[] | __SlGroupTap<(x: A) => B>',
+            'Collection[] | GroupTap',
         ],
     ])('names nothing generated in %s', (message, expected) => {
         const said = read('$saw', { message })?.[3];

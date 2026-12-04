@@ -7,15 +7,18 @@ import {
 import { NAME_PART } from './nodeQueries';
 
 export const SL_TRACK_FN = '__sl_track';
+/** Takes the value of a bus or group track, for the checker. */
+export const SL_MIXER_FN = '__sl_mixer';
 /** Names the type of an inline binding's value, keeping literal types. */
 export const SL_BIND_FN = '__sl_bind';
-export const SL_TAP_TYPE = '__SlTap';
-/** The value a track of each kind has at the least. */
-export const SL_BUS_TYPE = '__SlBus';
-export const SL_GROUP_TYPE = '__SlGroup';
-export const SL_TRACK_TYPE = '__SlTrack';
-export const SL_RETURN_TYPE = '__SlReturn';
-export const SL_MEMBER_TYPE = '__SlMember';
+/** The type of the name of each kind of track, whatever a patch declares. */
+export const SL_TAP_TYPES = {
+    bus: '__SlBusTap',
+    group: '__SlGroupTap',
+    track: '__SlTrackTap',
+} as const;
+/** What a plain track's value is wanted as, where it is a bus or a group. */
+export const SL_UNMIXED_TYPE = '__SlUnmixed';
 
 const GENERATED_VALUE_NAME = /^__sl_/;
 const GENERATED_NAME = /^__(?:sl_|Sl)/;
@@ -23,13 +26,12 @@ const TRACK_VALUE_NAME = /^__sl_t(\d+)$/;
 
 /** What the generated names are to a patch. */
 export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
-    [SL_BUS_TYPE, 'Bus'],
-    [SL_GROUP_TYPE, 'Group'],
-    [SL_MEMBER_TYPE, 'Collection'],
-    [SL_RETURN_TYPE, 'Collection'],
-    [SL_TAP_TYPE, 'TrackTap'],
-    [SL_TRACK_TYPE, 'Collection'],
+    [SL_TAP_TYPES.bus, 'BusTap'],
+    [SL_TAP_TYPES.group, 'GroupTap'],
+    [SL_TAP_TYPES.track, 'TrackTap'],
+    [SL_UNMIXED_TYPE, 'Collection'],
     [SL_BIND_FN, ':='],
+    [SL_MIXER_FN, 'track'],
     [SL_TRACK_FN, 'track'],
 ]);
 
@@ -63,8 +65,21 @@ export function isGeneratedName(name: string): boolean {
  */
 export const SHORELINE_PRELUDE_DTS = `export {};
 declare global {
+    /**
+     * A bus or a group is the value of a track only where it is written as
+     * \`$bus(…)\` or \`$group(…)\`, which ${SL_MIXER_FN} takes.
+     * @internal
+     */
+    function ${SL_TRACK_FN}<T>(
+        index: number,
+        value: 0 extends 1 & T
+            ? T
+            : [T] extends [Bus | Group | Track<Bus> | Track<Group>]
+              ? ${SL_UNMIXED_TYPE}
+              : T,
+    ): T;
     /** @internal */
-    function ${SL_TRACK_FN}<T>(index: number, value: T): T;
+    function ${SL_MIXER_FN}<T>(index: number, value: T): T;
     /** @internal */
     function ${SL_BIND_FN}<
         T extends
@@ -72,28 +87,14 @@ declare global {
     >(value: T): T;
     /** @internal */
     function ${SL_BIND_FN}<T>(value: T): T;
-    /**
-     * A value with an error in it is of any type. Only in a tuple does it leave
-     * the track its own type.
-     * @internal
-     */
-    type ${SL_TAP_TYPE}<T> = [unknown] extends [T]
-        ? TrackTap
-        : [T] extends [Bus | Track<Bus>]
-          ? BusTap
-          : [T] extends [Group | Track<Group>]
-            ? GroupTap
-            : TrackTap;
     /** @internal */
-    type ${SL_BUS_TYPE} = Bus;
+    interface ${SL_UNMIXED_TYPE} extends Collection {}
     /** @internal */
-    type ${SL_GROUP_TYPE} = Group;
+    type ${SL_TAP_TYPES.bus} = BusTap;
     /** @internal */
-    type ${SL_TRACK_TYPE} = Collection;
+    type ${SL_TAP_TYPES.group} = GroupTap;
     /** @internal */
-    type ${SL_RETURN_TYPE}<F> = F extends (...args: never) => infer R ? R : any;
-    /** @internal */
-    type ${SL_MEMBER_TYPE}<T, K> = K extends keyof T ? T[K] : any;
+    type ${SL_TAP_TYPES.track} = TrackTap;
 }
 `;
 

@@ -30,6 +30,8 @@ describe('tracks that read each other', () => {
             'verb: $bus((mix) => mix.plate().amp(a))\na: $saw(1).track({ sends: [verb, 2] })',
         ],
         ['a const', 'const d = $saw(1).amp(a)\na: d'],
+        ['functions', `${VOICE}\na: voice(b)\nb: voice(a)`],
+        ['lists', 'a: [b][0]\nb: [a][0]'],
         ['a := name', 'a: $saw(s := $sine(b)).amp(s)\nb: $saw(s)'],
         [
             'functions with a written return type',
@@ -100,102 +102,29 @@ describe('a track has the type', () => {
             'BusTap',
         ],
         [
-            'of a bus, from a bus mapped to a range',
-            'a: $bus((mix) => mix.range(0, 1, -5, 5).amp(a))',
-            'BusTap',
+            'of a group, from a group track',
+            'a: $group().track({ gain: 1 })',
+            'GroupTap',
+        ],
+        ['of any track, from a const', 'const d = $bus()\na: d', 'TrackTap'],
+        [
+            'of any track, from a function',
+            'function mk(): Bus { return $bus() }\na: mk()',
+            'TrackTap',
         ],
         [
-            'of its value, from a bus that a function it is given changes',
-            'a: $bus((mix) => mix.pipe((s) => s.plate()))',
-            'BusTap',
-        ],
-        [
-            'of a bus, through a const',
-            'const d = $bus((mix) => mix.amp(a))\na: d',
-            'BusTap',
-        ],
-        [
-            'of a bus, through a := name',
-            'const t = [d := $bus()]\na: d',
-            'BusTap',
-        ],
-        ['of a bus, behind a type and a !', 'a: ($bus()! as Bus)', 'BusTap'],
-        [
-            'that the return type of its function says',
-            'function mk(): Bus { return $bus((mix) => mix.amp(a)) }\na: mk()',
-            'BusTap',
-        ],
-        [
-            'that the return type of its function says, through a const',
-            'function mk(): Bus { return $bus((mix) => mix.amp(a)) }\nconst d = mk()\na: d',
-            'BusTap',
-        ],
-        [
-            'of a part of what its function returns',
-            'function mk(): { b: Bus } { return { b: $bus((mix) => mix.amp(a)) } }\na: mk().b',
-            'BusTap',
-        ],
-        [
-            'of its value, from a function whose written return type is generic',
-            'function id<T>(x: T): T { return x }\na: id($bus())',
-            'BusTap',
-        ],
-        [
-            'of its value, from an arrow whose written return type is generic',
-            'const id = <T,>(x: T): T => x\na: id($bus())',
-            'BusTap',
-        ],
-        [
-            'of its value, from a function whose return type is chosen',
-            'function mk<K extends boolean>(k: K): K extends true ? Bus : Collection { return $bus() as never }\na: mk(true)',
-            'BusTap',
-        ],
-        [
-            'of its value, from a function of a namespace with a generic return type',
-            'namespace N { export function id<T>(x: T): T { return x } }\na: N.id($bus())',
-            'BusTap',
-        ],
-        [
-            'of its value, from a function with no written return type',
-            'function mk() { return $bus() }\na: mk()',
-            'BusTap',
-        ],
-        [
-            'of its value, where a local name is the name of the track',
-            'a: [$bus()][[0].map((a) => a)[0]]',
-            'BusTap',
-        ],
-        [
-            'of its value, where it reads its group',
-            'a$sc: [$bus((mix) => mix.amp(sc))][0]\nsc: $group()',
-            'BusTap',
+            'of any track, from a $bus that is not the global',
+            'const $bus = (x?: unknown) => $saw(1)\na: $bus()',
+            'TrackTap',
         ],
     ])('%s', async (_, source, type) => {
         expect(await trackType(source)).toBe(type);
     });
 
-    test.each([
-        'const buses = { v: $bus((mix) => mix.plate().amp(lead)) }\nverb: buses.v',
-        'const { v } = { v: $bus((mix) => mix.amp(lead)) }\nverb: v',
-        'verb: true ? $bus((mix) => mix.amp(lead)) : $bus()',
-        'verb: [$bus((mix) => mix.amp(lead))][0]',
-        'const mk = () => ({ b: $bus((mix) => mix.amp(lead)) })\nverb: mk().b',
-        'let b = $bus()\nb = $bus((mix) => mix.amp(lead))\nverb: b',
-    ])(
-        'of a bus, from its value, which reads a track that sends to it: %s',
-        async (verb) => {
-            expect(
-                await errorsOf(
-                    `${verb}\nlead: $saw(1).track({ sends: [verb, 1] })`,
-                ),
-            ).toEqual([]);
-        },
-    );
-
     test('of a bus, where a send needs one', async () => {
         expect(
             await errorsOf(
-                'a: $saw(1).track({ sends: [verb, 1] })\nverb: voice(1)\nfunction voice(x) { return $bus((mix) => mix.amp(a)) }',
+                'a: $saw(1).track({ sends: [verb, 1] })\nverb: $bus((mix) => mix.amp(a))',
             ),
         ).toEqual([]);
         expect(
@@ -206,11 +135,30 @@ describe('a track has the type', () => {
     });
 });
 
+describe('a bus or group not written as its call', () => {
+    test.each([
+        ['const v = $bus()\nverb: v', 'v'],
+        ['const v = $bus().track({ gain: 1 })\nverb: v', 'v'],
+        ['function mk() { return $group() }\ndrums: mk()', 'mk()'],
+        ['verb: true ? $bus() : $bus()', 'true ? $bus() : $bus()'],
+    ])('is an error: %j', async (source, value) => {
+        expect(await errorsOf(source)).toEqual([`TS2345 ${value}`]);
+    });
+
+    test('is a signal where $bus is not the global', async () => {
+        expect(
+            await errorsOf(
+                'const $bus = (x?: unknown) => $saw(1)\nverb: $bus()\nlead: $sine(1).amp(verb)',
+            ),
+        ).toEqual([]);
+    });
+});
+
 /**
  * To tell whether the code after a call in a list runs, the checker reads the
  * type of what is called.
  */
-describe('a list that calls a track whose type is its value', () => {
+describe('a list that calls tracks made by functions', () => {
     test.each([
         'a.scope(), b.scope(), a.scope()',
         'const z = (a.scope(), a.scope())',

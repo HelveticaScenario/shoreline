@@ -18,11 +18,12 @@ import {
     LET_DECL_FEATURES,
     PatchSpanMap,
     SL_BIND_FN,
+    SL_MIXER_FN,
     SL_TRACK_FN,
     SpanEmitter,
     trackValueName,
 } from './spanEmitter';
-import { trackCallsInList, trackTypeOf } from './trackTypes';
+import { trackMixerOf, trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
 import {
     backtickedPattern,
@@ -33,7 +34,6 @@ import {
 export {
     SHORELINE_PRELUDE_DTS,
     SL_BIND_FN,
-    SL_TAP_TYPE,
     SL_TRACK_FN,
     projectOriginalPosition,
 } from './spanEmitter';
@@ -149,13 +149,9 @@ class PatchLowerer {
     private emitCheckerText(): void {
         const { emitter } = this;
         emitter.writeSynthetic('\nexport {};\n');
-        this.validation.validTracks.forEach((track, index) => {
+        this.validation.validTracks.forEach((track) => {
             const start = emitter.code.length;
-            const type = trackTypeOf(
-                track.body,
-                trackValueName(index),
-                this.scopes,
-            );
+            const type = trackTypeOf(track.body, this.scopes);
             emitter.writeSynthetic('declare const ');
             emitter.writeVerbatim(track.name.start, track.name.end);
             emitter.writeSynthetic(`: ${type};\n`);
@@ -174,9 +170,7 @@ class PatchLowerer {
                 (node !== hoisted && this.hoists.has(node)) ||
                 isTrackStatement(node) ||
                 isInlineBindingExpression(node) ||
-                isInvalidPatternQuote(node) ||
-                (this.mode === 'check' &&
-                    trackCallsInList(node, this.scopes).length > 0)
+                isInvalidPatternQuote(node)
             ) {
                 found.push(node);
                 return false;
@@ -251,34 +245,7 @@ class PatchLowerer {
                 node.end,
                 PATTERN_QUOTE_ATOM_FEATURES,
             );
-        } else {
-            this.emitList(node);
         }
-    }
-
-    /**
-     * Writes the list `node` so that the checker does not read the tracks it
-     * calls.
-     */
-    private emitList(node: ShorelineNode): void {
-        const calls = trackCallsInList(node, this.scopes);
-        const list = node.type === 'SequenceExpression' ? node.expressions : [];
-        let cursor = node.start;
-        for (const part of list) {
-            const { end, start } = outerRange(part);
-            this.emitter.writeVerbatim(cursor, start);
-            // The last value of a list is the list's own.
-            const [before, after] = !calls.includes(part)
-                ? ['', '']
-                : part === list.at(-1)
-                  ? ['(', ')']
-                  : ['void ', ''];
-            this.emitter.writeSynthetic(before);
-            this.emitRange(part, { end, start });
-            this.emitter.writeSynthetic(after);
-            cursor = end;
-        }
-        this.emitter.writeVerbatim(cursor, node.end);
     }
 
     private emitBinding(node: InlineBindingExpression): void {
@@ -340,8 +307,13 @@ class PatchLowerer {
             emitter.writeSynthetic('; ');
         }
         const virtualStart = emitter.code.length;
+        // The checker is told a track's kind by the function it is given to.
+        const call =
+            this.mode === 'check' && trackMixerOf(body, this.scopes)
+                ? SL_MIXER_FN
+                : SL_TRACK_FN;
         emitter.writeSynthetic(
-            `const ${trackValueName(index)} = ${SL_TRACK_FN}(${index},`,
+            `const ${trackValueName(index)} = ${call}(${index},`,
         );
         writeValue();
         this.trackCallSpans.push({
