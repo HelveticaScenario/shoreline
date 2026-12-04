@@ -23,6 +23,9 @@ describe('a track with the name of a global', () => {
         ['Math', 'const o: Math = { abs: Math.abs, ...Math }\no'],
         ['Array', 'const f = (a: number[]) => a\nf([1, ...Array])'],
         ['console', 'const { log, ...rest } = console\nlog(1)\nrest'],
+        ['console', 'const o = { f: 1, ...console }\no.f.nope'],
+        ['console', 'const o = { f: console }\no.f.nope'],
+        ['Array', 'const a = [...Array, $saw(1)]\na[1].nope()'],
     ])('%s is one error, with none in %j', async (name, use) => {
         expect(
             (await errorsIn(`${name}: $saw(1)\n${use}`)).map(([code, text]) => [
@@ -48,6 +51,28 @@ describe('a track with the name of a global', () => {
             ]),
         ).toEqual([['SL2001', 'Math'], error]);
     });
+
+    test.each<[patch: string, error: [unknown, string]]>([
+        [
+            'console: $saw(1)\nconst o = { ...console, f: $saw(1) }\no.f.nope()',
+            [2339, 'nope'],
+        ],
+        [
+            'console: $saw(1)\nconst o = { ...console, f: 1 }\nconst n: string = o.f',
+            [2322, 'n'],
+        ],
+        [
+            'Array: $saw(1)\nconst a = [$saw(1), ...Array]\na[0].nope()',
+            [2339, 'nope'],
+        ],
+    ])(
+        'spread in a list or object hides no error about what is written beside it: %j',
+        async (patch, error) => {
+            expect(
+                (await errorsIn(patch)).map(([code, text]) => [code, text]),
+            ).toEqual([['SL2001', patch.slice(0, patch.indexOf(':'))], error]);
+        },
+    );
 
     test('that is refused hides no error about another track', async () => {
         expect(
