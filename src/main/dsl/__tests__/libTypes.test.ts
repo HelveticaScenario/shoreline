@@ -137,6 +137,27 @@ describe('generated DSL lib', () => {
     });
 });
 
+describe('pipe over an array', () => {
+    test('passes each item with its own type', async () => {
+        expect(
+            await errorsIn(`
+mix: $saw('c3').pipe((sound, cutoff) => sound.lpf(cutoff), ['200hz', '800hz', '3200hz'])
+oct: $saw('c3').pipe((sound, octave) => sound.lpf(octave), [0, 1, 2])
+`),
+        ).toEqual([]);
+    });
+
+    test('still refuses an item that is no signal', async () => {
+        expect(
+            (
+                await errorsIn(
+                    "mix: $saw('c3').pipe((sound, cutoff) => sound.lpf(cutoff), ['200hz', 'loud'])",
+                )
+            ).map(([, text]) => text),
+        ).toEqual(['cutoff']);
+    });
+});
+
 describe('track labels in the editor', () => {
     const labelErrors = errorsIn;
 

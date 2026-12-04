@@ -127,12 +127,12 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             {
                 name: 'pipe',
                 signature:
-                    'pipe<T>(pipeFn: (self: this, item: E) => T, array: E[]): Collection',
+                    'pipe<T, const E>(pipeFn: (self: this, item: E) => T, array: readonly E[]): Collection',
                 description:
                     'Call pipeFn once for every element in the provided array, ' +
                     'collecting all results into a Collection.',
                 example:
-                    "mix: $saw('c3').pipe((sound, octave) => sound.lpf(octave), [0, 1, 2])",
+                    "mix: $saw('c3').pipe((sound, cutoff) => sound.lpf(cutoff), ['200hz', '800hz', '3200hz'])",
             },
             {
                 name: 'pipeMix',

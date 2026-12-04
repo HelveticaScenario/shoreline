@@ -161,13 +161,13 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
    * @example
    * // 6 lanes
    * chord: $sine(['C4', 'E4', 'G4']).pipe(
-   *   (s, octave) => $lpf(s, octave),
-   *   [0, 1],
+   *   (s, cut) => $lpf(s, cut),
+   *   ['440hz', '880hz'],
    * )
    */
-  pipe<T extends Poly<Signal>, E>(
+  pipe<T extends Poly<Signal>, const E>(
     pipeFn: (self: this, item: E) => T,
-    array: E[]
+    array: readonly E[]
   ): Collection;
 
   /**
