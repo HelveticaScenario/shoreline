@@ -127,7 +127,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             {
                 name: 'pipe',
                 signature:
-                    'pipe<T, const E>(pipeFn: (self: this, item: E) => T, array: readonly E[]): Collection',
+                    'pipe<T, E>(pipeFn: (self: this, item: E) => T, array: readonly E[]): Collection',
                 description:
                     'Call pipeFn once for every element in the provided array, ' +
                     'collecting all results into a Collection.',

@@ -147,6 +147,15 @@ oct: $saw('c3').pipe((sound, octave) => sound.lpf(octave), [0, 1, 2])
         ).toEqual([]);
     });
 
+    test('passes an item that is a list as a list', async () => {
+        expect(
+            await errorsIn(`
+chord: $saw('c3').pipe((sound, cutoffs) => sound.lpf(cutoffs), [[200, 400], [800, 1600]])
+gains: $saw('c3').pipe((sound, gains) => $amp(sound, gains), [[1, 2], [3]])
+`),
+        ).toEqual([]);
+    });
+
     test('still refuses an item that is no signal', async () => {
         expect(
             (

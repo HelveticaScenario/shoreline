@@ -165,7 +165,10 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
    *   ['440hz', '880hz'],
    * )
    */
-  pipe<T extends Poly<Signal>, const E>(
+  pipe<
+    T extends Poly<Signal>,
+    E extends string | number | boolean | bigint | symbol | null | undefined | object,
+  >(
     pipeFn: (self: this, item: E) => T,
     array: readonly E[]
   ): Collection;
