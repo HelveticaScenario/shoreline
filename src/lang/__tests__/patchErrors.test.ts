@@ -375,6 +375,26 @@ describe('a := names a value inside a larger expression', () => {
     });
 
     test.each([
+        ['lead: (n := $saw(1)) as Collection', 'lead: (n :=', 'track'],
+        ['lead: (n := $saw(1))!', 'lead: (n :=', 'track'],
+        [
+            'lead: <Collection>(n := $saw(1))',
+            'lead: <Collection>(n :=',
+            'track',
+        ],
+        ['lead: (n := $saw(1)) satisfies Collection', 'lead: (n :=', 'track'],
+        ['(x := 1) as number', '(x :=', 'statement'],
+    ])('%j, behind a type, is refused', (source, text, whole) => {
+        expect(
+            errorsIn(source).map(([found, code, message]) => [
+                found,
+                code,
+                message.includes(`not a whole ${whole}.`),
+            ]),
+        ).toEqual([[text, DIAGNOSTIC_CODES.WHOLE_BINDING, true]]);
+    });
+
+    test.each([
         'lead: $saw(n := 1)',
         'lead: (n := $saw(1)).lpf(n)',
         'f(x := 1)',

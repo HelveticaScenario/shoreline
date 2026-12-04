@@ -15,7 +15,7 @@ import {
 } from './ast';
 import { bindingUseErrors } from './bindingUses';
 import { diagnostic, type DiagnosticCode } from './diagnostics';
-import { isFunction, writtenType } from './nodeQueries';
+import { isFunction, VALUE_WRAPPERS, writtenType } from './nodeQueries';
 import {
     BINDING_MESSAGES,
     hoistsIn,
@@ -247,8 +247,12 @@ function wholeBindingError(
     path: readonly AncestorStep[],
     source: string,
 ): (SourceSpan & { message: string }) | null {
-    const holder = path.at(-1)?.node;
-    const outer = path.at(-2)?.node;
+    // A type around it is erased, so it is as whole as what holds the type.
+    const at = path.findLastIndex(
+        ({ node: around }) => !VALUE_WRAPPERS.has(around.type),
+    );
+    const holder = path[at]?.node;
+    const outer = path[at - 1]?.node;
     const declared = source.slice(node.start, node.operatorStart).trimEnd();
     const value = quoted(source.slice(node.right.start, node.right.end));
     const end = node.operatorEnd;
