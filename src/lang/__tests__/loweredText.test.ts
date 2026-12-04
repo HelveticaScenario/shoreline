@@ -27,8 +27,8 @@ describe('the text a patch is lowered to', () => {
 
           const __sl_t0 = __sl_track(0, $tr909.kick($\`0 0 0 <0!3 [0 0]>\`));
           let seq; const __sl_t1 = __sl_track(1, $saw((seq = $\`<0 4 9 2>\`.scale(KEY(1)))).amp($perc(seq)));
-          const __sl_t2 = __sl_track(2, $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 }));
-          const __sl_t3 = __sl_track(3, $bus((mix) => mix.plate()));
+          const __sl_t2 = __sl_mixer(2, $group((mix) => mix.comp({ sidechain: kick })).track({ gain: 4.7 }));
+          const __sl_t3 = __sl_mixer(3, $bus((mix) => mix.plate()));
           const __sl_t4 = __sl_track(4, $sine(seq).track({ sends: [verb, 2] }));
           "
         `);

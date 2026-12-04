@@ -34,6 +34,7 @@ import {
 export {
     SHORELINE_PRELUDE_DTS,
     SL_BIND_FN,
+    SL_MIXER_FN,
     SL_TRACK_FN,
     projectOriginalPosition,
 } from './spanEmitter';
@@ -307,11 +308,11 @@ class PatchLowerer {
             emitter.writeSynthetic('; ');
         }
         const virtualStart = emitter.code.length;
-        // The checker is told a track's kind by the function it is given to.
-        const call =
-            this.mode === 'check' && trackMixerOf(body, this.scopes)
-                ? SL_MIXER_FN
-                : SL_TRACK_FN;
+        // The checker and the run are told a track's kind by the function it
+        // is given to.
+        const call = trackMixerOf(body, this.scopes)
+            ? SL_MIXER_FN
+            : SL_TRACK_FN;
         emitter.writeSynthetic(
             `const ${trackValueName(index)} = ${call}(${index},`,
         );

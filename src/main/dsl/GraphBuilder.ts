@@ -2148,11 +2148,6 @@ export class GraphBuilder implements ChainHost {
             throw new Error(`track ${name} has no signal`);
         }
         if (ownGroup) {
-            if (ownGroup.trackName !== undefined) {
-                throw new Error(
-                    `track ${name} plays the $group that track ${ownGroup.trackName} plays: a group has one track, the one label suffixes name`,
-                );
-            }
             ownGroup.trackName = name;
             this.groupsByName.set(name, ownGroup);
         }
@@ -2170,11 +2165,6 @@ export class GraphBuilder implements ChainHost {
             if (options.sends !== undefined) {
                 throw new Error(
                     `track ${name} is a bus, and a bus cannot send to another bus`,
-                );
-            }
-            if (bus.trackName !== undefined) {
-                throw new Error(
-                    `track ${name} plays the $bus that track ${bus.trackName} plays: a bus has one track, the one sends name`,
                 );
             }
             bus.trackName = name;

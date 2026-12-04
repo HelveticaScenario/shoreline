@@ -62,11 +62,29 @@ describe('$bus tracks', () => {
         });
     });
 
-    test('a bus held in a const is a bus once labelled', () => {
-        const { patch } =
-            runPatch(`const b = $bus((mix) => mix.lpf('1000hz').wet(2))
-                               verb: b
-                               dry: $saw('c3').track({ sends: verb })`);
+    test.each([
+        ['held in a const', 'const b = $bus()\nverb: b'],
+        [
+            'held in a const, as a track',
+            'const b = $bus()\nverb: b.track({ gain: 2 })',
+        ],
+        [
+            'returned by a function',
+            'function mk() { return $bus() }\nverb: mk()',
+        ],
+        ['chosen by a condition', 'verb: true ? $bus() : $bus()'],
+        ['under another name', 'const make = $bus\nverb: make()'],
+    ])('a bus %s is not a bus track', (_, source) => {
+        expect(() => runPatch(source)).toThrow(
+            "A bus track's value is written as $bus(…) itself, not held in a name or returned by a function.",
+        );
+    });
+
+    test('a bus under a type assertion is a bus track', () => {
+        const { patch } = runPatch(
+            `verb: $bus((mix) => mix.lpf('1000hz')) satisfies Bus
+             dry: $saw('c3').track({ sends: verb })`,
+        );
         expect(vuLabels(patch)).toEqual(['verb', 'dry']);
     });
 
@@ -122,14 +140,6 @@ describe('$bus tracks', () => {
                  lead: $sine('c4')
                  dry: $saw('c3').track({ sends: [verb, $c(lead)] })`),
         ).not.toThrow();
-    });
-
-    test('a bus has one track', () => {
-        expect(() =>
-            runPatch(`const b = $bus()
-                 one: b
-                 two: b.track({ gain: 2 })`),
-        ).toThrow(/a bus has one track/);
     });
 
     test('a bus cannot send to another bus', () => {

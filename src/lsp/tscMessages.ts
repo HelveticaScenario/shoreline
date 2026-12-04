@@ -8,6 +8,7 @@ import {
     SendsReader,
     SL_UNMIXED_TYPE,
     trackOfValueName,
+    unwrittenMixerMessage,
     type SourceSpan,
     type TrackKind,
 } from '@shoreline/lang';
@@ -28,11 +29,13 @@ const BUS_AUDIO_MESSAGE =
 const BUS_AS_SIGNAL_MESSAGE = `A bus track's name is not a signal. ${BUS_AUDIO_MESSAGE}`;
 /** What a track whose value is a bus or group, not written as one, says. */
 const UNWRITTEN_MIXERS: ReadonlyMap<string, string> = new Map(
-    [
-        ['Bus', 'bus', '$bus'],
-        ['Group', 'group', '$group'],
-    ].flatMap(([type, kind, global]) => {
-        const message = `A ${kind} track's value is written as ${global}(…) itself, not held in a name or returned by a function.`;
+    (
+        [
+            ['Bus', 'bus'],
+            ['Group', 'group'],
+        ] as const
+    ).flatMap(([type, kind]) => {
+        const message = unwrittenMixerMessage(kind);
         return [
             [type, message],
             [`Track<${type}>`, message],

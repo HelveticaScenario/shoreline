@@ -46,5 +46,6 @@ export * from './slotPath';
 export * from './takenNames';
 export * from './tsDeclaration';
 export { isPlayedMono } from './trackPlays';
+export { unwrittenMixerMessage } from './trackTypes';
 export * from './wrongSends';
 export * from './statementFormat';

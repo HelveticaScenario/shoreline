@@ -53,3 +53,8 @@ export function trackTypeOf(value: ShorelineNode, scopes: ScopeIndex): string {
         MIXERS.get(trackMixerOf(value, scopes) ?? '') ?? 'track'
     ];
 }
+
+/** What a track whose value is a bus or a group, not written as its call, says. */
+export function unwrittenMixerMessage(kind: 'bus' | 'group'): string {
+    return `A ${kind} track's value is written as $${kind}(…) itself, not held in a name or returned by a function.`;
+}
