@@ -577,9 +577,11 @@ export class BaseCollection<T extends ModuleOutput> {
         if (arrays.length === 0) {
             return pipelineFunc(this);
         }
-        return this.items[0].builder.$c(
+        const piped = this.items[0].builder.$c(
             ...arrays[0].map((item) => pipelineFunc(this, item) as PolySignal),
         );
+        carrySignalRoot(piped, this);
+        return piped;
     }
 
     pipeMix(
@@ -735,7 +737,9 @@ export class Collection extends BaseCollection<ModuleOutput> {
         inMin: PolySignal,
         inMax: PolySignal,
     ): CollectionWithRange {
-        return remapRange(this.items, outMin, outMax, inMin, inMax);
+        const ranged = remapRange(this.items, outMin, outMax, inMin, inMax);
+        carrySignalRoot(ranged, this);
+        return ranged;
     }
 }
 
@@ -754,7 +758,9 @@ export class CollectionWithRange extends BaseCollection<ModuleOutput> {
         inMin?: PolySignal,
         inMax?: PolySignal,
     ): CollectionWithRange {
-        return remapRange(this.items, outMin, outMax, inMin, inMax);
+        const ranged = remapRange(this.items, outMin, outMax, inMin, inMax);
+        carrySignalRoot(ranged, this);
+        return ranged;
     }
 }
 

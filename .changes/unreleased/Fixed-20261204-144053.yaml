@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A bus or group chained through `.range()`, or through `.pipe()` over a list, stays the bus or group, so tracks can send to `verb: $bus().reverb().range(0, 1)` like any other bus.'
+time: 2026-12-04T14:40:53.425136-05:00

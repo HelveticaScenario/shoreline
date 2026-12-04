@@ -114,6 +114,26 @@ describe('$bus tracks', () => {
         ).not.toThrow();
     });
 
+    test.each([
+        ['range with an input range', "$bus().lpf('c5').range(0, 1, -5, 5)"],
+        ['range from a known range', '$bus().reverb().range(0, 1)'],
+        ['pipe', '$bus().pipe((s) => s.plate())'],
+        [
+            'pipe over a list',
+            "$bus().pipe((s, cut) => s.lpf(cut), ['200hz', '2000hz'])",
+        ],
+        ['pipeMix', '$bus().pipeMix((s) => s.plate())'],
+        ['wet', '$bus().plate().wet(2)'],
+        ['slice', '$bus().plate().slice(0, 1)'],
+        ['concat', "$bus().plate().concat($sine('c3'))"],
+        ['scope', '$bus().plate().scope()'],
+    ])('a bus chained through %s is still the bus', (_, chain) => {
+        expect(() =>
+            runPatch(`verb: ${chain}
+                 dry: $saw('c3').track({ sends: verb })`),
+        ).not.toThrow();
+    });
+
     test('a chained module with several outputs stays the bus, whole or by output', () => {
         expect(() =>
             runPatch(`low: $bus().xover()._low

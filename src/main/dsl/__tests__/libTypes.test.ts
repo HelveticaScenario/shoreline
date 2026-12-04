@@ -269,12 +269,17 @@ fx: $lpf($bus(), 'c5')
 lead: $saw('c3').track({ sends: fx })
 `),
         ).toHaveLength(1);
+    });
+
+    test('every built-in chained on a bus keeps it a send target', async () => {
         expect(
             await labelErrors(`
-fx: $bus().lpf('c5').range(0, 1, -5, 5)
-lead: $saw('c3').track({ sends: fx })
+ranged: $bus().lpf('c5').range(0, 1, -5, 5)
+remapped: $bus().reverb().range(0, 1)
+listed: $bus().pipe((s, cut) => s.lpf(cut), ['200hz', '2000hz'])
+lead: $saw('c3').track({ sends: [ranged, remapped, listed] })
 `),
-        ).toHaveLength(1);
+        ).toEqual([]);
     });
 
     test('a bus signal itself, and a bus track sending, are errors', async () => {

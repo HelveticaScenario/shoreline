@@ -125,11 +125,12 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
    * @param outMax New maximum as {@link Poly<Signal>}
    * @param inMin Input minimum as {@link Poly<Signal>}
    * @param inMax Input maximum as {@link Poly<Signal>}
-   * @returns A {@link CollectionWithRange} carrying the remapped signal
+   * @returns A {@link CollectionWithRange} carrying the remapped signal, still
+   * rooted at a bus or group this signal is rooted at
    * @example $sine('c4').range(0, 1, -5, 5)
    * @see {@link CollectionWithRange.range} - for automatic input range
    */
-  range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin: Poly<Signal>, inMax: Poly<Signal>): CollectionWithRange;
+  range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin: Poly<Signal>, inMax: Poly<Signal>): Ranged;
 
   /**
    * Pipe this signal through a transform function.
@@ -152,7 +153,8 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
   pipe<T>(pipeFn: (self: this) => T): T;
   /**
    * Pipe this signal through a transform for each element of an array.
-   * Returns a {@link Collection} of every result's lanes.
+   * Returns a {@link Collection} of every result's lanes, still rooted at a
+   * bus or group this signal is rooted at.
    *
    * @param pipeFn A function that receives this signal and one element from the array
    * @param array An array whose elements are passed to \`pipeFn\` one by one
@@ -171,7 +173,7 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
   >(
     pipeFn: (self: this, item: E) => T,
     array: readonly E[]
-  ): Collection;
+  ): Plain;
 
   /**
    * Pipe this signal through a transform, then mix the original and transformed
@@ -255,7 +257,7 @@ class RangedCollection<Plain, Ranged extends Plain> extends BaseCollection<Plain
    * @example $sine("1hz").range("C3", "C5")
    * @example $sine("1hz").range(0, 5).range(5, 0)  // flipped
    */
-  override range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin?: Poly<Signal>, inMax?: Poly<Signal>): CollectionWithRange;
+  override range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin?: Poly<Signal>, inMax?: Poly<Signal>): Ranged;
 }`,
         ),
     ),

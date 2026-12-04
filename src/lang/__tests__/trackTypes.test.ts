@@ -96,9 +96,9 @@ describe('a track has the type', () => {
             'BusTap',
         ],
         [
-            'of any track, from a bus mapped to a range',
+            'of a bus, from a bus mapped to a range',
             'a: $bus().range(0, 1, -5, 5).amp(a)',
-            'TrackTap',
+            'BusTap',
         ],
         [
             'of its value, from a bus that a function it is given changes',
