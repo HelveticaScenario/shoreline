@@ -59,12 +59,7 @@ import {
     outputSetOf,
 } from './outputResolution';
 import { isPatternPayload, patternSignal } from './patterns';
-import {
-    carrySignalRoot,
-    rootFromInputs,
-    setSignalRoot,
-    signalRootOf,
-} from './signalRoots';
+import { signalRootOf, carrySignalRoot, setSignalRoot } from './signalRoots';
 import { isPlainObject } from './plainObject';
 import { trackGates } from '../../shared/dsl/trackGates';
 import {
@@ -296,7 +291,7 @@ export class Bus {
         this.builder = builder;
         this.mix = new DeferredModuleOutput(builder);
         this.signal = new Collection(this.mix);
-        setSignalRoot(this.signal, this, 'bus');
+        setSignalRoot(this.signal, this);
         builder.addBus(this);
     }
 
@@ -346,7 +341,7 @@ export class Group {
         this.builder = builder;
         this.mix = new DeferredModuleOutput(builder);
         this.signal = new Collection(this.mix);
-        setSignalRoot(this.signal, this, 'group');
+        setSignalRoot(this.signal, this);
         builder.addGroup(this);
     }
 
@@ -511,7 +506,7 @@ export class BaseCollection<T extends ModuleOutput> {
         }
         const joined = new ctor(...this.items, ...(that.items as T[]));
         concatRoots(joined, this, that);
-        rootFromInputs('.concat()', joined, [this, that]);
+        carrySignalRoot(joined, this);
         return joined;
     }
 
@@ -582,11 +577,10 @@ export class BaseCollection<T extends ModuleOutput> {
         if (arrays.length === 0) {
             return pipelineFunc(this);
         }
-        const results = arrays[0].map(
-            (item) => pipelineFunc(this, item) as PolySignal,
+        const piped = this.items[0].builder.$c(
+            ...arrays[0].map((item) => pipelineFunc(this, item) as PolySignal),
         );
-        const piped = this.items[0].builder.$c(...results);
-        rootFromInputs('.pipe()', piped, [this, results]);
+        carrySignalRoot(piped, this);
         return piped;
     }
 
@@ -596,7 +590,7 @@ export class BaseCollection<T extends ModuleOutput> {
     ): Collection {
         const result = pipelineFunc(this);
         const mixed = crossfadeMix(this.items[0].builder, this, result, mix);
-        rootFromInputs('.pipeMix()', mixed, [this, result, mix]);
+        carrySignalRoot(mixed, this);
         return mixed;
     }
 
@@ -610,7 +604,7 @@ export class BaseCollection<T extends ModuleOutput> {
             return new Collection();
         }
         const mixed = wetMix(builder, this, mix);
-        rootFromInputs('.wet()', mixed, [this, mix]);
+        carrySignalRoot(mixed, this);
         return mixed;
     }
 
@@ -744,13 +738,7 @@ export class Collection extends BaseCollection<ModuleOutput> {
         inMax: PolySignal,
     ): CollectionWithRange {
         const ranged = remapRange(this.items, outMin, outMax, inMin, inMax);
-        rootFromInputs('.range()', ranged, [
-            this,
-            outMin,
-            outMax,
-            inMin,
-            inMax,
-        ]);
+        carrySignalRoot(ranged, this);
         return ranged;
     }
 }
@@ -771,13 +759,7 @@ export class CollectionWithRange extends BaseCollection<ModuleOutput> {
         inMax?: PolySignal,
     ): CollectionWithRange {
         const ranged = remapRange(this.items, outMin, outMax, inMin, inMax);
-        rootFromInputs('.range()', ranged, [
-            this,
-            outMin,
-            outMax,
-            inMin,
-            inMax,
-        ]);
+        carrySignalRoot(ranged, this);
         return ranged;
     }
 }

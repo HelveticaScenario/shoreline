@@ -8,7 +8,7 @@
  * each call finds its function through the receiver's own builder.
  */
 
-import { rootOfInputs, rootResult } from './signalRoots';
+import { carrySignalRoot } from './signalRoots';
 import { ModuleTree, moduleTree } from './moduleTree';
 import { outputSetOf } from './outputResolution';
 import type { ProcessedModuleSchema } from './paramsSchema';
@@ -49,8 +49,9 @@ export function carryDrySource(copy: object, value: object): void {
 }
 
 /**
- * A chain call's `result` came from `receiver`, so `.wet()` fades against it,
- * from the module's set of outputs and from each output named explicitly.
+ * A chain call's `result` came from `receiver`: `.wet()` fades against it,
+ * and the result is rooted at the bus or group the receiver is. Both hold
+ * for a module's set of outputs and for each output named explicitly.
  */
 function follow(result: unknown, receiver: unknown): void {
     if (typeof result !== 'object' || result === null) {
@@ -62,6 +63,7 @@ function follow(result: unknown, receiver: unknown): void {
     );
     for (const signal of [result, ...outputs]) {
         DRY.set(signal, receiver);
+        carrySignalRoot(signal, receiver);
     }
 }
 
@@ -83,10 +85,8 @@ export function createChainInstaller(target: ChainTarget): ChainInstaller {
         if (!host) {
             return target.empty();
         }
-        const root = rootOfInputs(`$${path}`, [receiver, args]);
         const result = host.chainFunction(path)(receiver, ...args);
         follow(result, receiver);
-        rootResult(result, root);
         return result;
     };
 

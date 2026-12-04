@@ -21,7 +21,6 @@ import { processModuleSchema } from './paramsSchema';
 import { cycleSettings, isPatternPayload, patternPayload } from './patterns';
 import { isSignalGroupLike } from './signalGroups';
 import { signalParamsOf } from './signalParams';
-import { rootingCall } from './signalRoots';
 import { isDx7VoiceRef } from '../../shared/dx7Voice';
 import { captureSourceLocation, runningCallAt } from './captureSourceLocation';
 
@@ -243,18 +242,7 @@ export class DSLContext {
         );
         // GraphBuilder methods like `.range()` call factories.
         this.builder.setFactoryRegistry(factories);
-        // A patch's calls root their results; the builder's own do not, so
-        // a group can sum tracks rooted at different buses.
-        this.namespaceTree = namespaceObject(
-            moduleTree(
-                new Map(
-                    [...factories].map(([name, factory]) => [
-                        name,
-                        rootingCall(name, factory),
-                    ]),
-                ),
-            ),
-        );
+        this.namespaceTree = namespaceObject(moduleTree(factories));
     }
 
     /**

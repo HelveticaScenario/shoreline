@@ -120,10 +120,7 @@ drums: $group().track({ sends: [verb, 2] })
             /a group has one track/,
         ],
         [`drums: $group(1)`, /takes no arguments/],
-        [
-            `fx: $mix([$group(), $bus()])`,
-            /\$mix takes signals from a bus and a group/,
-        ],
+        [`fx: $lpf($group(), 'c5')\nkick$fx: $sine('c1')`, /not a group/],
     ])('%s', (source, message) => {
         expect(() => run(source)).toThrow(message);
     });
