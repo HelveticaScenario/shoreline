@@ -29,7 +29,7 @@ const BUS_AUDIO_MESSAGE =
     "A bus's audio is processed only on its own track: chain the effect onto its $bus().";
 const BUS_AS_SIGNAL_MESSAGE = `A bus track's name is not a signal. ${BUS_AUDIO_MESSAGE}`;
 const SELF_TYPED_HELP =
-    'Write the return type of the function that makes it, as in `function voice(x): Collection`.';
+    'Start it from something whose type is written: a function with a return type, as in `function voice(x): Collection`, or a const with a type, as in `const v: Collection = …`.';
 
 /** Where the type arguments that start at `open` end. */
 function endOfTypeArguments(text: string, open: number): number {

@@ -116,6 +116,15 @@ export const CALLBACKS: ReadonlyMap<string, number> = new Map([
     ['toSorted', 0],
 ]);
 
+/** Methods that give what the function they are given gives, or a list of it. */
+export const CALLBACK_RESULTS: ReadonlySet<string> = new Set([
+    'flatMap',
+    'map',
+    'pipe',
+    'reduce',
+    'reduceRight',
+]);
+
 export const LIST_CHANGES = new Set([
     'copyWithin',
     'fill',

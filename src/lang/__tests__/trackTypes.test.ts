@@ -35,6 +35,42 @@ describe('tracks that read each other', () => {
             'functions with a written return type',
             `${TYPED_VOICE}\na: voice(b)\nb: voice(a)`,
         ],
+        [
+            'functions with a written return type, through a delay',
+            `${TYPED_VOICE}\na: voice(b).delay(0.3)\nb: voice(a).delay(0.2)`,
+        ],
+        ['a module chain with a delay', 'a: $saw(1).amp(a).delay(0.3)'],
+        [
+            'module chains with delays',
+            'a: $saw(1).delay(0.3).amp(b)\nb: $saw(2).delay(0.2).amp(a)',
+        ],
+        [
+            'a typed function of a namespace',
+            `namespace N { export ${TYPED_VOICE} }\na: N.voice(b)\nb: N.voice(a)`,
+        ],
+        [
+            'a typed method of an object',
+            'const N = { voice(x): Collection { return $saw(1).amp(x) } }\na: N.voice(b)\nb: N.voice(a)',
+        ],
+        [
+            'a const naming a typed function',
+            `${TYPED_VOICE}\nconst v = voice\na: v(b)\nb: v(a)`,
+        ],
+        ['chains from each other', 'a: b.delay(0.3)\nb: a.delay(0.2)'],
+        ['names of each other', 'a: b\nb: a'],
+        ['a chain from its own name', 'a: a.delay(0.3)'],
+        [
+            'a const holding a chain from a track',
+            'const x = b.delay(1)\na: x\nb: a.delay(1)',
+        ],
+        [
+            'chains from each other behind a type',
+            'a: b.delay(0.3) as Collection\nb: a.delay(0.2) as Collection',
+        ],
+        [
+            'a const with a written type',
+            'const v: Collection = [b][0]\na: v.amp(b)\nb: [a][0].amp(a)',
+        ],
     ])(
         '%s hide no wrong name, and are no error themselves',
         async (_, source) => {
@@ -97,6 +133,26 @@ describe('a track has the type', () => {
         [
             'of a part of what its function returns',
             'function mk(): { b: BusSignal } { return { b: $bus().amp(a) } }\na: mk().b.plate()',
+            'BusTap',
+        ],
+        [
+            'of its value, from a function whose written return type is generic',
+            'function id<T>(x: T): T { return x }\na: id($bus())',
+            'BusTap',
+        ],
+        [
+            'of its value, from an arrow whose written return type is generic',
+            'const id = <T,>(x: T): T => x\na: id($bus())',
+            'BusTap',
+        ],
+        [
+            'of its value, from a function whose return type is chosen',
+            'function mk<K extends boolean>(k: K): K extends true ? BusSignal : Collection { return $bus() as never }\na: mk(true)',
+            'BusTap',
+        ],
+        [
+            'of its value, from a function of a namespace with a generic return type',
+            'namespace N { export function id<T>(x: T): T { return x } }\na: N.id($bus())',
             'BusTap',
         ],
         [

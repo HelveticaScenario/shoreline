@@ -328,7 +328,7 @@ test.each([
 
 describe('tracks made by functions that read each other', () => {
     const LOOP = (track: string) =>
-        `The type of track '${track}' depends on itself. Write the return type of the function that makes it, as in \`function voice(x): Collection\`.`;
+        `The type of track '${track}' depends on itself. Start it from something whose type is written: a function with a return type, as in \`function voice(x): Collection\`, or a const with a type, as in \`const v: Collection = …\`.`;
 
     test('each say that their type depends on itself', async () => {
         expect(
@@ -336,6 +336,13 @@ describe('tracks made by functions that read each other', () => {
                 'function voice(x) { return $saw(1).amp(x) }\na: voice(b)\nb: voice(a)',
             ),
         ).toEqual([
+            [7022, 'a', LOOP('a')],
+            [7022, 'b', LOOP('b')],
+        ]);
+    });
+
+    test('say the same where no function makes them', async () => {
+        expect(await errorsIn('a: [b][0]\nb: [a][0]')).toEqual([
             [7022, 'a', LOOP('a')],
             [7022, 'b', LOOP('b')],
         ]);
