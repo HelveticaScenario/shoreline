@@ -188,6 +188,35 @@ describe('computeTrackOptionEdit — .track options', () => {
         ).toBe(`lead: (up ? $saw('c3') : $sine('c3')).track({ gain: 3 })`);
     });
 
+    test.each([
+        [`x['track']({ gain: 1 })`, `x['track']({ gain: 3 })`],
+        ['x[`track`]({ gain: 1 })', 'x[`track`]({ gain: 3 })'],
+        [`(v := x.track)({ gain: 1 })`, `(v := x.track)({ gain: 3 })`],
+        [`(x.track as F)({ gain: 1 })`, `(x.track as F)({ gain: 3 })`],
+    ])("%s is the track's own .track()", (value, rewritten) => {
+        expect(option(`lead: ${value}`, 'lead', 'gain', 3)).toBe(
+            `lead: ${rewritten}`,
+        );
+    });
+
+    test.each([
+        [`x['track']({ gain: 1 })`, `x`],
+        [`(v := x.track)({ gain: 1 })`, `(v := x.track)()`],
+    ])('removing the last option of %s', (value, removed) => {
+        expect(option(`lead: ${value}`, 'lead', 'gain', null)).toBe(
+            `lead: ${removed}`,
+        );
+    });
+
+    test('a call of a member whose name is worked out is no edit', () => {
+        expect(
+            option(`lead: x[method]({ gain: 1 })`, 'lead', 'gain', 3),
+        ).toBeNull();
+        expect(
+            option(`lead: x[method]().scope()`, 'lead', 'gain', 3),
+        ).toBeNull();
+    });
+
     test('a track made elsewhere gains no .track()', () => {
         expect(option(`lead: mk('c3')`, 'lead', 'gain', 3, true)).toBeNull();
     });

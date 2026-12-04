@@ -11,15 +11,22 @@
  */
 import {
     isIdentifier,
+    isInlineBindingExpression,
     isNode,
     isTrackStatement,
     outerRange,
+    type MemberExpression,
     type ShorelineNode,
     type TrackStatement,
 } from '../ast';
 import { callArguments, negatableNumber } from '../astLiterals';
-import { methodCall } from '../moduleNames';
-import { isFunction, propertyName, unwrapAssertions } from '../nodeQueries';
+import {
+    isFunction,
+    memberName,
+    propertyName,
+    unwrapAssertions,
+    unwrapExpression,
+} from '../nodeQueries';
 import { numberText } from '../quoteText';
 import { brokenAt, parseShoreline, type ParseResult } from '../parser';
 import { withTrackState, type TrackState } from '../trackLabels';
@@ -84,11 +91,19 @@ export function computeTrackStateEdit(
     return text === raw ? null : { end, start, text };
 }
 
+/** The member `e` calls, under casts and `:=` names, as in `x.method(...)`,
+ *  `x['method'](...)` and `(v := x.method)(...)`. */
+function calledMember(e: ShorelineNode): MemberExpression | null {
+    const callee =
+        e.type === 'CallExpression' ? unwrapExpression(e.callee) : null;
+    return callee?.type === 'MemberExpression' ? callee : null;
+}
+
 /** The expression the `.method(...)` call `e` is made on, or null for any
  *  other expression. */
 function receiverOf(e: ShorelineNode, method: string): ShorelineNode | null {
-    const member = e.type === 'CallExpression' ? methodCall(e) : null;
-    return member?.name === method ? member.object : null;
+    const member = calledMember(e);
+    return member && memberName(member) === method ? member.object : null;
 }
 
 /** A track's `.track(...)` call. */
@@ -97,21 +112,26 @@ export interface TrackCall extends ParsedNode {
     scoped: boolean;
 }
 
-/** The `.track(...)` call `expression` ends with, before any `.scope(...)`. */
-export function trackCallOf(
-    expression: ShorelineNode,
-): Omit<TrackCall, 'parsed'> | null {
+/** What `expression` is before any `.scope(...)` chained on it. */
+function unscoped(expression: ShorelineNode): Omit<TrackCall, 'parsed'> {
     let node = unwrapAssertions(expression);
     let scoped = false;
     for (;;) {
         const scopedSignal = receiverOf(node, 'scope');
         if (!scopedSignal) {
-            break;
+            return { node, scoped };
         }
         node = unwrapAssertions(scopedSignal);
         scoped = true;
     }
-    return receiverOf(node, 'track') ? { node, scoped } : null;
+}
+
+/** The `.track(...)` call `expression` ends with, before any `.scope(...)`. */
+export function trackCallOf(
+    expression: ShorelineNode,
+): Omit<TrackCall, 'parsed'> | null {
+    const found = unscoped(expression);
+    return receiverOf(found.node, 'track') ? found : null;
 }
 
 const CHAINABLE_TYPES = new Set([
@@ -159,7 +179,14 @@ export function computeTrackOptionsEdit(
     if (trackCall) {
         return inCall({ ...trackCall, parsed: value.parsed });
     }
-    if (appended === null || fromTrack) {
+    // A member whose name is worked out may be `track` itself.
+    const { node } = unscoped(value.node);
+    const member = calledMember(node);
+    if (
+        appended === null ||
+        fromTrack ||
+        (member && memberName(member) === null)
+    ) {
         return null;
     }
     // After any scopes, which keep drawing the signal they drew.
@@ -328,7 +355,11 @@ function removeOption(
         return { ...span, text: '' };
     }
     const receiver = receiverOf(call, 'track');
-    if (!receiver || scoped) {
+    // A `:=` name of the method keeps naming it.
+    const named =
+        'callee' in call &&
+        isInlineBindingExpression(unwrapAssertions(call.callee));
+    if (!receiver || scoped || named) {
         return { end: close, start: open, text: '' };
     }
     const { end, start } = outerRange(receiver);

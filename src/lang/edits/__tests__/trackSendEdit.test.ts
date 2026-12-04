@@ -48,6 +48,12 @@ describe('setting a send', () => {
             2,
             `lead: $saw('c3').track({ gain: 3, sends: [a, 2] })`,
         ],
+        [
+            `lead: x['track']({ gain: 3 })`,
+            'a',
+            2,
+            `lead: x['track']({ gain: 3, sends: [a, 2] })`,
+        ],
         // Added beside existing sends.
         [
             `lead: $saw('c3').track({ sends: a })`,
