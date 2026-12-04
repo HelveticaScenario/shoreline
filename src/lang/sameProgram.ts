@@ -31,9 +31,14 @@ function nameOf(node: OpenNode): unknown {
     }
 }
 
-function literal({ bigint, regex, value }: OpenNode): unknown {
+function literal({ bigint, raw, regex, value }: OpenNode): unknown {
     if (regex) {
-        const { flags, pattern } = regex as { flags: string; pattern: string };
+        // Recovery leaves an unfinished regex without its pattern, and
+        // sometimes its flags: its text stands in for both.
+        const { flags = '', pattern = raw } = regex as {
+            flags?: string;
+            pattern?: string;
+        };
         return { flags: flags.split('').sort().join(''), pattern };
     }
     return typeof bigint === 'string' ? { bigint } : { literal: value };

@@ -68,3 +68,11 @@ test('patches nested too deeply to tell are not the same', () => {
     const deep = `lead: $sine(1)${'.gain(1)'.repeat(50_000)}`;
     expect(same(deep, deep)).toBe(false);
 });
+
+test.each([
+    ['inside a call', "$saw('a|3').track(/gain: 2 })"],
+    ['at the end of a line', 'const r = /abc'],
+])('an unfinished regex %s reads as its text', (_name, text) => {
+    expect(same(text, text)).toBe(true);
+    expect(same(text, text.replace('a', 'b'))).toBe(false);
+});

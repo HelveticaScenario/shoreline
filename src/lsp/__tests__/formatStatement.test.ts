@@ -199,6 +199,13 @@ describe('formatChangedStatements', () => {
         expect(await formatAdded(text)).toBe(text);
     });
 
+    test('a statement beside an unfinished regex is formatted', async () => {
+        const text = "const  a  =  1\n$saw('a|3').track(/gain: 2 })\n";
+        expect(await format(text, [{ end: 3, start: 3 }])).toBe(
+            "const a = 1;\n$saw('a|3').track(/gain: 2 })\n",
+        );
+    });
+
     test('a statement holding a template over lines is formatted with what holds it', async () => {
         const text = `function f() {\n  $pulse('a3', {   ${ADDED} }).track(\`a\nb\`);\n}`;
         expect(await formatAdded(text)).toBe(
