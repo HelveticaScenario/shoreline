@@ -106,6 +106,16 @@ describe('a track has the type', () => {
             'a: $group().track({ gain: 1 })',
             'GroupTap',
         ],
+        [
+            'of a bus, from $bus under a type',
+            'a: $bus() satisfies Bus',
+            'BusTap',
+        ],
+        [
+            'of a group, from a group track under a type',
+            'a: ($group() as Group).track({ gain: 1 })!',
+            'GroupTap',
+        ],
         ['of any track, from a const', 'const d = $bus()\na: d', 'TrackTap'],
         [
             'of any track, from a function',

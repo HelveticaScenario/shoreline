@@ -1,5 +1,5 @@
 import { isIdentifier, type ShorelineNode } from './ast';
-import { dotMember } from './nodeQueries';
+import { dotMember, unwrapExpression } from './nodeQueries';
 import type { ScopeIndex } from './scope';
 import { SL_TAP_TYPES } from './spanEmitter';
 
@@ -9,8 +9,12 @@ const MIXERS: ReadonlyMap<string, keyof typeof SL_TAP_TYPES> = new Map([
     ['$group', 'group'],
 ]);
 
-/** The global, `$bus` or `$group`, that `node` calls, if it calls one. */
-function mixerCalled(node: ShorelineNode, scopes: ScopeIndex): string | null {
+/** The global, `$bus` or `$group`, that `written` calls, if it calls one. */
+function mixerCalled(
+    written: ShorelineNode,
+    scopes: ScopeIndex,
+): string | null {
+    const node = unwrapExpression(written);
     if (node.type !== 'CallExpression') {
         return null;
     }
@@ -23,13 +27,15 @@ function mixerCalled(node: ShorelineNode, scopes: ScopeIndex): string | null {
 }
 
 /**
- * The global that makes the track whose value is `value`: `$bus` or `$group`
- * when the value is written as its call, or as `.track(…)` of its call.
+ * The global that makes the track whose value is `written`: `$bus` or
+ * `$group` when the value is written as its call, or as `.track(…)` of its
+ * call, under any type assertions.
  */
 export function trackMixerOf(
-    value: ShorelineNode,
+    written: ShorelineNode,
     scopes: ScopeIndex,
 ): string | null {
+    const value = unwrapExpression(written);
     const track =
         value.type === 'CallExpression' ? dotMember(value.callee) : null;
     return track?.name === 'track'
