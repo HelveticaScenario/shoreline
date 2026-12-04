@@ -75,18 +75,16 @@ function crashingFake() {
     return { ...program, stopCrashing: () => fs.rmSync(crash) };
 }
 
-/** Whether the process ends within five seconds of real time; a killed process takes a moment to exit. */
-async function exits(pid: number): Promise<boolean> {
-    const deadline = performance.now() + 5_000;
-    while (performance.now() < deadline) {
+/** Resolves once the process has ended; a killed process takes a moment to exit. */
+async function exited(pid: number): Promise<void> {
+    for (;;) {
         try {
             process.kill(pid, 0);
         } catch {
-            return true;
+            return;
         }
         await new Promise((resolve) => setImmediate(resolve));
     }
-    return false;
 }
 
 test('tsc starts again only once each wait is over, however often it is asked for', async () => {
@@ -235,7 +233,7 @@ test('a tsc that never answers is killed and restarted', async () => {
     expect((await starting).code).toBe(LSPErrorCodes.ServerCancelled);
     expect(statuses.at(-1)?.state).toBe('restarting');
     expect(statuses.at(-1)?.message).toContain('did not answer');
-    expect(await exits(pid)).toBe(true);
+    await exited(pid);
     await vi.advanceTimersByTimeAsync(WAITS_MS[0]);
     expect(bridge.pid).toBeDefined();
     expect(bridge.pid).not.toBe(pid);
