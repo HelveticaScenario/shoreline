@@ -1,24 +1,23 @@
-import type { Monaco } from '../../hooks/useCustomMonaco';
-import { applyDslLibToMonaco } from './monacoHelpers';
-import { EDITOR_COMPILER_OPTIONS } from './compilerOptions';
-import { registerDollarQuoteQuickFix } from './dollarQuoteQuickFix';
-import { registerJsDocLinkProviders } from './jsDocLinkProviders';
-import { docsNames, registerDefinitionDocs } from './definitionDocs';
-import { registerRenameProvider } from './renameProvider';
-import { registerOutputResolutionHints } from './outputResolutionHints';
+import type { IDisposable } from 'monaco-editor';
 import type { ModuleSchema } from '@modular/core';
+import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
+import { createDslLibModel } from './monacoHelpers';
+import { registerDollarQuoteQuickFix } from './dollarQuoteQuickFix';
+import { registerOutputResolutionHints } from './outputResolutionHints';
+import { startLanguageClient } from './languageServer/languageClient';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
-export interface MonacoSetupOptions {
+export interface PatchLanguageOptions {
     /** Module schemas for building symbol sets */
-    schemas?: ModuleSchema[];
+    schemas: readonly ModuleSchema[];
     /** The quote style code examples in hovers and completions follow. */
     quotes: () => QuoteStyle;
 }
 
 /**
  * Bracket and quote pairs matching VS Code's JavaScript language configuration.
- * Monaco's bundled JavaScript configuration declares no `surroundingPairs`, so
+ * Monaco's bundled configuration declares no `surroundingPairs`, so
  * the editor falls back to `autoClosingPairs` — which omits `<`/`>` and
  * therefore replaces a selection rather than wrapping it. Declaring the pairs
  * restores wrapping for `<>` alongside `()`, `[]`, and `{}`, which
@@ -29,8 +28,8 @@ export interface MonacoSetupOptions {
  * keep the operator color. Configuring the field opts them in — which is why
  * VS Code colorizes angle brackets in TypeScript but not in JavaScript.
  */
-function configureJavascriptPairs(monaco: Monaco) {
-    return monaco.languages.setLanguageConfiguration('javascript', {
+function configurePatchPairs(monaco: Monaco) {
+    return monaco.languages.setLanguageConfiguration(PATCH_LANGUAGE, {
         autoCloseBefore: ';:.,=}])>` \n\t',
         autoClosingPairs: [
             { close: '}', open: '${' },
@@ -59,46 +58,33 @@ function configureJavascriptPairs(monaco: Monaco) {
     });
 }
 
-export function setupMonacoJavascript(
+/**
+ * The patch language: its pairs, the DSL lib, the language server's answers
+ * and the editor's own hints and fixes.
+ */
+export function setupPatchLanguage(
     monaco: Monaco,
     libSource: string,
-    options: MonacoSetupOptions,
-) {
-    const ts = monaco.typescript;
-    console.log('Monaco TS version:', ts);
-    const jsDefaults = ts.javascriptDefaults;
-
-    jsDefaults.setCompilerOptions(EDITOR_COMPILER_OPTIONS);
-
-    jsDefaults.setDiagnosticsOptions({
-        noSemanticValidation: false,
-        noSyntaxValidation: false,
-    });
-
-    jsDefaults.setEagerModelSync(true);
-
-    const languageConfiguration = configureJavascriptPairs(monaco);
-    const { extraLib, extraLibModel } = applyDslLibToMonaco(monaco, libSource);
-    const names = docsNames(options.schemas ?? []);
-    const jsDocLinks = registerJsDocLinkProviders(
-        monaco,
-        options.schemas ?? [],
-        names,
-        options.quotes,
-    );
-    const definitionDocs = registerDefinitionDocs(monaco, names);
-    const rename = registerRenameProvider(monaco);
-    const outputHints = registerOutputResolutionHints(monaco);
-    const dollarQuoteFix = registerDollarQuoteQuickFix(monaco);
-
-    return () => {
-        dollarQuoteFix.dispose();
-        definitionDocs.dispose();
-        outputHints.dispose();
-        rename.dispose();
-        jsDocLinks.dispose();
-        languageConfiguration.dispose();
-        extraLib?.dispose();
-        extraLibModel?.dispose();
+    { schemas, quotes }: PatchLanguageOptions,
+): IDisposable {
+    const libModel = createDslLibModel(monaco, libSource);
+    const disposables = [
+        configurePatchPairs(monaco),
+        libModel,
+        startLanguageClient({
+            libModelUri: libModel.uri,
+            monaco,
+            quotes,
+            schemas,
+        }),
+        registerOutputResolutionHints(monaco),
+        registerDollarQuoteQuickFix(monaco),
+    ];
+    return {
+        dispose() {
+            for (const disposable of disposables.reverse()) {
+                disposable.dispose();
+            }
+        },
     };
 }

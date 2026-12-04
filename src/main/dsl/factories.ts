@@ -35,7 +35,7 @@ export { captureSourceLocation, setDSLWrapperLineOffset };
  * Key used for internal metadata field storing argument source spans.
  * Must match modular_core::types::ARGUMENT_SPANS_KEY in Rust.
  */
-const ARGUMENT_SPANS_KEY = '__argument_spans';
+export const ARGUMENT_SPANS_KEY = '__argument_spans';
 
 /**
  * Active span registry for the current DSL execution.
@@ -535,8 +535,7 @@ export class DSLContext {
                         }
                     }
 
-                    this.builder.setModuleChannels(
-                        node.id,
+                    const channels =
                         schema.stereo === 'mono'
                             ? 'mono'
                             : schema.stereo === 'stereo'
@@ -547,8 +546,17 @@ export class DSLContext {
                                   )
                                 : this.builder.liftedChannelsOf(
                                       Object.values(params),
-                                  ),
-                    );
+                                  );
+                    this.builder.setModuleChannels(node.id, channels);
+                    // The editor reads the channels of a module its file
+                    // decides from these, as only a run can tell them.
+                    if (sourceLocation && schema.stereo === 'derived') {
+                        this.builder.moduleChannelRecords.push({
+                            ...sourceLocation,
+                            channels,
+                            module: schema.name,
+                        });
+                    }
 
                     // Derive lane count from params using Rust-side derivation (backed by LRU cache)
                     // This handles modules with custom derivation logic (like mix, seq)

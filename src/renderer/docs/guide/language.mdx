@@ -1,0 +1,114 @@
+## TypeScript, and a little more
+
+A patch is written in Shoreline, which is TypeScript with two additions:
+track labels and inline bindings. Anything TypeScript lets you write works in
+a patch: functions, loops, arrays, objects, and types. Types are checked as you
+type, and stripped before the patch runs, so they never change the sound.
+
+```ts
+function voice(note: Signal, level: number = 3) {
+  return $saw(note).lpf('c5').amp(level)
+}
+
+chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
+```
+
+Types are optional. Leave them out and the editor still knows what each module
+gives back, so completion and checking keep working. TypeScript that has to be
+converted rather than stripped to run, like `enum`, is marked as an error.
+
+## Naming as you go
+
+`name := value` names a value where you first write it, and the name can be
+used from there on. It saves writing a separate `const` line for a value you
+want to use twice, like a pattern that plays a note and shapes it:
+
+```js
+lead: $saw(notes := $`c3 eb3 g3 bb3`).amp($perc(notes))
+```
+
+That is the same patch as:
+
+```js
+const notes = $`c3 eb3 g3 bb3`
+lead: $saw(notes).amp($perc(notes))
+```
+
+A name takes its type from its value, so `notes` above is a pattern without
+saying so. To give a name a type of your own, write `name: Type := value`,
+as in `` seq: Pattern := $`c2 eb2` ``.
+
+## Where a name can be used
+
+A name made with `:=` belongs to the block it is written in, like a `const`:
+the rest of the patch at the top level, or the body of a function or an `if`.
+Inside a function each call makes its own:
+
+```js
+function pluck(pattern) {
+  return $saw(n := pattern).amp($perc(n, { decay: 0.3 }))
+}
+
+lead: pluck($`c4 eb4 g4`)
+bass: pluck($`c2 ~ c2 g1`)
+```
+
+On one side of `? :`, `&&`, `||` or `??`, the name belongs to that side, and
+its value is only made when that side plays:
+
+```js
+const busy = true
+hats: busy ? $tr808.hiHat(h := $`c*16`).amp($perc(h)) : $tr808.hiHat($`c*4`)
+```
+
+A loop's condition, a function's default values and a class's fields can't
+use `:=` yet; the editor says so where you write it.
+
+## Tracks are names
+
+A track label also makes a name: `bass:` names the track `bass`, and so do
+`_bass:`, `S_bass$2:` and `bass$drums:`, since the mute, solo and output parts
+of a label aren't part of the name. The name can be used anywhere in the
+patch, even above its label.
+
+The name stands for the track as you hear it: after its gain, its pan and its
+mute. That makes it the thing to listen to when one track should react to
+another. Here the pad ducks under the kick, a sidechain:
+
+```js
+kick: $tr808.kick($`c*4`)
+pad: $saw('c3:m9').lpf('c5').comp({ sidechain: kick, ratio: 8, release: 0.2 })
+```
+
+Mute the kick and the pad stops ducking, since the name is the kick as it
+plays. A track's name also carries its mixer settings, as `level`, `panning`
+and `active` (5 while it plays, 0 while muted):
+
+```js
+bass: $saw('c2').lpf('c4')
+sub: $sine('c1').gain(bass.level).track({ pan: bass.panning })
+```
+
+## Buses and groups by name
+
+A bus's name is what other tracks send to, so a track can send to a bus
+written further down:
+
+```js
+lead: $sine('c5').track({ sends: [verb, 2] })
+keys: $saw('c4:M7').lpf('c5').track({ sends: verb })
+verb: $bus().plate().track({ gain: 3 })
+```
+
+A group's name is its mix of every track that plays into it, so a whole group
+can drive a sidechain too:
+
+```js
+kick$drums: $tr808.kick($`c ~ c ~`)
+snare$drums: $tr808.snare($`~ c ~ c`)
+drums: $group().comp()
+bass: $saw($`c2*8`).lpf('c4').comp({ sidechain: drums, ratio: 4 })
+```
+
+A track's name can't be given a new value, and a label only declares a track
+at the top level of the patch, outside any block.

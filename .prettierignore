@@ -1,11 +1,9 @@
 crates/modular/target
-crates/modular/.yarn
 crates/modular/index.js
 crates/modular/package-template.wasi-browser.js
 crates/modular/package-template.wasi.cjs
 crates/modular/wasi-worker-browser.mjs
 crates/modular/wasi-worker.mjs
-crates/modular/.yarnrc.yml
 crates/modular/schemas.json
 crates/modular/referenceCategories.json
 crates/modular/index.d.ts
@@ -17,11 +15,11 @@ playwright-report
 target
 .vite
 
-# Generated files written verbatim by their generators (yarn build:grammar,
+# Generated files written verbatim by their generators (pnpm build:grammar,
 # the peggy-parity fixture test). CI regenerates them and fails on any diff,
 # so prettier must not reformat the committed copies.
 src/main/dsl/miniNotation/grammar.generated.ts
-crates/modular_core/src/pattern_system/__fixtures__/peggy_parser_parity.json
+crates/modular_pattern/src/__fixtures__/peggy_parser_parity.json
 
 # Written verbatim by changie from .changes/; release notes are published as-is.
 CHANGELOG.md

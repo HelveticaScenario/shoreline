@@ -22,6 +22,9 @@ interface TestAPI {
         perLane: boolean;
         visible: boolean;
     }[];
+    getKeyframesPanels: () => ReturnType<
+        import('./keyframes/keyframesPanelController').KeyframesPanelController['snapshot']
+    >;
     getAudioHealth: () => Promise<any>;
     isClockRunning: () => boolean;
     newUntitledFile: () => void;

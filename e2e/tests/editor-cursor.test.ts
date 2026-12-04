@@ -10,7 +10,7 @@ import { test, expect, openUntitledBuffer } from '../fixtures';
 
 const SOURCE = [
     'const freq = 440',
-    'out: $sine($hz(freq))',
+    'out: $sine($hzToV(freq))',
     '',
     '// trailing line',
     '// another trailing line',
@@ -39,7 +39,7 @@ test.describe('editor caret', () => {
             const ed = (window as any).monaco.editor
                 .getEditors()
                 .find(
-                    (e: any) => e.getModel()?.getLanguageId() === 'javascript',
+                    (e: any) => e.getModel()?.getLanguageId() === 'typescript',
                 );
             ed.focus();
             ed.setPosition({ lineNumber: 1, column: 13 });
@@ -55,7 +55,7 @@ test.describe('editor caret', () => {
             const ed = (window as any).monaco.editor
                 .getEditors()
                 .find(
-                    (e: any) => e.getModel()?.getLanguageId() === 'javascript',
+                    (e: any) => e.getModel()?.getLanguageId() === 'typescript',
                 );
             return {
                 position: ed.getPosition(),

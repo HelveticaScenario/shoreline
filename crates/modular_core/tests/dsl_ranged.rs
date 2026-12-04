@@ -3,7 +3,7 @@
 //! maps from a real range.
 //!
 //! This test loads `fixtures/dsl_ranged.json`, emitted by the vitest file
-//! `dslRangedFixture.test.ts` via `yarn gen:dsl-ranged-fixture`: a patch of
+//! `dslRangedFixture.test.ts` via `pnpm gen:dsl-ranged-fixture`: a patch of
 //! DSL chains and the outputs the DSL hands out as ranged. It builds the
 //! patch with a `$remap` reading each of those outputs, renders it, and
 //! checks the bounds of every lane at every slot.
@@ -89,27 +89,27 @@ fn every_dsl_ranged_output_has_a_range_in_the_engine() {
 
     let deserializers = get_params_deserializers();
     let mut patch = Patch::new();
-    patch
-        .insert_modules(
-            specs.iter().map(|(id, module_type, params)| {
-                let cached = deserializers[module_type.as_str()](params.clone())
-                    .unwrap_or_else(|e| panic!("{id}: {e:?}"));
-                (
-                    id.clone(),
-                    module_type.clone(),
-                    DeserializedParams {
-                        params: cached.params,
-                        lane_count: cached.lane_count,
-                        f64_inputs: false,
-                        channels: 1,
-                    },
-                    ProcessingMode::Block,
-                )
-            }),
-            SAMPLE_RATE,
-            BLOCK_SIZE,
-        )
-        .unwrap();
+    modular_core::insert_modules(
+        &mut patch,
+        specs.iter().map(|(id, module_type, params)| {
+            let cached = deserializers[module_type.as_str()](params.clone())
+                .unwrap_or_else(|e| panic!("{id}: {e:?}"));
+            (
+                id.clone(),
+                module_type.clone(),
+                DeserializedParams {
+                    params: cached.params,
+                    lane_count: cached.lane_count,
+                    f64_inputs: false,
+                    channels: 1,
+                },
+                ProcessingMode::Block,
+            )
+        }),
+        SAMPLE_RATE,
+        BLOCK_SIZE,
+    )
+    .unwrap();
     patch.connect_all();
 
     for _ in 0..BLOCKS {

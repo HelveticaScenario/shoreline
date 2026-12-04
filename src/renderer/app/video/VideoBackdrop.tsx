@@ -30,8 +30,8 @@ export function VideoBackdrop({
     const [renderer, setRenderer] = useState<VideoRenderer | null>(null);
     /** Whether the live shader draws a picture. */
     const [shown, setShown] = useState(false);
-    /** Whether the latest shader draws one, once its update applies. */
-    const [wanted, setWanted] = useState(false);
+    /** Whether the latest patch has any video shader (picture, previews, CV or playheads). */
+    const [active, setActive] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [open, setOpen] = useState(performanceOutput.isOpen);
     const [size, setSize] = useState(performanceOutput.size);
@@ -53,7 +53,7 @@ export function VideoBackdrop({
             if (abort.signal.aborted) return;
             const update = latest;
             if (update === null) return;
-            setWanted(update.shader?.hasOutput ?? false);
+            setActive(update.shader !== null);
             if (created !== null) {
                 created.setShader(update).then(
                     (current) => {
@@ -87,8 +87,10 @@ export function VideoBackdrop({
                         setShown(false);
                         apply();
                     });
-                    made.setCvSink((values) => {
-                        void electronAPI.video.sendCvValues(values);
+                    made.setCvSink((values, updateId) => {
+                        void electronAPI.video
+                            .sendCvValues(values, updateId)
+                            .catch(() => undefined);
                     });
                     made.setPreviewSink(publishPreviewFrame);
                     setRenderer(made);
@@ -175,7 +177,7 @@ export function VideoBackdrop({
                     visibility: shown ? 'visible' : 'hidden',
                 }}
             />
-            {(shown || wanted) && error !== null && (
+            {(shown || active) && error !== null && (
                 <pre className="video-backdrop-error">{error}</pre>
             )}
         </>

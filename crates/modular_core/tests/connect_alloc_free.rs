@@ -67,9 +67,7 @@ fn build_unconnected_patch(modules: Vec<(&str, &str, serde_json::Value)>) -> Pat
         ));
     }
     let mut patch = Patch::new();
-    patch
-        .insert_modules(to_insert, 48000.0, 1)
-        .expect("insert_modules failed");
+    modular_core::insert_modules(&mut patch, to_insert, 48000.0, 1).expect("insert_modules failed");
     patch.rebuild_message_listeners();
     patch
 }

@@ -1,12 +1,12 @@
 /**
  * Per-panel runtime state and the context the panel operations run in.
  */
-import type { Root } from 'react-dom/client';
 import type { editor } from 'monaco-editor';
 
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
 import type { CodeStyle } from '../dsl/listEdits';
-import type { EqChangePhase } from './eqGestures';
+import { panelNotices } from '../inlinePanel/codeWriter';
+import type { ChangePhase } from '../inlinePanel/gestures';
 import { quantizeGain, quantizeHz, quantizeQ } from './eqMath';
 import {
     type EqField,
@@ -21,7 +21,8 @@ import {
     withLive,
 } from './eqPanelModel';
 import type { EqPanelSetup } from './eqPanelSetup';
-import type { FieldLiteral } from './eqSourceLocate';
+import type { Zone } from '../inlinePanel/zoneHost';
+import type { FieldLiteral } from '../inlinePanel/sourceEdit';
 import type { SpectrumAnalyzer } from './eqSpectrum';
 
 /** Code-side values of a section that differ from the audio. */
@@ -29,12 +30,6 @@ export type CodeGhost = EqSectionChange;
 
 /** Live values per list and section; a section may not have reported yet. */
 export type LiveValues = (LiveSectionValues | undefined)[][];
-
-export interface Zone {
-    id: string;
-    delegate: editor.IViewZone;
-    root: Root;
-}
 
 /**
  * The latest change to one section from the panel, kept so a queued patch
@@ -55,7 +50,7 @@ export interface PanelCallbacks {
     onChange: (
         index: number,
         change: EqSectionChange,
-        phase: EqChangePhase,
+        phase: ChangePhase,
         codeOnly: boolean,
     ) => void;
     onAdd: (freqHz: number, gainDb: number) => void;
@@ -113,13 +108,9 @@ export interface EqPanelContext {
     nextEditSeq(): number;
 }
 
-export const NOTICES = {
-    missing: 'call not found in the code — run to resync',
-    queued: 'edited while the patch was queued — run to resync',
-    skipped: 'non-literal values stay live only',
-    stale: 'code changed by hand — run to resync',
-    unsupported: 'sections are not an array literal — live only',
-};
+export const NOTICES = panelNotices(
+    'sections are not an array literal — live only',
+);
 
 export function sectionKey(list: number, index: number): string {
     return `${list}:${index}`;
@@ -191,20 +182,4 @@ export function paramsAreModulated(params: RawEqParams): boolean {
 export function shapeOf(params: RawEqParams): string {
     const lists = sectionLists(params).map((l) => l.length);
     return `${isPerLane(params) ? 'per' : 'shared'}:${lists.join(',')}`;
-}
-
-/**
- * The id a new setup's module had in the previous run, following the
- * engine's remap; null when that id now names a different instance.
- */
-export function previousModuleId(
-    setup: EqPanelSetup,
-    moduleId: string,
-): string | null {
-    for (const [from, to] of Object.entries(setup.moduleIdRemap)) {
-        if (to === moduleId) {
-            return from;
-        }
-    }
-    return moduleId in setup.moduleIdRemap ? null : moduleId;
 }

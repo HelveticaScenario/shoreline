@@ -1,9 +1,8 @@
 import * as prettier from 'prettier/standalone';
-import * as prettierBabel from 'prettier/plugins/babel';
-import * as prettierEstree from 'prettier/plugins/estree';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { PrettierConfig, QuoteStyle } from '../../../shared/ipcTypes';
-import { quoteStylePlugin } from './quoteStyle';
+import { PATCH_LANGUAGE } from './patchLanguage';
+import { SHORELINE_PARSER, SHORELINE_PLUGINS } from './shorelinePrettier';
 
 export const DEFAULT_PRETTIER_OPTIONS = {
     printWidth: 60,
@@ -11,6 +10,7 @@ export const DEFAULT_PRETTIER_OPTIONS = {
     semi: false,
     tabWidth: 2,
     trailingComma: 'all' as const,
+    wetOnSameLine: true,
 };
 
 /** The quote a config asks for. `quotes` decides it; a config without one
@@ -47,8 +47,8 @@ export async function formatDsl(
     const formatted = await prettier.format(code, {
         ...resolvePrettierOptions(userConfig),
         // Parser and plugins must not be overridden
-        parser: 'babel',
-        plugins: [prettierBabel, prettierEstree as never, quoteStylePlugin],
+        parser: SHORELINE_PARSER,
+        plugins: SHORELINE_PLUGINS,
     });
     return formatted.trimEnd();
 }
@@ -58,7 +58,7 @@ export function registerDslFormattingProvider(
     getConfig: () => PrettierConfig,
 ) {
     return monaco.languages.registerDocumentFormattingEditProvider(
-        'javascript',
+        PATCH_LANGUAGE,
         {
             async provideDocumentFormattingEdits(model) {
                 return [

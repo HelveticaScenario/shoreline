@@ -76,10 +76,20 @@ export interface VideoPreviewSite {
     sourceLocation?: { line: number; column: number };
 }
 
-/** The averages of every CV region in one frame, to write to the audio graph. */
+/** A value the video renderer writes to a backing audio module. */
 export interface VideoCvValue {
     id: string;
     value: number;
+    /** `'cv'` writes a 0..1 `$signal`; `'playhead'` writes an f64 `_videoPlayhead`. */
+    kind: 'cv' | 'playhead';
+}
+
+/** A video source whose playback position, in seconds, feeds an f64 audio signal. */
+export interface VideoPlayhead {
+    /** Module id of the `_videoPlayhead` the playback position is written to. */
+    id: string;
+    /** Index into the graph's `sources` of the video being tracked. */
+    source: number;
 }
 
 /**
@@ -164,8 +174,15 @@ export interface VideoGraph {
     previews: VideoPreview[];
     /** Row `i` of the audio history texture is `histories[i]`. */
     histories: VideoHistory[];
-    /** Media the picture samples; `sources[i]` is what `source` nodes with `source: i` read. */
+    /**
+     * Media the picture samples (`0..sampledSourceCount`) followed by any
+     * playhead-only videos whose frames are not sampled by the shader.
+     */
     sources: VideoSourceDef[];
+    /** Number of leading `sources` entries bound as WGSL textures. */
+    sampledSourceCount?: number;
+    /** Videos whose playback positions feed `_videoPlayhead` modules. */
+    playheads: VideoPlayhead[];
     /** XY scopes the picture samples; `scopes[i]` is what `scopeXY` nodes with `scope: i` read. */
     scopes: VideoScope[];
     /** True when the patch calls `$v.out`; without it the picture is black and only previews draw. */
@@ -276,8 +293,15 @@ export interface CompiledVideoShader {
     cvSamples: ({ index: number } & VideoCvSample)[];
     /** Audio history rows the shader reads; see `bindingSlots` for where they bind. */
     histories: VideoHistory[];
-    /** Media the shader samples, one texture each; see `bindingSlots`. */
+    /**
+     * Media the shader tracks: `0..sampledSourceCount` bind as WGSL textures
+     * (see `bindingSlots`); any trailing entries are playhead-only videos.
+     */
     sources: VideoSourceDef[];
+    /** Number of leading `sources` entries bound as WGSL textures. */
+    sampledSourceCount: number;
+    /** Videos whose playback positions feed `_videoPlayhead` modules. */
+    playheads: VideoPlayhead[];
     /** XY scopes drawn before the picture, one texture each; see `bindingSlots`. */
     scopes: VideoScope[];
     /** True when the patch calls `$v.out`, so the picture is worth showing. */

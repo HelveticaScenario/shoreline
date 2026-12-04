@@ -58,9 +58,13 @@ fn build(
             )
         });
     let mut patch = Patch::new();
-    patch
-        .insert_modules(specs.collect::<Vec<_>>(), SAMPLE_RATE, block_size)
-        .expect("modules construct");
+    modular_core::insert_modules(
+        &mut patch,
+        specs.collect::<Vec<_>>(),
+        SAMPLE_RATE,
+        block_size,
+    )
+    .expect("modules construct");
     patch.rebuild_message_listeners();
     patch.connect_all();
     patch
@@ -216,4 +220,24 @@ fn f64_cable_read_by_an_f32_block_module() {
         let bars = read_f64(patch, &ROOT_CLOCK_ID, "playhead", slot);
         assert_eq!(read_f32(patch, "gain", "output", slot), bars as f32);
     });
+}
+
+#[test]
+fn video_playhead_keeps_f64_precision_through_inheriting_modules() {
+    let seconds = 100_000.0 + 1.0 / 3.0;
+    assert_ne!(seconds as f32 as f64, seconds);
+    let modules = [
+        ("vp", "_videoPlayhead", json!({ "value": seconds })),
+        (
+            "sub",
+            "$sub",
+            json!({ "input": cable("vp"), "offset": 100_000.0 }),
+        ),
+    ];
+    let patch = build(&modules, &["sub"], ProcessingMode::Block, 64);
+    process_block(&patch);
+    for slot in 0..64 {
+        assert!((read_f64(&patch, "vp", "output", slot) - seconds).abs() < 1e-9);
+        assert!((read_f64(&patch, "sub", "output", slot) - 1.0 / 3.0).abs() < 1e-9);
+    }
 }

@@ -4,11 +4,13 @@
  * hint at each site; the runtime's resolution records fill in the sites left
  * unresolved here.
  *
- * Takes the `typescript` namespace as an argument: it runs inside Monaco's
- * TypeScript worker against the worker's own compiler.
+ * Walks a TypeScript parse of the patch, taking the `typescript` namespace as
+ * an argument, and asks what it needs of types through `SignalSiteTypes`:
+ * main answers from the language server's checker (checkerSession.ts).
  */
 
 import type * as TS from 'typescript';
+import { TRACK_CALL } from './lowerPatch';
 import {
     argumentSlot,
     arraySlotOf,
@@ -21,6 +23,7 @@ import {
     type OutputResolutionRecord,
     type ResolvableOutput,
 } from './outputResolutionRule';
+import type { AssetArguments } from './assetArguments';
 import { type Channels, collectionChannels, liftedChannels } from './channels';
 import { FIRST_LINE_COLUMN_OFFSET } from './spanTypes';
 import { parseTrackLabel } from './trackLabels';
@@ -58,12 +61,19 @@ export type ChainMethods = Readonly<
 >;
 
 /**
- * Chain methods whose receiver stands for the output it is first resolved
- * to elsewhere, so the call itself reads no output of it.
+ * Chain methods that read no single output of their receiver: `scope` draws
+ * the output its receiver is first resolved to elsewhere, and `pianoroll`
+ * reads a sequencer whole, its pattern or its pitch and gate.
  */
-export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set(['scope']);
+export const FOLLOWS_RECEIVER: ReadonlySet<string> = new Set([
+    'scope',
+    'pianoroll',
+]);
 
-/** Everything about the DSL the collector needs; plain data, built in main. */
+/**
+ * Everything about the DSL the collector and path completion need; plain
+ * data, built in main.
+ */
 export interface SignalSiteTables {
     /** Outputs of each root type, keyed by its qualified type name. */
     roots: Record<string, ResolvableOutput[]>;
@@ -76,6 +86,8 @@ export interface SignalSiteTables {
     monoTypes: string[];
     /** Members that are mono on a value of each qualified type name. */
     monoMembers: Record<string, string[]>;
+    /** The file kind of each positional argument of the calls that take files. */
+    assets: AssetArguments;
 }
 
 /** One value position in a patch. */
@@ -99,10 +111,34 @@ export interface SignalSite {
      */
     fold: boolean;
     /**
+     * When the value folds because files may be stereo, the module calls
+     * playing them: the value is mono when a run finds every one of them mono.
+     */
+    foldCalls?: FileCall[];
+    /**
      * Whether writing `._<name>` or `.mono()` straight after the value
      * applies to it: true of a name, a member or a call, not an array.
      */
     insertable: boolean;
+}
+
+/**
+ * A module call whose channels depend on a file it plays. `line`/`column`
+ * match `ModuleChannelsRecord`; `start`/`end` are the call's document offsets.
+ */
+export interface FileCall {
+    line: number;
+    column: number;
+    module: string;
+    start: number;
+    end: number;
+}
+
+/** The document column of a runtime record's call site. */
+export function recordColumn(record: { line: number; column: number }): number {
+    return record.line === 1
+        ? record.column - FIRST_LINE_COLUMN_OFFSET
+        : record.column;
 }
 
 /**
@@ -113,10 +149,7 @@ export function siteOfRecord(
     sites: readonly SignalSite[],
     record: Pick<OutputResolutionRecord, 'line' | 'column' | 'slot'>,
 ): SignalSite | undefined {
-    const column =
-        record.line === 1
-            ? record.column - FIRST_LINE_COLUMN_OFFSET
-            : record.column;
+    const column = recordColumn(record);
     const atCall = sites.filter(
         (s) => s.line === record.line && s.column === column,
     );
@@ -133,6 +166,12 @@ export function siteOfRecord(
     return undefined;
 }
 
+/** A module call the channel analysis reads, and the module's name. */
+interface FileCallNode {
+    module: string;
+    node: TS.CallExpression;
+}
+
 /** The options of a stereo track that fold: its pan and spread go to `$pan`'s. */
 const STEREO_TRACK_FOLDING = ['pan', 'spread'];
 
@@ -145,15 +184,80 @@ const SIGNAL_GROUP_HELPERS = new Set(['$g1', '$g2', '$g3']);
  */
 type Resolved = string | null | undefined;
 
+/** What the walk needs to know of a value's type. */
+export interface TypeFacts {
+    /** `any` or `unknown`: could be anything. */
+    unknown: boolean;
+    /** A number, string, boolean, `undefined`, `null` or `void`. */
+    plain: boolean;
+    /** `undefined` or `null`. */
+    nullish: boolean;
+    /** The qualified name of the type's alias, or else of its symbol. */
+    name?: string;
+    /** The name of the type's own symbol. */
+    symbol?: string;
+    /** A union's members. */
+    union?: readonly TypeFacts[];
+    /** An array's or tuple's element types. */
+    elements?: readonly TypeFacts[];
+    /** Whether it has a `track` member: an output or collection. */
+    output: boolean;
+}
+
+/** What the walk asks of a checker about nodes of the file it walks. */
+export interface SignalSiteTypes {
+    typeOf(node: TS.Node): TypeFacts;
+    /**
+     * The declaration of the value `name` reads: a node of the walked file,
+     * `'elsewhere'` for one in another file, or undefined for none.
+     */
+    declarationOf(name: TS.Identifier): TS.Node | 'elsewhere' | undefined;
+}
+
+/**
+ * The signal a lowered track label plays: the expression its statement hands
+ * to `__track` (lowerPatch.ts).
+ */
+function labelledSignal(
+    ts: typeof TS,
+    statement: TS.LabeledStatement,
+): TS.Expression | undefined {
+    const inner = statement.statement;
+    if (!ts.isExpressionStatement(inner)) {
+        return undefined;
+    }
+    const call = inner.expression;
+    return ts.isCallExpression(call) &&
+        ts.isIdentifier(call.expression) &&
+        call.expression.text === TRACK_CALL &&
+        call.arguments.length === 2
+        ? call.arguments[1]
+        : undefined;
+}
+
+/** The label whose track plays `node`, when it is a label's whole signal. */
+function labelOfSignal(
+    ts: typeof TS,
+    node: TS.Node,
+): TS.LabeledStatement | undefined {
+    const statement = node.parent?.parent?.parent;
+    return statement &&
+        ts.isLabeledStatement(statement) &&
+        labelledSignal(ts, statement) === node
+        ? statement
+        : undefined;
+}
+
 /**
  * Every value that is a module root or folds to mono where it is read. Whether
  * a value may be stereo is told from the schema as the patch is written: a
  * module's stereo mode and its inputs' channels, through `const` bindings.
+ * `types` answers what the walk would ask a checker.
  */
 export function collectSignalSites(
     ts: typeof TS,
     sourceFile: TS.SourceFile,
-    checker: TS.TypeChecker,
+    types: SignalSiteTypes,
     tables: SignalSiteTables,
 ): SignalSite[] {
     const sites: SignalSite[] = [];
@@ -165,46 +269,23 @@ export function collectSignalSites(
     /** The option classes of chain method `name`, if it is one. */
     const chainMethod = (name: string) => own(tables.chainMethods, name);
 
-    const qualifiedName = (symbol: TS.Symbol): string => {
-        let name = symbol.name;
-        let node: TS.Node | undefined = symbol.declarations?.[0]?.parent;
-        while (node) {
-            if (
-                ts.isModuleDeclaration(node) &&
-                !(node.flags & ts.NodeFlags.GlobalAugmentation)
-            ) {
-                name = `${node.name.text}.${name}`;
-            }
-            node = node.parent;
-        }
-        return name;
-    };
+    const outputsOf = (type: TypeFacts): ResolvableOutput[] | undefined =>
+        type.name === undefined ? undefined : own(tables.roots, type.name);
 
-    const outputsOf = (type: TS.Type): ResolvableOutput[] | undefined => {
-        const symbol = type.aliasSymbol ?? type.getSymbol();
-        return symbol ? own(tables.roots, qualifiedName(symbol)) : undefined;
-    };
-
-    const isUnknown = (type: TS.Type): boolean =>
-        (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
-
-    const resolveType = (type: TS.Type, inputClass: OutputClass): Resolved => {
-        if (isUnknown(type)) {
+    const resolveType = (
+        type: TypeFacts,
+        inputClass: OutputClass,
+    ): Resolved => {
+        if (type.unknown) {
             return null;
         }
         const outputs = outputsOf(type);
         if (outputs) {
             return chooseOutput(outputs, inputClass);
         }
-        let members: readonly TS.Type[] | undefined;
-        if (type.isUnion()) {
-            members = type.types.filter(
-                (t) =>
-                    !(t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)),
-            );
-        } else if (checker.isArrayType(type) || checker.isTupleType(type)) {
-            members = checker.getTypeArguments(type as TS.TypeReference);
-        }
+        const members = type.union
+            ? type.union.filter((t) => !t.nullish)
+            : type.elements;
         if (!members || members.length === 0) {
             return undefined;
         }
@@ -231,12 +312,14 @@ export function collectSignalSites(
         output: Resolved,
         insertable: boolean,
         fold: boolean,
+        foldCalls?: FileCall[],
     ): void => {
         if (output !== undefined || fold) {
             sites.push({
                 ...call,
                 end: value.getEnd(),
                 fold,
+                ...(foldCalls && { foldCalls }),
                 insertable,
                 ...(output !== undefined && { output }),
                 slot,
@@ -268,9 +351,7 @@ export function collectSignalSites(
             !SIGNAL_GROUP_HELPERS.has(value.expression.text) ||
             value.arguments.length !== 1 ||
             ts.isSpreadElement(value.arguments[0]) ||
-            checker
-                .getSymbolAtLocation(value.expression)
-                ?.valueDeclaration?.getSourceFile() === sourceFile
+            typeof types.declarationOf(value.expression) === 'object'
         ) {
             return undefined;
         }
@@ -311,16 +392,16 @@ export function collectSignalSites(
             emitValue(call, slot, grouped, inputClass, folding);
             return;
         }
-        const type = checker.getTypeAtLocation(value);
+        const type = types.typeOf(value);
+        const channels = folding ? channelsOf(value) : 'mono';
         emit(
             call,
             slot,
             expression,
             resolveType(type, inputClass),
-            takesMember(expression) &&
-                !checker.isArrayType(type) &&
-                !checker.isTupleType(type),
-            folding && channelsOf(value) !== 'mono',
+            takesMember(expression) && type.elements === undefined,
+            channels !== 'mono',
+            channels === 'unknown' ? monoIfFilesAre(value) : undefined,
         );
     };
 
@@ -400,11 +481,8 @@ export function collectSignalSites(
     };
 
     /** Whether `type` is an output or collection: it has their methods. */
-    const isOutput = (type: TS.Type): boolean =>
-        checker.getPropertyOfType(type, 'track') !== undefined;
-
-    const receivesSignals = (type: TS.Type): boolean =>
-        isUnknown(type) || isOutput(type);
+    const receivesSignals = (type: TypeFacts): boolean =>
+        type.unknown || type.output;
 
     /**
      * The receiver and chain module of `receiver.a.b`, if `callee` is a
@@ -413,21 +491,21 @@ export function collectSignalSites(
      */
     const chainCall = (
         callee: TS.PropertyAccessExpression,
-    ): { receiver: TS.Expression; module: ModuleSiteInfo } | undefined => {
+    ):
+        | { receiver: TS.Expression; module: ModuleSiteInfo; name: string }
+        | undefined => {
         const names: string[] = [];
         let found:
-            | { receiver: TS.Expression; module: ModuleSiteInfo }
+            | { receiver: TS.Expression; module: ModuleSiteInfo; name: string }
             | undefined;
         let node: TS.Expression = callee;
         while (ts.isPropertyAccessExpression(node)) {
             names.unshift(node.name.text);
             node = node.expression;
-            const module = own(tables.modules, `$${names.join('.')}`);
-            if (
-                module?.chainable &&
-                receivesSignals(checker.getTypeAtLocation(node))
-            ) {
-                found = { module, receiver: node };
+            const name = `$${names.join('.')}`;
+            const module = own(tables.modules, name);
+            if (module?.chainable && receivesSignals(types.typeOf(node))) {
+                found = { module, name, receiver: node };
             }
         }
         return found;
@@ -437,35 +515,19 @@ export function collectSignalSites(
      * Whether `type` is always mono: plain data (numbers, strings, booleans,
      * `undefined`, and arrays of them) or a type the tables name mono.
      */
-    const isPlain = (type: TS.Type): boolean => {
-        if (
-            type.flags &
-            (ts.TypeFlags.NumberLike |
-                ts.TypeFlags.StringLike |
-                ts.TypeFlags.BooleanLike |
-                ts.TypeFlags.Undefined |
-                ts.TypeFlags.Null |
-                ts.TypeFlags.Void)
-        ) {
-            return true;
-        }
-        const symbol = type.aliasSymbol ?? type.getSymbol();
-        if (symbol && tables.monoTypes.includes(qualifiedName(symbol))) {
-            return true;
-        }
-        if (type.isUnion()) {
-            return type.types.every(isPlain);
-        }
-        if (checker.isArrayType(type) || checker.isTupleType(type)) {
-            return checker
-                .getTypeArguments(type as TS.TypeReference)
-                .every(isPlain);
-        }
-        return false;
-    };
+    const isPlain = (type: TypeFacts): boolean =>
+        type.plain ||
+        (type.name !== undefined && tables.monoTypes.includes(type.name)) ||
+        (type.union ?? type.elements)?.every(isPlain) === true;
 
     /** The `const` declarations being followed, so a cycle reads as unknown. */
     const following = new Set<TS.Node>();
+
+    /** The declaration in this patch of the value `name` reads, if any. */
+    const declared = (name: TS.Identifier): TS.Node | undefined => {
+        const found = types.declarationOf(name);
+        return found === 'elsewhere' ? undefined : found;
+    };
 
     /** Whether `declaration` is a `const` of this patch with a value, and not already being followed. */
     const isFollowable = (
@@ -493,8 +555,82 @@ export function collectSignalSites(
     /** Each expression's channels once told, as a `const` is read many times. */
     const told = new Map<TS.Node, Channels>();
 
+    /**
+     * While set, a call whose file decides its channels reads as mono and
+     * joins this set, so a value's channels are told as they would be were
+     * every file it plays mono.
+     */
+    let filesAssumedMono: Set<FileCall> | undefined;
+
+    /** Each expression's channels and file calls when files read as mono. */
+    const toldFilesMono = new Map<
+        TS.Node,
+        { channels: Channels; calls: FileCall[] }
+    >();
+
+    /** One `FileCall` per call node, so a set holds each once. */
+    const fileCalls = new Map<TS.Node, FileCall>();
+
+    /**
+     * The channels of the file `call` plays: unknown, or mono while files are
+     * assumed mono.
+     */
+    const fileChannels = (call: FileCallNode): Channels => {
+        if (!filesAssumedMono) {
+            return 'unknown';
+        }
+        let fileCall = fileCalls.get(call.node);
+        if (!fileCall) {
+            const { expression } = call.node;
+            fileCall = {
+                ...position(
+                    ts.isPropertyAccessExpression(expression)
+                        ? expression.name
+                        : expression,
+                ),
+                end: call.node.getEnd(),
+                module: call.module,
+                start: call.node.getStart(sourceFile),
+            };
+            fileCalls.set(call.node, fileCall);
+        }
+        filesAssumedMono.add(fileCall);
+        return 'mono';
+    };
+
+    /** The file calls `value` folds through, when it is mono if they all are. */
+    const monoIfFilesAre = (value: TS.Expression): FileCall[] | undefined => {
+        filesAssumedMono = new Set();
+        try {
+            const channels = channelsOf(value);
+            return channels === 'mono' && filesAssumedMono.size > 0
+                ? [...filesAssumedMono]
+                : undefined;
+        } finally {
+            filesAssumedMono = undefined;
+        }
+    };
+
     /** What `expression` carries, mono, stereo or unknown, told without running it. */
     const channelsOf = (expression: TS.Expression): Channels => {
+        if (filesAssumedMono) {
+            let entry = toldFilesMono.get(expression);
+            if (!entry) {
+                const outer = filesAssumedMono;
+                filesAssumedMono = new Set();
+                try {
+                    const channels = tellChannels(expression);
+                    entry = { calls: [...filesAssumedMono], channels };
+                } finally {
+                    filesAssumedMono = outer;
+                }
+                toldFilesMono.set(expression, entry);
+            }
+            for (const call of entry.calls) {
+                filesAssumedMono.add(call);
+            }
+            return entry.channels;
+        }
         let channels = told.get(expression);
         if (channels === undefined) {
             channels = tellChannels(expression);
@@ -517,7 +653,7 @@ export function collectSignalSites(
             ts.isLiteralExpression(value) ||
             ts.isTemplateExpression(value) ||
             ts.isTaggedTemplateExpression(value) ||
-            isPlain(checker.getTypeAtLocation(value))
+            isPlain(types.typeOf(value))
         ) {
             return 'mono';
         }
@@ -579,11 +715,10 @@ export function collectSignalSites(
         if (name.startsWith('_') && isMonoOutput(receiver, name.slice(1))) {
             return 'mono';
         }
-        const type = checker.getTypeAtLocation(receiver);
-        const symbol = type.aliasSymbol ?? type.getSymbol();
+        const { name: typeName } = types.typeOf(receiver);
         if (
-            symbol &&
-            own(tables.monoMembers, qualifiedName(symbol))?.includes(name)
+            typeName !== undefined &&
+            own(tables.monoMembers, typeName)?.includes(name)
         ) {
             return 'mono';
         }
@@ -591,7 +726,7 @@ export function collectSignalSites(
     };
 
     /** Chain methods that hand back their receiver. */
-    const RETURNS_RECEIVER = new Set(['scope']);
+    const RETURNS_RECEIVER = new Set(['scope', 'pianoroll']);
 
     /** Methods that hand back some of their receiver's lanes. */
     const TAKES_LANES = new Set(['lane', 'slice']);
@@ -612,8 +747,7 @@ export function collectSignalSites(
             value = value.expression;
         }
         if (ts.isIdentifier(value)) {
-            const declaration =
-                checker.getSymbolAtLocation(value)?.valueDeclaration;
+            const declaration = declared(value);
             return (
                 isFollowable(declaration) &&
                 follow(declaration, () =>
@@ -650,8 +784,8 @@ export function collectSignalSites(
     };
 
     const identifierChannels = (name: TS.Identifier): Channels => {
-        const symbol = checker.getSymbolAtLocation(name);
-        const declaration = symbol?.valueDeclaration;
+        const found = types.declarationOf(name);
+        const declaration = found === 'elsewhere' ? undefined : found;
         if (isFollowable(declaration)) {
             return follow(declaration, () =>
                 channelsOf(declaration.initializer),
@@ -660,7 +794,7 @@ export function collectSignalSites(
         if (declaration && ts.isBindingElement(declaration)) {
             return bindingChannels(declaration);
         }
-        if (declaration && declaration.getSourceFile() !== sourceFile) {
+        if (found === 'elsewhere') {
             const global = own(tables.globals, name.text);
             if (global && global !== 'collection') {
                 return global;
@@ -702,9 +836,13 @@ export function collectSignalSites(
             : taken;
     };
 
-    /** The channels of a module given its arguments, `first` being the positional they start at. */
+    /**
+     * The channels of a module given its arguments, `first` being the
+     * positional they start at; `call` is the call that builds it.
+     */
     const moduleChannels = (
         info: ModuleSiteInfo,
+        call: FileCallNode,
         args: readonly TS.Expression[],
         first: number,
         receiver?: TS.Expression,
@@ -714,7 +852,7 @@ export function collectSignalSites(
         }
         // A file decides, which only a run can tell.
         if (info.stereo === 'derived') {
-            return 'unknown';
+            return fileChannels(call);
         }
         const inputs: Channels[] = receiver ? [channelsOf(receiver)] : [];
         args.forEach((arg, i) => {
@@ -732,7 +870,7 @@ export function collectSignalSites(
                         inputs.push(channelsOf(field));
                     }
                 });
-            } else if (!isPlain(checker.getTypeAtLocation(arg))) {
+            } else if (!isPlain(types.typeOf(arg))) {
                 inputs.push('unknown');
             }
         });
@@ -744,7 +882,12 @@ export function collectSignalSites(
         const name = dottedName(callee);
         const module = name ? own(tables.modules, name) : undefined;
         if (module) {
-            return moduleChannels(module, node.arguments, 0);
+            return moduleChannels(
+                module,
+                { module: name!, node },
+                node.arguments,
+                0,
+            );
         }
         // A group only arranges its signals' lanes; their channels stand.
         const grouped = groupedSignals(node);
@@ -766,6 +909,7 @@ export function collectSignalSites(
         if (chain) {
             return moduleChannels(
                 chain.module,
+                { module: chain.name, node },
                 node.arguments,
                 1,
                 chain.receiver,
@@ -782,9 +926,15 @@ export function collectSignalSites(
         if (
             callee.name.text === 'cycle' &&
             cycle &&
-            isPlain(checker.getTypeAtLocation(callee.expression))
+            isPlain(types.typeOf(callee.expression))
         ) {
-            return moduleChannels(cycle, node.arguments, 1, callee.expression);
+            return moduleChannels(
+                cycle,
+                { module: '$cycle', node },
+                node.arguments,
+                1,
+                callee.expression,
+            );
         }
         // `.range()` builds a `$remap`, which lifts with its bounds.
         if (callee.name.text === 'range') {
@@ -842,11 +992,9 @@ export function collectSignalSites(
             break;
         }
         const parent = value.parent;
-        if (
-            ts.isExpressionStatement(parent) &&
-            ts.isLabeledStatement(parent.parent)
-        ) {
-            const track = parseTrackLabel(parent.parent.label.text);
+        const label = labelOfSignal(ts, value);
+        if (label) {
+            const track = parseTrackLabel(label.label.text);
             return !('error' in track) && track.mono;
         }
         if (
@@ -912,16 +1060,13 @@ export function collectSignalSites(
         if (
             callee.name.text === 'pipeMix' &&
             node.arguments.length > 1 &&
-            receivesSignals(checker.getTypeAtLocation(callee.expression))
+            receivesSignals(types.typeOf(callee.expression))
         ) {
             emitValue(site, MIX_SLOT, node.arguments[1], 'cv');
             return;
         }
         const optionClasses = chainMethod(callee.name.text);
-        if (
-            optionClasses &&
-            receivesSignals(checker.getTypeAtLocation(callee.expression))
-        ) {
+        if (optionClasses && receivesSignals(types.typeOf(callee.expression))) {
             // A mono track folds what it plays, gain included.
             const method = callee.name.text;
             const monoTrack = method === 'track' && isMonoTrackCall(node);
@@ -964,23 +1109,17 @@ export function collectSignalSites(
         }
         ts.forEachChild(node, visit);
     };
-    // A track label reads its expression as the track's signal; the run
-    // records it where the label's `=` stands once overwritten, one past the
-    // label's start. A mono track folds it.
+    // A track label reads its expression as the track's signal, which the
+    // run records where the signal is written. A mono track folds it.
     for (const statement of sourceFile.statements) {
-        if (
-            !ts.isLabeledStatement(statement) ||
-            !ts.isExpressionStatement(statement.statement)
-        ) {
+        const labelled =
+            ts.isLabeledStatement(statement) && labelledSignal(ts, statement);
+        if (!labelled) {
             continue;
         }
         const track = parseTrackLabel(statement.label.text);
         // A `.track(...)` reads its receiver itself, as a chain method.
-        const labelled = statement.statement.expression;
-        const typeName = checker
-            .getTypeAtLocation(labelled)
-            .getSymbol()
-            ?.getName();
+        const typeName = types.typeOf(labelled).symbol;
         if (
             'error' in track ||
             isTrackChain(labelled) ||
@@ -989,12 +1128,12 @@ export function collectSignalSites(
             continue;
         }
         const { line, character } = sourceFile.getLineAndCharacterOfPosition(
-            statement.label.getStart(sourceFile) + 1,
+            labelled.getStart(sourceFile),
         );
         emitValue(
             { column: character + 1, line: line + 1 },
             RECEIVER_SLOT,
-            statement.statement.expression,
+            labelled,
             'cv',
             track.mono,
         );

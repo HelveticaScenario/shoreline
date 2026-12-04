@@ -2,6 +2,7 @@ import {
     BrowserWindow,
     Menu,
     MenuItem,
+    MessageChannelMain,
     app,
     autoUpdater,
     clipboard,
@@ -32,7 +33,11 @@ import type {
     SyphonToggleResult,
     UpdateAvailableInfo,
 } from '../shared/ipcTypes';
-import { IPC_CHANNELS, MENU_CHANNELS } from '../shared/ipcTypes';
+import {
+    IPC_CHANNELS,
+    LANGUAGE_SERVER_CONNECT_CHANNEL,
+    MENU_CHANNELS,
+} from '../shared/ipcTypes';
 import {
     stampPatchVersionSource,
     stripPatchVersionStamp,
@@ -72,6 +77,7 @@ import {
 import {
     controlParamValue,
     getVideoShader,
+    isLiveVideoUpdate,
     pullVideo,
     setVideoControl,
     setVideoTapSource,
@@ -98,6 +104,12 @@ import { buildSignalSiteTables } from './dsl/signalSiteTables';
 import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { videoCvParams } from '../shared/dsl/controlRanges';
 import { buildLibSource } from './dsl/typescriptLibGen';
+import { assetKindAt } from './languageService/assetKind';
+import {
+    currentChecker,
+    pipeLanguageServer,
+} from './languageService/languageServer';
+import { PatchRefactors } from './languageService/patchRefactors';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -223,16 +235,16 @@ function setupSyphonBridge(): void {
 
 function promptScreenRecordingPermission(): void {
     // In dev, macOS attributes Screen Recording to the *responsible process* —
-    // the app that launched the `yarn start` process tree (your terminal or
+    // the app that launched the `pnpm start` process tree (your terminal or
     // editor, e.g. Visual Studio Code), not "Shoreline"/"Electron". A packaged
     // build run from Finder attributes it to Shoreline.app, which is the real
     // behavior the dialog below describes.
     if (!app.isPackaged) {
         console.warn(
             '[syphon-bridge] Dev permission note: grant Screen Recording to the app ' +
-                'that launched `yarn start` (your terminal / VS Code), then fully quit ' +
+                'that launched `pnpm start` (your terminal / VS Code), then fully quit ' +
                 'and reopen it. Granting "Shoreline"/"Electron"/"shoreline-syphon" will ' +
-                'not help in dev. Test the real Shoreline.app attribution via `yarn package`.',
+                'not help in dev. Test the real Shoreline.app attribution via `pnpm package`.',
         );
     }
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -954,6 +966,46 @@ registerIPCHandler('GET_DSL_LIB_SOURCE', () => {
     return cachedLibSource;
 });
 
+let patchRefactors: PatchRefactors | null = null;
+const refactorService = () => {
+    cachedLibSource ??= buildLibSource(schemas);
+    patchRefactors ??= new PatchRefactors(cachedLibSource);
+    return patchRefactors;
+};
+registerIPCHandler('LANGUAGE_SERVICE_REFACTORS', (text, start, end, invoked) =>
+    refactorService().refactors(text, start, end, invoked),
+);
+registerIPCHandler(
+    'LANGUAGE_SERVICE_REFACTOR_EDITS',
+    (text, start, end, refactor, action, style) =>
+        refactorService().edits(text, start, end, refactor, action, style),
+);
+registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri, text) => {
+    const checker = await currentChecker();
+    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
+    return checker
+        ? checker.signalSites(uri, text, cachedSignalSiteTables)
+        : [];
+});
+registerIPCHandler('LANGUAGE_SERVICE_ASSET_KIND', (text, offset) => {
+    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
+    return assetKindAt(text, offset, cachedSignalSiteTables) ?? null;
+});
+registerIPCHandler('LANGUAGE_SERVICE_TRACK_KINDS', async (uri, names) => {
+    const checker = await currentChecker();
+    return checker ? checker.trackKinds(uri, names) : { kinds: {}, taken: [] };
+});
+// A language client of the renderer's own talks to the server through a
+// message port, which the reply carries with the request's id.
+ipcMain.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, id: string) => {
+    cachedLibSource ??= buildLibSource(schemas);
+    const { port1, port2 } = new MessageChannelMain();
+    const info = pipeLanguageServer(cachedLibSource, port1);
+    event.sender.postMessage(LANGUAGE_SERVER_CONNECT_CHANNEL, { id, info }, [
+        port2,
+    ]);
+});
+
 // The schemas are fixed for the life of the process, so the tables are too.
 let cachedSignalSiteTables: SignalSiteTables | null = null;
 registerIPCHandler('GET_SIGNAL_SITE_TABLES', () => {
@@ -1117,9 +1169,12 @@ registerIPCHandler(
                 buttons,
                 callSiteSpans,
                 eqPanels,
+                pianorolls,
+                keyframesPanels,
                 video,
                 videoPreviews,
                 outputResolutions,
+                moduleChannels,
             } = executePatchScript(source, schemas, {
                 inputChannels: synth.inputChannels(),
                 mediaExists: (relative) =>
@@ -1172,6 +1227,8 @@ registerIPCHandler(
                     callSiteSpans: callSiteSpansRecord,
                     eqPanels,
                     errors,
+                    pianorolls,
+                    keyframesPanels,
                     interpolationResolutions: interpolationResolutionsRecord,
                     moduleIdRemap,
                     sliders,
@@ -1189,7 +1246,10 @@ registerIPCHandler(
                 callSiteSpans: callSiteSpansRecord,
                 eqPanels,
                 errors: [],
+                pianorolls,
+                keyframesPanels,
                 interpolationResolutions: interpolationResolutionsRecord,
+                moduleChannels,
                 moduleIdRemap,
                 outputResolutions,
                 sliders,
@@ -1233,23 +1293,32 @@ registerIPCHandler('VIDEO_REQUEST_CAMERA', () => requestCameraAccess());
 registerIPCHandler('VIDEO_SCREEN_SOURCE', (display) => screenSource(display));
 
 /**
- * The value each region's signal holds, so a frame that repeats it constructs
- * no module. Applying a patch update or rebuilding the audio streams rebuilds
- * the signals at 0, which empties the record.
+ * The value each video-driven signal holds, so a frame that repeats it
+ * constructs no module. Applying a patch update or rebuilding the audio streams
+ * rebuilds the signals at their initial values, which empties the record.
  */
 const cvSent = { updateId: -1, values: new Map<string, number>() };
 
-// Region averages computed by the video renderer drive audio signals.
-registerIPCHandler('VIDEO_CV_VALUES', (values) => {
+// Region averages and video playheads from the video renderer drive audio signals.
+registerIPCHandler('VIDEO_CV_VALUES', (values, updateId) => {
     const applied = synth.getTransportState().lastAppliedUpdateId;
+    if (!isLiveVideoUpdate(updateId, applied)) return;
     if (applied !== cvSent.updateId) {
         cvSent.updateId = applied;
         cvSent.values.clear();
     }
-    for (const { id, value } of values) {
+    for (const { id, kind, value } of values) {
         if (cvSent.values.get(id) === value) continue;
-        synth.setModuleParam(id, '$signal', videoCvParams(value));
-        cvSent.values.set(id, value);
+        try {
+            if (kind === 'playhead') {
+                synth.setModuleParam(id, '_videoPlayhead', { value });
+            } else {
+                synth.setModuleParam(id, '$signal', videoCvParams(value));
+            }
+            cvSent.values.set(id, value);
+        } catch {
+            // Skip a module that was removed by a concurrent patch swap.
+        }
     }
 });
 
@@ -1947,11 +2016,6 @@ registerIPCHandler('SHOW_UNSAVED_CHANGES_DIALOG', async (fileName: string) => {
 });
 
 // Config IPC handlers
-registerIPCHandler('CONFIG_GET_PATH', () => {
-    configStore.ensureExists();
-    return CONFIG_FILE;
-});
-
 registerIPCHandler('CONFIG_READ', () => {
     configStore.ensureExists();
     return configStore.load();
@@ -2134,7 +2198,7 @@ const createWindow = (): void => {
             // performance window is open (see applySyphonRenderTuning), so a
             // backgrounded window keeps feeding both at full rate without
             // paying the cost when neither is in use.
-            preload: path.join(__dirname, 'preload.js'),
+            preload: path.join(__dirname, 'preload.cjs'),
         },
         title: app.name,
         width: 1500,
@@ -2679,10 +2743,9 @@ app.on('ready', () => {
     }
 
     // Dev-only: register a hotkey to restart the main process.
-    // Connecting to the wrapper script's restart socket makes it inject `rs`
-    // into forge's stdin, so the Vite dev server stays alive and only Electron
-    // restarts. The hotkey is system-wide, so a background launch leaves it to
-    // the user's instance.
+    // Connecting to the wrapper script's restart socket asks Forge to restart
+    // Electron while keeping the Vite dev server alive. The hotkey is
+    // system-wide, so a background launch leaves it to the user's instance.
     const devRestartSocket = process.env.DEV_RESTART_SOCKET;
     if (!app.isPackaged && devRestartSocket && !BACKGROUND_LAUNCH) {
         globalShortcut.register('CommandOrControl+Shift+R', () => {

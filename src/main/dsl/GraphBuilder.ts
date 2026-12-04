@@ -28,10 +28,19 @@ import {
     type EqPanelDef,
 } from '../../shared/dsl/eqPanelTypes';
 import {
+    KEYFRAMES_MODULE_TYPE,
+    type KeyframesPanelDef,
+} from '../../shared/dsl/keyframesPanelTypes';
+import {
     DEFAULT_OUTPUT_GAIN,
     UNITY_OUT_GAIN,
 } from '../../shared/dsl/vuMeterTypes';
+import type { PianorollConfig } from '../../shared/dsl/pianorollTypes';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
+import type { PianorollRequest } from './pianoroll';
+import { pianorollSettings } from './pianorollSettings';
 import type { ProcessedModuleSchema } from './paramsSchema';
+import { panelSites } from './inlinePanelSites';
 import { processSchemas } from './paramsSchema';
 import {
     carryDrySource,
@@ -64,6 +73,7 @@ import {
     type Channels,
     collectionChannels,
     liftedChannels,
+    type ModuleChannelsRecord,
 } from '../../shared/dsl/channels';
 
 import z from 'zod';
@@ -105,17 +115,6 @@ export type OrArray<T> = T | T[];
 export type Signal = number | string | ModuleOutput;
 export type AnyCollection = BaseCollection<ModuleOutput>;
 export type PolySignal = OrArray<Signal | AnyCollection>;
-
-/** Groove template; mirrors Rust `GrooveTemplate` (camelCase). */
-export interface GrooveTemplate {
-    timing: number[];
-    velocity?: number[];
-    grid?: number;
-    amount?: number;
-    velocityAmount?: number;
-    random?: number;
-    seed?: number;
-}
 
 /**
  * A buffer output reference — returned by `$buffer()`, passed to readers
@@ -548,6 +547,23 @@ export class BaseCollection<T extends ModuleOutput> {
     }
 
     /**
+     * Draw the notes this signal plays as a piano roll under the call. A
+     * pattern's roll scrolls with the playhead in the middle, the notes to
+     * come included.
+     */
+    pianoroll(config: PianorollConfig = {}): this {
+        if (this.items.length === 0) {
+            return this;
+        }
+        this.items[0].builder.addPianoroll(
+            this.items,
+            config,
+            captureSourceLocation(),
+        );
+        return this;
+    }
+
+    /**
      * How this signal mixes into its track: gain, pan, spread and sends. A
      * track is heard once labelled (`bass: sig.track({ pan: -2 })`).
      */
@@ -626,9 +642,11 @@ function sliceRoot(
     for (const [name, value] of Object.entries(set.values)) {
         values[name] =
             value instanceof BaseCollection && value.length === rootLanes
-                ? new (value.constructor as new (
-                      ...args: ModuleOutput[]
-                  ) => AnyCollection)(...indices.map((i) => value.items[i]))
+                ? new (
+                      value.constructor as new (
+                          ...args: ModuleOutput[]
+                      ) => AnyCollection
+                  )(...indices.map((i) => value.items[i]))
                 : value;
         carrySignalRoot(values[name], value);
     }
@@ -810,6 +828,8 @@ export interface SourceLocation {
 export class GraphBuilder implements ChainHost {
     /** Resolves multi-output module roots and records each choice. */
     readonly outputResolver = new OutputResolver();
+    /** The channels of every module built from a file, by call site. */
+    readonly moduleChannelRecords: ModuleChannelsRecord[] = [];
     private modules = new Map<string, ModuleSpec>();
     /** The output ports handed out as ranged, as `module:port`. */
     private rangedPorts = new Set<string>();
@@ -823,8 +843,11 @@ export class GraphBuilder implements ChainHost {
     private scopes: ScopeWithLocation[] = [];
     /** The roots among the scoped values, which draw the output they are taken as. */
     private scopeRoots = new Map<ScopeWithLocation, OutputSet>();
-    /** `ui: true` EQ panels, collected by `toPatch`. */
+    /** EQ panels, collected by `toPatch`. */
     private eqPanels: EqPanelDef[] = [];
+    /** The script's `.pianoroll()` calls, resolved once it has run. */
+    private pianorollRequests: PianorollRequest[] = [];
+    private keyframesPanels: KeyframesPanelDef[] = [];
     /** Output groups keyed by baseChannel */
     private outGroups = new Map<number, OutGroup[]>();
     /** Monotonic source-order counter for out groups */
@@ -1188,6 +1211,11 @@ export class GraphBuilder implements ChainHost {
      */
     setGroove(template: GrooveTemplate): void {
         this.groove = template;
+    }
+
+    /** The global groove; undefined plays straight. */
+    globalGroove(): GrooveTemplate | undefined {
+        return this.groove;
     }
 
     setEndOfChainCb(
@@ -1795,6 +1823,7 @@ export class GraphBuilder implements ChainHost {
 
         const { eqPanels, eqScopes } = this.collectEqPanels();
         this.eqPanels = eqPanels;
+        this.keyframesPanels = this.collectKeyframesPanels();
 
         // Build a map of deferred output strings to their resolved output strings
         const deferredStringMap = new Map<string, string | null>();
@@ -1890,36 +1919,20 @@ export class GraphBuilder implements ChainHost {
     }
 
     /**
-     * One panel per `$eq` with `ui: true`, plus the headless scopes
-     * feeding its spectrum. EQs sharing a call site (a loop or helper) keep
-     * their zone placement but carry no editable sourceLocation.
+     * One panel per `$eq` not set to `ui: false`, plus the headless scopes
+     * feeding its spectrum.
      */
     private collectEqPanels(): {
         eqPanels: EqPanelDef[];
         eqScopes: ScopeWithLocation[];
     } {
-        const eqModules = [...this.modules.values()].filter(
-            (m) => m.moduleType === EQ_MODULE_TYPE && m.params.ui === true,
-        );
-        const siteKey = (id: string) => {
-            const loc = this.sourceLocationMap.get(id);
-            return loc ? `${loc.line}:${loc.column}` : null;
-        };
-        const perSite = new Map<string, number>();
-        for (const m of eqModules) {
-            const key = siteKey(m.id);
-            if (key) {
-                perSite.set(key, (perSite.get(key) ?? 0) + 1);
-            }
-        }
-
         const eqPanels: EqPanelDef[] = [];
         const eqScopes: ScopeWithLocation[] = [];
-        for (const m of eqModules) {
-            const loc = this.sourceLocationMap.get(m.id);
-            const zoneLocation = loc
-                ? { column: loc.column, line: loc.line }
-                : undefined;
+        for (const { module: m, sourceLocation, zoneLocation } of panelSites(
+            this.modules.values(),
+            EQ_MODULE_TYPE,
+            this.sourceLocationMap,
+        )) {
             const sections = m.params.sections;
             const lists =
                 Array.isArray(sections) && Array.isArray(sections[0])
@@ -1934,10 +1947,7 @@ export class GraphBuilder implements ChainHost {
             eqPanels.push({
                 key: `eq:${m.id}`,
                 moduleId: m.id,
-                sourceLocation:
-                    zoneLocation && perSite.get(siteKey(m.id)!) === 1
-                        ? zoneLocation
-                        : undefined,
+                sourceLocation,
                 spectrum,
                 zoneLocation,
             });
@@ -1960,8 +1970,62 @@ export class GraphBuilder implements ChainHost {
         return { eqPanels, eqScopes };
     }
 
+    /** One panel per `$keyframes` not set to `ui: false`. */
+    private collectKeyframesPanels(): KeyframesPanelDef[] {
+        return panelSites(
+            this.modules.values(),
+            KEYFRAMES_MODULE_TYPE,
+            this.sourceLocationMap,
+        ).map(({ module, sourceLocation, zoneLocation }) => ({
+            key: `keyframes:${module.id}`,
+            moduleId: module.id,
+            sourceLocation,
+            zoneLocation,
+        }));
+    }
+
+    getKeyframesPanels(): KeyframesPanelDef[] {
+        return this.keyframesPanels;
+    }
+
     getEqPanels(): EqPanelDef[] {
         return this.eqPanels;
+    }
+
+    addPianoroll(
+        items: ModuleOutput[],
+        config: PianorollConfig,
+        sourceLocation?: { line: number; column: number },
+    ): void {
+        if (isSignalValue(config)) {
+            throw new Error(
+                '.pianoroll takes an options object, not a signal: pass a gate as { gate: ... }',
+            );
+        }
+        const settings = pianorollSettings(config);
+        if (config.gate !== undefined && !isSignalValue(config.gate)) {
+            throw new Error(
+                `pianoroll gate is a signal, got ${JSON.stringify(config.gate)}`,
+            );
+        }
+        this.pianorollRequests.push({
+            config,
+            items,
+            settings,
+            sourceLocation,
+        });
+    }
+
+    /** The `.pianoroll()` calls made so far, emptying the list. */
+    takePianorollRequests(): PianorollRequest[] {
+        const requests = this.pianorollRequests;
+        this.pianorollRequests = [];
+        return requests;
+    }
+
+    /** `output`, or the output a `$deferred` was set to. */
+    resolvedOutput(output: ModuleOutput): ModuleOutput {
+        return this.deferredOutputs.get(output.moduleId)?.resolve() ?? output;
     }
 
     /**
@@ -1973,6 +2037,8 @@ export class GraphBuilder implements ChainHost {
         this.scopes = [];
         this.scopeRoots.clear();
         this.eqPanels = [];
+        this.pianorollRequests = [];
+        this.keyframesPanels = [];
         this.counters.clear();
         this.outGroups.clear();
         this.bussesByName.clear();
@@ -2677,10 +2743,9 @@ export function replaceValues(input: unknown, replacer: Replacer): unknown {
         }
 
         // A pattern payload is returned verbatim, with the payloads nested in
-        // it: walking it would collapse the nulls in its `accidental`,
-        // `octave` and weight slots to 0 via valueToSignal, producing
-        // zero-duration haps and silence. A SignalGroup wrapper is walked, so
-        // its outputs become cables; expandSignalGroups later erases it.
+        // it: its slots are pattern data, not signals. A SignalGroup wrapper
+        // is walked, so its outputs become cables; expandSignalGroups later
+        // erases it.
         if (isPatternPayload(replaced)) {
             return replaced;
         }
@@ -2838,6 +2903,18 @@ function firstLane(value: unknown): Signal {
     return 0;
 }
 
+/** Whether `value` is a signal rather than a config object. */
+export function isSignalValue(value: unknown): boolean {
+    return (
+        value instanceof BaseCollection ||
+        value instanceof ModuleOutput ||
+        isSignalGroupLike(value) ||
+        Array.isArray(value) ||
+        typeof value === 'number' ||
+        typeof value === 'string'
+    );
+}
+
 function valueToSignal(value: unknown): unknown {
     if (value instanceof ModuleOutput) {
         return {
@@ -2846,10 +2923,11 @@ function valueToSignal(value: unknown): unknown {
             port: value.portName,
             type: 'cable',
         };
-    } else if (value === null || value === undefined) {
+    } else if (value === undefined) {
         // Silence: 0 becomes Signal::Volts(0.0) in Rust
         return 0;
     }
-    // It's a number
+    // A number, or null, which leaves an optional slot unset (a keyframe's
+    // position).
     return value;
 }

@@ -2,6 +2,7 @@
     "name": "@modular/core",
     "version": "0.0.1-0",
     "description": "Native Rust DSP engine for Shoreline",
+    "type": "module",
     "main": "index.js",
     "repository": {
         "type": "git",
@@ -42,9 +43,9 @@
     },
     "scripts": {
         "artifacts": "napi artifacts",
-        "build": "node ../../scripts/napi-build.mjs --platform --release --esm && node ../../scripts/copy-debuginfo.mjs && cargo run -p modular_core --bin generate-schemas --release -- schemas.json referenceCategories.json",
-        "build:debug": "node ../../scripts/napi-build.mjs --platform --esm && cargo run -p modular_core --bin generate-schemas -- schemas.json referenceCategories.json",
-        "build:alloc": "node ../../scripts/napi-build.mjs --platform --release --esm --features=alloc-detector && node ../../scripts/copy-debuginfo.mjs && cargo run -p modular_core --bin generate-schemas --release -- schemas.json referenceCategories.json",
+        "build": "node ../../scripts/build-native.mjs release",
+        "build:debug": "node ../../scripts/build-native.mjs debug",
+        "build:alloc": "node ../../scripts/build-native.mjs dev --features=alloc-detector",
         "format": "run-p format:rs format:toml",
         "format:toml": "taplo format",
         "format:rs": "cargo fmt",
@@ -57,13 +58,13 @@
     "devDependencies": {
         "@emnapi/core": "^1.11.3",
         "@emnapi/runtime": "^1.11.3",
-        "@napi-rs/cli": "^3.2.0",
+        "@napi-rs/cli": "3.5.0",
         "@taplo/cli": "^0.7.0",
         "@tybys/wasm-util": "^0.10.5",
         "chalk": "^6.0.1",
         "lint-staged": "^17.6.2",
         "npm-run-all2": "^9.1.0",
-        "oxlint": "^1.14.0",
+        "oxlint": "1.58.0",
         "typescript": "^5.9.2"
     },
     "lint-staged": {
@@ -77,6 +78,6 @@
     "stableVersion": "1.0.0",
     "volta": {
         "node": "24.12.0",
-        "yarn": "4.12.0"
+        "pnpm": "10.25.0"
     }
 }

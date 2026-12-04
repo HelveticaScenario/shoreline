@@ -12,7 +12,7 @@ describe('generateVideoNamespace', () => {
             }
         }
         expect(generated).toMatch(
-            /\* @example const clip = .*\n\s+\* clip\.out\(\);/,
+            /\* @example const clip = .*\n\s+\* clip\.out\(\)/,
         );
     });
 });
