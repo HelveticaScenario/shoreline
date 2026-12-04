@@ -75,3 +75,22 @@ From the wave 1 and wave 2 gates.
 - Package R, owner decision, replaces D8: remove the backup compiler (localCompiler.ts, transformPatch.ts, Node's `stripTypeScriptTypes` anywhere at run time or in tests). tsc's `transpileModule` in the language server is the only compiler. Package R runs after J3; J3 leaves this alone. This settles the hand-offs about the 13 differing patches and Node 26.
 - Owner principle, above every other layering note: this codebase has ONE solution for each thing. `@shoreline/lang` (src/lang) is the single home of every language task: parsing and recovery, tokens and literals, walking and node queries, scopes and names, text edits on patches, quoting and literal printing, spans and positions, what code reads and changes, track, bus, control and chain-call recognition, validation, lowering. src/lsp keeps protocol, tsc and type-based answers; src/main keeps runs; src/renderer and src/shared keep UI and data; all of them call src/lang instead of working language questions out themselves. Plan notes that move language helpers to src/shared/dsl mean src/lang instead.
 - Owner decision: call chains of thousands of calls and deeply nested `<T>(` casts are not problems. Do not report or fix such extreme sizes, and do not keep code or tests that exist only to support them, unless without it the editor or app crashes.
+
+## Owner decisions after wave 4
+
+- Changing sample rate or buffer size does not cancel a waiting run; the device is still there, so the patch starts once compiled. Losing the device still cancels it.
+- No test may depend on the machine's speed or load. Wall-clock timing tests leave the unit suite; where speed matters, a test counts work done instead.
+- D14 confirmed: the mixer never edits the `$` suffix, and track rewrites never change it. The design row that said otherwise is corrected.
+- D19/tech32: the docs example limits live in the app only. The language server has no notion of docs examples; its copy of the limits goes.
+- Every user action outside raw text entry that the app controls goes through the keybindings and command system, including Control Panel undo and redo.
+- process41: keep the last good declarations when rebuilding them fails, and show the warning in the status pill. The app should tolerate such failures.
+- `:=` is allowed only inside a larger expression: never as a whole statement and never as the whole value of a track. `seq: Pattern := v` at the start of a statement is an error that suggests `const seq: Pattern = v`.
+- Type definitions are tight and complete, allowing only what is valid (`pipe(fn, ['200hz', ...])` must type-check).
+- A run waits at most 30 s and tsc gets 10 s per compile: confirmed.
+- The decorator and `accessor` error messages are confirmed.
+- Two systems colliding into an invalid state that is not shown to the user as invalid is a bug (mixer adding a second `.track()` to `x['track'](...)`).
+- D6 replaced: a track's name gets a declared type whenever it is easy to be sure of: a chain that starts with a `$` module (`$bus` gives BusTap, `$group` GroupTap, any other TrackTap), with a `const` holding one, or with a call of a function that has a written return type. Every other track keeps its type from its value. Loops can then form only among inferred tracks; there TypeScript's own circularity error is shown in Shoreline words, suggesting a written return type. The loop graph and its rounds go.
+- Where speed matters, tests count work (reads of the patch, checker requests), never time.
+- Spreading a taken name after SL2001 shows no extra error, as plain TypeScript shows none on the uses.
+- Several wrong sends in one option all show at once, if the change is small.
+- `:=` names show their real type, never `let freq: any`, in completion and hover.
