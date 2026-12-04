@@ -1,10 +1,5 @@
-import {
-    type KeyboardEvent,
-    type PointerEvent,
-    useEffect,
-    useRef,
-    useState,
-} from 'react';
+import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import './Sash.css';
 
 const KEYBOARD_STEP = 16;
@@ -39,6 +34,7 @@ export function Sash({
     className,
     onSizeChange,
 }: SashProps) {
+    const sashRef = useRef<HTMLDivElement>(null);
     const drag = useRef<{ start: number; startSize: number } | null>(null);
     const [dragging, setDragging] = useState(false);
     const [rendered, setRendered] = useState<{ now: number; max: number }>();
@@ -114,26 +110,34 @@ export function Sash({
         setDragging(false);
     };
 
-    const [decrease, increase] =
-        axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-
-    const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        const step = e.shiftKey ? KEYBOARD_STEP * 4 : KEYBOARD_STEP;
-        if (e.key === decrease || e.key === increase) {
-            const direction = e.key === decrease ? -1 : 1;
-            resize(clamp(renderedSize() + step * direction * grow));
-        } else if (e.key === 'Home') {
-            resize(min);
-        } else if (e.key === 'End') {
-            resize(clamp(Infinity));
-        } else {
-            return;
-        }
-        e.preventDefault();
+    /** Moves the sash toward larger coordinates (1) or smaller (-1), by the
+     *  `steps` of a command's args, or one step. */
+    const along = (direction: -1 | 1) => (args: unknown) => {
+        const steps = (args as { steps?: unknown } | undefined)?.steps;
+        const by = typeof steps === 'number' ? steps : 1;
+        resize(clamp(renderedSize() + KEYBOARD_STEP * direction * by * grow));
+        return true;
     };
+    const [back, forward] =
+        axis === 'x'
+            ? ['shoreline.divider.moveLeft', 'shoreline.divider.moveRight']
+            : ['shoreline.divider.moveUp', 'shoreline.divider.moveDown'];
+    useSurfaceCommands(sashRef, {
+        [back]: along(-1),
+        [forward]: along(1),
+        'shoreline.divider.largest': () => {
+            resize(clamp(Infinity));
+            return true;
+        },
+        'shoreline.divider.smallest': () => {
+            resize(min);
+            return true;
+        },
+    });
 
     return (
         <div
+            ref={sashRef}
             role="separator"
             aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
             aria-controls={panelId}
@@ -147,7 +151,6 @@ export function Sash({
             onPointerMove={onPointerMove}
             onLostPointerCapture={endDrag}
             onDoubleClick={() => onSizeChange(null)}
-            onKeyDown={onKeyDown}
         />
     );
 }

@@ -1,11 +1,11 @@
-import type { LiveUiCommand } from '../keybindings/surfaceCommands';
+import type { SurfaceCommandId } from '../keybindings/surfaceCommands';
 
 /**
  * What the keyframe editor's gestures and keys do, as its help lists them. A
  * row with a command shows that command's current shortcut.
  */
 export const KEYFRAMES_SHORTCUTS: ({ action: string } & (
-    { keys: string } | { command: LiveUiCommand }
+    { keys: string } | { command: SurfaceCommandId }
 ))[] = [
     { action: 'Move a keyframe', keys: 'Drag' },
     { action: 'Move along one axis', keys: 'Alt-drag' },

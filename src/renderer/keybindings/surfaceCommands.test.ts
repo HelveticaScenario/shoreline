@@ -5,7 +5,14 @@ import type { KeybindingOverride } from '../../shared/ipcTypes';
 import { DEFAULT_KEYMAP } from './defaultKeymap';
 import { setActiveEditor } from './dispatch';
 import { installKeymap, mergeKeymap } from './keymap';
-import { bindSurfaceCommands, runSurfaceCommand } from './surfaceCommands';
+import { createElement } from 'react';
+import { mount } from '../__tests__/mount';
+import {
+    bindPanelCommands,
+    bindSurfaceCommands,
+    runSurfaceCommand,
+    useClosePanel,
+} from './surfaceCommands';
 
 let surface: HTMLDivElement;
 const disposers: (() => void)[] = [];
@@ -148,6 +155,44 @@ describe('through the keymap', () => {
         },
     );
 
+    test('Escape closes the panel opened last, wherever the focus is', () => {
+        const first = vi.fn(() => true);
+        const last = vi.fn(() => true);
+        disposers.push(
+            bindPanelCommands({ 'shoreline.closePanel': first }),
+            bindPanelCommands({ 'shoreline.closePanel': last }),
+        );
+        focusIn(document.body, 'input', 'text');
+        install('other');
+        expect(press('Escape')).toBe(true);
+        expect(last).toHaveBeenCalledOnce();
+        expect(first).not.toHaveBeenCalled();
+    });
+
+    test('a panel closes only while it is open', () => {
+        const close = vi.fn();
+        const Panel = ({ isOpen }: { isOpen: boolean }) => {
+            useClosePanel(isOpen, close);
+            return null;
+        };
+        install('other');
+        mount(createElement(Panel, { isOpen: false }));
+        focusIn(document.body);
+        expect(press('Escape')).toBe(false);
+        mount(createElement(Panel, { isOpen: true }));
+        expect(press('Escape')).toBe(true);
+        expect(close).toHaveBeenCalledOnce();
+    });
+
+    test('a panel closes on a key of keybindings.json', () => {
+        const close = vi.fn(() => true);
+        disposers.push(bindPanelCommands({ 'shoreline.closePanel': close }));
+        focusIn(document.body);
+        install('other', [{ command: 'shoreline.closePanel', key: 'ctrl+w' }]);
+        expect(press('w', { code: 'KeyW', ctrlKey: true })).toBe(true);
+        expect(close).toHaveBeenCalledOnce();
+    });
+
     test('a Live UI key never reaches the editor', () => {
         const trigger = vi.fn();
         setActiveEditor({
@@ -156,7 +201,14 @@ describe('through the keymap', () => {
         } as unknown as editor.IStandaloneCodeEditor);
         focusIn(document.body);
         install('darwin');
-        for (const key of ['Backspace', 'Delete', 'Escape']) {
+        for (const key of [
+            'Backspace',
+            'Delete',
+            'Escape',
+            'ArrowLeft',
+            'Home',
+            'End',
+        ]) {
             expect(press(key), key).toBe(false);
         }
         expect(press('?', { shiftKey: true })).toBe(false);

@@ -82,6 +82,7 @@ export function mergeKeymap(
             key,
             command: aliasCommand(entry.command),
             ...(entry.when ? { when: entry.when } : {}),
+            ...(entry.args !== undefined ? { args: entry.args } : {}),
         });
     }
     for (const override of userOverrides) {

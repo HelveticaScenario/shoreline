@@ -1,18 +1,33 @@
 /**
  * Commands that a part of the app outside the editor runs for itself while
  * the focus is in it, such as undo in the Control Panel or removing the
- * selected point of a Live UI panel. The keymap reaches them through
- * `dispatchCommand`, so `keybindings.json` rebinds them like any other.
+ * selected point of a Live UI panel, or while it is open, such as closing a
+ * dialog. The keymap reaches them through `dispatchCommand`, so
+ * `keybindings.json` rebinds them like any other.
  */
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useEffectEvent, type RefObject } from 'react';
 
 /** Runs a command; false leaves its key to whatever else hears it. */
 export type SurfaceCommand = (args: unknown) => boolean;
 
 export type SurfaceCommands = Readonly<Record<string, SurfaceCommand>>;
 
-/** Commands only the Live UI panels run; the editor never hears them. */
-export const LIVE_UI_COMMANDS = [
+/** Commands only parts of the app outside the editor run; the editor never
+ *  hears them. */
+export const SURFACE_COMMANDS = [
+    { id: 'shoreline.closePanel', label: 'Close the Open Panel or Dialog' },
+    { id: 'shoreline.divider.moveLeft', label: 'Divider: Move Left' },
+    { id: 'shoreline.divider.moveRight', label: 'Divider: Move Right' },
+    { id: 'shoreline.divider.moveUp', label: 'Divider: Move Up' },
+    { id: 'shoreline.divider.moveDown', label: 'Divider: Move Down' },
+    {
+        id: 'shoreline.divider.smallest',
+        label: 'Divider: Make Its Panel the Smallest',
+    },
+    {
+        id: 'shoreline.divider.largest',
+        label: 'Divider: Make Its Panel the Largest',
+    },
     {
         id: 'shoreline.liveUi.deleteSelected',
         label: 'Live UI: Remove the Selected Point',
@@ -24,14 +39,29 @@ export const LIVE_UI_COMMANDS = [
     },
 ] as const;
 
-export type LiveUiCommand = (typeof LIVE_UI_COMMANDS)[number]['id'];
+export type SurfaceCommandId = (typeof SURFACE_COMMANDS)[number]['id'];
 
-const LIVE_UI_IDS: ReadonlySet<string> = new Set(
-    LIVE_UI_COMMANDS.map(({ id }) => id),
+const SURFACE_IDS: ReadonlySet<string> = new Set(
+    SURFACE_COMMANDS.map(({ id }) => id),
 );
 
-/** Whether `id` is a command no surface but a Live UI panel runs. */
-export const isLiveUiCommand = (id: string): boolean => LIVE_UI_IDS.has(id);
+/** Whether `id` is a command no part of the app but its own surfaces runs. */
+export const isSurfaceCommand = (id: string): boolean => SURFACE_IDS.has(id);
+
+/** The commands of each open panel, the last opened last. */
+const panels: SurfaceCommands[] = [];
+
+/** Runs `commands` wherever the focus is, until the returned call. A panel
+ *  opened later runs a command first. */
+export function bindPanelCommands(commands: SurfaceCommands): () => void {
+    panels.push(commands);
+    return () => {
+        const at = panels.lastIndexOf(commands);
+        if (at >= 0) {
+            panels.splice(at, 1);
+        }
+    };
+}
 
 const surfaces = new Map<Element, SurfaceCommands>();
 
@@ -70,21 +100,22 @@ function isTextEntry(element: Element): boolean {
 }
 
 /**
- * Runs `id` for the innermost surface holding the focus that has it. False
- * when none does, or when the focus is in a text field.
+ * Runs `id` for the innermost surface holding the focus that has it, or else
+ * for the last opened panel that has it. False when none does; a surface
+ * holding a text field that has the focus runs nothing.
  */
 export function runSurfaceCommand(id: string, args: unknown): boolean {
     const focused = document.activeElement;
-    if (!focused || isTextEntry(focused)) {
-        return false;
-    }
-    for (let at: Element | null = focused; at; at = at.parentElement) {
-        const command = surfaces.get(at)?.[id];
-        if (command) {
-            return command(args);
+    if (focused && !isTextEntry(focused)) {
+        for (let at: Element | null = focused; at; at = at.parentElement) {
+            const command = surfaces.get(at)?.[id];
+            if (command) {
+                return command(args);
+            }
         }
     }
-    return false;
+    const command = panels.findLast((panel) => panel[id])?.[id];
+    return command ? command(args) : false;
 }
 
 /** Runs `commands` while the focus is in the element `ref` holds. */
@@ -96,4 +127,21 @@ export function useSurfaceCommands(
         const element = ref.current;
         return element ? bindSurfaceCommands(element, commands) : undefined;
     });
+}
+
+/** Runs `close` on `shoreline.closePanel` while `isOpen`. */
+export function useClosePanel(isOpen: boolean, close: () => void): void {
+    const onClose = useEffectEvent(close);
+    useEffect(
+        () =>
+            isOpen
+                ? bindPanelCommands({
+                      'shoreline.closePanel': () => {
+                          onClose();
+                          return true;
+                      },
+                  })
+                : undefined,
+        [isOpen],
+    );
 }

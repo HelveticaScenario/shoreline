@@ -15,7 +15,7 @@
 import type { editor } from 'monaco-editor';
 
 import { executeCommand, getCommand } from './commands';
-import { isLiveUiCommand, runSurfaceCommand } from './surfaceCommands';
+import { isSurfaceCommand, runSurfaceCommand } from './surfaceCommands';
 
 let activeEditor: editor.IStandaloneCodeEditor | null = null;
 
@@ -55,7 +55,7 @@ export function dispatchCommand(
     if (runSurfaceCommand(id, args)) {
         return true;
     }
-    if (isLiveUiCommand(id)) {
+    if (isSurfaceCommand(id)) {
         return false;
     }
     const ed = activeEditor;
