@@ -1,3 +1,0 @@
-kind: Improved
-body: Each drag of a Control panel slider or a mixer fader, pan knob or send is one undo step of its own, and undo and redo work straight after a drag in the Control panel, with the same shortcuts as in the editor, your own `keybindings.json` ones included. The code follows mixer, EQ and keyframe drags on every frame.
-time: 2026-12-03T03:57:14.276426-05:00
