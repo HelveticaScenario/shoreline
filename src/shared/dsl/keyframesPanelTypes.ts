@@ -1,3 +1,5 @@
+import type { PatchLocation } from '@shoreline/lang';
+
 /** Module type that shows an inline keyframe editor unless `ui: false`. */
 export const KEYFRAMES_MODULE_TYPE = '$keyframes';
 
@@ -15,7 +17,7 @@ export interface KeyframesPanelDef {
      * several instances share the call site (a loop or helper), so the panel
      * acts on the live graph only.
      */
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
     /** Location used only to place the panel's view zone. */
-    zoneLocation?: { line: number; column: number };
+    zoneLocation?: PatchLocation;
 }

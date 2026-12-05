@@ -1,0 +1,16 @@
+kind: Breaking
+body: |-
+    A patch can no longer use `return` outside a function to skip the tracks after it. Comment those tracks out:
+
+    ```js
+    // before
+    kick: $tr909.kick($`c*4`)
+    return
+    bass: $saw($`c2 ~ c2 eb2`)
+    // after
+    kick: $tr909.kick($`c*4`)
+    /*
+    bass: $saw($`c2 ~ c2 eb2`)
+    */
+    ```
+time: 2026-12-03T03:57:10.317084-05:00

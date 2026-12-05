@@ -360,68 +360,83 @@ describe('VideoRenderer', () => {
         expect(cv).toHaveBeenCalledTimes(1);
     });
 
-    it('publishes tracked video playheads each running frame as playhead CV values', async () => {
-        const renderer = await makeRenderer();
-        const cv = vi.fn();
-        renderer.setCvSink(cv);
-        const live = fakeProgram();
-        live.playheads = [
-            { id: '__videoPlayhead_0', source: 0 },
-            { id: '__videoPlayhead_1', source: 1 },
-        ];
-        gpu.sourceTimes.set(0, 1.5);
-        await goLive(renderer, live, 1);
+    describe('video playheads', () => {
+        /** A live program tracking the playheads of sources 0 and 1, none playing yet. */
+        async function playheads() {
+            const renderer = await makeRenderer();
+            const cv = vi.fn();
+            renderer.setCvSink(cv);
+            const live = fakeProgram();
+            live.playheads = [
+                { id: '__videoPlayhead_0', source: 0 },
+                { id: '__videoPlayhead_1', source: 1 },
+            ];
+            await goLive(renderer, live, 1);
+            return { renderer, cv };
+        }
 
-        // Only source 0 has a finite time; source 1 returns null and is omitted.
-        await frame();
-        expect(cv).toHaveBeenLastCalledWith(
-            [{ id: '__videoPlayhead_0', kind: 'playhead', value: 1.5 }],
-            1,
-        );
+        it('publishes only the sources with a playback time', async () => {
+            const { cv } = await playheads();
+            gpu.sourceTimes.set(0, 1.5);
+            await frame();
+            expect(cv).toHaveBeenLastCalledWith(
+                [{ id: '__videoPlayhead_0', kind: 'playhead', value: 1.5 }],
+                1,
+            );
+        });
 
-        // Both sources ready: batched into one sink call.
-        gpu.sourceTimes.set(0, 2.25);
-        gpu.sourceTimes.set(1, 0.75);
-        await frame();
-        expect(cv).toHaveBeenLastCalledWith(
-            [
-                { id: '__videoPlayhead_0', kind: 'playhead', value: 2.25 },
-                { id: '__videoPlayhead_1', kind: 'playhead', value: 0.75 },
-            ],
-            1,
-        );
+        it('publishes every playing source in one call per frame', async () => {
+            const { cv } = await playheads();
+            gpu.sourceTimes.set(0, 2.25);
+            gpu.sourceTimes.set(1, 0.75);
+            cv.mockClear();
+            await frame();
+            expect(cv).toHaveBeenCalledTimes(1);
+            expect(cv).toHaveBeenCalledWith(
+                [
+                    { id: '__videoPlayhead_0', kind: 'playhead', value: 2.25 },
+                    { id: '__videoPlayhead_1', kind: 'playhead', value: 0.75 },
+                ],
+                1,
+            );
+        });
 
-        // All sources null: sink is not called.
-        gpu.sourceTimes.clear();
-        cv.mockClear();
-        await frame();
-        expect(cv).not.toHaveBeenCalled();
+        it('publishes nothing while no source has a playback time', async () => {
+            const { cv } = await playheads();
+            cv.mockClear();
+            await frame();
+            expect(cv).not.toHaveBeenCalled();
+        });
 
-        // Stops publishing while holding for the next shader after the engine applies it.
-        gpu.sourceTimes.set(0, 3);
-        void renderer.setShader({ shader, updateId: 2 });
-        engine.applied = 2;
-        await frame();
-        cv.mockClear();
-        await frame();
-        expect(cv).not.toHaveBeenCalled();
+        it('stops publishing while it waits for the shader of an applied update', async () => {
+            const { renderer, cv } = await playheads();
+            gpu.sourceTimes.set(0, 3);
+            void renderer.setShader({ shader, updateId: 2 });
+            engine.applied = 2;
+            await frame();
+            cv.mockClear();
+            await frame();
+            expect(cv).not.toHaveBeenCalled();
+        });
 
-        // Stops publishing while the engine is paused, then resumes when running returns to true.
-        await goLive(renderer, live, 2);
-        engine.running = false;
-        await frame();
-        cv.mockClear();
-        await frame();
-        expect(cv).not.toHaveBeenCalled();
+        it('stops publishing while the engine is paused and resumes when it runs', async () => {
+            const { cv } = await playheads();
+            gpu.sourceTimes.set(0, 3);
+            engine.running = false;
+            await frame();
+            cv.mockClear();
+            await frame();
+            expect(cv).not.toHaveBeenCalled();
 
-        engine.running = true;
-        gpu.sourceTimes.set(0, 0.5);
-        await frame();
-        await frame();
-        expect(cv).toHaveBeenLastCalledWith(
-            [{ id: '__videoPlayhead_0', kind: 'playhead', value: 0.5 }],
-            2,
-        );
+            engine.running = true;
+            gpu.sourceTimes.set(0, 0.5);
+            await frame();
+            await frame();
+            expect(cv).toHaveBeenLastCalledWith(
+                [{ id: '__videoPlayhead_0', kind: 'playhead', value: 0.5 }],
+                1,
+            );
+        });
     });
 
     it('skips GPU draw passes for a playhead-only program while still publishing playheads', async () => {

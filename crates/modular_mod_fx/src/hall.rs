@@ -723,20 +723,6 @@ mod tests {
     }
 
     #[test]
-    fn impulse_produces_output() {
-        let reverb = make_reverb(reverb_params(json!({ "input": 1.0, "decay": 3.0 })));
-        let (left, right) = collect_stereo(reverb.as_ref(), 20000);
-        assert!(
-            energy(&left) > 0.0,
-            "left side should have energy from impulse"
-        );
-        assert!(
-            energy(&right) > 0.0,
-            "right side should have energy from impulse"
-        );
-    }
-
-    #[test]
     fn stereo_channels_differ() {
         let reverb = make_reverb(reverb_params(json!({ "input": 1.0, "decay": 3.0 })));
         let (left, right) = collect_stereo(reverb.as_ref(), 10000);

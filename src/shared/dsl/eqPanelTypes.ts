@@ -1,3 +1,5 @@
+import type { PatchLocation } from '@shoreline/lang';
+
 /** Module type that shows an inline EQ panel unless `ui: false`. */
 export const EQ_MODULE_TYPE = '$eq';
 
@@ -22,12 +24,12 @@ export interface EqPanelDef {
      * EQs share the call site (a loop or helper): a source edit there would
      * rewrite every instance, so such panels act on the live graph only.
      */
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
     /**
      * Location used only to place the panel's view zone. Present whenever the
      * call site is known, including shared call sites.
      */
-    zoneLocation?: { line: number; column: number };
+    zoneLocation?: PatchLocation;
     /**
      * Headless scopes feeding the panel's spectrum: output lane 0 for a
      * shared section list, or lane i for per-lane list i.

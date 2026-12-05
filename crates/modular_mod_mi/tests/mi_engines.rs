@@ -9,7 +9,9 @@
 //! The per-sample fixtures compare waveforms; this pins the knob mappings and
 //! output gains.
 
+#[path = "../../modular_mod_drums/tests/drum_common/mod.rs"]
 mod drum_common;
+use modular_mod_mi as registry;
 mod dx7_common;
 
 use dx7_common::plaits_voice;

@@ -12,7 +12,7 @@ import {
 import type { MouseEvent } from 'react';
 import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import { toAbsoluteWorkspacePath } from '../../app/buffers';
-import { WORKSPACE_PATH_MIME } from '../monaco/workspacePathCompletion';
+import { WORKSPACE_PATH_MIME } from '../monaco/workspacePathDrop';
 import { RenameInput } from './RenameInput';
 
 const FILE_ICONS: Record<NonNullable<FileTreeEntry['fileType']>, LucideIcon> = {

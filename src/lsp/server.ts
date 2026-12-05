@@ -1,0 +1,334 @@
+import type { ModuleSchema } from '@modular/core';
+import {
+    ErrorCodes,
+    LSPErrorCodes,
+    ResponseError,
+    type DidChangeTextDocumentParams,
+    type DidCloseTextDocumentParams,
+    type DidOpenTextDocumentParams,
+    type InitializeResult,
+} from 'vscode-languageserver-protocol';
+import type { CompileResult } from '@shoreline/lang';
+import type { DocsIndex } from '../shared/dsl/docsIndex';
+import {
+    FORMAT_STATEMENT_REQUEST,
+    type TypeCheckerState,
+} from '../shared/languageTooling';
+import { createCheckerAccess } from './checker';
+import { ClientSession, type LspTransport } from './clientSession';
+import { CODE_ACTION_CAPABILITIES, handleCodeAction } from './codeActions';
+import {
+    COMPLETION_CAPABILITIES,
+    handleCompletion,
+    handleCompletionResolve,
+} from './completions';
+import { handleDiagnostic } from './diagnostics';
+import { DocRewriter } from './docRewriter';
+import { DocumentStore } from './documentStore';
+import { handleFormatStatement, handleFormatting } from './formatting';
+import { handleHover, handleSignatureHelp } from './hover';
+import { handleInlayHint } from './inlayHints';
+import {
+    NAVIGATION_CAPABILITIES,
+    handleDefinition,
+    handleDocumentHighlight,
+    handleImplementation,
+    handleReferences,
+    handleTypeDefinition,
+} from './navigation';
+import {
+    handleDocumentSymbol,
+    handleFoldingRange,
+    handleSelectionRange,
+} from './outline';
+import type {
+    CompileForRuntimeRequest,
+    RunRecords,
+    WorkspaceAssetEntry,
+} from './protocol';
+import {
+    resolvePrettierOptions,
+    type ResolvedPrettierOptions,
+} from '../shared/dsl/prettierOptions';
+import {
+    RENAME_CAPABILITIES,
+    handlePrepareRename,
+    handleRename,
+} from './rename';
+import { compilePatchForRuntime } from './runtimeCompiler';
+import type { RequestContext, ServerServices } from './serverServices';
+import { SessionDirectory } from './sessionDir';
+import { TscBridge } from './tscBridge';
+
+export interface ShorelineLspServerOptions {
+    sessionDir?: string;
+    tscExecutablePath?: string;
+    onStatus?: (state: TypeCheckerState, message?: string) => void;
+    /** The client sent `exit`, after `shutdown` or without it. */
+    onExit?: (afterShutdown: boolean) => void;
+}
+
+/** A handler of one LSP method, whose params the method fixes. */
+type RequestHandler = (ctx: RequestContext, params: any) => Promise<unknown>;
+
+const REQUEST_HANDLERS: Readonly<Record<string, RequestHandler>> = {
+    'completionItem/resolve': handleCompletionResolve,
+    [FORMAT_STATEMENT_REQUEST]: handleFormatStatement,
+    'textDocument/codeAction': handleCodeAction,
+    'textDocument/completion': handleCompletion,
+    'textDocument/definition': handleDefinition,
+    'textDocument/diagnostic': handleDiagnostic,
+    'textDocument/documentHighlight': handleDocumentHighlight,
+    'textDocument/documentSymbol': handleDocumentSymbol,
+    'textDocument/foldingRange': handleFoldingRange,
+    'textDocument/formatting': handleFormatting,
+    'textDocument/hover': handleHover,
+    'textDocument/implementation': handleImplementation,
+    'textDocument/inlayHint': handleInlayHint,
+    'textDocument/prepareRename': handlePrepareRename,
+    'textDocument/references': handleReferences,
+    'textDocument/rename': handleRename,
+    'textDocument/selectionRange': handleSelectionRange,
+    'textDocument/signatureHelp': handleSignatureHelp,
+    'textDocument/typeDefinition': handleTypeDefinition,
+};
+
+const INITIALIZE_RESULT: InitializeResult = {
+    capabilities: {
+        ...CODE_ACTION_CAPABILITIES,
+        ...COMPLETION_CAPABILITIES,
+        ...NAVIGATION_CAPABILITIES,
+        ...RENAME_CAPABILITIES,
+        diagnosticProvider: {
+            interFileDependencies: false,
+            workspaceDiagnostics: false,
+        },
+        documentFormattingProvider: true,
+        inlayHintProvider: true,
+        positionEncoding: 'utf-16',
+        textDocumentSync: { change: 2, openClose: true },
+    },
+    serverInfo: { name: 'shoreline-lsp', version: '1.0.0' },
+};
+
+/**
+ * Shoreline Language Server (`shoreline-lsp`): speaks standard LSP 3.17 to the
+ * editor (over Electron `MessagePort` or `--stdio`) and orchestrates `tsc --lsp`
+ * + `API.fromLSPConnection` + `@shoreline/lang` + Prettier 3.10.
+ */
+export class ShorelineLspServer {
+    readonly sessionDir: SessionDirectory;
+    readonly bridge: TscBridge;
+    private readonly docRewriter = new DocRewriter();
+    private readonly docs: DocumentStore;
+    private readonly services: ServerServices;
+
+    private session: ClientSession | null = null;
+
+    private schemas: readonly ModuleSchema[] = [];
+    private midiInputs: readonly string[] = [];
+    private assets: readonly WorkspaceAssetEntry[] = [];
+    private readonly runRecords = new Map<string, RunRecords>();
+    /** The opening of each patch that its last run compiled. */
+    private readonly runOpenings = new Map<string, symbol>();
+    private hadClient = false;
+    private settings = resolvePrettierOptions();
+
+    constructor(private readonly options: ShorelineLspServerOptions = {}) {
+        this.sessionDir = new SessionDirectory(options.sessionDir);
+        this.bridge = new TscBridge({
+            beforeSpawn: () => this.sessionDir.restore(),
+            executablePath: options.tscExecutablePath,
+            onRecovered: () => this.refreshClient(),
+            onStatus: options.onStatus,
+            rootDir: this.sessionDir.paths.root,
+            rootUri: this.sessionDir.paths.rootUri,
+        });
+        this.docs = new DocumentStore(this.sessionDir, this.bridge);
+        this.services = {
+            bridge: this.bridge,
+            checker: createCheckerAccess(this.bridge, this.docs),
+            docRewriter: this.docRewriter,
+            docs: this.docs,
+            getAssets: () => this.assets,
+            getMidiInputs: () => this.midiInputs,
+            getRunRecords: (uri) => {
+                this.dropLostRunRecords(uri);
+                return this.runRecords.get(uri) ?? null;
+            },
+            getSchemas: () => this.schemas,
+            getSettings: () => this.settings,
+            paths: this.sessionDir.paths,
+        };
+    }
+
+    /** Serves a client over `transport`, in place of the one before it. */
+    attachTransport(transport: LspTransport): void {
+        this.session?.close();
+        const session = new ClientSession(transport, {
+            ended: () => this.forgetClient(),
+            exited: (afterShutdown) => this.options.onExit?.(afterShutdown),
+            notification: (method, params) =>
+                this.handleNotification(method, params),
+            request: (method, params, signal) =>
+                this.handleRequest(method, params, signal),
+        });
+        this.session = session;
+    }
+
+    private forgetClient(): void {
+        this.hadClient = true;
+        this.docs.closeAll();
+        this.runRecords.clear();
+    }
+
+    updateDeclarations(
+        libSource: string,
+        docsIndex: DocsIndex,
+        schemas: readonly ModuleSchema[],
+    ): void {
+        this.schemas = schemas;
+        this.sessionDir.updateDeclarations(libSource);
+        this.docRewriter.update({ docsIndex, libSource, schemas });
+        this.bridge.notifyFileChanged(this.sessionDir.paths.libUri);
+        this.refreshClient();
+    }
+
+    updateMidiInputs(inputs: readonly string[]): void {
+        this.midiInputs = inputs;
+    }
+
+    updateAssets(assets: readonly WorkspaceAssetEntry[]): void {
+        this.assets = assets;
+    }
+
+    updateRunRecords(records: RunRecords): void {
+        if (!this.mayBeOfOpenText(records.uri)) {
+            return;
+        }
+        this.runRecords.set(records.uri, records);
+        this.dropLostRunRecords(records.uri);
+        this.session?.request('workspace/inlayHint/refresh');
+    }
+
+    /** Replaces every setting. */
+    updateSettings(settings: ResolvedPrettierOptions): void {
+        this.settings = settings;
+    }
+
+    compileForRuntime(req: CompileForRuntimeRequest): Promise<CompileResult> {
+        const opening = req.uri && this.docs.get(req.uri)?.opening;
+        if (req.uri && opening) {
+            this.runOpenings.set(req.uri, opening);
+        }
+        return compilePatchForRuntime(this.services, req);
+    }
+
+    /**
+     * Whether a run of `uri` that ends now can be of the text open there.
+     * Versions start over with each opening, so they do not tell.
+     */
+    private mayBeOfOpenText(uri: string): boolean {
+        const opening = this.docs.get(uri)?.opening;
+        const ofRun = this.runOpenings.get(uri);
+        if (opening && ofRun) {
+            return opening === ofRun;
+        }
+        // Main sends the last run to a new server before a patch opens there.
+        return opening !== undefined || (!ofRun && !this.hadClient);
+    }
+
+    private refreshClient(): void {
+        this.session?.request('workspace/diagnostic/refresh');
+        this.session?.request('workspace/inlayHint/refresh');
+    }
+
+    /** Drops the records of a run whose text an open document is too far from. */
+    private dropLostRunRecords(uri: string): void {
+        const records = this.runRecords.get(uri);
+        if (
+            records &&
+            this.docs.get(uri) &&
+            !this.docs.canFollow(uri, records.version)
+        ) {
+            this.runRecords.delete(uri);
+        }
+    }
+
+    private handleNotification(method: string, params: unknown): void {
+        switch (method) {
+            case 'textDocument/didOpen': {
+                const p = params as DidOpenTextDocumentParams;
+                this.docs.onDidOpen(p);
+                this.dropLostRunRecords(p.textDocument.uri);
+                return;
+            }
+            case 'textDocument/didChange':
+                this.docs.onDidChange(params as DidChangeTextDocumentParams);
+                return;
+            case 'textDocument/didClose': {
+                const p = params as DidCloseTextDocumentParams;
+                this.runRecords.delete(p.textDocument.uri);
+                this.docs.onDidClose(p);
+                return;
+            }
+        }
+    }
+
+    private async handleRequest(
+        method: string,
+        params: unknown,
+        signal: AbortSignal,
+    ): Promise<unknown> {
+        if (method === 'initialize') {
+            // Syntax errors and formatting work while the type checker starts,
+            // and without it, so no client waits for it here.
+            this.bridge.start().catch(() => {});
+            return INITIALIZE_RESULT;
+        }
+        const handler = Object.hasOwn(REQUEST_HANDLERS, method)
+            ? REQUEST_HANDLERS[method]
+            : undefined;
+        if (!handler) {
+            throw new ResponseError(
+                ErrorCodes.MethodNotFound,
+                `Method not found: ${method}`,
+            );
+        }
+        const run = () => handler({ services: this.services, signal }, params);
+        const uri = (params as { textDocument?: { uri: string } } | null)
+            ?.textDocument?.uri;
+        if (uri === undefined) {
+            return run();
+        }
+        return this.runOnOneText(uri, run);
+    }
+
+    /**
+     * What `run` answers about `uri`. The answer's positions are in the text
+     * `run` began with, so it rejects with ContentModified when that changed.
+     */
+    private async runOnOneText(
+        uri: string,
+        run: () => Promise<unknown>,
+    ): Promise<unknown> {
+        const doc = this.docs.get(uri);
+        const [answer] = await Promise.allSettled([run()]);
+        if (this.docs.get(uri) !== doc) {
+            throw new ResponseError(
+                LSPErrorCodes.ContentModified,
+                `${uri} changed`,
+            );
+        }
+        if (answer.status === 'rejected') {
+            throw answer.reason;
+        }
+        return answer.value;
+    }
+
+    async dispose(): Promise<void> {
+        this.session?.close();
+        await this.bridge.dispose();
+        this.sessionDir.cleanup();
+    }
+}

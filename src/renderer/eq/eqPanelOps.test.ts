@@ -1,87 +1,22 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
-import type { CodeStyle } from '../dsl/listEdits';
+import { contextOver } from '../inlinePanel/__tests__/panelHarness';
+import { stubFrames } from '../app/__tests__/stubFrames';
+import { eqOn, eqPanel as makePanel } from './__tests__/eqHarness';
 import { addSection, changeSection, replayChanges } from './eqPanelOps';
 import type { RawEqParams } from './eqPanelModel';
-import {
-    type EqPanelContext,
-    NOTICES,
-    type PanelRuntime,
-} from './eqPanelRuntime';
-import type { EqPanelSetup } from './eqPanelSetup';
-import { SpectrumAnalyzer } from './eqSpectrum';
-
-const def: EqPanelDef = {
-    key: 'eq:$eq-1',
-    moduleId: '$eq-1',
-    spectrum: {
-        lanes: [0],
-        moduleId: '$eq-1',
-        msPerFrame: 10,
-        portName: 'output',
-    },
-};
-
-function makePanel(params: RawEqParams): PanelRuntime {
-    return {
-        callbacks: {} as PanelRuntime['callbacks'],
-        changeLog: new Map(),
-        lane: 0,
-        codeTimer: null,
-        def,
-        engineFrame: null,
-        frameListeners: new Set(),
-        ghosts: new Map(),
-        index: 0,
-        lastCodeWrite: 0,
-        live: null,
-        modulated: false,
-        notice: null,
-        params,
-        pendingCode: new Map(),
-        selected: null,
-        spectrum: new SpectrumAnalyzer(),
-        spectrumKeys: [],
-        structureSeq: 0,
-        zone: null,
-    };
-}
-
-function makeCtx(setup: Partial<EqPanelSetup> | null = null) {
-    let seq = 0;
-    const sent: unknown[] = [];
-    const ctx: EqPanelContext = {
-        codeStyle: { quote: "'" } as CodeStyle,
-        editor: null,
-        nextEditSeq: () => ++seq,
-        render: vi.fn(),
-        setModuleParam: (_id, _type, params) => {
-            sent.push(structuredClone(params));
-            return Promise.resolve();
-        },
-        setup: setup as EqPanelSetup | null,
-    };
-    return { ctx, sent };
-}
+import type { PanelRuntime } from './eqPanelRuntime';
 
 const oneBand = (): RawEqParams => ({
     input: 0,
     sections: [{ freq: '1000hz', gain: 3, type: 'peak' }],
 });
 
-beforeAll(() => {
-    // Engine sends coalesce on animation frames; a microtask stands in.
-    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
-        queueMicrotask(cb);
-        return 1;
-    });
-    vi.stubGlobal('cancelAnimationFrame', () => {});
-});
+beforeEach(() => void stubFrames());
 
 describe('panel changes', () => {
     it('logs each section change for a queued run to replay', () => {
-        const { ctx } = makeCtx();
+        const { ctx } = contextOver<PanelRuntime>(null);
         const panel = makePanel(oneBand());
         changeSection(ctx, panel, 0, { gainDb: 6 }, 'move', false);
         changeSection(ctx, panel, 0, { freqHz: 2000 }, 'commit', false);
@@ -96,7 +31,7 @@ describe('panel changes', () => {
     });
 
     it('replays logged changes onto a queued run’s params and sends them', () => {
-        const { ctx, sent } = makeCtx();
+        const { ctx, sent } = contextOver<PanelRuntime>(null);
         const panel = makePanel(oneBand());
         changeSection(ctx, panel, 0, { gainDb: 6 }, 'commit', false);
         const changes = [...panel.changeLog.values()];
@@ -109,7 +44,7 @@ describe('panel changes', () => {
     });
 
     it('replays code-only changes as ghosts, not engine values', () => {
-        const { ctx, sent } = makeCtx();
+        const { ctx, sent } = contextOver<PanelRuntime>(null);
         const panel = makePanel(oneBand());
         replayChanges(ctx, panel, [
             {
@@ -126,21 +61,20 @@ describe('panel changes', () => {
     });
 
     it('leaves the engine alone when an add cannot reach the code', () => {
-        const model = { isDisposed: () => false };
-        const { ctx, sent } = makeCtx({
-            decorations: { getRange: () => null } as never,
-            model: model as never,
+        const source = "bass: $eq($saw('c2'), { sections: [] })\n";
+        const { ctx, panel, sent, type } = eqOn(source, {
+            sections: [{ freq: '1000hz', gain: 3, type: 'peak' }],
         });
-        const panel = makePanel(oneBand());
-        panel.def = { ...def, sourceLocation: { column: 1, line: 1 } };
+        const call = source.indexOf('$eq');
+        type(call, '', source.indexOf('\n'));
         addSection(ctx, panel, 500, 0);
         expect(panel.params.sections).toHaveLength(1);
-        expect(sent).toHaveLength(0);
-        expect(panel.notice).toBe(NOTICES.missing);
+        expect(sent).toEqual([]);
+        expect(panel.notice).toBe('call not found in the code — run to resync');
     });
 
     it('adds live-only when the call cannot be edited', () => {
-        const { ctx, sent } = makeCtx();
+        const { ctx, sent } = contextOver<PanelRuntime>(null);
         const panel = makePanel(oneBand());
         addSection(ctx, panel, 500, 0);
         expect(panel.params.sections).toHaveLength(2);

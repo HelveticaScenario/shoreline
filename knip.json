@@ -4,9 +4,10 @@
         ".": {
             "entry": [
                 "src/main/main.ts",
-                "src/main/languageService/__tests__/contentMapperEntry.ts",
+                "src/lsp/entry.ts",
                 "src/preload/preload.ts",
                 "vite.main.config.mts",
+                "vite.lsp.config.mts",
                 "vite.preload.config.mts",
                 "vite.renderer.config.mts",
                 "forge.config.ts",

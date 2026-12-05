@@ -494,6 +494,46 @@ mod tests {
     }
 
     #[test]
+    fn linear_ramps_take_their_set_times() {
+        let mut adsr = make(AdsrParams {
+            attack: time(0.1),
+            decay: time(0.1),
+            sustain: time(2.5),
+            release: time(0.1),
+            curve: Some(gate(0.0)),
+            ..base_params()
+        });
+        let ms = |n: usize| n * 48;
+        let checkpoints = [
+            (ms(50), 2.5, "halfway up the attack"),
+            (ms(50), 5.0, "the end of the attack"),
+            (ms(50), 3.75, "halfway down the decay"),
+            (ms(50), 2.5, "the end of the decay"),
+        ];
+        for (samples, expected, at) in checkpoints {
+            let out = run(&mut adsr, samples);
+            assert!(
+                (out - expected).abs() < 0.02,
+                "{out} V at {at}, expected {expected} V"
+            );
+        }
+
+        adsr.params.gate = gate(0.0);
+        let releasing = [
+            (ms(50), 1.25, "halfway through the release"),
+            (ms(40), 0.25, "90 ms into the release"),
+            (ms(20), 0.0, "110 ms into the release"),
+        ];
+        for (samples, expected, at) in releasing {
+            let out = run(&mut adsr, samples);
+            assert!(
+                (out - expected).abs() < 0.02,
+                "{out} V at {at}, expected {expected} V"
+            );
+        }
+    }
+
+    #[test]
     fn retrigger_restarts_attack_without_dropping_output() {
         // Separate retrigger input held low while the gate brings the envelope up
         // to its sustain level.
@@ -558,8 +598,7 @@ mod tests {
             }
         }
 
-        // The old hard reset dropped ~2V in a single sample; the fade keeps every
-        // step small (no click).
+        // The fade keeps every step small, so the reset does not click.
         assert!(
             max_step < 0.2,
             "reset should be gradual, largest single-sample step was {max_step}"
@@ -619,10 +658,8 @@ mod tests {
 
     #[test]
     fn steep_curve_decay_is_smooth() {
-        // At curve = 5 the decay is fully exponential. A power curve with an
-        // exponent below 1 has infinite slope at the segment start and dumps a
-        // large step on the first decay sample (the click). The exp-based curve
-        // has finite slope, so every step stays small.
+        // At curve = 5 the decay is fully exponential. The curve has finite
+        // slope at the segment start, so every step stays small.
         let mut adsr = make(AdsrParams {
             attack: time(0.001),
             decay: time(0.2),
@@ -641,7 +678,6 @@ mod tests {
             max_step = max_step.max((v - prev).abs());
             prev = v;
         }
-        // The old power curve dropped well over 0.5V on the first decay sample.
         assert!(
             max_step < 0.1,
             "steep decay should be click-free, largest single-sample step was {max_step}V"

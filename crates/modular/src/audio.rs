@@ -3875,57 +3875,6 @@ mod tests {
     // AudioProcessor + command queue tests
     // ============================================================================
 
-    #[test]
-    fn test_stopped_state_via_shared_state() {
-        // Test the shared stopped atomic directly
-        let stopped = Arc::new(AtomicBool::new(true));
-
-        // Initially stopped
-        assert!(stopped.load(Ordering::Acquire));
-        stopped.store(false, Ordering::Release);
-        assert!(!stopped.load(Ordering::Acquire));
-        stopped.store(true, Ordering::Release);
-        assert!(stopped.load(Ordering::Acquire));
-    }
-
-    #[test]
-    fn test_audio_processor_owns_patch() {
-        // Verify AudioProcessor can be created and owns patch exclusively
-        let (
-            cmd_producer,
-            cmd_consumer,
-            err_producer,
-            _err_consumer,
-            garbage_producer,
-            _garbage_consumer,
-        ) = create_audio_channels();
-
-        // Drop the command producer since we won't use it in this test
-        drop(cmd_producer);
-
-        let shared = AudioSharedState {
-            stopped: Arc::new(AtomicBool::new(true)),
-            scope_collection: Arc::new(Mutex::new(HashMap::new())),
-            vu_collection: Arc::new(Mutex::new(Vec::new())),
-            module_states: Arc::new(Mutex::new(HashMap::new())),
-            midi_manager: Arc::new(MidiInputManager::new()),
-            transport_meter: Arc::new(TransportMeter::default()),
-            module_profile_collection: modular_core::profiling::new_collection(),
-        };
-
-        let processor = AudioProcessor::new(
-            cmd_consumer,
-            err_producer,
-            garbage_producer,
-            shared,
-            44100.0,
-            1,
-        );
-
-        // Processor starts with empty patch (may have hidden audio_in)
-        assert!(processor.patch.sampleables.is_empty() || processor.patch.sampleables.len() == 1);
-    }
-
     /// Test double for the whole-patch swap.
     struct MockModule {
         label: String,

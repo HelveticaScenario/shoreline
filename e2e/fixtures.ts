@@ -7,10 +7,15 @@
  * Requirements:
  *   - The Vite main/preload bundles must exist (.vite/build). Run `pnpm start`
  *     once before running E2E.
- *   - Set E2E_TEST=1 env var so the renderer exposes window.__TEST_API__.
+ *   - Every test starts with window.__TEST_API__ installed.
  */
 
-import { test as base, type Page } from '@playwright/test';
+import {
+    test as base,
+    expect,
+    type Locator,
+    type Page,
+} from '@playwright/test';
 import { _electron as electron, type ElectronApplication } from 'playwright';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -86,9 +91,6 @@ export const test = base.extend<TestFixtures>({
             ipcMain.handle('modular:fs:get-workspace', () => ({
                 path: workspace,
             }));
-
-            ipcMain.removeHandler('modular:fs:list-files');
-            ipcMain.handle('modular:fs:list-files', () => []);
         }, tmpWorkspace);
 
         await provide(app);
@@ -109,8 +111,7 @@ export const test = base.extend<TestFixtures>({
         // override was installed).
         await window.reload();
         await window.waitForLoadState('domcontentloaded');
-        // Give React time to mount and render the UI
-        await window.waitForLoadState('networkidle');
+        await waitForAppReady(window);
         await provide(window);
     },
 });
@@ -118,11 +119,77 @@ export const test = base.extend<TestFixtures>({
 export { expect } from '@playwright/test';
 
 /**
- * Open an untitled buffer so the editor exists. The test workspace starts
- * empty with no open files, and both `setEditorValue` and `executePatch` are
- * silent no-ops without an active buffer.
+ * Waits until React has installed the test API and the keymap takes keys. An
+ * app that never installs the test API fails the test here.
+ */
+export async function waitForAppReady(window: Page): Promise<void> {
+    await window.waitForFunction(
+        () =>
+            window.__TEST_API__?.getCommandBinding('shoreline.openSettings') !==
+            undefined,
+        undefined,
+        { timeout: 30_000 },
+    );
+}
+
+/**
+ * Open an untitled buffer and wait until its editor is the active one. The
+ * test workspace starts empty with no open files, and both `setEditorValue`
+ * and `executePatch` are silent no-ops without an active buffer.
  */
 export async function openUntitledBuffer(window: Page): Promise<void> {
+    const before = await window.evaluate(() =>
+        window.__TEST_API__!.getActiveModelUri(),
+    );
     await window.evaluate(() => window.__TEST_API__!.newUntitledFile());
-    await window.waitForSelector('.monaco-editor', { timeout: 10_000 });
+    await expect
+        .poll(
+            () =>
+                window.evaluate(() => window.__TEST_API__!.getActiveModelUri()),
+            { timeout: 10_000 },
+        )
+        .not.toBe(before);
+    await expect(window.locator('.monaco-editor').first()).toBeVisible();
+}
+
+/** Runs `code` in a new buffer and returns the run's result. */
+export async function runInNewBuffer(window: Page, code: string) {
+    await openUntitledBuffer(window);
+    await window.evaluate((c) => window.__TEST_API__!.setEditorValue(c), code);
+    expect(
+        await window.evaluate(() => window.__TEST_API__!.getEditorValue()),
+    ).toBe(code);
+    await window.evaluate(() => window.__TEST_API__!.executePatch());
+    return window.evaluate(() => window.__TEST_API__!.getLastPatchResult());
+}
+
+/** The app's config file, or null while it is missing or half written. */
+export async function readAppConfig(
+    electronApp: ElectronApplication,
+): Promise<Record<string, unknown> | null> {
+    const userData = await electronApp.evaluate(({ app }) =>
+        app.getPath('userData'),
+    );
+    try {
+        return JSON.parse(
+            fs.readFileSync(path.join(userData, 'config.json'), 'utf8'),
+        );
+    } catch {
+        return null;
+    }
+}
+
+/** Drags the middle of `target` by `by` pixels with the mouse. */
+export async function dragBy(
+    window: Page,
+    target: Locator,
+    by: { x: number; y: number },
+): Promise<void> {
+    const box = (await target.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await window.mouse.move(x, y);
+    await window.mouse.down();
+    await window.mouse.move(x + by.x, y + by.y, { steps: 8 });
+    await window.mouse.up();
 }

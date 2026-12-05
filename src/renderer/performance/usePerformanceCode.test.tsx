@@ -7,9 +7,9 @@
  */
 
 import type { editor } from 'monaco-editor';
-import { act, createElement, StrictMode, useEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createElement, StrictMode, useEffect } from 'react';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { mount, unmount } from '../__tests__/mount';
 
 const fakes = vi.hoisted(() => {
     class FakeCode {
@@ -69,7 +69,6 @@ const SETTINGS = {
 } as PerformanceViewSettings;
 const THEME = {} as AppTheme;
 
-let root: Root | null = null;
 const CONTROLS: never[] = [];
 const hook = { reveal: (_offset: number): void => {} };
 
@@ -87,30 +86,14 @@ function Probe({ bufferPath }: { bufferPath: string | null }) {
     return null;
 }
 
-function render(bufferPath: string | null) {
-    act(() => {
-        root!.render(
-            createElement(
-                StrictMode,
-                null,
-                createElement(Probe, { bufferPath }),
-            ),
-        );
-    });
-}
+const render = (bufferPath: string | null) =>
+    mount(
+        createElement(StrictMode, null, createElement(Probe, { bufferPath })),
+    );
 
 beforeEach(() => {
-    (
-        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-    ).IS_REACT_ACT_ENVIRONMENT = true;
     fakes.created.length = 0;
     fakes.output.code = null;
-    root = createRoot(document.createElement('div'));
-});
-
-afterEach(() => {
-    act(() => root?.unmount());
-    root = null;
 });
 
 test('the instance in use under StrictMode is live and holds the arguments', () => {
@@ -136,8 +119,7 @@ test('the instance in use under StrictMode is live and holds the arguments', () 
 
 test('unmounting disposes every instance and clears the output', () => {
     render(null);
-    act(() => root?.unmount());
-    root = null;
+    unmount();
 
     expect(fakes.created.length).toBeGreaterThan(0);
     expect(fakes.created.every((created) => created.disposed)).toBe(true);

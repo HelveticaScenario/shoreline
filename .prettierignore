@@ -24,3 +24,7 @@ crates/modular_pattern/src/__fixtures__/peggy_parser_parity.json
 # Written verbatim by changie from .changes/; release notes are published as-is.
 CHANGELOG.md
 .changes
+
+# Guide chapters print their patches as the editor's Format Document does, which
+# this repo's Prettier config for source code would rewrite.
+src/renderer/docs/guide/*.mdx

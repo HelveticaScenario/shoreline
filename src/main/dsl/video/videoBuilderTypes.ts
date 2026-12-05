@@ -1,3 +1,4 @@
+import type { PatchLocation } from '@shoreline/lang';
 import {
     VIDEO_FITS,
     type VideoFit,
@@ -64,7 +65,7 @@ export interface VideoGraphHost {
      */
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
     /** Where the patch script is calling from, as V8 reports it. */
-    sourceLocation(): { line: number; column: number } | undefined;
+    sourceLocation(): PatchLocation | undefined;
     /**
      * Whether a file exists in the workspace folder, for a friendly error when
      * a patch names missing media. Leave it out to skip the check.

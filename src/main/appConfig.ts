@@ -3,6 +3,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { CURSOR_STYLES, DEFAULT_CURSOR_STYLE } from '../shared/cursorStyle';
 import { MONOSPACE_FONTS } from '../shared/fonts';
+import { isPlainObject } from './dsl/plainObject';
 
 const MonospaceFontSchema = z.enum(MONOSPACE_FONTS);
 
@@ -56,10 +57,6 @@ const DEFAULT_CONFIG: AppConfig = {
     prettier: { quotes: 'backtick' },
     theme: 'modular-dark',
 };
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * Validate config JSON field by field, recursing into object-valued fields:

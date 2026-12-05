@@ -1,8 +1,3 @@
-/**
- * Tests for formatPath, which turns a buffer identifier into the file:// model
- * URI Monaco uses. Untitled buffers and .sl patches become .mjs so they are
- * treated as ES modules; .js, .mjs and .json are preserved.
- */
 import { describe, expect, test } from 'vitest';
 import { formatPath } from './monacoHelpers';
 

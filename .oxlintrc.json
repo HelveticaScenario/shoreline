@@ -57,5 +57,25 @@
         "react/rules-of-hooks": "error",
         "typescript/no-implied-eval": "off",
         "typescript/no-unsafe-type-assertion": "off"
-    }
+    },
+    "overrides": [
+        {
+            "files": ["src/lang/**/*.ts"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "paths": ["typescript"],
+                        "patterns": ["node:*"]
+                    }
+                ]
+            }
+        },
+        {
+            "files": ["src/lang/**/__tests__/**"],
+            "rules": {
+                "no-restricted-imports": "off"
+            }
+        }
+    ]
 }

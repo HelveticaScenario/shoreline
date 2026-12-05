@@ -1,175 +1,284 @@
 /**
- * The two sinks of a panel gesture: the running module (at most one
- * single-module update per animation frame) and the call's literals in the
- * code (throttled while a control moves, flushed when the gesture ends, one
- * undo step per gesture).
+ * The two sinks of a panel gesture: the running module and the call's code,
+ * each written at most once per animation frame while a control moves. A
+ * gesture's end flushes the code and closes its one undo step.
  */
 import type { editor } from 'monaco-editor';
 
-import type { CodeStyle } from '../dsl/listEdits';
-import type { SourceEditResult } from './sourceEdit';
+import type { CodeStyle, SourceEditResult, SourceSpan } from '@shoreline/lang';
+
+import {
+    type EditGesture,
+    gestureOn,
+    type LiteralWrite,
+} from '../app/editGesture';
+import { cancelFrame, scheduleFrame } from '../app/frameTask';
+import type { SetModuleParam } from '../electronAPI';
+import type { ChangePhase } from './gestures';
+import type { PanelDef } from './panelSetup';
 import type { AnchoredSetup, ZonedPanel } from './zoneHost';
 
-/** Interval between source writes while a control is moving. */
-const CODE_WRITE_INTERVAL_MS = 150;
-
 export interface WritablePanel extends ZonedPanel {
+    def: PanelDef;
+    params: object;
     notice: string | null;
-    codeTimer: number | null;
-    lastCodeWrite: number;
+    /** Values awaiting the next frame's write. */
+    pendingCode: Map<unknown, unknown>;
+    /** The code write waiting for the next frame. */
+    codeFrame: number | null;
+    /** The open gesture on the call's code. */
+    gesture: EditGesture | null;
     engineFrame: number | null;
 }
 
-/** What a panel's writes need from their owner. */
-export interface WriterContext {
+/** A panel nothing has been written or shown for. */
+export function blankPanel() {
+    return {
+        codeFrame: null,
+        engineFrame: null,
+        gesture: null,
+        index: 0,
+        notice: null,
+        zone: null,
+    };
+}
+
+/** What a panel's operations need from their owner. */
+export interface PanelContext<P> {
     readonly setup: AnchoredSetup | null;
     readonly codeStyle: CodeStyle | null;
     readonly editor: editor.IStandaloneCodeEditor | null;
+    setModuleParam: SetModuleParam;
+    render(panel: P): void;
+    /** A fresh, increasing panel edit sequence number. */
+    nextEditSeq(): number;
 }
 
-/** What a panel shows when the code can't take an edit. */
-export interface EditNotices {
-    missing: string;
-    skipped: string;
-    stale: string;
+/** Computes an edit of the panel's call, which is at `anchor`. */
+export type ComputeEdit = (
+    source: string,
+    anchor: number,
+    layout: CodeStyle,
+) => SourceEditResult;
+
+/** How one kind of panel writes. */
+interface PanelKind<P, W extends LiteralWrite> {
+    moduleType: string;
+    /** The notice for code the panel cannot write. */
     unsupported: string;
-}
-
-/** Every panel kind's notices; only what `unsupported` code is differs. */
-export function panelNotices(
-    unsupported: string,
-): EditNotices & { queued: string } {
-    return {
-        missing: 'call not found in the code — run to resync',
-        queued: 'edited while the patch was queued — run to resync',
-        skipped: 'non-literal values stay live only',
-        stale: 'code changed by hand — run to resync',
-        unsupported,
-    };
+    /** The literals that write the panel's pending code. */
+    pendingWrites(panel: P): W[];
+    /** Where the call at `anchor` holds each of `writes` as a literal. */
+    locate(
+        panel: P,
+        writes: readonly W[],
+        source: string,
+        anchor: number,
+    ): ReadonlyMap<string, SourceSpan>;
+    /** Writes a value the call does not hold as a literal. */
+    insert(panel: P, write: W): ComputeEdit;
+    /** Last edits of the open gesture. */
+    finish?(ctx: PanelContext<P>, panel: P): void;
+    /** The panel's list has another shape. */
+    restructured(ctx: PanelContext<P>, panel: P): void;
 }
 
 /** Whether the panel can write its call's code: the call is its own, and
  *  the editor shows a model. */
-export function editable(
-    ctx: WriterContext,
-    panel: { def: { sourceLocation?: unknown } },
+export function editable<P extends WritablePanel>(
+    ctx: PanelContext<P>,
+    panel: P,
 ): boolean {
     return panel.def.sourceLocation !== undefined && ctx.setup?.model != null;
 }
 
-export function scheduleEngine(panel: WritablePanel, send: () => void): void {
-    if (panel.engineFrame !== null) {
-        return;
-    }
-    panel.engineFrame = requestAnimationFrame(() => {
-        panel.engineFrame = null;
-        send();
-    });
-}
-
-export function sendEngineNow(panel: WritablePanel, send: () => void): void {
-    if (panel.engineFrame !== null) {
-        cancelAnimationFrame(panel.engineFrame);
-        panel.engineFrame = null;
-    }
-    send();
-}
-
-/** Run `flush` now if the last write is old enough, else once it is. */
-export function scheduleCode(panel: WritablePanel, flush: () => void): void {
-    if (panel.codeTimer !== null) {
-        return;
-    }
-    const elapsed = performance.now() - panel.lastCodeWrite;
-    if (elapsed >= CODE_WRITE_INTERVAL_MS) {
-        flush();
-        return;
-    }
-    panel.codeTimer = window.setTimeout(() => {
-        panel.codeTimer = null;
-        flush();
-    }, CODE_WRITE_INTERVAL_MS - elapsed);
-}
-
-export function cancelCodeTimer(panel: WritablePanel): void {
-    if (panel.codeTimer !== null) {
-        window.clearTimeout(panel.codeTimer);
-        panel.codeTimer = null;
-    }
-}
-
 /** Drop scheduled work; a pending engine send is superseded by the patch
  *  being committed. */
-export function cancelTimers(panel: WritablePanel): void {
-    cancelCodeTimer(panel);
-    if (panel.engineFrame !== null) {
-        cancelAnimationFrame(panel.engineFrame);
-        panel.engineFrame = null;
-    }
+export function cancelFrames(panel: WritablePanel): void {
+    cancelFrame(panel, 'codeFrame');
+    cancelFrame(panel, 'engineFrame');
 }
 
-/**
- * Compute an edit at the panel's anchor and apply it, recording a notice
- * when the code can't take it. Returns whether the code now holds the
- * change.
- */
-export function applyEdit<Skipped>(
-    ctx: WriterContext,
-    panel: WritablePanel,
-    notices: EditNotices,
-    compute: (
-        source: string,
-        anchor: number,
-        layout: CodeStyle,
-    ) => SourceEditResult<Skipped>,
-    closeUndo = true,
-): boolean {
+/** Where `index` is in a list that lost element `removed`, if it is still in. */
+export function indexAfterRemoval(
+    index: number | null,
+    removed: number,
+): number | null {
+    if (index === null || index === removed) {
+        return null;
+    }
+    return index > removed ? index - 1 : index;
+}
+
+function endGesture(panel: WritablePanel): void {
+    panel.gesture?.end();
+    panel.gesture = null;
+}
+
+/** The panel's open gesture, or a new one; null when there is no model. */
+function gestureOf<P extends WritablePanel>(
+    ctx: PanelContext<P>,
+    panel: P,
+): EditGesture | null {
     const model = ctx.setup?.model;
+    if (!model || model.isDisposed()) {
+        return null;
+    }
+    panel.gesture = gestureOn(panel.gesture, model, ctx.editor);
+    return panel.gesture;
+}
+
+/** The offset of the panel's call, or null when its anchor is gone. */
+function callAnchor<P extends WritablePanel>(
+    ctx: PanelContext<P>,
+    panel: P,
+    model: editor.ITextModel,
+): number | null {
     const range = ctx.setup?.decorations?.getRange(panel.index);
-    if (!ctx.codeStyle || !model || model.isDisposed()) {
-        return false;
+    return range && !range.isEmpty()
+        ? model.getOffsetAt(range.getStartPosition())
+        : null;
+}
+
+/** How the panels of one kind reach the running module and the code. */
+export class PanelWriter<
+    P extends WritablePanel,
+    W extends LiteralWrite = LiteralWrite,
+> {
+    readonly notices;
+
+    constructor(private readonly kind: PanelKind<P, W>) {
+        this.notices = {
+            missing: 'call not found in the code — run to resync',
+            queued: 'edited while the patch was queued — run to resync',
+            skipped: 'non-literal values stay live only',
+            stale: 'code changed by hand — run to resync',
+            unsupported: kind.unsupported,
+        };
     }
-    if (!range || range.isEmpty()) {
-        panel.notice = notices.missing;
-        return false;
-    }
-    const anchor = model.getOffsetAt(range.getStartPosition());
-    const result = compute(model.getValue(), anchor, ctx.codeStyle);
-    if (!result.ok) {
-        panel.notice = notices[result.reason];
-        return false;
-    }
-    if (result.skipped.length > 0) {
-        panel.notice = notices.skipped;
-    }
-    if (!result.edit) {
-        return result.skipped.length === 0;
-    }
-    const start = model.getPositionAt(result.edit.start);
-    const end = model.getPositionAt(result.edit.end);
-    const ed = ctx.editor;
-    const visible = ed !== null && ed.getModel() === model;
-    const selections = visible ? (ed.getSelections() ?? []) : [];
-    if (closeUndo) {
-        model.pushStackElement();
-    }
-    model.pushEditOperations(
-        selections,
-        [
-            {
-                range: {
-                    endColumn: end.column,
-                    endLineNumber: end.lineNumber,
-                    startColumn: start.column,
-                    startLineNumber: start.lineNumber,
-                },
-                text: result.edit.text,
+
+    private sendEngine(ctx: PanelContext<P>, panel: P): void {
+        const { moduleType } = this.kind;
+        ctx.setModuleParam(panel.def.moduleId, moduleType, panel.params).catch(
+            (err) => {
+                console.error(`${moduleType} panel update failed:`, err);
             },
-        ],
-        () => (visible ? selections : null),
-    );
-    if (closeUndo) {
-        model.pushStackElement();
+        );
     }
-    return true;
+
+    scheduleEngine(ctx: PanelContext<P>, panel: P): void {
+        scheduleFrame(panel, 'engineFrame', () => this.sendEngine(ctx, panel));
+    }
+
+    sendEngineNow(ctx: PanelContext<P>, panel: P): void {
+        cancelFrame(panel, 'engineFrame');
+        this.sendEngine(ctx, panel);
+    }
+
+    /** Write pending code now; `end` closes the undo step. */
+    flush(ctx: PanelContext<P>, panel: P, end: boolean): void {
+        cancelFrame(panel, 'codeFrame');
+        const writes = this.kind.pendingWrites(panel);
+        panel.pendingCode.clear();
+        const gesture = writes.length > 0 ? gestureOf(ctx, panel) : null;
+        gesture?.writeLiterals(
+            writes,
+            (source) => {
+                const anchor = callAnchor(ctx, panel, gesture.model);
+                return anchor === null
+                    ? new Map()
+                    : this.kind.locate(panel, writes, source, anchor);
+            },
+            (write) =>
+                this.applyEdit(
+                    ctx,
+                    panel,
+                    this.kind.insert(panel, write),
+                    true,
+                ),
+        );
+        if (end) {
+            this.kind.finish?.(ctx, panel);
+            endGesture(panel);
+        }
+    }
+
+    /**
+     * Compute an edit at the panel's anchor and apply it, recording a notice
+     * when the code can't take it. The edit is a gesture of its own, or part
+     * of the open one when `inGesture`. Returns whether the code now holds
+     * the change.
+     */
+    applyEdit(
+        ctx: PanelContext<P>,
+        panel: P,
+        compute: ComputeEdit,
+        inGesture = false,
+    ): boolean {
+        const gesture = gestureOf(ctx, panel);
+        if (!ctx.codeStyle || !gesture) {
+            return false;
+        }
+        const anchor = callAnchor(ctx, panel, gesture.model);
+        if (anchor === null) {
+            panel.notice = this.notices.missing;
+            return false;
+        }
+        const result = compute(gesture.model.getValue(), anchor, ctx.codeStyle);
+        if (!result.ok) {
+            panel.notice = this.notices[result.reason];
+            return false;
+        }
+        if (result.edit) {
+            gesture.write(result.edit);
+            if (!inGesture) {
+                endGesture(panel);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Apply a change of the panel's list to the code first when the panel can
+     * edit it; the engine follows only once the code holds the change.
+     */
+    structural(
+        ctx: PanelContext<P>,
+        panel: P,
+        compute: ComputeEdit,
+        apply: () => void,
+    ): void {
+        this.flush(ctx, panel, true);
+        if (!editable(ctx, panel) || this.applyEdit(ctx, panel, compute)) {
+            apply();
+            this.kind.restructured(ctx, panel);
+            this.sendEngineNow(ctx, panel);
+        }
+        ctx.render(panel);
+    }
+
+    /**
+     * After a drag's change: the engine on the next frame when it changed
+     * what plays, and the code on the next frame, or now on `commit`.
+     */
+    gestureEdited(
+        ctx: PanelContext<P>,
+        panel: P,
+        phase: ChangePhase,
+        changed: boolean,
+    ): void {
+        if (changed) {
+            this.scheduleEngine(ctx, panel);
+        }
+        if (editable(ctx, panel)) {
+            if (phase === 'commit') {
+                this.flush(ctx, panel, true);
+            } else {
+                scheduleFrame(panel, 'codeFrame', () =>
+                    this.flush(ctx, panel, false),
+                );
+            }
+        }
+        ctx.render(panel);
+    }
 }
