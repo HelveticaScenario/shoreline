@@ -1,8 +1,8 @@
 //! Dev-only runtime detector for heap allocation/deallocation on the audio thread.
 //!
-//! Gated behind the `alloc-detector` Cargo feature (off by default). `yarn start`
+//! Gated behind the `alloc-detector` Cargo feature (off by default). `pnpm start`
 //! never compiles it in — the default build installs no global allocator and is
-//! byte-identical. `yarn start:alloc` or `yarn build-native-alloc` builds with `--features=alloc-detector`,
+//! byte-identical. `pnpm start:alloc` or `pnpm build-native-alloc` builds with `--features=alloc-detector`,
 //! which installs [`AudioAllocDetector`] as the process `#[global_allocator]`.
 //!
 //! How it works: every allocation/deallocation in the native addon runs the real

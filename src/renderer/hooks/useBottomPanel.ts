@@ -6,12 +6,9 @@ import {
     useState,
 } from 'react';
 import { registerCommand, unregisterCommand } from '../keybindings/commands';
-import {
-    type DocsTarget,
-    SHOW_DOCS_COMMAND,
-    toDocsTarget,
-} from '../components/docsCommand';
+import { SHOW_DOCS_COMMAND, toDocsTarget } from '../components/docsCommand';
 import type { AppConfig } from '../../shared/ipcTypes';
+import type { DocsTarget } from '../../shared/languageTooling';
 
 export type BottomTab = 'mixer' | 'docs';
 

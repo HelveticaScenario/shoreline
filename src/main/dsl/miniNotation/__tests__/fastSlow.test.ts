@@ -21,7 +21,6 @@ describe('.fast / .slow builders', () => {
         const r = patternPayload($('c4 e4').fast(2));
 
         expect(isKind(r, 'FastPattern')).toBe(true);
-        expect(r.__kind).toBe('FastPattern');
         expect(r.pattern.__kind).toBe('ParsedPattern');
         // A numeric factor is a raw constant, not a parsed pattern.
         expect(r.factor).toBe(2);
@@ -30,7 +29,6 @@ describe('.fast / .slow builders', () => {
     test('$(...).slow(n) builds a SlowPattern', () => {
         const r = patternPayload($('c4 e4').slow(2));
         expect(isKind(r, 'SlowPattern')).toBe(true);
-        expect(r.__kind).toBe('SlowPattern');
         expect(r.pattern.__kind).toBe('ParsedPattern');
         expect(r.factor).toBe(2);
     });

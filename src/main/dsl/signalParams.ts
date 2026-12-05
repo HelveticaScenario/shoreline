@@ -3,6 +3,7 @@ import {
     paramTypeClass,
     type OutputClass,
 } from '../../shared/dsl/outputResolutionRule';
+import { SIGNAL_DEFS, type JSONSchema } from '../../shared/dsl/jsonSchema';
 import type { ProcessedModuleSchema } from './paramsSchema';
 import { buildSignalMapper, type SignalMapper } from './signalSchemaMapper';
 
@@ -21,12 +22,8 @@ export function signalParamsOf(
 ): SignalParams {
     const flat = processed.params
         .filter(
-            (p) =>
-                p.kind === 'signal' ||
-                p.kind === 'polySignal' ||
-                p.isPolySignalInput ||
-                p.isLaneSumInput ||
-                p.isScaleSignalInput,
+            ({ def }) =>
+                def !== null && (SIGNAL_DEFS.has(def) || def === 'ScaleSignal'),
         )
         .map((p) => ({
             inputClass: paramTypeClass(p.paramType),
@@ -35,8 +32,8 @@ export function signalParamsOf(
     const flatNames = new Set(flat.map((p) => p.name));
 
     const paramsSchema = schema.paramsSchema as {
-        properties?: Record<string, Record<string, unknown>>;
-        $defs?: Record<string, Record<string, unknown>>;
+        properties?: Record<string, JSONSchema>;
+        $defs?: JSONSchema['$defs'];
     };
     const nested = processed.params
         .filter((p) => !flatNames.has(p.name))

@@ -67,5 +67,9 @@ export function patchEditorOptions({
         // ancestor. They stay inside the editor's DOM node, so the
         // widget-visibility observer of contextKeyBootstrap still sees them.
         fixedOverflowWidgets: true,
+        // Unusual line terminators leave the buffer unasked. TypeScript counts
+        // them as line breaks and the editor does not, so with them in place
+        // the two disagree about every line below.
+        unusualLineTerminators: 'auto',
     };
 }

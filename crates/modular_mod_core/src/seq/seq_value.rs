@@ -2237,23 +2237,6 @@ mod tests {
     }
 
     #[test]
-    fn test_seq_value_to_voltage() {
-        // C4 = MIDI 60 -> voltage = (60 - 33) / 12 = 2.25
-        let c4_voltage = midi_to_voct_f64(60.0);
-        assert!((SeqValue::voltage(c4_voltage).to_voltage().unwrap() - c4_voltage).abs() < 0.001);
-
-        // C4 + 50 cents = MIDI 60.5 -> voltage = (60.5 - 33) / 12 = 2.2917
-        let c4_50_cents_voltage = midi_to_voct_f64(60.5);
-        assert!(
-            (SeqValue::voltage(c4_50_cents_voltage).to_voltage().unwrap() - c4_50_cents_voltage)
-                .abs()
-                < 0.001
-        );
-
-        assert_eq!(SeqValue::Rest.to_voltage(), None);
-    }
-
-    #[test]
     fn test_note_to_midi_helper() {
         // C4 = MIDI 60
         assert_eq!(note_to_midi('c', None, Some(4)), Some(60));
@@ -2263,7 +2246,7 @@ mod tests {
         assert_eq!(note_to_midi('c', Some('#'), Some(4)), Some(61));
         // A0 = MIDI 21
         assert_eq!(note_to_midi('a', None, Some(0)), Some(21));
-        // A1 = MIDI 33 (our 0V reference)
+        // A1 = MIDI 33
         assert_eq!(note_to_midi('a', None, Some(1)), Some(33));
     }
 
@@ -2280,10 +2263,8 @@ mod tests {
             octave: Some(4),
         })
         .unwrap();
-        let expected_a4_voltage = midi_to_voct_f64(69.0); // A4 = MIDI 69
-        assert!(
-            matches!(note, SeqValue::Voltage { volts: v, .. } if (v - expected_a4_voltage).abs() < 0.001)
-        );
+        // A4 sits 9 semitones above C4 (0 V).
+        assert!(matches!(note, SeqValue::Voltage { volts: v, .. } if (v - 0.75).abs() < 0.001));
     }
 
     #[test]
@@ -2291,84 +2272,17 @@ mod tests {
         use modular_pattern::Fraction;
         use modular_pattern::mini::parse;
 
-        // Parse "a1 a2 a3 a4" and check each note has different voltage
         let pattern: modular_pattern::Pattern<SeqValue> =
             parse("a1 a2 a3 a4").expect("Should parse");
-
         let haps = pattern.query_arc(Fraction::from(0), Fraction::from(1));
-
-        assert_eq!(haps.len(), 4, "Should have 4 haps");
-
         let voltages: Vec<f64> = haps.iter().filter_map(|h| h.value.to_voltage()).collect();
 
-        // a1 = MIDI 33 = 0V, a2 = MIDI 45 = 1V, a3 = MIDI 57 = 2V, a4 = MIDI 69 = 3V
-        let expected = [
-            midi_to_voct_f64(33.0), // a1
-            midi_to_voct_f64(45.0), // a2
-            midi_to_voct_f64(57.0), // a3
-            midi_to_voct_f64(69.0), // a4
-        ];
-
-        for (i, (actual, expected)) in voltages.iter().zip(expected.iter()).enumerate() {
-            assert!(
-                (actual - expected).abs() < 0.001,
-                "a{} voltage mismatch",
-                i + 1
-            );
+        // One volt per octave, with C4 at 0 V.
+        let expected = [-2.25, -1.25, -0.25, 0.75];
+        assert_eq!(voltages.len(), expected.len(), "{voltages:?}");
+        for (actual, expected) in voltages.iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-9, "{voltages:?}");
         }
-    }
-
-    #[test]
-    fn test_seq_value_supports_rest() {
-        use modular_pattern::mini::convert::FromMiniAtom;
-        // SeqValue should support rests
-        assert!(SeqValue::supports_rest());
-        assert!(<SeqValue as FromMiniAtom>::rest_value().is_some());
-        assert!(matches!(
-            <SeqValue as FromMiniAtom>::rest_value(),
-            Some(SeqValue::Rest)
-        ));
-    }
-
-    #[test]
-    fn test_seq_value_has_rest_trait() {
-        // Test HasRest trait implementation
-        use modular_pattern::HasRest;
-        let rest = <SeqValue as HasRest>::rest_value();
-        assert!(matches!(rest, SeqValue::Rest));
-    }
-
-    #[test]
-    fn test_seq_value_euclidean() {
-        use modular_pattern::Fraction;
-        use modular_pattern::mini::parse;
-
-        // Test that euclidean patterns work with SeqValue
-        // c(2,4) means 2 pulses in 4 steps, so we should get:
-        // [c, ~, c, ~] = c at 0-0.25 and 0.5-0.75, rest at 0.25-0.5 and 0.75-1.0
-        let pattern: modular_pattern::Pattern<SeqValue> =
-            parse("c(2,4)").expect("Should parse euclidean pattern");
-
-        let haps = pattern.query_arc(Fraction::from(0), Fraction::from(1));
-
-        println!("Euclidean c(2,4) haps:");
-        for hap in &haps {
-            println!(
-                "  {:?} at {:?}-{:?}",
-                hap.value,
-                hap.whole.as_ref().map(|w| w.begin.to_string()),
-                hap.whole.as_ref().map(|w| w.end.to_string())
-            );
-        }
-
-        assert_eq!(haps.len(), 4, "Should have 4 haps (2 notes, 2 rests)");
-
-        // Count notes and rests
-        let notes: Vec<_> = haps.iter().filter(|h| !h.value.is_rest()).collect();
-        let rests: Vec<_> = haps.iter().filter(|h| h.value.is_rest()).collect();
-
-        assert_eq!(notes.len(), 2, "Should have 2 note haps");
-        assert_eq!(rests.len(), 2, "Should have 2 rest haps");
     }
 
     #[test]

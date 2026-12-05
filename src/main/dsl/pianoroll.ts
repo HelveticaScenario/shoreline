@@ -1,3 +1,4 @@
+import type { PatchLocation } from '@shoreline/lang';
 import {
     DEFAULT_PIANOROLL_HISTORY,
     deriveLaneCount,
@@ -31,7 +32,7 @@ export interface PianorollRequest {
     items: ModuleOutput[];
     gate: unknown;
     settings: PianorollSettings;
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /** The one cable a param holds, alone or as a one-lane array. */

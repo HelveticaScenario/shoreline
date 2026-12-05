@@ -1,9 +1,7 @@
 /**
- * Tests for scope view zone creation. A view without an anchor — a null
- * decorationIndex, or a tracked decoration range that is empty or missing —
- * has no anchor line in the document, so it must get no view zone and no
- * registered canvas — matching the removal path in repositionZones — rather
- * than a zone anchored at the top of the file.
+ * A view without an anchor — a null decorationIndex, or a tracked decoration
+ * range that is empty or missing — has no line in the document, so it gets no
+ * view zone and no registered canvas, never a zone at the top of the file.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { editor } from 'monaco-editor';
@@ -60,9 +58,19 @@ function makeElement(): FakeElement {
     };
 }
 
-function makeEditor(layout = { contentWidth: 800, verticalScrollbarWidth: 8 }) {
+/**
+ * Creates the zones of `views` in a fake editor whose decorations sit on the
+ * given ranges, by index; returns the zones added, canvas keys registered, and
+ * a layout-change emitter.
+ */
+function zonesFor(
+    views: ScopeView[],
+    ranges: (FakeRange | null)[] | null,
+    layout = { contentWidth: 800, verticalScrollbarWidth: 8 },
+) {
     const addedZones: editor.IViewZone[] = [];
     const layoutListeners: ((info: typeof layout) => void)[] = [];
+    const registered: string[] = [];
     const ed = {
         getLayoutInfo: () => layout,
         changeViewZones: (
@@ -86,10 +94,20 @@ function makeEditor(layout = { contentWidth: 800, verticalScrollbarWidth: 8 }) {
             return { dispose: () => {} };
         },
     };
+    const scopeDecorations = ranges && {
+        getRange: (index: number) => ranges[index] ?? null,
+    };
+    const handle = createScopeViewZones({
+        editor: ed as never,
+        monaco: {} as never,
+        views,
+        scopeDecorations: scopeDecorations as never,
+        onRegisterScopeCanvas: (key) => registered.push(key),
+    });
     return {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        editor: ed as any,
         addedZones,
+        registered,
+        handle,
         emitLayout: (next: typeof layout) =>
             layoutListeners.forEach((cb) => cb(next)),
     };
@@ -102,15 +120,7 @@ function makeView(key: string, decorationIndex: number | null): ScopeView {
         file: 'buf',
         key,
         range: [-5, 5],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any;
-}
-
-function makeDecorations(rangesByIndex: (FakeRange | null)[]) {
-    return {
-        getRange: (index: number) => rangesByIndex[index] ?? null,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any;
+    } as Partial<ScopeView> as ScopeView;
 }
 
 describe('createScopeViewZones', () => {
@@ -130,59 +140,37 @@ describe('createScopeViewZones', () => {
     });
 
     test('a view with a collapsed decoration range gets no zone and no canvas', () => {
-        const { editor, addedZones } = makeEditor();
-        const registered: string[] = [];
-
-        const handle = createScopeViewZones({
-            editor,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            monaco: {} as any,
-            views: [makeView('a', 0), makeView('b', 1)],
-            scopeDecorations: makeDecorations([
+        const { addedZones, registered, handle } = zonesFor(
+            [makeView('a', 0), makeView('b', 1)],
+            [
                 new FakeRange(3, 1, 3, 10),
                 // Deleted `.scope()` call: the tracked range collapsed.
                 new FakeRange(5, 4, 5, 4),
-            ]),
-            onRegisterScopeCanvas: (key) => registered.push(key),
-        });
+            ],
+        );
 
         expect(addedZones).toHaveLength(1);
         expect(addedZones[0].afterLineNumber).toBe(3);
         expect(registered).toEqual(['a']);
-
         handle.dispose();
     });
 
     test('an anchorless view is skipped without shifting later views onto its decoration', () => {
-        const { editor, addedZones } = makeEditor();
-        const registered: string[] = [];
-
-        // 'b' has no anchor (unresolvable call site) and owns no decoration;
-        // 'c' owns decoration index 1 and must resolve to it even though the
-        // views array positions no longer line up with decoration indexes.
-        const handle = createScopeViewZones({
-            editor,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            monaco: {} as any,
-            views: [makeView('a', 0), makeView('b', null), makeView('c', 1)],
-            scopeDecorations: makeDecorations([
-                new FakeRange(3, 1, 3, 10),
-                new FakeRange(7, 1, 7, 10),
-            ]),
-            onRegisterScopeCanvas: (key) => registered.push(key),
-        });
+        // 'b' has no anchor and owns no decoration; 'c' owns decoration 1
+        // though its place among the views is 2.
+        const { addedZones, registered, handle } = zonesFor(
+            [makeView('a', 0), makeView('b', null), makeView('c', 1)],
+            [new FakeRange(3, 1, 3, 10), new FakeRange(7, 1, 7, 10)],
+        );
 
         expect(addedZones).toHaveLength(2);
         expect(addedZones[0].afterLineNumber).toBe(3);
         expect(addedZones[1].afterLineNumber).toBe(7);
         expect(registered).toEqual(['a', 'c']);
-
         handle.dispose();
     });
 
     test('a split view registers one canvas per lane in a single zone', () => {
-        const { editor, addedZones } = makeEditor();
-        const registered: string[] = [];
         const view = (key: string, split: ScopeSplit | null): ScopeView => ({
             laneKeys: ['lane0', 'lane1', 'lane2'],
             decorationIndex: 0,
@@ -191,50 +179,29 @@ describe('createScopeViewZones', () => {
             range: [-5, 5],
             split,
         });
+        const line = [new FakeRange(3, 1, 3, 10)];
 
-        const vertical = createScopeViewZones({
-            editor,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            monaco: {} as any,
-            views: [view('v', 'vertical')],
-            scopeDecorations: makeDecorations([new FakeRange(3, 1, 3, 10)]),
-            onRegisterScopeCanvas: (key) => registered.push(key),
-        });
-        expect(addedZones).toHaveLength(1);
-        expect(addedZones[0].heightInPx).toBe(3 * 80 + 2 * 4);
-        expect(registered).toEqual(['v#0', 'v#1', 'v#2']);
-        vertical.dispose();
+        const vertical = zonesFor([view('v', 'vertical')], line);
+        expect(vertical.addedZones).toHaveLength(1);
+        expect(vertical.addedZones[0].heightInPx).toBe(3 * 80 + 2 * 4);
+        expect(vertical.registered).toEqual(['v#0', 'v#1', 'v#2']);
+        vertical.handle.dispose();
 
-        const horizontal = createScopeViewZones({
-            editor,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            monaco: {} as any,
-            views: [view('h', 'horizontal')],
-            scopeDecorations: makeDecorations([new FakeRange(3, 1, 3, 10)]),
-            onRegisterScopeCanvas: (key) => registered.push(key),
-        });
-        expect(addedZones).toHaveLength(2);
-        expect(addedZones[1].heightInPx).toBe(80);
-        expect(registered.slice(3)).toEqual(['h#0', 'h#1', 'h#2']);
-        horizontal.dispose();
+        const horizontal = zonesFor([view('h', 'horizontal')], line);
+        expect(horizontal.addedZones).toHaveLength(1);
+        expect(horizontal.addedZones[0].heightInPx).toBe(80);
+        expect(horizontal.registered).toEqual(['h#0', 'h#1', 'h#2']);
+        horizontal.handle.dispose();
     });
 
     test('a null decoration collection creates no zones at all', () => {
-        const { editor, addedZones } = makeEditor();
-        const registered: string[] = [];
-
-        const handle = createScopeViewZones({
-            editor,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            monaco: {} as any,
-            views: [makeView('a', 0), makeView('b', 1)],
-            scopeDecorations: null,
-            onRegisterScopeCanvas: (key) => registered.push(key),
-        });
+        const { addedZones, registered, handle } = zonesFor(
+            [makeView('a', 0), makeView('b', 1)],
+            null,
+        );
 
         expect(addedZones).toHaveLength(0);
         expect(registered).toEqual([]);
-
         handle.dispose();
     });
 
@@ -250,10 +217,6 @@ describe('createScopeViewZones', () => {
                 disconnect() {}
             },
         );
-        const { editor, addedZones, emitLayout } = makeEditor({
-            contentWidth: 800,
-            verticalScrollbarWidth: 8,
-        });
         const ranges: (FakeRange | null)[] = [new FakeRange(2, 1, 2, 12)];
         const pianorollView: ScopeView = {
             decorationIndex: 0,
@@ -271,13 +234,11 @@ describe('createScopeViewZones', () => {
             },
         };
 
-        const handle = createScopeViewZones({
-            editor,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            monaco: {} as any,
-            views: [pianorollView],
-            scopeDecorations: makeDecorations(ranges),
-        });
+        const { addedZones, emitLayout, handle } = zonesFor(
+            [pianorollView],
+            ranges,
+            { contentWidth: 800, verticalScrollbarWidth: 8 },
+        );
 
         expect(addedZones).toHaveLength(1);
         const zone = addedZones[0];

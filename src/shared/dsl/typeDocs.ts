@@ -73,14 +73,12 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'Group signals with the $c() helper function. Supports iteration, indexing, and spreading, each giving one-lane collections. ' +
             'Methods operate on every lane.',
         examples: [
-            "const osc = $sine('c4')",
-            'sound: osc.amp(2.5)                   // Chain methods',
-            "$lpf(osc, 'c3', { q: 4 })            // Use as input to another module",
-            'mix: $c(osc1, osc2, osc3).amp(2.5)  // Halve all, send to output',
-            'const voices = $c(osc1, osc2, osc3)',
-            'for (const v of voices) { ... }      // Iterate over one-lane collections',
-            '[...voices]                          // Spread to array',
-            'voices[0]                            // Index access: a one-lane collection',
+            "const osc = $saw('c3')\nsound: osc.lpf('c5').amp(2.5)   // chain modules",
+            "const osc = $saw('c3')\nsound: $lpf(osc, 'c4', 2)   // or use it as an input",
+            "const chord = $c($saw('c3'), $saw('eb3'), $saw('g3'))\nmix: chord.amp(2.5)   // all three voices",
+            "const chord = $saw('c3:m7')\nfor (const voice of chord) voice.scope()   // one voice at a time",
+            "const chord = $saw('c3:m7')\nmix: $c(...chord, $noise())   // spread its voices",
+            "const chord = $saw('c3:m7')\nbass: chord[0].lpf('c4')   // the first voice alone",
         ],
         methods: [
             {
@@ -89,7 +87,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     "scope(config?: { msPerFrame?: number; triggerThreshold?: number; triggerWaitToRender?: boolean; range?: [number, number]; split?: 'vertical' | 'horizontal' }): this",
                 description:
                     "Add scope visualization for all outputs in the collection, overlaid on one scope. `split: 'vertical'` stacks one scope per lane; `split: 'horizontal'` fits them side by side.",
-                example: "mix: $c(osc1, osc2).scope({ split: 'vertical' })",
+                example:
+                    "mix: $c($saw('c3'), $sine('g3')).scope({ split: 'vertical' })",
             },
             {
                 name: 'pianoroll',
@@ -103,8 +102,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 name: 'track',
                 signature: 'track(options?: TrackOptions): Track',
                 description:
-                    'How this signal mixes into its track: gain, pan, spread and sends. A track is heard once its statement is labelled.',
-                example: 'lead: $c(osc1, osc2).track({ gain: 3, pan: -2 })',
+                    "How this signal mixes into its track: gain, pan, spread and sends. It goes only on a track's whole value.",
+                example:
+                    "lead: $c($saw('c3'), $saw('g3')).track({ gain: 3, pan: -2 })",
             },
             {
                 name: 'range',
@@ -112,7 +112,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     'range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin: Poly<Signal>, inMax: Poly<Signal>): CollectionWithRange',
                 description:
                     'Remap all outputs from input range to output range. Requires explicit input min/max.',
-                example: '$c(lfo1, lfo2).range(0, 1, -5, 5)',
+                example:
+                    "tone: $saw('c3').lpf($c($saw('1hz')).range('c3', 'c6', -5, 5))",
             },
             {
                 name: 'pipe',
@@ -120,17 +121,18 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 description:
                     'Pass this collection through a transform function and return the result. ' +
                     'Enables inline transforms and reusable signal-processing helpers.',
-                example: 'mix: $c(osc1, osc2).pipe(all => all.amp(2.5))',
+                example:
+                    "const soft = (sound: Collection) => sound.lpf('c5').amp(2.5)\nmix: $saw('c3:m7').pipe(soft)",
             },
             {
                 name: 'pipe',
                 signature:
-                    'pipe<T>(pipeFn: (self: this, item: E) => T, array: E[]): Collection',
+                    'pipe<T, E>(pipeFn: (self: this, item: E) => T, array: readonly E[]): Collection',
                 description:
                     'Call pipeFn once for every element in the provided array, ' +
                     'collecting all results into a Collection.',
                 example:
-                    "mix: $c(osc1, osc2).pipe((col, cutoff) => $lpf(col, cutoff), ['200hz', '800hz', '3200hz'])",
+                    "mix: $saw('c3').pipe((sound, cutoff) => sound.lpf(cutoff), ['200hz', '800hz', '3200hz'])",
             },
             {
                 name: 'pipeMix',
@@ -138,7 +140,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     'pipeMix(pipeFn: (self: this) => Collection | CollectionWithRange, mix?: Poly<Signal>): Collection',
                 description:
                     'Pipe this collection through a transform, then crossfade the original against the transformed signal (0 = original, 5 = transformed, default 2.5).',
-                example: "mix: $c(osc1, osc2).pipeMix(s => $lpf(s, '1000hz'))",
+                example:
+                    "mix: $saw('c3').pipeMix((sound) => sound.lpf('1000hz'))",
             },
             {
                 name: 'wet',
@@ -162,9 +165,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'Chains that keep a range, such as add(), mul(), round() and erratic(), return one too. ' +
             'The range() method maps from that range. Group ranged signals with the $r() helper function.',
         examples: [
-            "const lfo = $sine('1hz').range(0, 5)  // LFO outputs 0 to +5",
-            'lfo.add(1).range(-5, 5)              // Maps from 1 to 6',
-            'mix: $r(lfo1, lfo2).range(0, 5)     // Each maps from its own range',
+            "const lfo = $sine('1hz').range(0, 5)\ntone: $saw('c3').amp(lfo)   // swings from 0 to 5",
+            "const lfo = $sine('1hz').add(1)\ntone: $saw('c3').lpf(lfo.range('c3', 'c6'))   // reads the range it has after add()",
+            "const lfos = $r($sine('1hz'), $saw('2hz'))\ntone: $saw('c3').lpf(lfos.range('c3', 'c6'))   // each from its own range",
         ],
         methods: [
             {
@@ -173,7 +176,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     'range(outMin: Poly<Signal>, outMax: Poly<Signal>, inMin?: Poly<Signal>, inMax?: Poly<Signal>): CollectionWithRange',
                 description:
                     'Remap all outputs onto a new range, from their own ranges or from inMin–inMax when given.',
-                example: "lfo.range('c3', 'c5')  // Remap LFO to pitch range",
+                example:
+                    "tone: $saw($sine('1hz').range('c3', 'c5'))   // sweeps two octaves",
             },
         ],
         name: 'CollectionWithRange',
@@ -328,11 +332,10 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A signal input that accepts polyphonic connections but sums all lanes down to a single mono value. ' +
             'Takes what Poly<Signal> takes except a signal group: the module will not produce per-voice output from this parameter. ' +
-            'Used for control parameters like tempo, stereo width, or math variables where a single combined value is needed.',
+            "Used where the whole module needs one value, like a reverb's decay or a sequencer's clock.",
         examples: [
-            '$clockDivider(clock._trigger, 4)                // Clock signal summed to mono',
-            '$pan(osc, 0, { spread: lfo })                    // Spread control summed to mono',
-            '$math("x + y", { x: osc1, y: osc2 })            // Variables summed to single values',
+            "const lfos = $sine(['0.2hz', '0.3hz'])\npad: $plate($saw('c3:m7').lpf('c5'), { decay: lfos.range(1, 2) })   // the LFOs add up to one decay, from 2 to 4",
+            "const hits = $c($`c*3`._trig, $`c*4`._trig)\nmelody: $saw($step(['c3', 'eb3', 'g3'], hits))   // steps on the hits of both rhythms",
         ],
         name: 'LaneSum<Signal>',
         seeAlso: ['Signal', 'Poly<Signal>', 'Collection'],
@@ -363,7 +366,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         examples: [
             '$saw(["C3", "E3", "G3"])                // 3-voice chord',
             '$saw([...$sine("1hz"), ...$sine("2hz")]) // Spread lanes into voices',
-            '$mix([osc1, osc2, osc3])                // Several signals',
+            "mix: $mix([$saw('c3'), $sine('g3')])    // Several signals",
         ],
         name: 'Poly<Signal>',
         seeAlso: ['Signal', 'LaneSum<Signal>', 'Collection'],
@@ -381,7 +384,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             '$sine("440hz")        // Hz string - converted to voltage',
             '$saw("c3:M7")         // Chord string - one lane per note',
             '$saw("d3(dorian)")    // Scale string - one lane per note',
-            '$sine(lfo)            // Collection from another module',
+            "$sine($sine('1hz'))   // Collection from another module",
         ],
         name: 'Signal',
         seeAlso: [
@@ -400,15 +403,16 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A label in front of a top-level statement sends its signal to the mixer as a track. ' +
             "The name is the track's name in the mixer, with underscores shown as spaces, and reads as the track's final signal in the rest of the patch " +
-            "(and, for a track that starts from `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mixer's mute and solo buttons rewrite this prefix. " +
+            "(and, for a track whose value is `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mixer's mute and solo buttons rewrite this prefix. " +
+            'Because of the prefix, a name cannot start with `_`, `s_` or `S_`. Format Document writes every prefix as `_`, `S_` or `S__`. ' +
             '`name$2` plays the track in stereo on channels 2 and 3, and `name$2m` in mono on channel 2; without a suffix a track plays in stereo on channels 0 and 1. ' +
-            '`name$drums` plays the track into the group track `drums` instead of the output: a group is a track that starts from `$group()`, and it alone reaches the output, through its own suffix. ' +
+            '`name$drums` plays the track into the group track `drums` instead of the output: a group is a track whose value is `$group()`, and it alone reaches the output, through its own suffix. ' +
             'Names are unique, and any other label is an error. An unlabelled statement is not heard.',
         examples: [
             "lead: $saw('c3')                 // Stereo on channels 0 and 1",
             "_pad$2: $sine('c4:M7')  // Muted, on channels 2 and 3",
             'S_click$4m: $noise()             // Soloed, mono on channel 4',
-            'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group().comp()  // Both drums through one compressor',
+            'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp())  // Both drums through one compressor',
             "kick: $tr808.kick($`c ~ c ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))  // Ducks under the kick",
         ],
         name: 'Track labels',
@@ -425,7 +429,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "tone: $sine('c').track({ pan: -2.5 })           // Pan left",
             "chord: $saw('c3:m7').track({ spread: 5 })  // Lanes fanned edge to edge",
             "tone: $sine('c').track({ gain: $perc($pulse('8hz')), pan: $sine('1hz') })  // Modulated",
-            "tone: $sine('c').track({ sends: [verb, [echo, 2]] })  // Also feed two buses",
+            "verb: $bus((mix) => mix.plate())\necho: $bus((mix) => mix.delay(0.3))\ntone: $sine('c').track({ sends: [verb, [echo, 2]] })  // Also feed two buses",
         ],
         name: 'TrackOptions',
         seeAlso: ['Track labels', 'Collection', 'Poly<Signal>'],
@@ -462,13 +466,11 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     Accidental: type('Note'),
     AlignmentMode: type('ScalePattern'),
     BaseCollection: type('Collection'),
-    BusRooted: type('BusSignal'),
     CaseVariants: type('Scale'),
     ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
     DropFirst: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
-    GroupRooted: type('GroupSignal'),
     LaneSum: type('LaneSum<Signal>'),
     ModeString: type('Scale'),
     ModuleChain: type('Collection'),
@@ -477,9 +479,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     PatternModule: type('Pattern'),
     PhaseWarpDescriptor: type('PhaseWarp'),
     Poly: type('Poly<Signal>'),
-    RangedBusSignal: type('BusSignal'),
     RangedCollection: type('CollectionWithRange'),
-    RangedGroupSignal: type('GroupSignal'),
     SendLevel: type('Send'),
     Transpose: type('ScalePattern'),
 };

@@ -67,9 +67,6 @@ async function patchDiagnostics(window: Page): Promise<string> {
 
 test.describe('patch file extensions', () => {
     test('a new patch is saved as .sl', async ({ electronApp, window }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         // The save dialog accepts the name it suggests.
         await electronApp.evaluate(({ ipcMain }) => {
             ipcMain.removeHandler('modular:fs:show-save-dialog');
@@ -93,9 +90,6 @@ test.describe('patch file extensions', () => {
         electronApp,
         window,
     }) => {
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         const root = await workspaceRoot(window);
         fs.writeFileSync(path.join(root, 'song.sl'), PATCH);
         fs.writeFileSync(path.join(root, 'old.mjs'), PATCH);

@@ -198,10 +198,6 @@ console.log(
 
 if (dryRun) process.exit(0);
 
-if (affected.includes('modular_pattern')) {
-    runInherited('yarn', ['gen:sp-fixtures']);
-}
-
 const libCrates = affected.filter((c) => c !== 'modular');
 if (libCrates.length > 0) {
     runInherited('cargo', ['test', ...libCrates.flatMap((c) => ['-p', c])]);

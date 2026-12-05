@@ -72,7 +72,7 @@ const STEP_DOCS: ModuleDocs = ModuleDocs {
                 const sweeps = [
                   $sine('2hz').range('c3', 'c6'),
                   $saw('0.5hz').range('c6', 'c3'),
-                  'c5',
+                  $c('c5'),
                 ]
                 const cutoff = $step(sweeps, $clock._barTrigger)
                 keys: $pulse('c3').lpf(cutoff, 1)

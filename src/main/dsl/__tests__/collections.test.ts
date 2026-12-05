@@ -1,0 +1,270 @@
+/** Collections, chain methods and deferred signals wire their lanes into the graph. */
+
+import { describe, expect, test } from 'vitest';
+import {
+    cable,
+    execPatch,
+    findModules,
+    liftedSignals,
+    params,
+    stripSpans,
+    userModules,
+} from './patchQueries';
+
+describe('collections', () => {
+    test('$c spreads collections into a new collection', () => {
+        const patch = execPatch(
+            'out: $c(...$sine("C4"), ...$saw("E4")).amp(0.5)',
+        );
+        expect(params(patch, '$amp')).toEqual({
+            input: [cable('$sine-1'), cable('$saw-1')],
+            factor: 0.5,
+        });
+    });
+
+    test('$r spreads ranged collections', () => {
+        const patch = execPatch(
+            'out: $r(...$sine("C4"), ...$saw("E4")).range(0, 1)',
+        );
+        expect(params(patch, '$remap')).toEqual({
+            input: [cable('$sine-1'), cable('$saw-1')],
+            outMin: 0,
+            outMax: 1,
+        });
+    });
+
+    test('$c with noise (ranged lanes, no spread needed)', () => {
+        const patch = execPatch('out: $c($noise("white"), $noise("pink"))');
+        expect(findModules(patch, '$noise').length).toBe(2);
+    });
+
+    test('collection indexing', () => {
+        const patch = execPatch('out: $sine("C4")[0]');
+        expect(findModules(patch, '$sine').length).toBe(1);
+    });
+
+    test('$c lifts bare numbers and strings into $signal modules', () => {
+        const patch = execPatch('out: $c(440, "c4", $sine("e3"))');
+        // Two scalars (number + note string) become two $signal modules.
+        expect(liftedSignals(patch).length).toBe(2);
+        expect(findModules(patch, '$sine').length).toBe(1);
+    });
+
+    test('$c lifts scalars nested inside an array argument', () => {
+        const patch = execPatch('out: $c([880, "100hz"], $saw("c3"))');
+        expect(liftedSignals(patch).length).toBe(2);
+        expect(findModules(patch, '$saw').length).toBe(1);
+    });
+
+    test('$c treats a bare string as one signal, not spread chars', () => {
+        const patch = execPatch('out: $c("100hz")');
+        expect(liftedSignals(patch).length).toBe(1);
+    });
+});
+
+describe('chaining methods', () => {
+    test('.amp() creates a $amp module', () => {
+        const patch = execPatch('out: $sine("C4").amp(0.5)');
+        expect(findModules(patch, '$sine').length).toBe(1);
+        expect(findModules(patch, '$amp').length).toBeGreaterThan(0);
+    });
+
+    test('.gain() creates a $gain module', () => {
+        const patch = execPatch('out: $sine("C4").gain(2.5)');
+        expect(findModules(patch, '$sine').length).toBe(1);
+        expect(findModules(patch, '$gain').length).toBeGreaterThan(0);
+    });
+
+    test('.exp() raises to a plain power', () => {
+        const patch = execPatch('out: $sine("C4").exp(2)');
+        expect(findModules(patch, '$sine').length).toBe(1);
+        const [pow] = findModules(patch, '$exp');
+        expect(pow.params).toMatchObject({ exponent: 2 });
+    });
+
+    test('.scope() adds a scope entry', () => {
+        const patch = execPatch('out: $sine("C4").scope()');
+        expect(findModules(patch, '$sine').length).toBe(1);
+        expect(patch.scopes.length).toBeGreaterThan(0);
+        expect(patch.scopes[0].lanes).toBeDefined();
+        expect(patch.scopes[0].lanes.length).toBe(1);
+        expect(patch.scopes[0].lanes[0].lane).toBe(0);
+    });
+
+    test('.scope() with config', () => {
+        const patch = execPatch(
+            'out: $sine("C4").scope({ msPerFrame: 100, range: [-10, 10] })',
+        );
+        expect(patch.scopes.length).toBeGreaterThan(0);
+        const scope = patch.scopes[0];
+        expect(scope.msPerFrame).toBe(100);
+        expect(scope.range).toEqual([-10, 10]);
+        expect(scope.lanes.length).toBe(1);
+    });
+
+    test('.scope() on collection captures all lanes', () => {
+        const patch = execPatch('out: $sine(["C4", "E4"]).scope()');
+        expect(patch.scopes.length).toBe(1);
+        expect(patch.scopes[0].lanes.length).toBe(2);
+        expect(patch.scopes[0].lanes[0].lane).toBe(0);
+        expect(patch.scopes[0].lanes[1].lane).toBe(1);
+    });
+
+    test('.scope() split mode is carried on the scope entry', () => {
+        const patch = execPatch(
+            'out: $sine(["C4", "E4"]).scope({ split: "horizontal" })',
+        );
+        expect(patch.scopes).toHaveLength(1);
+        expect(patch.scopes[0].split).toBe('horizontal');
+        expect(patch.scopes[0].lanes).toHaveLength(2);
+        expect(execPatch('out: $sine("C4").scope()').scopes[0].split).toBe(
+            undefined,
+        );
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ split: "diagonal" })'),
+        ).toThrow(/split/);
+    });
+
+    test('.scope() on indexed output captures single lane', () => {
+        const patch = execPatch('out: $sine(["C4", "E4"])[1].scope()');
+        expect(patch.scopes.length).toBe(1);
+        expect(patch.scopes[0].lanes.length).toBe(1);
+        expect(patch.scopes[0].lanes[0].lane).toBe(1);
+    });
+
+    test('a ranged lane .range() remaps', () => {
+        const patch = execPatch('out: $sine("C4")[0].range("C3", "C5")');
+        expect(findModules(patch, '$sine').length).toBe(1);
+        expect(findModules(patch, '$remap').length).toBeGreaterThan(0);
+    });
+
+    test('a chained 2-arg .range() maps from the range the engine knows', () => {
+        // The first .range(0, 1) is ranged, so the chained .range(0, 5) leaves
+        // its input range to the engine, which reads the first remap's bounds.
+        const patch = execPatch('out: $sine("1hz").range(0, 1).range(0, 5)');
+        const remaps = findModules(patch, '$remap');
+        expect(remaps.length).toBe(2);
+        const chained = remaps.find(
+            (m) => m.params.outMin === 0 && m.params.outMax === 5,
+        );
+        expect(chained).toBeDefined();
+        expect(chained!.params).not.toHaveProperty('inMin');
+        expect(chained!.params).not.toHaveProperty('inMax');
+    });
+});
+
+describe('pipe vs direct call', () => {
+    test('piping into $lpf builds the same graph as calling it', () => {
+        const graph = (source: string) =>
+            stripSpans(userModules(execPatch(source)));
+        expect(graph('out: $saw("c").pipe(e => $lpf(e, "1000hz"))')).toEqual(
+            graph('out: $lpf($saw("c"), "1000hz")'),
+        );
+    });
+});
+
+describe('$setLanes', () => {
+    test('.setLanes(2) on a 3-voice spread builds one $setLanes folding 3→2', () => {
+        const patch = execPatch('$saw($spread(0, 5, 3)).setLanes(2).scope()');
+        const setLanesModules = findModules(patch, '$setLanes');
+        expect(setLanesModules.length).toBe(1);
+        expect(setLanesModules[0].params.lanes).toBe(2);
+        // The collection's 3 lanes arrive as the single poly `input`.
+        expect(Array.isArray(setLanesModules[0].params.input)).toBe(true);
+        expect((setLanesModules[0].params.input as unknown[]).length).toBe(3);
+        // Output lane count is the fold-down target.
+        expect(patch.scopes[0].lanes.length).toBe(2);
+    });
+
+    test('$setLanes(src, 2) factory form matches the chain form', () => {
+        const patch = execPatch('$setLanes($saw($spread(0, 5, 3)), 2).scope()');
+        expect(findModules(patch, '$setLanes').length).toBe(1);
+        expect(patch.scopes[0].lanes.length).toBe(2);
+    });
+
+    test('.setLanes() defaults to mono', () => {
+        const patch = execPatch('$saw($spread(0, 5, 3)).setLanes().scope()');
+        expect(findModules(patch, '$setLanes').length).toBe(1);
+        expect(patch.scopes[0].lanes.length).toBe(1);
+    });
+
+    test('.setLanes(2, { mode }) sets how lanes combine', () => {
+        const patch = execPatch(
+            '$saw($spread(0, 5, 3)).setLanes(2, { mode: "average" }).scope()',
+        );
+        expect(findModules(patch, '$setLanes')[0].params.mode).toBe('average');
+    });
+
+    test('.setLanes(2) pans a single lane to stereo center', () => {
+        const patch = execPatch('$saw("c4").setLanes(2).scope()');
+        expect(findModules(patch, '$setLanes').length).toBe(1);
+        expect(patch.scopes[0].lanes.length).toBe(2);
+    });
+});
+
+describe('deferred signals', () => {
+    test('$deferred creates placeholder', () => {
+        const source = `
+            const fb = $deferred()
+            const sig = $slew(fb[0], { rise: 0.01, fall: 0.01 })
+            fb.set(sig)
+            out: sig
+        `;
+        const patch = execPatch(source);
+        expect(findModules(patch, '$slew').length).toBe(1);
+    });
+
+    test('$deferred with multiple lanes', () => {
+        const source = `
+            const fb = $deferred(2)
+            fb.set($sine(["C4", "E4"]))
+            out: fb
+        `;
+        const patch = execPatch(source);
+        expect(findModules(patch, '$sine').length).toBe(1);
+    });
+
+    test('unset deferred used as a module param throws', () => {
+        expect(() =>
+            execPatch('const d = $deferred()\nout: $sine(d[0])'),
+        ).toThrow(/Unset DeferredModuleOutput used as a module param/);
+    });
+
+    test('unset deferred used in a scope throws', () => {
+        expect(() =>
+            execPatch('const d = $deferred()\nd[0].scope()\nout: $sine(0)'),
+        ).toThrow(/Unset DeferredModuleOutput used in a scope/);
+    });
+
+    test('DeferredCollection.set lifts a bare number into one $signal shared by all lanes', () => {
+        const patch = execPatch(
+            'const fb = $deferred(2)\nout: $sine(fb)\nfb.set(2.5)',
+        );
+        expect(liftedSignals(patch).length).toBe(1);
+        const sine = findModules(patch, '$sine')[0];
+        const freq = sine.params.freq as Array<{
+            type: string;
+            module: string;
+        }>;
+        expect(freq).toHaveLength(2);
+        for (const link of freq) {
+            expect(link.type).toBe('cable');
+            expect(
+                patch.modules.find((m) => m.id === link.module)?.moduleType,
+            ).toBe('$signal');
+        }
+    });
+
+    test('DeferredCollection.set treats a note string as one signal, not spread chars', () => {
+        const patch = execPatch(
+            "const fb = $deferred(2)\nout: $sine(fb)\nfb.set('c4')",
+        );
+        expect(liftedSignals(patch).length).toBe(1);
+    });
+
+    test('DeferredCollection.set with an empty iterable throws', () => {
+        expect(() =>
+            execPatch('const fb = $deferred()\nout: $sine(fb[0])\nfb.set([])'),
+        ).toThrow(/requires at least one signal/);
+    });
+});

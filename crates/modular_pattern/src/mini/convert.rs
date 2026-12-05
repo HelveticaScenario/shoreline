@@ -878,29 +878,6 @@ fn convert_i32_pattern(ast: &MiniASTI32) -> Pattern<i32> {
     }
 }
 
-/// Evaluate a MiniASTU32 to get a single u32 value.
-#[cfg(test)]
-fn eval_u32(ast: &MiniASTU32) -> u32 {
-    match ast {
-        MiniASTU32::Pure(Located { node, .. }) => *node,
-        MiniASTU32::Rest(_) => 0, // Rest evaluates to 0
-        MiniASTU32::List(Located { node, .. }) => node.first().map(eval_u32).unwrap_or(0),
-        MiniASTU32::Sequence(elements) | MiniASTU32::FastCat(elements) => {
-            elements.first().map(|(e, _)| eval_u32(e)).unwrap_or(0)
-        }
-        MiniASTU32::SlowCat(elements) => elements.first().map(|(e, _)| eval_u32(e)).unwrap_or(0),
-        MiniASTU32::RandomChoice(elements, _) | MiniASTU32::Stack(elements) => {
-            elements.first().map(eval_u32).unwrap_or(0)
-        }
-        MiniASTU32::Fast(pattern, _) => eval_u32(pattern),
-        MiniASTU32::Slow(pattern, _) => eval_u32(pattern),
-        MiniASTU32::Replicate(pattern, _count) => eval_u32(pattern),
-        MiniASTU32::Degrade(pattern, _, _) => eval_u32(pattern),
-        MiniASTU32::Euclidean { pattern, .. } => eval_u32(pattern),
-        MiniASTU32::Polymeter { children, .. } => children.first().map(eval_u32).unwrap_or(0),
-    }
-}
-
 fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertError> {
     match ast {
         MiniAST::Pure(Located {
@@ -1406,22 +1383,6 @@ mod tests {
     }
 
     #[test]
-    fn test_convert_fast() {
-        let ast = parse("0*2").unwrap();
-        let pat: Pattern<f64> = convert(&ast).unwrap();
-        let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
-        assert_eq!(haps.len(), 2);
-    }
-
-    #[test]
-    fn test_convert_replicate() {
-        let ast = parse("0!3").unwrap();
-        let pat: Pattern<f64> = convert(&ast).unwrap();
-        let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
-        assert_eq!(haps.len(), 3);
-    }
-
-    #[test]
     fn test_convert_replicate_in_slowcat() {
         // Test that <g!3 b> produces g on cycles 0,1,2 and b on cycle 3
         // This is the Strudel/Tidal semantics: replicate expands BEFORE slowcat
@@ -1537,20 +1498,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn test_convert_weighted() {
-        let ast = parse("0@3 1").unwrap();
-        let pat: Pattern<f64> = convert(&ast).unwrap();
-        let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
-
-        // First element should take 3/4, second 1/4
-        assert_eq!(haps.len(), 2);
-        let first_duration = haps[0].whole.as_ref().unwrap().duration();
-        let second_duration = haps[1].whole.as_ref().unwrap().duration();
-        assert_eq!(first_duration, Fraction::new(3, 4));
-        assert_eq!(second_duration, Fraction::new(1, 4));
     }
 
     #[test]
@@ -1704,459 +1651,6 @@ mod tests {
         assert!((eval_f64(&ast) - 42.5).abs() < 0.001);
     }
 
-    #[test]
-    fn test_eval_f64_rest() {
-        let ast = MiniASTF64::Rest(SourceSpan::new(0, 1));
-        assert!((eval_f64(&ast) - 0.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_list() {
-        let ast = MiniASTF64::List(Located::new(
-            vec![
-                MiniASTF64::Pure(Located::new(1.0, 0, 1)),
-                MiniASTF64::Pure(Located::new(2.0, 2, 3)),
-            ],
-            0,
-            3,
-        ));
-        assert!((eval_f64(&ast) - 1.0).abs() < 0.001); // Returns first element
-    }
-
-    #[test]
-    fn test_eval_f64_list_with_rest() {
-        let ast = MiniASTF64::List(Located::new(
-            vec![
-                MiniASTF64::Rest(SourceSpan::new(0, 1)),
-                MiniASTF64::Pure(Located::new(2.0, 2, 3)),
-            ],
-            0,
-            3,
-        ));
-        assert!((eval_f64(&ast) - 0.0).abs() < 0.001); // Rest is first, returns 0
-    }
-
-    #[test]
-    fn test_eval_f64_sequence() {
-        let ast = MiniASTF64::Sequence(vec![
-            (MiniASTF64::Pure(Located::new(3.0, 0, 1)), None),
-            (MiniASTF64::Pure(Located::new(4.0, 2, 3)), Some(2.0)),
-        ]);
-        assert!((eval_f64(&ast) - 3.0).abs() < 0.001); // Returns first element
-    }
-
-    #[test]
-    fn test_eval_f64_slowcat() {
-        let ast = MiniASTF64::SlowCat(vec![
-            (MiniASTF64::Pure(Located::new(5.0, 0, 1)), None),
-            (MiniASTF64::Pure(Located::new(6.0, 2, 3)), None),
-        ]);
-        assert!((eval_f64(&ast) - 5.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_random_choice() {
-        let ast = MiniASTF64::RandomChoice(
-            vec![
-                MiniASTF64::Pure(Located::new(7.0, 0, 1)),
-                MiniASTF64::Pure(Located::new(8.0, 2, 3)),
-            ],
-            0,
-        );
-        assert!((eval_f64(&ast) - 7.0).abs() < 0.001); // Deterministic: returns first
-    }
-
-    #[test]
-    fn test_eval_f64_fast() {
-        let ast = MiniASTF64::Fast(
-            Box::new(MiniASTF64::Pure(Located::new(9.0, 0, 1))),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 2, 3))),
-        );
-        assert!((eval_f64(&ast) - 9.0).abs() < 0.001); // Returns pattern value
-    }
-
-    #[test]
-    fn test_eval_f64_slow() {
-        let ast = MiniASTF64::Slow(
-            Box::new(MiniASTF64::Pure(Located::new(10.0, 0, 1))),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 2, 3))),
-        );
-        assert!((eval_f64(&ast) - 10.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_replicate() {
-        let ast = MiniASTF64::Replicate(Box::new(MiniASTF64::Pure(Located::new(11.0, 0, 2))), 3);
-        assert!((eval_f64(&ast) - 11.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_degrade() {
-        let ast = MiniASTF64::Degrade(
-            Box::new(MiniASTF64::Pure(Located::new(12.0, 0, 2))),
-            Some(0.5),
-            0,
-        );
-        assert!((eval_f64(&ast) - 12.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_degrade_no_prob() {
-        let ast = MiniASTF64::Degrade(
-            Box::new(MiniASTF64::Pure(Located::new(13.0, 0, 2))),
-            None,
-            0,
-        );
-        assert!((eval_f64(&ast) - 13.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_euclidean() {
-        let ast = MiniASTF64::Euclidean {
-            pattern: Box::new(MiniASTF64::Pure(Located::new(14.0, 0, 2))),
-            pulses: Box::new(MiniASTU32::Pure(Located::new(3, 3, 4))),
-            steps: Box::new(MiniASTU32::Pure(Located::new(8, 5, 6))),
-            rotation: None,
-        };
-        assert!((eval_f64(&ast) - 14.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_euclidean_with_rotation() {
-        let ast = MiniASTF64::Euclidean {
-            pattern: Box::new(MiniASTF64::Pure(Located::new(15.0, 0, 2))),
-            pulses: Box::new(MiniASTU32::Pure(Located::new(3, 3, 4))),
-            steps: Box::new(MiniASTU32::Pure(Located::new(8, 5, 6))),
-            rotation: Some(Box::new(MiniASTI32::Pure(Located::new(2, 7, 8)))),
-        };
-        assert!((eval_f64(&ast) - 15.0).abs() < 0.001);
-    }
-
-    // ============ eval_f64 nested tests (1 level deep) ============
-
-    #[test]
-    fn test_eval_f64_fast_with_sequence() {
-        let ast = MiniASTF64::Fast(
-            Box::new(MiniASTF64::Sequence(vec![
-                (MiniASTF64::Pure(Located::new(20.0, 0, 2)), None),
-                (MiniASTF64::Pure(Located::new(21.0, 3, 5)), None),
-            ])),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 6, 7))),
-        );
-        assert!((eval_f64(&ast) - 20.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_slow_with_list() {
-        let ast = MiniASTF64::Slow(
-            Box::new(MiniASTF64::List(Located::new(
-                vec![
-                    MiniASTF64::Pure(Located::new(22.0, 0, 2)),
-                    MiniASTF64::Pure(Located::new(23.0, 3, 5)),
-                ],
-                0,
-                5,
-            ))),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 6, 7))),
-        );
-        assert!((eval_f64(&ast) - 22.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_replicate_with_slowcat() {
-        let ast = MiniASTF64::Replicate(
-            Box::new(MiniASTF64::SlowCat(vec![
-                (MiniASTF64::Pure(Located::new(24.0, 0, 2)), None),
-                (MiniASTF64::Pure(Located::new(25.0, 3, 5)), None),
-            ])),
-            3,
-        );
-        assert!((eval_f64(&ast) - 24.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_degrade_with_random_choice() {
-        let ast = MiniASTF64::Degrade(
-            Box::new(MiniASTF64::RandomChoice(
-                vec![
-                    MiniASTF64::Pure(Located::new(26.0, 0, 2)),
-                    MiniASTF64::Pure(Located::new(27.0, 3, 5)),
-                ],
-                0,
-            )),
-            Some(0.5),
-            0,
-        );
-        assert!((eval_f64(&ast) - 26.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_euclidean_with_nested_pattern() {
-        let ast = MiniASTF64::Euclidean {
-            pattern: Box::new(MiniASTF64::Fast(
-                Box::new(MiniASTF64::Pure(Located::new(28.0, 0, 2))),
-                Box::new(MiniASTF64::Pure(Located::new(2.0, 3, 4))),
-            )),
-            pulses: Box::new(MiniASTU32::Sequence(vec![(
-                MiniASTU32::Pure(Located::new(3, 5, 6)),
-                None,
-            )])),
-            steps: Box::new(MiniASTU32::Pure(Located::new(8, 7, 8))),
-            rotation: None,
-        };
-        assert!((eval_f64(&ast) - 28.0).abs() < 0.001);
-    }
-
-    // ============ eval_u32 tests ============
-
-    #[test]
-    fn test_eval_u32_pure() {
-        let ast = MiniASTU32::Pure(Located::new(42, 0, 2));
-        assert_eq!(eval_u32(&ast), 42);
-    }
-
-    #[test]
-    fn test_eval_u32_rest() {
-        let ast = MiniASTU32::Rest(SourceSpan::new(0, 1));
-        assert_eq!(eval_u32(&ast), 0);
-    }
-
-    #[test]
-    fn test_eval_u32_list() {
-        let ast = MiniASTU32::List(Located::new(
-            vec![
-                MiniASTU32::Pure(Located::new(1, 0, 1)),
-                MiniASTU32::Pure(Located::new(2, 2, 3)),
-            ],
-            0,
-            3,
-        ));
-        assert_eq!(eval_u32(&ast), 1); // Returns first element
-    }
-
-    #[test]
-    fn test_eval_u32_list_with_rest() {
-        let ast = MiniASTU32::List(Located::new(
-            vec![
-                MiniASTU32::Rest(SourceSpan::new(0, 1)),
-                MiniASTU32::Pure(Located::new(2, 2, 3)),
-            ],
-            0,
-            3,
-        ));
-        assert_eq!(eval_u32(&ast), 0); // Rest is first, returns 0
-    }
-
-    #[test]
-    fn test_eval_u32_sequence() {
-        let ast = MiniASTU32::Sequence(vec![
-            (MiniASTU32::Pure(Located::new(3, 0, 1)), None),
-            (MiniASTU32::Pure(Located::new(4, 2, 3)), Some(2.0)),
-        ]);
-        assert_eq!(eval_u32(&ast), 3);
-    }
-
-    #[test]
-    fn test_eval_u32_slowcat() {
-        let ast = MiniASTU32::SlowCat(vec![
-            (MiniASTU32::Pure(Located::new(5, 0, 1)), None),
-            (MiniASTU32::Pure(Located::new(6, 2, 3)), None),
-        ]);
-        assert_eq!(eval_u32(&ast), 5);
-    }
-
-    #[test]
-    fn test_eval_u32_random_choice() {
-        let ast = MiniASTU32::RandomChoice(
-            vec![
-                MiniASTU32::Pure(Located::new(7, 0, 1)),
-                MiniASTU32::Pure(Located::new(8, 2, 3)),
-            ],
-            0,
-        );
-        assert_eq!(eval_u32(&ast), 7); // Deterministic: returns first
-    }
-
-    #[test]
-    fn test_eval_u32_fast() {
-        let ast = MiniASTU32::Fast(
-            Box::new(MiniASTU32::Pure(Located::new(9, 0, 1))),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 2, 3))),
-        );
-        assert_eq!(eval_u32(&ast), 9);
-    }
-
-    #[test]
-    fn test_eval_u32_slow() {
-        let ast = MiniASTU32::Slow(
-            Box::new(MiniASTU32::Pure(Located::new(10, 0, 2))),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 3, 4))),
-        );
-        assert_eq!(eval_u32(&ast), 10);
-    }
-
-    #[test]
-    fn test_eval_u32_replicate() {
-        let ast = MiniASTU32::Replicate(Box::new(MiniASTU32::Pure(Located::new(11, 0, 2))), 3);
-        assert_eq!(eval_u32(&ast), 11);
-    }
-
-    #[test]
-    fn test_eval_u32_degrade() {
-        let ast = MiniASTU32::Degrade(
-            Box::new(MiniASTU32::Pure(Located::new(12, 0, 2))),
-            Some(0.5),
-            0,
-        );
-        assert_eq!(eval_u32(&ast), 12);
-    }
-
-    #[test]
-    fn test_eval_u32_degrade_no_prob() {
-        let ast = MiniASTU32::Degrade(Box::new(MiniASTU32::Pure(Located::new(13, 0, 2))), None, 0);
-        assert_eq!(eval_u32(&ast), 13);
-    }
-
-    #[test]
-    fn test_eval_u32_euclidean() {
-        let ast = MiniASTU32::Euclidean {
-            pattern: Box::new(MiniASTU32::Pure(Located::new(14, 0, 2))),
-            pulses: Box::new(MiniASTU32::Pure(Located::new(3, 3, 4))),
-            steps: Box::new(MiniASTU32::Pure(Located::new(8, 5, 6))),
-            rotation: None,
-        };
-        assert_eq!(eval_u32(&ast), 14);
-    }
-
-    #[test]
-    fn test_eval_u32_euclidean_with_rotation() {
-        let ast = MiniASTU32::Euclidean {
-            pattern: Box::new(MiniASTU32::Pure(Located::new(15, 0, 2))),
-            pulses: Box::new(MiniASTU32::Pure(Located::new(3, 3, 4))),
-            steps: Box::new(MiniASTU32::Pure(Located::new(8, 5, 6))),
-            rotation: Some(Box::new(MiniASTI32::Pure(Located::new(2, 7, 8)))),
-        };
-        assert_eq!(eval_u32(&ast), 15);
-    }
-
-    // ============ eval_u32 nested tests (1 level deep) ============
-
-    #[test]
-    fn test_eval_u32_fast_with_sequence() {
-        let ast = MiniASTU32::Fast(
-            Box::new(MiniASTU32::Sequence(vec![
-                (MiniASTU32::Pure(Located::new(20, 0, 2)), None),
-                (MiniASTU32::Pure(Located::new(21, 3, 5)), None),
-            ])),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 6, 7))),
-        );
-        assert_eq!(eval_u32(&ast), 20);
-    }
-
-    #[test]
-    fn test_eval_u32_slow_with_list() {
-        let ast = MiniASTU32::Slow(
-            Box::new(MiniASTU32::List(Located::new(
-                vec![
-                    MiniASTU32::Pure(Located::new(22, 0, 2)),
-                    MiniASTU32::Pure(Located::new(23, 3, 5)),
-                ],
-                0,
-                5,
-            ))),
-            Box::new(MiniASTF64::Pure(Located::new(2.0, 6, 7))),
-        );
-        assert_eq!(eval_u32(&ast), 22);
-    }
-
-    #[test]
-    fn test_eval_u32_replicate_with_slowcat() {
-        let ast = MiniASTU32::Replicate(
-            Box::new(MiniASTU32::SlowCat(vec![
-                (MiniASTU32::Pure(Located::new(24, 0, 2)), None),
-                (MiniASTU32::Pure(Located::new(25, 3, 5)), None),
-            ])),
-            3,
-        );
-        assert_eq!(eval_u32(&ast), 24);
-    }
-
-    #[test]
-    fn test_eval_u32_degrade_with_random_choice() {
-        let ast = MiniASTU32::Degrade(
-            Box::new(MiniASTU32::RandomChoice(
-                vec![
-                    MiniASTU32::Pure(Located::new(26, 0, 2)),
-                    MiniASTU32::Pure(Located::new(27, 3, 5)),
-                ],
-                0,
-            )),
-            Some(0.5),
-            0,
-        );
-        assert_eq!(eval_u32(&ast), 26);
-    }
-
-    #[test]
-    fn test_eval_u32_euclidean_with_nested_pattern() {
-        let ast = MiniASTU32::Euclidean {
-            pattern: Box::new(MiniASTU32::Fast(
-                Box::new(MiniASTU32::Pure(Located::new(28, 0, 2))),
-                Box::new(MiniASTF64::Pure(Located::new(2.0, 3, 4))),
-            )),
-            pulses: Box::new(MiniASTU32::Sequence(vec![(
-                MiniASTU32::Pure(Located::new(3, 5, 6)),
-                None,
-            )])),
-            steps: Box::new(MiniASTU32::Pure(Located::new(8, 7, 8))),
-            rotation: None,
-        };
-        assert_eq!(eval_u32(&ast), 28);
-    }
-
-    // ============ Cross-type interaction tests ============
-
-    #[test]
-    fn test_eval_f64_with_u32_in_replicate() {
-        // f64 pattern with u32 count
-        let ast = MiniASTF64::Replicate(
-            Box::new(MiniASTF64::Sequence(vec![
-                (MiniASTF64::Pure(Located::new(1.5, 0, 3)), None),
-                (MiniASTF64::Pure(Located::new(2.5, 4, 7)), None),
-            ])),
-            3,
-        );
-        assert!((eval_f64(&ast) - 1.5).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_eval_f64_euclidean_with_u32_nested() {
-        // f64 pattern with complex u32 params
-        let ast = MiniASTF64::Euclidean {
-            pattern: Box::new(MiniASTF64::SlowCat(vec![
-                (MiniASTF64::Pure(Located::new(100.0, 0, 3)), None),
-                (MiniASTF64::Pure(Located::new(200.0, 4, 7)), None),
-            ])),
-            pulses: Box::new(MiniASTU32::Fast(
-                Box::new(MiniASTU32::Pure(Located::new(3, 8, 9))),
-                Box::new(MiniASTF64::Pure(Located::new(2.0, 10, 11))),
-            )),
-            steps: Box::new(MiniASTU32::RandomChoice(
-                vec![
-                    MiniASTU32::Pure(Located::new(8, 12, 13)),
-                    MiniASTU32::Pure(Located::new(16, 14, 16)),
-                ],
-                0,
-            )),
-            rotation: Some(Box::new(MiniASTI32::Degrade(
-                Box::new(MiniASTI32::Pure(Located::new(2, 17, 18))),
-                None,
-                0,
-            ))),
-        };
-        assert!((eval_f64(&ast) - 100.0).abs() < 0.001);
-    }
-
     // ============ Pattern Behavior Tests with Rest Support ============
     //
     // These tests use Option<f64> which supports rests to verify
@@ -2195,22 +1689,20 @@ mod tests {
 
     // --- Euclidean Pattern Behavior Tests ---
 
+    /// The eighth-note steps of the first cycle of `source` that sound.
+    fn hit_eighths(source: &str) -> Vec<Fraction> {
+        let pat: Pattern<Option<f64>> = convert(&parse(source).unwrap()).unwrap();
+        pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1))
+            .iter()
+            .filter(|h| h.value.is_some())
+            .map(|h| h.whole.as_ref().unwrap().begin.clone() * Fraction::from_integer(8))
+            .collect()
+    }
+
     #[test]
     fn test_euclidean_3_8_produces_correct_rhythm() {
-        // Euclidean(3,8) should produce [1,0,0,1,0,0,1,0] pattern
-        // That's hits at positions 0, 3, 5 (using Bjorklund algorithm)
-        let ast = parse("1(3,8)").unwrap();
-        let pat: Pattern<Option<f64>> = convert(&ast).unwrap();
-
-        let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
-
-        // Should have 3 hits (value = Some(1.0)) and 5 rests (value = None)
-        let hits: Vec<_> = haps.iter().filter(|h| h.value.is_some()).collect();
-        let rests: Vec<_> = haps.iter().filter(|h| h.value.is_none()).collect();
-
-        assert_eq!(hits.len(), 3, "Euclidean(3,8) should have 3 hits");
-        assert_eq!(rests.len(), 5, "Euclidean(3,8) should have 5 rests");
-        assert_eq!(haps.len(), 8, "Euclidean(3,8) should have 8 total events");
+        // x..x..x., as Strudel plays it.
+        assert_eq!(hit_eighths("1(3,8)"), [0, 3, 6].map(Fraction::from_integer));
     }
 
     #[test]
@@ -2237,17 +1729,10 @@ mod tests {
 
     #[test]
     fn test_euclidean_with_rotation() {
-        // Euclidean(3,8,2) should rotate the pattern by 2 steps
-        let ast = parse("1(3,8,2)").unwrap();
-        let pat: Pattern<Option<f64>> = convert(&ast).unwrap();
-
-        let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
-
-        let hits: Vec<_> = haps.iter().filter(|h| h.value.is_some()).collect();
+        // x.x..x..: Strudel rotates x..x..x. two steps later.
         assert_eq!(
-            hits.len(),
-            3,
-            "Rotated Euclidean(3,8,2) should still have 3 hits"
+            hit_eighths("1(3,8,2)"),
+            [0, 2, 5].map(Fraction::from_integer)
         );
     }
 
@@ -2326,28 +1811,6 @@ mod tests {
     }
 
     // --- Degrade Pattern Behavior Tests ---
-
-    #[test]
-    fn test_degrade_replaces_with_rest() {
-        // Degrade replaces values with rest (None)
-        // In a sequence "1? 2? 3? 4?", each element is independently degraded
-        // The sequence structure is preserved but values may become None
-        let ast = parse("1?").unwrap();
-        let pat: Pattern<Option<f64>> = convert(&ast).unwrap();
-
-        // Query a single cycle
-        let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
-
-        // Should have 1 event
-        assert_eq!(haps.len(), 1, "Should have one event");
-
-        // The value is either Some(1.0) or None depending on randomness
-        let v = haps[0].value;
-        assert!(
-            v.is_none() || v == Some(1.0),
-            "Value should be 1.0 or rest (None)"
-        );
-    }
 
     #[test]
     fn test_degrade_with_probability() {

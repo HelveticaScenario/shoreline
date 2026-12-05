@@ -3,7 +3,7 @@ import type {
     PianorollColor,
     PianorollConfig,
 } from '../../shared/dsl/pianorollTypes';
-import { parseSliderValue } from '../../shared/dsl/sliderUnits';
+import { tryParseSliderValue } from '../../shared/dsl/sliderUnits';
 import { PIANOROLL_OPTIONS } from '../../shared/dsl/trackOptions';
 
 /** The settings of a `.pianoroll()` config, checked where it is called. */
@@ -27,20 +27,11 @@ const MIN_SEMITONE = -128;
 const MAX_SEMITONE = 127;
 
 function semitoneOf(value: unknown): number {
-    const wrong = new Error(
-        `pianoroll range takes notes like 'c3' or V/Oct volts, got ${JSON.stringify(value)}`,
-    );
-    if (typeof value !== 'number' && typeof value !== 'string') {
-        throw wrong;
-    }
-    let parsed: ReturnType<typeof parseSliderValue>;
-    try {
-        parsed = parseSliderValue(value);
-    } catch {
-        throw wrong;
-    }
-    if (parsed.unit === 'hz') {
-        throw wrong;
+    const parsed = tryParseSliderValue(value);
+    if (!parsed || parsed.unit === 'hz') {
+        throw new Error(
+            `pianoroll range takes notes like 'c3' or V/Oct volts, got ${JSON.stringify(value)}`,
+        );
     }
     const semitone = Math.round(parsed.volts * 12);
     if (

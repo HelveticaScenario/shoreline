@@ -17,41 +17,41 @@ git submodule update --init --recursive
 ```
 
 ```bash
-yarn install               # Install dependencies
-yarn start                 # Build native Rust module + launch Electron app (watches Rust changes)
-yarn start:release         # Same, on shipping (fat LTO) builds of the native module
-yarn build-native          # Build native Rust module only (dev-opt profile: release speed within a few percent, incremental)
-yarn build-native-test     # Quickest native build, for vitest/e2e when nothing is being measured
-yarn build-native-release  # Shipping native build (fat LTO); package/make use it
-yarn generate-lib          # Regenerate DSL TypeScript types after Rust N-API type changes
-yarn typecheck             # TypeScript type checking
-yarn lint                  # oxlint on src (also runs on pre-commit via husky)
-yarn lint:fix              # oxlint --fix
+pnpm install               # Install dependencies (links from shared pnpm store)
+pnpm start                 # Build native Rust module + launch Electron app (watches Rust changes)
+pnpm start:release         # Same, on shipping (fat LTO) builds of the native module
+pnpm build-native          # Build native Rust module only (dev-opt profile: release speed within a few percent, incremental)
+pnpm build-native-test     # Quickest native build, for vitest/e2e when nothing is being measured
+pnpm build-native-release  # Shipping native build (fat LTO); package/make use it
+pnpm generate-lib          # Regenerate DSL TypeScript types after Rust N-API type changes
+pnpm typecheck             # TypeScript type checking
+pnpm lint                  # oxlint on src (also runs on pre-commit via husky)
+pnpm lint:fix              # oxlint --fix
 ```
 
 ### Testing
 
 | Change type            | Test command                                 |
 | ---------------------- | -------------------------------------------- |
-| Rust DSP modules       | `yarn test:rust:changed` or `yarn test:rust` |
-| DSL factories/executor | `yarn test:unit`                             |
-| N-API bindings         | `yarn test:unit`                             |
-| Renderer UI/UX         | `yarn test:e2e`                              |
-| Everything             | `yarn test:all`                              |
+| Rust DSP modules       | `pnpm test:rust:changed` or `pnpm test:rust` |
+| DSL factories/executor | `pnpm test:unit`                             |
+| N-API bindings         | `pnpm test:unit`                             |
+| Renderer UI/UX         | `pnpm test:e2e`                              |
+| Everything             | `pnpm test:all`                              |
 
-E2E tests require the Vite main/preload bundles (`.vite/build`) to exist — run `yarn start` once first.
+E2E tests require the Vite main/preload bundles (`.vite/build`) to exist — run `pnpm start` once first.
 
-Tests use whichever native module was built last: build one with `yarn build-native-test` when none is current. Measure performance only on `yarn build-native-release` or `cargo bench` (which builds with the release profile), never on a dev or test build.
+Tests use whichever native module was built last: build one with `pnpm build-native-test` when none is current. Measure performance only on `pnpm build-native-release` or `cargo bench` (which builds with the release profile), never on a dev or test build.
 
 ### Launching the app as an agent
 
-Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`yarn start`, Playwright, or the built entry): the app never takes focus, its windows open behind the user's, and it runs on a throwaway profile so it never touches the user's running instance. Set `MODULAR_AUDIO_OUTPUT_DEVICE` / `MODULAR_AUDIO_INPUT_DEVICE` to a loopback device id (e.g. `coreaudio:BlackHole64ch_UID`) so test audio stays off the speakers and microphone. `yarn test:e2e` sets all three. See the `verify` skill for driving the app.
+Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, Playwright, or the built entry): the app never takes focus, its windows open behind the user's, and it runs on a throwaway profile so it never touches the user's running instance. Set `MODULAR_AUDIO_OUTPUT_DEVICE` / `MODULAR_AUDIO_INPUT_DEVICE` to a loopback device id (e.g. `coreaudio:BlackHole64ch_UID`) so test audio stays off the speakers and microphone. `pnpm test:e2e` sets all three. See the `verify` skill for driving the app.
 
 ## Architecture
 
 ### Data Flow
 
-1. **DSL execution** — A patch is Shoreline: TypeScript plus track labels (`bass$2: $saw('c2')`, which declare mixer tracks) and inline bindings (`$sine(seq := $`c e`)`). `src/shared/dsl/lowerPatch.ts` lowers it to the one TypeScript text it both runs and is checked as, with a segment map from every run of that text back to the patch; new syntax goes there. `src/main/dsl/executor.ts` runs the lowered body (types stripped in place) in a `node:vm` context with an execution timeout, producing a `PatchGraph` JSON structure, and reads every position it reports back as the patch's (`patchPositions.ts`). The language server's content mapper (`slContentMapper.ts`), main's refactors and the label checks read the lowering too; the mixer's source edits (`trackSourceEdit.ts`) read labels where the patch writes them.
+1. **DSL execution** — A patch is Shoreline: TypeScript plus track labels (`bass$2: $saw('c2')`, which declare mixer tracks) and inline bindings (`$sine(seq := $`c e`)`). `@shoreline/lang` (`src/lang/`) is the single pure-ESM parser, validator, and lowering engine (`parseShoreline`, `lowerShoreline`) producing a TypeScript 7 `SpanMap` back to the patch; new syntax goes there. `shoreline-lsp` is the only compiler (`src/lsp/runtimeCompiler.ts`, TS 7 `transpileModule`): a run waits for a server that starts or restarts, for up to 30 s, and is retried once when the server stops under it (`src/main/languageService/compileRequests.ts`). Tests compile with the same code through `runPatch` (`src/main/dsl/__tests__/runPatch.ts`). `src/main/dsl/executor.ts` runs the compiled JavaScript in a `node:vm` context with an execution timeout, producing a `PatchGraph` JSON structure, and maps every position back to `.sl` via `PatchPositions` (`src/lang/sourceMap.ts`). The Live UI panels (`extractControls.ts`, `trackSourceEdit.ts`, `eqSourceEdit.ts`, `keyframesSourceEdit.ts`) parse directly with `@shoreline/lang`.
 2. **IPC transport** — PatchGraph sent from renderer to main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which calls `synthesizer.updatePatch(graph)`.
 3. **Validation** — Rust validates the graph on the main thread (`crates/modular/src/validation.rs`).
 4. **Audio thread** — Applied via lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`). Modules instantiated and processed here.
@@ -68,7 +68,7 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`yarn start`, P
 
 - **`src/main/`** — Electron main process (`main.ts` checks the CPU can run the addon, then loads `app.ts`), DSL runtime (`dsl/executor.ts`, `dsl/factories.ts`, `dsl/GraphBuilder.ts`).
 - **`src/renderer/`** — React app (`App.tsx`), Monaco editor (`components/MonacoPatchEditor.tsx`, `components/monaco/`), UI components.
-- **Editor language features** — The TypeScript 7 language server (`tsc --lsp`, hosted by `src/main/languageService/`) answers for patches through monaco-languageclient (`components/monaco/languageServer/`). Each buffer is a virtual `.sl` document that a content mapper, run as the app itself, turns into TypeScript; main opens the server's API session for checker questions (`checkerSession.ts`). Tests run a real server through `src/main/languageService/__tests__/languageServerHarness.ts`.
+- **Editor language features** — `shoreline-lsp` (`src/lsp/`, forked as an Electron `utilityProcess` by `src/main/languageService/supervisor.ts`) speaks standard LSP 3.17 directly to Monaco (`components/monaco/languageServer/languageClient.ts`) over a transferred `MessagePort`. Internally it wraps native TypeScript 7 (`tsc --lsp --stdio` + `API.fromLSPConnection`), `@shoreline/lang`, `@shoreline/prettier-plugin`, and `docs-index.json`, with zero TypeScript 5.9 or Prettier in the renderer. Tests run against the real server through `src/lsp/__tests__/lspTestHarness.ts` and `src/main/languageService/__tests__/languageServerHarness.ts`.
 - **`src/preload/`** — Electron context isolation bridge.
 - **`src/shared/`** — Shared IPC types.
 
@@ -114,7 +114,7 @@ Examples: `supersaw` — `init` seeds phases + `inv_sample_rate` (sr-only); `on_
 
 ### Detecting audio-thread allocations (dev-only)
 
-`yarn build-native-alloc` builds the rust code with a runtime allocation detector compiled in (`--features=alloc-detector` on `crates/modular`). It installs a `#[global_allocator]` that flags any heap allocation/deallocation made on the audio thread and writes a warning to **stderr** — the `rust`-labelled stream in the `concurrently` output — naming the offending module and the call site, e.g.:
+`pnpm build-native-alloc` builds the rust code with a runtime allocation detector compiled in (`--features=alloc-detector` on `crates/modular`). It installs a `#[global_allocator]` that flags any heap allocation/deallocation made on the audio thread and writes a warning to **stderr** — the `rust`-labelled stream in the `concurrently` output — naming the offending module and the call site, e.g.:
 
 ```
 [alloc-detector] AUDIO-THREAD ALLOC in module "osc_3" — 48 bytes (×127 since last report). Move allocation out of process()/update() into init()/on_patch_update() (see AGENTS.md lifecycle rules).
@@ -125,7 +125,7 @@ Examples: `supersaw` — `init` seeds phases + `inv_sample_rate` (sr-only); `on_
 
 Use it to verify the "no heap allocation on the audio thread" rule above. Notes:
 
-- **Opt-in only.** Plain `yarn build-native` never compiles the detector in (zero cost, byte-identical binary). The detector installs a process-wide global allocator — never enable the feature in a shipped build.
+- **Opt-in only.** Plain `pnpm build-native` never compiles the detector in (zero cost, byte-identical binary). The detector installs a process-wide global allocator — never enable the feature in a shipped build.
 - **Auto-attribution.** Module profiling is force-enabled so attribution works with the editor profiler closed. Allocations on the audio thread but outside any module/scope frame report as `"<unknown>"`; their stack still names the code.
 - **Call sites.** The audio thread records each event's return addresses (no allocation, no lock); the logger resolves them and prints a stack in full the first time, then just its innermost workspace frame. Only the first few events of each callback get a stack, so an allocation made every sample stays cheap to flag.
 - **Detect-and-flag, never fail.** The real `System` allocation always runs first; the detector only records. All formatting/logging happens on a background thread, never the audio thread. Dropped/dealloc events and running totals are summarized periodically on the same `[alloc-detector]` stderr stream.
@@ -146,7 +146,7 @@ Use it to verify the "no heap allocation on the audio thread" rule above. Notes:
     - The docs list params and outputs in declaration order, so declare them in the order a musician reads them, positional params first in call order (`tests/input_metadata.rs` checks the positionals).
     - Descriptions are short and musical. They don't restate what the editor already shows beside them: the range, the default or the V/Oct unit.
 2. Wire schema/validators in category modules (e.g., `oscillators/mod.rs` via `install_constructors` / `install_param_validators`).
-3. Rebuild N-API (`yarn build-native`) to refresh `crates/modular/index.d.ts`.
+3. Rebuild N-API (`pnpm build-native`) to refresh `crates/modular/index.d.ts`.
 4. Adjust DSL factories in `src/main/dsl/factories.ts` if needed.
 
 A param whose edits would click (a gain, a cutoff, a mix amount) glides across patch updates: keep a `SwapGlide` in `state`/`lane_state` and feed it with `glide.update(value, param.glide_mark(lane), sample_rate)`. It glides only when that param's source changed in the swap, so live modulation and unchanged cables pass through untouched; no hook is needed. The per-sample check still costs a few operations per lane, which shows on modules that do little else (`$signal`, `$curve`): give those a block path that returns `None` while `param.glides_pending(glides)` and otherwise reads the param raw and calls `param.settle_glides`, and use `glide.follow` in `update` so both paths agree.
@@ -173,7 +173,7 @@ Monaco shows the description, sections and first example; the Docs panel's Modul
 - **Not a reason:** failing the alloc audit or another engine rule. A module that breaks those never merges.
 - **Graduate** by deleting the flag (the name stays, so patches keep working) once param conventions are followed (0–5 knob ranges, V/Oct), docs and runnable examples exist, tests exist, the API has been stable for a while, and the user signs off explicitly.
 - Changes to an experimental module's API or sound are still breaking changes: changelog kind `Breaking`.
-- `yarn experimental:report` lists experimental modules and flags those unchanged for over 60 days as overdue; every release PR includes it.
+- `pnpm experimental:report` lists experimental modules and flags those unchanged for over 60 days as overdue; every release PR includes it.
 
 ### Reserved Member Names
 
@@ -206,7 +206,7 @@ Models to emulate: `crates/modular_runtime/src/types.rs` (safety invariants), `s
 
 ### Changelog
 
-Every PR that changes something a user can notice adds a release-note entry: `yarn changelog:new -k <Kind> -b "<text>"`, which writes `.changes/unreleased/*.yaml`. CI fails a PR that changes `src/` or `crates/` without one unless it is labelled `no-changelog` (refactors, internal tooling, test-only work). Users read these in the app before deciding to update, so write for musicians, not developers:
+Every PR that changes something a user can notice adds a release-note entry: `pnpm changelog:new -k <Kind> -b "<text>"`, which writes `.changes/unreleased/*.yaml`. CI fails a PR that changes `src/` or `crates/` without one unless it is labelled `no-changelog` (refactors, internal tooling, test-only work). Users read these in the app before deciding to update, so write for musicians, not developers:
 
 - **Kinds:** `Breaking` (a patch that ran on the last release can sound or behave differently, or stop running — includes any change to an experimental module's API or sound), `New`, `Improved`, `Fixed`. `Breaking` bumps the minor version (pre-1.0); the rest bump the patch.
 - **Write against the last release, not the last PR.** A release's notes describe what changed since the previous published version, read as one list. Before adding an entry, search `.changes/unreleased/` for the names your change touches (`grep -rn setLanes .changes/unreleased`): if an entry already covers that feature, edit it so it describes the result instead of adding one. Changing something users never had is not `Breaking`; renaming it rewrites the existing entry's names and examples, and removing it deletes the entry. CI accepts an edited or deleted entry the same as a new one.
@@ -222,7 +222,7 @@ Nothing is committed to master except through a PR. On every push to master, the
 
 ## Tooling
 
-- **Node 24.12.0 / Yarn 4.12.0** pinned via Volta.
+- **Node 24.12.0 / pnpm 10.25.0** pinned via Volta and `packageManager`. `pnpm-workspace.yaml` uses `nodeLinker: hoisted` (shared content-addressable store via CoW clones/hardlinks, while keeping per-worktree `node_modules` self-contained for Electron Forge, `patch-electron-plist`, and sandboxed agents), `confirmModulesPurge: false`, and `managePackageManagerVersions: false`. Worktree setup (`.config/wt.toml`) runs `pnpm install --frozen-lockfile --prefer-offline`.
 - **Rust edition 2024**.
 - **Release targets**: macOS arm64 + x64, Windows x64, Linux x64. x86_64 builds assume `x86-64-v2` (root `.cargo/config.toml`), so benchmark that build, never `-C target-cpu=native`.
 - **sccache** (when it is the rustc wrapper) runs in client-side mode via `[env]` in the root `.cargo/config.toml`, so killing a build cannot drain the shared server's jobserver tokens. Keep that setting; sccache ignores it while `SCCACHE_ERROR_LOG` is set. If builds still sit at 0% CPU on every worktree, run `sccache --stop-server`, which restores the pool.

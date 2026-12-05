@@ -129,7 +129,7 @@ function hostDefaults(state: AudioSettingsState): {
  * state, then again from the result until it holds still.
  */
 function settle(state: AudioSettingsState): AudioSettingsState {
-    for (;;) {
+    while (true) {
         const { patch, resolvedHostId } = hostDefaults(state);
         const selection = patchSelection(state.selection, {
             ...patch,

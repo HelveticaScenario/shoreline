@@ -82,27 +82,39 @@ function fitOf(fn: string, config: VideoMediaConfig | undefined): string {
 }
 
 /**
- * Gives a video's color an `audio` property: the audio track as an audio
- * signal, playing at the video's speed between its loop points. One signal is
- * made however often the property is read.
+ * Gives a video's color its `.audio` and `._playhead` properties: the audio
+ * track and the playback position in seconds, both as audio signals. Each is
+ * made on first read and reused thereafter.
  */
-function withAudio(
+function withVideoFile(
     core: VideoCore,
     output: VideoOutput,
     path: string,
     timing: Pick<VideoSourceDef, 'speed' | 'loopStart' | 'loopEnd'>,
+    sourceIndex: number,
 ): VideoOutput {
     let audio: Collection | undefined;
-    Object.defineProperty(output, 'audio', {
-        enumerable: true,
-        get: () =>
-            (audio ??= core.mediaAudio(path, {
-                speed: timing.speed ?? 1,
-                loopStart: timing.loopStart ?? 0,
-                ...(timing.loopEnd !== undefined && {
-                    loopEnd: timing.loopEnd,
-                }),
-            })),
+    let playhead: Collection | undefined;
+    Object.defineProperties(output, {
+        audio: {
+            enumerable: true,
+            get: () =>
+                (audio ??= core.mediaAudio(path, {
+                    speed: timing.speed ?? 1,
+                    loopStart: timing.loopStart ?? 0,
+                    ...(timing.loopEnd !== undefined && {
+                        loopEnd: timing.loopEnd,
+                    }),
+                })),
+        },
+        _playhead: {
+            enumerable: true,
+            get: () =>
+                (playhead ??= core.videoPlayhead(
+                    sourceIndex,
+                    timing.loopStart ?? 0,
+                )),
+        },
     });
     return output;
 }
@@ -127,9 +139,18 @@ export function sourceMethods(core: VideoCore) {
             }
             const normalized = mediaPath(core, fn, path, kind);
             const timing = kind === 'video' ? playback(config) : {};
-            const output = source({ kind, path: normalized, ...timing }, fit);
+            const sourceIndex = core.sourceIndex({
+                kind,
+                path: normalized,
+                ...timing,
+            });
+            const output = core.addNode(
+                'source',
+                {},
+                { params: { fit }, source: sourceIndex },
+            );
             return kind === 'video'
-                ? withAudio(core, output, normalized, timing)
+                ? withVideoFile(core, output, normalized, timing, sourceIndex)
                 : output;
         };
     return {

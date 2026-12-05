@@ -1,3 +1,4 @@
+import type { PatchLocation } from '@shoreline/lang';
 import type { PianorollPattern } from '@modular/core';
 import type { GrooveTemplate } from './grooveTiming';
 
@@ -45,7 +46,7 @@ export interface PianorollDef {
     /** Whether the roll draws the exact pitch over its notes. */
     trace: boolean;
     pattern: PianorollPatternData | null;
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /** The live state a `_pianoroll` publishes; times in bars. */

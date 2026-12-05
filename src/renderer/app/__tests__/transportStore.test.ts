@@ -1,8 +1,5 @@
-// These cover the store layer that backs the transport hooks. The hooks
-// themselves (useTransport / useTransportLinkEnabled) are thin
-// useSyncExternalStore wrappers over the subscribe + getSnapshot functions
-// exercised here; the suite runs in a node environment with no DOM renderer,
-// so the hooks are not rendered directly.
+// useTransport and useTransportLinkEnabled are useSyncExternalStore over the
+// subscribe and getSnapshot functions these tests drive.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TransportSnapshot } from '../../../shared/ipcTypes';
@@ -99,13 +96,10 @@ describe('transportStore', () => {
     });
 
     it('keeps the link primitive Object.is-stable while snapshots churn', () => {
-        // Crux of the perf fix. React reads getSnapshot after every
-        // notification and re-renders only when Object.is reports a change.
-        // Sample both reads inside the subscriber — the notification is React's
-        // re-evaluation point — so this mirrors what the reconciler sees: each
-        // frame pushes a fresh snapshot object, so useTransport churns
-        // (re-render, by design), but linkEnabled is unchanged, so
-        // useTransportLinkEnabled dedups and App skips the re-render.
+        // React reads getSnapshot on every notification and re-renders only
+        // when Object.is reports a change. A snapshot update that leaves
+        // linkEnabled unchanged must not re-render useTransportLinkEnabled's
+        // readers, though every useTransport reader re-renders.
         const snapshotReads: (TransportSnapshot | null)[] = [];
         const linkReads: boolean[] = [];
         const unsubscribe = subscribeTransport(() => {

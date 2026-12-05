@@ -1,51 +1,34 @@
-import { useEffect, useEffectEvent } from 'react';
+import { useEffect } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
 import type { AppTheme } from '../../themes/types';
-import electronAPI from '../../electronAPI';
-import { apiIndexFor } from '../../dsl/apiSignatures';
 import { applyMonacoTheme } from '../monaco/theme';
 import { configureJsonBuffers } from '../monaco/jsonBuffers';
+import { registerDocsPageText } from '../monaco/languageServer/docsPageText';
 import { setupPatchLanguage } from '../monaco/monacoLanguage';
-import { registerDslFormattingProvider } from '../monaco/formattingProvider';
-import { registerMidiCompletionProvider } from '../monaco/midiCompletionProvider';
-import { registerWorkspacePathCompletionProvider } from '../monaco/workspacePathCompletion';
-import { createWorkspaceAssetIndex } from '../monaco/workspaceAssetIndex';
-import { onWorkspaceRefresh } from '../../app/workspaceRefresh';
-import { registerControlQuickFixProvider } from '../monaco/controlQuickFixProvider';
-import { registerRefactorProvider } from '../monaco/refactorProvider';
 import { registerKeybindingsCompletionProvider } from '../monaco/keybindingsCompletion';
 import { registerKeybindingsDiagnostics } from '../monaco/keybindingsDiagnostics';
-import type { EditorCodeFormat } from './codeFormat';
 
 interface MonacoRegistrationsParams {
     monaco: Monaco | null;
     theme: AppTheme;
     /** The id `theme` is defined under, which the Editor selects. */
     themeId: string;
-    /** The DSL's TypeScript declarations; null until they have loaded. */
-    libSource: string | null;
+    /** The module schemas; empty until they have loaded. */
     schemas: Schemas;
-    codeFormat: EditorCodeFormat;
 }
 
 /**
- * Owns everything registered on the shared Monaco instance, which every
- * model and editor sees: the theme, the config file's JSON schema, the DSL's
- * types, and the formatting, completion, quick-fix, refactor and diagnostics
- * providers. Whatever attaches to the one editor instance lives in the
- * `useEditor*` hooks.
+ * Owns everything registered on the shared Monaco instance: theme, JSON
+ * schemas, keybindings.json completion and diagnostics, the patch language
+ * with its language client, and the text of docs pages.
  */
 export function useMonacoRegistrations({
     monaco,
     theme,
     themeId,
-    libSource,
     schemas,
-    codeFormat,
 }: MonacoRegistrationsParams) {
-    const currentFormat = useEffectEvent(() => codeFormat);
-
     useEffect(() => {
         if (!monaco) {
             return;
@@ -61,85 +44,20 @@ export function useMonacoRegistrations({
     }, [monaco]);
 
     useEffect(() => {
-        // Every input is loaded first, so the language client starts once.
-        if (!monaco || !libSource || schemas.length === 0) {
+        if (!monaco) {
             return;
         }
-        const language = setupPatchLanguage(monaco, libSource, {
-            quotes: () => currentFormat().options.quotes,
-            schemas,
-        });
+        const language = setupPatchLanguage(monaco);
         return () => language.dispose();
-    }, [monaco, libSource, schemas]);
-
-    useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        const disposable = registerDslFormattingProvider(
-            monaco,
-            () => currentFormat().options,
-        );
-        return () => disposable.dispose();
     }, [monaco]);
 
-    useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        const provider = registerMidiCompletionProvider(monaco, () =>
-            electronAPI.midi.listInputs(),
-        );
-        return () => provider.dispose();
-    }, [monaco]);
-
-    useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        const index = createWorkspaceAssetIndex({
-            ...electronAPI.filesystem,
-            onTreeChange: onWorkspaceRefresh,
-        });
-        const provider = registerWorkspacePathCompletionProvider(
-            monaco,
-            index.suggestions,
-            async (model, position) =>
-                (await electronAPI.languageServer.assetKind(
-                    model.getValue(),
-                    model.getOffsetAt(position),
-                )) ?? undefined,
-        );
-        return () => {
-            provider.dispose();
-            index.dispose();
-        };
-    }, [monaco]);
-
-    // Quick fix: turn an API param into a control call chosen from its
-    // metadata.
     useEffect(() => {
         if (!monaco || schemas.length === 0) {
             return;
         }
-        const provider = registerControlQuickFixProvider(
-            monaco,
-            () => ({ index: apiIndexFor(libSource), schemas }),
-            () => currentFormat().options,
-        );
-        return () => provider.dispose();
-    }, [monaco, schemas, libSource]);
-
-    useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        const provider = registerRefactorProvider(
-            monaco,
-            () => currentFormat().options,
-        );
-        return () => provider.dispose();
-    }, [monaco]);
+        const pages = registerDocsPageText(schemas);
+        return () => pages.dispose();
+    }, [monaco, schemas]);
 
     // Autocomplete command ids and `when` context keys in the keybindings.json
     // buffer, and flag unsupported `when` operators as warnings. Both scope

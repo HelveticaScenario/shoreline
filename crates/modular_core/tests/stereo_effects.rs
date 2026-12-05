@@ -3,11 +3,10 @@
 
 use std::collections::HashMap;
 
-use modular_core::types::{ModuleSpec, PatchGraph};
 use serde_json::{Value, json};
 
 mod common;
-use common::from_graph;
+use common::{from_graph, make_graph, process_frame};
 
 const SAMPLE_RATE: f32 = 48_000.0;
 const FRAMES: usize = 20_000;
@@ -24,32 +23,18 @@ fn cable(module: &str, lane: usize) -> Value {
 /// The effect `fx`'s left and right sides over `FRAMES` samples, fed by
 /// `modules`.
 fn render(modules: &[(&str, &str, Value)]) -> (Vec<f32>, Vec<f32>) {
-    let graph = PatchGraph {
-        modules: modules
-            .iter()
-            .map(|(id, module_type, params)| ModuleSpec {
-                id: id.to_string(),
-                module_type: module_type.to_string(),
-                id_is_explicit: None,
-                skip_state_transfer: None,
-                params: params.clone(),
-            })
-            .collect(),
-        module_id_remaps: None,
-        scopes: vec![],
-        vu_meters: vec![],
-    };
-    let patch = from_graph(&graph, SAMPLE_RATE, 1, &HashMap::new()).unwrap();
+    let patch = from_graph(
+        &make_graph(modules.to_vec()),
+        SAMPLE_RATE,
+        1,
+        &HashMap::new(),
+    )
+    .unwrap();
     let fx = &patch.sampleables["fx"];
     assert_eq!(fx.port_lanes("output"), 2, "one stereo lane");
     let (mut left, mut right) = (Vec::with_capacity(FRAMES), Vec::with_capacity(FRAMES));
     for _ in 0..FRAMES {
-        for module in patch.sampleables.values() {
-            module.start_block();
-        }
-        for module in patch.sampleables.values() {
-            module.ensure_processed();
-        }
+        process_frame(&patch);
         left.push(fx.get_value_at("output", 0, 0));
         right.push(fx.get_value_at("output", 1, 0));
     }
