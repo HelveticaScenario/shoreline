@@ -1,3 +1,3 @@
 kind: Fixed
-body: '`.pianoroll({ history })` now sets the visible width of pattern rolls as well as recorded signal rolls, and `groove: 0` opts a pattern roll out of `$setGroove`. Fixed swung voice stealing and chord endings across repeat seams, ribbon edge cases, and roll redraws on resize, theme changes, and tab switches.'
+body: 'A pattern''s piano roll spans `history` bars when you set it, as other signals'' rolls do, and draws a `$cycle` with `groove: 0` straight instead of swung by `$setGroove`. It shows the notes the sequencer actually plays when a chord has more notes than voices or a swung note is cut short, wherever the roll has scrolled to, ends chords correctly where the pattern repeats, and redraws when you resize the window, change theme or switch tabs.'
 time: 2026-12-05T16:15:43.96551-05:00
