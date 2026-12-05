@@ -375,13 +375,14 @@ describe('Shoreline errors', () => {
     });
 
     test('a name that an inline binding clashes with is one error each', async () => {
-        const clash = "Cannot redeclare block-scoped variable 'x'.";
+        const taken =
+            '`x` is already a name here: `:=` sets a name once, like `const`.';
         expect(await errorsIn('const x = 1\nlead: $saw(x := 2)')).toEqual([
-            [2451, 'x', clash],
-            [2451, 'x', clash],
+            ['SL1003', 'x', taken],
+            [2451, 'x', "Cannot redeclare block-scoped variable 'x'."],
         ]);
         expect(await errorsIn('function x() {}\nlead: $saw(x := 2)')).toEqual([
-            [2300, 'x', "Duplicate identifier 'x'."],
+            ['SL1003', 'x', taken],
             [2300, 'x', "Duplicate identifier 'x'."],
         ]);
     });

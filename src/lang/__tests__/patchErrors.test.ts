@@ -4,6 +4,7 @@ import {
     DIAGNOSTIC_CODES,
     lowerShoreline,
     parseShoreline,
+    validateShorelineAst,
 } from '@shoreline/lang';
 import { errorsIn } from './errorsIn';
 
@@ -206,6 +207,49 @@ describe('a name bound with :=', () => {
         '$saw(n := 1)\nn.value = 2',
     ])('shares no value with another n: %s', (source) => {
         expect(errorsIn(source)).toEqual([]);
+    });
+
+    test.each([
+        'const x = [n := 1, n := 2]',
+        '$saw(n := 1)\n$saw(n := 2)',
+        '$saw(n := n := 1)',
+        'const n = 1\n$saw(n := 2)',
+        '$saw(n := 1)\nconst n = 2',
+        '$saw(n := 1)\nfunction n() {}',
+        'const f = (n) => $saw(n := 1)',
+        'const f = (n) => { $saw(n := 1) }',
+        'function f(n) { $saw(n := 1) }',
+        'try {} catch (n) { $saw(n := 1) }',
+    ])('is the only n of its block: %s', (source) => {
+        expect(errorsIn(source)).toEqual([
+            [
+                'n',
+                DIAGNOSTIC_CODES.INLINE_BINDING,
+                '`n` is already a name here: `:=` sets a name once, like `const`.',
+            ],
+        ]);
+    });
+
+    test.each([
+        '$saw(n := 1)\nif (c) { $saw(n := 2) }',
+        '$saw(n := 1)\nif (c) $saw(n := 2)',
+        'const x = c ? (n := 1) : (n := 2)',
+        '$saw(n := 1, () => (n := 2))',
+        'const f = (n) => c ? (n := 1) : 0',
+        'function f() { $saw(n := 1) }\nconst n = 2',
+    ])('is a new n in a block of its own: %s', (source) => {
+        expect(errorsIn(source)).toEqual([]);
+    });
+
+    test('is flagged where the second n is bound', () => {
+        const source = 'const x = [n := 1, n := 2]';
+        const { diagnostics, program } = parseShoreline(source);
+        const [error] = validateShorelineAst({
+            diagnostics,
+            program,
+            source,
+        }).diagnostics;
+        expect(error.start).toBe(source.lastIndexOf('n :='));
     });
 
     test.each([

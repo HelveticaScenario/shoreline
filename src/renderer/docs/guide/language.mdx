@@ -48,7 +48,8 @@ as in `` $saw(seq: Pattern := $`c2 eb2`) ``. At the start of a line `seq:` is
 a track label, so write `` const seq: Pattern = $`c2 eb2` `` there.
 
 A name keeps its first value, and can only be used after the place that makes
-it.
+it. Each name is made once in its block: a second `notes :=` beside the first,
+or a `const notes` or a function's `notes` parameter there, is an error.
 
 ## Where a name can be used
 

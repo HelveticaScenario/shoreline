@@ -9,7 +9,7 @@ import {
 import type { AnalyzedBinding } from './hoistAnalysis';
 import { FUNCTION_TYPES, isFunction } from './nodeQueries';
 import { runsLate } from './runOrder';
-import { buildScopes, type ScopeIndex } from './scope';
+import { buildScopes, type Binding, type ScopeIndex } from './scope';
 import { isWritten } from './scopeNames';
 import { containsSpan } from './spans';
 
@@ -101,7 +101,33 @@ export function typeIsReadEarly(
     });
 }
 
-/** Errors for `:=` names that are given a new value or read too early. */
+/** The error at a `:=` name that its block already declares. */
+export function nameTakenMessage(name: string): string {
+    return `\`${name}\` is already a name here: \`:=\` sets a name once, like \`const\`.`;
+}
+
+/**
+ * Whether the block a `:=` name is declared in has another declaration of it,
+ * or is the body of a function or `catch` with a parameter of that name.
+ */
+function isDeclaredAgain(binding: Binding, scopes: ScopeIndex): boolean {
+    const { name, scope } = binding;
+    if (scope.bindings.get(name) !== binding) {
+        return true;
+    }
+    const outer = scope.parent;
+    const param = outer?.bindings.get(name);
+    return (
+        outer !== null &&
+        (param?.kind === 'param' || param?.kind === 'catch') &&
+        scopes.parentOf(scope.node) === outer.node
+    );
+}
+
+/**
+ * Errors for `:=` names that are given a new value, declared again in their
+ * block, or read too early.
+ */
 export function bindingUseErrors(
     program: Program,
     bindings: readonly AnalyzedBinding[],
@@ -114,8 +140,16 @@ export function bindingUseErrors(
     for (const analyzed of bindings) {
         const { name, node } = analyzed;
         const binding = scopes.resolve(node.id as Identifier);
-        // A name with another declaration is that declaration's to report.
-        if (binding?.kind !== 'inline' || binding.node !== node.id) {
+        // A track's name taken by `:=` is the track label's to report.
+        if (!binding || binding.kind === 'track') {
+            continue;
+        }
+        if (binding.node !== node.id || isDeclaredAgain(binding, scopes)) {
+            errors.push({
+                end: node.id.end,
+                message: nameTakenMessage(name),
+                start: node.id.start,
+            });
             continue;
         }
         for (const use of scopes.references(binding)) {

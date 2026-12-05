@@ -178,8 +178,9 @@ references and finds declarations. Each `Binding` has a kind (`const`, `let`,
 - A track or `:=` name gives way to any other declaration of the same name;
   the validator or tsc reports the clash.
 
-`bindingUses.ts` reports a `:=` name that is written again or read before its
-value is set.
+`bindingUses.ts` reports a `:=` name that is written again, read before its
+value is set, or declared again in its block, which includes a parameter of the
+function or `catch` whose body the block is.
 
 ## Checks
 

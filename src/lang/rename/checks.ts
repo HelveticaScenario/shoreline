@@ -4,6 +4,7 @@ import {
     type ShorelineNode,
     type SourceSpan,
 } from '../ast';
+import { nameTakenMessage } from '../bindingUses';
 import { firstNewError } from '../diagnostics';
 import { declaredTypes } from '../nodeQueries';
 import { parseShoreline, type ParseResult } from '../parser';
@@ -196,7 +197,9 @@ export function renameProblem(
         ({ code, start }) => errorKey(code, offsetBefore(edited, start)),
     );
     if (error) {
-        return `${newName} cannot be used here: ${error.message}`;
+        return error.message === nameTakenMessage(newName)
+            ? alreadyTaken(newName)
+            : `${newName} cannot be used here: ${error.message}`;
     }
     return changesMeaning(patch, rename, renamed)
         ? alreadyTaken(newName)
