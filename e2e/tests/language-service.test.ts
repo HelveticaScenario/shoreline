@@ -125,7 +125,8 @@ async function replaceServer(app: ElectronApplication): Promise<number> {
 
 /**
  * Counts the runs the main process is handling, which `runsInMain` reads.
- * It wraps the run handler the app registered with `ipcMain.handle`.
+ * It wraps the run handler the app registered with `ipcMain.handle`, which
+ * asks the language server to compile before its first `await`.
  */
 async function countRunsInMain(app: ElectronApplication): Promise<void> {
     await app.evaluate(({ ipcMain }, channel) => {

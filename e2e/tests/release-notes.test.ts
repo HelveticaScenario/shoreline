@@ -10,7 +10,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ElectronApplication } from 'playwright';
-import { test, expect } from '../fixtures';
+import { test, expect, readAppConfig } from '../fixtures';
 import { compareVersions } from '../../src/shared/releaseNotes';
 
 const INSTALLED_VERSION = '0.0.130';
@@ -181,19 +181,12 @@ test.describe('release notes', () => {
         electronApp,
         window,
     }) => {
-        const userData = await electronApp.evaluate(({ app }) =>
-            app.getPath('userData'),
-        );
         const version = await electronApp.evaluate(({ app }) =>
             app.getVersion(),
         );
-        const configPath = path.join(userData, 'config.json');
         await expect
             .poll(
-                () =>
-                    fs.existsSync(configPath) &&
-                    JSON.parse(fs.readFileSync(configPath, 'utf8'))
-                        .lastSeenVersion,
+                async () => (await readAppConfig(electronApp))?.lastSeenVersion,
             )
             .toBe(version);
         await expect(window.locator('.release-notes-panel')).toHaveCount(0);

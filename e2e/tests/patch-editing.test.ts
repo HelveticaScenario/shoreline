@@ -10,6 +10,9 @@ import { test, expect, openUntitledBuffer } from '../fixtures';
 /** Put `code` in the active buffer, run it and return the run's result. */
 async function run(window: Page, code: string) {
     await window.evaluate((c) => window.__TEST_API__!.setEditorValue(c), code);
+    expect(
+        await window.evaluate(() => window.__TEST_API__!.getEditorValue()),
+    ).toBe(code);
     await window.evaluate(() => window.__TEST_API__!.executePatch());
     return window.evaluate(() => window.__TEST_API__!.getLastPatchResult());
 }

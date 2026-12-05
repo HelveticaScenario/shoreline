@@ -2,9 +2,7 @@
  * E2E tests for the bottom bar and the panel it opens under the editor.
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
-import { dragBy, test, expect } from '../fixtures';
+import { dragBy, test, expect, readAppConfig } from '../fixtures';
 
 const OPEN_SETTINGS = process.platform === 'darwin' ? 'Meta+,' : 'Control+,';
 
@@ -96,19 +94,11 @@ test.describe('bottom panel', () => {
         const height = await measure();
 
         // The height is written once the drag settles.
-        const configPath = path.join(
-            await electronApp.evaluate(({ app }) => app.getPath('userData')),
-            'config.json',
-        );
         await expect
-            .poll(() =>
-                fs.existsSync(configPath)
-                    ? Math.round(
-                          JSON.parse(fs.readFileSync(configPath, 'utf8'))
-                              .bottomPanelHeight,
-                      )
-                    : null,
-            )
+            .poll(async () => {
+                const config = await readAppConfig(electronApp);
+                return Math.round(Number(config?.bottomPanelHeight));
+            })
             .toBe(height);
         await window.reload();
         await window.waitForLoadState('domcontentloaded');

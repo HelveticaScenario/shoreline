@@ -3,7 +3,7 @@
  * and the key UI elements are visible.
  */
 
-import { test, expect } from './fixtures';
+import { test, expect, openUntitledBuffer, waitForAppReady } from './fixtures';
 
 test.describe('app launch', () => {
     test('the window is titled Shoreline', async ({ window }) => {
@@ -31,9 +31,17 @@ test.describe('app launch', () => {
             errors.push(error.message);
         });
 
-        // Load the app again with the listener in place, until it mounts.
+        // Load the app again with the listener in place, until it is ready
+        // and the language server marks an error in a patch.
         await window.reload();
-        await window.waitForFunction(() => window.__TEST_API__ !== undefined);
+        await waitForAppReady(window);
+        await openUntitledBuffer(window);
+        await window.evaluate(() =>
+            window.__TEST_API__!.setEditorValue(`lead: $saw('c3').nope()`),
+        );
+        await expect(
+            window.locator('.monaco-editor .squiggly-error').first(),
+        ).toBeVisible({ timeout: 20_000 });
 
         // Filter out known benign errors
         const criticalErrors = errors.filter(

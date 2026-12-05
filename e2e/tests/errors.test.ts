@@ -5,28 +5,23 @@
  */
 
 import type { Page } from '@playwright/test';
-import { test, expect, openUntitledBuffer } from '../fixtures';
-
-/** Run `code` in a new buffer and return the run's result. */
-async function run(window: Page, code: string) {
-    await openUntitledBuffer(window);
-    await window.evaluate((c) => window.__TEST_API__!.setEditorValue(c), code);
-    await window.evaluate(() => window.__TEST_API__!.executePatch());
-    return window.evaluate(() => window.__TEST_API__!.getLastPatchResult());
-}
+import { test, expect, openUntitledBuffer, runInNewBuffer } from '../fixtures';
 
 test.describe('error handling', () => {
     test('a syntax error fails the run and shows the error display', async ({
         window,
     }) => {
-        const result = await run(window, 'this is not valid javascript {{{');
+        const result = await runInNewBuffer(
+            window,
+            'this is not valid javascript {{{',
+        );
 
         expect(result.success).toBe(false);
         await expect(window.locator('.error-display')).toBeVisible();
     });
 
     test('an unknown module fails the run', async ({ window }) => {
-        const result = await run(
+        const result = await runInNewBuffer(
             window,
             'out: $nonexistentModule($hzToV(440))',
         );
@@ -36,7 +31,7 @@ test.describe('error handling', () => {
     });
 
     test('a thrown error reaches the error message', async ({ window }) => {
-        const result = await run(
+        const result = await runInNewBuffer(
             window,
             'throw new Error("test error message")',
         );

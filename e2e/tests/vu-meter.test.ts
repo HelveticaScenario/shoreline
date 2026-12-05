@@ -89,6 +89,22 @@ async function runPatch(
         .toContain(track);
 }
 
+/** The main strip's summed rms. */
+async function mainRms(window: import('playwright').Page): Promise<number> {
+    const main = await window.evaluate(() =>
+        window.__TEST_API__!.getVuOutputs().find((o: any) => o.main),
+    );
+    return rmsFor(window, main.moduleId);
+}
+
+/** How far the audio clock has played, in bars. */
+function barsPlayed(window: import('playwright').Page): Promise<number> {
+    return window.evaluate(async () => {
+        const t = await window.electronAPI.synthesizer.getTransportState();
+        return t.bar + t.barPhase;
+    });
+}
+
 /** The active buffer's text. */
 function editorValue(window: import('playwright').Page) {
     return window.evaluate(() => window.__TEST_API__!.getEditorValue());
@@ -155,6 +171,11 @@ test.describe('vu meter panel', () => {
         window,
     }) => {
         await setupTwoOutPatch(window);
+        await expect
+            .poll(() => rmsFor(window, '__vuTap_lead'))
+            .toBeGreaterThan(0.01);
+        const leadBefore = await rmsFor(window, '__vuTap_lead');
+        const mainBefore = await mainRms(window);
 
         await window
             .locator('.vu-meter[data-vu-key="lead"] .vu-btn-mute')
@@ -167,10 +188,14 @@ test.describe('vu meter panel', () => {
         ).toHaveClass(/vu-meter--suppressed/);
 
         // The tap sits before the mute gate, so a muted output keeps
-        // metering — that is the feature.
+        // metering — that is the feature. Once the main mix has lost the
+        // track, its meter still reads what it read before.
         await expect
-            .poll(() => rmsFor(window, '__vuTap_lead'))
-            .toBeGreaterThan(0.01);
+            .poll(() => mainRms(window), { timeout: 10_000 })
+            .toBeLessThan(mainBefore * 0.9);
+        expect(await rmsFor(window, '__vuTap_lead')).toBeGreaterThan(
+            leadBefore * 0.9,
+        );
 
         // Un-mute removes the property again.
         await window
@@ -592,6 +617,12 @@ test.describe('vu meter panel', () => {
         await expect(dial.locator('.vu-knob-ghost')).toHaveCount(1);
         const lead = await vuOutput(window, 'lead');
         expect(lead.sends.find((send: any) => send.bus === 'fx').value).toBe(0);
+        // Half a bar of audio is long enough for a live send to reach the
+        // bus's meter.
+        const edited = await barsPlayed(window);
+        await expect
+            .poll(() => barsPlayed(window), { timeout: 10_000 })
+            .toBeGreaterThan(edited + 0.5);
         expect(await rmsFor(window, '__vuTap_fx')).toBeLessThan(0.001);
 
         // Cmd-right-click puts the code back to what is playing.

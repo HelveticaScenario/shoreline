@@ -25,6 +25,8 @@ export function useTestApi(app: {
         window.__TEST_API__ = {
             executePatch: () => latest().submit(),
             getAudioHealth: () => electronAPI.synthesizer.getHealth(),
+            getActiveModelUri: () =>
+                getActiveEditor()?.getModel()?.uri.toString() ?? null,
             getCommandBinding,
             getCursorOffset: () => {
                 const editorNow = getActiveEditor();
