@@ -45,8 +45,8 @@ type InvokeAPI<T extends InvokeTable> = {
 };
 
 /**
- * Every renderer method that invokes a main-process handler, by the
- * `IPC_CHANNELS` key it forwards to; `IPCHandlers` gives each its signature.
+ * Every renderer method that returns its main-process handler's promise, by
+ * the `IPC_CHANNELS` key it forwards to; `IPCHandlers` gives each its signature.
  */
 const INVOKE_METHODS = {
     getSchemas: 'GET_SCHEMAS',
@@ -155,7 +155,7 @@ const INVOKE_METHODS = {
     },
 } as const satisfies InvokeTable;
 
-/** Subscriptions to channels the main process sends on, and calls that resolve to nothing. */
+/** The rest of the API: the platform, event subscriptions, and calls that return nothing. */
 interface PushAPI {
     platform: NodeJS.Platform;
     languageServer: {
