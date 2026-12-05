@@ -5,6 +5,7 @@ import { useOverlayPanel } from '../hooks/useOverlayPanel';
 import { useTheme } from '../themes/ThemeContext';
 import { applyMonacoTheme } from './monaco/theme';
 import './SaveConflict.css';
+import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
 const baseName = (filePath: string) => filePath.split(/[/\\]/).pop() ?? '';
 
@@ -127,7 +128,7 @@ export function SaveConflictDiff({
                         original={diskContent}
                         modified={bufferContent}
                         language={
-                            filePath.endsWith('.json') ? 'json' : 'javascript'
+                            filePath.endsWith('.json') ? 'json' : PATCH_LANGUAGE
                         }
                         theme={monacoThemeId}
                         beforeMount={(monaco) => {

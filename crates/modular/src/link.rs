@@ -24,7 +24,7 @@ use crate::audio::TransportMeter;
 
 /// A bundle of Ableton Link runtime objects, constructed and torn down on
 /// the main thread.
-pub struct LinkResources {
+pub(crate) struct LinkResources {
     pub link: AblLink,
     pub host_time_filter: HostTimeFilter,
     pub session_state: SessionState,
@@ -32,7 +32,7 @@ pub struct LinkResources {
 
 /// Per-buffer Link session-state snapshot. Captured once per audio callback
 /// to avoid repeated FFI calls per frame.
-pub struct LinkBufferState {
+pub(crate) struct LinkBufferState {
     pub host_time_micros: i64,
     pub quantum: f64,
     pub tempo: f64,
@@ -45,7 +45,7 @@ const QUANTUM: f64 = 4.0;
 /// Audio-thread-side Link state. Holds the live resources (when active),
 /// the per-buffer snapshot, the running sample counter for the host-time
 /// filter, an in-frame index, and the pending quantized-start flag.
-pub struct LinkState {
+pub(crate) struct LinkState {
     /// Kept boxed so installing and removing resources only moves the
     /// pointer: the box is allocated and freed on the main thread.
     resources: Option<Box<LinkResources>>,
@@ -60,7 +60,7 @@ pub struct LinkState {
 }
 
 impl LinkState {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             resources: None,
             sample_count: 0,
@@ -71,7 +71,7 @@ impl LinkState {
 
     /// Restart host-time tracking, which a gap in the sample count (a new
     /// output stream) would otherwise skew. Allocates, so main thread only.
-    pub fn reset_timing(&mut self) {
+    pub(crate) fn reset_timing(&mut self) {
         if let Some(res) = self.resources.as_deref_mut() {
             res.host_time_filter.reset();
         }
@@ -80,7 +80,7 @@ impl LinkState {
 
     /// Whether Link is currently active (resources installed).
     #[inline]
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         self.resources.is_some()
     }
 
@@ -88,7 +88,10 @@ impl LinkState {
     /// (if any) so the caller can ship them to the garbage queue for
     /// main-thread drop. Also clears any pending start and the per-buffer
     /// snapshot whenever the live instance changes.
-    pub fn install(&mut self, new: Option<Box<LinkResources>>) -> Option<Box<LinkResources>> {
+    pub(crate) fn install(
+        &mut self,
+        new: Option<Box<LinkResources>>,
+    ) -> Option<Box<LinkResources>> {
         self.buffer = None;
         self.pending_start = false;
         self.sample_count = 0;
@@ -103,13 +106,13 @@ impl LinkState {
     /// Force-clear the pending-start flag. Called on explicit Stop so a later
     /// peer-start cannot resurrect a cancelled patch.
     #[inline]
-    pub fn clear_pending_start(&mut self) {
+    pub(crate) fn clear_pending_start(&mut self) {
         self.pending_start = false;
     }
 
     /// Audio-callback prologue: capture the session state once per buffer.
     /// No-op when Link is inactive.
-    pub fn capture_buffer_state(&mut self, sample_rate: f32) {
+    pub(crate) fn capture_buffer_state(&mut self, sample_rate: f32) {
         self.buffer = self.capture(sample_rate);
     }
 
@@ -139,7 +142,7 @@ impl LinkState {
     /// quantized to has been reached — and clears the flag. The caller is
     /// responsible for flipping the stopped atomic and dispatching
     /// `Clock::Start`.
-    pub fn check_pending_start_release(&mut self) -> bool {
+    pub(crate) fn check_pending_start_release(&mut self) -> bool {
         if !self.pending_start {
             return false;
         }
@@ -169,7 +172,7 @@ impl LinkState {
     /// callback's buffer snapshot. Returns `None` when Link is inactive.
     /// Pure read — used by the eager-fill loop to sync ROOT_CLOCK one
     /// sample at a time across arbitrary frame indices in a callback.
-    pub fn phase_at_frame(&self, cb_frame: usize) -> Option<(f64, f64)> {
+    pub(crate) fn phase_at_frame(&self, cb_frame: usize) -> Option<(f64, f64)> {
         let buffer = self.buffer.as_ref()?;
         let ss = &self.resources.as_ref()?.session_state;
         let frame_offset_micros = (cb_frame as f64 * buffer.micros_per_sample) as i64;
@@ -180,7 +183,7 @@ impl LinkState {
 
     /// Push an explicit tempo override to the Link session via the RT-safe
     /// capture/commit pair.
-    pub fn set_tempo_now(&mut self, tempo: f64) {
+    pub(crate) fn set_tempo_now(&mut self, tempo: f64) {
         if let Some((link, ss)) = self.link_and_session() {
             link.capture_audio_session_state(ss);
             let time = link.clock_micros();
@@ -192,7 +195,7 @@ impl LinkState {
     /// Arm a quantized start — request `is_playing=true` + beat=0 at the next
     /// bar boundary. Sets the pending_start flag so the audio loop can
     /// release the local stopped atomic when the boundary arrives.
-    pub fn request_quantized_start(&mut self) {
+    pub(crate) fn request_quantized_start(&mut self) {
         if let Some((link, ss)) = self.link_and_session() {
             link.capture_audio_session_state(ss);
             let time = link.clock_micros();
@@ -203,7 +206,7 @@ impl LinkState {
     }
 
     /// Propagate a stop to the Link session.
-    pub fn signal_stop(&mut self) {
+    pub(crate) fn signal_stop(&mut self) {
         if let Some((link, ss)) = self.link_and_session() {
             link.capture_audio_session_state(ss);
             let time = link.clock_micros();
@@ -215,7 +218,7 @@ impl LinkState {
     /// Advance the host-time filter sample counter by the number of frames
     /// processed in this buffer.
     #[inline]
-    pub fn add_samples(&mut self, n: u64) {
+    pub(crate) fn add_samples(&mut self, n: u64) {
         self.sample_count = self.sample_count.saturating_add(n);
     }
 
@@ -224,7 +227,7 @@ impl LinkState {
     /// pending-start flag. When Link is inactive only `link_pending_start`
     /// is reset (the enabled/peers state is already maintained by the
     /// main thread on disable).
-    pub fn write_meter(&self, meter: &TransportMeter) {
+    pub(crate) fn write_meter(&self, meter: &TransportMeter) {
         if let Some(ref res) = self.resources {
             meter.write_link_state(true, res.link.num_peers() as u32);
             if let Some(ref buffer) = self.buffer {

@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
+import { codeStyleFromPrettier } from '@shoreline/lang';
 import { useTheme } from '../themes/ThemeContext';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
 import type { ScopeView, VideoPreviewZone } from '../types/editor';
 import electronAPI from '../electronAPI';
+import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
 import type { Schemas } from '../../shared/dsl/schemaTypeResolver';
 import type { EditorViewStates } from '../app/editorViewStates';
 import type { ModelRanges } from '../app/modelAnchors';
-import { editorCodeFormat } from './patchEditor/codeFormat';
 import { patchEditorOptions } from './patchEditor/editorOptions';
 import { useBufferModels } from './patchEditor/useBufferModels';
 import { useCodeDecorations } from './patchEditor/useCodeDecorations';
@@ -18,6 +19,7 @@ import { useEditorInstance } from './patchEditor/useEditorInstance';
 import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
+import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
 export interface PatchEditorProps {
     value: string;
@@ -62,10 +64,8 @@ export function MonacoPatchEditor({
     videoPreviewZones = NO_VIDEO_PREVIEW_ZONES,
     videoPreviewDecorations = null,
 }: PatchEditorProps) {
-    const [libSource, setLibSource] = useState<string | null>(null);
     const [schemas, setSchemas] = useState<Schemas>([]);
     useEffect(() => {
-        electronAPI.getDslLibSource().then(setLibSource).catch(console.error);
         electronAPI.getSchemas().then(setSchemas).catch(console.error);
     }, []);
 
@@ -80,12 +80,12 @@ export function MonacoPatchEditor({
         fontSize,
         prettierConfig,
     } = useTheme();
-    const codeFormat = editorCodeFormat(prettierConfig);
+    const codeStyle = codeStyleFromPrettier(
+        resolvePrettierOptions(prettierConfig),
+    );
     const monacoThemeId = `theme-${appTheme.id}`;
 
     useMonacoRegistrations({
-        codeFormat,
-        libSource,
         monaco,
         schemas,
         theme: appTheme,
@@ -110,14 +110,14 @@ export function MonacoPatchEditor({
         monaco,
         onChange,
         openFiles,
-        tabSize: codeFormat.tabSize,
+        tabSize: codeStyle.tabWidth,
         value,
         viewStates,
     });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
     useEditorMouseGestures({
-        codeFormat,
+        codeStyle,
         dslReady: monaco !== null && schemas.length > 0,
         editor,
     });
@@ -138,7 +138,7 @@ export function MonacoPatchEditor({
                     height="100%"
                     path={formatPath(currentFile)}
                     language={
-                        currentFile.endsWith('.json') ? 'json' : 'javascript'
+                        currentFile.endsWith('.json') ? 'json' : PATCH_LANGUAGE
                     }
                     theme={monacoThemeId}
                     defaultValue={value}

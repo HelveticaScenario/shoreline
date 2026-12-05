@@ -1,0 +1,3 @@
+kind: Improved
+body: 'Autocomplete lists your group tracks after the `$` of a track label: `kick$` offers `drums` when the patch has `drums: $group()`.'
+time: 2026-12-03T04:28:37.736635-05:00

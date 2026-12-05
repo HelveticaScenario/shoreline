@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// The prefix of a path naming an asset bundled with the app. A workspace path
 /// starts with `/`, so the two never collide.
-pub const BUILTIN_PREFIX: &str = "builtin/";
+pub(crate) const BUILTIN_PREFIX: &str = "builtin/";
 
 /// Why `file_inside` found no file.
 enum FileInsideError {
@@ -52,25 +52,25 @@ fn file_inside(
 /// The two folders asset paths resolve against. Either is empty until the
 /// host sets it.
 #[derive(Default)]
-pub struct AssetResolver {
+pub(crate) struct AssetResolver {
     workspace_path: PathBuf,
     /// The folder `builtin/...` paths name: the assets bundled with the app.
     builtin_path: PathBuf,
 }
 
 impl AssetResolver {
-    pub fn workspace_path(&self) -> &Path {
+    pub(crate) fn workspace_path(&self) -> &Path {
         &self.workspace_path
     }
 
     /// Sets the workspace folder, returning whether it changed.
-    pub fn set_workspace_path(&mut self, path: PathBuf) -> bool {
+    pub(crate) fn set_workspace_path(&mut self, path: PathBuf) -> bool {
         let changed = self.workspace_path != path;
         self.workspace_path = path;
         changed
     }
 
-    pub fn set_builtin_path(&mut self, path: PathBuf) {
+    pub(crate) fn set_builtin_path(&mut self, path: PathBuf) {
         self.builtin_path = path;
     }
 
@@ -78,7 +78,7 @@ impl AssetResolver {
     /// `builtin/...` one. Every segment after the prefix must be a plain name.
     /// A workspace file may lie wherever its links lead; a bundled file, with
     /// links followed, must lie inside the bundled folder.
-    pub fn file(&self, path: &str) -> Result<PathBuf> {
+    pub(crate) fn file(&self, path: &str) -> Result<PathBuf> {
         if let Some(relative) = path.strip_prefix(BUILTIN_PREFIX) {
             return file_inside(&self.builtin_path, relative, Links::Contained).map_err(|e| {
                 napi::Error::from_reason(match e {

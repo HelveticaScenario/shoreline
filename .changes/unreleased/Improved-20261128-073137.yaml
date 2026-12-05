@@ -1,0 +1,3 @@
+kind: Improved
+body: "The editor checks patches with TypeScript 7.1's language server. A method chained on a pattern written with quotes, like `$'c e g'.fast(2)`, is now checked as the pattern it means, beside the note to write it with backticks. The same server compiles the patches you run: a run waits while it restarts, the patch that plays goes on, and Stop cancels the wait."
+time: 2026-11-28T07:31:37.785334-05:00

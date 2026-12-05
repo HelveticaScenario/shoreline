@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+    BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
     MI_TABLES_INTRO,
 } from '../../shared/builtinAssets';
@@ -30,6 +31,23 @@ export const BuiltinDocs: React.FC = () => {
                         <code>{table.path}</code>
                     </h4>
                     <p>{table.description}</p>
+                </div>
+            ))}
+            <h3>Samples</h3>
+            <p className="types-intro">
+                Recordings for <code>$sampler</code> and the granular modules:
+            </p>
+            <CodeExample
+                code={quote(
+                    `$sampler('${BUILTIN_SAMPLES[0].path}', $clock._barTrigger)`,
+                )}
+            />
+            {BUILTIN_SAMPLES.map((sample) => (
+                <div key={sample.path} className="module-card">
+                    <h4>
+                        <code>{sample.path}</code>
+                    </h4>
+                    <p>{sample.description}</p>
                 </div>
             ))}
             <h3>DX7 Voices</h3>

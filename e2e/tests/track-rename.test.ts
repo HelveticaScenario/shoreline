@@ -19,7 +19,7 @@ function source(window: Page): Promise<string> {
         return (
             window.monaco.editor
                 .getEditors()
-                .find((e) => e.getModel()?.getLanguageId() === 'javascript')
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')
                 ?.getModel()
                 ?.getValue() ?? ''
         );
@@ -31,7 +31,7 @@ async function requestRename(window: Page, offset: number): Promise<void> {
     await window.evaluate((at) => {
         const editor = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'javascript')!;
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
         editor.setPosition(editor.getModel()!.getPositionAt(at));
         editor.focus();
         editor.trigger('test', 'editor.action.rename', null);
@@ -48,9 +48,6 @@ async function startRename(window: Page, offset: number) {
 
 test.describe('renaming a track', () => {
     test.beforeEach(async ({ window }) => {
-        await window.waitForTimeout(3000);
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
         await openUntitledBuffer(window);
     });
 
@@ -116,7 +113,7 @@ test.describe('renaming a track', () => {
         await requestRename(window, patch.indexOf('drums') + 2);
         await expect(
             window.locator('.monaco-editor-overlaymessage'),
-        ).toContainText('You cannot rename this element.');
+        ).toContainText('There is no track named drums');
     });
 
     test('a name with a prefix is refused', async ({ window }) => {
@@ -127,7 +124,36 @@ test.describe('renaming a track', () => {
         await input.press('Enter');
         await expect(
             window.locator('.monaco-editor-overlaymessage'),
-        ).toContainText('is not a track name');
+        ).toContainText('a track name cannot start with _');
         expect(await source(window)).toBe(patch);
+    });
+
+    test('F2 on a group prefix renames the group and its suffixes', async ({
+        window,
+    }) => {
+        await setSource(
+            window,
+            `S_drums: $group()\nkick$drums: $sine('c1').amp(drums)`,
+        );
+        const at = (offset: number) =>
+            window.evaluate((o) => {
+                const editor = window.monaco.editor
+                    .getEditors()
+                    .find(
+                        (e) => e.getModel()?.getLanguageId() === 'typescript',
+                    )!;
+                editor.setPosition(editor.getModel()!.getPositionAt(o));
+                editor.focus();
+            }, offset);
+        await at(0);
+        await window.keyboard.press('F2');
+        const input = window.locator('.rename-box .rename-input');
+        await expect(input).toBeVisible({ timeout: 20_000 });
+        await expect(input).toHaveValue('drums');
+        await input.fill('kit');
+        await input.press('Enter');
+        await expect
+            .poll(() => source(window))
+            .toBe(`S_kit: $group()\nkick$kit: $sine('c1').amp(kit)`);
     });
 });

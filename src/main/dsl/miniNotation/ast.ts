@@ -1,6 +1,6 @@
 /**
  * TypeScript mirror of the Rust `MiniAST` type family in
- * `crates/modular_core/src/pattern_system/mini/ast.rs`.
+ * `crates/modular_pattern/src/mini/ast.rs`.
  *
  * The JSON shape matches serde's default (externally-tagged) representation
  * so the Rust side can `Deserialize` these objects directly from the
@@ -17,13 +17,9 @@
  * `{ "Sequence": [[child, weight | null], ...] }`.
  */
 
-/** Source location in the original pattern string, half-open `[start, end)`. */
-export interface SourceSpan {
-    start: number;
-    end: number;
-}
+import type { SourceSpan } from '@shoreline/lang';
 
-/** A value with an associated source location. */
+/** A value with its place in the pattern's text. */
 export interface Located<T> {
     node: T;
     span: SourceSpan;

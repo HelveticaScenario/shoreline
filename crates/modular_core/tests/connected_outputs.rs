@@ -3,21 +3,13 @@
 //! own is told what its predecessor was.
 
 use modular_core::Patch;
-use modular_core::dsp::{get_constructors, get_params_deserializers};
-use modular_core::params::DeserializedParams;
+use modular_core::dsp::get_constructors;
 use modular_core::patch::Settlement;
 use modular_core::types::{ProcessingMode, Sampleable};
 use serde_json::{Value, json};
 
-fn deserialize(module_type: &str, params: Value) -> DeserializedParams {
-    let cached = get_params_deserializers()[module_type](params).unwrap();
-    DeserializedParams {
-        params: cached.params,
-        lane_count: cached.lane_count,
-        f64_inputs: false,
-        channels: 1,
-    }
-}
+mod common;
+use common::deserialize;
 
 fn port(module: &str, port: &str) -> Value {
     json!({ "type": "cable", "module": module, "port": port, "lane": 0 })
@@ -25,20 +17,20 @@ fn port(module: &str, port: &str) -> Value {
 
 fn patch(modules: &[(&str, &str, Value)]) -> (Patch, Settlement) {
     let mut patch = Patch::new();
-    let settlement = patch
-        .insert_modules(
-            modules.iter().map(|(id, module_type, params)| {
-                (
-                    id.to_string(),
-                    module_type.to_string(),
-                    deserialize(module_type, params.clone()),
-                    ProcessingMode::Block,
-                )
-            }),
-            48_000.0,
-            64,
-        )
-        .unwrap();
+    let settlement = modular_core::insert_modules(
+        &mut patch,
+        modules.iter().map(|(id, module_type, params)| {
+            (
+                id.to_string(),
+                module_type.to_string(),
+                deserialize(module_type, params.clone()),
+                ProcessingMode::Block,
+            )
+        }),
+        48_000.0,
+        64,
+    )
+    .unwrap();
     (patch, settlement)
 }
 
@@ -100,7 +92,7 @@ fn a_rebuilt_module_is_connected_as_its_predecessor() {
     let constructors = get_constructors();
     let rebuild = |id: &str, module_type: &str, params: Value| {
         let mut params = deserialize(module_type, params);
-        let mode = settlement.prepare_rebuilt(id, &mut params).unwrap();
+        let mode = modular_core::prepare_rebuilt(&settlement, id, &mut params).unwrap();
         constructors[module_type](id, 48_000.0, params, 64, mode).unwrap()
     };
 
@@ -137,7 +129,7 @@ fn a_cable_to_a_disconnected_output_fails_to_connect() {
         "$remap",
         json!({ "input": port("filter", "lp"), "outMin": 0.0, "outMax": 1.0 }),
     );
-    let mode = settlement.prepare_rebuilt("reader", &mut params).unwrap();
+    let mode = modular_core::prepare_rebuilt(&settlement, "reader", &mut params).unwrap();
     let reader = get_constructors()["$remap"]("reader", 48_000.0, params, 64, mode).unwrap();
     patch.sampleables.insert("reader".into(), reader);
     patch.connect_all();

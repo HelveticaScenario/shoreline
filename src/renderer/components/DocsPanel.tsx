@@ -6,7 +6,7 @@ import { CodeExample } from './CodeExample';
 import { LinkifyTypes, TypeLink } from './DocsTypeLinks';
 import { ReferenceBrowser } from './ReferenceBrowser';
 import { useQuoteExample } from '../hooks/useQuoteExample';
-import type { DocsTarget } from './docsCommand';
+import type { DocsTarget } from '../../shared/languageTooling';
 import electronAPI from '../electronAPI';
 import type { DslTypeName, TypeDocumentation } from '../../shared/dsl/typeDocs';
 import {
@@ -15,11 +15,7 @@ import {
     isDslType,
 } from '../../shared/dsl/typeDocs';
 import type { ReferenceEntry } from '../../shared/dsl/referenceDocs';
-import { dslModules } from '../../shared/dsl/dslModuleDocs';
-import {
-    functionToReferenceEntry,
-    moduleToReferenceEntry,
-} from '../../shared/dsl/referenceDocs';
+import { moduleEntries } from '../../shared/dsl/dslModuleDocs';
 import { GLOBAL_ENTRIES } from '../../shared/dsl/globalDocs';
 import './DocsPanel.css';
 
@@ -170,10 +166,12 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
     const [activePage, setActivePage] = useState<Page>('modules');
     const [filters, setFilters] = useState(NO_FILTERS);
     const [guideChapter, setGuideChapter] = useState('welcome');
-    const [moduleEntries, setModuleEntries] = useState<ReferenceEntry[]>([]);
-    // A fresh object per reveal, so revealing the same type again scrolls back to it.
-    const [revealedType, setRevealedType] = useState<{
-        name: DslTypeName;
+    const [modules, setModules] = useState<ReferenceEntry[]>([]);
+    // The element to scroll to on its page. A fresh object per reveal, so
+    // revealing the same entry again scrolls back to it.
+    const [revealed, setRevealed] = useState<{
+        id: string;
+        page: Page;
     } | null>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const [expandedTypes, setExpandedTypes] = useState(new Set<DslTypeName>());
@@ -183,15 +181,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
         electronAPI
             .getSchemas()
             .then((schemaList) => {
-                // Modules named with a leading `_` are internal; hide them from user-facing docs
-                setModuleEntries(
-                    [
-                        ...schemaList
-                            .filter((e) => !e.name.startsWith('_'))
-                            .map(moduleToReferenceEntry),
-                        ...dslModules(schemaList).map(functionToReferenceEntry),
-                    ].sort(byName),
-                );
+                setModules(moduleEntries(schemaList).sort(byName));
             })
             .catch(console.error);
     }, []);
@@ -199,7 +189,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
     // Opens the types page at a type, expanded
     const handleTypeClick = (typeName: DslTypeName) => {
         setActivePage('types');
-        setRevealedType({ name: typeName });
+        setRevealed({ id: `type-${typeName}`, page: 'types' });
         setExpandedTypes((prev) => new Set(prev).add(typeName));
     };
 
@@ -214,6 +204,9 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
             if (isDslType(name)) {
                 handleTypeClick(name);
             }
+        } else if (target?.symbolType === 'video') {
+            setActivePage('video');
+            setRevealed({ id: `video-${name}`, page: 'video' });
         } else if (target) {
             const page = target.symbolType === 'global' ? 'globals' : 'modules';
             setActivePage(page);
@@ -237,13 +230,13 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
         });
     };
 
-    // Scroll to selected type when it changes
+    // Scroll to the revealed entry when it changes
     useEffect(() => {
         const container = contentRef.current;
-        if (!container || !revealedType || activePage !== 'types') {
+        if (!container || !revealed || activePage !== revealed.page) {
             return;
         }
-        const element = document.getElementById(`type-${revealedType.name}`);
+        const element = document.getElementById(revealed.id);
         if (element) {
             // Scroll the docs pane alone; the app containers around it must not move.
             const offset =
@@ -254,7 +247,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
                 top: container.scrollTop + offset,
             });
         }
-    }, [revealedType, activePage]);
+    }, [revealed, activePage]);
 
     const renderContent = () => {
         switch (activePage) {
@@ -274,9 +267,9 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
                     <div>
                         <h2>Type Reference</h2>
                         <p className="types-intro">
-                            These are the core types used in the modular DSL.
-                            Click on any type name throughout the documentation
-                            to navigate to its definition.
+                            Every type the DSL's functions take or return. Click
+                            a type name anywhere in the docs, or Go to
+                            Definition on one in the editor, to come here.
                         </p>
 
                         <div className="types-grid">
@@ -312,9 +305,7 @@ export const DocsPanel: React.FC<DocsPanelProps> = ({ target, hidden }) => {
                 return (
                     <ReferenceBrowser
                         key={page}
-                        entries={
-                            page === 'modules' ? moduleEntries : SORTED_GLOBALS
-                        }
+                        entries={page === 'modules' ? modules : SORTED_GLOBALS}
                         noun={page}
                         searchQuery={filter.searchQuery}
                         onSearchQueryChange={(searchQuery) =>

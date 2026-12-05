@@ -112,7 +112,7 @@ if (!existsSync(VENDOR_PROJ)) {
 //
 // Building Syphon compiles a Metal shader, which on Xcode 26+ needs the
 // separately-installed Metal Toolchain. If it is missing and we have no usable
-// staged framework, soft-skip so `yarn start` still works — the app runs fine,
+// staged framework, soft-skip so `pnpm start` still works — the app runs fine,
 // the Syphon menu item is just unavailable until the helper is built. Under
 // --require (packaging/release) that same case is fatal instead.
 const needFramework =

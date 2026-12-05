@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { parseSyx, validatePatchGraph, type ModuleSchema } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
+import { parseSyx, validatePatchGraph } from '@modular/core';
+import { runPatch } from './runPatch';
 import { splitVoice, voiceFragments } from '../../../shared/dx7Voice';
 
 const ASSETS = join(__dirname, '../../../../assets');
@@ -28,9 +27,7 @@ function loadSyx(path: string) {
 }
 
 function voiceOf(source: string) {
-    const { patch } = executePatchScript(source, schemas as ModuleSchema[], {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
+    const { patch } = runPatch(source, {
         loaders: { syx: loadSyx },
     });
     const sixOp = patch.modules.find((m) => m.moduleType === '$mi.sixOp');

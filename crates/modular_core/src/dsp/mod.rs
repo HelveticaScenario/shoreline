@@ -1,41 +1,29 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::params::ParamsDeserializer;
-use crate::types::{ModuleSchema, OutputPrecision, SampleableConstructor};
+use modular_runtime::module_state::ModuleStateBuilder;
+use modular_runtime::params::ParamsDeserializer;
+pub use modular_runtime::patch::StereoLayout;
+use modular_runtime::types::{ModuleSchema, OutputPrecision, SampleableConstructor};
 
-pub mod chaos;
-pub mod consts;
-pub mod core;
-pub mod drums;
-pub mod dynamics;
-pub mod filters;
-pub mod fx;
-pub mod mi;
-pub mod midi;
-pub mod oscillators;
-pub mod phase;
-pub mod phase_warp;
-pub mod samplers;
-pub mod seq;
-pub mod utilities;
-pub mod utils;
+pub use modular_dsp_common::{consts, utils};
+pub use modular_mod_core::{
+    chaos, core, dynamics, midi, oscillators, phase, phase_warp, samplers, seq,
+};
+pub use modular_mod_drums as drums;
+pub use modular_mod_filters as filters;
+pub use modular_mod_fx as fx;
+pub use modular_mod_mi as mi;
+pub use modular_mod_utilities as utilities;
 
 pub fn get_constructors() -> HashMap<String, SampleableConstructor> {
     let mut map = HashMap::new();
-    chaos::install_constructors(&mut map);
-    core::install_constructors(&mut map);
-    drums::install_constructors(&mut map);
-    dynamics::install_constructors(&mut map);
-    fx::install_constructors(&mut map);
-    oscillators::install_constructors(&mut map);
-    filters::install_constructors(&mut map);
-    phase::install_constructors(&mut map);
-    utilities::install_constructors(&mut map);
-    seq::install_constructors(&mut map);
-    midi::install_constructors(&mut map);
-    mi::install_constructors(&mut map);
-    samplers::install_constructors(&mut map);
+    modular_mod_core::install_constructors(&mut map);
+    modular_mod_drums::install_constructors(&mut map);
+    modular_mod_fx::install_constructors(&mut map);
+    modular_mod_filters::install_constructors(&mut map);
+    modular_mod_utilities::install_constructors(&mut map);
+    modular_mod_mi::install_constructors(&mut map);
     map
 }
 
@@ -43,11 +31,12 @@ pub fn get_constructors() -> HashMap<String, SampleableConstructor> {
 ///
 /// A builder turns a module's raw params JSON into its pre-allocated live slot
 /// plus immutable metadata (see [`crate::module_state`]). Only modules that
-/// publish per-module editor state register one: `$cycle` and `$eq`.
-pub fn get_module_state_builders() -> HashMap<String, crate::module_state::ModuleStateBuilder> {
+/// publish per-module editor state register one: `$cycle`, `$eq` and `$keyframes`.
+pub fn get_module_state_builders() -> HashMap<String, ModuleStateBuilder> {
     let mut map = HashMap::new();
-    seq::install_module_state_builders(&mut map);
-    filters::install_module_state_builders(&mut map);
+    modular_mod_core::install_module_state_builders(&mut map);
+    modular_mod_filters::install_module_state_builders(&mut map);
+    modular_mod_utilities::install_module_state_builders(&mut map);
     map
 }
 
@@ -57,19 +46,12 @@ pub fn get_module_state_builders() -> HashMap<String, crate::module_state::Modul
 /// and returns a `CachedParams` containing the typed params and derived lane count.
 pub fn get_params_deserializers() -> HashMap<String, ParamsDeserializer> {
     let mut map = HashMap::new();
-    chaos::install_params_deserializers(&mut map);
-    core::install_params_deserializers(&mut map);
-    drums::install_params_deserializers(&mut map);
-    dynamics::install_params_deserializers(&mut map);
-    fx::install_params_deserializers(&mut map);
-    oscillators::install_params_deserializers(&mut map);
-    filters::install_params_deserializers(&mut map);
-    phase::install_params_deserializers(&mut map);
-    utilities::install_params_deserializers(&mut map);
-    seq::install_params_deserializers(&mut map);
-    midi::install_params_deserializers(&mut map);
-    mi::install_params_deserializers(&mut map);
-    samplers::install_params_deserializers(&mut map);
+    modular_mod_core::install_params_deserializers(&mut map);
+    modular_mod_drums::install_params_deserializers(&mut map);
+    modular_mod_fx::install_params_deserializers(&mut map);
+    modular_mod_filters::install_params_deserializers(&mut map);
+    modular_mod_utilities::install_params_deserializers(&mut map);
+    modular_mod_mi::install_params_deserializers(&mut map);
     map
 }
 
@@ -92,38 +74,10 @@ pub fn schema() -> Vec<ModuleSchema> {
     .concat()
 }
 
-/// A module type's stereo mode and the output ports whose channels follow
-/// the module's, buffer ports among them. Single-value and `mono` outputs
-/// stay mono.
-pub struct StereoLayout {
-    pub mode: crate::types::StereoMode,
-    pub following_ports: std::collections::HashSet<String>,
-}
-
 /// [`StereoLayout`] of every module type, from the schemas.
 pub fn stereo_layouts() -> &'static HashMap<String, StereoLayout> {
-    static LAYOUTS: LazyLock<HashMap<String, StereoLayout>> = LazyLock::new(|| {
-        schema()
-            .into_iter()
-            .map(|module| {
-                // A buffer carries the channels of the lanes it records.
-                let following_ports = module
-                    .outputs
-                    .into_iter()
-                    .filter(|output| output.polyphonic && !output.mono)
-                    .map(|output| output.name)
-                    .chain(module.buffer_outputs)
-                    .collect();
-                (
-                    module.name,
-                    StereoLayout {
-                        mode: module.stereo,
-                        following_ports,
-                    },
-                )
-            })
-            .collect()
-    });
+    static LAYOUTS: LazyLock<HashMap<String, StereoLayout>> =
+        LazyLock::new(|| modular_runtime::stereo_layouts_from_schemas(schema()));
     &LAYOUTS
 }
 

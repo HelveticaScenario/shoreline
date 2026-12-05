@@ -67,7 +67,7 @@ export function monacoThemeData(
 }
 
 export function applyMonacoTheme(
-    monaco: Monaco,
+    monaco: Pick<Monaco, 'editor'>,
     appTheme: AppTheme,
     monacoThemeId: string,
 ) {

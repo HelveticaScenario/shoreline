@@ -4,7 +4,7 @@ import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerRpm } from '@electron-forge/maker-rpm';
 // import { MakerFlatpak } from '@electron-forge/maker-flatpak';
-import { PublisherGithub } from '@electron-forge/publisher-github';
+import { PublisherGitHub } from '@electron-forge/publisher-github';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
@@ -14,6 +14,78 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 
 // if (process.env.APPLE_ID && process.env.APPLE_PASSWORD && process.env.APPLE_TEAM_ID) {
+
+/** The TypeScript 7 package for a platform, from the app's folder. */
+function tscPackageDir(platform: string, arch: string): string {
+    return path.join(
+        'node_modules',
+        '@typescript',
+        `typescript-${platform}-${arch}`,
+    );
+}
+
+/** The path of `tsc` inside a TypeScript 7 platform package. */
+function tscBinary(platform: string): string {
+    return path.join('lib', platform === 'win32' ? 'tsc.exe' : 'tsc');
+}
+
+/**
+ * Copies the target platform's `tsc` and its type libraries into the packaged
+ * app, where `unpackDir` keeps them outside the archive. Throws when they are
+ * not installed, since patches cannot be checked without them.
+ */
+function copyTypeScript(
+    buildPath: string,
+    platform: string,
+    arch: string,
+): void {
+    const tscDir = tscPackageDir(platform, arch);
+    const source = path.join(__dirname, tscDir);
+    if (!fs.existsSync(path.join(source, tscBinary(platform)))) {
+        throw new Error(
+            `[forge] ${path.join(tscDir, tscBinary(platform))} is not installed. Run \`pnpm install\` on ${platform} ${arch} before packaging.`,
+        );
+    }
+    fs.cpSync(source, path.join(buildPath, tscDir), {
+        dereference: true,
+        recursive: true,
+    });
+}
+
+/** The resources folder of a packaged app. */
+function resourcesDir(outputPath: string, platform: string): string {
+    if (platform !== 'darwin') {
+        return path.join(outputPath, 'resources');
+    }
+    const bundle = fs
+        .readdirSync(outputPath)
+        .find((name) => name.endsWith('.app'));
+    if (!bundle) {
+        throw new Error(`[forge] no app bundle in ${outputPath}`);
+    }
+    return path.join(outputPath, bundle, 'Contents', 'Resources');
+}
+
+/** Throws when a packaged app's `tsc` is missing or, when signed, invalid. */
+function verifyPackagedTsc(
+    outputPath: string,
+    platform: string,
+    arch: string,
+    signed: boolean,
+): void {
+    const tsc = path.join(
+        resourcesDir(outputPath, platform),
+        'app.asar.unpacked',
+        tscPackageDir(platform, arch),
+        tscBinary(platform),
+    );
+    if (!fs.existsSync(tsc)) {
+        throw new Error(`[forge] the packaged app has no ${tsc}`);
+    }
+    if (signed) {
+        execFileSync('codesign', ['--verify', '--deep', '--strict', tsc]);
+    }
+}
 
 const config: ForgeConfig = {
     packagerConfig: {
@@ -25,6 +97,9 @@ const config: ForgeConfig = {
             //   - Windows: `<name>.node.pdb`     (lookup by co-location)
             //   - Linux:   embedded in the `.node`, nothing extra to unpack.
             unpack: '**/*.{node,node.pdb,dSYM,dSYM/**}',
+            // The TypeScript language server is an executable, which cannot
+            // run from inside the archive.
+            unpackDir: 'node_modules/@typescript',
         },
         executableName: 'Shoreline',
         // Copied to Resources/builtin, where `builtin/` paths resolve.
@@ -59,7 +134,6 @@ const config: ForgeConfig = {
                 return {
                     hardenedRuntime: true,
                     entitlements,
-                    'entitlements-inherit': entitlements,
                     signatureFlags: 'library',
                 };
             },
@@ -81,7 +155,7 @@ const config: ForgeConfig = {
     rebuildConfig: {},
     hooks: {
         // Copy @modular/core workspace package to node_modules before packaging
-        // This is needed because yarn workspaces use symlinks which don't survive packaging
+        // This is needed because workspace packages are symlinks which don't survive packaging
         packageAfterCopy: async (
             _config,
             buildPath,
@@ -89,6 +163,8 @@ const config: ForgeConfig = {
             platform,
             arch,
         ) => {
+            copyTypeScript(buildPath, platform, arch);
+
             const sourceDir = path.join(__dirname, 'crates', 'modular');
             const targetDir = path.join(
                 buildPath,
@@ -199,7 +275,7 @@ const config: ForgeConfig = {
                     // that arch. The main app binary is still named "Electron" at
                     // this hook (renamed to Shoreline later), so derive the target
                     // archs from the `arch` argument instead of reading it. Fix:
-                    // build universal (yarn build-syphon-bridge --require --universal).
+                    // build universal (pnpm build-syphon-bridge --require --universal).
                     const requiredArchs =
                         arch === 'universal'
                             ? ['arm64', 'x86_64']
@@ -218,7 +294,7 @@ const config: ForgeConfig = {
                     );
                     if (missing.length > 0) {
                         throw new Error(
-                            `[forge] Syphon helper is missing arch(es) ${missing.join(', ')} for a ${arch} build (helper=[${helperArchs.join(', ')}]). Rebuild universal: yarn build-syphon-bridge --require --universal`,
+                            `[forge] Syphon helper is missing arch(es) ${missing.join(', ')} for a ${arch} build (helper=[${helperArchs.join(', ')}]). Rebuild universal: pnpm build-syphon-bridge --require --universal`,
                         );
                     }
                     console.log(
@@ -231,9 +307,17 @@ const config: ForgeConfig = {
                 } else {
                     // Don't silently ship a release whose Syphon menu item is dead.
                     throw new Error(
-                        '[forge] native/syphon-bridge/dist not found — run `yarn build-syphon-bridge` (needs the Xcode Metal Toolchain) before packaging, or set SYPHON_SKIP=1 to ship without Syphon.',
+                        '[forge] native/syphon-bridge/dist not found — run `pnpm build-syphon-bridge` (needs the Xcode Metal Toolchain) before packaging, or set SYPHON_SKIP=1 to ship without Syphon.',
                     );
                 }
+            }
+        },
+        postPackage: async (_config, { arch, outputPaths, platform }) => {
+            const signed =
+                platform === 'darwin' &&
+                config.packagerConfig?.osxSign !== undefined;
+            for (const outputPath of outputPaths) {
+                verifyPackagedTsc(outputPath, platform, arch, signed);
             }
         },
     },
@@ -265,7 +349,7 @@ const config: ForgeConfig = {
         // }),
     ],
     publishers: [
-        new PublisherGithub({
+        new PublisherGitHub({
             repository: {
                 owner: 'HelveticaScenario',
                 name: 'shoreline',
@@ -283,19 +367,24 @@ const config: ForgeConfig = {
             build: [
                 {
                     entry: 'src/main/main.ts',
-                    config: 'vite.main.config.ts',
+                    config: 'vite.main.config.mts',
+                    target: 'main',
+                },
+                {
+                    entry: 'src/lsp/entry.ts',
+                    config: 'vite.lsp.config.mts',
                     target: 'main',
                 },
                 {
                     entry: 'src/preload/preload.ts',
-                    config: 'vite.preload.config.ts',
+                    config: 'vite.preload.config.mts',
                     target: 'preload',
                 },
             ],
             renderer: [
                 {
                     name: 'main_window',
-                    config: 'vite.renderer.config.ts',
+                    config: 'vite.renderer.config.mts',
                 },
             ],
         }),

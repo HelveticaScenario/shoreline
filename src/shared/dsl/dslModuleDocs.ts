@@ -5,7 +5,14 @@
  */
 import type { ModuleSchema } from '@modular/core';
 
-import type { FunctionDoc } from './referenceDocs';
+import { CLOCK_GLOBAL, CLOCK_MODULE } from './libTypeNames';
+import {
+    functionToReferenceEntry,
+    moduleToReferenceEntry,
+    type FunctionDoc,
+    type ReferenceEntry,
+} from './referenceDocs';
+import type { Schemas } from './schemaTypeResolver';
 import { superDefaults } from './superDefaults';
 
 const DELAY: FunctionDoc = {
@@ -19,7 +26,7 @@ const DELAY: FunctionDoc = {
             'A delay line whose echoes feed back into it. It returns only the echoes, so mix the dry signal back in for a classic echo.',
         examples: [
             {
-                code: "const src = $saw('c3')\necho: $mix([src, $delay(src, 0.25, { feedback: 3 })])",
+                code: "echo: $mix([\n  src := $saw('c3'),\n  $delay(src, 0.25, { feedback: 3 }),\n])",
                 title: 'Echoes beside the dry signal',
             },
             {
@@ -80,4 +87,25 @@ export function dslModules(schemas: readonly ModuleSchema[]): FunctionDoc[] {
         });
     }
     return docs;
+}
+
+/** Every module the docs list. One named with a leading `_` is internal, and
+ *  the clock is read as `$clock`. */
+export function moduleEntries(schemas: Schemas): ReferenceEntry[] {
+    const clock = schemas.find(({ name }) => name === CLOCK_MODULE);
+    return [
+        ...schemas
+            .filter(({ name }) => !name.startsWith('_'))
+            .map(moduleToReferenceEntry),
+        ...(clock
+            ? [
+                  {
+                      ...moduleToReferenceEntry(clock),
+                      name: CLOCK_GLOBAL,
+                      signature: CLOCK_GLOBAL,
+                  },
+              ]
+            : []),
+        ...dslModules(schemas).map(functionToReferenceEntry),
+    ];
 }

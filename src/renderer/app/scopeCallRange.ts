@@ -16,7 +16,7 @@ export interface ScopeCallModel {
 export function resolveScopeCallRange(
     model: ScopeCallModel,
     loc: { line: number; column: number },
-    callSpan?: { startLine: number; endLine: number },
+    callEndLine = loc.line,
 ): {
     startLineNumber: number;
     startColumn: number;
@@ -28,7 +28,7 @@ export function resolveScopeCallRange(
         return null;
     }
 
-    const endLine = Math.min(callSpan?.endLine ?? loc.line, lineCount);
+    const endLine = Math.min(callEndLine, lineCount);
     const endLineContent = model.getLineContent(endLine);
     return {
         endColumn: endLineContent.length + 1,

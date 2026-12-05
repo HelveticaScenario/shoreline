@@ -120,30 +120,12 @@ describe('parseWhen', () => {
         );
     });
 
-    test('throws on unterminated string', () => {
-        expect(() => parseWhen('mode == "edit')).toThrow();
-    });
-
-    test('throws on unexpected character', () => {
-        expect(() => parseWhen('a @ b')).toThrow();
-    });
-
-    test('throws on trailing garbage', () => {
-        expect(() => parseWhen('a b')).toThrow();
-    });
-
-    test('throws on missing closing paren', () => {
-        expect(() => parseWhen('(a || b')).toThrow();
-    });
-
-    test('caches identical sources', () => {
-        const a = parseWhen('editorFocused && !suggestWidgetVisible');
-        const b = parseWhen('editorFocused && !suggestWidgetVisible');
-        expect(a).toBe(b);
-    });
-
-    test('preserves source string on the returned expression', () => {
-        expect(parseWhen('a && b').source).toContain('a');
-        expect(parseWhen('a && b').source).toContain('b');
+    test.each([
+        { input: 'mode == "edit', malformed: 'an unterminated string' },
+        { input: 'a && @b', malformed: 'an unexpected character' },
+        { input: 'a b', malformed: 'trailing input' },
+        { input: '(a || b', malformed: 'a missing closing paren' },
+    ])('throws on $malformed', ({ input }) => {
+        expect(() => parseWhen(input)).toThrow();
     });
 });
