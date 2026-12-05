@@ -487,4 +487,26 @@ pub(super) mod tests {
             assert!(l.is_finite() && r.is_finite(), "{n}");
         }
     }
+
+    #[test]
+    fn extreme_and_non_finite_audio_inputs_stay_finite() {
+        let mut m = make(DIGITAL, 4.0);
+        for x in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+        ] {
+            for _ in 0..64 {
+                let (l, r) = step(&mut m, x);
+                assert!(l.is_finite() && r.is_finite(), "input {x}: {l}, {r}");
+            }
+        }
+        for n in 0..10_000 {
+            let x = (std::f32::consts::TAU * 330.0 * n as f32 / SR).sin() * 2.0;
+            let (l, r) = step(&mut m, x);
+            assert!(l.is_finite() && r.is_finite(), "recovery {n}: {l}, {r}");
+        }
+    }
 }

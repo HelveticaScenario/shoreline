@@ -59,7 +59,15 @@ impl Media {
     pub fn colour(self, x: f32) -> f32 {
         match self {
             Media::Digital | Media::CleanTape => x,
-            Media::VintageDigital => (x * 4096.0) as i32 as f32 / 4096.0,
+            Media::VintageDigital => {
+                if !x.is_finite() {
+                    0.0
+                } else if x.abs() >= 2048.0 {
+                    x
+                } else {
+                    (x * 4096.0) as i32 as f32 / 4096.0
+                }
+            }
             Media::DirtyTape => mulaw_round_trip(x),
         }
     }

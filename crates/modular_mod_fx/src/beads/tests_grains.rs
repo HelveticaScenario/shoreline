@@ -124,6 +124,57 @@ fn dry_signal_passes_at_hardware_dry_gain() {
 }
 
 #[test]
+fn loud_inputs_play_wet_grains_past_full_scale_in_every_quality() {
+    for q in ALL_QUALITIES {
+        let mut p = grains_params(q);
+        p.mix = poly_volts(&[5.0]);
+        p.size = poly_volts(&[3.5]);
+        let mut m = make_grains(p, SR);
+        let mut peak = 0.0f32;
+        for n in 0..48_000 {
+            let trig = if n >= 24_000 && (n - 24_000) % 2400 < 10 {
+                5.0
+            } else {
+                0.0
+            };
+            let (l, r) = step(&mut m, sine(220.0, n, SR, 15.0), trig, SR);
+            assert!(l.is_finite() && r.is_finite(), "{q:?} at {n}");
+            if n >= 24_500 {
+                peak = peak.max(l.abs()).max(r.abs());
+            }
+        }
+        assert!(peak > 10.0, "{q:?}: wet grain peak {peak}");
+    }
+}
+
+#[test]
+fn full_feedback_stays_bounded_across_qualities() {
+    for q in ALL_QUALITIES {
+        for amp in [4.0f32, 15.0] {
+            let mut p = grains_params(q);
+            p.mix = poly_volts(&[5.0]);
+            p.feedback = poly_volts(&[5.0]);
+            p.size = poly_volts(&[3.0]);
+            p.shape = poly_volts(&[4.0]);
+            let mut m = make_grains(p, SR);
+            for n in 0..96_000 {
+                let trig = if n % 1200 < 10 { 5.0 } else { 0.0 };
+                let x = if n < 48_000 {
+                    sine(330.0, n, SR, amp)
+                } else {
+                    0.0
+                };
+                let (l, r) = step(&mut m, x, trig, SR);
+                assert!(
+                    l.is_finite() && r.is_finite() && l.abs() < 200.0 && r.abs() < 200.0,
+                    "{q:?} amp {amp}: {l}, {r} at {n}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn grains_play_only_after_a_trigger() {
     let mut p = grains_params(GranularQuality::Digital);
     p.mix = poly_volts(&[5.0]);

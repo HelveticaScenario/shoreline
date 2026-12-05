@@ -194,17 +194,26 @@ fn feedback_brings_more_repeats() {
 
 #[test]
 fn feedback_stays_bounded_at_full() {
-    let mut p = delay_params(GranularQuality::Digital);
-    p.bars = poly_volts(&[1.0 / 16.0]);
-    p.feedback = poly_volts(&[5.0]);
-    let mut m = make(p);
     // The feedback limiter holds the fed-back signal within 5 V, so the
     // recording stays within the input plus 5 V and the output within the
-    // wet gain of 1.5 on that.
-    for n in 0..96_000 {
-        let x = sine(330.0, n, SR, 4.0);
-        let y = step(&mut m, x, n as f64 / BAR);
-        assert!(y.is_finite() && y.abs() <= 1.5 * (4.0 + 5.0), "{y} at {n}");
+    // wet gain of 1.5 on that (with small headroom for band-limited resampling
+    // ringing in the lower-rate qualities).
+    for quality in ALL_QUALITIES {
+        for amp in [4.0f32, 15.0] {
+            let mut p = delay_params(quality);
+            p.bars = poly_volts(&[1.0 / 16.0]);
+            p.feedback = poly_volts(&[5.0]);
+            let mut m = make(p);
+            let limit = 1.5 * (amp + 5.0) * 1.15;
+            for n in 0..96_000 {
+                let x = sine(330.0, n, SR, amp);
+                let y = step(&mut m, x, n as f64 / BAR);
+                assert!(
+                    y.is_finite() && y.abs() <= limit,
+                    "{quality:?} amp {amp}: {y} at {n} (limit {limit})"
+                );
+            }
+        }
     }
 }
 
@@ -216,11 +225,15 @@ fn loud_inputs_repeat_at_full_level_in_every_quality() {
         let mut peak = 0.0f32;
         for n in 0..96_000 {
             let y = step(&mut m, sine(110.0, n, SR, 15.0), n as f64 / BAR);
+            assert!(y.is_finite(), "{quality:?}: non-finite at {n}");
             if n >= 48_000 {
                 peak = peak.max(y.abs());
             }
         }
-        assert!(peak > 0.9 * 1.5 * 15.0, "{quality:?}: peak {peak}");
+        assert!(
+            peak > 0.9 * 1.5 * 15.0 && peak < 1.15 * 1.5 * 15.0,
+            "{quality:?}: peak {peak}"
+        );
     }
 }
 

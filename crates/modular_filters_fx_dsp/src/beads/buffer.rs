@@ -1,6 +1,6 @@
 //! The grain recording buffer: a mono delay line quantized to the bit depth
 //! of the selected quality, with Beads' freeze-tail crossfade. Samples past
-//! full scale keep the quantizer's steps instead of clipping.
+//! full scale continue at the quantizer's step size.
 
 use std::sync::Arc;
 
@@ -50,7 +50,7 @@ const MULAW_MAGNITUDES: [f32; 128] = [
 ];
 
 #[inline]
-pub fn mulaw_to_linear(code: u8) -> f32 {
+fn mulaw_to_linear(code: u8) -> f32 {
     let magnitude = MULAW_MAGNITUDES[(code & 0x7f) as usize];
     if code & 0x80 != 0 {
         magnitude
@@ -60,7 +60,7 @@ pub fn mulaw_to_linear(code: u8) -> f32 {
 }
 
 #[inline]
-pub fn linear_to_mulaw(pcm: i32) -> u8 {
+fn linear_to_mulaw(pcm: i32) -> u8 {
     let mut pcm = pcm >> 2;
     let mask: u8 = if pcm < 0 {
         pcm = -pcm;
@@ -91,22 +91,44 @@ const MULAW_SATURATION: f32 = MULAW_TOP + MULAW_TOP_STEP / 2.0;
 /// µ-law round trip on a sample. Up to where the hardware's codec saturates
 /// it matches the codec; past that the loudest codes' steps continue.
 #[inline]
-pub fn mulaw_round_trip(x: f32) -> f32 {
-    if x.abs() < MULAW_SATURATION {
+pub(super) fn mulaw_round_trip(x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    let abs = x.abs();
+    if abs < MULAW_SATURATION {
         mulaw_to_linear(linear_to_mulaw((x * 32768.0) as i32))
+    } else if abs >= 262_144.0 {
+        // Above 2^18 the f32 ULP is already >= MULAW_TOP_STEP (1/32).
+        x
     } else {
-        let steps = ((x.abs() - MULAW_TOP) / MULAW_TOP_STEP).round();
+        let steps = ((abs - MULAW_TOP) / MULAW_TOP_STEP).round();
         (MULAW_TOP + steps * MULAW_TOP_STEP).copysign(x)
     }
 }
 
-/// `x` quantized as `resolution` stores it.
+/// `x` quantized to `resolution`.
 #[inline]
 fn quantize(resolution: Resolution, x: f32) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
     match resolution {
         Resolution::MuLaw8 => mulaw_round_trip(x),
-        Resolution::Linear12 => (((x * 32768.0) as i32) >> 4) as f32 * (1.0 / 2048.0),
-        Resolution::Linear16 => ((x * 32768.0) as i32) as f32 * (1.0 / 32768.0),
+        Resolution::Linear12 => {
+            if x.abs() >= 4096.0 {
+                x
+            } else {
+                (((x * 32768.0) as i32) >> 4) as f32 * (1.0 / 2048.0)
+            }
+        }
+        Resolution::Linear16 => {
+            if x.abs() >= 256.0 {
+                x
+            } else {
+                ((x * 32768.0) as i32) as f32 * (1.0 / 32768.0)
+            }
+        }
     }
 }
 
@@ -239,7 +261,7 @@ impl GrainBuffer {
         }
     }
 
-    /// Switch format and length, clearing recorded contents; a shared
+    /// Switch resolution and length, clearing recorded contents; a shared
     /// buffer keeps its own. Allocation-free. The length is capped to the
     /// storage, and an unallocated buffer must not be read.
     pub fn reset(&mut self, resolution: Resolution, max_delay: usize) {
@@ -378,12 +400,39 @@ mod tests {
         for x in [1.7, -3.2, 12.0] {
             let linear16 = quantize(Resolution::Linear16, x);
             assert!((linear16 - x).abs() <= 1.0 / 32768.0, "{x} → {linear16}");
+            assert_eq!((linear16 * 32768.0).fract(), 0.0, "{x} → {linear16}");
             let linear12 = quantize(Resolution::Linear12, x);
             assert!((linear12 - x).abs() <= 1.0 / 2048.0, "{x} → {linear12}");
+            assert_eq!((linear12 * 2048.0).fract(), 0.0, "{x} → {linear12}");
             let mulaw = quantize(Resolution::MuLaw8, x);
             assert!((mulaw - x).abs() <= MULAW_TOP_STEP / 2.0, "{x} → {mulaw}");
             let steps = (mulaw.abs() - MULAW_TOP) / MULAW_TOP_STEP;
             assert!((steps - steps.round()).abs() < 1e-3, "{x} → {mulaw}");
+        }
+    }
+
+    #[test]
+    fn quantizing_extreme_and_non_finite_values_stays_finite() {
+        for resolution in [
+            Resolution::MuLaw8,
+            Resolution::Linear12,
+            Resolution::Linear16,
+        ] {
+            for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                assert_eq!(quantize(resolution, x), 0.0, "{resolution:?} {x}");
+            }
+            for x in [1e5, -1e5] {
+                let y = quantize(resolution, x);
+                assert!(
+                    y.is_finite() && (y - x).abs() <= MULAW_TOP_STEP / 2.0,
+                    "{resolution:?} {x} → {y}"
+                );
+            }
+            for x in [3e5, -3e5, f32::MAX, f32::MIN] {
+                let y = quantize(resolution, x);
+                assert!(y.is_finite(), "{resolution:?} {x} → {y}");
+                assert_eq!(y, x, "{resolution:?} {x} → {y}");
+            }
         }
     }
 
@@ -399,12 +448,18 @@ mod tests {
 
     #[test]
     fn mulaw_steps_rise_one_at_a_time_through_full_scale() {
-        let mut previous = mulaw_round_trip(0.9);
-        for i in 0..20_000 {
-            let y = mulaw_round_trip(0.9 + i as f32 * 1e-5);
-            assert!(y >= previous, "{y} after {previous}");
-            assert!(y - previous <= MULAW_TOP_STEP * 1.001, "{previous} → {y}");
-            previous = y;
+        for sign in [1.0f32, -1.0] {
+            let mut previous = mulaw_round_trip(sign * 0.9);
+            for i in 0..20_000 {
+                let y = mulaw_round_trip(sign * (0.9 + i as f32 * 1e-5));
+                let delta = sign * (y - previous);
+                assert!(delta >= 0.0, "{y} after {previous} (sign {sign})");
+                assert!(
+                    delta <= MULAW_TOP_STEP * 1.001,
+                    "{previous} → {y} (sign {sign})"
+                );
+                previous = y;
+            }
         }
     }
 }

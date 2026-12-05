@@ -10,7 +10,7 @@ pub(super) struct FeedbackPath {
     feedback: Ramp,
     previous: f32,
     dc_blocker: Svf,
-    /// Holds the recording within full scale while feedback pushes it past.
+    /// Holds the fed-back signal within full scale.
     limiter: Limiter,
     /// Low-pass coefficient on the feedback signal.
     lp_coefficient: f32,
@@ -39,33 +39,34 @@ impl FeedbackPath {
         self.feedback.start(feedback, block_size);
     }
 
-    /// The sample to record for `input`, mixed with the fed-back signal.
-    /// Within full scale this is the hardware's path: the limiter holds the
-    /// sum within full scale, and at 12-bit and µ-law the soft clipper
-    /// saturates it as `feedback` rises. The input's excess past full scale
-    /// bypasses both, so it records at any level.
+    /// Sample to record for `input` mixed with limited, soft-clipped feedback.
+    /// Only the feedback branch is limited and soft-clipped, so `input` records
+    /// linearly at any level while feedback stays within full scale.
     #[inline]
     pub(super) fn record(&mut self, input: f32) -> f32 {
         let feedback = self.feedback.next();
-        let within = input.clamp(-1.0, 1.0);
-        let excess = input - within;
         let k = self.soft_limit_gain;
-        let mut s = within;
-        if k != 0.0 {
-            s += self.previous * feedback * (self.max_gain / k);
+        let fed = if k != 0.0 {
+            let limited = self
+                .limiter
+                .process_mono(self.previous * feedback * (self.max_gain / k));
+            soft_clip(limited * k) * feedback
         } else {
-            s += self.previous * feedback * feedback * self.max_gain;
-        }
-        s = self.limiter.process_mono(s);
-        if k != 0.0 {
-            s = within + (soft_clip(s * k) - within) * feedback;
-        }
-        s + excess
+            self.limiter
+                .process_mono(self.previous * feedback * feedback * self.max_gain)
+        };
+        let input = if input.is_finite() { input } else { 0.0 };
+        input + fed
     }
 
     /// Filter the played signal into the next sample's feedback.
     #[inline]
     pub(super) fn feed_back(&mut self, played: f32) {
+        let played = if played.is_finite() {
+            played.clamp(-1e15, 1e15)
+        } else {
+            0.0
+        };
         let (_, hp) = self.dc_blocker.process(played);
         self.previous += self.lp_coefficient * (hp - self.previous);
     }
@@ -102,22 +103,90 @@ mod tests {
         .map(|resolution| {
             let mut path = FeedbackPath::default();
             path.reset(48000.0, resolution, 3.0);
-            path.start_block(0.8, 12);
             path
         })
     }
 
     #[test]
-    fn within_full_scale_records_as_the_hardware() {
-        // A loud input fed back hard, so the limiter and soft clipper work.
+    fn feedback_tail_records_as_the_hardware() {
+        // Seed a loud feedback tail and drive it with zero input so the
+        // limiter and soft clipper match the hardware bit for bit.
         for mut path in paths() {
             let mut reference = path;
             for n in 0..4800 {
-                let x = (n as f32 * 0.05).sin() * 0.95;
-                let ours = path.record(x);
-                assert_eq!(ours, hardware(&mut reference, x), "sample {n}");
-                path.feed_back(ours);
-                reference.feed_back(ours);
+                if n % 12 == 0 {
+                    path.start_block(0.8, 12);
+                    reference.start_block(0.8, 12);
+                }
+                let ours = path.record(0.0);
+                let expected = hardware(&mut reference, 0.0);
+                assert_eq!(ours, expected, "sample {n}");
+                assert!(
+                    ours.is_finite() && ours.abs() <= 1.0 + 1e-6,
+                    "{ours} at {n}"
+                );
+                let played = if n < 64 {
+                    (n as f32 * 0.2).sin() * 2.0
+                } else {
+                    ours
+                };
+                path.feed_back(played);
+                reference.feed_back(played);
+            }
+        }
+    }
+
+    #[test]
+    fn input_records_linearly_at_any_level_with_feedback() {
+        for feedback in [0.0, 0.8, 1.0] {
+            for base in paths() {
+                let mut primed = base;
+                // Drive the limiter well into gain reduction first.
+                for n in 0..480 {
+                    if n % 12 == 0 {
+                        primed.start_block(feedback, 12);
+                    }
+                    primed.feed_back((n as f32 * 0.1).sin() * 3.0);
+                    primed.record(0.0);
+                }
+                for input in [-15.0, -3.0, -1.0, -0.5, 0.5, 1.0, 3.0, 15.0] {
+                    let mut with_input = primed;
+                    let mut silent = primed;
+                    let y = with_input.record(input);
+                    let fb_only = silent.record(0.0);
+                    assert!(
+                        (y - (input + fb_only)).abs() <= 1e-5,
+                        "fb {feedback}, input {input}: {y} vs {} + {fb_only}",
+                        input
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hot_feedback_stays_within_full_scale_and_settles() {
+        for mut path in paths() {
+            for n in 0..9600 {
+                if n % 12 == 0 {
+                    path.start_block(1.0, 12);
+                }
+                let x = if n < 4800 {
+                    (n as f32 * 0.05).sin() * 3.0
+                } else {
+                    0.0
+                };
+                let y = path.record(x);
+                assert!(y.is_finite(), "non-finite at {n}");
+                let fed = y - x;
+                assert!(
+                    fed.abs() <= 1.0 + 1e-5,
+                    "feedback {fed} exceeded full scale at {n}"
+                );
+                if n >= 4800 {
+                    assert!(y.abs() <= 1.0 + 1e-5, "tail {y} exceeded full scale at {n}");
+                }
+                path.feed_back(y);
             }
         }
     }

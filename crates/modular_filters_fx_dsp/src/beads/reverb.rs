@@ -1,8 +1,8 @@
 //! Beads' reverb: four input allpass diffusers into a two-delay loop, with a
-//! modulated first diffuser and slowly modulated long delays, stored at
-//! 16 bits. The hardware's delay lengths scale with the ratio of the rate
-//! the reverb runs at to the hardware's, so the reverb keeps its timing, and
-//! stretch further with its size.
+//! modulated first diffuser and slowly modulated long delays. The hardware's
+//! delay lengths scale with the ratio of the rate the reverb runs at to the
+//! hardware's, so the reverb keeps its timing, and stretch further with its
+//! size.
 
 use super::primitives::{CosineOscillator, Frame, Ramp};
 
@@ -219,6 +219,14 @@ impl Reverb {
     }
 
     pub fn process(&mut self, input: Frame, s: &ReverbSettings) -> Frame {
+        let clamp = |x: f32| {
+            if x.is_finite() {
+                x.clamp(-1e15, 1e15)
+            } else {
+                0.0
+            }
+        };
+        let input = Frame::new(clamp(input.l), clamp(input.r));
         let dry = self.dry.next();
         let wet_gain = self.wet.next();
         let send = self.send.next();
