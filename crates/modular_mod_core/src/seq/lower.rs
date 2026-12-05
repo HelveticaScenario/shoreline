@@ -2,11 +2,13 @@
 //! `$cycle` plays, plus the flat per-source metadata its highlights index.
 //!
 //! A pattern lowers in one of two domains. Pitch patterns lower straight to
-//! voltages. A scale pattern (a `.scale(...)` node, anything built on one, or
-//! an arrangement whose every section is one) lowers to [`DegreeValue`]s,
-//! each note carrying the scale it resolves through, and turns into voltages
-//! only at its root. That is what lets `.trans` add degrees after `.fast` or
-//! across an arrangement whose sections use different scales.
+//! voltages, where `.trans` shifts each V/Oct pitch by integer semitones
+//! (`1/12 V` per semitone). A scale pattern (a `.scale(...)` node, anything
+//! built on one, or an arrangement whose every section is one) lowers to
+//! [`DegreeValue`]s, each note carrying the scale it resolves through, and
+//! turns into voltages only at its root. That is what lets `.trans` add
+//! degrees after `.fast` or across an arrangement whose sections use different
+//! scales.
 //!
 //! Every wrapper (`.fast`, `.struct`, `$arrange`, …) lowers the same way in
 //! both domains; [`Domain`] supplies the parts that differ.
@@ -14,6 +16,10 @@
 use std::sync::Arc;
 
 use modular_dsp_common::scale::ScaleSpec;
+use modular_pattern::mini::{
+    ast::AtomValue,
+    convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError},
+};
 use modular_pattern::sp_combine::combine_sp;
 use modular_pattern::{Fraction, Pattern, mini};
 
@@ -110,6 +116,70 @@ trait Domain: Clone + Send + Sync + 'static {
     fn with_glide(&self, glide: f64, ease: GlideEase) -> Self;
 }
 
+/// Integer semitone offset (or rest) for `.trans(...)` on a non-scale pattern.
+#[derive(Clone, Copy, Debug)]
+enum SemitoneValue {
+    Semitones(i32),
+    Rest,
+}
+
+impl mini::FromMiniAtom for SemitoneValue {
+    fn from_atom(atom: &AtomValue) -> Result<Self, ConvertError> {
+        let n = match atom {
+            AtomValue::Number(n) => *n,
+            AtomValue::Altered { .. } => {
+                return Err(ConvertError::InvalidAtom(
+                    ALTERED_OUTSIDE_SCALE_ERR.to_string(),
+                ));
+            }
+            AtomValue::Hz(_) => {
+                return Err(ConvertError::InvalidAtom(
+                    ".trans() without .scale(...) expects integer semitone offsets, \
+                     so Hz atoms are not allowed"
+                        .into(),
+                ));
+            }
+            AtomValue::Note { .. } | AtomValue::Chord { .. } | AtomValue::Scale { .. } => {
+                return Err(ConvertError::InvalidAtom(
+                    ".trans() without .scale(...) expects integer semitone offsets, \
+                     so note names, chords and scales are not allowed"
+                        .into(),
+                ));
+            }
+            AtomValue::Truthy => {
+                return Err(ConvertError::InvalidAtom(
+                    "'x' is a structure marker with no pitch; it is only valid inside \
+                     .struct() boolean patterns"
+                        .into(),
+                ));
+            }
+        };
+        if !n.is_finite() || n.fract() != 0.0 {
+            return Err(ConvertError::InvalidAtom(format!(
+                ".trans() requires integer semitone offsets, got {n}"
+            )));
+        }
+        if n < f64::from(i32::MIN) || n > f64::from(i32::MAX) {
+            return Err(ConvertError::InvalidAtom(format!(
+                ".trans() semitone offset {n} is out of range"
+            )));
+        }
+        Ok(SemitoneValue::Semitones(n as i32))
+    }
+
+    fn combine_with_head(_head_atoms: &[AtomValue], _tail: &Self) -> Result<Self, ConvertError> {
+        Err(ConvertError::ListNotSupported)
+    }
+
+    fn rest_value() -> Option<Self> {
+        Some(SemitoneValue::Rest)
+    }
+
+    fn supports_rest() -> bool {
+        true
+    }
+}
+
 impl Domain for SeqValue {
     fn lower(source: SeqPatternSource) -> Lowered<Self> {
         if is_scaled(&source) {
@@ -128,12 +198,26 @@ impl Domain for SeqValue {
         unreachable!("a .scale(...) node is scaled, so it lowers in the degree domain")
     }
 
-    fn trans(_payload: TransPatternPayload) -> Lowered<Self> {
-        Err(
-            ".trans transposes scale degrees, so it needs a scale pattern: add .scale(...) \
-             before it"
-                .to_string(),
-        )
+    /// Shift each V/Oct pitch by `rhs` semitones (`1/12 V` per semitone),
+    /// aligned by `mode`. A note keeps its glide.
+    fn trans(payload: TransPatternPayload) -> Lowered<Self> {
+        let (lhs, mut per_source) = Self::lower(*payload.pattern)?;
+        let (rhs, rhs_meta) = parse_source::<SemitoneValue>(payload.rhs)?;
+        let rhs = rhs.offset_pattern_idx(per_source.len() as u32);
+        per_source.extend(rhs_meta);
+        let combined = combine_sp(&lhs, &rhs, payload.mode.to_rt(), |note, step| {
+            match (*note, *step) {
+                (SeqValue::Voltage { volts, glide, ease }, SemitoneValue::Semitones(semitones)) => {
+                    SeqValue::Voltage {
+                        volts: volts + f64::from(semitones) / 12.0,
+                        glide,
+                        ease,
+                    }
+                }
+                _ => SeqValue::Rest,
+            }
+        });
+        Ok((combined, per_source))
     }
 
     fn rest() -> Self {
