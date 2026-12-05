@@ -560,12 +560,14 @@ mod tests {
             (6, 8, 72_000),
             (7, 8, 84_000),
         ] {
-            let mut c = Clock::default();
-            c.params = deserialize_clock_params(serde_json::json!({
-                "tempo": 120,
-                "numerator": numerator,
-                "denominator": denominator,
-            }));
+            let mut c = Clock {
+                params: deserialize_clock_params(serde_json::json!({
+                    "tempo": 120,
+                    "numerator": numerator,
+                    "denominator": denominator,
+                })),
+                ..Clock::default()
+            };
             let _ = c.on_clock_message(&ClockMessages::Start);
             // One sample short of the bar, so the next bar's first beat is not counted.
             let beats = count_beat_triggers(&mut c, 48_000.0, bar_samples - 1);
