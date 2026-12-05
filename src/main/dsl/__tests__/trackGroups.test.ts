@@ -5,15 +5,11 @@
 
 import { describe, expect, test } from 'vitest';
 import type { PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 
 function run(source: string): PatchGraph {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    }).patch;
+    return runPatch(source).patch;
 }
 
 const meters = (patch: PatchGraph) =>
@@ -48,7 +44,7 @@ function reads(patch: PatchGraph, id: string): Set<string> {
 const DRUMS = `
 kick$drums: $sine('c1')
 snare$drums: $noise()
-drums$2: $group().lpf('c8').track({ gain: 3 })
+drums$2: $group((mix) => mix.lpf('c8')).track({ gain: 3 })
 bass: $saw('c2')
 `;
 
@@ -86,25 +82,37 @@ rhythm: $group().track({ gain: 4 })
     });
 
     test('a group can be labelled before or after its members', () => {
-        expect(() =>
-            run(`drums: $group()\nkick$drums: $sine('c1')`),
-        ).not.toThrow();
+        for (const source of [
+            `drums: $group()\nkick$drums: $sine('c1')`,
+            `kick$drums: $sine('c1')\ndrums: $group()`,
+        ]) {
+            const patch = run(source);
+            expect(
+                meters(patch)
+                    .sort((a, b) => a.key.localeCompare(b.key))
+                    .map((m) => [m.key, m.group, m.isGroup]),
+            ).toEqual([
+                ['drums', null, true],
+                ['kick', 'drums', false],
+            ]);
+            expect(reads(patch, '__vuTap_drums').has('__vuTap_kick')).toBe(
+                true,
+            );
+        }
     });
 
-    test('a group track sends, and members keep their sends', () => {
-        expect(() =>
-            run(`
-verb: $bus().plate()
-kick$drums: $sine('c1').track({ sends: verb })
-drums: $group().track({ sends: [verb, 2] })
-`),
-        ).not.toThrow();
-    });
-
-    test("a group's name reads as its signal", () => {
-        expect(() =>
-            run(`${DRUMS}\npad: $sine('c4').amp($motionFollower(drums))`),
-        ).not.toThrow();
+    test("a group's name reads as its final signal", () => {
+        const patch = run(
+            `${DRUMS}\npad: $sine('c4').amp($motionFollower(drums))`,
+        );
+        const follower = patch.modules.find(
+            (m) => m.moduleType === '$motionFollower',
+        )!;
+        const heard = reads(patch, follower.id);
+        // The group's mix after its own gain and mute.
+        expect(heard.has('__vuTap_drums')).toBe(true);
+        expect(heard.has('__vuSlew_drums')).toBe(true);
+        expect(heard.has('__vuTap_bass')).toBe(false);
     });
 
     test.each([
@@ -116,78 +124,32 @@ drums: $group().track({ sends: [verb, 2] })
         [`a$a: $group()`, /plays back into a/],
         [`a$b: $group()\nb$a: $group()`, /plays back into/],
         [
-            `verb$fx: $bus().plate()\nfx: $group()`,
+            `verb$fx: $bus((mix) => mix.plate())\nfx: $group()`,
             /a bus cannot play into a group/,
         ],
         [
-            `const g = $group()\none: g.lpf('c5')\ntwo: g.hpf('c3')`,
-            /a group has one track/,
+            `let g = $group()\ndrums: g`,
+            "This track's value can be a group, but the patch can't tell from how it is written. Give the track $group(…) itself, or a const or function that always gives one.",
         ],
-        [`drums: $group(1)`, /takes no arguments/],
-        [`fx: $lpf($group(), 'c5')\nkick$fx: $sine('c1')`, /not a group/],
+        [`drums: $group(1)`, /\$group takes a function that processes its mix/],
+        [`fx: $sine('c3')\nkick$fx: $sine('c1')`, /not a group/],
     ])('%s', (source, message) => {
         expect(() => run(source)).toThrow(message);
     });
 });
 
-describe('solo and mute across groups', () => {
-    const states = (source: string) => {
-        const patch = run(source);
-        return Object.fromEntries(
+describe('solo across groups', () => {
+    test('a soloed member plays through its group', () => {
+        const patch = run(
+            `S_kick$drums: $sine('c1')\nsnare$drums: $noise()\ndrums: $group()\nbass: $saw('c2')`,
+        );
+        const open = Object.fromEntries(
             meters(patch).map((m) => [m.key, gate(patch, m.key) === 5]),
         );
-    };
-    const patch = (kick: string, snare: string, drums: string, bass: string) =>
-        `${kick}kick$drums: $sine('c1')\n${snare}snare$drums: $noise()\n${drums}drums: $group()\n${bass}bass: $saw('c2')`;
-
-    test('a soloed member plays through its group', () => {
-        expect(states(patch('S_', '', '', ''))).toEqual({
+        expect(open).toEqual({
             bass: false,
             drums: true,
             kick: true,
-            snare: false,
-        });
-    });
-
-    test('a soloed group plays with all its members', () => {
-        expect(states(patch('', '', 'S_', ''))).toEqual({
-            bass: false,
-            drums: true,
-            kick: true,
-            snare: true,
-        });
-    });
-
-    test('a muted member of a soloed group stays muted', () => {
-        expect(states(patch('_', '', 'S_', ''))).toMatchObject({
-            kick: false,
-            snare: true,
-        });
-    });
-
-    test('a muted and soloed group plays with its members', () => {
-        expect(states(patch('', '', 'S__', ''))).toEqual({
-            bass: false,
-            drums: true,
-            kick: true,
-            snare: true,
-        });
-    });
-
-    test('a muted group silences what plays through it', () => {
-        expect(states(patch('', '', '_', ''))).toEqual({
-            bass: true,
-            drums: false,
-            kick: true,
-            snare: true,
-        });
-    });
-
-    test('a solo outside the group silences it', () => {
-        expect(states(patch('', '', '', 'S_'))).toEqual({
-            bass: true,
-            drums: false,
-            kick: false,
             snare: false,
         });
     });

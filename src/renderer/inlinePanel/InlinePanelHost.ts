@@ -6,45 +6,52 @@
  */
 import type { editor } from 'monaco-editor';
 
-import type { CodeStyle } from '../dsl/listEdits';
-import { type WritablePanel, cancelTimers } from './codeWriter';
+import type { CodeStyle } from '@shoreline/lang';
+import {
+    cancelFrames,
+    type PanelContext,
+    type PanelWriter,
+    type WritablePanel,
+} from './codeWriter';
+import type { SetModuleParam } from '../electronAPI';
 import { LivePoller } from './livePoller';
 import {
-    type PanelDef,
     type PanelSetup,
+    createPanelSetup,
     disposeAnchors,
     previousModuleId,
 } from './panelSetup';
+import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { type ZoneStyle, removeZone, sizeZones, syncZones } from './zoneHost';
 
-export interface HostedPanel extends WritablePanel {
-    def: PanelDef;
-}
-
 export interface InlinePanelHostDeps {
-    setModuleParam: (
-        moduleId: string,
-        moduleType: string,
-        params: unknown,
-    ) => Promise<unknown>;
+    setModuleParam: SetModuleParam;
     getModuleStates: () => Promise<Record<string, unknown>>;
 }
 
+/** What sets one kind of panel apart. */
+interface HostedKind<P extends WritablePanel> {
+    zone: ZoneStyle;
+    writer: Pick<PanelWriter<P, never>, 'flush'>;
+    /** The param that holds the panel's list. */
+    listKey: keyof P['params'];
+    defsOf(result: DSLExecuteResult): P['def'][] | undefined;
+}
+
 export abstract class InlinePanelHost<
-    P extends HostedPanel,
-    S extends PanelSetup<P['def'], unknown>,
-> {
+    P extends WritablePanel,
+> implements PanelContext<P> {
     protected readonly panels = new Map<string, P>();
-    protected editSeq = 0;
+    private editSeq = 0;
     private editorSubs: { dispose(): void }[] = [];
     private readonly livePoller: LivePoller;
     editor: editor.IStandaloneCodeEditor | null = null;
-    setup: S | null = null;
+    setup: PanelSetup<P> | null = null;
     codeStyle: CodeStyle | null = null;
 
     constructor(
         private readonly hostDeps: InlinePanelHostDeps,
-        private readonly zoneStyle: ZoneStyle,
+        private readonly kind: HostedKind<P>,
     ) {
         this.livePoller = new LivePoller(hostDeps.getModuleStates, (states) =>
             this.onModuleStates(states),
@@ -59,18 +66,11 @@ export abstract class InlinePanelHost<
 
     abstract render(panel: P): void;
 
-    /** Write a panel's pending code now and close its undo step. */
-    protected abstract flushPanel(panel: P): void;
-
     /** A panel for a def no committed panel carries over to. */
     protected abstract newPanel(def: P['def']): P;
 
-    setModuleParam(
-        moduleId: string,
-        moduleType: string,
-        params: unknown,
-    ): Promise<unknown> {
-        return this.hostDeps.setModuleParam(moduleId, moduleType, params);
+    get setModuleParam(): SetModuleParam {
+        return this.hostDeps.setModuleParam;
     }
 
     nextEditSeq(): number {
@@ -119,9 +119,23 @@ export abstract class InlinePanelHost<
 
     private settlePanels(): void {
         for (const panel of this.panels.values()) {
-            this.flushPanel(panel);
-            cancelTimers(panel);
+            this.kind.writer.flush(this, panel, true);
+            cancelFrames(panel);
         }
+    }
+
+    /** Build the panels of a submitted patch run, to commit when it applies. */
+    stage(
+        result: DSLExecuteResult,
+        editorInstance: editor.IStandaloneCodeEditor | null,
+    ): PanelSetup<P> {
+        return createPanelSetup<P>(
+            result,
+            this.kind.defsOf(result) ?? [],
+            editorInstance,
+            this.editSeq,
+            this.kind.listKey,
+        );
     }
 
     /**
@@ -130,12 +144,12 @@ export abstract class InlinePanelHost<
      * instance, or is new, and `reconcile` fits it to the def's params.
      */
     protected commitPanels(
-        setup: S,
+        setup: PanelSetup<P>,
         reconcile: (
             panel: P,
-            def: S['defs'][number],
+            def: P['def'],
             index: number,
-            params: NonNullable<ReturnType<S['params']['get']>>,
+            params: P['params'],
         ) => void,
     ): void {
         this.settlePanels();
@@ -158,18 +172,16 @@ export abstract class InlinePanelHost<
                 previous.delete(prevId);
             }
             const panel = prev ?? this.newPanel(def);
-            reconcile(
-                panel,
-                def,
-                index,
-                params as NonNullable<ReturnType<S['params']['get']>>,
-            );
+            reconcile(panel, def, index, params);
             next.set(def.key, panel);
         });
         this.replacePanels(next, previous.values());
+        this.syncZones();
+        this.updateLivePolling();
+        this.renderAll();
     }
 
-    protected syncZones(): void {
+    private syncZones(): void {
         if (!this.editor) {
             return;
         }
@@ -177,7 +189,7 @@ export abstract class InlinePanelHost<
             this.editor,
             this.setup,
             this.panels.values(),
-            this.zoneStyle,
+            this.kind.zone,
         );
         if (added === null) {
             return;
@@ -213,6 +225,14 @@ export abstract class InlinePanelHost<
         if (this.panels.get(panel.def.key) === panel) {
             action();
         }
+    }
+
+    /** Change what a panel shows, while it is still committed. */
+    protected show(panel: P, changes: Partial<P>): void {
+        this.ifCurrent(panel, () => {
+            Object.assign(panel, changes);
+            this.render(panel);
+        });
     }
 
     protected renderAll(): void {

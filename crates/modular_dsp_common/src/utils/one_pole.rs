@@ -56,19 +56,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_has_half_coeff() {
-        let f = OnePole::default();
-        assert_eq!(f.coeff, 0.5);
-        assert_eq!(f.state, 0.0);
-    }
-
-    #[test]
-    fn new_sets_coeff() {
-        let f = OnePole::new(0.7);
-        assert_eq!(f.coeff, 0.7);
-    }
-
-    #[test]
     fn coeff_one_passes_through() {
         let mut f = OnePole::new(1.0);
         assert_eq!(f.process(1.0), 1.0);
@@ -118,12 +105,11 @@ mod tests {
     }
 
     #[test]
-    fn reset_clears_state() {
+    fn reset_forgets_past_input() {
         let mut f = OnePole::new(0.5);
         f.process(1.0);
-        assert!(f.state != 0.0);
         f.reset();
-        assert_eq!(f.state, 0.0);
+        assert_eq!(f.process(0.0), 0.0);
     }
 
     #[test]

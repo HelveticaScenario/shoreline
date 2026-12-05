@@ -1,3 +1,5 @@
+import type { PatchLocation } from '@shoreline/lang';
+
 /**
  * How a video module input reads its value. Every signal is an RGBA color per
  * pixel: an `rgba` input takes it whole, and a `number` input takes its luma.
@@ -72,8 +74,7 @@ export interface VideoPreviewSite {
     /** Position among the shader's previews; frames carry the same index. */
     index: number;
     view: VideoPreviewView;
-    /** The call site, as V8 reports it: 1-based, with line-1 columns shifted. */
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /** A value the video renderer writes to a backing audio module. */

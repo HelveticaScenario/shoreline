@@ -5,16 +5,10 @@
  * Shared between main and renderer processes.
  */
 
+import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
 import type { CursorStyle } from './cursorStyle';
-import type { ModuleChannelsRecord } from './dsl/channels';
-import type { OutputResolutionRecord } from './dsl/outputResolutionRule';
-import type { SignalSite, SignalSiteTables } from './dsl/signalSites';
-import type {
-    LocalRefactor,
-    LocalRefactorEdits,
-    RefactorStyle,
-} from './dsl/localRefactors';
+import type { LanguageStatus } from './languageTooling';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
 import type {
@@ -32,7 +26,6 @@ import type {
     Synthesizer,
     TransportSnapshot,
 } from '@modular/core';
-import type { SyxFileVoices } from './dx7Voice';
 import type schemas from '@modular/core/schemas.json';
 import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
@@ -83,6 +76,8 @@ export interface PrettierConfig {
     semi?: boolean;
     tabWidth?: number;
     printWidth?: number;
+    bracketSpacing?: boolean;
+    useTabs?: boolean;
     /** Keep `.wet()` on the line of the effect it mixes. */
     wetOnSameLine?: boolean;
     [key: string]: unknown;
@@ -205,60 +200,41 @@ export interface WhatsNewInfo {
     releaseNotes: ReleaseNotes[];
 }
 
-export interface UpdatePatchResult {
-    errors: ApplyPatchError[];
-    appliedPatch: PatchGraph;
-    moduleIdRemap: Record<string, string>;
-    /** Unique ID assigned to this patch update, used for deferred UI updates */
-    updateId: number;
-}
-
-/**
- * Source location for mapping validation errors back to DSL code.
- */
-export interface SourceLocationInfo {
-    /** 1-based line number in the DSL source */
-    line: number;
-    /** 1-based column number in the DSL source */
-    column: number;
+/** Where the patch builds a module, for errors about it. */
+export interface SourceLocationInfo extends PatchLocation {
     /** Whether the module ID was explicitly set by the user */
     idIsExplicit: boolean;
 }
 
-/**
- * Result from DSL execution in main process
- */
-/**
- * Serialized form of a ResolvedInterpolation for IPC transfer.
- */
-export interface SerializedResolvedInterpolation {
-    evaluatedStart: number;
-    evaluatedLength: number;
-    constLiteralSpan: { start: number; end: number };
-    nestedResolutions?: SerializedResolvedInterpolation[];
+export interface DslExecuteRequest {
+    source: string;
+    sourceId?: string;
+    trigger?: QueuedTrigger;
+    uri?: string;
+    /** The editor model's version. */
+    version?: number;
 }
 
 export interface DSLExecuteResult {
     success: boolean;
+    /** The run gave way to a newer one, a stop or another workspace. */
+    cancelled?: true;
     errors?: ApplyPatchError[];
     appliedPatch?: PatchGraph;
     moduleIdRemap?: Record<string, string>;
     errorMessage?: string;
     /** Map from module ID to source location for error reporting */
     sourceLocationMap?: Record<string, SourceLocationInfo>;
-    /** Interpolation resolutions for template literal const redirects (serialized Map) */
-    interpolationResolutions?: Record<
-        string,
-        SerializedResolvedInterpolation[]
-    >;
+    /** The named values of each template, by the template's `start:end`. */
+    interpolationResolutions?: Record<string, ResolvedInterpolation[]>;
     /** Slider definitions created by $slider() DSL function calls */
     sliders?: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
     buttons?: ButtonDefinition[];
     /** Unique ID assigned to this patch update, used for deferred UI updates */
     updateId?: number;
-    /** Full call expression spans for DSL methods, keyed by "line:column" */
-    callSiteSpans?: Record<string, { startLine: number; endLine: number }>;
+    /** The line each call ends on, by the offset of its `PatchLocation`. */
+    callEndLines?: Record<number, number>;
     /** Inline panels of the EQs showing one */
     eqPanels?: EqPanelDef[];
     /** One piano roll per `.pianoroll()` call */
@@ -267,10 +243,6 @@ export interface DSLExecuteResult {
     keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
-    /** Every contextual output choice made while the script ran */
-    outputResolutions?: OutputResolutionRecord[];
-    /** The channels of every module the script built from a file */
-    moduleChannels?: ModuleChannelsRecord[];
 }
 
 /**
@@ -379,22 +351,17 @@ export const IPC_CHANNELS = {
 
     // DSL operations
     DSL_EXECUTE: 'modular:dsl:execute',
-    GET_DSL_LIB_SOURCE: 'modular:dsl:get-lib-source',
-    GET_SIGNAL_SITE_TABLES: 'modular:dsl:get-signal-site-tables',
 
     // Language server
-    LANGUAGE_SERVICE_REFACTORS: 'modular:language-service:refactors',
-    LANGUAGE_SERVICE_REFACTOR_EDITS: 'modular:language-service:refactor-edits',
-    LANGUAGE_SERVICE_TRACK_KINDS: 'modular:language-service:track-kinds',
-    LANGUAGE_SERVICE_SIGNAL_SITES: 'modular:language-service:signal-sites',
-    LANGUAGE_SERVICE_ASSET_KIND: 'modular:language-service:asset-kind',
+    LANGUAGE_STATUS: 'modular:language:status',
+    LANGUAGE_RETRY: 'modular:language:retry',
+    LANGUAGE_PATCH_CLOSED: 'modular:language:patch-closed',
 
     // Synthesizer operations
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
     SYNTH_GET_CHANNELS: 'modular:synth:get-channels',
     SYNTH_GET_SCOPES: 'modular:synth:get-scopes',
     SYNTH_GET_VU_METERS: 'modular:synth:get-vu-meters',
-    SYNTH_UPDATE_PATCH: 'modular:synth:update-patch',
     SYNTH_START_RECORDING: 'modular:synth:start-recording',
     SYNTH_STOP_RECORDING: 'modular:synth:stop-recording',
     SYNTH_IS_RECORDING: 'modular:synth:is-recording',
@@ -428,7 +395,6 @@ export const IPC_CHANNELS = {
     AUDIO_DEVICE_NOTICE: 'modular:audio:device-notice',
 
     // MIDI device operations
-    MIDI_LIST_INPUTS: 'modular:midi:list-inputs',
     MIDI_GET_INPUT: 'modular:midi:get-input',
     MIDI_SET_INPUT: 'modular:midi:set-input',
     MIDI_TRY_RECONNECT: 'modular:midi:try-reconnect',
@@ -438,7 +404,6 @@ export const IPC_CHANNELS = {
     FS_GET_WORKSPACE: 'modular:fs:get-workspace',
     FS_LIST_FILES: 'modular:fs:list-files',
     FS_TREE_ON_CHANGE: 'modular:fs:tree-on-change',
-    FS_LIST_SYX_VOICES: 'modular:fs:list-syx-voices',
     FS_READ_FILE: 'modular:fs:read-file',
     FS_WRITE_FILE: 'modular:fs:write-file',
     FS_RENAME_FILE: 'modular:fs:rename-file',
@@ -528,44 +493,13 @@ export interface IPCHandlers {
 
     // DSL operations
     [IPC_CHANNELS.DSL_EXECUTE]: (
-        source: string,
-        sourceId?: string,
-        trigger?: QueuedTrigger,
-    ) => DSLExecuteResult;
-    [IPC_CHANNELS.GET_DSL_LIB_SOURCE]: () => string;
-    [IPC_CHANNELS.GET_SIGNAL_SITE_TABLES]: () => SignalSiteTables;
-
-    // Language server
-    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]: (
-        text: string,
-        start: number,
-        end: number,
-        invoked: boolean,
-    ) => LocalRefactor[];
-    [IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]: (
-        text: string,
-        start: number,
-        end: number,
-        refactor: string,
-        action: string,
-        style: RefactorStyle,
-    ) => LocalRefactorEdits | null;
-    /** Asked of the server document at `uri` once the server has its text. */
-    [IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]: (
-        uri: string,
-        names: string[],
-    ) => Promise<TrackKinds>;
-    /** The signal sites of the server document at `uri`, as it has it. */
-    /** The signal sites of the patch `text`, open in the server at `uri`. */
-    [IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]: (
-        uri: string,
-        text: string,
-    ) => Promise<SignalSite[]>;
-    /** The kind of file the string literal at `offset` in the patch names. */
-    [IPC_CHANNELS.LANGUAGE_SERVICE_ASSET_KIND]: (
-        text: string,
-        offset: number,
-    ) => AssetKind | null;
+        request: DslExecuteRequest,
+    ) => Promise<DSLExecuteResult>;
+    /** Starts the language server or its type checker after either stopped. */
+    [IPC_CHANNELS.LANGUAGE_RETRY]: () => void;
+    /** The editor model at `uri`, which patches ran from, is gone. */
+    [IPC_CHANNELS.LANGUAGE_PATCH_CLOSED]: (uri: string) => void;
+    [IPC_CHANNELS.LANGUAGE_STATUS]: (status: LanguageStatus) => void;
 
     // Synthesizer operations
     [IPC_CHANNELS.SYNTH_GET_SAMPLE_RATE]: typeof Synthesizer.prototype.sampleRate;
@@ -575,12 +509,6 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SYNTH_GET_SCOPES]: typeof Synthesizer.prototype.getScopes;
 
     [IPC_CHANNELS.SYNTH_GET_VU_METERS]: typeof Synthesizer.prototype.getVuMeters;
-
-    [IPC_CHANNELS.SYNTH_UPDATE_PATCH]: (
-        patch: PatchGraph,
-        sourceId?: string,
-        trigger?: QueuedTrigger,
-    ) => UpdatePatchResult;
 
     [IPC_CHANNELS.SYNTH_START_RECORDING]: typeof Synthesizer.prototype.startRecording;
 
@@ -632,7 +560,6 @@ export interface IPCHandlers {
     [IPC_CHANNELS.AUDIO_DEVICE_NOTICE]: (notice: AudioDeviceNotice) => void;
 
     // MIDI device operations
-    [IPC_CHANNELS.MIDI_LIST_INPUTS]: typeof Synthesizer.prototype.listMidiInputs;
     [IPC_CHANNELS.MIDI_GET_INPUT]: typeof Synthesizer.prototype.getMidiInputName;
     [IPC_CHANNELS.MIDI_SET_INPUT]: typeof Synthesizer.prototype.setMidiInput;
     [IPC_CHANNELS.MIDI_TRY_RECONNECT]: typeof Synthesizer.prototype.tryReconnectMidi;
@@ -642,8 +569,6 @@ export interface IPCHandlers {
     [IPC_CHANNELS.FS_GET_WORKSPACE]: () => WorkspaceFolder | null;
     [IPC_CHANNELS.FS_LIST_FILES]: () => FileTreeEntry[];
     [IPC_CHANNELS.FS_TREE_ON_CHANGE]: () => void;
-    /** The voice names of each readable `.syx` file among the workspace paths. */
-    [IPC_CHANNELS.FS_LIST_SYX_VOICES]: (paths: string[]) => SyxFileVoices[];
     [IPC_CHANNELS.FS_READ_FILE]: (filePath: string) => string;
     /**
      * With `expectedDiskContent`, the write is refused with a `conflict`
@@ -765,24 +690,10 @@ export type Promisify<T> = T extends (...args: any[]) => Promise<any>
       ? (...args: P) => Promise<R>
       : never;
 
-/** Where the language server's documents live; null when the editor does not use it. */
-export interface LanguageServerInfo {
-    /** `file://` URI of the directory virtual buffers live in. */
-    buffersUri: string;
-    /** `file://` URI of the DSL's declarations. */
-    libUri: string;
-}
-
-/** Sent to start a server for the renderer's language client; the reply on
- *  the same channel carries its port. */
+/** Sent to connect the renderer's language client to `shoreline-lsp`; the
+ *  reply on the same channel carries its transferred MessagePort. */
 export const LANGUAGE_SERVER_CONNECT_CHANNEL =
     'modular:language-server:connect';
 
 /** The `type` of the window message carrying the language server's port. */
 export const LANGUAGE_SERVER_PORT_MESSAGE = 'modular:language-server-port';
-
-/** What each track of a patch is bound as, and which track names a global has. */
-export interface TrackKinds {
-    kinds: Record<string, 'group' | 'bus' | 'track' | 'unknown'>;
-    taken: string[];
-}

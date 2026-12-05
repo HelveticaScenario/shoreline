@@ -4,15 +4,14 @@
  * list becomes the shared form). Like section adds and removes, they change
  * the engine only once the code holds the change.
  */
-import { computeEqLaneEdit, type EqLaneOp } from './eqLaneEdit';
-import { applyEdit, flushCode, sendEngineNow } from './eqCodeWriter';
+import { computeEqLaneEdit, type EqLaneOp } from '@shoreline/lang';
+import { indexAfterRemoval } from '../inlinePanel/codeWriter';
+import { eqWriter } from './eqCodeWriter';
 import { MAX_EQ_LANE_LISTS } from './eqMath';
 import { isPerLane, sectionLists } from './eqPanelModel';
-import { editable } from '../inlinePanel/codeWriter';
-import { markStructure } from './eqPanelOps';
 import {
-    type CodeGhost,
     type EqPanelContext,
+    moveGhosts,
     type PanelRuntime,
     parseSectionKey,
     sectionKey,
@@ -26,21 +25,35 @@ export function selectLane(
     if (list === panel.lane || list >= sectionLists(panel.params).length) {
         return;
     }
-    flushCode(ctx, panel, true);
-    panel.lane = list;
-    panel.selected = null;
-    panel.spectrum.reset();
+    eqWriter.flush(ctx, panel, true);
+    showLane(panel, list);
     ctx.render(panel);
 }
 
-function applyLaneOp(
+function showLane(panel: PanelRuntime, list: number): void {
+    panel.lane = list;
+    panel.selected = null;
+    panel.spectrum.reset();
+}
+
+function structural(
     ctx: EqPanelContext,
     panel: PanelRuntime,
-    listCount: number,
     op: EqLaneOp,
-): boolean {
-    return applyEdit(ctx, panel, (source, anchor, layout) =>
-        computeEqLaneEdit(source, anchor, listCount, op, layout),
+    apply: () => void,
+): void {
+    const listCount = isPerLane(panel.params)
+        ? sectionLists(panel.params).length
+        : 0;
+    eqWriter.structural(
+        ctx,
+        panel,
+        (source, anchor, layout) =>
+            computeEqLaneEdit(source, anchor, listCount, op, layout),
+        () => {
+            apply();
+            panel.live = null;
+        },
     );
 }
 
@@ -55,34 +68,21 @@ export function addLane(ctx: EqPanelContext, panel: PanelRuntime): void {
     if (lists.length >= MAX_EQ_LANE_LISTS) {
         return;
     }
-    flushCode(ctx, panel, false);
     const from = perLane ? panel.lane : 0;
-    if (
-        editable(ctx, panel) &&
-        !applyLaneOp(
-            ctx,
-            panel,
-            perLane ? lists.length : 0,
-            perLane ? { from, kind: 'addLane' } : { kind: 'split' },
-        )
-    ) {
-        ctx.render(panel);
-        return;
-    }
-    const copy = structuredClone(lists[from]);
-    panel.params.sections = perLane ? [...lists, copy] : [lists[0], copy];
-    const added = sectionLists(panel.params).length - 1;
-    for (const [key, g] of [...panel.ghosts]) {
-        const at = parseSectionKey(key);
-        if (at.list === from) {
-            panel.ghosts.set(sectionKey(added, at.index), { ...g });
+    const op: EqLaneOp = perLane
+        ? { from, kind: 'addLane' }
+        : { kind: 'split' };
+    structural(ctx, panel, op, () => {
+        const added = lists.length;
+        panel.params.sections = [...lists, structuredClone(lists[from])];
+        for (const [key, g] of [...panel.ghosts]) {
+            const at = parseSectionKey(key);
+            if (at.list === from) {
+                panel.ghosts.set(sectionKey(added, at.index), { ...g });
+            }
         }
-    }
-    panel.live = null;
-    markStructure(ctx, panel);
-    selectLane(ctx, panel, added);
-    sendEngineNow(ctx, panel);
-    ctx.render(panel);
+        showLane(panel, added);
+    });
 }
 
 /** Remove lane list `list`; a single remaining list becomes shared. */
@@ -95,38 +95,19 @@ export function removeLane(
     if (!isPerLane(panel.params) || list < 0 || list >= lists.length) {
         return;
     }
-    flushCode(ctx, panel, false);
-    if (
-        editable(ctx, panel) &&
-        !applyLaneOp(ctx, panel, lists.length, {
-            index: list,
-            kind: 'removeLane',
-        })
-    ) {
-        ctx.render(panel);
-        return;
-    }
-    const rest = lists.filter((_, l) => l !== list);
-    panel.params.sections = rest.length === 1 ? rest[0] : rest;
-    const ghosts = new Map<string, CodeGhost>();
-    for (const [key, g] of panel.ghosts) {
-        const at = parseSectionKey(key);
-        if (at.list !== list) {
-            ghosts.set(
-                sectionKey(at.list > list ? at.list - 1 : at.list, at.index),
-                g,
-            );
-        }
-    }
-    panel.ghosts = ghosts;
-    panel.live = null;
-    panel.lane = Math.min(
-        panel.lane > list ? panel.lane - 1 : panel.lane,
-        rest.length - 1,
-    );
-    panel.selected = null;
-    panel.spectrum.reset();
-    markStructure(ctx, panel);
-    sendEngineNow(ctx, panel);
-    ctx.render(panel);
+    structural(ctx, panel, { index: list, kind: 'removeLane' }, () => {
+        const rest = lists.filter((_, l) => l !== list);
+        panel.params.sections = rest.length === 1 ? rest[0] : rest;
+        moveGhosts(panel, (at, index) => {
+            const kept = indexAfterRemoval(at, list);
+            return kept === null ? null : [kept, index];
+        });
+        showLane(
+            panel,
+            Math.min(
+                panel.lane > list ? panel.lane - 1 : panel.lane,
+                rest.length - 1,
+            ),
+        );
+    });
 }

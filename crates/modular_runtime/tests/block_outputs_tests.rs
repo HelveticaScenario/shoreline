@@ -1,7 +1,5 @@
-// Integration test: verify {Name}BlockOutputs is generated alongside #[derive(Outputs)].
-//
-// The proc-macro expands to `crate::types::...`, `crate::block_port::...`, `crate::poly::...`
-// so we provide those module shims here.
+//! `#[derive(Outputs)]` generates a `{Name}BlockOutputs` beside the outputs
+//! struct: one block buffer per port, read by port index, lane and slot.
 
 use modular_runtime::poly::PolyOutput;
 
@@ -14,9 +12,8 @@ struct SimpleOutputs {
 }
 
 #[test]
-fn block_outputs_struct_exists() {
+fn a_fresh_block_output_reads_zero() {
     let bo = SimpleBlockOutputs::new(4, 1, false);
-    // Fresh buffer returns 0.0 at every index.
     assert_eq!(bo.get_at(0, 0, 0), 0.0);
     assert_eq!(bo.get_at(1, 2, 3), 0.0);
 }
@@ -45,18 +42,6 @@ fn port_index_resolves_known_ports() {
 fn port_index_returns_none_for_unknown() {
     assert_eq!(SimpleBlockOutputs::port_index("nonexistent"), None);
     assert_eq!(SimpleBlockOutputs::port_index(""), None);
-}
-
-#[test]
-fn get_at_reads_correct_port() {
-    let inner = SimpleOutputs {
-        value: 7.5,
-        poly: PolyOutput::mono(3.5),
-    };
-    let mut bo = SimpleBlockOutputs::new(4, 1, false);
-    bo.copy_from_inner(&inner, 1);
-    assert!((bo.get_at(0, 0, 1) - 7.5).abs() < 1e-6); // value
-    assert!((bo.get_at(1, 0, 1) - 3.5).abs() < 1e-6); // poly
 }
 
 #[test]

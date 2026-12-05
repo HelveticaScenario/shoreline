@@ -1,13 +1,5 @@
-import {
-    type KeyboardEvent,
-    type PointerEvent,
-    useEffect,
-    useRef,
-    useState,
-} from 'react';
+import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import './Sash.css';
-
-const KEYBOARD_STEP = 16;
 
 interface SashProps {
     /** The id of the panel this sash sizes, measured for its drawn size. */
@@ -17,7 +9,7 @@ interface SashProps {
     /** The pointer direction along the axis that grows the panel. */
     grow: 1 | -1;
     min: number;
-    /** The largest size the layout allows, read at each use; keep it stable. */
+    /** The largest size the layout allows, read at each use. */
     max: () => number;
     label: string;
     className: string;
@@ -41,7 +33,6 @@ export function Sash({
 }: SashProps) {
     const drag = useRef<{ start: number; startSize: number } | null>(null);
     const [dragging, setDragging] = useState(false);
-    const [rendered, setRendered] = useState<{ now: number; max: number }>();
 
     const clamp = (size: number) =>
         Math.round(Math.min(Math.max(size, min), Math.max(min, max())));
@@ -52,27 +43,6 @@ export function Sash({
         if (!rect) return min;
         return axis === 'x' ? rect.width : rect.height;
     };
-
-    useEffect(() => {
-        const panel = document.getElementById(panelId);
-        if (!panel) return;
-        const measure = () => {
-            const rect = panel.getBoundingClientRect();
-            setRendered({
-                now: Math.round(axis === 'x' ? rect.width : rect.height),
-                max: Math.max(min, max()),
-            });
-        };
-        const observer = new ResizeObserver(measure);
-        observer.observe(panel);
-        // The largest size can follow the container as well as the window.
-        if (panel.parentElement) observer.observe(panel.parentElement);
-        window.addEventListener('resize', measure);
-        return () => {
-            observer.disconnect();
-            window.removeEventListener('resize', measure);
-        };
-    }, [panelId, axis, min, max]);
 
     // The cursor and selection lock live on the body so they hold while the
     // pointer is over the editor during the drag.
@@ -114,40 +84,17 @@ export function Sash({
         setDragging(false);
     };
 
-    const [decrease, increase] =
-        axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-
-    const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        const step = e.shiftKey ? KEYBOARD_STEP * 4 : KEYBOARD_STEP;
-        if (e.key === decrease || e.key === increase) {
-            const direction = e.key === decrease ? -1 : 1;
-            resize(clamp(renderedSize() + step * direction * grow));
-        } else if (e.key === 'Home') {
-            resize(min);
-        } else if (e.key === 'End') {
-            resize(clamp(Infinity));
-        } else {
-            return;
-        }
-        e.preventDefault();
-    };
-
     return (
         <div
             role="separator"
             aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
             aria-controls={panelId}
             aria-label={label}
-            aria-valuemin={min}
-            aria-valuemax={rendered?.max}
-            aria-valuenow={rendered?.now}
-            tabIndex={0}
             className={`app-sash ${axis} ${className} ${dragging ? 'active' : ''}`}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onLostPointerCapture={endDrag}
             onDoubleClick={() => onSizeChange(null)}
-            onKeyDown={onKeyDown}
         />
     );
 }

@@ -22,7 +22,7 @@ import {
     type DocContent,
     type ReferenceEntry,
 } from '../src/shared/dsl/referenceDocs';
-import { requote } from '../src/renderer/dsl/requote';
+import { requote } from '../src/lang/requote';
 import {
     processSchemas,
     qualifiesForChain,
@@ -180,10 +180,21 @@ function expectedMetas(module: Schema): string[] {
 
 /** Globals with type params, e.g. `$cartesian<A extends unknown[][]>`. */
 const GENERIC = new Set(
-    GLOBAL_ENTRIES.filter((_, i) =>
-        /^[^(]*</.test(GLOBALS[i].declarations[0]),
-    ).map((g) => g.name),
+    GLOBALS.filter((fn) => /^[^(]*</.test(fn.declarations[0])).map(
+        (fn) => functionToReferenceEntry(fn).name,
+    ),
 );
+
+/** Globals that are values, which a card names without a call. */
+const VALUES = new Set(
+    GLOBAL_ENTRIES.filter((g) => g.signature === g.name).map((g) => g.name),
+);
+
+/** The text of `name`'s card heading, from its start. */
+function headingOf(name: string): RegExp {
+    const escaped = name.replace(/[.$]/g, '\\$&');
+    return new RegExp(VALUES.has(name) ? `^${escaped}$` : `^${escaped}\\(`);
+}
 
 /** Each `meta` among `docs`, as `(meta)`. */
 const metasOf = (docs: { meta?: string }[]): string[] =>
@@ -449,7 +460,7 @@ test.describe('docs render', () => {
                         .locator('.module-card')
                         .filter({
                             has: window.locator('h3 code', {
-                                hasText: `${spec.name}(`,
+                                hasText: headingOf(spec.name),
                             }),
                         })
                         .first();

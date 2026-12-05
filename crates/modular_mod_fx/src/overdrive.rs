@@ -388,6 +388,38 @@ mod tests {
         );
     }
 
+    /// The highest and lowest output for a 1 V, 480 Hz sine at drive 1,
+    /// once the filters settle.
+    fn sine_peaks(mode: OverdriveMode) -> (f32, f32) {
+        let mut od = make(default_params(0.0, 1.0, mode));
+        let (mut max, mut min) = (f32::NEG_INFINITY, f32::INFINITY);
+        for n in 0..6000 {
+            let x = (2.0 * PI * 0.01 * n as f32).sin();
+            od.params.input = PolySignal::mono(Signal::Volts(x));
+            od.update(48000.0);
+            if n >= 2000 {
+                let y = od.outputs.sample.get(0);
+                max = max.max(y);
+                min = min.min(y);
+            }
+        }
+        (max, min)
+    }
+
+    #[test]
+    fn each_mode_shapes_the_peaks_its_own_way() {
+        // At drive 1 a 1 V sine reaches 1.44 at the saturator: tanh rounds it
+        // to 0.89, a hard clip flattens it at 1, and asym squashes the
+        // negative half to 0.85 tanh(0.7 x) = 0.65.
+        let soft = sine_peaks(OverdriveMode::Soft);
+        let hard = sine_peaks(OverdriveMode::Hard);
+        let asym = sine_peaks(OverdriveMode::Asym);
+        let near = |v: f32, want: f32| (v - want).abs() < 0.1;
+        assert!(near(soft.0, 4.47) && near(-soft.1, 4.47), "soft {soft:?}");
+        assert!(near(hard.0, 5.0) && near(-hard.1, 5.0), "hard {hard:?}");
+        assert!(near(asym.0, 4.47) && near(-asym.1, 3.26), "asym {asym:?}");
+    }
+
     #[test]
     fn high_drive_increases_ac_output_magnitude() {
         // Same AC input through different drives — higher drive should yield

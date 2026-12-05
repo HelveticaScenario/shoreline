@@ -1,10 +1,12 @@
+import {
+    controlKey,
+    type ControlName,
+    type ResolvedControls,
+    type StaticButton,
+    type StaticSlider,
+} from '@shoreline/lang';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
-import type {
-    ResolvedControls,
-    StaticButton,
-    StaticSlider,
-} from '../dsl/extractControls';
 
 /**
  * A control as the panel shows it: declared by the visible buffer's code,
@@ -31,6 +33,12 @@ function sameVolts(a: number, b: number): boolean {
     return Math.abs(a - b) < EPSILON;
 }
 
+type CodeControl = ControlName & { incomplete: boolean };
+
+type RunningControl = Pick<ControlName, 'group' | 'label'> & {
+    moduleId: string;
+};
+
 function sliderSynced(code: StaticSlider, running: SliderDefinition): boolean {
     return (
         code.unit === running.unit &&
@@ -54,10 +62,7 @@ function buttonSynced(code: StaticButton, running: ButtonDefinition): boolean {
  * the anchor, so editing a label keeps the binding; one without an anchor
  * falls back to matching by label within the same group.
  */
-function matchRunning<
-    C extends { label: string; group: string[]; callStart: number },
-    R extends { label: string; group: string[]; moduleId: string },
->(
+function matchRunning<C extends CodeControl, R extends RunningControl>(
     code: C[],
     running: R[],
     anchorOffset: (moduleId: string) => number | null,
@@ -77,13 +82,29 @@ function matchRunning<
         if (anchored) {
             return anchored;
         }
-        const i = unanchored.findIndex(
-            (r) =>
-                r.label === c.label &&
-                r.group.length === c.group.length &&
-                r.group.every((label, j) => label === c.group[j]),
-        );
+        const i = unanchored.findIndex((r) => controlKey(r) === controlKey(c));
         return i === -1 ? undefined : unanchored.splice(i, 1)[0];
+    });
+}
+
+/**
+ * `code` bound to the `running` controls; `synced` tells whether one matches
+ * its code exactly.
+ */
+function viewsOf<C extends CodeControl, R extends RunningControl>(
+    code: C[],
+    running: R[],
+    anchorOffset: (moduleId: string) => number | null,
+    synced: (code: C, running: R) => boolean,
+): (C & ControlBinding)[] {
+    const matches = matchRunning(code, running, anchorOffset);
+    return code.map((control, i) => {
+        const match = control.incomplete ? undefined : matches[i];
+        return {
+            ...control,
+            moduleId: match?.moduleId ?? null,
+            synced: match !== undefined && synced(control, match),
+        };
     });
 }
 
@@ -101,28 +122,19 @@ export function bindControls(
     isRunningBuffer: boolean,
     anchorOffset: (moduleId: string) => number | null,
 ): { sliders: SliderView[]; buttons: ButtonView[] } {
-    const sliderMatches = isRunningBuffer
-        ? matchRunning(code.sliders, runningSliders, anchorOffset)
-        : [];
-    const buttonMatches = isRunningBuffer
-        ? matchRunning(code.buttons, runningButtons, anchorOffset)
-        : [];
-
-    const sliders = code.sliders.map((slider, i): SliderView => {
-        const running = slider.incomplete ? undefined : sliderMatches[i];
-        return {
-            ...slider,
-            moduleId: running?.moduleId ?? null,
-            synced: running !== undefined && sliderSynced(slider, running),
-        };
-    });
-    const buttons = code.buttons.map((button, i): ButtonView => {
-        const running = button.incomplete ? undefined : buttonMatches[i];
-        return {
-            ...button,
-            moduleId: running?.moduleId ?? null,
-            synced: running !== undefined && buttonSynced(button, running),
-        };
-    });
-    return { buttons, sliders };
+    const running = <R>(controls: R[]) => (isRunningBuffer ? controls : []);
+    return {
+        buttons: viewsOf(
+            code.buttons,
+            running(runningButtons),
+            anchorOffset,
+            buttonSynced,
+        ),
+        sliders: viewsOf(
+            code.sliders,
+            running(runningSliders),
+            anchorOffset,
+            sliderSynced,
+        ),
+    };
 }

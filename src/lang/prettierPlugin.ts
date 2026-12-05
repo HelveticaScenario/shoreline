@@ -1,0 +1,163 @@
+/**
+ * Prettier plugin for Shoreline: parses with `@shoreline/lang` and prints with
+ * Prettier's estree printer.
+ */
+import type { AstPath, Doc, Plugin, Printer, SupportOptions } from 'prettier';
+import * as prettierEstree from 'prettier/plugins/estree';
+import type { QuoteStyle } from '../shared/ipcTypes';
+import type { OpenNode } from './nodeBase';
+import { parseShoreline } from './parser';
+import { nodeEnd, nodeStart } from './prettierLocations';
+import { RAW_PATTERN_QUOTE, TRACK } from './prettierShoreline';
+import { toPrettierTree } from './prettierTree';
+import { withWetChains } from './prettierWetChain';
+import { requote } from './requote';
+
+export const SHORELINE_PARSER = 'shoreline';
+export { sameProgram } from './sameProgram';
+export type { QuoteStyle };
+
+const estreePrinter = (
+    prettierEstree as unknown as { printers: { estree: Printer } }
+).printers.estree;
+
+function standsAlone(path: AstPath<OpenNode>): boolean {
+    const { node, parent, key } = path;
+    if (!parent) {
+        return false;
+    }
+    return (
+        ((parent.type === 'CallExpression' ||
+            parent.type === 'OptionalCallExpression' ||
+            parent.type === 'NewExpression') &&
+            key === 'arguments') ||
+        (parent.type === 'ArrayExpression' && key === 'elements') ||
+        parent.type === 'ParenthesizedExpression' ||
+        ((parent.type === 'Property' || parent.type === 'ObjectProperty') &&
+            parent.value === node)
+    );
+}
+
+function unbracketed(doc: Doc): Doc {
+    return Array.isArray(doc) &&
+        doc.length === 3 &&
+        doc[0] === '(' &&
+        doc[2] === ')'
+        ? doc[1]
+        : doc;
+}
+
+/** `a: 1, b`, which is a label, where `a: (1, b)` is a track. */
+function isLabelledSequence(path: AstPath<OpenNode>): boolean {
+    const { grandparent, key, node, parent } = path;
+    return (
+        node.type === 'SequenceExpression' &&
+        key === 'expression' &&
+        parent?.type === 'ExpressionStatement' &&
+        grandparent?.type === 'LabeledStatement' &&
+        grandparent[TRACK] !== true
+    );
+}
+
+function isArgumentBinding(path: AstPath<OpenNode>): boolean {
+    const { node } = path;
+    return (
+        node.type === 'AssignmentExpression' &&
+        node.operator === ':=' &&
+        standsAlone(path)
+    );
+}
+
+/** `a: T` as a value, which parses though a patch that holds it cannot run. */
+function printTypeCast(
+    path: AstPath<OpenNode>,
+    print: (key: string) => Doc,
+): Doc {
+    const printed = [print('expression'), print('typeAnnotation')];
+    const isPropertyValue = path.parent?.type === 'Property';
+    return (standsAlone(path) && !isPropertyValue) || path.key === 'left'
+        ? printed
+        : ['(', printed, ')'];
+}
+
+function withShorelineSyntax(printer: Printer): Printer {
+    return {
+        ...printer,
+        getVisitorKeys: (node, keys) =>
+            node.type === 'TSTypeCastExpression'
+                ? ['expression', 'typeAnnotation']
+                : printer.getVisitorKeys!(node, keys),
+        print(path, options, print, args) {
+            const node = path.node as OpenNode;
+            const patternQuote = node[RAW_PATTERN_QUOTE];
+            if (typeof patternQuote === 'string') {
+                return patternQuote;
+            }
+            if (node.type === 'TSTypeCastExpression') {
+                return printTypeCast(path, print);
+            }
+            const printed = printer.print(path, options, print, args);
+            return isArgumentBinding(path) || isLabelledSequence(path)
+                ? unbracketed(printed)
+                : printed;
+        },
+    };
+}
+
+const shorelinePrettierOptions: SupportOptions = {
+    quotes: {
+        category: 'Shoreline',
+        choices: [
+            { description: 'Single quotes', value: 'single' },
+            { description: 'Double quotes', value: 'double' },
+            { description: 'Backtick template literals', value: 'backtick' },
+        ],
+        default: 'single',
+        description: 'String literal quote style for Shoreline patches.',
+        type: 'choice',
+    },
+    wetOnSameLine: {
+        category: 'Shoreline',
+        default: true,
+        description: 'Keep `.wet(...)` on the same line as the call it mixes.',
+        type: 'boolean',
+    },
+};
+
+const shorelinePrettierPlugin: Plugin = {
+    languages: [
+        {
+            extensions: ['.sl'],
+            name: 'Shoreline',
+            parsers: [SHORELINE_PARSER],
+        },
+    ],
+    options: shorelinePrettierOptions,
+    parsers: {
+        [SHORELINE_PARSER]: {
+            astFormat: 'estree',
+            locEnd: nodeEnd,
+            locStart: nodeStart,
+            parse(text: string, options: Record<string, unknown>) {
+                const parsed = parseShoreline(text, {
+                    cache: false,
+                    recover: false,
+                });
+                // The printer keeps TypeScript's rules for quoting names.
+                options.parser = 'typescript';
+                options.singleQuote = options.quotes !== 'double';
+                return toPrettierTree(parsed);
+            },
+            preprocess: (text: string, options: Record<string, unknown>) =>
+                requote(text, options.quotes as QuoteStyle),
+        },
+    },
+    printers: {
+        estree: withShorelineSyntax(withWetChains(estreePrinter)),
+    },
+};
+
+export const SHORELINE_PRETTIER_PLUGINS: Plugin[] = [
+    prettierEstree as unknown as Plugin,
+    shorelinePrettierPlugin,
+];

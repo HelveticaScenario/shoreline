@@ -5,6 +5,7 @@
  * always explicit.
  */
 
+import type { PatchLocation } from '@shoreline/lang';
 import type { ModuleSchema } from '@modular/core';
 import {
     chooseOutput,
@@ -36,9 +37,6 @@ export function resolvableOutputs(schema: ModuleSchema): ResolvableOutput[] {
         outputType: o.outputType,
     }));
 }
-
-/** A call's position in the patch source, as `captureSourceLocation` reads it. */
-export type CallSite = { line: number; column: number };
 
 /**
  * Tag `root` as standing for every output in `set`, and give it each output
@@ -100,7 +98,7 @@ export class OutputResolver {
     resolve(
         value: unknown,
         inputClass: OutputClass,
-        site: CallSite | undefined,
+        site: PatchLocation | undefined,
         slot: string,
     ): unknown {
         const set = outputSetOf(value);
@@ -175,14 +173,13 @@ export class OutputResolver {
     }
 
     private record(
-        site: CallSite | undefined,
+        site: PatchLocation | undefined,
         slot: string,
         output: string,
     ): void {
         if (site) {
             this.records.push({
-                column: site.column,
-                line: site.line,
+                callAnchor: site.offset,
                 output,
                 slot,
             });

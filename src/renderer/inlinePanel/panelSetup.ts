@@ -2,24 +2,25 @@
  * Anchoring a patch run's panels in the editor's model: each panel tracks
  * the range of its call, from the callee to the call's last line.
  */
-import type { editor, IRange } from 'monaco-editor';
+import type { editor } from 'monaco-editor';
 
-import { FIRST_LINE_COLUMN_OFFSET } from '../../shared/dsl/spanTypes';
+import type { PatchLocation } from '@shoreline/lang';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { createModelRanges } from '../app/modelAnchors';
 import { resolveScopeCallRange } from '../app/scopeCallRange';
+import type { WritablePanel } from './codeWriter';
 import type { AnchoredSetup } from './zoneHost';
 
 /** Where a panel's call sits in the DSL source. */
 export interface PanelLocation {
-    zoneLocation?: { line: number; column: number };
+    zoneLocation?: PatchLocation;
 }
 
 /** What every panel kind's def carries. */
 export interface PanelDef extends PanelLocation {
     key: string;
     moduleId: string;
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /**
@@ -27,12 +28,9 @@ export interface PanelDef extends PanelLocation {
  * committed when the engine applies it (immediately, or at a queued
  * bar/beat).
  */
-export interface PanelSetup<
-    Def extends PanelDef,
-    Params,
-> extends AnchoredSetup {
-    defs: Def[];
-    params: Map<string, Params>;
+export interface PanelSetup<P extends WritablePanel> extends AnchoredSetup {
+    defs: P['def'][];
+    params: Map<string, P['params']>;
     /**
      * Old module id → new module id for instances the engine carried over
      * under a new id; panels follow these so their state stays with the same
@@ -46,19 +44,23 @@ export interface PanelSetup<
 
 /**
  * The setup for a patch run, anchored in the editor's model: each def's
- * module params as the run applied them, through `normalize`.
+ * module params as the run applied them, with a list under `listKey`.
  */
-export function createPanelSetup<Def extends PanelDef, Params>(
+export function createPanelSetup<P extends WritablePanel>(
     result: DSLExecuteResult,
-    defs: Def[],
+    defs: P['def'][],
     editorInstance: editor.IStandaloneCodeEditor | null,
     stagedSeq: number,
-    normalize: (raw: unknown) => Params,
-): PanelSetup<Def, Params> {
-    const params = new Map<string, Params>();
+    listKey: keyof P['params'],
+): PanelSetup<P> {
+    const params: PanelSetup<P>['params'] = new Map();
     for (const m of result.appliedPatch?.modules ?? []) {
         if (defs.some((d) => d.moduleId === m.id)) {
-            params.set(m.id, normalize(structuredClone(m.params)));
+            const own = structuredClone(m.params) as P['params'];
+            if (!Array.isArray(own[listKey])) {
+                Object.assign(own, { [listKey]: [] });
+            }
+            params.set(m.id, own);
         }
     }
     return {
@@ -71,7 +73,7 @@ export function createPanelSetup<Def extends PanelDef, Params>(
 }
 
 /** One tracked range per def, in the order given. */
-export function anchorPanels(
+function anchorPanels(
     result: DSLExecuteResult,
     defs: PanelLocation[],
     editorInstance: editor.IStandaloneCodeEditor | null,
@@ -80,29 +82,15 @@ export function anchorPanels(
     if (!editorInstance || !model || defs.length === 0) {
         return { decorations: null, model };
     }
-    const ranges: IRange[] = defs.map((def) => {
+    const ranges = defs.map((def) => {
         const loc = def.zoneLocation;
-        const range = loc
+        return loc
             ? resolveScopeCallRange(
                   model,
-                  {
-                      column:
-                          loc.line === 1
-                              ? loc.column - FIRST_LINE_COLUMN_OFFSET
-                              : loc.column,
-                      line: loc.line,
-                  },
-                  result.callSiteSpans?.[`${loc.line}:${loc.column}`],
+                  loc,
+                  result.callEndLines?.[loc.offset],
               )
             : null;
-        return (
-            range ?? {
-                endColumn: 1,
-                endLineNumber: 1,
-                startColumn: 1,
-                startLineNumber: 1,
-            }
-        );
     });
     return { decorations: createModelRanges(model, ranges), model };
 }

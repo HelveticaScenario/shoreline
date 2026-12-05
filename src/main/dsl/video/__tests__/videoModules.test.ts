@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exec } from './videoExec';
-import { callWgsl } from './wgslEval';
+import { callWgsl, shade } from './wgslEval';
 
 describe('$v modules', () => {
     describe('math and keying modules', () => {
@@ -427,44 +427,84 @@ describe('$v modules', () => {
 
     describe('post effects', () => {
         const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const near = (actual: unknown, expected: number[]) =>
+            (actual as number[]).forEach((v, k) =>
+                expect(v).toBeCloseTo(expected[k], 5),
+            );
+        /** `wgsl` with the point hash standing in as `hash`, a WGSL expression of `cell`. */
+        const hashedAs = (wgsl: string, hash: string) =>
+            `${wgsl}\nfn noise_hash(cell: vec3i) -> f32 {\n    return ${hash};\n}`;
 
         it('scanlines dims by the frame row', () => {
             const wgsl = wgslOf(
-                `$v.out($v.scanlines($v.hsv($v.ramp()), 100, 0.5));`,
+                `$v.out($v.scanlines($v.solid(0.8, 0.8, 0.8, 0.5), 100, 0.5));`,
             );
-            expect(wgsl).toContain('cos(6.28318530718 * uv.y * count)');
-            expect(wgsl).toMatch(/video_scanlines\(v\d, uv, 100\.0, 0\.5\)/);
+            near(shade(wgsl, [0.3, 0]), [0.4, 0.4, 0.4, 0.5]);
+            near(shade(wgsl, [0.3, 0.005]), [0.8, 0.8, 0.8, 0.5]);
+            near(shade(wgsl, [0.7, 0.01]), [0.4, 0.4, 0.4, 0.5]);
         });
 
-        it('vignette darkens by distance from the center', () => {
+        it('vignette darkens by distance from the center and keeps the alpha', () => {
             const wgsl = wgslOf(
-                `$v.out($v.vignette($v.hsv($v.ramp()), 0.8, 0.2));`,
+                `$v.out($v.vignette($v.solid(0.5, 0.5, 0.5, 0.5), 0.8, 0.2));`,
             );
-            expect(wgsl).toContain('fn vignette_falloff(');
-            expect(wgsl).toContain('vignette_falloff(uv, 0.2)');
+            near(shade(wgsl, [0.5, 0.5]), [0.5, 0.5, 0.5, 0.5]);
+            near(shade(wgsl, [0.5, 0.65]), [0.5, 0.5, 0.5, 0.5]);
+            near(shade(wgsl, [0, 0]), [0.1, 0.1, 0.1, 0.5]);
+            near(shade(wgsl, [1, 1]), [0.1, 0.1, 0.1, 0.5]);
+            const [edge, , , alpha] = shade(wgsl, [0, 0.5]) as number[];
+            expect(edge).toBeGreaterThan(0.1);
+            expect(edge).toBeLessThan(0.5);
+            expect(alpha).toBe(0.5);
         });
 
-        it('grain is redrawn with the clock and shares the point hash', () => {
+        it('grain moves each pixel by up to its amount either way', () => {
+            const wgsl = wgslOf(
+                `$v.out($v.grain($v.solid(0.5, 0.5, 0.5, 0.5), 0.2));`,
+            );
+            near(
+                shade(hashedAs(wgsl, '0.0'), [0.5, 0.5]),
+                [0.3, 0.3, 0.3, 0.5],
+            );
+            near(
+                shade(hashedAs(wgsl, '0.5'), [0.5, 0.5]),
+                [0.5, 0.5, 0.5, 0.5],
+            );
+            const [brightest] = shade(
+                hashedAs(wgsl, '0.9999999'),
+                [0.5, 0.5],
+            ) as number[];
+            expect(brightest).toBeCloseTo(0.7, 5);
+            expect(brightest).toBeLessThan(0.7);
+        });
+
+        it('grain is redrawn sixty times a second and shares the point hash', () => {
             const wgsl = wgslOf(`
                 $v.out($v.grain($v.hsv($v.noise(1)), 0.2));
             `);
-            expect(wgsl).toContain('grain_value(uv, u.time)');
             expect(wgsl.match(/fn noise_hash\(/g)).toHaveLength(1);
+
+            const solid = hashedAs(
+                wgslOf(`$v.out($v.grain($v.solid(0.5, 0.5, 0.5), 0.2));`),
+                'f32(cell.z) / 8.0',
+            );
+            const red = (time: number) =>
+                (shade(solid, [0.5, 0.5], { time }) as number[])[0];
+            expect(red(0)).toBeCloseTo(0.3, 5);
+            expect(red(0.01)).toBeCloseTo(0.3, 5);
+            expect(red(0.02)).toBeCloseTo(0.35, 5);
         });
 
         it('chains in any order and keeps the color', () => {
-            const wgsl = wgslOf(`
-                $v.hsv($v.ramp()).scanlines(180, 0.35).vignette(0.7).grain(0.08).out();
-            `);
-            expect(wgsl).toContain('vignette_falloff(');
-            expect(wgsl).toContain('grain_value(');
-        });
-
-        it('darkens the color and keeps the alpha', () => {
-            const wgsl = wgslOf(`$v.out($v.vignette($v.image('/a.png')));`);
-            expect(wgsl).toContain(
-                'return vec4f(c.rgb * (1.0 - amount), c.a);',
-            );
+            for (const source of [
+                `$v.solid(0.5, 0.25, 1).scanlines(180, 0.35).vignette(0.7).grain(0.08).out();`,
+                `$v.solid(0.5, 0.25, 1).grain(0.08).vignette(0.7).scanlines(180, 0.35).out();`,
+            ]) {
+                near(
+                    shade(hashedAs(wgslOf(source), '0.5'), [0.5, 0.5]),
+                    [0.325, 0.1625, 0.65, 1],
+                );
+            }
         });
     });
 

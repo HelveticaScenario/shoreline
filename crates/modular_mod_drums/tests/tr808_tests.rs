@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 mod drum_common;
+use modular_mod_drums as registry;
 
 use drum_common::*;
 
@@ -93,14 +94,6 @@ fn bd_accent_sighs_longer() {
 }
 
 #[test]
-fn bd_accent_doubles_the_level() {
-    let soft = peak(&render(BD, json!({ "accent": 0.0 }), 0.1));
-    let hard = peak(&render(BD, json!({ "accent": 5.0 }), 0.1));
-    assert!((soft - 5.0).abs() < 0.3, "{soft}");
-    assert!((hard - 10.0).abs() < 0.6, "{hard}");
-}
-
-#[test]
 fn bd_rings_down_at_any_pitch() {
     for freq in [-3.5f32, -1.0, 0.0, 1.0, 2.0, 3.0] {
         let x = render(BD, json!({ "freq": freq, "tone": 5.0, "accent": 5.0 }), 1.5);
@@ -151,26 +144,6 @@ fn bd_tone_lets_through_the_click() {
     let bright = render(BD, json!({ "tone": 5.0 }), 0.05);
     let (d, b) = (energy_above(&dark, 1000.0), energy_above(&bright, 1000.0));
     assert!(b > 10.0 * d, "dark {d} bright {b}");
-}
-
-#[test]
-fn bd_settles_to_silence() {
-    let x = render(BD, json!({ "decay": 1.5 }), 2.0);
-    assert!(x[(1.9 * SR) as usize..].iter().all(|&v| v == 0.0));
-}
-
-#[test]
-fn bd_matches_across_sample_rates() {
-    for sample_rate in [44_100.0, 96_000.0] {
-        let x = render_at(BD, json!({ "decay": 3.5 }), 1.0, sample_rate);
-        let hz = crossing_hz(&x, 0.3, 0.8, sample_rate);
-        assert!((hz - BD_REST_HZ).abs() < 0.3, "{sample_rate}: {hz}");
-        let decay = t60(&x, sample_rate);
-        assert!(
-            (decay / kick_decay(3.5) - 1.0).abs() < 0.05,
-            "{sample_rate}: {decay}"
-        );
-    }
 }
 
 #[test]
@@ -230,16 +203,6 @@ fn toms_ring_at_their_bridged_t_frequency() {
         let x = render(voice, json!({}), 0.3);
         let measured = crossing_hz(&x, 0.05, 0.2, SR);
         assert!((measured / hz - 1.0).abs() < 0.01, "{voice}: {measured}");
-    }
-}
-
-#[test]
-fn toms_accent_doubles_the_level() {
-    for (voice, _) in toms_and_congas() {
-        let soft = peak(&render(voice, json!({ "accent": 0.0 }), 0.1));
-        let hard = peak(&render(voice, json!({ "accent": 5.0 }), 0.1));
-        assert!((soft - 5.0).abs() < 0.3, "{voice}: {soft}");
-        assert!((9.5..12.5).contains(&hard), "{voice}: {hard}");
     }
 }
 
@@ -319,37 +282,6 @@ fn toms_ring_down_at_any_pitch() {
 }
 
 #[test]
-fn toms_settle_to_silence() {
-    for (voice, _) in toms_and_congas() {
-        let x = render(voice, json!({ "decay": 0.0 }), 4.0);
-        assert!(
-            x[(3.9 * SR) as usize..].iter().all(|&v| v == 0.0),
-            "{voice}"
-        );
-    }
-}
-
-#[test]
-fn toms_match_across_sample_rates() {
-    for (voice, hz) in toms_and_congas() {
-        let at48 = peak(&render(voice, json!({}), 0.1));
-        for sample_rate in [44_100.0, 96_000.0] {
-            let x = render_at(voice, json!({}), 0.3, sample_rate);
-            let measured = crossing_hz(&x, 0.05, 0.2, sample_rate);
-            assert!(
-                (measured / hz - 1.0).abs() < 0.01,
-                "{voice} {sample_rate}: {measured}"
-            );
-            assert!(
-                (peak(&x) / at48 - 1.0).abs() < 0.05,
-                "{voice} {sample_rate}: {}",
-                peak(&x)
-            );
-        }
-    }
-}
-
-#[test]
 fn low_conga_restart_makes_every_hit_alike() {
     let (x, strikes) = render_retriggered(
         "$tr808.lowConga",
@@ -379,14 +311,6 @@ fn sd_tone_crossfades_the_resonators() {
 }
 
 #[test]
-fn sd_accent_doubles_the_level() {
-    let soft = peak(&render(SD, json!({ "accent": 0.0 }), 0.1));
-    let hard = peak(&render(SD, json!({ "accent": 5.0 }), 0.1));
-    assert!((soft - 5.0).abs() < 0.4, "{soft}");
-    assert!((9.0..12.0).contains(&hard), "{hard}");
-}
-
-#[test]
 fn sd_snappy_adds_noise() {
     let dry = render(SD, json!({ "snappy": 0.0 }), 0.1);
     let wet = render(SD, json!({ "snappy": 5.0 }), 0.1);
@@ -413,39 +337,10 @@ fn sd_low_resonator_rings_its_stock_decay() {
     assert!((measured / 0.1529 - 1.0).abs() < 0.08, "{measured}");
 }
 
-#[test]
-fn sd_settles_to_silence() {
-    let x = render(SD, json!({ "accent": 5.0, "snappy": 5.0 }), 4.0);
-    assert!(x[(3.9 * SR) as usize..].iter().all(|&v| v == 0.0));
-}
-
-#[test]
-fn sd_matches_across_sample_rates() {
-    let at48 = peak(&render(SD, json!({ "snappy": 0.0 }), 0.1));
-    for sample_rate in [44_100.0, 96_000.0] {
-        let x = render_at(SD, json!({ "tone": 0.0, "snappy": 0.0 }), 0.1, sample_rate);
-        let hz = crossing_hz(&x, 0.01, 0.08, sample_rate);
-        assert!((hz / SD_LOW_HZ - 1.0).abs() < 0.01, "{sample_rate}: {hz}");
-        let p = peak(&render_at(SD, json!({ "snappy": 0.0 }), 0.1, sample_rate));
-        assert!(
-            (p / at48 - 1.0).abs() < 0.05,
-            "{sample_rate}: {p} vs {at48}"
-        );
-    }
-}
-
 const RS: &str = "$tr808.rimShot";
 const CL: &str = "$tr808.claves";
 /// The claves' resonator as built, Hz.
 const CL_HZ: f32 = 2529.0;
-
-#[test]
-fn rs_accent_raises_the_level() {
-    let soft = peak(&render(RS, json!({ "accent": 0.0 }), 0.05));
-    let hard = peak(&render(RS, json!({ "accent": 5.0 }), 0.05));
-    assert!((soft - 5.0).abs() < 0.3, "{soft}");
-    assert!((8.0..11.0).contains(&hard), "{hard}");
-}
 
 #[test]
 fn rs_is_a_short_bright_crack() {
@@ -458,33 +353,10 @@ fn rs_is_a_short_bright_crack() {
 }
 
 #[test]
-fn rs_settles_to_silence() {
-    let x = render(RS, json!({ "accent": 5.0 }), 3.0);
-    assert!(x[(2.9 * SR) as usize..].iter().all(|&v| v == 0.0));
-}
-
-#[test]
-fn rs_matches_across_sample_rates() {
-    let at48 = peak(&render(RS, json!({}), 0.05));
-    for sample_rate in [44_100.0, 96_000.0] {
-        let p = peak(&render_at(RS, json!({}), 0.05, sample_rate));
-        assert!((p / at48 - 1.0).abs() < 0.1, "{sample_rate}: {p} vs {at48}");
-    }
-}
-
-#[test]
 fn cl_rings_at_its_resonance() {
     let x = render(CL, json!({}), 0.1);
     let hz = crossing_hz(&x, 0.002, 0.05, SR);
     assert!((hz / CL_HZ - 1.0).abs() < 0.01, "{hz}");
-}
-
-#[test]
-fn cl_accent_raises_the_level() {
-    let soft = peak(&render(CL, json!({ "accent": 0.0 }), 0.05));
-    let hard = peak(&render(CL, json!({ "accent": 5.0 }), 0.05));
-    assert!((soft - 5.0).abs() < 0.3, "{soft}");
-    assert!((9.0..13.5).contains(&hard), "{hard}");
 }
 
 #[test]
@@ -502,12 +374,6 @@ fn cl_freq_scales_the_ring() {
     let x = render(CL, json!({ "freq": voct(CL_HZ) - 1.0 }), 0.1);
     let hz = crossing_hz(&x, 0.002, 0.05, SR);
     assert!((hz / (0.5 * CL_HZ) - 1.0).abs() < 0.01, "{hz}");
-}
-
-#[test]
-fn cl_settles_to_silence() {
-    let x = render(CL, json!({}), 2.0);
-    assert!(x[(1.9 * SR) as usize..].iter().all(|&v| v == 0.0));
 }
 
 const CB: &str = "$tr808.cowbell";
@@ -544,29 +410,6 @@ fn cb_drops_fast_then_rings_on() {
     assert!(late < 1.5, "{late}");
 }
 
-#[test]
-fn cb_accent_raises_the_level() {
-    let soft = peak(&render(CB, json!({ "accent": 0.0 }), 0.05));
-    let hard = peak(&render(CB, json!({ "accent": 5.0 }), 0.05));
-    assert!((soft - 5.0).abs() < 0.3, "{soft}");
-    assert!((7.5..11.0).contains(&hard), "{hard}");
-}
-
-#[test]
-fn cb_settles_to_silence() {
-    let x = render(CB, json!({ "accent": 5.0 }), 3.0);
-    assert!(x[(2.9 * SR) as usize..].iter().all(|&v| v == 0.0));
-}
-
-#[test]
-fn cb_matches_across_sample_rates() {
-    let at48 = peak(&render(CB, json!({}), 0.05));
-    for sample_rate in [44_100.0, 96_000.0] {
-        let p = peak(&render_at(CB, json!({}), 0.05, sample_rate));
-        assert!((p / at48 - 1.0).abs() < 0.1, "{sample_rate}: {p} vs {at48}");
-    }
-}
-
 const CY: &str = "$tr808.cymbal";
 
 /// Energy of `x` between `from` and `to` seconds.
@@ -575,14 +418,6 @@ fn energy(x: &[f32], from: f32, to: f32) -> f32 {
         .iter()
         .map(|v| v * v)
         .sum()
-}
-
-#[test]
-fn cy_accent_raises_the_level() {
-    let soft = peak(&render(CY, json!({ "accent": 0.0 }), 0.1));
-    let hard = peak(&render(CY, json!({ "accent": 5.0 }), 0.1));
-    assert!((soft - 5.0).abs() < 0.5, "{soft}");
-    assert!((9.0..13.0).contains(&hard), "{hard}");
 }
 
 #[test]
@@ -608,22 +443,6 @@ fn cy_tone_brightens() {
     let bright = render(CY, json!({ "tone": 5.0 }), 0.3);
     let (d, b) = (energy_above(&dark, 8000.0), energy_above(&bright, 8000.0));
     assert!(b > 1.5 * d, "dark {d} bright {b}");
-}
-
-#[test]
-fn cy_settles_to_silence() {
-    let x = render(CY, json!({ "decay": 0.0 }), 6.0);
-    assert!(x[(5.9 * SR) as usize..].iter().all(|&v| v == 0.0));
-}
-
-#[test]
-fn cy_matches_across_sample_rates() {
-    // Compared by rms: a bright attack's sampled peak depends on the rate.
-    let at48 = rms(&render(CY, json!({}), 0.3));
-    for sample_rate in [44_100.0, 96_000.0] {
-        let r = rms(&render_at(CY, json!({}), 0.3, sample_rate));
-        assert!((r / at48 - 1.0).abs() < 0.1, "{sample_rate}: {r} vs {at48}");
-    }
 }
 
 const HH: &str = "$tr808.hiHat";
@@ -783,45 +602,12 @@ fn a_closed_hit_lets_go_of_later_open_hits() {
     assert!((closed / open - 1.0).abs() < 0.1, "{closed} {open}");
 }
 
-#[test]
-fn hats_settle_to_silence() {
-    for (hat, _) in HATS {
-        let x = render_hat(one_hat(hat, json!({ "decay": 5.0 })), "both", 2.0);
-        assert!(x[(1.9 * SR) as usize..].iter().all(|&v| v == 0.0), "{hat}");
-    }
-}
-
-#[test]
-fn hats_match_across_sample_rates() {
-    for (hat, _) in HATS {
-        let params = one_hat(hat, json!({}));
-        let at48 = rms(&render_hat(params.clone(), hat, 0.1));
-        for sample_rate in [44_100.0, 96_000.0] {
-            let r = rms(&render_hat_at(params.clone(), hat, 0.1, sample_rate));
-            assert!(
-                (r / at48 - 1.0).abs() < 0.15,
-                "{hat} {sample_rate}: {r} vs {at48}"
-            );
-        }
-    }
-}
-
 const CP: &str = "$tr808.clap";
 const MA: &str = "$tr808.maracas";
 
 /// Peak of `x` in each millisecond.
 fn peaks_per_ms(x: &[f32]) -> Vec<f32> {
     x.chunks((SR / 1000.0) as usize).map(peak).collect()
-}
-
-#[test]
-fn cp_and_ma_accent_doubles_the_level() {
-    for voice in [CP, MA] {
-        let soft = peak(&render(voice, json!({ "accent": 0.0 }), 0.2));
-        let hard = peak(&render(voice, json!({ "accent": 5.0 }), 0.2));
-        assert!((soft - 5.0).abs() < 1.0, "{voice} {soft}");
-        assert!((8.0..13.0).contains(&hard), "{voice} {hard}");
-    }
 }
 
 #[test]
@@ -870,31 +656,6 @@ fn ma_is_a_short_hiss() {
         "{}",
         energy_below(&x, 2000.0)
     );
-}
-
-#[test]
-fn cp_and_ma_settle_to_silence() {
-    for voice in [CP, MA] {
-        let x = render(voice, json!({}), 4.0);
-        assert!(
-            x[(3.9 * SR) as usize..].iter().all(|&v| v == 0.0),
-            "{voice}"
-        );
-    }
-}
-
-#[test]
-fn cp_and_ma_match_across_sample_rates() {
-    for voice in [CP, MA] {
-        let at48 = rms(&render(voice, json!({}), 0.1));
-        for sample_rate in [44_100.0, 96_000.0] {
-            let r = rms(&render_at(voice, json!({}), 0.1, sample_rate));
-            assert!(
-                (r / at48 - 1.0).abs() < 0.2,
-                "{voice} {sample_rate}: {r} vs {at48}"
-            );
-        }
-    }
 }
 
 #[test]
@@ -1005,4 +766,167 @@ fn hold_keeps_the_open_hats_decay_from_its_strike() {
     let (held, live) = (tail(None, true), tail(None, false));
     assert!((held / steady - 1.0).abs() < 0.01, "{held} {steady}");
     assert!(live < 0.5 * steady, "{live} {steady}");
+}
+
+#[test]
+fn voices_settle_to_silence() {
+    let mut voices = vec![
+        (BD, json!({ "trigger": 5.0, "decay": 1.5 }), "output", 2.0),
+        (
+            SD,
+            json!({ "trigger": 5.0, "accent": 5.0, "snappy": 5.0 }),
+            "output",
+            4.0,
+        ),
+        (RS, json!({ "trigger": 5.0, "accent": 5.0 }), "output", 3.0),
+        (CL, json!({ "trigger": 5.0 }), "output", 2.0),
+        (CB, json!({ "trigger": 5.0, "accent": 5.0 }), "output", 3.0),
+        (CY, json!({ "trigger": 5.0, "decay": 0.0 }), "output", 6.0),
+        (HH, json!({ "closed": 5.0, "decay": 5.0 }), "both", 2.0),
+        (
+            HH,
+            json!({ "open": 5.0, "closed": 0.0, "decay": 5.0 }),
+            "both",
+            2.0,
+        ),
+        (CP, json!({ "trigger": 5.0 }), "output", 4.0),
+        (MA, json!({ "trigger": 5.0 }), "output", 4.0),
+    ];
+    for (voice, _) in toms_and_congas() {
+        voices.push((
+            voice,
+            json!({ "trigger": 5.0, "decay": 0.0 }),
+            "output",
+            4.0,
+        ));
+    }
+    for (voice, params, output, secs) in voices {
+        let x = render_from(voice, params.clone(), output, secs, SR);
+        assert!(
+            x[((secs - 0.1) * SR) as usize..].iter().all(|&v| v == 0.0),
+            "{voice} {params}"
+        );
+    }
+}
+
+#[test]
+fn accent_raises_the_level() {
+    // Each voice with the seconds its hit takes to peak, how near 5 V it
+    // peaks unaccented, and the span its accented peak falls in.
+    let mut voices = vec![
+        (BD, 0.1, 0.3, 9.4..10.6),
+        (SD, 0.1, 0.4, 9.0..12.0),
+        (RS, 0.05, 0.3, 8.0..11.0),
+        (CL, 0.05, 0.3, 9.0..13.5),
+        (CB, 0.05, 0.3, 7.5..11.0),
+        (CY, 0.1, 0.5, 9.0..13.0),
+        (CP, 0.2, 1.0, 8.0..13.0),
+        (MA, 0.2, 1.0, 8.0..13.0),
+    ];
+    for (voice, _) in toms_and_congas() {
+        voices.push((voice, 0.1, 0.3, 9.5..12.5));
+    }
+    for (voice, secs, soft_tolerance, hard_span) in voices {
+        let soft = peak(&render(voice, json!({ "accent": 0.0 }), secs));
+        let hard = peak(&render(voice, json!({ "accent": 5.0 }), secs));
+        assert!((soft - 5.0).abs() < soft_tolerance, "{voice}: {soft}");
+        assert!(hard_span.contains(&hard), "{voice}: {hard}");
+    }
+}
+
+#[test]
+fn voices_keep_their_level_across_sample_rates() {
+    // A bright attack's sampled peak depends on the rate, so the noisy and
+    // metallic voices compare by rms.
+    let level = |x: &[f32], by_rms: bool| if by_rms { rms(x) } else { peak(x) };
+    let mut voices = vec![
+        (
+            SD,
+            json!({ "trigger": 5.0, "snappy": 0.0 }),
+            "output",
+            0.1,
+            false,
+            0.05,
+        ),
+        (RS, json!({ "trigger": 5.0 }), "output", 0.05, false, 0.1),
+        (CB, json!({ "trigger": 5.0 }), "output", 0.05, false, 0.1),
+        (CY, json!({ "trigger": 5.0 }), "output", 0.3, true, 0.1),
+        (HH, json!({ "closed": 5.0 }), "closed", 0.1, true, 0.15),
+        (
+            HH,
+            json!({ "open": 5.0, "closed": 0.0 }),
+            "open",
+            0.1,
+            true,
+            0.15,
+        ),
+        (CP, json!({ "trigger": 5.0 }), "output", 0.1, true, 0.2),
+        (MA, json!({ "trigger": 5.0 }), "output", 0.1, true, 0.2),
+    ];
+    for (voice, _) in toms_and_congas() {
+        voices.push((voice, json!({ "trigger": 5.0 }), "output", 0.1, false, 0.05));
+    }
+    for (voice, params, output, secs, by_rms, tolerance) in voices {
+        let at48 = level(
+            &render_from(voice, params.clone(), output, secs, SR),
+            by_rms,
+        );
+        for sample_rate in [44_100.0, 96_000.0] {
+            let x = render_from(voice, params.clone(), output, secs, sample_rate);
+            let l = level(&x, by_rms);
+            assert!(
+                (l / at48 - 1.0).abs() < tolerance,
+                "{voice} {output} {sample_rate}: {l} vs {at48}"
+            );
+        }
+    }
+}
+
+#[test]
+fn voices_keep_their_pitch_across_sample_rates() {
+    // Each voice with its params, the seconds rendered, the window its pitch
+    // is measured over, and that pitch with its tolerance, Hz.
+    let mut voices = vec![
+        (
+            BD,
+            json!({ "decay": 3.5 }),
+            1.0,
+            (0.3, 0.8),
+            BD_REST_HZ,
+            0.3,
+        ),
+        (
+            SD,
+            json!({ "tone": 0.0, "snappy": 0.0 }),
+            0.1,
+            (0.01, 0.08),
+            SD_LOW_HZ,
+            0.01 * SD_LOW_HZ,
+        ),
+    ];
+    for (voice, hz) in toms_and_congas() {
+        voices.push((voice, json!({}), 0.3, (0.05, 0.2), hz, 0.01 * hz));
+    }
+    for (voice, params, secs, (from, to), hz, tolerance) in voices {
+        for sample_rate in [44_100.0, 96_000.0] {
+            let x = render_at(voice, params.clone(), secs, sample_rate);
+            let measured = crossing_hz(&x, from, to, sample_rate);
+            assert!(
+                (measured - hz).abs() < tolerance,
+                "{voice} {sample_rate}: {measured}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bd_decay_matches_across_sample_rates() {
+    for sample_rate in [44_100.0, 96_000.0] {
+        let x = render_at(BD, json!({ "decay": 3.5 }), 1.0, sample_rate);
+        let decay = t60(&x, sample_rate);
+        assert!(
+            (decay / kick_decay(3.5) - 1.0).abs() < 0.05,
+            "{sample_rate}: {decay}"
+        );
+    }
 }

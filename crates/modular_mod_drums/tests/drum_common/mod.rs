@@ -2,7 +2,8 @@
 //! a voice, rendering it, and measuring what it renders.
 //!
 //! Each test file uses the parts it needs, so items unused by a given test
-//! binary are expected.
+//! binary are expected. The `$mi.*` tests share this file, so the module
+//! registry is the crate under test that each test binary names `registry`.
 #![allow(dead_code)]
 
 use modular_dsp_common::utils::rng::TEST_SEED_BASE;
@@ -252,19 +253,19 @@ pub(crate) fn energy_above(x: &[f32], hz: f32) -> f32 {
 pub(crate) fn constructors()
 -> std::collections::HashMap<String, modular_runtime::SampleableConstructor> {
     let mut map = std::collections::HashMap::new();
-    modular_mod_drums::install_constructors(&mut map);
+    crate::registry::install_constructors(&mut map);
     map
 }
 
 pub(crate) fn deserializers()
 -> std::collections::HashMap<String, modular_runtime::ParamsDeserializer> {
     let mut map = std::collections::HashMap::new();
-    modular_mod_drums::install_params_deserializers(&mut map);
+    crate::registry::install_params_deserializers(&mut map);
     map
 }
 
 pub(crate) fn layouts() -> std::collections::HashMap<String, modular_runtime::StereoLayout> {
-    modular_runtime::stereo_layouts_from_schemas(modular_mod_drums::schemas())
+    modular_runtime::stereo_layouts_from_schemas(crate::registry::schemas())
 }
 
 pub(crate) struct TestPulse {

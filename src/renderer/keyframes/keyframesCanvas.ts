@@ -1,5 +1,5 @@
 /** Geometry and drawing of the keyframe editor's graph. */
-import { readCssColor } from '../inlinePanel/canvas';
+import { readCssColor, drawGridLines } from '../inlinePanel/canvas';
 import type { CurveHandle } from './keyframesHandles';
 import { valueAt } from './keyframesMath';
 import { type KeyframeView, MAX_VOLTS, MIN_VOLTS } from './keyframesModel';
@@ -155,37 +155,27 @@ function drawGrid(
     grid: number,
     colors: KeyframesColors,
 ): void {
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = colors.grid;
-    ctx.beginPath();
     const divisions = grid > 0 ? grid : 4;
-    const top = voltsToY(g, MAX_VOLTS);
-    const bottom = voltsToY(g, MIN_VOLTS);
-    for (let i = 0; i <= divisions; i++) {
-        const x = Math.round(positionToX(g, i / divisions)) + 0.5;
-        ctx.moveTo(x, top);
-        ctx.lineTo(x, bottom);
-    }
+    const columns = Array.from({ length: divisions + 1 }, (_, i) =>
+        positionToX(g, i / divisions),
+    );
     // A line every volt of the keyframes' range; past it lies only the room
     // handles reach into.
+    const rows: number[] = [];
     for (let v = MIN_VOLTS; v <= MAX_VOLTS; v++) {
-        const y = Math.round(voltsToY(g, v)) + 0.5;
-        ctx.moveTo(g.left, y);
-        ctx.lineTo(g.right, y);
+        rows.push(voltsToY(g, v));
     }
-    ctx.stroke();
+    const lines = {
+        bottom: voltsToY(g, MIN_VOLTS),
+        columns,
+        left: g.left,
+        right: g.right,
+        rows,
+        top: voltsToY(g, MAX_VOLTS),
+        zeroY: voltsToY(g, 0),
+    };
+    drawGridLines(ctx, lines, colors);
 
-    ctx.strokeStyle = colors.text;
-    ctx.globalAlpha = 0.5;
-    ctx.beginPath();
-    const zero = Math.round(voltsToY(g, 0)) + 0.5;
-    ctx.moveTo(g.left, zero);
-    ctx.lineTo(g.right, zero);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    ctx.fillStyle = colors.text;
-    ctx.font = `10px ${colors.font}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     for (const v of [MAX_VOLTS, 0, MIN_VOLTS]) {

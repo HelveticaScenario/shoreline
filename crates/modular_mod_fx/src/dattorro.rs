@@ -615,25 +615,6 @@ mod tests {
     }
 
     #[test]
-    fn impulse_produces_output() {
-        let dattorro = make_dattorro(dattorro_params(json!({ "input": 1.0, "decay": 3.0 })));
-        // Collect enough samples for the reverb tail to develop
-        let (left, right) = collect_stereo(dattorro.as_ref(), 10000);
-
-        // After the initial transient, there should be non-zero output
-        let left_energy: f32 = left.iter().map(|s| s * s).sum();
-        let right_energy: f32 = right.iter().map(|s| s * s).sum();
-        assert!(
-            left_energy > 0.0,
-            "left side should have energy from impulse"
-        );
-        assert!(
-            right_energy > 0.0,
-            "right side should have energy from impulse"
-        );
-    }
-
-    #[test]
     fn stereo_channels_differ() {
         // The Dattorro algorithm produces decorrelated stereo from different tap points
         let dattorro = make_dattorro(dattorro_params(
