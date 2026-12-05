@@ -4,12 +4,15 @@ use std::f32::consts::TAU;
 
 use crate::{
     consts::{LUT_SINE, LUT_SINE_SIZE},
-    oscillators::{FmMode, Landing, Resets, SyncRatios, apply_fm, sync_corner, sync_ratio},
+    oscillators::{
+        FmMode, Landing, PitchIncrements, Resets, SyncRatios, apply_fm, offset_phase, sync_corner,
+        sync_ratio,
+    },
     utils::{interpolate, sanitize, wrap_phase},
 };
 use deserr::Deserr;
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
-use modular_runtime::poly::{PORT_MAX_LANES, PolyOutput, PolySignal, PolySignalExt};
+use modular_runtime::poly::{PolyOutput, PolySignal, PolySignalExt};
 use modular_runtime::reference_category::ReferenceCategory;
 use schemars::JsonSchema;
 
@@ -120,15 +123,12 @@ impl LaneState {
                 .step(self.phase, increment, restart, sync_ratio, Landing::Next);
         self.phase = wrap_phase(self.phase + increment);
 
-        // Phase offset shifts the read position without altering the
-        // accumulator, so it never drifts.
-        let read_phase = (self.phase + offset).rem_euclid(1.0);
+        let read_phase = offset_phase(self.phase, offset);
 
         // Naive sample at the (pre-reset) phase, plus any residual carried
         // from a reset on the previous sample.
         let body = interpolate(LUT_SINE, read_phase, LUT_SINE_SIZE);
-        let pending = self.blep_carry;
-        self.blep_carry = 0.0;
+        let pending = std::mem::take(&mut self.blep_carry);
 
         // A reset restarts the cycle from where the old one reaches it, with
         // a PolyBLEP for the jump and a PolyBLAMP for the change of slope
@@ -191,17 +191,11 @@ impl SineOscillator {
             phase_offset: offset,
         } = p.block_inputs(range.clone(), lanes, &mut scratch)?;
         let mut ratios = SyncRatios::new(sync, range.start);
-        // A pitch held for the whole range needs its exponential only once.
-        let mut held_increments = [0.0f32; PORT_MAX_LANES];
-        let held = freq.is_constant() && fm.is_constant();
-        if held {
-            let (freq, fm) = (freq.row(range.start), fm.row(range.start));
-            for ((increment, &pitch), &fm) in held_increments.iter_mut().zip(freq).zip(fm) {
-                *increment = apply_fm(pitch, fm, p.fm_mode) / sample_rate;
-            }
-        }
+        let increments = PitchIncrements::new(freq, fm, range.start, |pitch, fm| {
+            apply_fm(pitch, fm, p.fm_mode) / sample_rate
+        });
         for i in range {
-            let (pitch, fm, offset) = (freq.row(i), fm.row(i), offset.row(i));
+            let offset = offset.row(i);
             let restart = restart.as_ref().map(|restart| restart.row(i));
             let ratios = ratios.at(i);
             let slots = outputs
@@ -210,11 +204,7 @@ impl SineOscillator {
                 .iter_mut()
                 .zip(self.lane_state.iter_mut());
             for (lane, (out, state)) in slots.enumerate() {
-                let increment = if held {
-                    held_increments[lane]
-                } else {
-                    apply_fm(pitch[lane], fm[lane], p.fm_mode) / sample_rate
-                };
+                let increment = increments.at(i, lane);
                 *out = sanitize(state.step(
                     increment,
                     offset[lane],
