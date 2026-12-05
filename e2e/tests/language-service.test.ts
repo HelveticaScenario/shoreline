@@ -16,6 +16,7 @@ import {
     setPatch,
     startRun,
 } from '../patchEditor';
+import { IPC_CHANNELS } from '../../src/shared/ipcTypes';
 import { SESSION_DIR_PREFIX } from '../../src/shared/languageTooling';
 
 const SQUIGGLE = '.monaco-editor .squiggly-error';
@@ -120,6 +121,38 @@ async function replaceServer(app: ElectronApplication): Promise<number> {
         .not.toBe(pid);
     await expect.poll(() => languageServerPid(app)).not.toBeNull();
     return (await languageServerPid(app))!;
+}
+
+/**
+ * Counts the runs the main process is handling, which `runsInMain` reads.
+ * It wraps the run handler the app registered with `ipcMain.handle`, which
+ * asks the language server to compile before its first `await`.
+ */
+async function countRunsInMain(app: ElectronApplication): Promise<void> {
+    await app.evaluate(({ ipcMain }, channel) => {
+        const handlers = (
+            ipcMain as unknown as {
+                _invokeHandlers: Map<string, (...args: unknown[]) => unknown>;
+            }
+        )._invokeHandlers;
+        const handle = handlers.get(channel)!;
+        const runs = globalThis as { runsInMain?: number };
+        runs.runsInMain = 0;
+        handlers.set(channel, async (...args) => {
+            runs.runsInMain!++;
+            try {
+                return await handle(...args);
+            } finally {
+                runs.runsInMain!--;
+            }
+        });
+    }, IPC_CHANNELS.DSL_EXECUTE);
+}
+
+function runsInMain(app: ElectronApplication): Promise<number> {
+    return app.evaluate(
+        () => (globalThis as { runsInMain?: number }).runsInMain ?? 0,
+    );
 }
 
 test.describe('the language server', () => {
@@ -228,11 +261,12 @@ test.describe('the language server', () => {
         window,
     }) => {
         await play(window);
+        await countRunsInMain(electronApp);
         await startSlowServers(electronApp);
         await replaceServer(electronApp);
         await setPatch(window, `bass: $saw('c2')|`);
         const errors = await startRun(window);
-        await window.waitForTimeout(1_500);
+        await expect.poll(() => runsInMain(electronApp)).toBe(1);
         expect(await soundingTracks(window)).toEqual(['lead']);
 
         await startRealServers(electronApp);
@@ -243,6 +277,7 @@ test.describe('the language server', () => {
 
     test('Stop cancels a run that waits', async ({ electronApp, window }) => {
         await play(window);
+        await countRunsInMain(electronApp);
         await startSlowServers(electronApp);
         await replaceServer(electronApp);
         await setPatch(window, `bass: $saw('c2')|`);
@@ -250,7 +285,7 @@ test.describe('the language server', () => {
             window.__TEST_API__!.getLastPatchResult(),
         );
         await startRun(window);
-        await window.waitForTimeout(500);
+        await expect.poll(() => runsInMain(electronApp)).toBe(1);
         await window.getByRole('button', { name: /Stop/ }).click();
         await expect.poll(() => soundingTracks(window)).toEqual([]);
 
@@ -260,7 +295,7 @@ test.describe('the language server', () => {
         await expect(window.locator('.language-status')).toHaveCount(0, {
             timeout: 20_000,
         });
-        await window.waitForTimeout(1_000);
+        await expect.poll(() => runsInMain(electronApp)).toBe(0);
         expect(await soundingTracks(window)).toEqual([]);
         expect(
             await before.evaluate(
@@ -275,12 +310,13 @@ test.describe('the language server', () => {
         window,
     }) => {
         await play(window);
+        await countRunsInMain(electronApp);
         const pid = (await languageServerPid(electronApp))!;
         // A stopped server takes the patch and gives no answer.
         process.kill(pid, 'SIGSTOP');
         await setPatch(window, `bass: $saw('c2')|`);
         const errors = await startRun(window);
-        await window.waitForTimeout(500);
+        await expect.poll(() => runsInMain(electronApp)).toBe(1);
         expect(await soundingTracks(window)).toEqual(['lead']);
         process.kill(pid, 'SIGKILL');
         expect(await errors()).toEqual([]);

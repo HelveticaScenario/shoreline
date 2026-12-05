@@ -2,7 +2,7 @@
  * E2E tests for the bottom bar and the panel it opens under the editor.
  */
 
-import { dragBy, test, expect } from '../fixtures';
+import { dragBy, test, expect, readAppConfig } from '../fixtures';
 
 const OPEN_SETTINGS = process.platform === 'darwin' ? 'Meta+,' : 'Control+,';
 
@@ -78,6 +78,7 @@ test.describe('bottom panel', () => {
     });
 
     test('the open panel and its height survive a reload', async ({
+        electronApp,
         window,
     }) => {
         await window.getByRole('button', { name: 'Docs' }).click();
@@ -93,7 +94,12 @@ test.describe('bottom panel', () => {
         const height = await measure();
 
         // The height is written once the drag settles.
-        await window.waitForTimeout(600);
+        await expect
+            .poll(async () => {
+                const config = await readAppConfig(electronApp);
+                return Math.round(Number(config?.bottomPanelHeight));
+            })
+            .toBe(height);
         await window.reload();
         await window.waitForLoadState('domcontentloaded');
 
