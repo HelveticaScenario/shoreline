@@ -102,6 +102,14 @@ describe('error handling', () => {
 });
 
 describe('script execution environment', () => {
+    /** Burns wall-clock time synchronously, like a load from a cold disk. */
+    const spinFor = (ms: number) => {
+        const end = performance.now() + ms;
+        while (performance.now() < end) {
+            // Spin.
+        }
+    };
+
     test('a non-terminating script raises a timeout error instead of hanging', () => {
         expect(() => execPatch('while (true) {}')).toThrow(
             /timed out after 5s — check for infinite loops/,
@@ -122,12 +130,6 @@ describe('script execution environment', () => {
     });
 
     test('a timeout spent mostly loading wavs blames the disk, not a loop', () => {
-        const spinFor = (ms: number) => {
-            const end = performance.now() + ms;
-            while (performance.now() < end) {
-                // Burn wall-clock time synchronously, like a cold-disk decode.
-            }
-        };
         expect(() =>
             runPatch("$wavMeta('/wavs/kick.wav')", {
                 loaders: {
@@ -145,10 +147,7 @@ describe('script execution environment', () => {
             runPatch("out: $mi.sixOp('c3', '/dx7/rom.syx')", {
                 loaders: {
                     syx: () => {
-                        const end = performance.now() + 10_000;
-                        while (performance.now() < end) {
-                            // Burn wall-clock time, like reading a slow disk.
-                        }
+                        spinFor(10_000);
                         return [{ name: 'VOICE', data: '00'.repeat(128) }];
                     },
                 },
