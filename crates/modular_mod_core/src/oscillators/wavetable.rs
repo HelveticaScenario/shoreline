@@ -346,6 +346,22 @@ const WAVETABLE_DOCS: ModuleDocs = ModuleDocs {
                 ).amp(env)
             "#,
         },
+        DocExample {
+            title: "Bent cycle",
+            code: r#"
+                lead: $wavetable('c3', 'builtin/tables/mi/braids.wav', 2, {
+                  phase: $phase.bend($sine('0.2hz').range(-3, 3)),
+                })
+            "#,
+        },
+        DocExample {
+            title: "Sync sweep",
+            code: r#"
+                lead: $wavetable('c2', 'builtin/tables/mi/digital.wav', 1, {
+                  sync: $sine('0.1hz').range(0, 3),
+                })
+            "#,
+        },
     ],
 };
 

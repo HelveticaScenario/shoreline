@@ -1,0 +1,3 @@
+kind: Improved
+body: 'The `$wavetable` docs have two new examples: bending each cycle with a `$phase` warp, and sweeping `sync` for sync tearing.'
+time: 2026-12-05T09:55:11.77209-05:00
