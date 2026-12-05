@@ -55,7 +55,7 @@ test('a pattern types as the module that plays it', async () => {
     expect(await errorsIn(`$('c3')[0].glide(0.1)`)).toHaveLength(1);
 });
 
-test('a scale pattern keeps .trans through every pattern method', async () => {
+test('every pattern has .trans and keeps it through every pattern method', async () => {
     expect(
         await errorsIn(
             patch(
@@ -65,16 +65,13 @@ test('a scale pattern keeps .trans through every pattern method', async () => {
                 `out: s.trans('1').scale('d(min)').trans('1')`,
                 `out: $arrange([2, s], [2, $('0 1').scale('a(min)')]).trans('<0 1>')`,
                 `out: $arrange([1, $('0')], [1, $('c4')]).scale('c(maj)').trans('1').fast(2).trans('1')`,
+                `out: $('c4').trans('1').saw()`,
+                `out: $('c4').fast(2).trans.squeeze('0 7').saw()`,
+                `out: $('0 2').trans('1').scale('c(maj)').saw()`,
+                `out: $arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('7').saw()`,
             ),
         ),
     ).toEqual([]);
-    expect(await errorsIn(`$('c4').trans('1')`)).toHaveLength(1);
-    expect(await errorsIn(`$('c4').fast(2).trans('1')`)).toHaveLength(1);
-    expect(
-        await errorsIn(
-            `$arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('1')`,
-        ),
-    ).toHaveLength(1);
     expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
 });
 

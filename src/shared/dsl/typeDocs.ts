@@ -246,10 +246,11 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
             'Every such use of one pattern shares one sequencer. ' +
-            'The pattern methods each give a new pattern; on a scale pattern (one made by `.scale`) they give a scale pattern, which `.trans` transposes. To play a pattern with other sequencer settings, pass it to `$cycle` or call `.cycle(...)`, which makes a sequencer of its own.',
+            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. To play a pattern with other sequencer settings, pass it to `$cycle` or call `.cycle(...)`, which makes a sequencer of its own.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
+            "melody: $`c4 e4 g4`.trans('<0 7>').saw()   // semitone transposition in V/Oct",
             "melody: $`0 2 4 7`.scale('c(major)').trans('<0 3>').saw()   // scale degrees, transposed every other cycle",
         ],
         methods: [
@@ -292,14 +293,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     "Read this pattern's atoms as degrees of a scale, or change a scale pattern's scale",
                 example: "$`0 2 4`.scale('c(major)')",
                 name: 'scale',
-                signature: 'scale(scale: string): ScalePattern',
+                signature: 'scale(scale: string): Pattern',
             },
             {
                 description:
-                    'Transpose a scale pattern by another scale-degree pattern',
-                example: "$`0 2 4`.scale('c(major)').trans('0 7')",
+                    'Transpose a pattern by scale degrees (with `.scale`) or by integer semitones in V/Oct (bare `.trans` aligns as `.trans.in`; `.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` also apply)',
+                example: "$`c4 e4 g4`.trans('0 7')",
                 name: 'trans',
-                signature: 'trans(rhs: string): ScalePattern',
+                signature: 'trans(rhs: string): Pattern',
             },
             {
                 description:
@@ -464,7 +465,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     $scopeXY: { name: '$v.scopeXY', symbolType: 'video' },
     '$enosc.scale': type('EnoscScale'),
     Accidental: type('Note'),
-    AlignmentMode: type('ScalePattern'),
+    AlignmentMode: type('Pattern'),
     BaseCollection: type('Collection'),
     CaseVariants: type('Scale'),
     ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
@@ -481,7 +482,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     Poly: type('Poly<Signal>'),
     RangedCollection: type('CollectionWithRange'),
     SendLevel: type('Send'),
-    Transpose: type('ScalePattern'),
+    Transpose: type('Pattern'),
 };
 
 /**
