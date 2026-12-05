@@ -4,8 +4,8 @@ use serde_json::json;
 
 use modular_runtime::patch::Patch;
 use modular_runtime::types::{
-    ClockMessages, Connect, Message, MessageHandler, MessageTag, MidiControlChange, MidiNoteOn,
-    Sampleable, Signal, SignalExt,
+    ClockMessages, Connect, Message, MessageHandler, MessageTag, MidiControlChange, MidiNoteOff,
+    MidiNoteOn, Sampleable, Signal, SignalExt,
 };
 
 #[derive(Default)]
@@ -219,6 +219,7 @@ fn message_handlers_dispatch_each_listed_message_to_its_handler() {
         Clock(ClockMessages),
         NoteOn(u8, u8, u8),
         Cc(u8, u8, u8),
+        Panic,
     }
 
     #[derive(Default)]
@@ -243,6 +244,11 @@ fn message_handlers_dispatch_each_listed_message_to_its_handler() {
                 .push(Received::Cc(msg.channel, msg.cc, msg.value));
             Ok(())
         }
+
+        fn on_panic(&mut self) -> napi::Result<()> {
+            self.received.push(Received::Panic);
+            Ok(())
+        }
     }
 
     struct LSampleable {
@@ -253,6 +259,7 @@ fn message_handlers_dispatch_each_listed_message_to_its_handler() {
         Clock(m) => L::on_clock,
         MidiNoteOn(msg) => L::on_midi_note,
         MidiCC(msg) => L::on_midi_cc,
+        MidiPanic => L::on_panic,
     });
 
     let s = LSampleable {
@@ -265,6 +272,7 @@ fn message_handlers_dispatch_each_listed_message_to_its_handler() {
             MessageTag::Clock,
             MessageTag::MidiNoteOn,
             MessageTag::MidiCC,
+            MessageTag::MidiPanic,
         ]
     );
 
@@ -283,6 +291,12 @@ fn message_handlers_dispatch_each_listed_message_to_its_handler() {
             value: 64,
         }),
         Message::MidiPanic,
+        Message::MidiNoteOff(MidiNoteOff {
+            device: None,
+            channel: 2,
+            note: 60,
+            velocity: 0,
+        }),
     ];
     for message in &messages {
         s.handle_message(message).unwrap();
@@ -294,6 +308,7 @@ fn message_handlers_dispatch_each_listed_message_to_its_handler() {
             Received::Clock(ClockMessages::Stop),
             Received::NoteOn(2, 60, 100),
             Received::Cc(1, 7, 64),
+            Received::Panic,
         ]
     );
 }
