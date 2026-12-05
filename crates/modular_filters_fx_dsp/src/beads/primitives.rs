@@ -75,16 +75,10 @@ pub fn soft_clip(x: f32) -> f32 {
     }
 }
 
-/// Saturate to the signed 16-bit range.
-#[inline]
-pub fn clip16(x: i32) -> i32 {
-    x.clamp(-32768, 32767)
-}
-
 /// Asymmetric one-pole follower: `positive` applies while rising, `negative`
 /// while falling.
 #[inline]
-pub fn slope(state: &mut f32, input: f32, positive: f32, negative: f32) {
+fn slope(state: &mut f32, input: f32, positive: f32, negative: f32) {
     let error = input - *state;
     *state += if error > 0.0 { positive } else { negative } * error;
 }
@@ -122,18 +116,18 @@ impl Ramp {
     }
 }
 
-/// Peak limiter at full scale (±5 V) with instant attack, so no sample
+/// Peak limiter at full scale (±1.0) with instant attack, so no sample
 /// leaves above it, and a two-stage release set by `decay` (a per-sample
 /// coefficient).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Limiter {
+pub(super) struct Limiter {
     peak: f32,
     peak_lp: f32,
     decay: f32,
 }
 
 impl Limiter {
-    pub fn init(&mut self, decay: f32) {
+    pub(super) fn init(&mut self, decay: f32) {
         self.peak = 0.5;
         self.peak_lp = 0.5;
         self.decay = decay;
@@ -141,7 +135,7 @@ impl Limiter {
 
     /// Track the peak `level` of one sample and return the gain to apply.
     #[inline]
-    pub fn gain(&mut self, level: f32) -> f32 {
+    fn gain(&mut self, level: f32) -> f32 {
         slope(&mut self.peak, level, 1.0, self.decay);
         let peak = self.peak;
         slope(&mut self.peak_lp, peak, 1.0, self.decay);
@@ -153,12 +147,7 @@ impl Limiter {
     }
 
     #[inline]
-    pub fn process(&mut self, frame: Frame) -> Frame {
-        frame * self.gain(frame.l.abs().max(frame.r.abs()))
-    }
-
-    #[inline]
-    pub fn process_mono(&mut self, x: f32) -> f32 {
+    pub(super) fn process_mono(&mut self, x: f32) -> f32 {
         x * self.gain(x.abs())
     }
 }

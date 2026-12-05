@@ -1,0 +1,13 @@
+kind: Breaking
+body: |-
+    `$reverb`, `$granular`, `$granularSampler` and `$clockedDelay` no longer limit or clip signals past 5 V: they record, repeat and pass them at full level, and a loud reverb no longer pumps or saturates. Only the feedback is still held in check, and each `quality` keeps its bit-depth grit at any level. None of those four or `$wowFlutter` declare a fixed `-5` to `5` output range anymore, so turn hot inputs down first if a patch relied on the ceiling and pass explicit input bounds to `.range(…)` on their outputs.
+
+    ```js
+    // before
+    pad: $saw('c3:m7').reverb(4)
+    mod: $wowFlutter(lfo).range(0, 5)
+    // after
+    pad: $saw('c3:m7').amp(1.25).reverb(4)
+    mod: $wowFlutter(lfo).range(0, 5, -5, 5)
+    ```
+time: 2026-11-26T23:08:25.078514-05:00
