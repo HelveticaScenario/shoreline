@@ -124,35 +124,67 @@ describe('.trans', () => {
         expect(r.__kind).toBe('TransPattern');
     });
 
-    test('works on non-scale patterns and mixed arrangements', () => {
-        const plain = patternPayload($('c4 e4').trans('0 7'));
-        expect(kinds(plain)).toEqual(['TransPattern', 'ParsedPattern']);
-        expect(plain.mode).toBe('in');
-        expect(plain.rhs.source).toBe('0 7');
-        expect(plain.argument_spans.length).toBe(2);
+    test('a plain pattern has .trans', () => {
+        expect('trans' in $('c4')).toBe(true);
+    });
 
-        const squeezed = patternPayload($('c4').fast(2).trans.squeeze('0 4 7'));
-        expect(kinds(squeezed)).toEqual([
+    test('a scale pattern has .trans', () => {
+        expect('trans' in $('0').scale('c(maj)')).toBe(true);
+    });
+
+    test('on a plain pattern it wraps the pattern in a TransPattern', () => {
+        const r = patternPayload($('c4 e4').trans('0 7'));
+        expect(kinds(r)).toEqual(['TransPattern', 'ParsedPattern']);
+    });
+
+    test('on a plain pattern it carries the RHS source', () => {
+        const r = patternPayload($('c4 e4').trans('0 7'));
+        expect(r.rhs.source).toBe('0 7');
+    });
+
+    test('on a plain pattern it defaults to the in alignment', () => {
+        const r = patternPayload($('c4 e4').trans('0 7'));
+        expect(r.mode).toBe('in');
+    });
+
+    test('on a plain pattern it spans the pattern and the RHS', () => {
+        const r = patternPayload($('c4 e4').trans('0 7'));
+        expect(r.argument_spans.length).toBe(2);
+    });
+
+    test('on a plain pattern after .fast it wraps the FastPattern', () => {
+        const r = patternPayload($('c4').fast(2).trans.squeeze('0 4 7'));
+        expect(kinds(r)).toEqual([
             'TransPattern',
             'FastPattern',
             'ParsedPattern',
         ]);
-        expect(squeezed.mode).toBe('squeeze');
+    });
 
-        const mixed = patternPayload(
+    test('.trans.squeeze on a plain pattern sets the squeeze alignment', () => {
+        const r = patternPayload($('c4').fast(2).trans.squeeze('0 4 7'));
+        expect(r.mode).toBe('squeeze');
+    });
+
+    test('an arrangement mixing plain and scale patterns takes .trans', () => {
+        const r = patternPayload(
             $arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('7'),
         );
-        expect(kinds(mixed)).toEqual(['TransPattern', 'ArrangePattern']);
-        expect('trans' in $('c4')).toBe(true);
-        expect('trans' in $('0').scale('c(maj)')).toBe(true);
+        expect(kinds(r)).toEqual(['TransPattern', 'ArrangePattern']);
+    });
 
-        const beforeScale = patternPayload($('0 2').trans('1').scale('c(maj)'));
-        expect(kinds(beforeScale)).toEqual([
+    test('.trans before .scale nests inside the ScalePattern', () => {
+        const r = patternPayload($('0 2').trans('1').scale('c(maj)'));
+        expect(kinds(r)).toEqual([
             'ScalePattern',
             'TransPattern',
             'ParsedPattern',
         ]);
-        expect(beforeScale.argument_spans.length).toBe(2);
+    });
+
+    test('.trans before .scale spans the degrees and the RHS', () => {
+        const r = patternPayload($('0 2').trans('1').scale('c(maj)'));
+        expect(r.argument_spans.length).toBe(2);
     });
 
     test('chain is immutable', () => {
