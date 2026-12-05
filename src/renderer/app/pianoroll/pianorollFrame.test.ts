@@ -408,6 +408,77 @@ describe('patternFrame', () => {
         expect(frame.barLabel(0)).toBe('1');
     });
 
+    test('free voices keep the chord notes nearest the pitches they last held', () => {
+        // Both voices start on c4, so `$cycle` keeps c4 and e4 and drops g4.
+        const def = patternDef({
+            lanes: 2,
+            pattern: pattern({
+                chords: [{ end: 1, name: 'c4:M', start: 0 }],
+                notes: [
+                    { end: 1, semitone: 7, start: 0 },
+                    { end: 1, semitone: 0, start: 0 },
+                    { end: 1, semitone: 4, start: 0 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 0.5);
+        const now = frame.notes.filter((n) => n.time === 'now');
+        expect(now.map((n) => n.semitone).sort((a, b) => a - b)).toEqual([
+            0, 4,
+        ]);
+    });
+
+    test('the notes drawn hold still as the window scrolls past where they started', () => {
+        // One voice: c4 holds 0–3, so d4 at 1 is dropped and e4 at 3.5 plays.
+        const def = patternDef({
+            lanes: 1,
+            pattern: pattern({
+                chords: [],
+                notes: [
+                    { end: 3, semitone: 0, start: 0 },
+                    { end: 4, semitone: 2, start: 1 },
+                    { end: 4, semitone: 4, start: 3.5 },
+                ],
+                period: 8,
+                ribbonLength: 8,
+            }),
+        });
+        for (const bars of [3.9, 4.1, 4.4]) {
+            const frame = patternFrame(def, bars);
+            const at = (t: number) => t + frame.from;
+            expect(
+                frame.notes.map((n) => [n.semitone, at(n.start), at(n.end)]),
+            ).toEqual([...(bars - 1 < 3 ? [[0, 0, 3]] : []), [4, 3.5, 4]]);
+        }
+    });
+
+    test('voices carry over from earlier laps', () => {
+        // Lap 0 leaves the voice on e4, so lap 1's chord keeps e4 over c4.
+        const def = patternDef({
+            history: 1,
+            lanes: 1,
+            pattern: pattern({
+                chords: [],
+                notes: [
+                    { end: 0.5, semitone: 0, start: 0 },
+                    { end: 0.5, semitone: 4, start: 0 },
+                    { end: 1, semitone: 4, start: 0.5 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        expect(patternFrame(def, 0.25).notes[0].semitone).toBe(0);
+        for (const bars of [1.25, 7.25, 1000.25]) {
+            const first = patternFrame(def, bars).notes.find(
+                (n) => n.time === 'now',
+            );
+            expect(first?.semitone).toBe(4);
+        }
+    });
+
     test('a note whose voice is taken as it starts is not drawn', () => {
         const def = patternDef({ lanes: 2 });
         const frame = patternFrame(def, 0.5);

@@ -1,10 +1,10 @@
-import { gridOf, straightTimeOf } from '../../../shared/dsl/grooveTiming';
 import type {
     PianorollDef,
     PianorollLiveState,
     PianorollPatternData,
 } from '../../../shared/dsl/pianorollTypes';
 import { mod, voltsToNoteName } from '../../../shared/dsl/sliderUnits';
+import { laps, placedNotes, reachOf, straightOf } from './patternVoices';
 
 /** Where a note or chord stands against the playhead. */
 export type RollTime = 'past' | 'now' | 'next';
@@ -215,119 +215,6 @@ function laidOut(pattern: PianorollPatternData): Laid {
     return laid;
 }
 
-/** The first index in `items`, sorted by start, starting at or after `t`. */
-function firstFrom(items: { start: number }[], t: number): number {
-    let lo = 0;
-    let hi = items.length;
-    while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (items[mid].start < t) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    return lo;
-}
-
-/**
- * Every lap of `items` that starts on the clock between `from` and `to`
- * bars, with the shift from where it is written to where it lies on the
- * clock. The pattern's period repeats from clock 0, which plays the ribbon's
- * offset, for as long as the clock runs.
- */
-function* laps<T extends { start: number }>(
-    items: T[],
-    pattern: PianorollPatternData,
-    from: number,
-    to: number,
-): Generator<[T, number]> {
-    const { period, ribbonOffset } = pattern;
-    if (!(period > 0)) {
-        return;
-    }
-    for (
-        let lap = Math.max(0, Math.floor(from / period));
-        lap * period < to;
-        lap++
-    ) {
-        const shift = lap * period - ribbonOffset;
-        for (
-            let i = firstFrom(items, from - shift);
-            i < items.length && items[i].start + shift < to;
-            i++
-        ) {
-            if (items[i].start + shift >= 0) {
-                yield [items[i], shift];
-            }
-        }
-    }
-}
-
-/**
- * Order-preserving min-cost matching between `onsets` and `candidates` by
- * semitone distance, matching `$cycle`'s `assign_nearest`. Returns `[onsetIdx,
- * candidateIdx]` pairs.
- */
-function matchNearest(
-    onsets: { note: PatternNote }[],
-    candidates: { note: PatternNote }[],
-): [number, number][] {
-    if (onsets.length === 0 || candidates.length === 0) {
-        return [];
-    }
-    const byPitch = (
-        a: { pitch: number; idx: number },
-        b: { pitch: number; idx: number },
-    ) => a.pitch - b.pitch || a.idx - b.idx;
-    const evs = onsets
-        .map((o, idx) => ({ idx, pitch: o.note.semitone }))
-        .sort(byPitch);
-    const cands = candidates
-        .map((c, idx) => ({ idx, pitch: c.note.semitone }))
-        .sort(byPitch);
-    const eventsAreRows = evs.length <= cands.length;
-    const rows = eventsAreRows ? evs : cands;
-    const cols = eventsAreRows ? cands : evs;
-    const s = rows.length;
-    const l = cols.length;
-    const stride = l + 1;
-    const decision = new Uint8Array((s + 1) * stride);
-    let dpPrev = new Float64Array(stride);
-    let dpCur = new Float64Array(stride);
-    for (let i = 1; i <= s; i++) {
-        dpCur[0] = Infinity;
-        for (let j = 1; j <= l; j++) {
-            const skip = dpCur[j - 1];
-            const take = Number.isFinite(dpPrev[j - 1])
-                ? dpPrev[j - 1] +
-                  Math.abs(rows[i - 1].pitch - cols[j - 1].pitch)
-                : Infinity;
-            if (take < skip) {
-                dpCur[j] = take;
-                decision[i * stride + j] = 1;
-            } else {
-                dpCur[j] = skip;
-                decision[i * stride + j] = 0;
-            }
-        }
-        [dpPrev, dpCur] = [dpCur, dpPrev];
-    }
-    const pairs: [number, number][] = [];
-    for (let i = s, j = l; i > 0 && j > 0;) {
-        if (decision[i * stride + j]) {
-            const rowIdx = rows[i - 1].idx;
-            const colIdx = cols[j - 1].idx;
-            pairs.push(eventsAreRows ? [rowIdx, colIdx] : [colIdx, rowIdx]);
-            i--;
-            j--;
-        } else {
-            j--;
-        }
-    }
-    return pairs;
-}
-
 /**
  * A pattern roll at clock position `bars`, scrolling `def.history` bars wide
  * with the playhead held in the middle. Each note starts where the groove
@@ -340,105 +227,21 @@ export function patternFrame(
     live?: PianorollLiveState,
 ): RollFrame {
     const pattern = def.pattern!;
-    const { period, groove } = pattern;
+    const { period } = pattern;
     const laid = laidOut(pattern);
     const length = def.history;
     const from = bars - length / 2;
     const now = length / 2;
     const to = from + length;
-    const straight = (grooved: number) =>
-        groove ? straightTimeOf(groove, grooved) : grooved;
-    // A groove moves a start by under one of its grid steps, so the window
-    // gathers the laps that far either side of it.
-    const reach = groove ? 1 / gridOf(groove) : 0;
-
-    // Notes on the clock, grouped by simultaneous onset. Free voices fill
-    // first; remaining onsets match voices past their grooved end (matching
-    // the sequencer's Tier 2) by min-cost pitch distance, dropping excess
-    // onsets while active notes hold.
-    type PlacedNote = {
-        note: PatternNote;
-        start: number;
-        end: number;
-        rawEnd: number;
-    };
-    const placed: PlacedNote[] = [];
-    const sounding: PlacedNote[] = [];
-    const flushBatch = (
-        batch: PlacedNote[],
-        rawStart: number,
-        start: number,
-    ) => {
-        for (let i = sounding.length - 1; i >= 0; i--) {
-            if (sounding[i].end <= start) {
-                sounding.splice(i, 1);
-            }
-        }
-        const free = Math.max(0, def.lanes - sounding.length);
-        const takeFree = Math.min(free, batch.length);
-        for (let i = 0; i < takeFree; i++) {
-            sounding.push(batch[i]);
-            placed.push(batch[i]);
-        }
-        if (takeFree >= batch.length) {
-            return;
-        }
-        const remaining = batch.slice(takeFree);
-        const endedIndices: number[] = [];
-        const endedVoices: PlacedNote[] = [];
-        for (let i = 0; i < sounding.length; i++) {
-            if (sounding[i].rawEnd <= rawStart + 1e-9) {
-                endedIndices.push(i);
-                endedVoices.push(sounding[i]);
-            }
-        }
-        const matched = matchNearest(remaining, endedVoices);
-        const stolen = new Set<number>();
-        for (const [onsetIdx, candIdx] of matched) {
-            const voiceIdx = endedIndices[candIdx];
-            sounding[voiceIdx].end = start;
-            stolen.add(voiceIdx);
-            placed.push(remaining[onsetIdx]);
-        }
-        for (let i = sounding.length - 1; i >= 0; i--) {
-            if (stolen.has(i)) {
-                sounding.splice(i, 1);
-            }
-        }
-        for (const [onsetIdx] of matched) {
-            sounding.push(remaining[onsetIdx]);
-        }
-    };
-    let batch: PlacedNote[] = [];
-    let batchRawStart = 0;
-    let batchStart = 0;
-    for (const [note, shift] of laps(
+    const straight = straightOf(pattern);
+    const reach = reachOf(pattern);
+    const placed = placedNotes(
         laid.notes,
         pattern,
+        def.lanes,
         from - laid.longestNote - reach,
         to + reach,
-    )) {
-        const rawStart = note.start + shift;
-        const start = straight(rawStart);
-        const here: PlacedNote = {
-            end: start + note.end - note.start,
-            note,
-            rawEnd: note.end + shift,
-            start,
-        };
-        if (batch.length > 0 && rawStart - batchRawStart > 1e-9) {
-            flushBatch(batch, batchRawStart, batchStart);
-            batch = [];
-        }
-        if (batch.length === 0) {
-            batchRawStart = rawStart;
-            batchStart = start;
-        }
-        batch.push(here);
-    }
-    if (batch.length > 0) {
-        flushBatch(batch, batchRawStart, batchStart);
-    }
+    );
     const notes: RollNote[] = [];
     for (const { note, start: at, end: until } of placed) {
         const start = at - from;
