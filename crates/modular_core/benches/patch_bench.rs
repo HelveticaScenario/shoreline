@@ -53,26 +53,26 @@ impl BenchPatch {
         let deserializers = get_params_deserializers();
         let order: Vec<String> = modules.iter().map(|(id, _, _)| id.clone()).collect();
         let mut patch = Patch::new();
-        let mut settlement = patch
-            .insert_modules(
-                modules.into_iter().map(|(id, module_type, params)| {
-                    let cached = deserializers[module_type](params).expect("deserialize");
-                    (
-                        id,
-                        module_type.to_string(),
-                        DeserializedParams {
-                            params: cached.params,
-                            lane_count: cached.lane_count,
-                            f64_inputs: false,
-                            channels: 1,
-                        },
-                        mode,
-                    )
-                }),
-                SR,
-                BLOCK,
-            )
-            .expect("insert");
+        let mut settlement = modular_core::insert_modules(
+            &mut patch,
+            modules.into_iter().map(|(id, module_type, params)| {
+                let cached = deserializers[module_type](params).expect("deserialize");
+                (
+                    id,
+                    module_type.to_string(),
+                    DeserializedParams {
+                        params: cached.params,
+                        lane_count: cached.lane_count,
+                        f64_inputs: false,
+                        channels: 1,
+                    },
+                    mode,
+                )
+            }),
+            SR,
+            BLOCK,
+        )
+        .expect("insert");
         // Outputs a cable reads are connected, and so is every output of a
         // module no cable reads, so a chain's last module renders them all.
         let mut cables = Vec::new();

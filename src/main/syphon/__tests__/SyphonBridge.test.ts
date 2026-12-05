@@ -366,17 +366,6 @@ describe('SyphonBridge', () => {
         expect(spawnMock).toHaveBeenCalledTimes(1); // the scheduled restart was cancelled
     });
 
-    test('giving up after the restart cap clears intent', () => {
-        const { bridge } = makeBridge();
-        bridge.start(makeWindow());
-        for (let i = 0; i < 8; i++) {
-            last().emit('exit', 1, null);
-            vi.advanceTimersByTime(RESTART_DELAY_MS);
-        }
-        expect(bridge.currentStatus).toBe('error');
-        expect(bridge.isEnabled).toBe(false); // unchecks the menu; next click is a fresh start
-    });
-
     test('give-up fires its final status with intent already cleared (menu unchecks)', () => {
         // syncSyphonMenuItem/applySyphonRenderTuning only run from onStatusChange,
         // so the give-up must flip intent BEFORE its status fires or the checkbox

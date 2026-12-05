@@ -9,12 +9,13 @@
  * unique within a group, not across the patch.
  */
 
+import type { PatchLocation } from '@shoreline/lang';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import { type ControlRange, GATE_RANGE } from '../../shared/dsl/controlRanges';
 import { parseSliderValue } from '../../shared/dsl/sliderUnits';
-import { captureSourceLocation } from './factories';
+import { captureSourceLocation } from './captureSourceLocation';
 import type { CollectionWithRange } from './GraphBuilder';
 import { isPlainObject } from './plainObject';
 
@@ -74,7 +75,7 @@ export interface GroupDefinition {
     label: string;
     /** Labels of the enclosing groups, outermost first */
     group: string[];
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 /**

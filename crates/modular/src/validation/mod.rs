@@ -74,7 +74,7 @@ impl std::fmt::Display for ValidationError {
 ///
 /// Note: Param-level validation (unknown fields, type checking) is handled by
 /// deserr during deserialization. This validator focuses on graph-level concerns.
-pub fn validate_patch(
+pub(crate) fn validate_patch(
     patch: &PatchGraph,
     schemas: &[ModuleSchema],
 ) -> Result<(), Vec<ValidationError>> {

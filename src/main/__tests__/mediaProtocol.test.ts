@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,12 +25,34 @@ const {
 } = await import('../mediaProtocol');
 const { mediaUrl } = await import('../../shared/video/mediaUrl');
 
+let scratch: string;
+
+beforeAll(() => {
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'media-protocol-'));
+});
+
+afterAll(() => {
+    fs.rmSync(scratch, { force: true, recursive: true });
+});
+
+/** A new empty folder under the test's scratch folder. */
+function folder(name: string): string {
+    const dir = path.join(scratch, name);
+    fs.mkdirSync(dir);
+    return dir;
+}
+
 describe('media files', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'media-root-'));
-    fs.mkdirSync(path.join(root, 'pictures'));
-    fs.writeFileSync(path.join(root, 'pictures', 'photo.png'), 'x');
-    const outside = path.join(path.dirname(root), 'secret.png');
-    fs.writeFileSync(outside, 'x');
+    let root: string;
+    let outside: string;
+
+    beforeAll(() => {
+        root = folder('media-root');
+        fs.mkdirSync(path.join(root, 'pictures'));
+        fs.writeFileSync(path.join(root, 'pictures', 'photo.png'), 'x');
+        outside = path.join(scratch, 'secret.png');
+        fs.writeFileSync(outside, 'x');
+    });
 
     it('resolves a path inside the workspace', () => {
         expect(resolveMediaFile(root, mediaUrl('pictures/photo.png'))).toBe(
@@ -72,15 +94,14 @@ describe('media files', () => {
     });
 
     it('does not mistake a sibling folder with the same prefix for the workspace', () => {
-        const sibling = `${root}-other`;
-        fs.mkdirSync(sibling, { recursive: true });
+        const sibling = folder('media-root-other');
         fs.writeFileSync(path.join(sibling, 'a.png'), 'x');
-        const resolved = resolveMediaFile(
-            root,
-            mediaUrl(`../${path.basename(sibling)}/a.png`),
-        );
-        expect(stays(resolved)).toBe(true);
-        expect(resolved).not.toBe(path.join(sibling, 'a.png'));
+        // Encoded slashes keep the `..` out of URL normalization, so the path
+        // reaches the containment check as `../media-root-other/a.png`.
+        const url = `shoreline-media://workspace/${encodeURIComponent(
+            `../${path.basename(sibling)}/a.png`,
+        )}`;
+        expect(resolveMediaFile(root, url)).toBeNull();
     });
 
     it('reports whether a workspace file exists', () => {
@@ -133,10 +154,14 @@ describe('byte ranges', () => {
 });
 
 describe('serving media', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'media-serve-'));
-    fs.mkdirSync(path.join(root, 'clips'));
-    fs.writeFileSync(path.join(root, 'clips', 'a.mp4'), '0123456789');
-    handleMediaProtocol(() => root);
+    let root: string;
+
+    beforeAll(() => {
+        root = folder('media-serve');
+        fs.mkdirSync(path.join(root, 'clips'));
+        fs.writeFileSync(path.join(root, 'clips', 'a.mp4'), '0123456789');
+        handleMediaProtocol(() => root);
+    });
     const get = (relative: string, range?: string) =>
         protocolMock.handler!(
             new Request(mediaUrl(relative), {
@@ -200,7 +225,7 @@ describe('serving media', () => {
     });
 
     it('follows a link out of the workspace', async () => {
-        const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'media-out-'));
+        const outside = folder('media-out');
         fs.writeFileSync(path.join(outside, 'linked.mp4'), 'linked');
         fs.symlinkSync(
             path.join(outside, 'linked.mp4'),

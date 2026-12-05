@@ -1,28 +1,32 @@
 /**
- * `$bus()` is the mix of what tracks send to it: a signal to chain on. The
- * track rooted at it is the bus's track, which sends reach by its name.
+ * `$bus()` is a bus: the mix of what tracks send to it, which its track plays
+ * through the function given to it. Sends reach the bus by its track's name.
  */
 
 import { describe, expect, test } from 'vitest';
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../executor';
+import { cable, params } from './patchQueries';
+import { runPatch } from './runPatch';
 
-function run(source: string) {
-    return executePatchScript(source, schemas, {
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
-    });
-}
-
-function vuLabels(patch: ReturnType<typeof run>['patch']): string[] {
+function vuLabels(patch: ReturnType<typeof runPatch>['patch']): string[] {
     const meters = patch.vuMeters as unknown as { key: string }[];
     return meters.map((m) => m.key).filter((k) => k !== '__main__');
 }
 
+/** What track `key` plays: the input of its pan stage. */
+function played(patch: ReturnType<typeof runPatch>['patch'], key: string) {
+    const pan = JSON.stringify([cable(`__vuPan_${key}`)]);
+    return patch.modules.find(
+        (m) => m.moduleType === '$pan' && JSON.stringify(m.params.pan) === pan,
+    )!.params.input;
+}
+
+const BUS_UNSEEN =
+    "This track's value can be a bus, but the patch can't tell from how it is written. Give the track $bus(…) itself, or a const or function that always gives one.";
+
 describe('$bus tracks', () => {
-    test('a track chained from $bus() plays what is sent to it', () => {
-        const { patch } = run(
-            `fx: $bus().lpf('1000hz')
+    test("a bus's track plays what is sent to it, through its function", () => {
+        const { patch } = runPatch(
+            `fx: $bus((mix) => mix.lpf('1000hz'))
              dry: $saw('c3').track({ sends: fx })`,
         );
         const lpf = patch.modules.find((m) => m.moduleType === '$lpf')!;
@@ -43,7 +47,7 @@ describe('$bus tracks', () => {
     });
 
     test('a bare $bus() is a bus track', () => {
-        const { patch } = run(
+        const { patch } = runPatch(
             `fx$2m: $bus()
              dry: $saw('c3').track({ sends: [fx, 2] })`,
         );
@@ -51,8 +55,8 @@ describe('$bus tracks', () => {
     });
 
     test('a bus track takes .track() options and a mono channel', () => {
-        const { patch } = run(
-            `fx$2m: $bus().lpf('c5').track({ gain: 3 })
+        const { patch } = runPatch(
+            `fx$2m: $bus((mix) => mix.lpf('c5')).track({ gain: 3 })
              dry: $saw('c3').track({ sends: fx })`,
         );
         const fx = (
@@ -70,111 +74,128 @@ describe('$bus tracks', () => {
         });
     });
 
-    test('a bus held in a const is a bus once labelled', () => {
-        const { patch } = run(`const b = $bus()
-                               verb: b.lpf('1000hz').wet(2)
-                               dry: $saw('c3').track({ sends: verb })`);
+    test.each([
+        ['held in a const', 'const b = $bus()\nverb: b'],
+        [
+            'held in a const, as a track',
+            'const b = $bus()\nverb: b.track({ gain: 2 })',
+        ],
+        [
+            'returned by a function',
+            'function mk() { return $bus() }\nverb: mk()',
+        ],
+        ['returned by an arrow', 'const mk = () => $bus()\nverb: mk()'],
+        ['chosen by a condition', 'verb: true ? $bus() : $bus()'],
+    ])('a bus %s is a bus track', (_, source) => {
+        const { patch } = runPatch(
+            `${source}\ndry: $saw('c3').track({ sends: verb })`,
+        );
         expect(vuLabels(patch)).toEqual(['verb', 'dry']);
     });
 
-    test('pipe and pipeMix keep a chain rooted at its bus', () => {
-        expect(() =>
-            run(`a: $bus().pipe((s) => s.lpf('c5'))
-                 b: $bus().pipeMix((s) => s.lpf('c5'), 2)
-                 dry: $saw('c3').track({ sends: [a, b] })`),
-        ).not.toThrow();
+    test.each([
+        ['made under another name', 'const make = $bus\nverb: make()'],
+        ['held in a let', 'let b = $bus()\nverb: b'],
+        ['passed through a function', 'const id = (x) => x\nverb: id($bus())'],
+        ['chosen against a signal', "verb: true ? $bus() : $saw('c3')"],
+    ])('a bus %s is refused', (_, source) => {
+        expect(() => runPatch(source)).toThrow(BUS_UNSEEN);
+    });
+
+    test('a bus under a type assertion is a bus track', () => {
+        const { patch } = runPatch(
+            `verb: $bus((mix) => mix.lpf('1000hz')) satisfies Bus
+             dry: $saw('c3').track({ sends: verb })`,
+        );
+        expect(vuLabels(patch)).toEqual(['verb', 'dry']);
     });
 
     test("a bus name has the bus's controls but no audio", () => {
-        expect(() =>
-            run(`verb: $bus().lpf('c5')
-                 dry: $saw('c3').amp(verb.active).gain(verb.level).track({ sends: verb })`),
-        ).not.toThrow();
+        const { patch } = runPatch(`verb: $bus((mix) => mix.lpf('c5'))
+                 dry: $saw('c3').amp(verb.active).gain(verb.level).track({ sends: verb })`);
+        expect(params(patch, '$amp').factor).toEqual([cable('__vuMute_verb')]);
+        expect(params(patch, '$gain').level).toEqual([cable('__vuGain_verb')]);
         // Every track sends to every bus, so reading one would loop back.
         expect(() =>
-            run(`verb: $bus().lpf('c5')
+            runPatch(`verb: $bus((mix) => mix.lpf('c5'))
                  dry: $saw('c3').track({ sends: verb })
                  follow: $sine('c4').amp($motionFollower(verb))`),
         ).toThrow(/verb is a bus, so its audio can't be used here \(line 3\)/);
         expect(() =>
-            run(`verb: $bus().lpf('c5')
+            runPatch(`verb: $bus((mix) => mix.lpf('c5'))
                  wet: $trackTap('verb').hpf('c3')`),
         ).toThrow(/verb is a bus, so its audio can't be used here/);
     });
 
     test('a bus nothing sends to is silent', () => {
-        const { patch } = run(`fx: $bus().lpf('c5')`);
+        const { patch } = runPatch(`fx: $bus((mix) => mix.lpf('c5'))`);
         expect(vuLabels(patch)).toEqual(['fx']);
     });
 
-    test('a signal that only reads a bus is not a bus', () => {
-        expect(() =>
-            run(`const b = $bus()
-                 fx: $lpf(b, 'c5')
-                 dry: $saw('c3').track({ sends: fx })`),
-        ).toThrow(/sends cannot reach fx, which is not a bus \(line 3\)\./);
+    test('a bus is not a signal', () => {
+        expect(() => runPatch(`fx: $lpf($bus(), 'c5')`)).toThrow(
+            '$lpf at line 1: missing required parameter `type`',
+        );
+        expect(() => runPatch(`fx: $bus().lpf('c5')`)).toThrow(
+            '$bus(...).lpf is not a function (line 1)',
+        );
     });
 
-    test('a ranged chain result is still rooted at its bus', () => {
-        expect(() =>
-            run(`verb: $bus().reverb()
-                 dry: $saw('c3').track({ sends: verb })`),
-        ).not.toThrow();
-    });
-
-    test('a chained module with several outputs stays the bus, whole or by output', () => {
-        expect(() =>
-            run(`low: $bus().xover()._low
-                 dark: $bus().lpf('c5')
-                 steep: $bus().lpf('c5')._24db.plate()
-                 dry: $saw('c3').track({ sends: [low, dark, steep] })`),
-        ).not.toThrow();
+    test('its track plays whatever signal the function returns', () => {
+        const { patch } = runPatch(`low: $bus((mix) => mix.xover()._low)
+                 ranged: $bus((mix) => mix.reverb().range(0, 1))
+                 list: $bus((mix) => [mix.plate(), mix.lpf('c5')])
+                 dry: $saw('c3').track({ sends: [low, ranged, list] })`);
+        expect(played(patch, 'low')).toEqual([cable('$xover-1', 'low')]);
+        expect(played(patch, 'ranged')).toEqual([cable('$remap-1')]);
+        expect(params(patch, '$remap').input).toEqual([cable('$reverb-1')]);
+        expect(played(patch, 'list')).toEqual([
+            cable('$plate-1'),
+            cable('$lpf-1', '12db'),
+        ]);
     });
 
     test('a second track name in a pair is a send, not a level', () => {
         expect(() =>
-            run(`verb: $bus().plate()
+            runPatch(`verb: $bus((mix) => mix.plate())
                  lead: $sine('c4')
                  dry: $saw('c3').track({ sends: [verb, lead] })`),
         ).toThrow(/sends cannot reach lead, which is not a bus \(line 3\)\./);
-        expect(() => run(`\nout: $sine('c4').track({ sends: 2 })`)).toThrow(
+        expect(() =>
+            runPatch(`\nout: $sine('c4').track({ sends: 2 })`),
+        ).toThrow(
             /sends takes a bus track's name, a \[name, level\] pair, or an array of them \(line 2\)$/,
         );
         expect(() =>
-            run(`verb: $bus().plate()
+            runPatch(`verb: $bus((mix) => mix.plate())
                  lead: $sine('c4')
                  dry: $saw('c3').track({ sends: [verb, $c(lead)] })`),
         ).not.toThrow();
     });
 
-    test('a bus has one track', () => {
-        expect(() =>
-            run(`const b = $bus()
-                 one: b.lpf('c5')
-                 two: b.hpf('c3')`),
-        ).toThrow(/a bus has one track/);
-    });
-
     test('a bus cannot send to another bus', () => {
         expect(() =>
-            run(`a: $bus()
+            runPatch(`a: $bus()
                  b: $bus().track({ sends: a })`),
         ).toThrow(/a bus cannot send to another bus/);
     });
 
     test('a bus cannot be soloed', () => {
-        expect(() => run(`S_fx: $bus()`)).toThrow(/a bus cannot be soloed/);
-        expect(() => run(`_S_fx: $bus().lpf('c5')`)).toThrow(
+        expect(() => runPatch(`S_fx: $bus()`)).toThrow(
+            /a bus cannot be soloed/,
+        );
+        expect(() => runPatch(`_S_fx: $bus((mix) => mix.lpf('c5'))`)).toThrow(
             /a bus cannot be soloed/,
         );
     });
 
     test("a bus plays through other tracks' solos, unless muted", () => {
         const gate = (source: string, key: string) =>
-            run(source).patch.modules.find((m) => m.id === `__vuMute_${key}`)!
-                .params.value;
+            runPatch(source).patch.modules.find(
+                (m) => m.id === `__vuMute_${key}`,
+            )!.params.value;
         const patch = (fx: string) =>
-            `${fx}fx: $bus().lpf('c5')
+            `${fx}fx: $bus((mix) => mix.lpf('c5'))
              S_lead: $saw('c3').track({ sends: fx })
              bass: $saw('c2')`;
         expect(gate(patch(''), 'fx')).toBe(5);
@@ -182,8 +203,13 @@ describe('$bus tracks', () => {
         expect(gate(patch('_'), 'fx')).toBe(0);
     });
 
-    test('$bus takes no callback', () => {
-        expect(() => run(`fx: $bus((m) => m)`)).toThrow(/takes no arguments/);
+    test('$bus takes a function that returns a signal', () => {
+        expect(() => runPatch(`fx: $bus(1)`)).toThrow(
+            /\$bus takes a function that processes its mix/,
+        );
+        expect(() => runPatch(`fx: $bus(() => {})`)).toThrow(
+            /the function given to \$bus returns nothing/,
+        );
     });
 });
 
@@ -191,45 +217,41 @@ describe('no track reads a bus', () => {
     // Every track sends to every bus, so reading one would feed it back.
     test.each([
         [
-            'a bus held in a const',
-            `const v = $bus()
-             verb: v.lpf('c6')
-             wet: $saw('c3').lpf(v)`,
+            'a mix kept from its function',
+            `let mix
+             verb: $bus((m) => (mix = m))
+             wet: $saw('c3').lpf(mix)`,
             /track wet uses the audio of bus verb \(line 3\)/,
         ],
         [
-            'a bus passed through a helper',
-            `const v = $bus()
-             const thru = (s) => [s][0]
-             verb: v.plate()
-             wet: $c(thru(v)).hpf('c3')`,
-            /track wet uses the audio of bus verb/,
-        ],
-        [
-            "a bus driving a track's gain",
-            `const v = $bus()
-             verb: v
-             duck: $saw('c3').track({ gain: $motionFollower(v) })`,
+            "a mix driving a track's gain",
+            `let mix
+             verb: $bus((m) => (mix = m))
+             duck: $saw('c3').track({ gain: $motionFollower(mix) })`,
             /track duck uses the audio of bus verb/,
         ],
         [
-            "a group's own chain",
-            `const v = $bus()
-             verb: v
-             drums: $group().amp($motionFollower(v))
+            "a group's function",
+            `let mix
+             verb: $bus((m) => (mix = m))
+             drums: $group((sum) => sum.amp($motionFollower(mix)))
              kick$drums: $sine('c1')`,
             /track drums uses the audio of bus verb/,
         ],
     ])('%s is an error', (_, patch, error) => {
-        expect(() => run(patch)).toThrow(error);
+        expect(() => runPatch(patch)).toThrow(error);
     });
 
-    test("a bus's own chain and another bus may read it", () => {
-        expect(() =>
-            run(`const v = $bus()
-                 verb: v.plate().lpf(v)
-                 echo: $bus().amp($motionFollower(v))
-                 lead: $saw('c3').track({ sends: [verb, echo] })`),
-        ).not.toThrow();
+    test("a bus's own function and another bus may read its mix", () => {
+        const { patch } = runPatch(`let mix
+                 verb: $bus((m) => (mix = m).plate().lpf(m))
+                 echo: $bus((m) => m.amp($motionFollower(mix)))
+                 lead: $saw('c3').track({ sends: [verb, echo] })`);
+        const verbMix = params(patch, '$plate').input;
+        expect(params(patch, '$lpf').cutoff).toEqual(verbMix);
+        expect(params(patch, '$motionFollower').input).toEqual(verbMix);
+        expect(params(patch, '$amp').factor).toEqual([
+            cable('$motionFollower-1', 'both'),
+        ]);
     });
 });

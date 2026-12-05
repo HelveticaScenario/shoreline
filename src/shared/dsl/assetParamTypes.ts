@@ -1,12 +1,19 @@
+import type { AssetKind } from '../assetFiles';
+
 /**
- * The schema `$defs` names of params a patch writes as a file path, which the
- * DSL resolves to the value the engine reads. Each has an entry in
+ * The kind of file each schema `$def` a patch writes as a file path names.
+ * The DSL resolves each to the value the engine reads through its entry in
  * `ASSET_PARAM_TYPES` (`src/main/dsl/assetParams.ts`).
  */
-export const ASSET_PARAM_TYPE_NAMES = ['Wav', 'Dx7Voice'] as const;
+export const ASSET_PARAM_KINDS = {
+    Dx7Voice: 'syx',
+    Wav: 'wav',
+} as const satisfies Record<string, AssetKind>;
 
-export type AssetParamTypeName = (typeof ASSET_PARAM_TYPE_NAMES)[number];
+export type AssetParamTypeName = keyof typeof ASSET_PARAM_KINDS;
 
-export function isAssetParamTypeName(name: string): name is AssetParamTypeName {
-    return (ASSET_PARAM_TYPE_NAMES as readonly string[]).includes(name);
+export function isAssetParamTypeName(
+    def: string | null | undefined,
+): def is AssetParamTypeName {
+    return def != null && Object.hasOwn(ASSET_PARAM_KINDS, def);
 }

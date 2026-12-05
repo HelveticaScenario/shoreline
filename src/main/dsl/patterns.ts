@@ -4,6 +4,7 @@
  * payload behind it.
  */
 
+import type { PatchLocation } from '@shoreline/lang';
 import {
     captureSourceLocation,
     withSourceLocation,
@@ -19,10 +20,7 @@ const PAYLOADS = new WeakMap<object, object>();
 /**
  * Every pattern payload, with where the script built it when that is known.
  */
-const BUILT_AT = new WeakMap<
-    object,
-    { line: number; column: number } | undefined
->();
+const BUILT_AT = new WeakMap<object, PatchLocation | undefined>();
 
 /**
  * `$cycle` params a pattern carries from `.playhead` and `.ribbon`. Every

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { QueuedTrigger } from '@modular/core';
+import type { editor } from 'monaco-editor';
 import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
-import { setActiveInterpolationResolutions } from '../../../shared/dsl/spanTypes';
-import { applyRuntimeResolutions } from '../../components/monaco/outputResolutionHints';
+import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { EqPanelController } from '../../eq/eqPanelController';
+import type { KeyframesPanelController } from '../../keyframes/keyframesPanelController';
 import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
@@ -16,7 +17,6 @@ import { getBufferId } from '../buffers';
 import {
     NO_PATCH_UI,
     type PatchUi,
-    applyInterpolationResolutions,
     buildPatchUi,
     disposePatchUi,
     releaseRunningPatchUi,
@@ -33,6 +33,31 @@ interface RunningBuffer {
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
 
+/** `controls`, with `value` on the one module `moduleId` runs. */
+function withValue<C extends { moduleId: string; value: V }, V>(
+    controls: C[],
+    moduleId: string,
+    value: V,
+): C[] {
+    return controls.map((control) =>
+        control.moduleId === moduleId ? { ...control, value } : control,
+    );
+}
+
+/** Editor models whose closing Main hears about. */
+const reported = new WeakSet<editor.ITextModel>();
+
+/** Tells Main when `model`, which a patch runs from, closes. */
+function reportClosing(model: editor.ITextModel): void {
+    if (!reported.has(model)) {
+        reported.add(model);
+        const uri = model.uri.toString();
+        model.onWillDispose(() => {
+            void electronAPI.languageServer.patchClosed(uri);
+        });
+    }
+}
+
 /**
  * Runs patches and owns what the running one puts on screen. An immediate
  * run shows its UI at once; a run queued for the next bar or beat shows it
@@ -44,6 +69,7 @@ export function usePatchRunner({
     activeSourceId,
     getCode,
     eqController,
+    keyframesController,
     mixer,
     errors,
 }: {
@@ -55,6 +81,7 @@ export function usePatchRunner({
     /** The active buffer's text as the editor has it. */
     getCode: () => string;
     eqController: EqPanelController;
+    keyframesController: KeyframesPanelController;
     mixer: MixerController;
     errors: PatchErrors;
 }) {
@@ -93,12 +120,13 @@ export function usePatchRunner({
 
     const show = (ui: PatchUi) => {
         eqController.commit(ui.eqPanels);
+        keyframesController.commit(ui.keyframesPanels);
         mixer.commit(ui.vuOutputs, ui.vuAnchors, ui.sourceId);
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
         setPatchUi(ui);
         if (ui.interpolationResolutions) {
-            setActiveInterpolationResolutions(ui.interpolationResolutions);
+            setInterpolationResolutions(ui.interpolationResolutions);
         }
     };
 
@@ -108,14 +136,25 @@ export function usePatchRunner({
         }
         const code = getCode();
         const sourceId = activeSourceId ?? null;
-        const result = await electronAPI.executeDSL(
-            code,
-            sourceId ?? undefined,
+        const model = getActiveEditor()?.getModel();
+        if (model) {
+            reportClosing(model);
+        }
+        const result = await electronAPI.executeDSL({
+            source: code,
+            sourceId: sourceId ?? undefined,
             trigger,
-        );
+            uri: model?.uri.toString(),
+            version: model?.getVersionId(),
+        });
+        if (result.cancelled) {
+            return;
+        }
         lastResultRef.current = result;
         if (!result.success) {
-            applyInterpolationResolutions(result);
+            if (result.interpolationResolutions) {
+                setInterpolationResolutions(result.interpolationResolutions);
+            }
             errors.showFailure(result);
             return;
         }
@@ -131,18 +170,11 @@ export function usePatchRunner({
         // Read at call time, so a run started as the editor mounts still
         // decorates it.
         const editorNow = getActiveEditor();
-        const model = editorNow?.getModel();
-        if (model) {
-            void applyRuntimeResolutions(
-                model,
-                code,
-                result.outputResolutions ?? [],
-            );
-        }
         const ui = buildPatchUi(
             result,
             editorNow,
             eqController,
+            keyframesController,
             activeBufferId,
             sourceId,
         );
@@ -196,17 +228,13 @@ export function usePatchRunner({
     const setSliderValue = (moduleId: string, value: number) =>
         setPatchUi((prev) => ({
             ...prev,
-            sliderDefs: prev.sliderDefs.map((s) =>
-                s.moduleId === moduleId ? { ...s, value } : s,
-            ),
+            sliderDefs: withValue(prev.sliderDefs, moduleId, value),
         }));
 
     const setButtonValue = (moduleId: string, value: boolean) =>
         setPatchUi((prev) => ({
             ...prev,
-            buttonDefs: prev.buttonDefs.map((b) =>
-                b.moduleId === moduleId ? { ...b, value } : b,
-            ),
+            buttonDefs: withValue(prev.buttonDefs, moduleId, value),
         }));
 
     return {

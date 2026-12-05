@@ -3,7 +3,7 @@ import type {
     PrettierConfig,
     QuoteStyle,
 } from '../../shared/ipcTypes';
-import { resolvePrettierOptions } from './monaco/formattingProvider';
+import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
 import { SelectSetting } from './SettingsControls';
 
 const TRAILING_COMMA_OPTIONS = ['all', 'es5', 'none'] as const;
@@ -25,6 +25,8 @@ export function FormatterSettingsTab({
 }: FormatterSettingsTabProps) {
     const prettier = config.prettier ?? {};
 
+    const effective = resolvePrettierOptions(prettier);
+
     const updatePrettier = (patch: Partial<PrettierConfig>) => {
         onConfigChange({ prettier: { ...prettier, ...patch } });
     };
@@ -44,7 +46,7 @@ export function FormatterSettingsTab({
                         className="settings-number-input"
                         min={20}
                         max={200}
-                        value={prettier.printWidth ?? 60}
+                        value={effective.printWidth}
                         onChange={(e) =>
                             updatePrettier({
                                 printWidth: Number(e.target.value),
@@ -63,7 +65,7 @@ export function FormatterSettingsTab({
                         className="settings-number-input"
                         min={1}
                         max={8}
-                        value={prettier.tabWidth ?? 2}
+                        value={effective.tabWidth}
                         onChange={(e) =>
                             updatePrettier({ tabWidth: Number(e.target.value) })
                         }
@@ -77,7 +79,7 @@ export function FormatterSettingsTab({
                 <label className="settings-toggle">
                     <input
                         type="checkbox"
-                        checked={prettier.semi ?? false}
+                        checked={effective.semi}
                         onChange={(e) =>
                             updatePrettier({ semi: e.target.checked })
                         }
@@ -86,9 +88,26 @@ export function FormatterSettingsTab({
                 </label>
             </div>
 
+            <div className="settings-section">
+                <h3>Wet Mix</h3>
+                <label className="settings-toggle">
+                    <input
+                        type="checkbox"
+                        checked={effective.wetOnSameLine}
+                        onChange={(e) =>
+                            updatePrettier({ wetOnSameLine: e.target.checked })
+                        }
+                    />
+                    <span>
+                        Keep <code>.wet()</code> on the line of the effect it
+                        mixes
+                    </span>
+                </label>
+            </div>
+
             <SelectSetting
                 label="Quotes"
-                value={resolvePrettierOptions(prettier).quotes}
+                value={effective.quotes}
                 onChange={(value) =>
                     updatePrettier({
                         quotes: value as QuoteStyle,
@@ -111,7 +130,7 @@ export function FormatterSettingsTab({
 
             <SelectSetting
                 label="Trailing Commas"
-                value={(prettier.trailingComma as string) ?? 'all'}
+                value={effective.trailingComma}
                 onChange={(value) =>
                     updatePrettier({
                         trailingComma: value as 'all' | 'es5' | 'none',

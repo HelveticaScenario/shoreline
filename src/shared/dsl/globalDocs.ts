@@ -13,26 +13,26 @@ const CONTROL_GROUP =
 export const GLOBALS: FunctionDoc[] = [
     {
         declarations: [
-            '$hz(frequency: number): number',
-            '$hz(frequency: number[]): number[]',
-            '$hz(frequency: Poly<number>): Collection',
-            '$hz(frequency: number | Poly<number>): number | number[] | Collection',
+            '$hzToV(frequency: number): number',
+            '$hzToV(frequency: number[]): number[]',
+            '$hzToV(frequency: Poly<number>): Collection',
+            '$hzToV(frequency: number | Poly<number>): number | number[] | Collection',
         ],
         docs: {
             categories: ['pitch'],
             description:
-                'Converts a frequency in Hz to a V/Oct pitch. A number converts as the patch builds, and a frequency that includes a signal converts sample by sample, reading 0 Hz and below as 0.0001 Hz. Note and Hz strings are already pitches, so `$hz` rejects them.',
+                'Converts a frequency in Hz to a V/Oct pitch. A number converts as the patch builds, and a frequency that includes a signal converts sample by sample, reading 0 Hz and below as 0.0001 Hz. Note and Hz strings are already pitches, so `$hzToV` rejects them.',
             examples: [
                 {
-                    code: 'tone: $sine($hz(440))',
+                    code: 'tone: $sine($hzToV(440))',
                     title: 'A4 from its frequency',
                 },
                 {
-                    code: 'chord: $saw($hz([220, 330, 440]))',
+                    code: 'chord: $saw($hzToV([220, 330, 440]))',
                     title: 'Three voices in Hz',
                 },
                 {
-                    code: "tone: $sine($hz($slider('Pitch', 220, 100, 500)))",
+                    code: "tone: $sine($hzToV($slider('Pitch', 220, 100, 500)))",
                     title: 'A slider in Hz',
                 },
             ],
@@ -120,7 +120,7 @@ export const GLOBALS: FunctionDoc[] = [
                 'Every combination of one element from each array, as typed tuples, for fanning voices across several dimensions at once.',
             examples: [
                 {
-                    code: "voices: $mix(\n  $cartesian([220, 440], ['sine', 'saw']).map(\n    ([freq, shape]) =>\n      shape === 'sine' ? $sine($hz(freq)) : $saw($hz(freq)),\n  ),\n)",
+                    code: "voices: $mix(\n  $cartesian([220, 440], ['sine', 'saw']).map(\n    ([freq, shape]) =>\n      shape === 'sine'\n        ? $sine($hzToV(freq))\n        : $saw($hzToV(freq)),\n  ),\n)",
                     title: 'Every pitch on every waveform',
                 },
             ],
@@ -130,36 +130,34 @@ export const GLOBALS: FunctionDoc[] = [
         params: { arrays: 'Arrays to combine' },
         returns: { description: 'One tuple per combination' },
     },
-    ...[1, 2, 3].map(
-        (n): FunctionDoc => ({
-            declarations: [`$g${n}(signals: Poly<Signal>): SignalGroup`],
-            docs: {
-                categories: ['utility'],
-                description:
-                    n === 1
-                        ? 'Tags a param value into signal group 1 (and `$g2`, `$g3` into groups 2 and 3). Params in different groups multiply, the module playing every combination of their lanes, while params in one group cycle together and untagged ones are group 0. Lower groups vary fastest, at most 64 lanes in all, and `$gN` must wrap the whole param value.'
-                        : `Tags a param value into signal group ${n}; see \`$g1\`.`,
-                examples: [
-                    n === 3
-                        ? {
-                              code: "tone: $saw($g1(['c2', 'c3']), {\n  shape: $g2([0, 2.5]),\n  phaseOffset: $g3([0, 0.5]),\n})",
-                              title: '2 × 2 × 2 = 8 voices',
-                          }
-                        : {
-                              code: "tone: $sine($g1(['c3', 'e3', 'g3']), {\n  phaseOffset: $g2([0, 0.25]),\n})",
-                              title: '3 pitches × 2 phases = 6 voices',
-                          },
-                ],
-                sections: [],
-                summary: `Signal group ${n}`,
-            },
-            params: { signals: 'The whole param value' },
-            returns: { description: 'The value, tagged with its group' },
-        }),
-    ),
+    ...[1, 2, 3].map((n): FunctionDoc => ({
+        declarations: [`$g${n}(signals: Poly<Signal>): SignalGroup`],
+        docs: {
+            categories: ['utility'],
+            description:
+                n === 1
+                    ? 'Tags a param value into signal group 1 (and `$g2`, `$g3` into groups 2 and 3). Params in different groups multiply, the module playing every combination of their lanes, while params in one group cycle together and untagged ones are group 0. Lower groups vary fastest, at most 64 lanes in all, and `$gN` must wrap the whole param value.'
+                    : `Tags a param value into signal group ${n}; see \`$g1\`.`,
+            examples: [
+                n === 3
+                    ? {
+                          code: "tone: $saw($g1(['c2', 'c3']), {\n  shape: $g2([0, 2.5]),\n  phaseOffset: $g3([0, 0.5]),\n})",
+                          title: '2 × 2 × 2 = 8 voices',
+                      }
+                    : {
+                          code: "tone: $sine($g1(['c3', 'e3', 'g3']), {\n  phaseOffset: $g2([0, 0.25]),\n})",
+                          title: '3 pitches × 2 phases = 6 voices',
+                      },
+            ],
+            sections: [],
+            summary: `Signal group ${n}`,
+        },
+        params: { signals: 'The whole param value' },
+        returns: { description: 'The value, tagged with its group' },
+    })),
     {
         declarations: [
-            '$cross(count: number, playhead: LaneSum<Signal>, range?: [number, number], interpolationType?: Parameters<typeof $keyframes>[1]["interpolationType"]): Collection',
+            '$cross(count: number, playhead: LaneSum<Signal>, range?: [number, number], curve?: KeyframeCurve): Collection',
         ],
         docs: {
             categories: ['mixer'],
@@ -176,9 +174,10 @@ export const GLOBALS: FunctionDoc[] = [
         },
         params: {
             count: 'How many weights, one lane each',
-            interpolationType: {
-                description: 'Easing between neighbouring weights',
-                meta: 'default linear',
+            curve: {
+                description:
+                    "Curve between neighbouring weights, as a `$keyframes` keyframe takes it: a bend or a bezier's handles",
+                meta: 'default straight',
             },
             playhead: {
                 description:
@@ -550,18 +549,20 @@ export const GLOBALS: FunctionDoc[] = [
         },
     },
     {
-        declarations: ['$group(): GroupSignal'],
+        declarations: [
+            '$group(process?: (mix: Collection) => Poly<Signal>): Group',
+        ],
         docs: {
             categories: ['mixer'],
             description:
-                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Chain effects on it and label the result: that track is the group.',
+                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays.',
             examples: [
                 {
-                    code: 'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group().comp().track({ gain: 4 })',
+                    code: 'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp()).track({ gain: 4 })',
                     title: 'Drums through one compressor',
                 },
                 {
-                    code: "kick$drums: $tr808.kick($`c ~ c ~`)\ndrums$rhythm: $group()\nbass$rhythm: $saw('c2')\nrhythm$2: $group().lpf('c7')",
+                    code: "kick$drums: $tr808.kick($`c ~ c ~`)\ndrums$rhythm: $group()\nbass$rhythm: $saw('c2')\nrhythm$2: $group((mix) => mix.lpf('c7'))",
                     title: 'Nested groups on channels 2 and 3',
                 },
             ],
@@ -574,22 +575,27 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             summary: 'Group of tracks',
         },
-        params: {},
-        returns: { description: 'The group’s signal, to chain on and label' },
+        params: {
+            process:
+                'What the group’s track plays, from the sum of its tracks; the sum as it is when left out',
+        },
+        returns: { description: 'The group, to label' },
     },
     {
-        declarations: ['$bus(): BusSignal'],
+        declarations: [
+            '$bus(process?: (mix: Collection) => Poly<Signal>): Bus',
+        ],
         docs: {
             categories: ['mixer'],
             description:
-                'A send-return bus: the mix, as one stereo lane, of every signal sent to it through the `sends` option of `.track()`. Chain effects on it and label the result to hear it: that track is the bus, and its name is what `sends` takes.',
+                'A send-return bus: the mix, as one stereo lane, of every signal sent to it through the `sends` option of `.track()`. Label it to hear it: a track whose value is a bus, written `$bus(…)` or given by a const or function that always gives one, is the bus, its name is what `sends` takes, and the function given to `$bus` processes the mix it plays.',
             examples: [
                 {
-                    code: "fx: $bus().plate()\ntone: $saw('a').track({ sends: [fx, 3] })\nbass: $sine('a2').track({ sends: fx })",
+                    code: "fx: $bus((mix) => mix.plate())\ntone: $saw('a').track({ sends: [fx, 3] })\nbass: $sine('a2').track({ sends: fx })",
                     title: 'A shared plate',
                 },
                 {
-                    code: "verb: $bus().plate().track({ gain: 3 })\necho: $bus().delay(0.25)\nkeys: $saw('c3').track({\n  sends: [\n    [verb, 2],\n    [echo, 4],\n  ],\n})",
+                    code: "verb: $bus((mix) => mix.plate()).track({ gain: 3 })\necho: $bus((mix) => mix.delay(0.25))\nkeys: $saw('c3').track({\n  sends: [\n    [verb, 2],\n    [echo, 4],\n  ],\n})",
                     title: 'One track feeding two buses',
                 },
             ],
@@ -602,8 +608,11 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             summary: 'Send-return bus',
         },
-        params: {},
-        returns: { description: 'The bus’s signal, to chain on and label' },
+        params: {
+            process:
+                'What the bus’s track plays, from the mix of its sends; the mix as it is when left out',
+        },
+        returns: { description: 'The bus, to label' },
     },
     {
         declarations: ['$trackTap(name: string): TrackTap'],
@@ -645,7 +654,54 @@ export const GLOBALS: FunctionDoc[] = [
     },
 ];
 
-/** Every global's reference entry, in `GLOBALS` order. */
-export const GLOBAL_ENTRIES: ReferenceEntry[] = GLOBALS.map(
-    functionToReferenceEntry,
-);
+/** Global values the DSL lib declares from module schemas, not as functions. */
+const GLOBAL_CONSTANTS: ReferenceEntry[] = [
+    {
+        docs: {
+            categories: ['mixer'],
+            description:
+                'Live audio from the input device in stereo lanes: input channels 1 and 2 are the first lane, 3 and 4 the second, and an odd last channel sits in the centre.',
+            examples: [
+                { code: "vocal: $input.lpf('c6')", title: 'Filter the input' },
+            ],
+            sections: [],
+            summary: 'Live audio input, stereo',
+        },
+        name: '$input',
+        params: [],
+        returns: {
+            description: 'The input, one stereo lane per pair of channels',
+            type: 'Readonly<Collection>',
+        },
+        signature: '$input',
+    },
+    {
+        docs: {
+            categories: ['mixer'],
+            description:
+                'Live audio from the input device, one mono lane per input channel.',
+            examples: [
+                {
+                    code: 'mic: $inputMono[0].amp(2)',
+                    title: 'The first channel',
+                },
+            ],
+            sections: [],
+            summary: 'Live audio input, mono',
+        },
+        name: '$inputMono',
+        params: [],
+        returns: {
+            description: 'The input, one lane per channel',
+            type: 'Readonly<Collection>',
+        },
+        signature: '$inputMono',
+    },
+];
+
+/** Every global's reference entry: the functions in `GLOBALS` order, then
+ *  the values. */
+export const GLOBAL_ENTRIES: ReferenceEntry[] = [
+    ...GLOBALS.map(functionToReferenceEntry),
+    ...GLOBAL_CONSTANTS,
+];

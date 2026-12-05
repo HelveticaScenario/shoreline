@@ -1,0 +1,95 @@
+.keyframes-canvas.keyframes-canvas-point {
+    cursor: grab;
+}
+
+.keyframes-canvas.keyframes-canvas-point:active {
+    cursor: grabbing;
+}
+
+.keyframes-toolbar {
+    white-space: nowrap;
+}
+
+.keyframes-lanes {
+    display: flex;
+    gap: 3px;
+}
+
+.keyframes-lane {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 4px;
+}
+
+.keyframes-lane-active {
+    color: var(--text-primary) !important;
+    background: var(--bg-secondary) !important;
+    border-color: var(--text-muted) !important;
+}
+
+.keyframes-field {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.keyframes-field select {
+    height: 20px;
+    padding: 0 2px;
+}
+
+.keyframes-readout {
+    display: flex;
+    gap: 10px;
+    color: var(--text-primary);
+}
+
+.keyframes-driven {
+    color: var(--accent-primary);
+}
+
+.keyframes-actions {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.keyframes-button {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+}
+
+.keyframes-button-active {
+    color: var(--bg-primary) !important;
+    background: var(--accent-primary) !important;
+    border-color: var(--accent-primary) !important;
+}
+
+.keyframes-help {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    overflow: auto;
+    padding: 8px 12px;
+    background: var(--bg-primary);
+    font-size: 11px;
+    cursor: default;
+}
+
+.keyframes-help dl {
+    display: grid;
+    grid-template-columns: max-content 1fr max-content 1fr;
+    gap: 3px 12px;
+    margin: 0;
+}
+
+.keyframes-help dt {
+    color: var(--text-primary);
+}
+
+.keyframes-help dd {
+    margin: 0;
+    color: var(--text-muted);
+}

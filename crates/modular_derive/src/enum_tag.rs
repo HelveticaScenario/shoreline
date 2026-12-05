@@ -28,7 +28,7 @@ fn parse_enum_tag_name(attrs: &[Attribute], default_ident: Ident) -> syn::Result
     Ok(found.unwrap_or(default_ident))
 }
 
-pub fn impl_enum_tag_macro(ast: &DeriveInput) -> TokenStream {
+pub(crate) fn impl_enum_tag_macro(ast: &DeriveInput) -> TokenStream {
     let name = &ast.ident;
     let vis = &ast.vis;
 

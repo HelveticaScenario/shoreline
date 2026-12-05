@@ -1,5 +1,8 @@
 import type { AssetKind } from '../../shared/assetFiles';
-import type { AssetParamTypeName } from '../../shared/dsl/assetParamTypes';
+import {
+    ASSET_PARAM_KINDS,
+    type AssetParamTypeName,
+} from '../../shared/dsl/assetParamTypes';
 import {
     isDx7VoiceRef,
     selectVoice,
@@ -63,8 +66,6 @@ export type LoadAsset = <K extends keyof AssetLoaders>(
 
 /** How a param of one schema type goes from what a patch writes to what the engine reads. */
 interface AssetParamType<K extends AssetKind & keyof AssetLoaders> {
-    /** The kind of file the param names, which is also the loader that reads it. */
-    kind: K;
     /** Whether a value is already the engine's value, so it passes through. */
     isResolved: (value: unknown) => boolean;
     /**
@@ -88,7 +89,12 @@ interface AssetParam {
     resolve: (fn: string, value: unknown, load: LoadAsset) => unknown;
 }
 
+/**
+ * The param type that resolves through `type`, whose files are of `kind`,
+ * which is also the loader that reads them.
+ */
 function assetParam<K extends AssetKind & keyof AssetLoaders>(
+    kind: K,
     type: AssetParamType<K>,
 ): AssetParam {
     return {
@@ -98,8 +104,8 @@ function assetParam<K extends AssetKind & keyof AssetLoaders>(
                 : type.resolve(
                       fn,
                       value,
-                      (path) => assetPath(fn, path, type.kind),
-                      (path) => load(fn, type.kind, path),
+                      (path) => assetPath(fn, path, kind),
+                      (path) => load(fn, kind, path),
                   ),
     };
 }
@@ -126,18 +132,16 @@ export function isWavRef(value: unknown): value is ReturnType<typeof wavRef> {
 
 /**
  * Every asset param type, by schema type name. A new type is a Rust param
- * type, its name in `ASSET_PARAM_TYPE_NAMES`, and an entry here.
+ * type, its file kind in `ASSET_PARAM_KINDS`, and an entry here.
  */
 export const ASSET_PARAM_TYPES: Record<AssetParamTypeName, AssetParam> = {
-    Wav: assetParam({
-        kind: 'wav',
+    Wav: assetParam(ASSET_PARAM_KINDS.Wav, {
         isResolved: isWavRef,
         // The reference carries the file's lane count, so the file loads
         // while the patch runs.
         resolve: (_fn, value, rooted, load) => wavRef(load(rooted(value))),
     }),
-    Dx7Voice: assetParam({
-        kind: 'syx',
+    Dx7Voice: assetParam(ASSET_PARAM_KINDS.Dx7Voice, {
         isResolved: isDx7VoiceRef,
         resolve: (fn, value, rooted, load) => {
             const { path, voice } =

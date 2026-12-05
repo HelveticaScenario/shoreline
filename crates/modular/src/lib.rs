@@ -35,7 +35,7 @@ mod wav_metadata;
 
 /// Dev-only: route every native-addon allocation through the audio-thread
 /// allocation detector (see [`alloc_detector`]). Compiled only with
-/// `--features=alloc-detector` (`yarn build-native-alloc` or `yarn start:alloc`); the default build installs no
+/// `--features=alloc-detector` (`pnpm build-native-alloc` or `pnpm start:alloc`); the default build installs no
 /// global allocator.
 #[cfg(feature = "alloc-detector")]
 #[global_allocator]
@@ -83,6 +83,21 @@ pub fn get_reserved_member_names() -> Vec<String> {
         .iter()
         .map(|s| s.to_string())
         .collect()
+}
+
+/// Every module's schema as pretty JSON. The native build writes it to
+/// `schemas.json`, which the renderer and the DSL types import.
+#[napi]
+pub fn schemas_json() -> String {
+    serde_json::to_string_pretty(&schema()).expect("module schemas serialize")
+}
+
+/// The Docs panel's reference categories as pretty JSON. The native build
+/// writes it to `referenceCategories.json`.
+#[napi]
+pub fn reference_categories_json() -> String {
+    serde_json::to_string_pretty(&modular_core::reference_category::reference_categories())
+        .expect("reference categories serialize")
 }
 
 /// The V/Oct voltage of each note of a chord or scale signal literal like
@@ -1460,6 +1475,93 @@ pub fn validate_patch_graph(
 // Re-export for use in audio.rs
 pub(crate) use params_cache::deserialize_params;
 
+/// Voices a piano roll records.
+#[napi]
+pub const MAX_PIANOROLL_LANES: u32 = modular_core::dsp::utilities::pianoroll::MAX_ROLL_LANES as u32;
+
+/// Shortest history a piano roll takes, in bars.
+#[napi]
+pub const MIN_PIANOROLL_HISTORY: f64 = modular_core::dsp::utilities::pianoroll::MIN_HISTORY;
+
+/// Bars a piano roll looks back when `history` is unset.
+#[napi]
+pub const DEFAULT_PIANOROLL_HISTORY: f64 = modular_core::dsp::utilities::pianoroll::DEFAULT_HISTORY;
+
+/// Longest repeat, in bars, a pattern's piano roll shows whole.
+#[napi]
+pub const MAX_SHOWN_REPEAT: u32 = modular_core::dsp::seq::pianoroll::MAX_REPEAT as u32;
+
+/// One note of a pattern's piano roll, in the pattern's cycles.
+#[napi(object)]
+pub struct PianorollPatternNote {
+    pub start: f64,
+    pub end: f64,
+    /// Semitones from `c4`, to the nearest key.
+    pub semitone: f64,
+}
+
+/// A stretch over which the same notes sound, a chord or a lone note, named
+/// in mini-notation.
+#[napi(object)]
+pub struct PianorollChord {
+    pub start: f64,
+    pub end: f64,
+    pub name: String,
+}
+
+/// What a piano roll draws of a `$cycle`'s pattern: the notes of one period,
+/// which repeats from the ribbon's offset for as long as the ribbon runs.
+#[napi(object)]
+pub struct PianorollPattern {
+    /// The ribbon the clock folds into: its offset and length in cycles.
+    pub ribbon_offset: f64,
+    pub ribbon_length: f64,
+    /// How long the repeating stretch is, in cycles; it fills the ribbon a
+    /// whole number of times.
+    pub period: f64,
+    /// The notes starting in the first period.
+    pub notes: Vec<PianorollPatternNote>,
+    pub chords: Vec<PianorollChord>,
+}
+
+/// The notes a `$cycle` with these params plays, for the editor's piano roll.
+/// `None` when the params don't make a `$cycle`, or its ribbon holds more
+/// notes than a roll takes.
+#[napi]
+pub fn pianoroll_pattern(params: serde_json::Value) -> Option<PianorollPattern> {
+    use modular_core::dsp::seq::{pianoroll::pattern_roll, seq::SeqParams};
+    let params = deserialize_params("$cycle", params, true)
+        .ok()?
+        .params
+        .into_any()
+        .downcast::<SeqParams>()
+        .ok()?;
+    let roll = pattern_roll(&params)?;
+    Some(PianorollPattern {
+        ribbon_offset: roll.ribbon.0,
+        ribbon_length: roll.ribbon.1,
+        period: roll.period,
+        notes: roll
+            .notes
+            .into_iter()
+            .map(|n| PianorollPatternNote {
+                start: n.start,
+                end: n.end,
+                semitone: n.semitone,
+            })
+            .collect(),
+        chords: roll
+            .chords
+            .into_iter()
+            .map(|c| PianorollChord {
+                start: c.start,
+                end: c.end,
+                name: c.name,
+            })
+            .collect(),
+    })
+}
+
 #[napi(object)]
 pub struct DeriveLaneCountResult {
     pub lane_count: Option<u32>,
@@ -2006,5 +2108,52 @@ mod wav_cache_tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn bundled_amen_break_carries_loop_metadata_and_cues() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/builtin");
+        let mut resolver = AssetResolver::default();
+        resolver.set_builtin_path(assets);
+        let mut cache = WavCache::new();
+
+        let info = cache
+            .load(&resolver, "builtin/wavs/amen.wav")
+            .unwrap_or_else(|e| panic!("amen.wav: {}", e.reason));
+        assert_eq!(info.channels, 2);
+        assert_eq!(info.sample_rate, 44_100);
+        assert_eq!(info.frame_count, 307_037);
+        assert_eq!(info.bit_depth, 16);
+        assert_eq!(info.playback.as_deref(), Some("loop"));
+        assert_eq!(info.beats, Some(16));
+        assert_eq!(
+            info.time_signature.as_ref().map(|ts| (ts.num, ts.den)),
+            Some((4, 4))
+        );
+        let bpm = info.bpm.expect("amen.wav carries ACID BPM");
+        let expected_bpm = 16.0 * 60.0 / info.duration;
+        assert!(
+            (bpm - expected_bpm).abs() < 1e-4,
+            "bpm={bpm}, expected={expected_bpm}"
+        );
+        let bar_count = info.bar_count.expect("amen.wav derives bar_count");
+        assert!((bar_count - 4.0).abs() < 1e-5, "bar_count={bar_count}");
+        assert!(info.pitch.is_none(), "drums have no root pitch");
+        assert!(info.loops.is_empty(), "no smpl loops");
+
+        assert_eq!(info.cue_points.len(), 46);
+        assert_eq!(info.cue_points[0].position, 0.0);
+        assert_eq!(info.cue_points[0].label, "kick");
+        for pair in info.cue_points.windows(2) {
+            assert!(
+                pair[1].position > pair[0].position,
+                "cue points not ascending: {:?} -> {:?}",
+                pair[0].position,
+                pair[1].position
+            );
+        }
+        assert!(info.cue_points.last().unwrap().position < info.duration);
+        assert!(info.cue_points.iter().all(|c| !c.label.is_empty()));
+        assert!(info.cue_points.iter().any(|c| c.label == "crash"));
     }
 }

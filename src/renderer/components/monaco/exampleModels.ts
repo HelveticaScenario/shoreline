@@ -1,6 +1,7 @@
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import { DOCS_EXAMPLE_ROOT } from './docsExampleFiles';
+import { DOCS_EXAMPLE_ROOT } from '../../../shared/languageTooling';
+import { PATCH_LANGUAGE } from './patchLanguage';
 
 interface Shared {
     model: editor.ITextModel;
@@ -9,8 +10,8 @@ interface Shared {
 
 /**
  * One model per example text in use, shared by every editor showing it. A
- * model lives only while an editor shows it, so the worker's program holds
- * the examples on screen and no others.
+ * model lives only while an editor shows it. The language server learns of
+ * one when it is first asked about (see `docsDocuments`).
  */
 const shared = new Map<string, Shared>();
 let nextId = 0;
@@ -22,9 +23,9 @@ export function acquireExampleModel(
 ): editor.ITextModel {
     let entry = shared.get(code);
     if (!entry) {
-        const uri = monaco.Uri.parse(`${DOCS_EXAMPLE_ROOT}${nextId++}.js`);
+        const uri = monaco.Uri.parse(`${DOCS_EXAMPLE_ROOT}${nextId++}.mts`);
         entry = {
-            model: monaco.editor.createModel(code, 'javascript', uri),
+            model: monaco.editor.createModel(code, PATCH_LANGUAGE, uri),
             users: 0,
         };
         shared.set(code, entry);

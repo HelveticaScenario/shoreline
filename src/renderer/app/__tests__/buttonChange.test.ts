@@ -1,37 +1,31 @@
 import { describe, expect, test, vi } from 'vitest';
 
+import { format, realTextModel } from './realTextModel';
 import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
-import type { SliderEditModel } from '../sliderChange';
-import type { CodeStyle } from '../../dsl/listEdits';
+import { EditGesture } from '../editGesture';
+import { CODE_STYLE } from '../../../lang/edits/__tests__/codeStyle';
 
-const TOGGLE = { callStart: 0, mode: 'toggle' as const };
-const GATE = { callStart: 0, mode: 'gate' as const };
-
-function makeModel(source: string) {
-    const pushEditOperations = vi.fn();
-    const model: SliderEditModel = {
-        getPositionAt: (offset: number) => ({
-            column: offset + 1,
-            lineNumber: 1,
-        }),
-        getValue: () => source,
-        pushEditOperations,
-    };
-    return { model, pushEditOperations };
-}
+const TOGGLE = {
+    callStart: 0,
+    group: [],
+    label: 'drone',
+    mode: 'toggle' as const,
+};
+const GATE = { callStart: 0, group: [], label: 'hit', mode: 'gate' as const };
 
 describe('applyButtonChange', () => {
     test('a live toggle drives the gate voltage and rewrites its state literal', () => {
-        const { model, pushEditOperations } = makeModel(
+        const { model, text } = realTextModel(
             "$toggleBtn('drone', false).track();",
         );
         const setModuleParam = vi.fn();
 
         applyButtonChange(
             TOGGLE,
+            [TOGGLE],
             true,
             '__button_drone',
-            model,
+            new EditGesture(model),
             setModuleParam,
         );
 
@@ -40,134 +34,124 @@ describe('applyButtonChange', () => {
             '$signal',
             { max: 5, min: 0, value: 5 },
         );
-        expect(pushEditOperations).toHaveBeenCalledTimes(1);
-        expect(pushEditOperations.mock.calls[0][1][0].text).toBe('true');
+        expect(text()).toBe("$toggleBtn('drone', true).track();");
     });
 
     test('a toggle not in the running patch rewrites the code but leaves the engine alone', () => {
-        const { model, pushEditOperations } = makeModel(
+        const { model, text } = realTextModel(
             "$toggleBtn('drone', false).track();",
         );
         const setModuleParam = vi.fn();
 
-        applyButtonChange(TOGGLE, true, null, model, setModuleParam);
+        applyButtonChange(
+            TOGGLE,
+            [TOGGLE],
+            true,
+            null,
+            new EditGesture(model),
+            setModuleParam,
+        );
 
         expect(setModuleParam).not.toHaveBeenCalled();
-        expect(pushEditOperations.mock.calls[0][1][0].text).toBe('true');
+        expect(text()).toBe("$toggleBtn('drone', true).track();");
+    });
+
+    test('leaves alone another shown toggle that has its place', () => {
+        const source = "$toggleBtn('pad', false);";
+        const { model, text } = realTextModel(source);
+        applyButtonChange(
+            TOGGLE,
+            [TOGGLE, { ...TOGGLE, callStart: 28, label: 'pad' }],
+            true,
+            null,
+            new EditGesture(model),
+            vi.fn(),
+        );
+        expect(text()).toBe(source);
     });
 
     test('a gate drives the engine but never touches the source', () => {
-        const { model, pushEditOperations } = makeModel("$btn('hit').track();");
+        const { model, text } = realTextModel("$btn('hit').track();");
         const setModuleParam = vi.fn();
 
-        applyButtonChange(GATE, true, '__button_hit', model, setModuleParam);
-        applyButtonChange(GATE, false, '__button_hit', model, setModuleParam);
+        for (const pressed of [true, false]) {
+            applyButtonChange(
+                GATE,
+                [GATE],
+                pressed,
+                '__button_hit',
+                new EditGesture(model),
+                setModuleParam,
+            );
+        }
 
         expect(setModuleParam.mock.calls.map((c) => c[2])).toEqual([
             { max: 5, min: 0, value: 5 },
             { max: 5, min: 0, value: 0 },
         ]);
-        expect(pushEditOperations).not.toHaveBeenCalled();
+        expect(text()).toBe("$btn('hit').track();");
     });
 });
 
-const LAYOUT: CodeStyle = {
-    bracketSpacing: true,
-    printWidth: 80,
-    quote: "'",
-    tabWidth: 2,
-    trailingComma: true,
-    useTabs: false,
-};
+const LAYOUT = { ...CODE_STYLE, tabWidth: 2 };
 
-/** Collapse the last `$cGroup` call in `source` and return the new text. */
-function collapseLast(
-    source: string,
-    collapsed: boolean,
-    layout: CodeStyle = LAYOUT,
-): string | null {
-    const { model, pushEditOperations } = makeModel(source);
+/** Collapses the `$cGroup` call at the start of `source`, as one gesture. */
+function collapseFirst(source: string) {
+    const document = realTextModel(source);
+    const gesture = new EditGesture(document.model);
     applyGroupCollapse(
-        { callStart: source.lastIndexOf('$cGroup') },
-        collapsed,
-        model,
-        layout,
+        { callStart: 0, group: [], label: 'not its label' },
+        [],
+        true,
+        gesture,
+        LAYOUT,
     );
-    if (pushEditOperations.mock.calls.length === 0) {
-        return null;
-    }
-    // makeModel maps an offset to column offset + 1 on a single line.
-    const [edit] = pushEditOperations.mock.calls[0][1];
-    return (
-        source.slice(0, edit.range.startColumn - 1) +
-        edit.text +
-        source.slice(edit.range.endColumn - 1)
-    );
+    gesture.end();
+    return document;
 }
 
 describe('applyGroupCollapse', () => {
-    test('replaces an existing collapsed literal', () => {
-        expect(
-            collapseLast(
-                "const g = $cGroup('Filter', { collapsed: false });",
-                true,
-            ),
-        ).toBe("const g = $cGroup('Filter', { collapsed: true });");
+    test('formats a call it adds params to', () => {
+        collapseFirst("$cGroup('Filter');");
+        expect(format).toHaveBeenCalledTimes(1);
     });
 
-    test('appends a params object when the call has none', () => {
-        expect(collapseLast("const g = $cGroup('Filter');", true)).toBe(
-            "const g = $cGroup('Filter', { collapsed: true });",
-        );
+    test('formats nothing when it swaps a literal', () => {
+        collapseFirst("$cGroup('Filter', { collapsed: false });");
+        expect(format).not.toHaveBeenCalled();
     });
 
-    test('adds the property to a params object without one', () => {
-        expect(
-            collapseLast(
-                "const p = $cGroup('P');\nconst g = $cGroup('Filter', { group: p });",
-                true,
-            ),
-        ).toBe(
-            "const p = $cGroup('P');\nconst g = $cGroup('Filter', { group: p, collapsed: true });",
-        );
+    test('is one undo step', () => {
+        const source = "$cGroup('Filter');";
+        const { text, undo } = collapseFirst(source);
+        expect(text()).toBe("$cGroup('Filter', { collapsed: true });");
+        undo();
+        expect(text()).toBe(source);
     });
 
-    test('an added property follows the object layout', () => {
-        expect(
-            collapseLast(
-                "const p = $cGroup('P');\nconst g = $cGroup('Filter', {\n  group: p,\n});",
-                false,
-            ),
-        ).toBe(
-            "const p = $cGroup('P');\nconst g = $cGroup('Filter', {\n  group: p,\n  collapsed: false,\n});",
+    test('finds a group that code typed above it has just moved', () => {
+        const { model, text } = realTextModel("// a\n$cGroup('Filter');");
+        applyGroupCollapse(
+            { callStart: 0, group: [], label: 'Filter' },
+            [],
+            true,
+            new EditGesture(model),
+            LAYOUT,
         );
-        expect(
-            collapseLast("const g = $cGroup('A long group label');", true, {
-                ...LAYOUT,
-                printWidth: 40,
-            }),
-        ).toBe(
-            "const g = $cGroup('A long group label', {\n  collapsed: true,\n});",
-        );
+        expect(text()).toBe("// a\n$cGroup('Filter', { collapsed: true });");
     });
 
-    test('an added property uses the source line ending', () => {
-        expect(
-            collapseLast(
-                "const p = $cGroup('P');\r\nconst g = $cGroup('Filter', {\r\n  group: p,\r\n});",
-                true,
-            ),
-        ).toBe(
-            "const p = $cGroup('P');\r\nconst g = $cGroup('Filter', {\r\n  group: p,\r\n  collapsed: true,\r\n});",
+    test('leaves alone another shown group that has its place', () => {
+        const source = "$cGroup('Filter');";
+        const { model, text } = realTextModel(source);
+        const at = (label: string) => ({ callStart: 0, group: [], label });
+        applyGroupCollapse(
+            at('Amp'),
+            [at('Amp'), at('Filter')],
+            true,
+            new EditGesture(model),
+            LAYOUT,
         );
-    });
-
-    test('leaves a call whose collapsed state is not a literal alone', () => {
-        expect(collapseLast("$cGroup('Filter', { collapsed: 1 });", true)).toBe(
-            null,
-        );
-        expect(collapseLast("$cGroup('Filter', { collapsed });", true)).toBe(
-            null,
-        );
+        expect(text()).toBe(source);
     });
 });

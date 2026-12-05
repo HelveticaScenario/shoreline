@@ -6,10 +6,9 @@
  */
 
 import type schemas from '@modular/core/schemas.json';
-import {
-    isAssetParamTypeName,
-    type AssetParamTypeName,
-} from './assetParamTypes';
+import { propertyKey } from '@shoreline/lang';
+import { refName, type JSONSchema } from './jsonSchema';
+import { ASSET_PARAM_KINDS } from './assetParamTypes';
 
 /**
  * A single module schema entry, typed from the actual schemas.json data.
@@ -20,129 +19,26 @@ export type Schema = (typeof schemas)[number];
 /** The full schemas array type inferred from schemas.json. */
 export type Schemas = typeof schemas;
 
-/**
- * Structural type for a JSON Schema node.
- * Used when traversing sub-schemas within a module's `paramsSchema`.
- */
-export interface JSONSchema {
-    readonly type?: string | readonly string[];
-    readonly $ref?: string;
-    readonly oneOf?: readonly JSONSchema[];
-    readonly anyOf?: readonly JSONSchema[];
-    readonly allOf?: readonly JSONSchema[];
-    readonly enum?: readonly unknown[];
-    readonly const?: unknown;
-    readonly properties?: Readonly<Record<string, JSONSchema | undefined>>;
-    readonly required?: readonly string[];
-    readonly items?: JSONSchema;
-    readonly prefixItems?: readonly JSONSchema[];
-    readonly $defs?: Readonly<Record<string, JSONSchema | undefined>>;
-    readonly title?: string;
-    readonly description?: string;
-    readonly default?: unknown;
-    readonly format?: string;
-    readonly minimum?: number;
-    readonly maximum?: number;
-}
+/** The DSL type of each `$def` that has one of its own; a file is its path. */
+const DEF_TYPES: ReadonlyMap<string, string> = new Map([
+    ...Object.keys(ASSET_PARAM_KINDS).map((def) => [def, 'string'] as const),
+    ['Buffer', 'BufferOutputRef'],
+    ['EnoscScale', 'EnoscScale'],
+    ['KeyframeCurve', 'KeyframeCurve'],
+    ['KeyframeSchema', 'Keyframe'],
+    ['LaneSum', 'LaneSum<Signal>'],
+    ['PhaseWarp', 'PhaseWarp'],
+    ['PolySignal', 'Poly<Signal>'],
+    // The wire payload of a pattern, which recurses.
+    ['SeqPatternSource', 'Pattern'],
+    ['Signal', 'Signal'],
+]);
 
-function isValidIdentifier(name: string): boolean {
-    return /^[$A-Z_][0-9A-Z_$]*$/i.test(name);
-}
-
-function renderPropertyKey(name: string): string {
-    return isValidIdentifier(name) ? name : JSON.stringify(name);
-}
-
-/**
- * Resolve a `$ref` pointer against the root schema's `$defs`.
- * Returns the well-known Signal/Poly<Signal>/LaneSum<Signal>/Buffer sentinel strings
- * for the three signal types, otherwise the raw resolved sub-schema.
- */
-export function resolveRef(
-    ref: string,
-    rootSchema: JSONSchema,
-):
-    | JSONSchema
-    | 'Signal'
-    | 'Poly<Signal>'
-    | 'LaneSum<Signal>'
-    | 'Buffer'
-    | AssetParamTypeName
-    | 'PhaseWarp'
-    | 'EnoscScale'
-    | 'Pattern' {
-    if (ref === 'Signal') {
-        return 'Signal';
-    }
-    if (ref === 'Buffer') {
-        return 'Buffer';
-    }
-    if (ref === 'PhaseWarp') {
-        return 'PhaseWarp';
-    }
-    if (ref === 'EnoscScale') {
-        return 'EnoscScale';
-    }
-    const defsPrefix = '#/$defs/';
-    if (!ref.startsWith(defsPrefix)) {
-        throw new Error(`Unsupported $ref: ${ref}`);
-    }
-
-    const defName = ref.slice(defsPrefix.length);
-    if (defName === 'Signal') {
-        return 'Signal';
-    }
-    if (defName === 'PolySignal') {
-        return 'Poly<Signal>';
-    }
-    if (defName === 'LaneSum') {
-        return 'LaneSum<Signal>';
-    }
-    if (defName === 'Buffer') {
-        return 'Buffer';
-    }
-    if (isAssetParamTypeName(defName)) {
-        return defName;
-    }
-    if (defName === 'PhaseWarp') {
-        return 'PhaseWarp';
-    }
-    if (defName === 'EnoscScale') {
-        return 'EnoscScale';
-    }
-    // The wire payload of a pattern, which recurses; the DSL exposes it as
-    // the `Pattern` type.
-    if (defName === 'SeqPatternSource') {
-        return 'Pattern';
-    }
-
-    const defs = rootSchema?.$defs;
-    if (!defs || typeof defs !== 'object') {
-        throw new Error(`Unresolved $ref: ${ref}`);
-    }
-
-    const resolved = defs[defName];
+/** The `$def` of `rootSchema` that `ref` leads to. */
+function resolveRef(ref: string, rootSchema: JSONSchema): JSONSchema {
+    const resolved = rootSchema.$defs?.[refName({ $ref: ref }) ?? ''];
     if (!resolved) {
         throw new Error(`Unresolved $ref: ${ref}`);
-    }
-
-    if (resolved?.title === 'Signal') {
-        return 'Signal';
-    }
-    if (resolved?.title === 'PolySignal') {
-        return 'Poly<Signal>';
-    }
-    if (resolved?.title === 'LaneSum') {
-        return 'LaneSum<Signal>';
-    }
-    if (resolved?.title === 'Buffer') {
-        return 'Buffer';
-    }
-    if (resolved?.title === 'PhaseWarp') {
-        return 'PhaseWarp';
-    }
-    if (resolved?.title === 'EnoscScale') {
-        return 'EnoscScale';
     }
     return resolved;
 }
@@ -163,8 +59,8 @@ export interface EnumVariantInfo {
  * Extract enum variant information (including descriptions) from a JSON Schema node.
  *
  * Returns an array of `EnumVariantInfo` if the schema represents an enum,
- * or `null` if it does not.  Follows `$ref` pointers, handling the
- * Signal/Poly/Mono sentinel types gracefully (returns `null` for those).
+ * or `null` if it does not. Follows `$ref` pointers, but for a `$def` with a
+ * DSL type of its own.
  */
 export function getEnumVariants(
     schema: JSONSchema,
@@ -176,12 +72,9 @@ export function getEnumVariants(
 
     // Follow $ref
     if (schema.$ref) {
-        const resolved = resolveRef(schema.$ref, rootSchema);
-        // Sentinel strings mean it's a signal type, not an enum
-        if (typeof resolved === 'string') {
-            return null;
-        }
-        return getEnumVariants(resolved, rootSchema);
+        return DEF_TYPES.has(refName(schema) ?? '')
+            ? null
+            : getEnumVariants(resolveRef(schema.$ref, rootSchema), rootSchema);
     }
 
     // OneOf / anyOf with all-const variants (schemars output for documented enums)
@@ -304,32 +197,10 @@ export function schemaToTypeExpr(
     }
 
     if (schema.$ref) {
-        const resolved = resolveRef(schema.$ref, rootSchema);
-        if (resolved === 'Signal') {
-            return 'Signal';
-        }
-        if (resolved === 'Poly<Signal>') {
-            return 'Poly<Signal>';
-        }
-        if (resolved === 'LaneSum<Signal>') {
-            return 'LaneSum<Signal>';
-        }
-        if (resolved === 'Buffer') {
-            return 'BufferOutputRef';
-        }
-        if (typeof resolved === 'string' && isAssetParamTypeName(resolved)) {
-            return 'string';
-        }
-        if (resolved === 'PhaseWarp') {
-            return 'PhaseWarp';
-        }
-        if (resolved === 'EnoscScale') {
-            return 'EnoscScale';
-        }
-        if (resolved === 'Pattern') {
-            return 'Pattern';
-        }
-        return schemaToTypeExpr(resolved, rootSchema);
+        return (
+            DEF_TYPES.get(refName(schema) ?? '') ??
+            schemaToTypeExpr(resolveRef(schema.$ref, rootSchema), rootSchema)
+        );
     }
 
     if (schema.enum) {
@@ -373,7 +244,7 @@ export function schemaToTypeExpr(
             }
             const optional = requiredSet.has(propName) ? '' : '?';
             parts.push(
-                `${renderPropertyKey(propName)}${optional}: ${schemaToTypeExpr(propSchema, rootSchema)}`,
+                `${propertyKey(propName, '"')}${optional}: ${schemaToTypeExpr(propSchema, rootSchema)}`,
             );
         }
         return `{ ${parts.join('; ')} }`;
@@ -387,7 +258,8 @@ export function schemaToTypeExpr(
             return `[${tuple}]`;
         }
         if (schema.items) {
-            return `${schemaToTypeExpr(schema.items, rootSchema)}[]`;
+            const item = schemaToTypeExpr(schema.items, rootSchema);
+            return item.includes(' | ') ? `(${item})[]` : `${item}[]`;
         }
         throw new Error('Unsupported array schema: missing items/prefixItems');
     }
@@ -402,6 +274,11 @@ export function schemaToTypeExpr(
             JSON.stringify(schema, null, 2),
         );
         throw new Error('Unsupported schema: missing type');
+    }
+
+    // A tuple slot that holds no value, like a keyframe's `[value, null, curve]`.
+    if (type === 'null') {
+        return 'null | undefined';
     }
 
     throw new Error(`Unsupported scalar type: ${type}`);
