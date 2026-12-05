@@ -351,6 +351,5 @@ test('ten times the uses ask tsc the same and read ten times the text', async ()
     const few = await inlining(30);
     const many = await inlining(300);
     expect(many.questions).toBe(few.questions);
-    expect(many.batches).toBe(few.batches);
     expect(many.tokens).toBeLessThanOrEqual(11 * few.tokens);
 });

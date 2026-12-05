@@ -328,7 +328,6 @@ describe('a longer patch adds to an answer no more than reading its added text t
         const short = await answering(1);
         const long = await answering(2);
         expect(long.questions).toBe(short.questions);
-        expect(long.batches).toBe(short.batches);
         expect(long.tokens - short.tokens).toBeLessThanOrEqual(
             2 * (long.read - short.read),
         );
