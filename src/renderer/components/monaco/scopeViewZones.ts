@@ -23,16 +23,18 @@ import {
     linkScopeGroupBar,
     scopeChromeOf,
 } from '../../app/scopeChrome';
-import { type CodeStyle, codeStyleFromPrettier } from '../../dsl/listEdits';
 import {
+    type CodeStyle,
     type ScopeConfigPatch,
+    codeStyleFromPrettier,
     editScopeConfig,
     editScopeHeight,
-} from '../../dsl/scopeSourceEdit';
+} from '@shoreline/lang';
+import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 
-const DEFAULT_CODE_STYLE: CodeStyle = codeStyleFromPrettier({
-    singleQuote: true,
-});
+const DEFAULT_CODE_STYLE: CodeStyle = codeStyleFromPrettier(
+    resolvePrettierOptions(),
+);
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;

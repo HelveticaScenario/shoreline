@@ -1,18 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
+import { stubFrames } from '../../app/__tests__/stubFrames';
 import { mixerOn, track } from './mixerHarness';
 
 const SOURCE = "lead: $sine('c4')\n";
 
-// The source-write throttle runs on window timers.
+let frames: ReturnType<typeof stubFrames>;
 beforeEach(() => {
-    vi.stubGlobal('window', globalThis);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-    vi.advanceTimersByTime(1000);
-});
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+    frames = stubFrames();
 });
 
 describe('a fader drag', () => {
@@ -23,6 +18,7 @@ describe('a fader drag', () => {
             ['gain-lead', '_smoothControl', { max: 10, min: 0, value: 4.5 }],
         ]);
         expect(mixer.store.output('lead')?.gain.value).toBe(4.5);
+        frames.next();
         expect(text()).toBe("lead: $sine('c4').track({ gain: 4.5 })\n");
     });
 
@@ -39,20 +35,21 @@ describe('a fader drag', () => {
         expect(calls).toHaveLength(1);
     });
 
-    test('writes the source at the throttled rate and on release', () => {
+    test('writes the source once per frame', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, [track('lead')]);
         mixer.gain.change('lead', -6, false);
         mixer.gain.change('lead', -12, false);
         mixer.gain.change('lead', -18, false);
         expect(calls).toHaveLength(3);
-        expect(text()).toBe("lead: $sine('c4').track({ gain: 4.5 })\n");
-        vi.advanceTimersByTime(150);
+        expect(text()).toBe(SOURCE);
+        frames.next();
         expect(text()).toBe("lead: $sine('c4').track({ gain: 3.5 })\n");
+    });
 
+    test('writes its release at once', () => {
+        const { mixer, text } = mixerOn(SOURCE, [track('lead')]);
         mixer.gain.change('lead', -24, false);
         mixer.gain.commit('lead', false);
-        expect(text()).toBe("lead: $sine('c4').track({ gain: 3 })\n");
-        vi.advanceTimersByTime(1000);
         expect(text()).toBe("lead: $sine('c4').track({ gain: 3 })\n");
     });
 
@@ -78,6 +75,7 @@ describe('a fader drag', () => {
             }),
         ]);
         mixer.gain.change('__main__', -6, false);
+        frames.next();
         expect(text()).toBe(`${SOURCE}$setMainGain(4.5)\n`);
     });
 });
@@ -103,8 +101,9 @@ describe('a code-only fader drag', () => {
     test('a plain drag after it brings code and audio together', () => {
         const { mixer, text } = mixerOn(SOURCE, [track('lead')]);
         mixer.gain.change('lead', -3, true);
-        vi.advanceTimersByTime(1000);
+        frames.next();
         mixer.gain.change('lead', -6, false);
+        frames.next();
         expect(mixer.store.ghost('lead')).toBeUndefined();
         expect(text()).toBe("lead: $sine('c4').track({ gain: 4.5 })\n");
     });
@@ -140,5 +139,31 @@ describe('reset', () => {
         ]);
         expect(mixer.store.output('lead')?.gain.value).toBe(5);
         expect(text()).toBe(SOURCE);
+    });
+
+    test('returns the main strip to its default', () => {
+        const { mixer, text } = mixerOn(`${SOURCE}$setMainGain(2)\n`, [
+            track('__main__', {
+                gain: { locked: false, moduleId: 'gain-main', value: 2 },
+                main: true,
+                muteModuleId: undefined,
+                sourceLocation: undefined,
+            }),
+        ]);
+        mixer.gain.reset('__main__');
+        expect(mixer.store.output('__main__')?.gain.value).toBe(5);
+        expect(text()).toBe(`${SOURCE}$setMainGain(5)\n`);
+    });
+
+    test('of a track written as .track() lets a later drag write it again', () => {
+        const source = "lead: $sine('c4').track({ gain: 3 })\n";
+        const { mixer, text } = mixerOn(source, [
+            track('lead', { fromTrack: true }),
+        ]);
+        mixer.gain.reset('lead');
+        expect(text()).toBe(SOURCE);
+        mixer.gain.change('lead', -6, false);
+        mixer.gain.commit('lead', false);
+        expect(text()).toBe("lead: $sine('c4').track({ gain: 4.5 })\n");
     });
 });

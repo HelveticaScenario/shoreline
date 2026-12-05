@@ -1,10 +1,7 @@
 import type { ScopeActiveMode } from '@modular/core';
 import './scopeChrome.css';
 import { SCOPE_GROUP_BAR_HEIGHT } from '../../shared/dsl/scopeConstants';
-import type {
-    ScopeConfigPatch,
-    ScopeTimebaseLiteral,
-} from '../dsl/scopeSourceEdit';
+import type { ScopeConfigPatch, ScopeTimebaseLiteral } from '@shoreline/lang';
 import { SCOPE_PLOT_PAD_Y_CSS } from './oscilloscope';
 import {
     SCOPE_RANGE_STEPS,

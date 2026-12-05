@@ -95,6 +95,17 @@ export function parseSliderValue(v: number | string): {
     );
 }
 
+/** `parseSliderValue` of any value, or null for one it does not take. */
+export function tryParseSliderValue(
+    v: unknown,
+): ReturnType<typeof parseSliderValue> | null {
+    try {
+        return parseSliderValue(v as number | string);
+    } catch {
+        return null;
+    }
+}
+
 /** Snap V/Oct volts to the nearest semitone (exact MIDI-integer volts). */
 export function snapVoltsToSemitone(volts: number): number {
     return (Math.round(volts * 12 + 60) - 60) / 12;

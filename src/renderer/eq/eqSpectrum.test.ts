@@ -27,6 +27,27 @@ class FakeScope {
     }
 }
 
+const tone = (t: number) => 5 * Math.sin((2 * Math.PI * 100 * t) / SR);
+
+/**
+ * Pushes `polls` polls of the 100 Hz tone 16 ms apart, starting after `now`,
+ * and returns the time of the last. 768 samples a poll never overrun the
+ * 1024-sample window.
+ */
+function feedPolls(
+    an: SpectrumAnalyzer,
+    scope: FakeScope,
+    polls: number,
+    now: number,
+): number {
+    for (let i = 0; i < polls; i++) {
+        scope.feed(768, tone);
+        now += 16;
+        an.push(scope.snapshot(), scope.writtenSamples);
+    }
+    return now;
+}
+
 describe('fft', () => {
     it('puts a pure bin-centered tone in its bin', () => {
         const n = 64;
@@ -46,14 +67,7 @@ describe('SpectrumAnalyzer', () => {
         const an = new SpectrumAnalyzer();
         an.sampleRate = SR;
         const scope = new FakeScope();
-        const tone = (t: number) => 5 * Math.sin((2 * Math.PI * 100 * t) / SR);
-        let now = 1000;
-        // 16 ms polls (768 samples) never overrun the 1024-sample window.
-        for (let i = 0; i < 12; i++) {
-            scope.feed(768, tone);
-            now += 16;
-            an.push(scope.snapshot(), scope.writtenSamples);
-        }
+        const now = feedPolls(an, scope, 12, 1000);
         an.compute(now);
         const freqs = [50, 100, 400];
         const out = new Float64Array(3);
@@ -71,13 +85,7 @@ describe('SpectrumAnalyzer', () => {
         const an = new SpectrumAnalyzer();
         an.sampleRate = SR;
         const scope = new FakeScope();
-        const tone = (t: number) => 5 * Math.sin((2 * Math.PI * 100 * t) / SR);
-        let now = 1000;
-        for (let i = 0; i < 12; i++) {
-            scope.feed(768, tone);
-            now += 16;
-            an.push(scope.snapshot(), scope.writtenSamples);
-        }
+        let now = feedPolls(an, scope, 12, 1000);
         an.compute(now);
         const before = Float64Array.from(an.binsDb);
         // A stall: the scope keeps writing, phase-jumped, past the frame size.
@@ -87,11 +95,7 @@ describe('SpectrumAnalyzer', () => {
         an.compute(now);
         expect(Array.from(an.binsDb)).toEqual(Array.from(before));
         // Once a full continuous window arrives, it computes again.
-        for (let i = 0; i < 6; i++) {
-            scope.feed(768, tone);
-            now += 16;
-            an.push(scope.snapshot(), scope.writtenSamples);
-        }
+        now = feedPolls(an, scope, 6, now);
         an.compute(now);
         const out = new Float64Array(2);
         an.sample([100, 400], out);

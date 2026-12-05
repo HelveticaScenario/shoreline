@@ -35,7 +35,7 @@ mod wav_metadata;
 
 /// Dev-only: route every native-addon allocation through the audio-thread
 /// allocation detector (see [`alloc_detector`]). Compiled only with
-/// `--features=alloc-detector` (`yarn build-native-alloc` or `yarn start:alloc`); the default build installs no
+/// `--features=alloc-detector` (`pnpm build-native-alloc` or `pnpm start:alloc`); the default build installs no
 /// global allocator.
 #[cfg(feature = "alloc-detector")]
 #[global_allocator]

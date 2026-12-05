@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import {
     combineReleaseNotes,
@@ -6,6 +6,7 @@ import {
     RELEASE_NOTE_KINDS,
     type ReleaseNotes,
 } from '../../shared/releaseNotes';
+import { useClosePanel } from '../keybindings/surfaceCommands';
 import { ColorizedCode } from './ColorizedCode';
 import './ReleaseNotesDialog.css';
 
@@ -114,17 +115,7 @@ export function ReleaseNotesDialog({
         { label: 'Close', onClick: onClose, primary: true },
     ];
 
-    const onEscape = useEffectEvent(onClose);
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                event.stopPropagation();
-                onEscape();
-            }
-        };
-        window.addEventListener('keydown', onKeyDown, true);
-        return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, []);
+    useClosePanel(true, onClose);
 
     const isEmpty =
         combined.breaking.length === 0 && combined.releases.length === 0;

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
-import type { CodeStyle } from '../../dsl/listEdits';
+import type { CodeStyle } from '@shoreline/lang';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { ScopeView, VideoPreviewZone } from '../../types/editor';
 import {

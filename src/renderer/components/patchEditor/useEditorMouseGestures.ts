@@ -1,14 +1,15 @@
 import { useEffect, useEffectEvent } from 'react';
 import type { editor } from 'monaco-editor';
+import type { CodeStyle } from '@shoreline/lang';
+import { DOCS_PAGE_SCHEME } from '../../../shared/dsl/docsIndex';
 import electronAPI from '../../electronAPI';
 import {
     buildEditorMenuItems,
     placeContextMenuCaret,
 } from '../../keybindings/editorMenuItems';
 import { dispatchCommand } from '../../keybindings/dispatch';
-import { installWorkspacePathDrop } from '../monaco/workspacePathCompletion';
-import { definitionOf } from '../monaco/definitionDocs';
-import type { EditorCodeFormat } from './codeFormat';
+import { installWorkspacePathDrop } from '../monaco/workspacePathDrop';
+import { definitionAtViaLsp } from '../monaco/languageServer/languageClient';
 
 /** How long a go-to may take to land before the peek opens anyway. */
 const GO_TO_LANDING_MS = 1000;
@@ -50,7 +51,7 @@ function caretWithin(
 }
 
 /** Monaco's Cmd/Ctrl + hover link: its preview of the definition's source. */
-interface DefinitionLink {
+interface DefinitionLink extends editor.IEditorContribution {
     getPreviewValue(model: editor.ITextModel, ...rest: unknown[]): unknown;
 }
 
@@ -60,7 +61,7 @@ interface EditorMouseGesturesParams {
     editor: editor.IStandaloneCodeEditor | null;
     /** Whether the module schemas have loaded; peeking a symbol waits for them. */
     dslReady: boolean;
-    codeFormat: EditorCodeFormat;
+    codeStyle: CodeStyle;
 }
 
 /**
@@ -71,9 +72,9 @@ interface EditorMouseGesturesParams {
 export function useEditorMouseGestures({
     editor,
     dslReady,
-    codeFormat,
+    codeStyle,
 }: EditorMouseGesturesParams) {
-    const currentFormat = useEffectEvent(() => codeFormat);
+    const currentStyle = useEffectEvent(() => codeStyle);
 
     // A native Electron menu, built from the command registry, whose chosen
     // item goes through the shared command path. Monaco's built-in menu is
@@ -99,7 +100,7 @@ export function useEditorMouseGestures({
             }
             // Registry commands run via the registry; editor actions and core
             // editor commands are triggered on this editor. Clipboard roles
-            // never round-trip — they are handled natively in the main process.
+            // never round-trip: they are handled natively in the main process.
             // Refocus first: the native menu took focus, and editor commands
             // (Go to Definition, etc.) need the editor focused to act.
             editor.focus();
@@ -111,18 +112,16 @@ export function useEditorMouseGestures({
         };
     }, [editor]);
 
-    // Cmd/Ctrl + hover previews no source from the DSL lib: it is no file a
-    // musician reads, and the hover beside it shows the docs.
+    // Cmd/Ctrl + hover previews no docs page: the hover beside it shows the
+    // same docs in full.
     useEffect(() => {
-        const link = editor?.getContribution<
-            DefinitionLink & editor.IEditorContribution
-        >(DEFINITION_LINK);
+        const link = editor?.getContribution<DefinitionLink>(DEFINITION_LINK);
         if (!link) {
             return;
         }
         const preview = link.getPreviewValue.bind(link);
         link.getPreviewValue = (model, ...rest) =>
-            model.uri.path.endsWith('.d.ts')
+            model.uri.scheme === DOCS_PAGE_SCHEME
                 ? undefined
                 : preview(model, ...rest);
         return () => {
@@ -149,7 +148,7 @@ export function useEditorMouseGestures({
             // opens the docs of a name they cover; anything else peeks, at
             // the clicked name. A go-to within this buffer moves the caret,
             // which would close the peek, so the peek waits for it to land.
-            void definitionOf(model, position)
+            void definitionAtViaLsp(model, position)
                 .catch(() => null)
                 .then(async (found) => {
                     if (!found || found.docs || editor.getModel() !== model) {
@@ -178,7 +177,7 @@ export function useEditorMouseGestures({
         }
         const drop = installWorkspacePathDrop(
             editor,
-            () => currentFormat().quote,
+            () => currentStyle().quote,
         );
         return () => drop.dispose();
     }, [editor]);

@@ -68,6 +68,7 @@ function moduleGraph(kind: string, params: Record<string, string>): VideoGraph {
         uniforms: [],
         previews: [],
         histories: [{ samples: 512, tap: 0, trigger: true }],
+        playheads: [],
         sources: [{ kind: 'image', path: 'picture.png' }],
         scopes: [],
     };
@@ -98,6 +99,13 @@ describe('WGSL the GPU accepts', () => {
     it.each(EXAMPLES)('compiles the example %s', async (source) => {
         const { video } = exec(source);
         expect(video).not.toBeNull();
+        expect(await shaderErrors(video!)).toEqual([]);
+    });
+
+    it('compiles a playhead-only video with no output', async () => {
+        const { video } = exec(`$v.video('/clips/loop.mp4')._playhead.scope()`);
+        expect(video).not.toBeNull();
+        expect(video!.hasOutput).toBe(false);
         expect(await shaderErrors(video!)).toEqual([]);
     });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exec } from './videoExec';
+import { shade } from './wgslEval';
 
 describe('$v in the DSL executor', () => {
     it('returns no video shader when the patch never calls $v.out', () => {
@@ -7,15 +8,23 @@ describe('$v in the DSL executor', () => {
     });
 
     it('compiles the graph reachable from $v.out', () => {
-        const { video } = exec(`
+        const patch = (unused: string) => `
             const x = $v.ramp('horizontal');
             const wave = $v.osc(4, $v.time, 0, { shape: 'triangle', input: x });
-            $v.ramp('vertical');
+            ${unused}
             $v.out($v.solid(wave, 0.5, 1));
-        `);
-        expect(video).not.toBeNull();
-        expect(video!.wgsl).toContain('fn osc_triangle(');
-        expect(video!.wgsl).not.toContain('uv.y');
+        `;
+        const { wgsl } = exec(patch(`$v.ramp('vertical');`)).video!;
+        expect(wgsl).toBe(exec(patch('')).video!.wgsl);
+        const red = (x: number, y: number, time = 0) =>
+            (shade(wgsl, [x, y], { time }) as number[])[0];
+        expect(red(0.25, 0.2)).toBeCloseTo(1, 6);
+        expect(red(0.25, 0.9)).toBeCloseTo(1, 6);
+        expect(red(0.125, 0.2)).toBeCloseTo(0, 6);
+        expect(red(0.25, 0.2, 0.5)).toBeCloseTo(0, 6);
+        expect((shade(wgsl, [0.3, 0.6]) as number[]).slice(1)).toEqual([
+            0.5, 1, 1,
+        ]);
     });
 
     it('draws a generator at the position of each pixel unless told otherwise', () => {

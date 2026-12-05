@@ -2,7 +2,18 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { createConfigStore, parseConfig } from '../appConfig';
+import { type AppConfig, createConfigStore, parseConfig } from '../appConfig';
+
+// No test waits on the OS: each one delivers the watch events itself.
+vi.mock('fs', async (importOriginal) => {
+    const { EventEmitter } = await import('events');
+    return {
+        ...(await importOriginal<typeof import('fs')>()),
+        watch: vi.fn(() =>
+            Object.assign(new EventEmitter(), { close: () => {} }),
+        ),
+    };
+});
 
 describe('parseConfig', () => {
     test('keeps valid fields when one field is invalid', () => {
@@ -129,50 +140,43 @@ describe('createConfigStore', () => {
         });
     });
 
-    test('watcher keeps reporting changes across atomic saves', async () => {
+    // The folder is watched rather than the file: an atomic save
+    // (write-temp-then-rename) replaces the file's inode, which detaches a
+    // watch on the file itself.
+    test('watcher reports each save of the config file, atomic saves included', () => {
         const store = createConfigStore(configFile);
         store.save({ fontSize: 12 });
-
-        const seen: unknown[] = [];
+        const seen: AppConfig[] = [];
         const watcher = store.watch((config) => {
             seen.push(config);
         });
+        const [watched, listener] = vi.mocked(fs.watch).mock
+            .lastCall as unknown as [
+            string,
+            (event: string, filename: string | null) => void,
+        ];
+        const atomicSave = (config: AppConfig) => {
+            const tmp = path.join(dir, 'config.json.tmp');
+            fs.writeFileSync(tmp, JSON.stringify(config));
+            listener('change', 'config.json.tmp');
+            fs.renameSync(tmp, configFile);
+            listener('rename', 'config.json');
+        };
         try {
-            const atomicSave = (contents: string) => {
-                const tmp = path.join(dir, 'config.json.tmp');
-                fs.writeFileSync(tmp, contents);
-                fs.renameSync(tmp, configFile);
-            };
-            const waitFor = async (predicate: () => boolean) => {
-                const deadline = Date.now() + 5000;
-                while (!predicate() && Date.now() < deadline) {
-                    await new Promise((resolve) => setTimeout(resolve, 25));
-                }
-                expect(predicate()).toBe(true);
-            };
+            expect(watched).toBe(dir);
 
-            // fs.watch's underlying OS stream starts asynchronously, so a
-            // change landing before it is live is never reported. Prime the
-            // watcher by rewriting until an event arrives, then assert on
-            // the saves that matter.
-            const primeDeadline = Date.now() + 5000;
-            while (seen.length === 0 && Date.now() < primeDeadline) {
-                fs.writeFileSync(configFile, JSON.stringify({ fontSize: 12 }));
-                await new Promise((resolve) => setTimeout(resolve, 50));
-            }
-            expect(seen.length).toBeGreaterThan(0);
+            atomicSave({ fontSize: 14 });
+            atomicSave({ fontSize: 16 });
+            expect(seen).toEqual([{ fontSize: 14 }, { fontSize: 16 }]);
 
-            atomicSave(JSON.stringify({ fontSize: 14 }));
-            await waitFor(() =>
-                seen.some((c) => (c as { fontSize?: number }).fontSize === 14),
-            );
+            // Some platforms report no filename at all.
+            store.save({ fontSize: 18 });
+            listener('change', null);
+            expect(seen.at(-1)).toEqual({ fontSize: 18 });
 
-            // A second atomic save must still be observed: the rename swapped
-            // the file's inode, which detaches an inode-based watcher.
-            atomicSave(JSON.stringify({ fontSize: 16 }));
-            await waitFor(() =>
-                seen.some((c) => (c as { fontSize?: number }).fontSize === 16),
-            );
+            fs.writeFileSync(configFile, '{ "fontSize": 2');
+            listener('change', 'config.json');
+            expect(seen).toHaveLength(3);
         } finally {
             watcher.close();
         }

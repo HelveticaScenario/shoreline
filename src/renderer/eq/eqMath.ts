@@ -6,7 +6,7 @@
  * filter that plays.
  */
 
-import { parseSliderValue } from '../../shared/dsl/sliderUnits';
+import { tryParseSliderValue } from '../../shared/dsl/sliderUnits';
 
 export type EqSectionType =
     'peak' | 'lowShelf' | 'highShelf' | 'lowpass' | 'highpass' | 'notch';
@@ -43,9 +43,6 @@ export function typeHasGain(type: EqSectionType): boolean {
  * unparsable — the panel cannot place or drag it.
  */
 export function constantSignalValue(value: unknown): number | null {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : null;
-    }
     if (Array.isArray(value)) {
         let sum = 0;
         for (const v of value) {
@@ -57,14 +54,7 @@ export function constantSignalValue(value: unknown): number | null {
         }
         return value.length > 0 ? sum : null;
     }
-    if (typeof value !== 'string') {
-        return null;
-    }
-    try {
-        return parseSliderValue(value).volts;
-    } catch {
-        return null;
-    }
+    return tryParseSliderValue(value)?.volts ?? null;
 }
 
 export function clamp(v: number, lo: number, hi: number): number {

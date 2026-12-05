@@ -12,7 +12,7 @@ import type {
     ScopeConfigPatch,
     ScopeTimebaseLiteral,
     ScopeTriggerEditValue,
-} from '../dsl/scopeSourceEdit';
+} from '@shoreline/lang';
 import electronAPI from '../electronAPI';
 import type { OscilloscopeView, ScopeView } from '../types/editor';
 import {

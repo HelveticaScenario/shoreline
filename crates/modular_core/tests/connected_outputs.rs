@@ -3,21 +3,13 @@
 //! own is told what its predecessor was.
 
 use modular_core::Patch;
-use modular_core::dsp::{get_constructors, get_params_deserializers};
-use modular_core::params::DeserializedParams;
+use modular_core::dsp::get_constructors;
 use modular_core::patch::Settlement;
 use modular_core::types::{ProcessingMode, Sampleable};
 use serde_json::{Value, json};
 
-fn deserialize(module_type: &str, params: Value) -> DeserializedParams {
-    let cached = get_params_deserializers()[module_type](params).unwrap();
-    DeserializedParams {
-        params: cached.params,
-        lane_count: cached.lane_count,
-        f64_inputs: false,
-        channels: 1,
-    }
-}
+mod common;
+use common::deserialize;
 
 fn port(module: &str, port: &str) -> Value {
     json!({ "type": "cable", "module": module, "port": port, "lane": 0 })

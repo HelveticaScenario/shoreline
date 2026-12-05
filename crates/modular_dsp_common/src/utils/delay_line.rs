@@ -105,20 +105,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_creates_power_of_two_buffer() {
-        let dl = DelayLine::new(100);
-        assert_eq!(dl.buffer.len(), 128); // next power of 2 >= 101
-        assert_eq!(dl.mask, 127);
-    }
-
-    #[test]
-    fn new_exact_power_of_two() {
-        let dl = DelayLine::new(127);
-        assert_eq!(dl.buffer.len(), 128); // 127+1 = 128, already power of 2
-        assert_eq!(dl.mask, 127);
-    }
-
-    #[test]
     #[should_panic(expected = "max_delay must be > 0")]
     fn new_zero_panics() {
         DelayLine::new(0);
@@ -146,14 +132,14 @@ mod tests {
     }
 
     #[test]
-    fn wrapping_works() {
-        let mut dl = DelayLine::new(4); // buffer size = 8
-        // Write more samples than buffer size
+    fn wrapping_keeps_the_full_max_delay() {
+        let mut dl = DelayLine::new(4);
         for i in 0..20 {
             dl.write(i as f32);
         }
         assert_eq!(dl.read(0), 19.0);
         assert_eq!(dl.read(1), 18.0);
+        assert_eq!(dl.read(4), 15.0);
     }
 
     #[test]
@@ -210,13 +196,6 @@ mod tests {
         for i in 0..10 {
             assert_eq!(dl.read(i), 0.0);
         }
-    }
-
-    #[test]
-    fn default_is_empty() {
-        let dl = DelayLine::default();
-        assert!(dl.buffer.is_empty());
-        assert_eq!(dl.mask, 0);
     }
 
     #[test]

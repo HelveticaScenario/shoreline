@@ -44,3 +44,28 @@ pub fn apply_fm(pitch: f32, fm: f32, fm_mode: FmMode) -> f32 {
         FmMode::ThroughZero => voct_to_hz(pitch) * (1.0 + fm),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_mode_maps_pitch_and_fm_to_hz() {
+        // C4 is 261.6256 Hz.
+        let cases = [
+            (FmMode::Exp, 1.0, 523.2511),
+            (FmMode::Exp, -2.0, 65.4064),
+            (FmMode::Lin, 1.0, 523.2511),
+            (FmMode::Lin, -2.0, 0.0),
+            (FmMode::ThroughZero, 1.0, 523.2511),
+            (FmMode::ThroughZero, -2.0, -261.6256),
+        ];
+        for (mode, fm, expected) in cases {
+            let hz = apply_fm(0.0, fm, mode);
+            assert!(
+                (hz - expected).abs() < 0.01,
+                "{mode:?} with fm {fm}: {hz} Hz, expected {expected} Hz"
+            );
+        }
+    }
+}

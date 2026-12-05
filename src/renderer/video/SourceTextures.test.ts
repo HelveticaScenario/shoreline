@@ -3,14 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SourceTextures } from './SourceTextures';
 
 /** A GPU device that records nothing but lets textures be made and destroyed. */
-function fakeDevice() {
+function fakeDevice(copyExternalImageToTexture = vi.fn()) {
     const texture = () => ({
         createView: () => ({}),
         destroy: vi.fn(),
         height: 1,
         width: 1,
     });
-    return { createTexture: vi.fn(texture), queue: {} } as unknown as GPUDevice;
+    return {
+        createTexture: vi.fn(texture),
+        queue: { copyExternalImageToTexture },
+    } as unknown as GPUDevice;
 }
 
 describe('SourceTextures', () => {
@@ -198,6 +201,82 @@ describe('SourceTextures', () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(onError).not.toHaveBeenCalled();
+    });
+
+    describe('currentTime', () => {
+        it('returns a video element playback position in seconds and wraps at or past loopEnd', () => {
+            const sources = new SourceTextures(fakeDevice(), vi.fn());
+            sources.sync([
+                {
+                    kind: 'video',
+                    path: 'clips/a.mp4',
+                    loopStart: 1,
+                    loopEnd: 3,
+                },
+                {
+                    kind: 'video',
+                    path: 'clips/b.mp4',
+                    loopEnd: 2,
+                },
+            ]);
+            videos[0].currentTime = 2.25;
+            expect(sources.currentTime(0)).toBe(2.25);
+
+            videos[0].currentTime = 3;
+            expect(sources.currentTime(0)).toBe(1);
+            expect(videos[0].currentTime).toBe(1);
+
+            videos[0].currentTime = 3.1;
+            expect(sources.currentTime(0)).toBe(1);
+
+            videos[1].currentTime = 2.5;
+            expect(sources.currentTime(1)).toBe(0);
+            expect(videos[1].currentTime).toBe(0);
+        });
+
+        it('returns null when currentTime is non-finite or for non-video and out-of-range sources', () => {
+            const sources = new SourceTextures(fakeDevice(), vi.fn());
+            sources.sync([
+                { kind: 'image', path: 'a.png' },
+                { kind: 'camera', path: '' },
+                { kind: 'video', path: 'clips/a.mp4' },
+            ]);
+            expect(sources.currentTime(0)).toBeNull();
+            expect(sources.currentTime(1)).toBeNull();
+            expect(sources.currentTime(9)).toBeNull();
+
+            Object.defineProperty(videos[1], 'currentTime', {
+                configurable: true,
+                get: () => Number.NaN,
+            });
+            expect(sources.currentTime(2)).toBeNull();
+        });
+
+        it('skips GPU texture upload for unsampled playhead-only videos until they are sampled', () => {
+            const copy = vi.fn();
+            const sources = new SourceTextures(fakeDevice(copy), vi.fn());
+            sources.sync([video('clips/a.mp4')], 0);
+            Object.defineProperty(videos[0], 'videoWidth', {
+                configurable: true,
+                value: 320,
+            });
+            Object.defineProperty(videos[0], 'videoHeight', {
+                configurable: true,
+                value: 180,
+            });
+            const frameCb = (
+                videos[0].requestVideoFrameCallback as ReturnType<typeof vi.fn>
+            ).mock.calls[0]?.[0] as (() => void) | undefined;
+            frameCb?.();
+            sources.update();
+            expect(copy).not.toHaveBeenCalled();
+
+            // Becoming sampled uploads on the next update without recreating the element.
+            sources.sync([video('clips/a.mp4')], 1);
+            expect(videos).toHaveLength(1);
+            sources.update();
+            expect(copy).toHaveBeenCalledTimes(1);
+        });
     });
 
     describe('cameras and screens', () => {

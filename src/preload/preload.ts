@@ -1,12 +1,12 @@
 // See the Electron documentation for details on how to use preload scripts:
 // https://www.electronjs.org/docs/latest/tutorial/process-model#preload-scripts
-import type { SignalSiteTables } from '../shared/dsl/signalSites';
 import { contextBridge, ipcRenderer } from 'electron/renderer';
 import {
     AppConfig,
     ContextMenuAction,
     ContextMenuOptions,
     DSLExecuteResult,
+    DslExecuteRequest,
     IPCHandlers,
     IPCRequest,
     IPCResponse,
@@ -20,6 +20,7 @@ import {
     SyphonToggleResult,
     UpdateAvailableInfo,
 } from '../shared/ipcTypes';
+import type { LanguageStatus } from '../shared/languageTooling';
 import type {
     AudioDeviceNotice,
     FileChange,
@@ -57,33 +58,19 @@ export interface ElectronAPI {
     getSchemas: Promisify<IPCHandlers[typeof IPC_CHANNELS.GET_SCHEMAS]>;
 
     // DSL operations
-    executeDSL: (
-        source: string,
-        sourceId?: string,
-        trigger?: QueuedTrigger,
-    ) => Promise<DSLExecuteResult>;
-    getDslLibSource: () => Promise<string>;
-    getSignalSiteTables: () => Promise<SignalSiteTables>;
+    executeDSL: (request: DslExecuteRequest) => Promise<DSLExecuteResult>;
     languageServer: {
-        refactors: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTORS]
-        >;
-        refactorEdits: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_REFACTOR_EDITS]
-        >;
-        trackKinds: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_TRACK_KINDS]
-        >;
-        signalSites: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_SIGNAL_SITES]
-        >;
-        assetKind: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_SERVICE_ASSET_KIND]
-        >;
-        /** Starts a server for the renderer's own language client. Its
+        /** Connects the renderer's language client to `shoreline-lsp`. Its
          *  message port arrives as a window message carrying `id`, since
          *  ports cannot cross the context bridge. */
         connect: (id: string) => void;
+        patchClosed: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_PATCH_CLOSED]
+        >;
+        /** Starts the server or its type checker after either stopped. */
+        retry: Promisify<IPCHandlers[typeof IPC_CHANNELS.LANGUAGE_RETRY]>;
+        /** Calls back with every status, starting with the latest so far. */
+        onStatus: (callback: (status: LanguageStatus) => void) => () => void;
     };
 
     // Synthesizer operations
@@ -115,9 +102,6 @@ export interface ElectronAPI {
         >;
         getModuleStates: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_MODULE_STATES]
-        >;
-        updatePatch: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.SYNTH_UPDATE_PATCH]
         >;
         startRecording: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_START_RECORDING]
@@ -187,9 +171,6 @@ export interface ElectronAPI {
     };
     // MIDI device operations
     midi: {
-        listInputs: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.MIDI_LIST_INPUTS]
-        >;
         getInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_GET_INPUT]>;
         setInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_SET_INPUT]>;
         tryReconnect: Promisify<
@@ -205,9 +186,6 @@ export interface ElectronAPI {
             IPCHandlers[typeof IPC_CHANNELS.FS_GET_WORKSPACE]
         >;
         listFiles: Promisify<IPCHandlers[typeof IPC_CHANNELS.FS_LIST_FILES]>;
-        listSyxVoices: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.FS_LIST_SYX_VOICES]
-        >;
         /** Calls `callback` when files in the workspace folder change. */
         onTreeChange: (callback: () => void) => () => void;
         readFile: Promisify<IPCHandlers[typeof IPC_CHANNELS.FS_READ_FILE]>;
@@ -272,7 +250,10 @@ export interface ElectronAPI {
         getScreenSource: (
             display: number,
         ) => Promise<{ id: string } | { error: string }>;
-        sendCvValues: (values: VideoCvValue[]) => Promise<void>;
+        sendCvValues: (
+            values: VideoCvValue[],
+            updateId: number,
+        ) => Promise<void>;
     };
 
     // Config operations
@@ -341,6 +322,16 @@ export interface ElectronAPI {
     };
 }
 
+const onLanguageStatus = menuEventHandler<[LanguageStatus]>(
+    IPC_CHANNELS.LANGUAGE_STATUS,
+);
+// Main sends the status once the page loads, which can be before the page
+// subscribes.
+let languageStatus: LanguageStatus | null = null;
+onLanguageStatus((status) => {
+    languageStatus = status;
+});
+
 const electronAPI: ElectronAPI = {
     // Platform info
     platform: process.platform,
@@ -349,22 +340,15 @@ const electronAPI: ElectronAPI = {
     getSchemas: (...args) => invokeIPC('GET_SCHEMAS', ...args),
 
     // DSL operations
-    executeDSL: (source, sourceId, trigger) =>
-        invokeIPC('DSL_EXECUTE', source, sourceId, trigger),
-    getDslLibSource: () => invokeIPC('GET_DSL_LIB_SOURCE'),
-    getSignalSiteTables: () => invokeIPC('GET_SIGNAL_SITE_TABLES'),
+    executeDSL: (request) => invokeIPC('DSL_EXECUTE', request),
     languageServer: {
-        refactors: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_REFACTORS', ...args),
-        refactorEdits: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_REFACTOR_EDITS', ...args),
-        trackKinds: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_TRACK_KINDS', ...args),
-        signalSites: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_SIGNAL_SITES', ...args),
-        assetKind: (...args) =>
-            invokeIPC('LANGUAGE_SERVICE_ASSET_KIND', ...args),
         connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
+        onStatus: (callback) => {
+            if (languageStatus) callback(languageStatus);
+            return onLanguageStatus(callback);
+        },
+        patchClosed: (uri) => invokeIPC('LANGUAGE_PATCH_CLOSED', uri),
+        retry: () => invokeIPC('LANGUAGE_RETRY'),
     },
 
     // Synthesizer operations
@@ -434,8 +418,6 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SYNTH_CANCEL_QUEUED_UPDATE', ...args),
 
         stopRecording: (...args) => invokeIPC('SYNTH_STOP_RECORDING', ...args),
-
-        updatePatch: (...args) => invokeIPC('SYNTH_UPDATE_PATCH', ...args),
     },
 
     // Audio device operations
@@ -467,8 +449,6 @@ const electronAPI: ElectronAPI = {
     midi: {
         getInput: (...args) => invokeIPC('MIDI_GET_INPUT', ...args),
 
-        listInputs: (...args) => invokeIPC('MIDI_LIST_INPUTS', ...args),
-
         setInput: (...args) => invokeIPC('MIDI_SET_INPUT', ...args),
 
         tryReconnect: (...args) => invokeIPC('MIDI_TRY_RECONNECT', ...args),
@@ -483,8 +463,6 @@ const electronAPI: ElectronAPI = {
         getWorkspace: (...args) => invokeIPC('FS_GET_WORKSPACE', ...args),
 
         listFiles: (...args) => invokeIPC('FS_LIST_FILES', ...args),
-
-        listSyxVoices: (...args) => invokeIPC('FS_LIST_SYX_VOICES', ...args),
 
         onTreeChange: menuEventHandler(IPC_CHANNELS.FS_TREE_ON_CHANGE),
 
@@ -555,7 +533,8 @@ const electronAPI: ElectronAPI = {
         pull: (restart) => invokeIPC('VIDEO_PULL', restart),
         requestCameraAccess: () => invokeIPC('VIDEO_REQUEST_CAMERA'),
         getScreenSource: (display) => invokeIPC('VIDEO_SCREEN_SOURCE', display),
-        sendCvValues: (values) => invokeIPC('VIDEO_CV_VALUES', values),
+        sendCvValues: (values, updateId) =>
+            invokeIPC('VIDEO_CV_VALUES', values, updateId),
     },
 
     // Config operations
@@ -622,9 +601,9 @@ const electronAPI: ElectronAPI = {
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);
 
 // Each reply carries a fresh port, which only a window message can hand over.
-ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id, info }) =>
+ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id }) =>
     window.postMessage(
-        { id, info, type: LANGUAGE_SERVER_PORT_MESSAGE },
+        { id, type: LANGUAGE_SERVER_PORT_MESSAGE },
         '*',
         event.ports,
     ),
