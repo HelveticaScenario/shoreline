@@ -14,12 +14,6 @@ export interface PianorollConfig {
 export type PianorollColor = 'single' | 'rainbow';
 
 /**
- * Longest repeat, in bars, a pattern roll shows whole. The renderer bundles
- * this module, so it mirrors the engine's limit rather than loading it.
- */
-export const MAX_SHOWN_REPEAT = 32;
-
-/**
  * A pattern's notes as the engine bakes them, in the pattern's cycles, with
  * the groove that moves when they start; null plays straight.
  */
@@ -45,8 +39,8 @@ export interface PianorollDef {
     /** Lowest and highest semitone from `c4` shown; null fits the notes. */
     range: [number, number] | null;
     /**
-     * Bars a signal roll looks back, and how wide a pattern roll is when its
-     * pattern has no repeat short enough to show whole.
+     * Bars the roll spans: how far back a signal roll looks, and how wide a
+     * pattern roll is.
      */
     history: number;
     /** Whether the roll draws the exact pitch over its notes. */

@@ -94,7 +94,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 name: 'pianoroll',
                 signature: 'pianoroll(config?: PianorollConfig): this',
                 description:
-                    "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern's roll scrolls with the playhead in the middle, the notes to come included; any other signal's scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone.",
+                    "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern's roll scrolls `history` bars wide (default: one repeat up to 32 bars, else 8) with the playhead in the middle, the notes to come included; any other signal's scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone.",
                 example:
                     "chords: $saw($`<c3:M7 a2:m7 d3:m9 g2:7^1>`.pianoroll({ color: 'rainbow' }))",
             },
@@ -439,14 +439,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     PianorollConfig: {
         definition: optionsDefinition(PIANOROLL_OPTIONS),
         description:
-            'Options of `.pianoroll()`: what starts and ends notes, how the roll is coloured, which keys it shows, how far it looks back, and whether it draws the exact pitch.',
+            'Options of `.pianoroll()`: what starts and ends notes, how the roll is coloured, which keys it shows, how many bars it spans, and whether it draws the exact pitch.',
         examples: [
             "lead: $saw($`<c3:M7 a2:m7>`.pianoroll({ color: 'rainbow' }))",
             "lead: $sine($sine('0.3hz').range('c3', 'c5').pianoroll({ trace: true }))",
             "lead: $sine($midiCV().pianoroll({ range: ['c2', 'c6'], history: 4 }))",
         ],
         name: 'PianorollConfig',
-        seeAlso: ['Collection', 'Note', 'Poly<Signal>'],
+        seeAlso: ['Collection', 'Note', 'Signal'],
     },
 };
 
