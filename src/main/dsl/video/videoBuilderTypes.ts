@@ -1,3 +1,4 @@
+import type { PatchLocation } from '@shoreline/lang';
 import type {
     VideoNode,
     VideoPreviewView,
@@ -50,12 +51,17 @@ export interface VideoGraphHost {
      */
     cvSignal(id: string): CollectionWithRange;
     /**
+     * An f64 `_videoPlayhead` module with id `id` initialized to `initialValue`,
+     * which the renderer overwrites with a video's playback position in seconds.
+     */
+    playheadSignal(id: string, initialValue: number): Collection;
+    /**
      * The decoded audio track of a workspace media file, played in a loop at
      * `playback.speed` between the loop points in seconds, as an audio signal.
      */
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
     /** Where the patch script is calling from, as V8 reports it. */
-    sourceLocation(): { line: number; column: number } | undefined;
+    sourceLocation(): PatchLocation | undefined;
     /**
      * Whether a file exists in the workspace folder, for a friendly error when
      * a patch names missing media. Leave it out to skip the check.
@@ -209,6 +215,8 @@ export interface VideoCore {
     mediaExists(path: string): boolean;
     /** The audio of a workspace video, as an audio signal. */
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
+    /** The playback position of video source `source` in seconds, as an audio signal. */
+    videoPlayhead(source: number, initialValue: number): Collection;
     /** One channel of a signal as a gray signal. */
     channel(
         input: VideoOutput,

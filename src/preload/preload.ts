@@ -6,11 +6,14 @@ import {
     ContextMenuAction,
     IPCHandlers,
     IPC_CHANNELS,
+    LANGUAGE_SERVER_CONNECT_CHANNEL,
+    LANGUAGE_SERVER_PORT_MESSAGE,
     MENU_CHANNELS,
     MainLogEntry,
     Promisify,
     UpdateAvailableInfo,
 } from '../shared/ipcTypes';
+import type { LanguageStatus } from '../shared/languageTooling';
 import type {
     AudioDeviceNotice,
     FileChange,
@@ -48,15 +51,17 @@ type InvokeAPI<T extends InvokeTable> = {
 const INVOKE_METHODS = {
     getSchemas: 'GET_SCHEMAS',
     executeDSL: 'DSL_EXECUTE',
-    getDslLibSource: 'GET_DSL_LIB_SOURCE',
-    getSignalSiteTables: 'GET_SIGNAL_SITE_TABLES',
+    languageServer: {
+        patchClosed: 'LANGUAGE_PATCH_CLOSED',
+        /** Starts the server or its type checker after either stopped. */
+        retry: 'LANGUAGE_RETRY',
+    },
     synthesizer: {
         getSampleRate: 'SYNTH_GET_SAMPLE_RATE',
         getChannels: 'SYNTH_GET_CHANNELS',
         getScopes: 'SYNTH_GET_SCOPES',
         getVuMeters: 'SYNTH_GET_VU_METERS',
         getModuleStates: 'SYNTH_GET_MODULE_STATES',
-        updatePatch: 'SYNTH_UPDATE_PATCH',
         startRecording: 'SYNTH_START_RECORDING',
         stopRecording: 'SYNTH_STOP_RECORDING',
         isRecording: 'SYNTH_IS_RECORDING',
@@ -82,7 +87,6 @@ const INVOKE_METHODS = {
         getInputChannels: 'AUDIO_GET_INPUT_CHANNELS',
     },
     midi: {
-        listInputs: 'MIDI_LIST_INPUTS',
         getInput: 'MIDI_GET_INPUT',
         setInput: 'MIDI_SET_INPUT',
         tryReconnect: 'MIDI_TRY_RECONNECT',
@@ -91,7 +95,6 @@ const INVOKE_METHODS = {
         selectWorkspace: 'FS_SELECT_WORKSPACE',
         getWorkspace: 'FS_GET_WORKSPACE',
         listFiles: 'FS_LIST_FILES',
-        listSyxVoices: 'FS_LIST_SYX_VOICES',
         readFile: 'FS_READ_FILE',
         writeFile: 'FS_WRITE_FILE',
         renameFile: 'FS_RENAME_FILE',
@@ -119,7 +122,6 @@ const INVOKE_METHODS = {
         sendCvValues: 'VIDEO_CV_VALUES',
     },
     config: {
-        getPath: 'CONFIG_GET_PATH',
         read: 'CONFIG_READ',
         write: 'CONFIG_WRITE',
     },
@@ -156,6 +158,14 @@ const INVOKE_METHODS = {
 /** Subscriptions to channels the main process sends on, and calls that resolve to nothing. */
 interface PushAPI {
     platform: NodeJS.Platform;
+    languageServer: {
+        /** Connects the renderer's language client to `shoreline-lsp`. Its
+         *  message port arrives as a window message carrying `id`, since
+         *  ports cannot cross the context bridge. */
+        connect: (id: string) => void;
+        /** Calls back with every status, starting with the latest so far. */
+        onStatus: (callback: (status: LanguageStatus) => void) => () => void;
+    };
     audio: {
         onFallbackWarning: (callback: (warning: string) => void) => () => void;
         onDeviceNotice: (
@@ -243,8 +253,25 @@ function buildInvokeAPI<T extends InvokeTable>(table: T): InvokeAPI<T> {
     ) as InvokeAPI<T>;
 }
 
+const onLanguageStatus = eventHandler<[LanguageStatus]>(
+    IPC_CHANNELS.LANGUAGE_STATUS,
+);
+// Main sends the status once the page loads, which can be before the page
+// subscribes.
+let languageStatus: LanguageStatus | null = null;
+onLanguageStatus((status) => {
+    languageStatus = status;
+});
+
 const pushAPI: PushAPI = {
     platform: process.platform,
+    languageServer: {
+        connect: (id) => ipcRenderer.send(LANGUAGE_SERVER_CONNECT_CHANNEL, id),
+        onStatus: (callback) => {
+            if (languageStatus) callback(languageStatus);
+            return onLanguageStatus(callback);
+        },
+    },
     audio: {
         onFallbackWarning: eventHandler(IPC_CHANNELS.AUDIO_FALLBACK_WARNING),
         onDeviceNotice: eventHandler(IPC_CHANNELS.AUDIO_DEVICE_NOTICE),
@@ -325,6 +352,15 @@ const electronAPI: ElectronAPI = mergeAPIs(
 );
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+
+// Each reply carries a fresh port, which only a window message can hand over.
+ipcRenderer.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, { id }) =>
+    window.postMessage(
+        { id, type: LANGUAGE_SERVER_PORT_MESSAGE },
+        '*',
+        event.ports,
+    ),
+);
 
 function eventHandler<T extends any[]>(
     channel: string,

@@ -1,4 +1,6 @@
-/** Module type whose `ui: true` param requests an inline EQ panel. */
+import type { PatchLocation } from '@shoreline/lang';
+
+/** Module type that shows an inline EQ panel unless `ui: false`. */
 export const EQ_MODULE_TYPE = '$eq';
 
 /**
@@ -9,7 +11,7 @@ export const EQ_MODULE_TYPE = '$eq';
 export const EQ_SPECTRUM_MS_PER_FRAME = 10;
 
 /**
- * One `ui: true` EQ, emitted by the GraphBuilder beside the patch (like
+ * One EQ showing its panel, emitted by the GraphBuilder beside the patch (like
  * sliders). The panel reads the module's live params from `appliedPatch`.
  */
 export interface EqPanelDef {
@@ -22,12 +24,12 @@ export interface EqPanelDef {
      * EQs share the call site (a loop or helper): a source edit there would
      * rewrite every instance, so such panels act on the live graph only.
      */
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
     /**
      * Location used only to place the panel's view zone. Present whenever the
      * call site is known, including shared call sites.
      */
-    zoneLocation?: { line: number; column: number };
+    zoneLocation?: PatchLocation;
     /**
      * Headless scopes feeding the panel's spectrum: output lane 0 for a
      * shared section list, or lane i for per-lane list i.

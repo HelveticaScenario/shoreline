@@ -7,10 +7,7 @@ use syn::{Data, DeriveInput, Fields, LitStr, Token, Type};
 
 use crate::utils::unwrap_attr;
 
-include!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../reserved_member_names.rs"
-));
+include!("../../reserved_member_names.rs");
 
 /// Why `name` cannot name a module, if it cannot. A module the DSL exposes
 /// starts with `$` and an internal one with `_`. The first segment after the
@@ -58,12 +55,12 @@ impl OutputType {
         })
     }
 
-    /// The matching `crate::types::OutputType` variant.
+    /// The matching `::modular_runtime::types::OutputType` variant.
     fn variant(self) -> TokenStream2 {
         match self {
-            Self::Cv => quote! { crate::types::OutputType::Cv },
-            Self::Gate => quote! { crate::types::OutputType::Gate },
-            Self::Trig => quote! { crate::types::OutputType::Trig },
+            Self::Cv => quote! { ::modular_runtime::types::OutputType::Cv },
+            Self::Gate => quote! { ::modular_runtime::types::OutputType::Gate },
+            Self::Trig => quote! { ::modular_runtime::types::OutputType::Trig },
         }
     }
 }
@@ -90,12 +87,12 @@ impl ValuePrecision {
         })
     }
 
-    /// The matching `crate::types::OutputPrecision` variant.
+    /// The matching `::modular_runtime::types::OutputPrecision` variant.
     fn variant(self) -> TokenStream2 {
         match self {
-            Self::F32 => quote! { crate::types::OutputPrecision::F32 },
-            Self::F64 => quote! { crate::types::OutputPrecision::F64 },
-            Self::Inherit => quote! { crate::types::OutputPrecision::Inherit },
+            Self::F32 => quote! { ::modular_runtime::types::OutputPrecision::F32 },
+            Self::F64 => quote! { ::modular_runtime::types::OutputPrecision::F64 },
+            Self::Inherit => quote! { ::modular_runtime::types::OutputPrecision::Inherit },
         }
     }
 
@@ -139,13 +136,13 @@ impl BoundsDecl {
         matches!(self, Self::Params | Self::Input)
     }
 
-    /// The matching `crate::types::BoundsKind` variant.
+    /// The matching `::modular_runtime::types::BoundsKind` variant.
     fn variant(self) -> TokenStream2 {
         match self {
-            Self::Unbounded => quote! { crate::types::BoundsKind::Unbounded },
-            Self::Fixed(..) => quote! { crate::types::BoundsKind::Fixed },
-            Self::Params => quote! { crate::types::BoundsKind::Params },
-            Self::Input => quote! { crate::types::BoundsKind::Input },
+            Self::Unbounded => quote! { ::modular_runtime::types::BoundsKind::Unbounded },
+            Self::Fixed(..) => quote! { ::modular_runtime::types::BoundsKind::Fixed },
+            Self::Params => quote! { ::modular_runtime::types::BoundsKind::Params },
+            Self::Input => quote! { ::modular_runtime::types::BoundsKind::Input },
         }
     }
 }
@@ -333,7 +330,7 @@ fn parse_output_attr(tokens: TokenStream2) -> syn::Result<OutputAttr> {
     })
 }
 
-pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
+pub(crate) fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
     let name = &ast.ident;
 
     let outputs: Vec<OutputField> = match ast.data {
@@ -535,7 +532,7 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
             match o.precision {
                 OutputPrecision::F32 => quote! { #field_name: 0.0 },
                 OutputPrecision::PolySignal => {
-                    quote! { #field_name: crate::poly::PolyOutput::default() }
+                    quote! { #field_name: ::modular_runtime::poly::PolyOutput::default() }
                 }
             }
         })
@@ -561,7 +558,7 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
             let bounds = o.bounds.variant();
             let mono = o.mono;
             quote! {
-                crate::types::OutputSchema {
+                ::modular_runtime::types::OutputSchema {
                     name: #output_name.to_string(),
                     description: #description,
                     output_type: #output_type,
@@ -673,7 +670,7 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
 
     let generated = quote! {
         /// Which outputs something reads, one flag per output (see
-        /// [`OutputStruct::connected`](crate::types::OutputStruct::connected)).
+        /// [`OutputStruct::connected`](::modular_runtime::types::OutputStruct::connected)).
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[allow(dead_code)]
         pub struct #connected_name {
@@ -703,7 +700,7 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
             }
         }
 
-        impl crate::types::OutputStruct for #name {
+        impl ::modular_runtime::types::OutputStruct for #name {
             fn set_all_lanes(&mut self, lanes: usize) {
                 #(#set_lanes_stmts)*
             }
@@ -724,7 +721,7 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
                 #connected_name::connected_mask(mask)
             }
 
-            fn schemas() -> Vec<crate::types::OutputSchema> {
+            fn schemas() -> Vec<::modular_runtime::types::OutputSchema> {
                 vec![
                     #(#schema_exprs,)*
                 ]
@@ -745,7 +742,7 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
         .iter()
         .map(|o| {
             let field_name = &o.field_name;
-            quote! { pub #field_name: crate::block_port::BlockPort }
+            quote! { pub #field_name: ::modular_runtime::block_port::BlockPort }
         })
         .collect();
 
@@ -758,21 +755,21 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
             let field_name = &o.field_name;
             let port = match o.precision {
                 OutputPrecision::F32 => {
-                    quote! { crate::block_port::BlockPort::new(block_size, 1) }
+                    quote! { ::modular_runtime::block_port::BlockPort::new(block_size, 1) }
                 }
                 OutputPrecision::PolySignal => {
                     let width = quote! { lane_count };
                     match o.value_precision {
                         ValuePrecision::F32 => quote! {
-                            crate::block_port::BlockPort::new(block_size, #width)
+                            ::modular_runtime::block_port::BlockPort::new(block_size, #width)
                         },
                         precision => {
                             let is_f64 = precision.is_f64(&inherit);
                             quote! {
                                 if #is_f64 {
-                                    crate::block_port::BlockPort::new_f64(block_size, #width)
+                                    ::modular_runtime::block_port::BlockPort::new_f64(block_size, #width)
                                 } else {
-                                    crate::block_port::BlockPort::new(block_size, #width)
+                                    ::modular_runtime::block_port::BlockPort::new(block_size, #width)
                                 }
                             }
                         }
@@ -849,10 +846,12 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
         .map(|(i, o)| {
             let field_name = &o.field_name;
             match o.bounds {
-                BoundsDecl::Unbounded => quote! { #i => crate::bounds::Bounds::UNBOUNDED, },
+                BoundsDecl::Unbounded => {
+                    quote! { #i => ::modular_runtime::bounds::Bounds::UNBOUNDED, }
+                }
                 BoundsDecl::Fixed(min, max) => {
                     let (min, max) = (min as f32, max as f32);
-                    quote! { #i => crate::bounds::Bounds::new(#min, #max), }
+                    quote! { #i => ::modular_runtime::bounds::Bounds::new(#min, #max), }
                 }
                 BoundsDecl::Params | BoundsDecl::Input => {
                     quote! { #i => self.#field_name.bounds_at(index, lane), }
@@ -868,20 +867,20 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
             let field_name = &o.field_name;
             match o.bounds {
                 BoundsDecl::Unbounded => {
-                    quote! { #i => crate::bounds::PortBounds::Unbounded, }
+                    quote! { #i => ::modular_runtime::bounds::PortBounds::Unbounded, }
                 }
                 BoundsDecl::Fixed(min, max) => {
                     let (min, max) = (min as f32, max as f32);
-                    quote! { #i => crate::bounds::PortBounds::Fixed(crate::bounds::Bounds::new(#min, #max)), }
+                    quote! { #i => ::modular_runtime::bounds::PortBounds::Fixed(::modular_runtime::bounds::Bounds::new(#min, #max)), }
                 }
                 BoundsDecl::Params | BoundsDecl::Input => quote! {
                     #i => match self.#field_name.bounds_store() {
                         Some(_) if self.#field_name.lanes() == 0 => {
-                            crate::bounds::PortBounds::Unbounded
+                            ::modular_runtime::bounds::PortBounds::Unbounded
                         }
-                        Some(store) if live => crate::bounds::PortBounds::Live { store, processed },
-                        Some(store) => crate::bounds::PortBounds::Stored { store, processed },
-                        None => crate::bounds::PortBounds::Unbounded,
+                        Some(store) if live => ::modular_runtime::bounds::PortBounds::Live { store, processed },
+                        Some(store) => ::modular_runtime::bounds::PortBounds::Stored { store, processed },
+                        None => ::modular_runtime::bounds::PortBounds::Unbounded,
                     }
                 },
             }
@@ -944,7 +943,7 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
         .map(|o| {
             let field_name = &o.field_name;
             quote! {
-                self.#field_name = crate::block_port::BlockPort::new(
+                self.#field_name = ::modular_runtime::block_port::BlockPort::new(
                     self.#field_name.block_size(),
                     (self.#field_name.lanes() / channels).max(1),
                 );
@@ -1158,13 +1157,13 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
             }
 
             /// Whether every bounded port has its bounds written below `end`
-            /// (see [`BlockPort::bounds_written`](crate::block_port::BlockPort::bounds_written)).
+            /// (see [`BlockPort::bounds_written`](::modular_runtime::block_port::BlockPort::bounds_written)).
             pub fn bounds_written(&self, end: usize) -> bool {
                 true #(#bounds_written_terms)*
             }
 
             /// Begin a block on every bounded port (see
-            /// [`BlockPort::start_bounds_block`](crate::block_port::BlockPort::start_bounds_block)).
+            /// [`BlockPort::start_bounds_block`](::modular_runtime::block_port::BlockPort::start_bounds_block)).
             pub fn start_bounds_block(&mut self) {
                 #(#start_bounds_stmts)*
             }
@@ -1178,10 +1177,10 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
             /// The bounds of a port at `(index, lane)`, by index from
             /// [`port_index`](Self::port_index).
             #[inline]
-            pub fn get_bounds_at(&self, port_idx: usize, lane: usize, index: usize) -> crate::bounds::Bounds {
+            pub fn get_bounds_at(&self, port_idx: usize, lane: usize, index: usize) -> ::modular_runtime::bounds::Bounds {
                 match port_idx {
                     #(#get_bounds_at_arms)*
-                    _ => crate::bounds::Bounds::UNBOUNDED,
+                    _ => ::modular_runtime::bounds::Bounds::UNBOUNDED,
                 }
             }
 
@@ -1192,10 +1191,10 @@ pub fn impl_outputs_macro(ast: &DeriveInput) -> TokenStream {
                 port_idx: usize,
                 processed: *const std::cell::Cell<usize>,
                 live: bool,
-            ) -> crate::bounds::PortBounds {
+            ) -> ::modular_runtime::bounds::PortBounds {
                 match port_idx {
                     #(#port_bounds_arms)*
-                    _ => crate::bounds::PortBounds::Unbounded,
+                    _ => ::modular_runtime::bounds::PortBounds::Unbounded,
                 }
             }
 

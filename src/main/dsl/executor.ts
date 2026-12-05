@@ -1,23 +1,28 @@
 import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
+    PatchPositions,
+    type CompiledPatch,
+    type ResolvedInterpolation,
+} from '@shoreline/lang';
+import {
     DSLContext,
     hz,
     note,
-    setActiveSpanRegistry,
-    setDSLWrapperLineOffset,
-    captureSourceLocation,
     deriveLaneCountChecked,
     spreadNoteLiterals,
 } from './factories';
-import { errorSourceLocation, lineSuffix } from './captureSourceLocation';
+import {
+    captureSourceLocation,
+    errorSourceLocation,
+    lineSuffix,
+    setRunningPatch,
+} from './captureSourceLocation';
 import type {
     AnyCollection,
     BufferOutputRef,
-    GrooveTemplate,
     Signal,
     PolySignal,
-    SourceLocation,
     Collection,
     CollectionWithRange,
 } from './GraphBuilder';
@@ -34,22 +39,24 @@ import {
     PORT_MAX_LANES,
 } from './GraphBuilder';
 import type { ChainFunction } from './chainModules';
+import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
-import { analyzeSourceSpans } from './analyzeSource';
-import type { CallSiteSpanRegistry } from './analyzeSource';
-import type { InterpolationResolutionMap } from '../../shared/dsl/spanTypes';
-import { setActiveInterpolationResolutions } from '../../shared/dsl/spanTypes';
+import type { SourceLocationInfo } from '../../shared/ipcTypes';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
+import type { PianorollDef } from '../../shared/dsl/pianorollTypes';
+import { resolvePianorolls } from './pianoroll';
+import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
 import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
 import { createControls } from './controls';
 import { VIDEO_CV_RANGE } from '../../shared/dsl/controlRanges';
 import { assertControlsPlaced } from './controlPlacement';
+import type { ModuleChannelsRecord } from '../../shared/dsl/channels';
 import type { OutputResolutionRecord } from '../../shared/dsl/outputResolutionRule';
 import { $, $arrange } from './miniNotation';
-import { DELAY_SITE, SUPER_SITE } from './signalSiteTables';
+import { DELAY_SITE, SUPER_SITE } from '../../shared/dsl/signalSites';
 import { dslModules } from '../../shared/dsl/dslModuleDocs';
 import { chainNames } from '../../shared/dsl/referenceDocs';
 import { outputSetOf } from './outputResolution';
@@ -66,10 +73,7 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import {
-    prepareTrackLabels,
-    type TrackLabelProgram,
-} from './trackLabelRuntime';
+import { installTracks } from './trackLabelRuntime';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -85,23 +89,29 @@ export interface DSLExecutionResult {
     /** The generated patch graph */
     patch: PatchGraph;
     /** Map from module ID to source location in DSL code */
-    sourceLocationMap: Map<string, SourceLocation>;
-    /** Interpolation resolution map for template literal const redirects */
-    interpolationResolutions: InterpolationResolutionMap;
+    sourceLocationMap: Map<string, SourceLocationInfo>;
+    /** The named values of each template, by the template's `start:end` */
+    interpolationResolutions: Record<string, ResolvedInterpolation[]>;
     /** Slider definitions created by $slider() DSL function calls */
     sliders: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
     buttons: ButtonDefinition[];
-    /** Full call expression spans for DSL methods (.scope(), $slider(), etc.) */
-    callSiteSpans: CallSiteSpanRegistry;
-    /** Inline panels requested by `ui: true` EQs */
+    /** The line each call ends on, by its offset in the patch */
+    callEndLines: Record<number, number>;
+    /** Inline panels of the EQs showing one */
     eqPanels: EqPanelDef[];
+    /** One piano roll per `.pianoroll()` call */
+    pianorolls: PianorollDef[];
+    /** Inline panels of the keyframes showing one */
+    keyframesPanels: KeyframesPanelDef[];
     /** Shader for the video renderer; null when the patch has no `$v.out` or `$v.preview` */
     video: CompiledVideoShader | null;
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews: VideoPreviewSite[];
     /** Every contextual output choice made while the script ran */
     outputResolutions: OutputResolutionRecord[];
+    /** The channels of every module the script built from a file */
+    moduleChannels: ModuleChannelsRecord[];
 }
 
 /** What the engine reports about a decoded WAV or media audio track. */
@@ -209,13 +219,18 @@ if (typeof Array.prototype.pipe !== 'function') {
 const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
 
 /**
- * Execute a DSL script and return the resulting PatchGraph with source locations.
+ * Runs a compiled patch and returns the resulting PatchGraph with source
+ * locations. Every position the result and its errors report is in the patch's
+ * own text.
  */
 export function executePatchScript(
-    source: string,
+    compiled: CompiledPatch,
     schemas: ModuleSchema[],
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
+    const { jsCode, runTable, trackCallSpans } = compiled;
+    const positions = new PatchPositions(compiled);
+
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
     const context = new DSLContext(schemas);
@@ -226,8 +241,10 @@ export function executePatchScript(
     const {
         _clock,
         _videoTap,
+        _videoPlayhead,
         _mediaAudio,
         _smoothControl,
+        _pianoroll,
         ...userNamespaceTree
     } = context.namespaceTree;
 
@@ -382,23 +399,9 @@ export function executePatchScript(
     const $trackTap = (label: string): TrackTap =>
         createTrackTap(builder, label);
 
-    const $bus = (...args: unknown[]): Collection => {
-        if (args.length > 0) {
-            throw new Error(
-                '$bus takes no arguments: it is the mix of what tracks send to it, so chain on it, as in verb: $bus().plate()',
-            );
-        }
-        return new Bus(builder).signal;
-    };
+    const $bus = (process?: unknown): Bus => new Bus(builder, process);
 
-    const $group = (...args: unknown[]): Collection => {
-        if (args.length > 0) {
-            throw new Error(
-                '$group takes no arguments: it is the sum of the tracks whose labels name its track, as in kick$drums: … and drums: $group().comp()',
-            );
-        }
-        return new Group(builder).signal;
-    };
+    const $group = (process?: unknown): Group => new Group(builder, process);
 
     const $setEndOfChainCb = (
         cb: (mixed: Collection) => Collection | CollectionWithRange,
@@ -475,7 +478,7 @@ export function executePatchScript(
     // Numbers convert here; a frequency that includes a signal converts on the
     // audio thread through `_hz`. Note and Hz strings are already pitches, so
     // they are rejected rather than read as a frequency.
-    const $hz = (frequency: number | PolySignal) => {
+    const $hzToV = (frequency: number | PolySignal) => {
         if (typeof frequency === 'number') {
             return hz(frequency);
         }
@@ -483,7 +486,7 @@ export function executePatchScript(
         for (const item of items) {
             if (typeof item === 'string') {
                 throw new Error(
-                    `$hz takes a frequency in Hz, not "${item}": note and Hz strings are already pitches`,
+                    `$hzToV takes a frequency in Hz, not "${item}": note and Hz strings are already pitches`,
                 );
             }
             if (typeof item === 'number') {
@@ -684,21 +687,23 @@ export function executePatchScript(
         count: number,
         playhead: PolySignal,
         range: [number, number] = [0, 5],
-        interpolationType?: string,
+        curve?: unknown,
     ): Collection => {
-        const frames: [Signal[], number][] = [];
+        const frames: unknown[][] = [];
         for (let i = 0; i < count; i++) {
             const frame: Signal[] = Array.from(
                 { length: count },
                 () => range[0],
             );
             frame[i] = range[1];
-            frames.push([frame, count > 1 ? i / (count - 1) : 0]);
+            const position = count > 1 ? i / (count - 1) : 0;
+            frames.push(
+                curve === undefined
+                    ? [frame, position]
+                    : [frame, position, curve],
+            );
         }
-        return $keyframes(frames, {
-            playhead,
-            interpolationType,
-        }) as Collection;
+        return $keyframes(frames, { playhead, ui: false }) as Collection;
     };
 
     if (typeof _smoothControl !== 'function') {
@@ -717,9 +722,19 @@ export function executePatchScript(
             }) as CollectionWithRange,
     });
 
+    if (typeof _pianoroll !== 'function') {
+        throw new Error(
+            'DSL execution error: "_pianoroll" module not found in schemas',
+        );
+    }
     if (typeof _videoTap !== 'function') {
         throw new Error(
             'DSL execution error: "_videoTap" module not found in schemas',
+        );
+    }
+    if (typeof _videoPlayhead !== 'function') {
+        throw new Error(
+            'DSL execution error: "_videoPlayhead" module not found in schemas',
         );
     }
     if (typeof _mediaAudio !== 'function') {
@@ -754,6 +769,8 @@ export function executePatchScript(
         channelsOf: (output) => builder.channelsOf(output),
         cvSignal: (id) =>
             signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
+        playheadSignal: (id, initialValue) =>
+            _videoPlayhead(initialValue, { id }) as Collection,
         mediaAudio: (path, playback) => {
             if (!options.loadMediaAudio) {
                 throw new Error(
@@ -926,7 +943,7 @@ export function executePatchScript(
         // Prefixed namespace tree (modules and namespaces, minus _clock)
         ...userNamespaceTree,
         // Helper functions with $ prefix
-        $hz,
+        $hzToV,
         $note: note,
         // Mini-notation patterns: $(source), $`source` and $arrange(...) of
         // sections. Each is the $cycle that plays it.
@@ -982,41 +999,16 @@ export function executePatchScript(
 
     // Console.log(dslGlobals);
 
-    // Build the script body - count wrapper lines for source mapping.
-    // Stack-trace line numbers are relative to the compiled vm script: the
-    // template literal's leading newline, the 'use strict' line, and the
-    // IIFE opener put user code at line 4 in stack traces.
-    const wrapperLineCount = 3;
-    setDSLWrapperLineOffset(wrapperLineCount);
+    // The patch is the body of a strict function, so its `var`s and functions
+    // are its own names, like its `const`s. It starts a line, so its columns are
+    // V8's.
+    const scriptBody = `'use strict'; (function () {
+${jsCode}
+})();`;
+    const wrapperLines = 1;
 
-    // Analyze source code to extract argument spans before execution
-    // The registry maps call-site keys (line:column) to argument span info
-    const {
-        registry: spanRegistry,
-        interpolationResolutions,
-        callSiteSpans,
-    } = analyzeSourceSpans(source, schemas);
-    setActiveSpanRegistry(spanRegistry);
-    setActiveInterpolationResolutions(interpolationResolutions);
+    setRunningPatch({ positions, wrapperLines });
     setActiveCycleFactory($cycle);
-
-    let trackLabels: TrackLabelProgram;
-    try {
-        trackLabels = prepareTrackLabels(source);
-    } catch (error) {
-        throw new Error(`DSL execution error: ${(error as Error).message}`, {
-            cause: error,
-        });
-    }
-
-    // The user source runs as a function body (an IIFE), not at the script's
-    // top level, so top-level `return` is legal in a patch script.
-    const scriptBody = `
-    'use strict';
-    (function () {
-    ${trackLabels.runSource}
-    })();
-  `;
 
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of
@@ -1039,7 +1031,7 @@ export function executePatchScript(
             enumerable: true,
             get: readStereoInput,
         });
-        trackLabels.install(sandbox, builder);
+        installTracks(sandbox, builder, trackCallSpans, positions);
         // The sandbox is its own realm: array literals in the patch script use
         // the sandbox's Array.prototype, so pipe() must be installed there too
         // (mirroring the host-side installation above). The explicit filename
@@ -1057,12 +1049,22 @@ export function executePatchScript(
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
-        assertControlsPlaced(source, [
+        assertControlsPlaced(runTable.controls, [
             ...controls.sliders,
             ...controls.buttons,
             ...controls.groups,
         ]);
 
+        const pianorolls = resolvePianorolls(
+            builder,
+            builder.takePianorollRequests(),
+            (pitch, rollOptions) =>
+                (
+                    _pianoroll(pitch, rollOptions) as {
+                        items: { moduleId: string }[];
+                    }
+                ).items[0].moduleId,
+        );
         // The video graph goes first: building it publishes the audio taps
         // it reads into the patch.
         const videoGraph = videoBuilder.build();
@@ -1072,11 +1074,21 @@ export function executePatchScript(
 
         return {
             buttons: controls.buttons,
-            callSiteSpans,
+            callEndLines: Object.fromEntries(
+                runTable.calls.map(({ anchor, endLine }) => [anchor, endLine]),
+            ),
             eqPanels: resultBuilder.getEqPanels(),
-            interpolationResolutions,
+            keyframesPanels: resultBuilder.getKeyframesPanels(),
+            interpolationResolutions: Object.fromEntries(
+                runTable.interpolations.map(({ parts, span }) => [
+                    `${span.start}:${span.end}`,
+                    parts,
+                ]),
+            ),
+            moduleChannels: resultBuilder.moduleChannelRecords,
             outputResolutions: resultBuilder.outputResolver.records,
             patch,
+            pianorolls,
             sliders: controls.sliders,
             sourceLocationMap,
             video: videoGraph === null ? null : compileVideoGraph(videoGraph),
@@ -1110,16 +1122,9 @@ export function executePatchScript(
                 ? (error as { message: string }).message
                 : null;
         if (message !== null) {
-            // A position past the patch's last line is the wrapper's closing
-            // line, where V8 reports input that ends inside an open bracket.
-            const location = errorSourceLocation(error);
-            const inSource =
-                location && location.line <= source.split('\n').length
-                    ? location
-                    : undefined;
             const located = DSL_LINE_TEXT.test(message)
                 ? message
-                : message + lineSuffix(inSource);
+                : message + lineSuffix(errorSourceLocation(error));
             throw new Error(`DSL execution error: ${located}`, {
                 cause: error,
             });
@@ -1128,10 +1133,7 @@ export function executePatchScript(
     } finally {
         // The spans are baked into module state via ARGUMENT_SPANS_KEY, and
         // patterns play only while the script runs.
-        setActiveSpanRegistry(null);
+        setRunningPatch(null);
         setActiveCycleFactory(null);
-        // NOTE: Do NOT clear interpolation resolutions here. They are read
-        // Asynchronously by moduleStateTracking during decoration polling and
-        // Must persist until the next execution replaces them.
     }
 }

@@ -1,5 +1,4 @@
-import schemas from '@modular/core/schemas.json';
-import { executePatchScript } from '../../executor';
+import { runPatch } from '../../__tests__/runPatch';
 
 /** Media audio the tests stand in for: every file has stereo sound but `silent.mp4`. */
 export const mediaAudioLoads: string[] = [];
@@ -23,8 +22,6 @@ export const loadMediaAudio = (path: string) => {
 
 /** Runs a patch as the app does, with a workspace and media audio stubbed. */
 export const exec = (source: string) =>
-    executePatchScript(source, schemas as never, {
+    runPatch(source, {
         loadMediaAudio,
-        sampleRate: 48_000,
-        workspaceRoot: '/workspace',
     });

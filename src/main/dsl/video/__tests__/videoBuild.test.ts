@@ -103,6 +103,25 @@ describe('$v graph building', () => {
             ]);
             expect(modulesOf(source, '_mediaAudio')).toHaveLength(1);
         });
+
+        it('keeps an unshown video source for _playhead after sampled sources without binding a GPU texture', () => {
+            const { video } = exec(`
+                $v.image('/unused.png');
+                const clip = $v.video('/a.mp4');
+                clip._playhead.scope();
+                $v.out($v.image('/shown.png'));
+            `);
+            expect(video!.sources).toEqual([
+                { kind: 'image', path: 'shown.png' },
+                { kind: 'video', path: 'a.mp4' },
+            ]);
+            expect(video!.sampledSourceCount).toBe(1);
+            expect(video!.playheads).toEqual([
+                { id: '__videoPlayhead_0', source: 1 },
+            ]);
+            expect(video!.wgsl).toContain('var src_0: texture_2d<f32>;');
+            expect(video!.wgsl).not.toContain('src_1');
+        });
     });
 
     describe('textures', () => {
@@ -126,12 +145,17 @@ describe('$v graph building', () => {
             ).toThrow(
                 /\$v: a patch can use at most 16 textures.*7 feedback buffers, 1 audio history and 9 sources/,
             );
+            expect(() => exec(`$v.out(${images(17)});`)).toThrow(
+                /\$v: a patch can use at most 16 textures.*this one uses 17 sources$/,
+            );
         });
 
-        it('counts only the textures the picture reads', () => {
+        it('counts only the textures the picture reads, excluding playhead-only videos', () => {
             expect(() =>
                 exec(`
                     ${images(4)};
+                    $v.video('/a.mp4')._playhead.scope();
+                    $v.video('/b.mp4')._playhead.scope();
                     $v.out($v.add($v.frameDelay($v.osc(), 7), ${images(9)}));
                 `),
             ).not.toThrow();

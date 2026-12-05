@@ -3,6 +3,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { AppConfigSchema, type AppConfig } from '../shared/appConfigSchema';
 import { DEFAULT_CURSOR_STYLE } from '../shared/cursorStyle';
+import { isPlainObject } from './dsl/plainObject';
 
 export type { AppConfig };
 
@@ -14,10 +15,6 @@ const DEFAULT_CONFIG: AppConfig = {
     prettier: { quotes: 'backtick' },
     theme: 'modular-dark',
 };
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * Validate config JSON field by field, recursing into object-valued fields:

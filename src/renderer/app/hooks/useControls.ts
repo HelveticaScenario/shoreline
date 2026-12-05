@@ -1,38 +1,47 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import {
-    type ResolvedControls,
+    controlKey,
     extractControls,
     resolveControls,
-} from '../../dsl/extractControls';
-import type { CodeStyle } from '../../dsl/listEdits';
+    type CodeStyle,
+    type ControlName,
+    type ResolvedControls,
+} from '@shoreline/lang';
 import electronAPI from '../../electronAPI';
+import type { ChangePhase } from '../../inlinePanel/gestures';
 import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
 import { bindControls } from '../controlBinding';
+import { EditGesture, gestureOn } from '../editGesture';
+import { followControls } from '../followControls';
 import type { RunningPatchUi } from '../patchUi';
 import { applySliderChange } from '../sliderChange';
 
+export type HistoryCommand = 'redo' | 'undo';
+
 const NO_CONTROLS: ResolvedControls = { buttons: [], groups: [], sliders: [] };
 
+/** How long the code rests before its controls are read again. */
+const READ_DELAY_MS = 50;
+
 interface ControlState {
-    /** The buffer and code `controls` were resolved from. */
+    /** The buffer and code `controls` stand in. */
     bufferId: string | undefined;
     code: string;
     controls: ResolvedControls;
+    /** True once `code` itself was read; until then `controls` are those of
+     *  earlier code, moved along with its edits. */
+    read: boolean;
     /** Last resolved controls per buffer, so a control whose arguments are
      *  mid-edit keeps showing its last valid state instead of vanishing. */
     byBuffer: ReadonlyMap<string, ResolvedControls>;
 }
 
-function resolveState(
-    byBuffer: ReadonlyMap<string, ResolvedControls>,
-    bufferId: string | undefined,
-    code: string,
+function controlState(
+    { bufferId, byBuffer, code }: Omit<ControlState, 'controls' | 'read'>,
+    controls: ResolvedControls,
+    read: boolean,
 ): ControlState {
-    const controls = resolveControls(
-        extractControls(code),
-        bufferId === undefined ? undefined : byBuffer.get(bufferId),
-    );
     return {
         bufferId,
         byBuffer:
@@ -41,22 +50,28 @@ function resolveState(
                 : new Map(byBuffer).set(bufferId, controls),
         code,
         controls,
+        read,
     };
 }
 
-const setModuleParam = (
-    moduleId: string,
-    moduleType: string,
-    params: Record<string, unknown>,
-) => {
-    void electronAPI.synthesizer.setModuleParam(moduleId, moduleType, params);
-};
+function readControls(
+    at: Omit<ControlState, 'controls' | 'read'>,
+): ControlState {
+    const previous =
+        at.bufferId === undefined ? undefined : at.byBuffer.get(at.bufferId);
+    const controls = resolveControls(extractControls(at.code), previous);
+    return controlState(at, controls, true);
+}
+
+const settled = (state: ControlState) =>
+    state.read ? state : readControls(state);
 
 /**
- * The visible buffer's controls, parsed from its code and bound to the
- * running patch's controls while the visible buffer is the running one.
- * Parsing is synchronous, so parsed call offsets always address the live
- * editor document.
+ * The visible buffer's controls, read from its code and bound to the running
+ * patch's controls while the visible buffer is the running one. The code is
+ * read once it has rested; meanwhile the controls follow its edits, so their
+ * call offsets always address the live editor document. An edit they cannot
+ * follow is read at once.
  */
 export function useControlViews(
     bufferId: string | undefined,
@@ -64,13 +79,30 @@ export function useControlViews(
     patchUi: RunningPatchUi,
 ) {
     const [state, setState] = useState(() =>
-        resolveState(new Map(), bufferId, code),
+        readControls({ bufferId, byBuffer: new Map(), code }),
     );
     let current = state;
-    if (state.bufferId !== bufferId || state.code !== code) {
-        current = resolveState(state.byBuffer, bufferId, code);
+    if (state.bufferId !== bufferId) {
+        const { byBuffer } = settled(state);
+        current = readControls({ bufferId, byBuffer, code });
+        setState(current);
+    } else if (state.code !== code) {
+        const at = { ...state, code };
+        const followed = followControls(state.controls, state.code, code);
+        current = followed
+            ? controlState(at, followed, false)
+            : readControls(at);
         setState(current);
     }
+
+    const { read } = current;
+    useEffect(() => {
+        if (read) {
+            return;
+        }
+        const timer = setTimeout(() => setState(settled), READ_DELAY_MS);
+        return () => clearTimeout(timer);
+    }, [bufferId, code, read]);
 
     /** `controls` of buffer `ofBuffer`, bound to the running patch's when
      *  that buffer is the one it was evaluated from. */
@@ -88,7 +120,10 @@ export function useControlViews(
         bindBuffer: (ofBuffer: string) =>
             bind(current.byBuffer.get(ofBuffer) ?? NO_CONTROLS, ofBuffer),
         groups: current.controls.groups,
-        views: bind(current.controls, bufferId),
+        views: {
+            ...bind(current.controls, bufferId),
+            groups: current.controls.groups,
+        },
     };
 }
 
@@ -104,7 +139,7 @@ export function useControlActions({
     setSliderValue,
     setButtonValue,
 }: {
-    views: ReturnType<typeof bindControls>;
+    views: ReturnType<typeof useControlViews>['views'];
     editorInstance: editor.IStandaloneCodeEditor | null;
     /** How generated code is laid out. */
     codeStyle: CodeStyle;
@@ -113,25 +148,59 @@ export function useControlActions({
     setSliderValue: (moduleId: string, value: number) => void;
     setButtonValue: (moduleId: string, value: boolean) => void;
 }) {
-    // Control offsets come from parsing the visible buffer, which is the
-    // editor's current model.
+    const drag = useRef<{ key: string; edit: EditGesture } | null>(null);
+
+    // The panel only shows the visible buffer's controls, so it writes to
+    // the editor's model.
     const model = () => editorInstance?.getModel() ?? null;
 
-    const changeSlider = (callStart: number, newValue: number) => {
-        const slider = views.sliders.find((s) => s.callStart === callStart);
-        if (!slider) {
-            return;
+    const newGesture = () => {
+        const textModel = model();
+        return textModel && new EditGesture(textModel);
+    };
+
+    const endDrag = () => {
+        drag.current?.edit.end();
+        drag.current = null;
+    };
+
+    /** The gesture dragging `slider`, which starts with its first change. */
+    const dragOf = (slider: ControlName): EditGesture | null => {
+        const key = controlKey(slider);
+        const textModel = model();
+        if (!textModel || drag.current?.key !== key) {
+            endDrag();
         }
-        onUse(slider.argsStart);
-        const written = applySliderChange(
-            slider,
-            newValue,
-            slider.moduleId,
-            model(),
-            setModuleParam,
-        );
-        if (slider.moduleId !== null) {
-            setSliderValue(slider.moduleId, written);
+        if (!textModel) {
+            return null;
+        }
+        const edit = gestureOn(drag.current?.edit ?? null, textModel);
+        drag.current = { edit, key };
+        return edit;
+    };
+
+    const changeSlider = (
+        callStart: number,
+        newValue: number,
+        phase: ChangePhase,
+    ) => {
+        const slider = views.sliders.find((s) => s.callStart === callStart);
+        if (slider) {
+            onUse(slider.argsStart);
+            const written = applySliderChange(
+                slider,
+                views.sliders,
+                newValue,
+                slider.moduleId,
+                dragOf(slider),
+                electronAPI.synthesizer.setModuleParam,
+            );
+            if (slider.moduleId !== null) {
+                setSliderValue(slider.moduleId, written);
+            }
+        }
+        if (phase === 'commit') {
+            endDrag();
         }
     };
 
@@ -143,20 +212,27 @@ export function useControlActions({
         if (pressed || button.mode === 'toggle') {
             onUse(button.argsStart);
         }
+        const edit = newGesture();
         applyButtonChange(
             button,
+            views.buttons,
             pressed,
             button.moduleId,
-            model(),
-            setModuleParam,
+            edit,
+            electronAPI.synthesizer.setModuleParam,
         );
+        edit?.end();
         if (button.moduleId !== null) {
             setButtonValue(button.moduleId, pressed);
         }
     };
 
-    const toggleGroup = (callStart: number, collapsed: boolean) => {
-        applyGroupCollapse({ callStart }, collapsed, model(), codeStyle);
+    const toggleGroup = (group: ControlName, collapsed: boolean) => {
+        const edit = newGesture();
+        if (edit) {
+            applyGroupCollapse(group, views.groups, collapsed, edit, codeStyle);
+            edit.end();
+        }
     };
 
     const jumpTo = (offset: number) => {
@@ -170,5 +246,12 @@ export function useControlActions({
         editorInstance.focus();
     };
 
-    return { changeButton, changeSlider, jumpTo, toggleGroup };
+    /** Undo or redo in the editor, which takes the focus so that its own keys
+     *  go on from there. */
+    const runHistory = (command: HistoryCommand) => {
+        editorInstance?.focus();
+        editorInstance?.trigger('shoreline.controls', command, null);
+    };
+
+    return { changeButton, changeSlider, jumpTo, runHistory, toggleGroup };
 }

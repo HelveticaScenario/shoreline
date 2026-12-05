@@ -1,0 +1,126 @@
+import {
+    isInlineBindingExpression,
+    isNode,
+    outerRange,
+    type InlineBindingExpression,
+    type Program,
+    type ShorelineNode,
+} from './ast';
+import { isFunction, isListed, LOOP_TYPES } from './nodeQueries';
+import { oncePer } from './oncePer';
+import { maySkipValue, suspends } from './runOrder';
+import { walkAst, type AncestorStep } from './walk';
+
+export const BINDING_MESSAGES = {
+    NOT_A_NAME: '`:=` binds a name: write `name := value`.',
+    UNSUPPORTED_IN_LOOP_HEAD:
+        "Inline bindings (`:=`) are not supported in a loop's condition or update yet.",
+    UNSUPPORTED_IN_SIGNATURE:
+        "Inline bindings (`:=`) are not supported in a parameter's default or a class field yet.",
+    UNSUPPORTED_IN_SUSPENDING_BRANCH:
+        'Inline bindings (`:=`) are not supported in a branch of `?:`, `&&`, `||`, `??` or `?.` that uses `await` or `yield` yet.',
+} as const;
+
+/** The code a `:=` name's declaration goes before or around. */
+export interface HoistTarget {
+    kind: 'statement' | 'braceless' | 'arrow' | 'branch';
+    /** The text to replace: a value's parentheses belong to it. */
+    start: number;
+    end: number;
+    node: ShorelineNode;
+}
+
+export interface AnalyzedBinding {
+    node: InlineBindingExpression;
+    name: string;
+    nameStart: number;
+    nameEnd: number;
+    typeSpan: { start: number; end: number } | null;
+    hoist: HoistTarget;
+}
+
+function targetOf(kind: HoistTarget['kind'], node: ShorelineNode): HoistTarget {
+    return { ...outerRange(node), kind, node };
+}
+
+export type HoistResolution = { target: HoistTarget } | { error: string };
+
+/**
+ * Determines where code at `binding` hoists a `let` declaration to,
+ * or returns a Shoreline diagnostic message if the position is unsupported.
+ */
+export function resolveHoistTarget(
+    binding: ShorelineNode,
+    ancestors: readonly Readonly<AncestorStep>[],
+): HoistResolution {
+    let child: ShorelineNode = binding;
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+        const { node: parent, childKey } = ancestors[i];
+
+        if (parent.type === 'PropertyDefinition' && childKey === 'value') {
+            return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
+        }
+        if (isFunction(parent) && childKey === 'params') {
+            return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
+        }
+
+        if (
+            (parent.type === 'WhileStatement' ||
+                parent.type === 'DoWhileStatement' ||
+                parent.type === 'ForStatement') &&
+            (childKey === 'test' || childKey === 'update')
+        ) {
+            return { error: BINDING_MESSAGES.UNSUPPORTED_IN_LOOP_HEAD };
+        }
+
+        if (maySkipValue(ancestors[i])) {
+            if (suspends(child)) {
+                return {
+                    error: BINDING_MESSAGES.UNSUPPORTED_IN_SUSPENDING_BRANCH,
+                };
+            }
+            const value =
+                child.type === 'SpreadElement' && isNode(child.argument)
+                    ? child.argument
+                    : child;
+            return { target: targetOf('branch', value) };
+        }
+
+        if (
+            parent.type === 'ArrowFunctionExpression' &&
+            childKey === 'body' &&
+            child.type !== 'BlockStatement'
+        ) {
+            return { target: targetOf('arrow', child) };
+        }
+
+        const isBracelessBody =
+            ((parent.type === 'IfStatement' &&
+                (childKey === 'consequent' || childKey === 'alternate')) ||
+                (LOOP_TYPES.has(parent.type) && childKey === 'body')) &&
+            child.type !== 'BlockStatement';
+
+        if (isBracelessBody) {
+            return { target: targetOf('braceless', child) };
+        }
+
+        if (isListed(ancestors[i])) {
+            return { target: targetOf('statement', child) };
+        }
+
+        child = parent;
+    }
+
+    return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
+}
+
+/** Every `:=` in `program`, and where its name is declared. */
+export const hoistsIn = oncePer((program: Program) => {
+    const found = new Map<InlineBindingExpression, HoistResolution>();
+    walkAst(program, (node, _parent, _key, path) => {
+        if (isInlineBindingExpression(node)) {
+            found.set(node, resolveHoistTarget(node, path));
+        }
+    });
+    return found;
+});

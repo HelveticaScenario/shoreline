@@ -1,0 +1,3 @@
+kind: Fixed
+body: A track named like a JavaScript global, such as `console:`, shows its one error on the label, and none where the patch spreads or takes apart its name, as in `{ ...console }`.
+time: 2026-12-04T12:51:24.283104-05:00

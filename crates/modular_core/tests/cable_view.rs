@@ -4,10 +4,10 @@
 //! either processing order.
 
 use modular_core::Patch;
-use modular_core::dsp::get_params_deserializers;
-use modular_core::params::DeserializedParams;
 use modular_core::types::ProcessingMode;
 use serde_json::{Value, json};
+
+mod common;
 
 const SAMPLE_RATE: f32 = 48000.0;
 const BLOCK_SIZE: usize = 64;
@@ -27,7 +27,6 @@ fn poly_cable(module: &str, lanes: usize) -> Value {
 /// also reads lane 1 of `src` as a mono cutoff, exercising the lane
 /// offset on a narrower consumer.
 fn build(src_mode: ProcessingMode) -> Patch {
-    let deserializers = get_params_deserializers();
     let freqs: Vec<f32> = (0..LANES).map(|lane| lane as f32 * 0.3).collect();
     let modules = [
         ("src", "$saw", json!({ "freq": freqs }), src_mode),
@@ -42,27 +41,7 @@ fn build(src_mode: ProcessingMode) -> Patch {
             ProcessingMode::Block,
         ),
     ];
-    let mut patch = Patch::new();
-    patch
-        .insert_modules(
-            modules.into_iter().map(|(id, module_type, params, mode)| {
-                let cached = deserializers[module_type](params).unwrap();
-                (
-                    id.to_string(),
-                    module_type.to_string(),
-                    DeserializedParams {
-                        params: cached.params,
-                        lane_count: cached.lane_count,
-                        f64_inputs: false,
-                        channels: 1,
-                    },
-                    mode,
-                )
-            }),
-            SAMPLE_RATE,
-            BLOCK_SIZE,
-        )
-        .unwrap();
+    let (patch, _) = common::insert(modules, SAMPLE_RATE, BLOCK_SIZE).unwrap();
     patch.connect_all();
     patch
 }

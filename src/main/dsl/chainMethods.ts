@@ -10,10 +10,7 @@ import {
     RECEIVER_SLOT,
     type OutputClass,
 } from '../../shared/dsl/outputResolutionRule';
-import {
-    FOLLOWS_RECEIVER,
-    type ChainMethods,
-} from '../../shared/dsl/signalSites';
+import { CHAIN_METHODS, FOLLOWS_RECEIVER } from '../../shared/dsl/signalSites';
 import {
     BaseCollection,
     Collection,
@@ -23,17 +20,6 @@ import {
 import type { CallSlot } from './outputResolution';
 import { isPlainObject } from './plainObject';
 import { isSignalGroupLike } from './signalGroups';
-
-/**
- * `pipe` and `pipeMix` are absent: they run user code, whose own calls are
- * separate call sites.
- */
-export const CHAIN_METHODS: ChainMethods = {
-    range: {},
-    scope: {},
-    track: {},
-    wet: {},
-};
 
 type ChainMethod = (this: unknown, ...args: unknown[]) => unknown;
 

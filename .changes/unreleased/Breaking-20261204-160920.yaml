@@ -1,0 +1,13 @@
+kind: Breaking
+body: |-
+    A bus or group takes its processing as a function: `$bus` and `$group` pass it their mix and play what it returns. They are no longer signals, so effects no longer chain onto them:
+
+    ```js
+    // before
+    verb: $bus().plate().track({ gain: 3 })
+    drums: $group().comp()
+    // after
+    verb: $bus((mix) => mix.plate()).track({ gain: 3 })
+    drums: $group((mix) => mix.comp())
+    ```
+time: 2026-12-04T16:09:20.433175-05:00

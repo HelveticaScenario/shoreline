@@ -9,6 +9,8 @@ export type OpenStream = (def: VideoSourceDef) => Promise<MediaStream>;
 
 interface Entry {
     def: VideoSourceDef;
+    /** Whether the shader samples this source as a texture (false for playhead-only videos). */
+    sampled: boolean;
     texture: GPUTexture | null;
     view: GPUTextureView;
     video: HTMLVideoElement | null;
@@ -58,11 +60,13 @@ export class SourceTextures {
     }
 
     /**
-     * Makes the set match `defs`. A file that is still wanted keeps its
-     * element, and so its playback position, even when its speed or loop
-     * points change; the rest are dropped.
+     * Makes the set match `defs`. Entries `0..sampledCount` upload GPU
+     * textures; trailing entries are playhead-only videos whose elements still
+     * play and keep their positions across updates. A file that is still
+     * wanted keeps its element even when its speed, loop points or sampled
+     * status change; the rest are dropped.
      */
-    sync(defs: VideoSourceDef[]): void {
+    sync(defs: VideoSourceDef[], sampledCount = defs.length): void {
         const unclaimed = new Set(this.order);
         const claimed: (Entry | undefined)[] = defs.map(() => undefined);
         for (const matches of [sameSource, sameFile]) {
@@ -79,8 +83,19 @@ export class SourceTextures {
         }
         for (const entry of unclaimed) this.dispose(entry);
         this.order = defs.map((def, i) => {
+            const sampled = i < sampledCount;
             const entry = claimed[i];
-            if (entry === undefined) return this.create(def);
+            if (entry === undefined) return this.create(def, sampled);
+            if (entry.sampled && !sampled && entry.texture !== null) {
+                entry.texture.destroy();
+                entry.texture = null;
+                entry.view = this.placeholder;
+            }
+            if (!entry.sampled && sampled) {
+                // Force an upload on the next frame now that the shader reads it.
+                entry.fresh = true;
+            }
+            entry.sampled = sampled;
             if (!sameSource(entry.def, def)) {
                 entry.def = def;
                 this.applyPlayback(entry);
@@ -111,11 +126,34 @@ export class SourceTextures {
         return this.order[index]?.view ?? this.placeholder;
     }
 
-    /** Copies the newest frame of each playing video into its texture. */
+    /** Current playback position of source `index` in seconds, or null if not a video. */
+    currentTime(index: number): number | null {
+        const entry = this.order[index];
+        if (
+            entry === undefined ||
+            entry.def.kind !== 'video' ||
+            entry.video === null
+        ) {
+            return null;
+        }
+        const { loopStart = 0, loopEnd } = entry.def;
+        if (loopEnd !== undefined && entry.video.currentTime >= loopEnd) {
+            entry.video.currentTime = loopStart;
+        }
+        const time = entry.video.currentTime;
+        return Number.isFinite(time) ? time : null;
+    }
+
+    /** Copies the newest frame of each playing, sampled video into its texture. */
     update(): void {
         for (const entry of this.order) {
             const { video } = entry;
-            if (video === null || !entry.fresh || video.videoWidth === 0) {
+            if (
+                !entry.sampled ||
+                video === null ||
+                !entry.fresh ||
+                video.videoWidth === 0
+            ) {
                 continue;
             }
             entry.fresh = false;
@@ -144,11 +182,12 @@ export class SourceTextures {
         this.placeholderTexture.destroy();
     }
 
-    private create(def: VideoSourceDef): Entry {
+    private create(def: VideoSourceDef, sampled: boolean): Entry {
         const entry: Entry = {
             def,
             disposed: false,
             fresh: false,
+            sampled,
             stream: null,
             texture: null,
             video: null,
