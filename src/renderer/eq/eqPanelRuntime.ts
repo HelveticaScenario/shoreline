@@ -1,15 +1,16 @@
 /**
  * Per-panel runtime state and the context the panel operations run in.
  */
-import type { editor } from 'monaco-editor';
-
+import type { EqField, FieldLiteral } from '@shoreline/lang';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
-import type { CodeStyle } from '../dsl/listEdits';
-import { panelNotices } from '../inlinePanel/codeWriter';
+import {
+    blankPanel,
+    type PanelContext,
+    type WritablePanel,
+} from '../inlinePanel/codeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
 import { quantizeGain, quantizeHz, quantizeQ } from './eqMath';
 import {
-    type EqField,
     type EqSectionChange,
     type EqSectionView,
     type LiveSectionValues,
@@ -20,10 +21,7 @@ import {
     sectionLists,
     withLive,
 } from './eqPanelModel';
-import type { EqPanelSetup } from './eqPanelSetup';
-import type { Zone } from '../inlinePanel/zoneHost';
-import type { FieldLiteral } from '../inlinePanel/sourceEdit';
-import type { SpectrumAnalyzer } from './eqSpectrum';
+import { SpectrumAnalyzer } from './eqSpectrum';
 
 /** Code-side values of a section that differ from the audio. */
 export type CodeGhost = EqSectionChange;
@@ -44,9 +42,11 @@ export interface LoggedChange {
 }
 
 export interface PanelCallbacks {
+    /** Calls back after each new spectrum frame; returns an unsubscribe. */
     subscribeFrames: (cb: () => void) => () => void;
     onSelect: (index: number | null) => void;
     onLane: (list: number) => void;
+    /** A gesture step (`move`) or its end (`commit`, flushes the code). */
     onChange: (
         index: number,
         change: EqSectionChange,
@@ -55,15 +55,16 @@ export interface PanelCallbacks {
     ) => void;
     onAdd: (freqHz: number, gainDb: number) => void;
     onRemove: (index: number) => void;
+    /** Add a lane list copying the edited one (splits the shared form). */
     onAddLane: () => void;
     onRemoveLane: (list: number) => void;
+    /** Write the audio's values over a section's code-only edits (`fields`,
+     *  or all when null). */
     onRevert: (index: number, fields: (keyof EqSectionChange)[] | null) => void;
 }
 
-export interface PanelRuntime {
+export interface PanelRuntime extends WritablePanel {
     def: EqPanelDef;
-    /** Index into the setup's decorations. */
-    index: number;
     params: RawEqParams;
     /** Any section param is signal-driven (the panel then polls live values). */
     modulated: boolean;
@@ -72,19 +73,14 @@ export interface PanelRuntime {
     /** Keyed by `sectionKey(list, index)`. */
     ghosts: Map<string, CodeGhost>;
     selected: number | null;
-    notice: string | null;
     spectrum: SpectrumAnalyzer;
     /** Scope buffer key per lane list. */
     spectrumKeys: string[];
     /** The engine's running values per list and section, when polled. */
     live: LiveValues | null;
     frameListeners: Set<() => void>;
-    zone: Zone | null;
-    /** Source literals awaiting the next throttled write, keyed like ghosts. */
+    /** Keyed like ghosts. */
     pendingCode: Map<string, Partial<Record<EqField, FieldLiteral>>>;
-    codeTimer: number | null;
-    lastCodeWrite: number;
-    engineFrame: number | null;
     /** Latest change per section and gesture kind, keyed
      *  `list:index:codeOnly`. */
     changeLog: Map<string, LoggedChange>;
@@ -93,24 +89,31 @@ export interface PanelRuntime {
     callbacks: PanelCallbacks;
 }
 
-/** What the panel operations need from their owner. */
-export interface EqPanelContext {
-    readonly setup: EqPanelSetup | null;
-    readonly codeStyle: CodeStyle | null;
-    readonly editor: editor.IStandaloneCodeEditor | null;
-    setModuleParam: (
-        moduleId: string,
-        moduleType: string,
-        params: unknown,
-    ) => Promise<unknown>;
-    render(panel: PanelRuntime): void;
-    /** A fresh, increasing panel edit sequence number. */
-    nextEditSeq(): number;
-}
+export type EqPanelContext = PanelContext<PanelRuntime>;
 
-export const NOTICES = panelNotices(
-    'sections are not an array literal — live only',
-);
+/** A panel that holds no patch run's params yet. */
+export function emptyEqPanel(
+    def: EqPanelDef,
+    callbacks: PanelCallbacks,
+): PanelRuntime {
+    return {
+        ...blankPanel(),
+        callbacks,
+        changeLog: new Map(),
+        def,
+        frameListeners: new Set(),
+        ghosts: new Map(),
+        lane: 0,
+        live: null,
+        modulated: false,
+        params: { input: 0, sections: [] },
+        pendingCode: new Map(),
+        selected: null,
+        spectrum: new SpectrumAnalyzer(),
+        spectrumKeys: [],
+        structureSeq: 0,
+    };
+}
 
 export function sectionKey(list: number, index: number): string {
     return `${list}:${index}`;
@@ -119,6 +122,20 @@ export function sectionKey(list: number, index: number): string {
 export function parseSectionKey(key: string): { list: number; index: number } {
     const [list, index] = key.split(':').map(Number);
     return { index, list };
+}
+
+/** Move each ghost to the list and index `move` gives for its own, or drop it. */
+export function moveGhosts(
+    panel: PanelRuntime,
+    move: (list: number, index: number) => [number, number] | null,
+): void {
+    panel.ghosts = new Map(
+        [...panel.ghosts].flatMap(([key, ghost]) => {
+            const { index, list } = parseSectionKey(key);
+            const to = move(list, index);
+            return to ? [[sectionKey(...to), ghost] as const] : [];
+        }),
+    );
 }
 
 export const FIELD_OF: Record<keyof EqSectionChange, EqField> = {

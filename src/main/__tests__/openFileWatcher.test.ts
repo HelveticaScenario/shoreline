@@ -1,156 +1,172 @@
-import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
-import {
-    afterEach,
-    beforeEach,
-    describe,
-    expect,
-    type Mock,
-    test,
-    vi,
-} from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
     createOpenFileWatcher,
     type OpenFileWatcher,
 } from '../openFileWatcher';
 
-let dir: string;
+/**
+ * The directories that exist, and the watches open on them. The tests deliver
+ * each event the watcher hears and run its timers themselves.
+ */
+const disk = vi.hoisted(() => ({
+    dirs: new Set<string>(),
+    watches: new Map<
+        string,
+        {
+            listener: (event: string, filename: string | null) => void;
+            emit: (event: 'error') => void;
+        }
+    >(),
+}));
+
+vi.mock('fs', async (importOriginal) => {
+    const { EventEmitter } = await import('events');
+    return {
+        ...(await importOriginal<typeof import('fs')>()),
+        existsSync: (dir: string) => disk.dirs.has(dir),
+        watch: (
+            dir: string,
+            listener: (event: string, filename: string | null) => void,
+        ) => {
+            if (!disk.dirs.has(dir)) {
+                throw new Error(`ENOENT: ${dir}`);
+            }
+            const watcher = Object.assign(new EventEmitter(), {
+                close: () => disk.watches.delete(dir),
+            });
+            disk.watches.set(dir, {
+                emit: (event) => watcher.emit(event),
+                listener,
+            });
+            return watcher;
+        },
+    };
+});
+
+const dir = path.resolve('/patches');
+const file = path.join(dir, 'a.mjs');
 let watcher: OpenFileWatcher | null = null;
+const onChange = vi.fn<(filePath: string) => void>();
+
+/** Delivers an event for `filename` in `at` to its watch, if one is open. */
+function deliver(filename: string | null, at = dir): void {
+    disk.watches.get(at)?.listener('change', filename);
+}
+
+function watch(files: string[]): OpenFileWatcher {
+    watcher = createOpenFileWatcher(onChange);
+    watcher.setFiles(files);
+    return watcher;
+}
 
 beforeEach(() => {
-    // Left unresolved: on macOS the temp dir sits behind a /var symlink, as
-    // workspaces can.
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-file-watcher-'));
+    vi.useFakeTimers();
+    disk.dirs = new Set([dir]);
+    onChange.mockClear();
 });
 
 afterEach(() => {
     watcher?.close();
     watcher = null;
-    fs.rmSync(dir, { force: true, recursive: true });
+    vi.useRealTimers();
 });
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
-
-/**
- * Start watching, then drop reports of writes made before the watch began —
- * macOS can deliver those after the watcher starts.
- */
-async function watchSettled(
-    files: string[],
-    onChange: Mock<(filePath: string) => void>,
-) {
-    watcher = createOpenFileWatcher(onChange);
-    watcher.setFiles(files);
-    await settle();
-    onChange.mockClear();
-}
-
 describe('createOpenFileWatcher', () => {
-    test('reports a write to a watched file', async () => {
-        const file = path.join(dir, 'a.mjs');
-        fs.writeFileSync(file, 'one');
-        const onChange = vi.fn<(filePath: string) => void>();
-        await watchSettled([file], onChange);
-
-        fs.writeFileSync(file, 'two');
-        await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(file));
+    test('reports a write to a watched file', () => {
+        watch([file]);
+        deliver('a.mjs');
+        vi.runOnlyPendingTimers();
+        expect(onChange.mock.calls).toEqual([[file]]);
     });
 
-    test('keeps reporting after the file is replaced by a rename', async () => {
-        const file = path.join(dir, 'a.mjs');
-        fs.writeFileSync(file, 'one');
-        const onChange = vi.fn<(filePath: string) => void>();
-        await watchSettled([file], onChange);
-
-        const temp = path.join(dir, 'a.mjs.tmp');
-        fs.writeFileSync(temp, 'two');
-        fs.renameSync(temp, file);
-        await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(file));
-
-        onChange.mockClear();
-        fs.writeFileSync(file, 'three');
-        await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(file));
+    test('reports a file that a rename replaces, and nothing for the temp file', () => {
+        watch([file]);
+        deliver('a.mjs.tmp');
+        deliver('a.mjs');
+        vi.runOnlyPendingTimers();
+        expect(onChange.mock.calls).toEqual([[file]]);
     });
 
-    test('ignores other files in the directory and files no longer watched', async () => {
-        const file = path.join(dir, 'a.mjs');
-        fs.writeFileSync(file, 'one');
-        const onChange = vi.fn<(filePath: string) => void>();
-        await watchSettled([file], onChange);
+    test('reports every watched file of a directory for an event with no name', () => {
+        const other = path.join(dir, 'b.mjs');
+        watch([file, other]);
+        deliver(null);
+        vi.runOnlyPendingTimers();
+        expect(onChange.mock.calls).toEqual([[file], [other]]);
+    });
 
-        fs.writeFileSync(path.join(dir, 'other.mjs'), 'x');
-        await settle();
+    test('ignores other files in the directory and files no longer watched', () => {
+        watch([file]);
+        deliver('other.mjs');
+        vi.runOnlyPendingTimers();
         expect(onChange).not.toHaveBeenCalled();
 
+        deliver('a.mjs');
         watcher!.setFiles([]);
-        fs.writeFileSync(file, 'two');
-        await settle();
+        deliver('a.mjs');
+        vi.runOnlyPendingTimers();
         expect(onChange).not.toHaveBeenCalled();
+        expect(disk.watches.size).toBe(0);
     });
 
-    test('coalesces a burst of writes into one report', async () => {
-        const file = path.join(dir, 'a.mjs');
-        fs.writeFileSync(file, 'one');
-        const onChange = vi.fn<(filePath: string) => void>();
-        await watchSettled([file], onChange);
-
-        fs.writeFileSync(file, 'two');
-        fs.writeFileSync(file, 'three');
-        fs.appendFileSync(file, 'four');
-        await settle();
+    test('coalesces a burst of writes into one report', () => {
+        watch([file]);
+        deliver('a.mjs');
+        deliver('a.mjs');
+        deliver('a.mjs');
+        vi.runOnlyPendingTimers();
         expect(onChange).toHaveBeenCalledTimes(1);
     });
 
-    test('resumes after the directory is deleted and recreated', async () => {
-        const sub = path.join(dir, 'sub');
-        const file = path.join(sub, 'a.mjs');
-        fs.mkdirSync(sub);
-        fs.writeFileSync(file, 'one');
-        const onChange = vi.fn<(filePath: string) => void>();
-        await watchSettled([file], onChange);
+    test('resumes after the directory is deleted and recreated', () => {
+        watch([file]);
+        disk.dirs.delete(dir);
+        deliver('a.mjs');
+        expect(disk.watches.has(dir)).toBe(false);
+        vi.runOnlyPendingTimers();
+        expect(onChange).not.toHaveBeenCalled();
 
-        fs.rmSync(sub, { force: true, recursive: true });
-        await settle();
-        fs.mkdirSync(sub);
-        fs.writeFileSync(file, 'two');
-        await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(file), {
-            timeout: 5000,
-        });
+        disk.dirs.add(dir);
+        vi.runOnlyPendingTimers();
+        vi.runOnlyPendingTimers();
+        expect(onChange.mock.calls).toEqual([[file]]);
 
         // The new directory is watched, not just reported once.
-        onChange.mockClear();
-        await settle();
-        onChange.mockClear();
-        fs.writeFileSync(file, 'three');
-        await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(file), {
-            timeout: 5000,
-        });
+        deliver('a.mjs');
+        vi.runOnlyPendingTimers();
+        expect(onChange.mock.calls).toEqual([[file], [file]]);
     });
 
-    test('starts watching a directory that appears later', async () => {
-        const file = path.join(dir, 'later', 'a.mjs');
-        const onChange = vi.fn<(filePath: string) => void>();
-        watcher = createOpenFileWatcher(onChange);
-        watcher.setFiles([file]);
-
-        fs.mkdirSync(path.dirname(file));
-        fs.writeFileSync(file, 'one');
-        await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith(file), {
-            timeout: 5000,
-        });
+    test('watches again after its watch fails', () => {
+        watch([file]);
+        disk.watches.get(dir)!.emit('error');
+        expect(disk.watches.has(dir)).toBe(false);
+        vi.runOnlyPendingTimers();
+        vi.runOnlyPendingTimers();
+        expect(onChange.mock.calls).toEqual([[file]]);
+        expect(disk.watches.has(dir)).toBe(true);
     });
 
-    test('stops retrying once the file is no longer watched', async () => {
-        const file = path.join(dir, 'gone', 'a.mjs');
-        const onChange = vi.fn<(filePath: string) => void>();
-        watcher = createOpenFileWatcher(onChange);
-        watcher.setFiles([file]);
-        watcher.setFiles([]);
+    test('starts watching a directory that appears later', () => {
+        const later = path.join(dir, 'later');
+        const inLater = path.join(later, 'a.mjs');
+        watch([inLater]);
+        vi.runOnlyPendingTimers();
+        expect(disk.watches.has(later)).toBe(false);
 
-        fs.mkdirSync(path.dirname(file));
-        fs.writeFileSync(file, 'one');
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        disk.dirs.add(later);
+        vi.runOnlyPendingTimers();
+        vi.runOnlyPendingTimers();
+        expect(onChange.mock.calls).toEqual([[inLater]]);
+    });
+
+    test('stops retrying once the file is no longer watched', () => {
+        const gone = path.join(dir, 'gone');
+        watch([path.join(gone, 'a.mjs')]).setFiles([]);
+        disk.dirs.add(gone);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(disk.watches.size).toBe(0);
         expect(onChange).not.toHaveBeenCalled();
     });
 });

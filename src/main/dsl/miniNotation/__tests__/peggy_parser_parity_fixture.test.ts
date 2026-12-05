@@ -1,26 +1,20 @@
 /**
- * Emits the Peggy↔Rust parser parity fixture consumed by the Rust
+ * Checks the Peggy↔Rust parser parity fixture consumed by the Rust
  * integration test `crates/modular_pattern/tests/peggy_parser_parity.rs`.
  *
- * For every input case, parse with the production Peggy TS parser, dump
- * the AST as JSON, and store both. The Rust descent test_parser then
- * parses the same input, serializes its AST through serde, and the
- * fixture is compared after a tiny "normalization" pass that zeroes
- * RandomChoice / Degrade seeds (their depth-first counter assignment is
- * equivalent but not bit-identical across the two parsers in all nested
- * cases — the seed value itself is incidental for shape parity).
+ * For every input case the fixture holds the production Peggy TS parser's
+ * AST as JSON. The Rust descent test_parser parses the same input and
+ * compares its serde AST against it, after zeroing RandomChoice / Degrade
+ * seeds (both parsers assign them depth-first, but not in the same order
+ * for every nested construct, and the seed value is incidental to shape).
  *
- * Note: this file does NOT consume the fixture; it produces it. The
- * `peggy_parser_parity_matches_rust_descent` test below is the
- * cross-validation step on the TS side (re-parses each input and asserts
- * the emitted JSON round-trips). The Rust test is the real parity gate.
- *
- * Run via `yarn gen:parser-parity-fixture` to refresh after grammar
- * changes.
+ * The test fails when the Peggy parser's output differs from the committed
+ * fixture. After a grammar change, rewrite the fixture with
+ * `UPDATE_FIXTURES=1 pnpm gen:parser-parity-fixture`.
  */
 
-import { describe, expect, test } from 'vitest';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { expect, test } from 'vitest';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -155,23 +149,17 @@ function normalizeSeeds(node: any): any {
     return out;
 }
 
-describe('peggy parser parity fixture', () => {
-    test('emits canonical fixture for Rust cross-parser comparison', () => {
-        const rows = PARITY_CASES.map(({ label, input }) => {
-            const peggyAst = parseMini(input);
-            const normalized = normalizeSeeds(peggyAst);
-            return { label, input, peggy_ast: normalized };
-        });
-        mkdirSync(dirname(FIXTURE_PATH), { recursive: true });
+test('the committed parity fixture matches the Peggy parser', () => {
+    const rows = PARITY_CASES.map(({ label, input }) => ({
+        label,
+        input,
+        peggy_ast: normalizeSeeds(parseMini(input)),
+    }));
+    if (process.env.UPDATE_FIXTURES) {
         writeFileSync(FIXTURE_PATH, JSON.stringify(rows, null, 2));
-        // Round-trip self-check: every emitted AST must reparse to the
-        // same normalized shape (catches non-deterministic re-runs at
-        // the source).
-        for (const { input, peggy_ast } of rows) {
-            const re = normalizeSeeds(parseMini(input));
-            expect(re).toEqual(peggy_ast);
-        }
-        // Sanity on case-count so the fixture stays a meaningful sample.
-        expect(rows.length).toBeGreaterThanOrEqual(20);
-    });
+    }
+    expect(
+        JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')),
+        'run `UPDATE_FIXTURES=1 pnpm gen:parser-parity-fixture`',
+    ).toEqual(rows);
 });

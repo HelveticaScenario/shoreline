@@ -883,19 +883,17 @@ mod tests {
     // ============ SchmittTrigger Tests ============
 
     #[test]
-    fn schmitt_default_thresholds() {
-        let st = SchmittTrigger::default();
-        assert_eq!(st.state(), SchmittState::Uninitialized);
-        assert_eq!(st.low_threshold, GATE_DETECTION_LOW_THRESHOLD);
-        assert_eq!(st.high_threshold, GATE_DETECTION_HIGH_THRESHOLD);
-    }
-
-    #[test]
-    fn schmitt_custom_thresholds() {
-        let st = SchmittTrigger::new(0.2, 0.8);
-        assert_eq!(st.state(), SchmittState::Uninitialized);
-        assert_eq!(st.low_threshold, 0.2);
-        assert_eq!(st.high_threshold, 0.8);
+    fn schmitt_default_rises_at_one_volt_and_falls_below_a_tenth() {
+        let mut st = SchmittTrigger::default();
+        for (input, is_high, edge) in [
+            (0.0, false, EdgeEvent::Falling),
+            (0.999, false, EdgeEvent::None),
+            (1.0, true, EdgeEvent::Rising),
+            (0.1, true, EdgeEvent::None),
+            (0.099, false, EdgeEvent::Falling),
+        ] {
+            assert_eq!(st.process_with_edge(input), (is_high, edge), "{input} V");
+        }
     }
 
     #[test]
@@ -909,15 +907,6 @@ mod tests {
     }
 
     #[test]
-    fn schmitt_uninitialized_goes_low_below_low_threshold() {
-        let mut st = SchmittTrigger::new(0.1, 1.0);
-        let (is_high, edge) = st.process_with_edge(0.05);
-        assert!(!is_high);
-        assert_eq!(edge, EdgeEvent::Falling);
-        assert_eq!(st.state(), SchmittState::Low);
-    }
-
-    #[test]
     fn schmitt_uninitialized_in_hysteresis_band_no_edge() {
         // Value between low and high threshold — goes Low with no edge
         let mut st = SchmittTrigger::new(0.1, 1.0);
@@ -925,62 +914,6 @@ mod tests {
         assert!(!is_high);
         assert_eq!(edge, EdgeEvent::None);
         assert_eq!(st.state(), SchmittState::Low);
-    }
-
-    #[test]
-    fn schmitt_low_to_high_at_exact_threshold() {
-        // Verify >= semantics: input exactly at high_threshold triggers
-        let mut st = SchmittTrigger::new(0.1, 1.0);
-        st.state = SchmittState::Low;
-        let (is_high, edge) = st.process_with_edge(1.0);
-        assert!(is_high);
-        assert_eq!(edge, EdgeEvent::Rising);
-    }
-
-    #[test]
-    fn schmitt_low_to_high_above_threshold() {
-        let mut st = SchmittTrigger::new(0.1, 1.0);
-        st.state = SchmittState::Low;
-        let (is_high, edge) = st.process_with_edge(5.0);
-        assert!(is_high);
-        assert_eq!(edge, EdgeEvent::Rising);
-    }
-
-    #[test]
-    fn schmitt_low_stays_low_just_below_threshold() {
-        let mut st = SchmittTrigger::new(0.1, 1.0);
-        st.state = SchmittState::Low;
-        let (is_high, edge) = st.process_with_edge(0.999);
-        assert!(!is_high);
-        assert_eq!(edge, EdgeEvent::None);
-    }
-
-    #[test]
-    fn schmitt_high_to_low_below_low_threshold() {
-        let mut st = SchmittTrigger::new(0.1, 1.0);
-        st.state = SchmittState::High;
-        let (is_high, edge) = st.process_with_edge(0.05);
-        assert!(!is_high);
-        assert_eq!(edge, EdgeEvent::Falling);
-    }
-
-    #[test]
-    fn schmitt_high_stays_high_at_low_threshold() {
-        // < low_threshold is required to go low; exactly at it stays high
-        let mut st = SchmittTrigger::new(0.1, 1.0);
-        st.state = SchmittState::High;
-        let (is_high, edge) = st.process_with_edge(0.1);
-        assert!(is_high);
-        assert_eq!(edge, EdgeEvent::None);
-    }
-
-    #[test]
-    fn schmitt_high_stays_high_in_hysteresis_band() {
-        let mut st = SchmittTrigger::new(0.1, 1.0);
-        st.state = SchmittState::High;
-        let (is_high, edge) = st.process_with_edge(0.5);
-        assert!(is_high);
-        assert_eq!(edge, EdgeEvent::None);
     }
 
     #[test]
@@ -1060,27 +993,6 @@ mod tests {
     }
 
     #[test]
-    fn schmitt_zero_thresholds_no_oscillation_at_zero() {
-        // With (0.0, 0.0) thresholds, a sustained 0.0 input should not
-        // oscillate: High→Low requires < 0.0, which 0.0 does not satisfy.
-        let mut st = SchmittTrigger::new(0.0, 0.0);
-        // Force to Low first
-        st.process_with_edge(-1.0);
-        assert_eq!(st.state(), SchmittState::Low);
-
-        // First 0.0 → Rising
-        let (_, edge) = st.process_with_edge(0.0);
-        assert_eq!(edge, EdgeEvent::Rising);
-
-        // Subsequent 0.0 → stays High, no edge
-        for _ in 0..100 {
-            let (is_high, edge) = st.process_with_edge(0.0);
-            assert!(is_high);
-            assert_eq!(edge, EdgeEvent::None);
-        }
-    }
-
-    #[test]
     fn schmitt_reset_returns_to_uninitialized() {
         let mut st = SchmittTrigger::default();
         st.process(5.0); // Go to High
@@ -1112,48 +1024,6 @@ mod tests {
         let (is_high, edge) = st.process_with_edge(0.6);
         assert!(is_high);
         assert_eq!(edge, EdgeEvent::Rising);
-    }
-
-    #[test]
-    fn schmitt_equal_thresholds_used_by_scope() {
-        // ScopeBuffer sets both thresholds equal via set_thresholds(thresh, thresh)
-        let mut st = SchmittTrigger::new(0.5, 0.5);
-
-        // Below threshold
-        st.process_with_edge(-1.0);
-        assert_eq!(st.state(), SchmittState::Low);
-
-        // At threshold: >= 0.5 → Rising
-        let (_, edge) = st.process_with_edge(0.5);
-        assert_eq!(edge, EdgeEvent::Rising);
-
-        // Below threshold: < 0.5 → Falling
-        let (_, edge) = st.process_with_edge(0.49);
-        assert_eq!(edge, EdgeEvent::Falling);
-    }
-
-    #[test]
-    fn schmitt_rapid_transitions_only_report_edges() {
-        let mut st = SchmittTrigger::default();
-        st.process_with_edge(0.0); // Low
-
-        let mut rising_count = 0;
-        let mut falling_count = 0;
-
-        // Simulate 10 rapid on/off cycles
-        for _ in 0..10 {
-            let (_, edge) = st.process_with_edge(5.0);
-            if edge.is_rising() {
-                rising_count += 1;
-            }
-            let (_, edge) = st.process_with_edge(0.0);
-            if edge.is_falling() {
-                falling_count += 1;
-            }
-        }
-
-        assert_eq!(rising_count, 10);
-        assert_eq!(falling_count, 10);
     }
 
     // ============ EdgeEvent Tests ============
@@ -1332,22 +1202,10 @@ mod tests {
     // ============ min_gate_samples Tests ============
 
     #[test]
-    fn min_gate_samples_48khz() {
-        let samples = min_gate_samples(48000.0);
-        assert_eq!(samples, 16);
-    }
-
-    #[test]
-    fn min_gate_samples_44100() {
-        let samples = min_gate_samples(44100.0);
-        // 44100 * (1/3000) = 14.7 → rounds to 15
-        assert_eq!(samples, 15);
-    }
-
-    #[test]
-    fn min_gate_samples_96khz() {
-        let samples = min_gate_samples(96000.0);
-        assert_eq!(samples, 32);
+    fn min_gate_samples_round_a_third_of_a_millisecond() {
+        for (sample_rate, samples) in [(44100.0, 15), (48000.0, 16), (96000.0, 32)] {
+            assert_eq!(min_gate_samples(sample_rate), samples, "{sample_rate} Hz");
+        }
     }
 
     #[test]

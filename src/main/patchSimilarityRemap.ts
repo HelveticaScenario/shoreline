@@ -1,4 +1,5 @@
 import type { PatchGraph } from '../shared/ipcTypes';
+import { isPlainObject } from './dsl/plainObject';
 
 type ModuleSpec = PatchGraph['modules'][number];
 
@@ -43,10 +44,6 @@ function deepClone<T>(value: T): T {
     // PatchGraph is plain JSON-ish data; JSON clone is fine and avoids structuredClone
     // Availability differences between Electron main/renderer build targets.
     return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function isCableRef(

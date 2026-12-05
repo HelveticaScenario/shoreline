@@ -32,10 +32,18 @@ async function setSource(window: Page, source: string): Promise<void> {
 
 test.describe('output resolution hints', () => {
     test.beforeEach(async ({ window }) => {
-        await window.waitForTimeout(3000);
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
         await openUntitledBuffer(window);
+        // The language server hints once it is ready. A source set before
+        // then may never be hinted, so this one is set until it is.
+        await expect
+            .poll(
+                async () => {
+                    await setSource(window, `out: $('0*8').perc()`);
+                    return renderedText(window);
+                },
+                { timeout: 30_000 },
+            )
+            .toContain(`out: $('0*8')._trig.perc()`);
     });
 
     test('a sequencer shows the output each input takes, before the patch runs', async ({
@@ -72,10 +80,13 @@ test.describe('output resolution hints', () => {
     test('an untyped helper parameter is hinted once the patch has run', async ({
         window,
     }) => {
-        const source = `function voice(s) {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))`;
+        const source = `function voice(s) {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))\nclick: $perc($('c'))`;
         await setSource(window, source);
-        // Nothing can be known about `s` until the patch runs.
-        await window.waitForTimeout(3000);
+        // Nothing can be known about `s` until the patch runs, though the
+        // editor has hinted the rest of the patch.
+        await expect
+            .poll(() => renderedText(window), { timeout: 20_000 })
+            .toContain(`click: $perc($('c')._trig)`);
         expect(await renderedText(window)).toContain(
             'return $saw(s).amp($perc(s))',
         );
@@ -99,10 +110,11 @@ test.describe('output resolution hints', () => {
                 { range: new monaco.Range(1, 1, 1, 1), text: '// a voice\n' },
             ]);
         });
-        await window.waitForTimeout(3000);
-        expect(await renderedText(window)).toContain(
-            'return $saw(s._cv).amp($perc(s._trig))',
-        );
+        await expect
+            .poll(() => renderedText(window), { timeout: 20_000 })
+            .toMatch(
+                /^\/\/ a voice\nfunction voice\(s\) \{\n {4}return \$saw\(s\._cv\)\.amp\(\$perc\(s\._trig\)\)$/m,
+            );
     });
 
     test('every kind of pattern is hinted as the sequencer it plays through', async ({
@@ -180,15 +192,10 @@ test.describe('output resolution hints', () => {
             .toContain('out: $perc(seq._trig)');
         // The written output runs as that output.
         await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await expect
-            .poll(
-                () =>
-                    window.evaluate(
-                        () =>
-                            window.__TEST_API__!.getLastPatchResult() !== null,
-                    ),
-                { timeout: 20_000 },
-            )
-            .toBe(true);
+        expect(
+            await window.evaluate(
+                () => window.__TEST_API__!.getLastPatchResult().success,
+            ),
+        ).toBe(true);
     });
 });

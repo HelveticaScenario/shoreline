@@ -468,6 +468,20 @@ mod tests {
         let _ = swap_records(build_seed(ids.iter().map(|s| s.to_string())));
     }
 
+    /// Wait until the clock the profiler reads has moved on, so a frame
+    /// spanning the wait measures a nonzero time.
+    fn let_the_clock_tick() {
+        let start = Instant::now();
+        while Instant::now() == start {}
+    }
+
+    fn flushed(ids: &[&str]) -> HashMap<String, ModuleProfileAccum> {
+        let collection = new_collection();
+        let _ = try_swap_shared(&collection, build_seed(ids.iter().map(|s| s.to_string())));
+        flush_into(&collection);
+        drain_collection(&collection).into_iter().collect()
+    }
+
     #[test]
     fn push_pop_accumulates_self_time() {
         let _g = TEST_LOCK.lock();
@@ -476,21 +490,14 @@ mod tests {
         set_enabled(true);
         refresh_enabled();
 
-        let active = push_frame("a", ProcessingMode::Sample);
-        assert!(active);
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(push_frame("a", ProcessingMode::Sample));
+        let_the_clock_tick();
         pop_frame(10);
 
-        let collection = new_collection();
-        // Seed shared map too so flush_into has a slot to write to.
-        let _ = try_swap_shared(&collection, build_seed(["a".to_string()]));
-        flush_into(&collection);
-
-        let snap = drain_collection(&collection);
-        let (id, acc) = snap.into_iter().next().unwrap();
-        assert_eq!(id, "a");
-        assert!(acc.self_ns >= 1_000_000, "self_ns: {}", acc.self_ns);
-        assert!(acc.total_ns >= acc.self_ns);
+        let snap = flushed(&["a"]);
+        let acc = snap["a"];
+        assert!(acc.self_ns > 0);
+        assert_eq!(acc.self_ns, acc.total_ns, "a frame with no children");
         assert_eq!(acc.ensure_calls_did_work, 1);
         assert_eq!(acc.samples_processed, 10);
         assert_eq!(acc.mode, ProcessingMode::Sample);
@@ -505,28 +512,19 @@ mod tests {
         refresh_enabled();
 
         push_frame("parent", ProcessingMode::Block);
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        let_the_clock_tick();
         push_frame("child", ProcessingMode::Block);
-        std::thread::sleep(std::time::Duration::from_millis(4));
+        let_the_clock_tick();
         pop_frame(4);
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        let_the_clock_tick();
         pop_frame(4);
 
-        let collection = new_collection();
-        let _ = try_swap_shared(
-            &collection,
-            build_seed(["parent".to_string(), "child".to_string()]),
-        );
-        flush_into(&collection);
-
-        let snap: HashMap<String, ModuleProfileAccum> =
-            drain_collection(&collection).into_iter().collect();
-        let parent = snap.get("parent").unwrap();
-        let child = snap.get("child").unwrap();
-
-        assert!(child.total_ns >= 3_000_000);
-        assert!(parent.self_ns >= 3_000_000);
-        assert!(parent.total_ns >= child.total_ns);
+        let snap = flushed(&["parent", "child"]);
+        let (parent, child) = (snap["parent"], snap["child"]);
+        assert!(child.total_ns > 0 && parent.self_ns > 0);
+        assert_eq!(child.self_ns, child.total_ns, "the child has no children");
+        // The parent's own time and its child's time make up its whole time.
+        assert_eq!(parent.self_ns + child.total_ns, parent.total_ns);
     }
 
     #[test]

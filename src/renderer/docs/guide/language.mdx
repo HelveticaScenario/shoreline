@@ -2,8 +2,8 @@
 
 A patch is written in Shoreline, which is TypeScript with two additions:
 track labels and inline bindings. Anything TypeScript lets you write works in
-a patch: functions, loops, arrays, objects, and types. Types are checked as you
-type, and stripped before the patch runs, so they never change the sound.
+a patch: functions, loops, arrays, objects, enums, namespaces, and types. Types
+are checked as you type, and never change the sound.
 
 ```ts
 function voice(note: Signal, level: number = 3) {
@@ -14,8 +14,11 @@ chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
 ```
 
 Types are optional. Leave them out and the editor still knows what each module
-gives back, so completion and checking keep working. TypeScript that has to be
-converted rather than stripped to run, like `enum`, is marked as an error.
+gives back, so completion and checking keep working.
+
+A patch is one file that runs from top to bottom, so it can't `import` or
+`export`, and `return` and `await` only work inside a function. To skip some
+tracks, comment them out.
 
 ## Naming as you go
 
@@ -34,9 +37,19 @@ const notes = $`c3 eb3 g3 bb3`
 lead: $saw(notes).amp($perc(notes))
 ```
 
+`:=` always goes inside something larger, like a call, a list or a chain. A
+line that is nothing but `` notes := $`c3 eb3` ``, or a track that is nothing
+but one, like `lead: n := $saw('c3')`, is an error: write
+`` const notes = $`c3 eb3` `` for a name on a line of its own.
+
 A name takes its type from its value, so `notes` above is a pattern without
 saying so. To give a name a type of your own, write `name: Type := value`,
-as in `` seq: Pattern := $`c2 eb2` ``.
+as in `` $saw(seq: Pattern := $`c2 eb2`) ``. At the start of a line `seq:` is
+a track label, so write `` const seq: Pattern = $`c2 eb2` `` there.
+
+A name keeps its first value, and can only be used after the place that makes
+it. Each name is made once in its block: a second `notes :=` beside the first,
+or a `const notes` or a function's `notes` parameter there, is an error.
 
 ## Where a name can be used
 
@@ -68,8 +81,8 @@ use `:=` yet; the editor says so where you write it.
 
 A track label also makes a name: `bass:` names the track `bass`, and so do
 `_bass:`, `S_bass$2:` and `bass$drums:`, since the mute, solo and output parts
-of a label aren't part of the name. The name can be used anywhere in the
-patch, even above its label.
+of a label aren't part of the name. The name itself can't start with `_`, `s_`
+or `S_`. It can be used anywhere in the patch, even above its label.
 
 The name stands for the track as you hear it: after its gain, its pan and its
 mute. That makes it the thing to listen to when one track should react to
@@ -97,7 +110,7 @@ written further down:
 ```js
 lead: $sine('c5').track({ sends: [verb, 2] })
 keys: $saw('c4:M7').lpf('c5').track({ sends: verb })
-verb: $bus().plate().track({ gain: 3 })
+verb: $bus((mix) => mix.plate()).track({ gain: 3 })
 ```
 
 A group's name is its mix of every track that plays into it, so a whole group
@@ -106,7 +119,7 @@ can drive a sidechain too:
 ```js
 kick$drums: $tr808.kick($`c ~ c ~`)
 snare$drums: $tr808.snare($`~ c ~ c`)
-drums: $group().comp()
+drums: $group((mix) => mix.comp())
 bass: $saw($`c2*8`).lpf('c4').comp({ sidechain: drums, ratio: 4 })
 ```
 

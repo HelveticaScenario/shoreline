@@ -10,7 +10,7 @@
 //!
 //! This test loads `peggy_parser_parity.json` (emitted by the vitest
 //! file `peggy_parser_parity_fixture.test.ts` via the
-//! `gen:parser-parity-fixture` yarn script) and, for each row, parses
+//! `gen:parser-parity-fixture` pnpm script) and, for each row, parses
 //! the input string through Rust's descent parser, serializes the
 //! resulting `MiniAST` through serde, applies the same normalization
 //! the TS fixture-emitter applies, and asserts the JSON shapes match.
@@ -128,7 +128,7 @@ fn rust_descent_parser_matches_peggy_for_overlapping_grammar() {
     let text = fs::read_to_string(&path).unwrap_or_else(|e| {
         panic!(
             "missing peggy parity fixture at {path:?}: {e}\n\
-             regenerate with: yarn gen:parser-parity-fixture",
+             regenerate with: pnpm gen:parser-parity-fixture",
         )
     });
     let rows: Vec<ParityRow> =

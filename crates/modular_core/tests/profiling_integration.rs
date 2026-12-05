@@ -6,46 +6,17 @@
 
 use std::collections::HashMap;
 
-use modular_core::patch::Patch;
 use modular_core::profiling::{
     self, ModuleProfileAccum, build_seed, drain_collection, new_collection, swap_records,
     try_swap_shared,
 };
-use modular_core::types::{ModuleSpec, PatchGraph};
 use serde_json::json;
 
 mod common;
-use common::from_graph;
+use common::{from_graph, make_graph, process_frame};
 
 const SAMPLE_RATE: f32 = 48000.0;
 const BLOCK_SIZE: usize = 1;
-
-fn make_graph(modules: Vec<(&str, &str, serde_json::Value)>) -> PatchGraph {
-    PatchGraph {
-        modules: modules
-            .into_iter()
-            .map(|(id, module_type, params)| ModuleSpec {
-                id: id.to_string(),
-                module_type: module_type.to_string(),
-                id_is_explicit: None,
-                skip_state_transfer: None,
-                params,
-            })
-            .collect(),
-        module_id_remaps: None,
-        scopes: vec![],
-        vu_meters: vec![],
-    }
-}
-
-fn process_frame(patch: &Patch) {
-    for module in patch.sampleables.values() {
-        module.start_block();
-    }
-    for module in patch.sampleables.values() {
-        module.ensure_processed();
-    }
-}
 
 #[test]
 fn profiler_attributes_work_to_both_modules() {

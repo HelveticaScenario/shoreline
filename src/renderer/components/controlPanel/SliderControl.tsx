@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { SliderView } from '../../app/controlBinding';
+import type { ChangePhase } from '../../inlinePanel/gestures';
 import {
     positionToVolts,
     sliderPositionCount,
@@ -15,7 +16,7 @@ import {
 
 interface SliderControlProps {
     slider: SliderView;
-    onChange: (callStart: number, newValue: number) => void;
+    onChange: (callStart: number, newValue: number, phase: ChangePhase) => void;
     onJump: (offset: number) => void;
 }
 
@@ -33,13 +34,26 @@ export function SliderControl({
         setPrevValue(slider.value);
     }
 
+    /** The value set since the last commit, while there is one. */
+    const uncommitted = useRef<number | null>(null);
+
     const handleInput = (e: React.ChangeEvent<HTMLInputElement>) => {
         const newValue = positionToVolts(
             parseInt(e.currentTarget.value, 10),
             slider,
         );
         setLocalValue(newValue);
-        onChange(slider.callStart, newValue);
+        uncommitted.current = newValue;
+        onChange(slider.callStart, newValue, 'move');
+    };
+
+    // A press or key that set no value commits nothing.
+    const commit = () => {
+        const value = uncommitted.current;
+        uncommitted.current = null;
+        if (value !== null) {
+            onChange(slider.callStart, value, 'commit');
+        }
     };
 
     const formatValue = (v: number): string => {
@@ -76,6 +90,12 @@ export function SliderControl({
                 value={voltsToPosition(localValue, slider)}
                 disabled={slider.incomplete}
                 onChange={handleInput}
+                onPointerDown={commit}
+                onPointerUp={commit}
+                onPointerCancel={commit}
+                onLostPointerCapture={commit}
+                onKeyUp={commit}
+                onBlur={commit}
             />
             <div className="slider-range">
                 <span>{formatValue(slider.min)}</span>

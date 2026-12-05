@@ -72,12 +72,16 @@ jobs:
               uses: actions/checkout@v4
               with:
                   submodules: recursive
+                  lfs: true
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
 
             - name: Setup Node.js
               uses: actions/setup-node@v4
               with:
                   node-version: 24.12.0
-                  cache: 'yarn'
+                  cache: 'pnpm'
 
             # Installs the channel + components pinned in rust-toolchain.toml so
             # release builds use the same toolchain as CI and local dev.
@@ -104,7 +108,7 @@ jobs:
                   fi
 
             - name: Install dependencies
-              run: yarn install --frozen-lockfile
+              run: pnpm install --frozen-lockfile
 
             # The WGSL validation tests run Dawn (the `webgpu` package) on
             # Mesa's software Vulkan driver, lavapipe, as the runner has no GPU.
@@ -163,18 +167,18 @@ jobs:
                   security find-identity -v -p codesigning $KEYCHAIN_PATH
 
             - name: Build native module
-              run: yarn build
+              run: pnpm build
               working-directory: crates/modular
               env:
                   NO_COLOR: 1
                   CARGO_TERM_COLOR: never
 
             - name: Run tests
-              run: yarn test
+              run: pnpm test
 
             - name: Publish to draft release
               if: needs.draft.outputs.release == 'true'
-              run: yarn forge-publish
+              run: pnpm forge-publish
               env:
                   NODE_OPTIONS: '--max-old-space-size=6144'
                   NO_COLOR: 1
@@ -189,11 +193,35 @@ jobs:
             # every platform's makers without uploading or notarizing.
             - name: Build distributables (dry-run)
               if: needs.draft.outputs.release != 'true'
-              run: yarn make
+              run: pnpm make
               env:
                   NODE_OPTIONS: '--max-old-space-size=6144'
                   NO_COLOR: 1
                   CARGO_TERM_COLOR: never
+
+            # The publish job needs this one, so a package that fails its test
+            # stays a draft. Runners have no audio output, which the app needs to
+            # start: macOS and Linux get a virtual one, and Windows, which has
+            # none to install, checks the files alone.
+            - name: Test packaged app (macOS)
+              if: runner.os == 'macOS'
+              run: |
+                  brew install --cask blackhole-2ch
+                  sudo killall coreaudiod
+                  ditto -x -k out/make/zip/darwin/*/*.zip "$RUNNER_TEMP/packaged"
+                  node scripts/test-packaged.mjs "$RUNNER_TEMP/packaged"
+
+            - name: Test packaged app (Linux)
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get install -y pulseaudio xvfb
+                  pulseaudio --start --exit-idle-time=-1
+                  pactl load-module module-null-sink
+                  xvfb-run --auto-servernum node scripts/test-packaged.mjs
+
+            - name: Test packaged app (Windows)
+              if: runner.os == 'Windows'
+              run: node scripts/test-packaged.mjs --no-launch
 
             # macOS-specific: Cleanup keychain
             - name: Cleanup Keychain

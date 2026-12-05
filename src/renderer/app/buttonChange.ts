@@ -1,66 +1,64 @@
-import type { ButtonMode } from '../../shared/dsl/buttonTypes';
-import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
-import { gateParams } from '../../shared/dsl/controlRanges';
 import {
     extractControls,
+    findControl,
     groupCollapseEdit,
-    isIncomplete,
-} from '../dsl/extractControls';
-import type { CodeStyle } from '../dsl/listEdits';
-import { rewriteSource, type SliderEditModel } from './sliderChange';
+    type CodeStyle,
+    type ControlName,
+} from '@shoreline/lang';
+import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
+import { gateParams } from '../../shared/dsl/controlRanges';
+import type { SetModuleParam } from '../electronAPI';
+import type { ButtonView } from './controlBinding';
+import { writeControlLiteral } from './controlLiteral';
+import type { EditGesture } from './editGesture';
 
 /**
  * Apply a button press/release. A live button (`moduleId` non-null) drives
- * the audio engine; a toggle also persists its new state into the visible
- * buffer's `$toggleBtn` literal, live or not, found by its call position. A
- * gate never touches the source.
+ * the audio engine; a toggle also persists its new state into its buffer's
+ * `$toggleBtn` literal, live or not. A gate never touches the source. `shown`
+ * is every button the panel shows.
  */
 export function applyButtonChange(
-    button: { callStart: number; mode: ButtonMode },
+    button: ControlName & Pick<ButtonView, 'mode'>,
+    shown: readonly ControlName[],
     pressed: boolean,
     moduleId: string | null,
-    activeModel: SliderEditModel | null,
-    setModuleParam: (
-        moduleId: string,
-        moduleType: string,
-        params: Record<string, unknown>,
-    ) => void,
+    gesture: EditGesture | null,
+    setModuleParam: SetModuleParam,
 ): void {
     if (moduleId !== null) {
-        setModuleParam(
+        void setModuleParam(
             moduleId,
             '$signal',
             gateParams(pressed ? GATE_HIGH_VOLTAGE : 0),
         );
     }
 
-    if (button.mode !== 'toggle') {
-        return;
-    }
-
-    rewriteSource(activeModel, (source) => {
-        const current = extractControls(source).buttons.find(
-            (b) => b.callStart === button.callStart,
+    if (button.mode === 'toggle') {
+        writeControlLiteral(gesture, 'buttons', button, shown, () =>
+            String(pressed),
         );
-        if (!current || isIncomplete(current) || !current.stateRange) {
-            return null;
-        }
-        return { span: current.stateRange, text: String(pressed) };
-    });
+    }
 }
 
 /**
- * Persist a group's collapsed state into its `$cGroup` call in the visible
- * buffer, found by its call position. A `collapsed` property added to the
- * params object is laid out per `layout`.
+ * Persist a group's collapsed state into its `$cGroup` call. A `collapsed`
+ * property added to the params object is laid out per `layout`. `shown` is
+ * every group the panel shows.
  */
 export function applyGroupCollapse(
-    group: { callStart: number },
+    group: ControlName,
+    shown: readonly ControlName[],
     collapsed: boolean,
-    activeModel: SliderEditModel | null,
+    gesture: EditGesture,
     layout: CodeStyle,
 ): void {
-    rewriteSource(activeModel, (source) =>
-        groupCollapseEdit(source, group.callStart, collapsed, layout),
-    );
+    const source = gesture.model.getValue();
+    const current = findControl(extractControls(source).groups, group, shown);
+    const edit =
+        current &&
+        groupCollapseEdit(source, current.callStart, collapsed, layout);
+    if (edit) {
+        gesture.write(edit);
+    }
 }

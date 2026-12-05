@@ -1,14 +1,11 @@
+import type { SetModuleParam } from '../electronAPI';
 import type { MixerMeters } from './mixerMeters';
 import type { MixerSourceEdits } from './mixerSourceEdits';
 import type { MixerStore } from './mixerStore';
 
 /** The engine calls the mixer's gestures make. */
 export interface MixerEngine {
-    setModuleParam: (
-        moduleId: string,
-        moduleType: string,
-        params: object,
-    ) => Promise<unknown>;
+    setModuleParam: SetModuleParam;
 }
 
 /** What a mixer gesture works on. */

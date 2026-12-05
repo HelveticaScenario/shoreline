@@ -1,0 +1,17 @@
+kind: Breaking
+body: |-
+    `.track(…)` goes only on a track's whole value, so a const or function can no longer hold or return a track. Call `.track(…)` where the track is labelled:
+
+    ```js
+    // before
+    function makeBus() {
+        return $bus((mix) => mix.plate()).track({ gain: 2 })
+    }
+    verb: makeBus()
+    // after
+    function makeBus() {
+        return $bus((mix) => mix.plate())
+    }
+    verb: makeBus().track({ gain: 2 })
+    ```
+time: 2026-12-04T17:17:55.271558-05:00

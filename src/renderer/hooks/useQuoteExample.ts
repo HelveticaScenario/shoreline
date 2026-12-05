@@ -1,5 +1,5 @@
-import { resolvePrettierOptions } from '../components/monaco/formattingProvider';
-import { requote } from '../dsl/requote';
+import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
+import { requote } from '../../lang/requote';
 import { useTheme } from '../themes/ThemeContext';
 
 /** Quotes DSL code shown to the user, such as an example, in the quote

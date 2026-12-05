@@ -13,13 +13,8 @@
  * the correct sibling walker for nested modifier args.
  */
 
-import type {
-    MiniAST,
-    MiniASTF64,
-    MiniASTI32,
-    MiniASTU32,
-    SourceSpan,
-} from './ast';
+import type { SourceSpan } from '@shoreline/lang';
+import type { MiniAST, MiniASTF64, MiniASTI32, MiniASTU32 } from './ast';
 
 type Span = [number, number];
 

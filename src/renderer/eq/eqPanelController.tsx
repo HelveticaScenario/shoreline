@@ -6,16 +6,18 @@
  * `eqCodeWriter`.
  */
 import React from 'react';
-import type { editor } from 'monaco-editor';
 
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
-import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { scopeBufferKeyFromLane } from '../app/oscilloscope';
-import { InlinePanelHost } from '../inlinePanel/InlinePanelHost';
+import {
+    InlinePanelHost,
+    type InlinePanelHostDeps,
+} from '../inlinePanel/InlinePanelHost';
+import type { PanelSetup } from '../inlinePanel/panelSetup';
 import { EQ_PANEL_HEIGHT } from './EqPanel';
 import { renderEqPanel } from './eqPanelRender';
 import { editable } from '../inlinePanel/codeWriter';
-import { flushCode } from './eqCodeWriter';
+import { eqWriter } from './eqCodeWriter';
 import { type EqSectionView, isPerLane, sectionLists } from './eqPanelModel';
 import { addLane, removeLane, selectLane } from './eqLaneOps';
 import {
@@ -26,26 +28,17 @@ import {
     revertSection,
 } from './eqPanelOps';
 import {
-    type EqPanelContext,
     type LiveValues,
-    NOTICES,
     type PanelRuntime,
+    emptyEqPanel,
     mergeLive,
     paramsAreModulated,
     shapeOf,
     shownLists,
 } from './eqPanelRuntime';
-import { type EqPanelSetup, createEqPanelSetup } from './eqPanelSetup';
-import { SpectrumAnalyzer } from './eqSpectrum';
 
-export interface EqPanelControllerDeps {
-    setModuleParam: (
-        moduleId: string,
-        moduleType: string,
-        params: unknown,
-    ) => Promise<unknown>;
+interface EqPanelControllerDeps extends InlinePanelHostDeps {
     getSampleRate: () => Promise<number>;
-    getModuleStates: () => Promise<Record<string, unknown>>;
 }
 
 type ScopeFrames = Map<
@@ -53,16 +46,16 @@ type ScopeFrames = Map<
     { data: Float32Array; stats: { readOffset: number } }
 >;
 
-export class EqPanelController
-    extends InlinePanelHost<PanelRuntime, EqPanelSetup>
-    implements EqPanelContext
-{
-    private readonly deps: EqPanelControllerDeps;
+export class EqPanelController extends InlinePanelHost<PanelRuntime> {
     private sampleRate = 48000;
 
-    constructor(deps: EqPanelControllerDeps) {
-        super(deps, { className: 'eq-view-zone', height: EQ_PANEL_HEIGHT });
-        this.deps = deps;
+    constructor(private readonly deps: EqPanelControllerDeps) {
+        super(deps, {
+            defsOf: (result) => result.eqPanels,
+            listKey: 'sections',
+            writer: eqWriter,
+            zone: { className: 'eq-view-zone', height: EQ_PANEL_HEIGHT },
+        });
     }
 
     protected onModuleStates(states: Record<string, unknown>): void {
@@ -86,16 +79,8 @@ export class EqPanelController
         return panel.modulated;
     }
 
-    /** Build the panels of a submitted patch run, to commit when it applies. */
-    stage(
-        result: DSLExecuteResult,
-        editorInstance: editor.IStandaloneCodeEditor | null,
-    ): EqPanelSetup {
-        return createEqPanelSetup(result, editorInstance, this.editSeq);
-    }
-
     /** Make `setup` the live panel set (its patch run has applied). */
-    commit(setup: EqPanelSetup): void {
+    commit(setup: PanelSetup<PanelRuntime>): void {
         this.commitPanels(setup, (panel, def, index, params) => {
             const lists = sectionLists(params);
             const lane = panel.lane < lists.length ? panel.lane : 0;
@@ -131,7 +116,7 @@ export class EqPanelController
             panel.modulated = paramsAreModulated(params);
             panel.pendingCode.clear();
             if (structureSince || (since.length > 0 && !sameShape)) {
-                panel.notice = NOTICES.queued;
+                panel.notice = eqWriter.notices.queued;
             } else if (since.length > 0) {
                 replayChanges(this, panel, since);
             }
@@ -147,9 +132,6 @@ export class EqPanelController
                 }
             })
             .catch(() => {});
-        this.syncZones();
-        this.updateLivePolling();
-        this.renderAll();
     }
 
     /** Feed one scope poll to the panels' spectra. */
@@ -199,73 +181,33 @@ export class EqPanelController
         }));
     }
 
-    protected flushPanel(panel: PanelRuntime): void {
-        flushCode(this, panel, true);
-    }
-
     protected newPanel(def: EqPanelDef): PanelRuntime {
-        const frameListeners = new Set<() => void>();
-        const panel: PanelRuntime = {
-            callbacks: {
-                onAdd: (freqHz, gainDb) =>
-                    this.ifCurrent(panel, () =>
-                        addSection(this, panel, freqHz, gainDb),
-                    ),
-                onAddLane: () =>
-                    this.ifCurrent(panel, () => addLane(this, panel)),
-                onChange: (index, change, phase, codeOnly) =>
-                    this.ifCurrent(panel, () =>
-                        changeSection(
-                            this,
-                            panel,
-                            index,
-                            change,
-                            phase,
-                            codeOnly,
-                        ),
-                    ),
-                onLane: (list) =>
-                    this.ifCurrent(panel, () => selectLane(this, panel, list)),
-                onRemove: (index) =>
-                    this.ifCurrent(panel, () =>
-                        removeSection(this, panel, index),
-                    ),
-                onRemoveLane: (list) =>
-                    this.ifCurrent(panel, () => removeLane(this, panel, list)),
-                onRevert: (index, fields) =>
-                    this.ifCurrent(panel, () =>
-                        revertSection(this, panel, index, fields),
-                    ),
-                onSelect: (index) =>
-                    this.ifCurrent(panel, () => {
-                        panel.selected = index;
-                        this.render(panel);
-                    }),
-                subscribeFrames: (cb) => {
-                    frameListeners.add(cb);
-                    return () => frameListeners.delete(cb);
-                },
+        const panel: PanelRuntime = emptyEqPanel(def, {
+            onAdd: (freqHz, gainDb) =>
+                this.ifCurrent(panel, () =>
+                    addSection(this, panel, freqHz, gainDb),
+                ),
+            onAddLane: () => this.ifCurrent(panel, () => addLane(this, panel)),
+            onChange: (index, change, phase, codeOnly) =>
+                this.ifCurrent(panel, () =>
+                    changeSection(this, panel, index, change, phase, codeOnly),
+                ),
+            onLane: (list) =>
+                this.ifCurrent(panel, () => selectLane(this, panel, list)),
+            onRemove: (index) =>
+                this.ifCurrent(panel, () => removeSection(this, panel, index)),
+            onRemoveLane: (list) =>
+                this.ifCurrent(panel, () => removeLane(this, panel, list)),
+            onRevert: (index, fields) =>
+                this.ifCurrent(panel, () =>
+                    revertSection(this, panel, index, fields),
+                ),
+            onSelect: (selected) => this.show(panel, { selected }),
+            subscribeFrames: (cb) => {
+                panel.frameListeners.add(cb);
+                return () => panel.frameListeners.delete(cb);
             },
-            changeLog: new Map(),
-            lane: 0,
-            codeTimer: null,
-            def,
-            engineFrame: null,
-            frameListeners,
-            ghosts: new Map(),
-            index: 0,
-            lastCodeWrite: 0,
-            live: null,
-            modulated: false,
-            notice: null,
-            params: { input: 0, sections: [] },
-            pendingCode: new Map(),
-            selected: null,
-            spectrum: new SpectrumAnalyzer(),
-            spectrumKeys: [],
-            structureSeq: 0,
-            zone: null,
-        };
+        });
         return panel;
     }
 

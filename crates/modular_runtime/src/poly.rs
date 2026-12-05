@@ -49,7 +49,7 @@ impl Default for PolyOutput {
 
 /// `value`, or 0 when it is non-finite or too large for an f32 reader.
 #[inline]
-fn sanitize_f64(value: f64) -> f64 {
+pub(crate) fn sanitize_f64(value: f64) -> f64 {
     if (value as f32).is_finite() {
         value
     } else {
@@ -1143,8 +1143,6 @@ impl LaneSumExt for Option<LaneSum> {
 
 #[cfg(test)]
 mod tests {
-    use modular_dsp_common::utils::hz_to_voct;
-
     use super::*;
     use crate::types::{Connect, LaneExpansion, SameIds};
 
@@ -1234,21 +1232,11 @@ mod tests {
 
     #[test]
     fn test_poly_signal_deserialize_string() {
-        // Deserialize "440hz" string into PolySignal
-        let json = r#""440hz""#;
-        let result: PolySignal = serde_json::from_str(json).expect("Failed to deserialize");
-        println!("Deserialized '440hz': lanes = {}", result.lanes());
+        let result: PolySignal = serde_json::from_str(r#""440hz""#).expect("Failed to deserialize");
         assert_eq!(result.lanes(), 1, "String should deserialize to 1 lane");
-
+        // A4 sits 9 semitones above C4 (0 V).
         let value = result.get_value(0);
-        println!("Value at lane 0: {}", value);
-        let target = hz_to_voct(440.0);
-        assert!(
-            (value - target).abs() < 0.01,
-            "Value should be {} v/oct, got {}",
-            target,
-            value
-        );
+        assert!((value - 0.75).abs() < 1e-4, "got {value} V");
     }
 
     #[test]
@@ -1297,19 +1285,6 @@ mod tests {
         let sig = PolyOutput::default();
         assert_eq!(sig.lanes(), 0);
         assert_eq!(sig.get_cycling(0), 0.0);
-    }
-
-    #[test]
-    fn test_deserialize_poly() {
-        use serde_json::from_str;
-
-        // Single value
-        let v: Vec<String> = from_str(r#""pink""#).map(|s: String| vec![s]).unwrap();
-        assert_eq!(v, vec!["pink"]);
-
-        // Array
-        let v: Vec<String> = from_str(r#"["white", "pink", "brown"]"#).unwrap();
-        assert_eq!(v, vec!["white", "pink", "brown"]);
     }
 
     #[test]
