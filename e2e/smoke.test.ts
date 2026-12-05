@@ -6,9 +6,8 @@
 import { test, expect } from './fixtures';
 
 test.describe('app launch', () => {
-    test('window opens and has a title', async ({ window }) => {
-        const title = await window.title();
-        expect(title.length).toBeGreaterThan(0);
+    test('the window is titled Shoreline', async ({ window }) => {
+        await expect(window).toHaveTitle('Shoreline');
     });
 
     test('main UI elements are visible', async ({ window }) => {
@@ -32,8 +31,9 @@ test.describe('app launch', () => {
             errors.push(error.message);
         });
 
-        // Wait for the app to settle
-        await window.waitForTimeout(3000);
+        // Load the app again with the listener in place, until it mounts.
+        await window.reload();
+        await window.waitForFunction(() => window.__TEST_API__ !== undefined);
 
         // Filter out known benign errors
         const criticalErrors = errors.filter(
@@ -47,36 +47,12 @@ test.describe('app launch', () => {
 });
 
 test.describe('workspace', () => {
-    test('shows "Open Folder" when no workspace is selected', async ({
+    test('an open workspace shows the editor, not "Open Folder"', async ({
         window,
     }) => {
-        // When no workspace is set, the app shows an empty state
-        const openButton = window.locator('button:has-text("Open Folder")');
-        const editorPanel = window.locator('.editor-panel');
-
-        // Either we have an open folder button (no workspace) or the editor panel (workspace already set)
-        const hasOpenButton = await openButton.isVisible().catch(() => false);
-        const hasEditor = await editorPanel.isVisible().catch(() => false);
-
-        expect(hasOpenButton || hasEditor).toBe(true);
-    });
-});
-
-test.describe('electron main process', () => {
-    test('can evaluate code in main process', async ({ electronApp }) => {
-        // Verify we can communicate with the main process
-        const appPath = await electronApp.evaluate(async ({ app }) => {
-            return app.getAppPath();
-        });
-        expect(typeof appPath).toBe('string');
-        expect(appPath.length).toBeGreaterThan(0);
-    });
-
-    test('app name is Shoreline', async ({ electronApp }) => {
-        const name = await electronApp.evaluate(async ({ app }) => {
-            return app.getName();
-        });
-        // The app name should be set in package.json
-        expect(name).toBeTruthy();
+        await expect(window.locator('.editor-panel')).toBeVisible();
+        await expect(
+            window.locator('button:has-text("Open Folder")'),
+        ).toHaveCount(0);
     });
 });

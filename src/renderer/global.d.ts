@@ -11,6 +11,7 @@ interface TestAPI {
     /** The cursor's offset in the editor's text, or null with no model. */
     getCursorOffset: () => number | null;
     setEditorValue: (code: string) => void;
+    /** Runs the active buffer; resolves once the run's result is in. */
     executePatch: () => Promise<void>;
     getLastPatchResult: () => any;
     getScopeData: () => Promise<any>;
@@ -26,6 +27,8 @@ interface TestAPI {
         import('./keyframes/keyframesPanelController').KeyframesPanelController['snapshot']
     >;
     getAudioHealth: () => Promise<any>;
+    /** A command's installed key binding; none before the keymap loads. */
+    getCommandBinding: (commandId: string) => string | undefined;
     isClockRunning: () => boolean;
     newUntitledFile: () => void;
     openEngineHealth: () => void;

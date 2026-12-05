@@ -4,109 +4,50 @@
  * Verifies that patches can be modified and re-executed.
  */
 
+import type { Page } from '@playwright/test';
 import { test, expect, openUntitledBuffer } from '../fixtures';
+
+/** Put `code` in the active buffer, run it and return the run's result. */
+async function run(window: Page, code: string) {
+    await window.evaluate((c) => window.__TEST_API__!.setEditorValue(c), code);
+    await window.evaluate(() => window.__TEST_API__!.executePatch());
+    return window.evaluate(() => window.__TEST_API__!.getLastPatchResult());
+}
+
+const moduleTypes = (result: {
+    appliedPatch: { modules: { moduleType: string }[] };
+}) => result.appliedPatch.modules.map((m) => m.moduleType);
+
+const isClockRunning = (window: Page) =>
+    window.evaluate(() => window.__TEST_API__!.isClockRunning());
 
 test.describe('patch editing', () => {
     test('can execute, modify, and re-execute a patch', async ({ window }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
         await openUntitledBuffer(window);
 
-        // Execute initial patch
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue('out: $sine($hzToV(440))');
-        });
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
+        const first = await run(window, 'out: $sine($hzToV(440))');
+        expect(first.success).toBe(true);
+        expect(moduleTypes(first)).toContain('$sine');
 
-        const result1 = await window.evaluate(() =>
-            window.__TEST_API__!.getLastPatchResult(),
-        );
-        if (result1) {
-            expect(result1.success).toBe(true);
-        }
-
-        // Modify and re-execute with different frequency
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue('out: $saw($hzToV(220))');
-        });
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
-
-        const result2 = await window.evaluate(() =>
-            window.__TEST_API__!.getLastPatchResult(),
-        );
-        if (result2) {
-            expect(result2.success).toBe(true);
-        }
-
-        // Audio should still be running
-        const running = await window.evaluate(() => {
-            return window.__TEST_API__!.isClockRunning();
-        });
-        expect(running).toBe(true);
+        const second = await run(window, 'out: $saw($hzToV(220))');
+        expect(second.success).toBe(true);
+        expect(moduleTypes(second)).toContain('$saw');
+        expect(moduleTypes(second)).not.toContain('$sine');
     });
 
-    test('re-execution preserves audio state', async ({ window }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
+    test('stop button stops the clock, and a run starts it again', async ({
+        window,
+    }) => {
         await openUntitledBuffer(window);
-
-        // Execute a patch
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue('out: $sine($hzToV(440))');
-        });
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(1000);
-
-        // Verify audio is running
-        let running = await window.evaluate(() =>
-            window.__TEST_API__!.isClockRunning(),
+        expect((await run(window, 'out: $sine($hzToV(440))')).success).toBe(
+            true,
         );
-        expect(running).toBe(true);
+        await expect.poll(() => isClockRunning(window)).toBe(true);
 
-        // Re-execute same patch (should not stop audio)
+        await window.locator('button:has-text("Stop")').click();
+        await expect.poll(() => isClockRunning(window)).toBe(false);
+
         await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(1000);
-
-        running = await window.evaluate(() =>
-            window.__TEST_API__!.isClockRunning(),
-        );
-        expect(running).toBe(true);
-    });
-
-    test('stop button stops audio', async ({ window }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        // Execute a patch first
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue('out: $sine($hzToV(440))');
-        });
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
-
-        // Click Stop button
-        const stopBtn = window.locator('button:has-text("Stop")');
-        await stopBtn.click();
-        await window.waitForTimeout(1000);
-
-        // Clock should stop
-        const running = await window.evaluate(() => {
-            return window.__TEST_API__!.isClockRunning();
-        });
-        // After stop, isClockRunning may be false
-        // (depends on implementation — stop might just mute, not stop the clock)
-        expect(typeof running).toBe('boolean');
+        await expect.poll(() => isClockRunning(window)).toBe(true);
     });
 });

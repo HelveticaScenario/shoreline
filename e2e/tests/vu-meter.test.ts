@@ -89,11 +89,18 @@ async function runPatch(
         .toContain(track);
 }
 
-/** Skip the test when the app exposes no test API. */
-async function requireTestApi(window: import('playwright').Page) {
-    await window.waitForTimeout(3000);
-    const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-    test.skip(!hasTestAPI, '__TEST_API__ not available');
+/** The active buffer's text. */
+function editorValue(window: import('playwright').Page) {
+    return window.evaluate(() => window.__TEST_API__!.getEditorValue());
+}
+
+/** Track `key`'s entry in the mixer's outputs. */
+function vuOutput(window: import('playwright').Page, key: string) {
+    return window.evaluate(
+        (k) =>
+            window.__TEST_API__!.getVuOutputs().find((o: any) => o.key === k),
+        key,
+    );
 }
 
 /** Play `lines` with the mixer showing track `track`. */
@@ -102,7 +109,6 @@ async function playPatch(
     lines: string[],
     track: string,
 ) {
-    await requireTestApi(window);
     await runPatch(window, lines, track);
     await window.evaluate(() => {
         window.__TEST_API__!.setMixerVisible(true);
@@ -119,7 +125,6 @@ async function setupClipPatch(window: import('playwright').Page) {
 
 async function setupTwoOutPatch(window: import('playwright').Page) {
     await playPatch(window, TWO_OUT_PATCH.split('\n'), 'bass');
-    await window.waitForTimeout(2000);
 }
 
 test.describe('vu meter panel', () => {
@@ -154,12 +159,8 @@ test.describe('vu meter panel', () => {
         await window
             .locator('.vu-meter[data-vu-key="lead"] .vu-btn-mute')
             .click();
-        await window.waitForTimeout(300);
 
-        const source = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(source).toContain(`_lead: $sine`);
+        await expect.poll(() => editorValue(window)).toContain(`_lead: $sine`);
 
         await expect(
             window.locator('.vu-meter[data-vu-key="lead"]'),
@@ -167,19 +168,16 @@ test.describe('vu meter panel', () => {
 
         // The tap sits before the mute gate, so a muted output keeps
         // metering — that is the feature.
-        await window.waitForTimeout(1000);
-        expect(await rmsFor(window, '__vuTap_lead')).toBeGreaterThan(0.01);
+        await expect
+            .poll(() => rmsFor(window, '__vuTap_lead'))
+            .toBeGreaterThan(0.01);
 
         // Un-mute removes the property again.
         await window
             .locator('.vu-meter[data-vu-key="lead"] .vu-btn-mute')
             .click();
-        await window.waitForTimeout(300);
-        const restored = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(restored).toContain(`lead: $sine`);
-        expect(restored).not.toContain('_lead');
+        await expect.poll(() => editorValue(window)).not.toContain('_lead');
+        expect(await editorValue(window)).toContain(`lead: $sine`);
         await expect(
             window.locator('.vu-meter[data-vu-key="lead"]'),
         ).not.toHaveClass(/vu-meter--suppressed/);
@@ -193,12 +191,10 @@ test.describe('vu meter panel', () => {
         await window
             .locator('.vu-meter[data-vu-key="bass"] .vu-btn-solo')
             .click();
-        await window.waitForTimeout(300);
 
-        const source = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(source).toContain(`S_bass$0m: $saw`);
+        await expect
+            .poll(() => editorValue(window))
+            .toContain(`S_bass$0m: $saw`);
 
         await expect(
             window.locator('.vu-meter[data-vu-key="lead"]'),
@@ -214,14 +210,12 @@ test.describe('vu meter panel', () => {
         await setupTwoOutPatch(window);
         const strip = window.locator('.vu-meter[data-vu-key="lead"]');
         await strip.locator('.vu-btn-mute').click();
-        await window.waitForTimeout(300);
+        await expect.poll(() => editorValue(window)).toContain(`_lead: $sine`);
         await strip.locator('.vu-btn-solo').click();
-        await window.waitForTimeout(300);
 
-        const source = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(source).toContain(`S__lead: $sine`);
+        await expect
+            .poll(() => editorValue(window))
+            .toContain(`S__lead: $sine`);
         await expect(strip).not.toHaveClass(/vu-meter--suppressed/);
         await expect(strip.locator('.vu-btn-mute')).toHaveAttribute(
             'aria-pressed',
@@ -241,17 +235,12 @@ test.describe('vu meter panel', () => {
         await window
             .locator('.vu-meter[data-vu-key="lead"] .vu-btn-mute')
             .click();
-        await window.waitForTimeout(300);
+        await expect.poll(() => editorValue(window)).toContain(`_lead: $sine`);
 
         // Re-run the patch: the edited source recompiles to the same state.
         await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
 
-        const outputs = await window.evaluate(() =>
-            window.__TEST_API__!.getVuOutputs(),
-        );
-        const lead = outputs.find((o: any) => o.key === 'lead');
-        expect(lead.mute).toBe(true);
+        expect((await vuOutput(window, 'lead')).mute).toBe(true);
         await expect(
             window.locator('.vu-meter[data-vu-key="lead"]'),
         ).toHaveClass(/vu-meter--suppressed/);
@@ -268,11 +257,7 @@ test.describe('vu meter panel', () => {
 
         // Code-only gesture: the source gains mute: true...
         await muteButton.click({ modifiers: ['ControlOrMeta'] });
-        await window.waitForTimeout(300);
-        const source = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(source).toContain(`_lead: $sine`);
+        await expect.poll(() => editorValue(window)).toContain(`_lead: $sine`);
 
         // ...but the audio is untouched: the meter stays live and the
         // button's inner (audio) section stays unmuted while the outer
@@ -286,7 +271,6 @@ test.describe('vu meter panel', () => {
         // A patch update compiles the edited source and re-syncs audio to
         // code, clearing the ghost.
         await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
         await expect(
             window.locator('.vu-meter[data-vu-key="lead"]'),
         ).toHaveClass(/vu-meter--suppressed/);
@@ -352,14 +336,10 @@ test.describe('vu meter panel', () => {
         // Two code-only clicks cancel out: the second toggles the ghost
         // back, restoring the source and re-syncing the outer section.
         await muteButton.click({ modifiers: ['ControlOrMeta'] });
-        await window.waitForTimeout(300);
+        await expect(muteButton).toHaveAttribute('data-code-pressed', 'true');
         await muteButton.click({ modifiers: ['ControlOrMeta'] });
-        await window.waitForTimeout(300);
 
-        const source = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(source).not.toContain('_lead');
+        await expect.poll(() => editorValue(window)).not.toContain('_lead');
         await expect(muteButton).toHaveAttribute('aria-pressed', 'false');
         await expect(muteButton).toHaveAttribute('data-code-pressed', 'false');
     });
@@ -379,15 +359,8 @@ test.describe('vu meter panel', () => {
             modifiers: ['ControlOrMeta'],
             position: { x: 20, y: 15 },
         });
-        await window.waitForTimeout(300);
-        const edited = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(edited).toContain('gain:');
-        const outputs = await window.evaluate(() =>
-            window.__TEST_API__!.getVuOutputs(),
-        );
-        expect(outputs.find((o: any) => o.key === 'lead').gain.value).toBe(5);
+        await expect.poll(() => editorValue(window)).toContain('gain:');
+        expect((await vuOutput(window, 'lead')).gain.value).toBe(5);
 
         // Cmd-right-click reverts the source to the audio's unity gain
         // (the property is removed) and drops the ghost.
@@ -396,12 +369,10 @@ test.describe('vu meter panel', () => {
             modifiers: ['ControlOrMeta'],
             position: { x: 20, y: 15 },
         });
-        await window.waitForTimeout(300);
-        const reverted = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
+        await expect.poll(() => editorValue(window)).not.toContain('gain:');
+        expect(await editorValue(window)).toContain(
+            `lead: $sine($hzToV(440))\n`,
         );
-        expect(reverted).not.toContain('gain:');
-        expect(reverted).toContain(`lead: $sine($hzToV(440))\n`);
     });
 
     test('mixer controls still edit the code while the patch is stopped', async ({
@@ -409,20 +380,23 @@ test.describe('vu meter panel', () => {
     }) => {
         await setupTwoOutPatch(window);
         await window.getByRole('button', { name: /Stop/ }).click();
-        await window.waitForTimeout(500);
+        await expect
+            .poll(() =>
+                window.evaluate(() => window.__TEST_API__!.isClockRunning()),
+            )
+            .toBe(false);
 
         await window
             .locator('.vu-meter[data-vu-key="lead"] .vu-btn-mute')
             .click();
+        await expect.poll(() => editorValue(window)).toContain(`_lead: $sine`);
         await window
             .locator('.vu-meter--main .vu-meter-canvas')
             .click({ position: { x: 20, y: 15 } });
-        await window.waitForTimeout(300);
-        const edited = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(edited).toContain(`_lead: $sine`);
-        expect(edited).toMatch(/\$setMainGain\([\d.]+\)/);
+        await expect
+            .poll(() => editorValue(window))
+            .toMatch(/\$setMainGain\([\d.]+\)/);
+        expect(await editorValue(window)).toContain(`_lead: $sine`);
     });
 
     test('the main fader writes $setMainGain into the code', async ({
@@ -432,11 +406,9 @@ test.describe('vu meter panel', () => {
         await window
             .locator('.vu-meter--main .vu-meter-canvas')
             .click({ position: { x: 20, y: 15 } });
-        await window.waitForTimeout(300);
-        const edited = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(edited).toMatch(/\$setMainGain\([\d.]+\)/);
+        await expect
+            .poll(() => editorValue(window))
+            .toMatch(/\$setMainGain\([\d.]+\)/);
     });
 
     test('right-click resets the gain to unity in audio and code', async ({
@@ -451,17 +423,10 @@ test.describe('vu meter panel', () => {
         // Plain click sets both the audio and the source to the clicked
         // position.
         await canvas.click({ position: { x: 20, y: 15 } });
-        await window.waitForTimeout(300);
-        const edited = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(edited).toContain('gain:');
-        let outputs = await window.evaluate(() =>
-            window.__TEST_API__!.getVuOutputs(),
-        );
-        expect(outputs.find((o: any) => o.key === 'lead').gain.value).not.toBe(
-            5,
-        );
+        await expect.poll(() => editorValue(window)).toContain('gain:');
+        await expect
+            .poll(async () => (await vuOutput(window, 'lead')).gain.value)
+            .not.toBe(5);
 
         // Plain right-click resets both back to unity; the source drops
         // the property.
@@ -469,15 +434,10 @@ test.describe('vu meter panel', () => {
             button: 'right',
             position: { x: 20, y: 15 },
         });
-        await window.waitForTimeout(300);
-        const reset = await window.evaluate(() =>
-            window.__TEST_API__!.getEditorValue(),
-        );
-        expect(reset).not.toContain('gain:');
-        outputs = await window.evaluate(() =>
-            window.__TEST_API__!.getVuOutputs(),
-        );
-        expect(outputs.find((o: any) => o.key === 'lead').gain.value).toBe(5);
+        await expect.poll(() => editorValue(window)).not.toContain('gain:');
+        await expect
+            .poll(async () => (await vuOutput(window, 'lead')).gain.value)
+            .toBe(5);
     });
 
     test('the fader writes a .track() again after a reset drops it', async ({
@@ -488,24 +448,21 @@ test.describe('vu meter panel', () => {
             [`lead: $sine($hzToV(440)).track({ gain: 3 })`],
             'lead',
         );
-        await window.waitForTimeout(500);
 
         const canvas = window.locator(
             '.vu-meter[data-vu-key="lead"] .vu-meter-canvas',
         );
         await canvas.click({ button: 'right', position: { x: 20, y: 15 } });
-        await window.waitForTimeout(300);
-        expect(
-            await window.evaluate(() => window.__TEST_API__!.getEditorValue()),
-        ).toBe(`lead: $sine($hzToV(440))`);
+        await expect
+            .poll(() => editorValue(window))
+            .toBe(`lead: $sine($hzToV(440))`);
 
         await canvas.click({ position: { x: 20, y: 15 } });
-        await window.waitForTimeout(300);
-        expect(
-            await window.evaluate(() => window.__TEST_API__!.getEditorValue()),
-        ).toMatch(
-            /^lead: \$sine\(\$hzToV\(440\)\)\.track\(\{ gain: [\d.]+ \}\)$/,
-        );
+        await expect
+            .poll(() => editorValue(window))
+            .toMatch(
+                /^lead: \$sine\(\$hzToV\(440\)\)\.track\(\{ gain: [\d.]+ \}\)$/,
+            );
     });
 
     test('a bus track meters what is sent to it', async ({
@@ -633,7 +590,8 @@ test.describe('vu meter panel', () => {
             .poll(source)
             .toContain(`lead: $sine($hzToV(440)).track({ sends: [fx, 2] })`);
         await expect(dial.locator('.vu-knob-ghost')).toHaveCount(1);
-        await window.waitForTimeout(1000);
+        const lead = await vuOutput(window, 'lead');
+        expect(lead.sends.find((send: any) => send.bus === 'fx').value).toBe(0);
         expect(await rmsFor(window, '__vuTap_fx')).toBeLessThan(0.001);
 
         // Cmd-right-click puts the code back to what is playing.
@@ -707,14 +665,11 @@ test.describe('vu meter panel', () => {
     });
 
     test('placeholder shows when the patch has no outs', async ({ window }) => {
-        await requireTestApi(window);
-
         await openUntitledBuffer(window);
         await window.evaluate(() => {
             window.__TEST_API__!.setEditorValue('$sine($hzToV(440))');
         });
         await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(1500);
         await window.evaluate(() => {
             window.__TEST_API__!.setMixerVisible(true);
         });
@@ -806,7 +761,6 @@ test.describe('vu meter panel', () => {
     test('a clip made while the mixer is closed shows when it opens', async ({
         window,
     }) => {
-        await requireTestApi(window);
         await window.evaluate(() => {
             window.__TEST_API__!.setMixerVisible(false);
         });
@@ -814,11 +768,26 @@ test.describe('vu meter panel', () => {
         await runPatch(
             window,
             [
-                `hot: $saw('c3').mul($pulse('0.0625hz', { width: 0.05 }).range(0.2, 5))`,
+                `const level = $pulse('0.0625hz', { width: 0.05 }).range(0.2, 5).scope()`,
+                `hot: $saw('c3').mul(level)`,
             ],
             'hot',
         );
-        await window.waitForTimeout(1000);
+        // The clip is over once the scope holds only the quiet level.
+        await expect
+            .poll(
+                () =>
+                    window.evaluate(async () => {
+                        const scopes =
+                            await window.__TEST_API__!.getScopeData();
+                        return scopes.some(
+                            ([, , stats]: [unknown, unknown, any]) =>
+                                stats.min > 0.1 && stats.max < 1,
+                        );
+                    }),
+                { timeout: 10_000 },
+            )
+            .toBe(true);
 
         await window.evaluate(() => {
             window.__TEST_API__!.setMixerVisible(true);
@@ -844,7 +813,7 @@ test.describe('vu meter panel', () => {
                 window.evaluate(() => window.__TEST_API__!.isClockRunning()),
             )
             .toBe(false);
-        expect(await barsAreRed(window, 'hot')).toBe(false);
+        await expect.poll(() => barsAreRed(window, 'hot')).toBe(false);
         await expect(readout(window, 'hot')).toHaveAttribute(
             'data-clipped',
             'true',

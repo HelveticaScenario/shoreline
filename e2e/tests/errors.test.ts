@@ -4,102 +4,50 @@
  * Verifies that invalid DSL produces visible errors.
  */
 
+import type { Page } from '@playwright/test';
 import { test, expect, openUntitledBuffer } from '../fixtures';
 
+/** Run `code` in a new buffer and return the run's result. */
+async function run(window: Page, code: string) {
+    await openUntitledBuffer(window);
+    await window.evaluate((c) => window.__TEST_API__!.setEditorValue(c), code);
+    await window.evaluate(() => window.__TEST_API__!.executePatch());
+    return window.evaluate(() => window.__TEST_API__!.getLastPatchResult());
+}
+
 test.describe('error handling', () => {
-    test('syntax error shows error display', async ({ window }) => {
-        await window.waitForTimeout(3000);
+    test('a syntax error fails the run and shows the error display', async ({
+        window,
+    }) => {
+        const result = await run(window, 'this is not valid javascript {{{');
 
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        // Set invalid DSL code (syntax error)
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue(
-                'this is not valid javascript {{{',
-            );
-        });
-
-        // Try to execute
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
-
-        // The error display should become visible or the result should indicate failure
-        const errorVisible = await window
-            .locator('.error-display')
-            .isVisible()
-            .catch(() => false);
-        const result = await window.evaluate(() =>
-            window.__TEST_API__!.getLastPatchResult(),
-        );
-
-        // Either the UI shows an error, or the result indicates failure
-        const hasError = errorVisible || (result && !result.success);
-        expect(hasError).toBe(true);
+        expect(result.success).toBe(false);
+        await expect(window.locator('.error-display')).toBeVisible();
     });
 
-    test('unknown module type shows error', async ({ window }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        // Use a nonexistent module function
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue(
-                'out: $nonexistentModule($hzToV(440))',
-            );
-        });
-
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
-
-        const result = await window.evaluate(() =>
-            window.__TEST_API__!.getLastPatchResult(),
+    test('an unknown module fails the run', async ({ window }) => {
+        const result = await run(
+            window,
+            'out: $nonexistentModule($hzToV(440))',
         );
 
-        // Should fail since the module doesn't exist
-        if (result) {
-            expect(result.success).toBe(false);
-        }
+        expect(result.success).toBe(false);
+        expect(result.errorMessage).toContain('$nonexistentModule');
     });
 
-    test('error message contains useful info', async ({ window }) => {
-        await window.waitForTimeout(3000);
-
-        const hasTestAPI = await window.evaluate(() => !!window.__TEST_API__);
-        test.skip(!hasTestAPI, '__TEST_API__ not available');
-
-        await openUntitledBuffer(window);
-
-        await window.evaluate(() => {
-            window.__TEST_API__!.setEditorValue(
-                'throw new Error("test error message")',
-            );
-        });
-
-        await window.evaluate(() => window.__TEST_API__!.executePatch());
-        await window.waitForTimeout(2000);
-
-        const result = await window.evaluate(() =>
-            window.__TEST_API__!.getLastPatchResult(),
+    test('a thrown error reaches the error message', async ({ window }) => {
+        const result = await run(
+            window,
+            'throw new Error("test error message")',
         );
 
-        if (result && result.errorMessage) {
-            expect(result.errorMessage).toContain('test error message');
-        }
+        expect(result.success).toBe(false);
+        expect(result.errorMessage).toContain('test error message');
     });
 });
 
 test.describe('error banner line numbers', () => {
-    const runAndReadBanner = async (
-        window: import('@playwright/test').Page,
-        source: string,
-    ) => {
+    const runAndReadBanner = async (window: Page, source: string) => {
         await openUntitledBuffer(window);
         await window.evaluate((code) => {
             window.__TEST_API__!.setEditorValue(code);

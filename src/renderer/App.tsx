@@ -262,7 +262,7 @@ function App() {
         openModuleProfile: () => setIsModuleProfileOpen(true),
         setMixerVisible: (visible) =>
             bottomPanel.show(visible ? 'mixer' : null),
-        submit: () => void patch.submit(),
+        submit: () => patch.submit(),
     });
 
     const fileName = (buffer: EditorBuffer) =>

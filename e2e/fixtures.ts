@@ -7,7 +7,7 @@
  * Requirements:
  *   - The Vite main/preload bundles must exist (.vite/build). Run `pnpm start`
  *     once before running E2E.
- *   - Set E2E_TEST=1 env var so the renderer exposes window.__TEST_API__.
+ *   - Every test starts with window.__TEST_API__ installed.
  */
 
 import { test as base, type Locator, type Page } from '@playwright/test';
@@ -106,8 +106,17 @@ export const test = base.extend<TestFixtures>({
         // override was installed).
         await window.reload();
         await window.waitForLoadState('domcontentloaded');
-        // Give React time to mount and render the UI
-        await window.waitForLoadState('networkidle');
+        // The app is ready once React installs the test API and the keymap
+        // takes keys. A run whose app never installs the test API fails here
+        // rather than skipping tests.
+        await window.waitForFunction(
+            () =>
+                window.__TEST_API__?.getCommandBinding(
+                    'shoreline.openSettings',
+                ) !== undefined,
+            undefined,
+            { timeout: 30_000 },
+        );
         await provide(window);
     },
 });

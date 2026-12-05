@@ -181,19 +181,22 @@ test.describe('release notes', () => {
         electronApp,
         window,
     }) => {
-        await window.waitForTimeout(1500);
-        await expect(window.locator('.release-notes-panel')).toHaveCount(0);
-
         const userData = await electronApp.evaluate(({ app }) =>
             app.getPath('userData'),
         );
         const version = await electronApp.evaluate(({ app }) =>
             app.getVersion(),
         );
-        const config = JSON.parse(
-            fs.readFileSync(path.join(userData, 'config.json'), 'utf8'),
-        );
-        expect(config.lastSeenVersion).toBe(version);
+        const configPath = path.join(userData, 'config.json');
+        await expect
+            .poll(
+                () =>
+                    fs.existsSync(configPath) &&
+                    JSON.parse(fs.readFileSync(configPath, 'utf8'))
+                        .lastSeenVersion,
+            )
+            .toBe(version);
+        await expect(window.locator('.release-notes-panel')).toHaveCount(0);
     });
 
     test('an update shows the notes of every newer release', async ({
