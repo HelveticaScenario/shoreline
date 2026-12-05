@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
     BUILTIN_IRS,
     BUILTIN_PREFIX,
+    BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
 } from './builtinAssets';
 import { BUILTIN_DX7_VOICES } from './builtinDx7';
@@ -28,6 +29,12 @@ describe('built-in assets', () => {
     it('lists exactly the bundled wavetables', () => {
         expect(BUILTIN_WAVETABLES.map((a) => a.path).sort()).toEqual(
             bundled(join(builtinDir, 'tables'), '.wav').sort(),
+        );
+    });
+
+    it('lists exactly the bundled samples', () => {
+        expect(BUILTIN_SAMPLES.map((a) => a.path).sort()).toEqual(
+            bundled(join(builtinDir, 'wavs'), '.wav').sort(),
         );
     });
 

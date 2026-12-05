@@ -1,0 +1,318 @@
+// @vitest-environment jsdom
+
+import { act, createElement } from 'react';
+import type { editor } from 'monaco-editor';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { mount } from '../../../__tests__/mount';
+
+const { setModuleParam } = vi.hoisted(() => ({ setModuleParam: vi.fn() }));
+vi.mock('../../../electronAPI', () => ({
+    default: { synthesizer: { setModuleParam } },
+}));
+
+import { realTextModel } from '../../__tests__/realTextModel';
+import {
+    checkLiteralDrag,
+    DRAG_STEPS,
+    parse,
+} from '../../__tests__/dragChecks';
+import { NO_PATCH_UI, type RunningPatchUi } from '../../patchUi';
+import { useControlActions, useControlViews } from '../useControls';
+import { CODE_STYLE } from '../../../../lang/edits/__tests__/codeStyle';
+
+const SOURCE = `$slider('cutoff', 0.5, 0, 1)
+$slider('pitch', "440hz", "100hz", "2000hz")
+$toggleBtn('on', false)
+$cGroup('filter', { collapsed: false })
+`;
+
+/** The running patch's controls: `cutoff`, `on` and `hit`. */
+const RUNNING = {
+    ...NO_PATCH_UI,
+    buttonDefs: [
+        {
+            group: [],
+            label: 'on',
+            mode: 'toggle',
+            moduleId: 'on-1',
+            value: false,
+        },
+        {
+            group: [],
+            label: 'hit',
+            mode: 'gate',
+            moduleId: 'hit-1',
+            value: false,
+        },
+    ],
+    sliderDefs: [
+        {
+            group: [],
+            label: 'cutoff',
+            max: 1,
+            min: 0,
+            moduleId: 'slider-1',
+            unit: 'number',
+            value: 0.5,
+        },
+    ],
+    sourceId: 'a',
+} as unknown as RunningPatchUi;
+
+/** A panel over `source`, its views following every edit of the model. */
+function panelOn(source: string, patchUi: RunningPatchUi = NO_PATCH_UI) {
+    const document = realTextModel(source);
+    const { model } = document;
+    const onUse = vi.fn();
+    const inEditor: unknown[] = [];
+    /** The values the panel's running controls are given. */
+    const running: [string, number | boolean][] = [];
+    const shown = {} as ReturnType<typeof useControlViews> &
+        ReturnType<typeof useControlActions>;
+    function Panel({ bufferId, code }: { bufferId: string; code: string }) {
+        const controls = useControlViews(bufferId, code, patchUi);
+        const actions = useControlActions({
+            codeStyle: CODE_STYLE,
+            editorInstance: {
+                focus: () => void inEditor.push('focus'),
+                getModel: () => model,
+                revealPositionInCenterIfOutsideViewport: () => {},
+                setPosition: (position: unknown) =>
+                    void inEditor.push(position),
+                trigger: (_source: string, id: string) =>
+                    void inEditor.push(id),
+            } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+            onUse,
+            setButtonValue: (id, value) => void running.push([id, value]),
+            setSliderValue: (id, value) => void running.push([id, value]),
+            views: controls.views,
+        });
+        Object.assign(shown, controls, actions);
+        return null;
+    }
+    const render = (bufferId: string, code: string) =>
+        mount(createElement(Panel, { bufferId, code }));
+    render('a', source);
+    model.onDidChangeContent(() => render('a', model.getValue()));
+    const slider = (label: string) =>
+        shown.views.sliders.find((s) => s.label === label)!;
+    const button = (label: string) =>
+        shown.views.buttons.find((b) => b.label === label)!;
+    return {
+        ...document,
+        button,
+        inEditor,
+        onUse,
+        render,
+        running,
+        shown,
+        slider,
+    };
+}
+
+const rest = (ms: number) =>
+    act(() => {
+        vi.advanceTimersByTime(ms);
+    });
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    setModuleParam.mockReset();
+    parse.mockClear();
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+});
+
+describe('reading the controls', () => {
+    test('waits until the code has rested for 50 ms', () => {
+        const { shown, text, type } = panelOn(SOURCE);
+        type(0, "$slider('new', 1, 0, 2)\n");
+        rest(30);
+        type(text().length, ' ');
+        rest(49);
+        expect(shown.views.sliders).toHaveLength(2);
+        rest(1);
+        expect(shown.views.sliders).toHaveLength(3);
+    });
+
+    test('keeps their places in the code as it is typed', () => {
+        const { shown, type } = panelOn(SOURCE);
+        parse.mockClear();
+        type(0, '// a comment\n');
+        expect(shown.views.sliders[0].callStart).toBe(13);
+        expect(parse).not.toHaveBeenCalled();
+    });
+
+    test('is done at once when another buffer is shown', () => {
+        const { render, shown } = panelOn(SOURCE);
+        render('a', `$slider('new', 1, 0, 2)\n${SOURCE}`);
+        render('b', '$btn("hit")');
+        expect(shown.views.buttons).toHaveLength(1);
+        expect(shown.bindBuffer('a').sliders).toHaveLength(3);
+        expect(shown.bindBuffer('b').buttons).toHaveLength(1);
+    });
+});
+
+describe('dragging a slider', () => {
+    test('moves only its value, in the code, the engine and the panel', () => {
+        const { onUse, running, shown, slider, ...document } = panelOn(
+            SOURCE,
+            RUNNING,
+        );
+        const valueAt = (i: number) => 0.51 + i / 100;
+        const change = (i: number, phase: 'commit' | 'move') =>
+            shown.changeSlider(slider('cutoff').callStart, valueAt(i), phase);
+        checkLiteralDrag(
+            document,
+            (i) => {
+                change(i, 'move');
+                expect(slider('cutoff').value).toBe(valueAt(i));
+                rest(16);
+            },
+            (i) => SOURCE.replace('0.5', `${valueAt(i)}`),
+            () => change(DRAG_STEPS - 1, 'commit'),
+        );
+        expect(setModuleParam).toHaveBeenCalledTimes(DRAG_STEPS + 1);
+        expect(running.at(-1)).toEqual(['slider-1', 0.55]);
+        expect(onUse).toHaveBeenCalled();
+    });
+
+    test('of another slider, or a second time, is another undo step', () => {
+        const { shown, slider, text, undo } = panelOn(SOURCE);
+        const change = (label: string, value: number) =>
+            shown.changeSlider(slider(label).callStart, value, 'move');
+        change('cutoff', 0.6);
+        change('pitch', 1);
+        const pitched = text();
+        change('cutoff', 0.7);
+        undo();
+        expect(text()).toBe(pitched);
+        undo();
+        expect(text()).toBe(SOURCE.replace('0.5', '0.6'));
+        undo();
+        expect(text()).toBe(SOURCE);
+    });
+
+    test('after a release is another undo step', () => {
+        const { shown, slider, text, undo } = panelOn(SOURCE);
+        for (const value of [0.6, 0.7]) {
+            const { callStart } = slider('cutoff');
+            shown.changeSlider(callStart, value, 'move');
+            shown.changeSlider(callStart, value, 'commit');
+        }
+        undo();
+        expect(text()).toBe(SOURCE.replace('0.5', '0.6'));
+        undo();
+        expect(text()).toBe(SOURCE);
+    });
+});
+
+describe('a drag whose slider leaves the code', () => {
+    const B = "$slider('b', 5, 0, 10)";
+    const running = (label: string, value: number) => ({
+        group: [],
+        label,
+        max: 10,
+        min: 0,
+        moduleId: `slider-${label}`,
+        unit: 'number',
+        value,
+    });
+
+    test('moves no other slider, in the code or the engine', () => {
+        let callOfB = 0;
+        const { model, shown, slider, text, type, undo } = panelOn(B, {
+            ...NO_PATCH_UI,
+            // Where each running slider's call is in the code.
+            controlAnchors: {
+                offsetOf: (moduleId: string) =>
+                    moduleId === 'slider-b' ? callOfB : 0,
+            },
+            sliderDefs: [running('a', 1), running('b', 5)],
+            sourceId: 'a',
+        } as unknown as RunningPatchUi);
+        model.pushStackElement();
+        callOfB = 23;
+        type(0, "$slider('a', 1, 0, 10)\n");
+        model.pushStackElement();
+        rest(50);
+        for (const value of [2, 3]) {
+            shown.changeSlider(slider('a').callStart, value, 'move');
+            rest(16);
+        }
+        undo();
+        callOfB = 0;
+        undo();
+        expect(text()).toBe(B);
+        setModuleParam.mockClear();
+        for (const value of [3.5, 4, 4.5, 4.8, 4.9]) {
+            const dragged = slider('a');
+            if (dragged) {
+                shown.changeSlider(dragged.callStart, value, 'move');
+            }
+            rest(16);
+        }
+        expect(text()).toBe(B);
+        expect(setModuleParam).not.toHaveBeenCalled();
+        expect(shown.views.sliders.map(({ label }) => label)).toEqual(['b']);
+    });
+
+    test('goes on when other edits replace what is around it', () => {
+        const source = `$slider('a', 1, 0, 10)\n${B}\n$sine('c4')\n`;
+        const { model, render, shown, slider, text } = panelOn(source);
+        shown.changeSlider(slider('b').callStart, 6, 'move');
+        const edited = text()
+            .replace("$slider('a'", "/* a */ $slider('a'")
+            .replace('c4', 'c5');
+        model.setValue(edited);
+        render('a', edited);
+        shown.changeSlider(slider('b').callStart, 7, 'move');
+        expect(text()).toBe(edited.replace('6, 0', '7, 0'));
+    });
+});
+
+test('a toggle click and a group click are one undo step each', () => {
+    const { shown, text, undo } = panelOn(SOURCE);
+    shown.changeButton(shown.views.buttons[0].callStart, true);
+    const toggled = SOURCE.replace("'on', false", "'on', true");
+    expect(text()).toBe(toggled);
+    shown.toggleGroup(shown.groups[0], true);
+    expect(text()).toBe(toggled.replace('collapsed: false', 'collapsed: true'));
+    undo();
+    expect(text()).toBe(toggled);
+    undo();
+    expect(text()).toBe(SOURCE);
+});
+
+test('undo and redo run in the editor, with its focus', () => {
+    const { inEditor, shown } = panelOn(SOURCE);
+    shown.runHistory('undo');
+    shown.runHistory('redo');
+    expect(inEditor).toEqual(['focus', 'undo', 'focus', 'redo']);
+});
+
+test('a toggle click gives the running toggle its new state', () => {
+    const { button, running, shown } = panelOn(SOURCE, RUNNING);
+    shown.changeButton(button('on').callStart, true);
+    expect(running).toEqual([['on-1', true]]);
+});
+
+test('pressing and releasing a gate counts as one use', () => {
+    const source = `${SOURCE}$btn('hit')\n`;
+    const { button, onUse, running, shown } = panelOn(source, RUNNING);
+    shown.changeButton(button('hit').callStart, true);
+    shown.changeButton(button('hit').callStart, false);
+    expect(onUse).toHaveBeenCalledOnce();
+    expect(running).toEqual([
+        ['hit-1', true],
+        ['hit-1', false],
+    ]);
+});
+
+test('jumping to a control puts the caret at its call, with the focus', () => {
+    const { inEditor, shown, slider } = panelOn(SOURCE);
+    shown.jumpTo(slider('pitch').callStart);
+    expect(inEditor).toEqual([{ column: 1, lineNumber: 2 }, 'focus']);
+});

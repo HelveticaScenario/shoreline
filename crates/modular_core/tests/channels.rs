@@ -3,11 +3,13 @@
 //! port stores lane `l` side `c` at `l * channels + c`.
 
 use modular_core::Patch;
-use modular_core::dsp::{get_constructors, get_params_deserializers, schema};
-use modular_core::params::DeserializedParams;
+use modular_core::dsp::{get_constructors, schema};
 use modular_core::patch::Settlement;
 use modular_core::types::{ProcessingMode, SameIds};
 use serde_json::{Value, json};
+
+mod common;
+use common::deserialize;
 
 const SAMPLE_RATE: f32 = 48000.0;
 
@@ -29,27 +31,13 @@ fn build_settled(modules: &[(&str, &str, Value)]) -> Result<(Patch, Settlement),
 /// `modules` constructed but not yet connected, as a patch update builds
 /// them before carrying state over.
 fn insert(modules: &[(&str, &str, Value)]) -> Result<(Patch, Settlement), String> {
-    let deserializers = get_params_deserializers();
-    let mut patch = Patch::new();
-    let settlement = patch.insert_modules(
+    common::insert(
         modules.iter().map(|(id, module_type, params)| {
-            let cached = deserializers[*module_type](params.clone()).unwrap();
-            (
-                id.to_string(),
-                module_type.to_string(),
-                DeserializedParams {
-                    params: cached.params,
-                    lane_count: cached.lane_count,
-                    f64_inputs: false,
-                    channels: 1,
-                },
-                ProcessingMode::Sample,
-            )
+            (*id, *module_type, params.clone(), ProcessingMode::Sample)
         }),
         SAMPLE_RATE,
         1,
-    )?;
-    Ok((patch, settlement))
+    )
 }
 
 fn default_port(module_type: &str) -> String {
@@ -134,16 +122,8 @@ fn a_module_rebuilt_on_its_own_keeps_its_settled_channels() {
         ),
     ])
     .unwrap();
-    let cached =
-        get_params_deserializers()["$add"](json!({ "input": cable("st", 0), "offset": 20.0 }))
-            .unwrap();
-    let mut params = DeserializedParams {
-        params: cached.params,
-        lane_count: cached.lane_count,
-        f64_inputs: false,
-        channels: 1,
-    };
-    let mode = settlement.prepare_rebuilt("sum", &mut params).unwrap();
+    let mut params = deserialize("$add", json!({ "input": cable("st", 0), "offset": 20.0 }));
+    let mode = modular_core::prepare_rebuilt(&settlement, "sum", &mut params).unwrap();
     assert_eq!(mode, ProcessingMode::Sample);
     let rebuilt = get_constructors()["$add"]("sum", SAMPLE_RATE, params, 1, mode).unwrap();
     settlement.settle_rebuilt("sum", rebuilt.as_ref());

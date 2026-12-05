@@ -15,6 +15,8 @@ let target: (() => WebContents | null) | null = null;
 let latest: VideoShaderUpdate = { shader: null, updateId: 0 };
 /** The shader of the latest update the engine reported applying: the one the renderer draws. */
 let live: CompiledVideoShader | null = null;
+/** The update id of `live`. */
+let liveUpdateId = 0;
 /** The latest update id the engine reported applying. */
 let lastApplied = 0;
 let tapSource: TapSource | null = null;
@@ -77,8 +79,15 @@ function neededTaps(...shaders: (CompiledVideoShader | null)[]): Set<number> {
 function track(applied: number): void {
     if (applied >= latest.updateId || applied < lastApplied) {
         live = latest.shader;
+        liveUpdateId = latest.updateId;
     }
     lastApplied = applied;
+}
+
+/** Whether `updateId` belongs to the video shader currently live on the engine. */
+export function isLiveVideoUpdate(updateId: number, applied: number): boolean {
+    track(applied);
+    return updateId === liveUpdateId;
 }
 
 /**

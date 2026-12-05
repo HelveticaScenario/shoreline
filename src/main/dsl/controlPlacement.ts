@@ -1,36 +1,25 @@
-import { parseDsl } from '../../shared/dsl/ast/parse';
-import { callSiteKey } from '../../shared/dsl/ast/position';
-import { findControlCalls } from '../../shared/dsl/controlCalls';
+import type { PatchLocation, RunTable } from '@shoreline/lang';
 
 /**
- * Reject any control or group the static scan does not place where
- * evaluation put it. The control panel builds its controls and groups from
- * the source, so one whose group argument it cannot resolve — a group
- * passed as a parameter or held in a `let` — or one made through an aliased
- * factory would be missing from the panel, and one it resolves differently
- * would show in the wrong group.
+ * Reject any control or group that the Control panel, which reads the patch's
+ * text alone, does not place where the run put it.
  */
 export function assertControlsPlaced(
-    source: string,
+    placements: RunTable['controls'],
     controls: Array<{
         label: string;
         group: string[];
-        sourceLocation?: { line: number; column: number };
+        sourceLocation?: PatchLocation;
     }>,
 ): void {
-    const file = parseDsl(source);
-    // Keys in V8 call-site coordinates, matching captured source locations.
     const placed = new Map(
-        findControlCalls(file).map(
-            ({ name, group }) =>
-                [callSiteKey(file, name.getStart(file)), group] as const,
-        ),
+        placements.map(({ anchor, group }) => [anchor, group]),
     );
     for (const { label, group, sourceLocation: loc } of controls) {
         if (!loc) {
             continue;
         }
-        const scanned = placed.get(`${loc.line}:${loc.column}`);
+        const scanned = placed.get(loc.offset);
         if (!scanned) {
             throw new Error(
                 `Control "${label}" at line ${loc.line} must be created by a direct $slider/$btn/$toggleBtn/$cGroup call whose group, if given, is a $cGroup(...) call or a const bound to one ($cGroup params written as an object literal), so the Control panel can place it`,

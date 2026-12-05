@@ -107,6 +107,23 @@ export const BUILTIN_WAVETABLES: readonly BuiltinWavetable[] = MI_TABLES.map(
     }),
 );
 
+/** A bundled sample, documented on the Docs panel's Built-ins page. */
+export interface BuiltinSample {
+    /** The path a patch writes, starting with `builtin/`. */
+    path: string;
+    /** What the recording is and how it divides. */
+    description: string;
+}
+
+/** Every bundled sample WAV, for `$sampler` and the granular modules. */
+export const BUILTIN_SAMPLES: readonly BuiltinSample[] = [
+    {
+        path: `${BUILTIN_PREFIX}wavs/amen.wav`,
+        description:
+            'The Amen break: four bars of drums at about 137.5 BPM, sixteen beats in all.',
+    },
+];
+
 /** A bundled impulse response, documented on the Docs panel's Built-ins page. */
 export interface BuiltinIr {
     /** The path a patch writes, starting with `builtin/`. */
@@ -226,5 +243,6 @@ export const BUILTIN_IRS: readonly BuiltinIr[] = IRS.map(
 /** The path of every bundled WAV. */
 export const BUILTIN_WAV_PATHS: readonly string[] = [
     ...BUILTIN_WAVETABLES,
+    ...BUILTIN_SAMPLES,
     ...BUILTIN_IRS,
 ].map((asset) => asset.path);

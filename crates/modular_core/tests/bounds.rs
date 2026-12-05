@@ -5,10 +5,11 @@
 use modular_core::Patch;
 use modular_core::bounds::{Bounds, Settled};
 use modular_core::dsp::get_params_deserializers;
-use modular_core::params::DeserializedParams;
 use modular_core::patch::Settlement;
 use modular_core::types::{ProcessingMode, SameIds};
 use serde_json::{Value, json};
+
+mod common;
 
 const SAMPLE_RATE: f32 = 48_000.0;
 const BLOCK_SIZE: usize = 64;
@@ -47,28 +48,14 @@ fn with_readers(
 
 /// `modules` as given, with what building them settled.
 fn build_settled(modules: &[(String, &str, Value, ProcessingMode)]) -> (Patch, Settlement) {
-    let deserializers = get_params_deserializers();
-    let mut patch = Patch::new();
-    let settlement = patch
-        .insert_modules(
-            modules.iter().map(|(id, module_type, params, mode)| {
-                let cached = deserializers[*module_type](params.clone()).unwrap();
-                (
-                    id.to_string(),
-                    module_type.to_string(),
-                    DeserializedParams {
-                        params: cached.params,
-                        lane_count: cached.lane_count,
-                        f64_inputs: false,
-                        channels: 1,
-                    },
-                    *mode,
-                )
-            }),
-            SAMPLE_RATE,
-            BLOCK_SIZE,
-        )
-        .unwrap();
+    let (patch, settlement) = common::insert(
+        modules.iter().map(|(id, module_type, params, mode)| {
+            (id.as_str(), *module_type, params.clone(), *mode)
+        }),
+        SAMPLE_RATE,
+        BLOCK_SIZE,
+    )
+    .unwrap();
     patch.connect_all();
     (patch, settlement)
 }

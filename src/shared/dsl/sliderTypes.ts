@@ -1,3 +1,4 @@
+import type { PatchLocation } from '@shoreline/lang';
 import type { SliderUnit } from './sliderUnits';
 
 /**
@@ -21,7 +22,6 @@ export interface SliderDefinition {
     max: number;
     /** Unit the slider was written in */
     unit: SliderUnit;
-    /** Call site of the `$slider(...)` call, as captured by V8: 1-based, with
-     *  line-1 columns shifted by FIRST_LINE_COLUMN_OFFSET. */
-    sourceLocation?: { line: number; column: number };
+    /** Call site of the `$slider(...)` call in the patch. */
+    sourceLocation?: PatchLocation;
 }

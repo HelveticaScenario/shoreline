@@ -33,7 +33,6 @@ export function useCodeDecorations({
         return startModuleStatePolling({
             getModel: () => monaco.editor.getModel(uri),
             getModuleStates: fetchModuleStates,
-            monaco,
         });
     }, [monaco, runningBufferId]);
 

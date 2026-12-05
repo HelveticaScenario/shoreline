@@ -4,6 +4,7 @@
  * in a built patch, however the bus reached it: a `$bus()` held in a const,
  * passed through a helper or an array, or driving the track's gain or pan.
  */
+import type { PatchLocation } from '@shoreline/lang';
 import { isCableRef } from '../patchSimilarityRemap';
 
 interface BuiltModule {
@@ -16,7 +17,7 @@ export interface FeedbackTrack {
     /** The module whose output is the track's signal after pan and gain. */
     tapId: string;
     isBus: boolean;
-    sourceLocation?: { line: number; column: number };
+    sourceLocation?: PatchLocation;
 }
 
 export interface FeedbackBus {

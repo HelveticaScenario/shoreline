@@ -13,23 +13,23 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use modular_core::Patch;
-pub use modular_core::bounds::Bounds;
+pub(crate) use modular_core::bounds::Bounds;
 use modular_core::dsp::{get_params_deserializers, schema};
 use modular_core::params::DeserializedParams;
 use modular_core::types::{ProcessingMode, SameIds, SampleBuffer, WavData};
 use serde_json::{Value, json};
 
-pub const SAMPLE_RATE: f32 = 48000.0;
-pub const BLOCK_SIZE: usize = 64;
-pub const LANES: usize = 4;
-pub const BLOCKS: usize = 4;
+pub(crate) const SAMPLE_RATE: f32 = 48000.0;
+pub(crate) const BLOCK_SIZE: usize = 64;
+pub(crate) const LANES: usize = 4;
+pub(crate) const BLOCKS: usize = 4;
 
-pub fn cable(module: &str, lane: usize) -> Value {
+pub(crate) fn cable(module: &str, lane: usize) -> Value {
     json!({ "type": "cable", "module": module, "port": "output", "lane": lane })
 }
 
 /// The output `module_type` gives when read as a signal itself.
-pub fn default_port(module_type: &str) -> String {
+pub(crate) fn default_port(module_type: &str) -> String {
     let outputs = schema()
         .into_iter()
         .find(|s| s.name == module_type)
@@ -39,7 +39,7 @@ pub fn default_port(module_type: &str) -> String {
     outputs[default].name.clone()
 }
 
-pub fn poly_cable(module: &str, lanes: usize) -> Value {
+pub(crate) fn poly_cable(module: &str, lanes: usize) -> Value {
     Value::Array((0..lanes).map(|lane| cable(module, lane)).collect())
 }
 
@@ -47,7 +47,7 @@ pub fn poly_cable(module: &str, lanes: usize) -> Value {
 /// `dut`, a `module_type` with `params`, and `reader` maps `dut` from its own
 /// range, so `dut` stores its bounds when it has any. The wav `table` holds
 /// [`wavetable`].
-pub fn build(
+pub(crate) fn build(
     src_mode: ProcessingMode,
     dut_mode: ProcessingMode,
     module_type: &str,
@@ -78,7 +78,7 @@ pub fn build(
 
 /// A connected patch of `(id, module_type, params, mode)` modules, with each
 /// `(path, wav)` loaded and prepared before connecting.
-pub fn assemble<'a>(
+pub(crate) fn assemble<'a>(
     modules: impl IntoIterator<Item = (&'a str, &'a str, Value, ProcessingMode)>,
     wavs: impl IntoIterator<Item = (&'a str, Arc<WavData>)>,
 ) -> Patch {
@@ -88,33 +88,33 @@ pub fn assemble<'a>(
 /// [`assemble`], with its connections settled as the engine settles them
 /// when `taps` is set: only the outputs a cable or one of `taps` reads are
 /// connected.
-pub fn assemble_settled<'a>(
+pub(crate) fn assemble_settled<'a>(
     modules: impl IntoIterator<Item = (&'a str, &'a str, Value, ProcessingMode)>,
     wavs: impl IntoIterator<Item = (&'a str, Arc<WavData>)>,
     taps: Option<&[(&str, &str)]>,
 ) -> Patch {
     let deserializers = get_params_deserializers();
     let mut patch = Patch::new();
-    let mut settlement = patch
-        .insert_modules(
-            modules.into_iter().map(|(id, module_type, params, mode)| {
-                let cached = deserializers[module_type](params).unwrap();
-                (
-                    id.to_string(),
-                    module_type.to_string(),
-                    DeserializedParams {
-                        params: cached.params,
-                        lane_count: cached.lane_count,
-                        f64_inputs: false,
-                        channels: 1,
-                    },
-                    mode,
-                )
-            }),
-            SAMPLE_RATE,
-            BLOCK_SIZE,
-        )
-        .unwrap();
+    let mut settlement = modular_core::insert_modules(
+        &mut patch,
+        modules.into_iter().map(|(id, module_type, params, mode)| {
+            let cached = deserializers[module_type](params).unwrap();
+            (
+                id.to_string(),
+                module_type.to_string(),
+                DeserializedParams {
+                    params: cached.params,
+                    lane_count: cached.lane_count,
+                    f64_inputs: false,
+                    channels: 1,
+                },
+                mode,
+            )
+        }),
+        SAMPLE_RATE,
+        BLOCK_SIZE,
+    )
+    .unwrap();
     if let Some(taps) = taps {
         patch.settle_connections(&mut settlement, taps.iter().copied());
     }
@@ -129,7 +129,7 @@ pub fn assemble_settled<'a>(
 }
 
 /// A 16-frame wavetable of 256-sample cycles, each frame brighter than the last.
-pub fn wavetable() -> Arc<WavData> {
+pub(crate) fn wavetable() -> Arc<WavData> {
     const SIZE: usize = 256;
     let samples = (0..16)
         .flat_map(|frame| {
@@ -161,13 +161,13 @@ fn render_block(patch: &Patch, steps: &[usize]) {
 
 /// Render `BLOCKS` blocks through `steps`. Returns `(dut, src, lfo)` samples,
 /// slot major then lane.
-pub fn render(patch: &Patch, steps: &[usize]) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+pub(crate) fn render(patch: &Patch, steps: &[usize]) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let (dut, src, lfo, _) = render_with_bounds(patch, steps);
     (dut, src, lfo)
 }
 
 /// [`render`], with `dut`'s bounds beside its samples.
-pub fn render_with_bounds(
+pub(crate) fn render_with_bounds(
     patch: &Patch,
     steps: &[usize],
 ) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<Bounds>) {
@@ -191,12 +191,12 @@ pub fn render_with_bounds(
 }
 
 /// `value` repeated for every rendered sample.
-pub fn constant(value: f32) -> Vec<f32> {
+pub(crate) fn constant(value: f32) -> Vec<f32> {
     vec![value; BLOCKS * BLOCK_SIZE * LANES]
 }
 
 /// `f(src, lfo)` per sample, silencing non-finite results like every output.
-pub fn elementwise(src: &[f32], lfo: &[f32], f: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+pub(crate) fn elementwise(src: &[f32], lfo: &[f32], f: impl Fn(f32, f32) -> f32) -> Vec<f32> {
     src.iter()
         .zip(lfo)
         .map(|(&x, &y)| f(x, y))
@@ -208,7 +208,7 @@ const STEP_PATTERNS: [&[usize]; 2] = [&[BLOCK_SIZE], &[1, 10, 11, 40, BLOCK_SIZE
 
 /// Every sample of `dut` under each processing mode and step pattern, checked
 /// against `reference(src, lfo)`.
-pub fn check_module(
+pub(crate) fn check_module(
     module_type: &str,
     params: Value,
     reference: impl Fn(&[f32], &[f32]) -> Vec<f32>,
@@ -233,7 +233,7 @@ pub fn check_module(
 
 /// Every sample of `dut` under each processing mode and step pattern matches
 /// the per-sample `update` path (`dut` in Sample mode).
-pub fn check_paths_agree(module_type: &str, params: Value) {
+pub(crate) fn check_paths_agree(module_type: &str, params: Value) {
     let reference = build(
         ProcessingMode::Block,
         ProcessingMode::Sample,
@@ -263,13 +263,13 @@ pub fn check_paths_agree(module_type: &str, params: Value) {
 
 /// `dut`'s bounds over `BLOCKS` blocks rendered through `steps`, slot major
 /// then lane, read as [`render`] reads values.
-pub fn render_bounds(patch: &Patch, steps: &[usize]) -> Vec<Bounds> {
+pub(crate) fn render_bounds(patch: &Patch, steps: &[usize]) -> Vec<Bounds> {
     render_with_bounds(patch, steps).3
 }
 
 /// `dut`'s bounds under each processing mode and step pattern match the
 /// per-sample `update` path's, and are bounded. Returns them.
-pub fn check_bounds_agree(module_type: &str, params: Value) -> Vec<Bounds> {
+pub(crate) fn check_bounds_agree(module_type: &str, params: Value) -> Vec<Bounds> {
     let reference = build(
         ProcessingMode::Block,
         ProcessingMode::Sample,
@@ -302,7 +302,7 @@ pub fn check_bounds_agree(module_type: &str, params: Value) -> Vec<Bounds> {
 /// audio thread swaps patches, then rendered on: the block path matches the
 /// per-sample path, samples and bounds, before, through and after any glide
 /// the swap starts.
-pub fn check_swap_agrees(module_type: &str, before: Value, after: Value) {
+pub(crate) fn check_swap_agrees(module_type: &str, before: Value, after: Value) {
     let run = |dut_mode: ProcessingMode, steps: &[usize]| {
         let old = build(ProcessingMode::Block, dut_mode, module_type, before.clone());
         let (mut out, _, _, mut bounds) = render_with_bounds(&old, steps);
@@ -380,7 +380,7 @@ fn render_ports(patch: &Patch, steps: &[usize], ports: &[&str]) -> Vec<Vec<f32>>
 /// connects the rest. An
 /// output connected by the swap rejoins the always-connected render: it is
 /// within `tolerance` of it from `settle` samples after the swap.
-pub fn check_connections_agree(
+pub(crate) fn check_connections_agree(
     module_type: &str,
     params: Value,
     ports: &[&str],
@@ -439,7 +439,7 @@ thread_local! {
 /// [`allocations_while_rendering`]; other threads (parallel tests) are not
 /// counted. A test binary opts in with
 /// `#[global_allocator] static GLOBAL: CountingAllocator = CountingAllocator;`.
-pub struct CountingAllocator;
+pub(crate) struct CountingAllocator;
 
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -460,7 +460,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 /// count) for several blocks in Block mode, from Sample-mode producers, and
 /// in Sample mode itself, through every step pattern. Requires the binary's
 /// global allocator to be [`CountingAllocator`].
-pub fn allocations_while_rendering(module_type: &str, params: Value) -> usize {
+pub(crate) fn allocations_while_rendering(module_type: &str, params: Value) -> usize {
     let modes = [
         (ProcessingMode::Block, ProcessingMode::Block),
         (ProcessingMode::Sample, ProcessingMode::Block),
@@ -485,7 +485,7 @@ pub fn allocations_while_rendering(module_type: &str, params: Value) -> usize {
 
 /// The gain curve that `$gain` and `$mix` apply: unity at 5, 12 dB per unit
 /// of level above the knee, then a straight line to silence.
-pub fn taper(level: f32) -> f32 {
+pub(crate) fn taper(level: f32) -> f32 {
     let ln_per_level = 12.0 / 20.0 * std::f32::consts::LN_10;
     let a = level.abs();
     let magnitude = if a >= 1.0 / ln_per_level {

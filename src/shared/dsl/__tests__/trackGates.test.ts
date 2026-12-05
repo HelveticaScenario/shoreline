@@ -39,6 +39,36 @@ test('a soloed outer group plays everything inside it', () => {
     ).toEqual(['kick', 'drums', 'rhythm']);
 });
 
+test('a muted member of a soloed group stays muted', () => {
+    expect(
+        open([
+            track('kick', 'mute', 'drums'),
+            track('snare', null, 'drums'),
+            track('drums', 'solo'),
+        ]),
+    ).toEqual(['snare', 'drums']);
+});
+
+test('a group both muted and soloed plays with its members', () => {
+    expect(
+        open([
+            track('kick', null, 'drums'),
+            { group: null, key: 'drums', mute: true, solo: true },
+            track('bass'),
+        ]),
+    ).toEqual(['kick', 'drums']);
+});
+
+test('a solo outside a group closes the group and its members', () => {
+    expect(
+        open([
+            track('kick', null, 'drums'),
+            track('drums'),
+            track('bass', 'solo'),
+        ]),
+    ).toEqual(['bass']);
+});
+
 test('a group that plays into itself does not hang', () => {
     expect(open([track('a', 'solo', 'b'), track('b', null, 'a')])).toEqual([
         'a',

@@ -1,9 +1,10 @@
-import { type RefObject, useEffect, useEffectEvent, useRef } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
+import { useClosePanel } from '../keybindings/surfaceCommands';
 
 /**
  * The behaviour of a panel shown over the app while `isOpen`: the element
- * given the returned ref takes focus when the panel opens, and Escape calls
- * `onClose`.
+ * given the returned ref takes focus when the panel opens, and
+ * `shoreline.closePanel` (Escape) calls `onClose`.
  */
 export function useOverlayPanel(
     isOpen: boolean,
@@ -19,15 +20,7 @@ export function useOverlayPanel(
         return () => cancelAnimationFrame(rafId);
     }, [isOpen]);
 
-    const onEscape = useEffectEvent(onClose);
-    useEffect(() => {
-        if (!isOpen) return;
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onEscape();
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen]);
+    useClosePanel(isOpen, onClose);
 
     return panelRef;
 }

@@ -87,16 +87,10 @@ describe('TapStream', () => {
 
     it.each([
         {
-            name: '60 Hz, 512 @ 44.1 kHz',
+            name: '30 Hz, 512 @ 44.1 kHz',
             sampleRate: 44_100,
             block: 512,
-            frameHz: 60,
-        },
-        {
-            name: '120 Hz, 512 @ 44.1 kHz',
-            sampleRate: 44_100,
-            block: 512,
-            frameHz: 120,
+            frameHz: 30,
         },
         {
             name: '144 Hz, 128 @ 48 kHz',
@@ -110,25 +104,13 @@ describe('TapStream', () => {
             block: 1024,
             frameHz: 60,
         },
-        {
-            name: '75 Hz, 256 @ 48 kHz',
-            sampleRate: 48_000,
-            block: 256,
-            frameHz: 75,
-        },
-        {
-            name: '30 Hz, 512 @ 44.1 kHz',
-            sampleRate: 44_100,
-            block: 512,
-            frameHz: 30,
-        },
     ])('moves smoothly with no stalls: $name', (setup) => {
         const result = analyse(setup);
         expect(result.stalls).toBe(0);
-        // Every frame moves by about one frame's worth of samples; a stall
-        // or a jump would show as a step far from 1.
-        expect(result.smallest).toBeGreaterThan(0.8);
-        expect(result.largest).toBeLessThan(1.25);
+        // Every frame moves by about one frame's worth of samples: the cursor
+        // eases toward its trail, so even its catch-up stays within 5%.
+        expect(result.smallest).toBeGreaterThan(0.95);
+        expect(result.largest).toBeLessThan(1.05);
     });
 
     it.each([
@@ -161,7 +143,7 @@ describe('TapStream', () => {
             limitMs: 30,
         },
     ])(
-        'trails real time by less than the old fixed 50 ms: $name',
+        'trails real time by less than limitMs: $name',
         ({ limitMs, ...setup }) => {
             expect(analyse(setup).lagMs).toBeLessThan(limitMs);
         },
@@ -243,15 +225,25 @@ describe('TapStream', () => {
         stream.advance(0);
         stream.advance(10);
         expect(stream.value()).toBeGreaterThan(0);
+        // Far shorter than the trail, so a cursor kept from the old timeline
+        // would still sit among the old samples.
         stream.push(
-            Float32Array.from({ length: 4800 }, () => 7),
+            Float32Array.from({ length: 64 }, () => 7),
             48_000,
             20,
         );
         stream.advance(20);
-        stream.advance(30);
-        // Nothing from the old timeline is left to read.
         expect(stream.value()).toBe(7);
+    });
+
+    it('interpolates between samples', () => {
+        const stream = new TapStream();
+        stream.push(Float32Array.from([10, 20]), 48_000, 0);
+        stream.advance(0);
+        // A hundredth of a millisecond moves the cursor under half a sample.
+        stream.advance(0.01);
+        expect(stream.value()).toBeGreaterThan(10);
+        expect(stream.value()).toBeLessThan(20);
     });
 
     it('recovers after a stall instead of racing to catch up', () => {

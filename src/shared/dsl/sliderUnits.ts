@@ -2,7 +2,7 @@
  * Volts/Hz/note conversions for unit-aware sliders.
  *
  * Pitch convention: 1V/oct, 0V = C4. Note strings follow the Rust
- * string-signal convention (crates/modular_core/src/types.rs): letter a-g,
+ * string-signal convention (crates/modular_runtime/src/types.rs): letter a-g,
  * optional #/b, optional octave defaulting to 4.
  *
  * Shared between the main-process executor and the renderer, so it must stay
@@ -14,7 +14,7 @@ export type SliderUnit = 'number' | 'hz' | 'note';
 const C4_HZ = 261.6255653005986;
 
 const HZ_RE = /^(-?\d*\.?\d+)hz$/i;
-// Mirrors the Rust RE_NOTE (crates/modular_core/src/types.rs): the letter is
+// Mirrors the Rust RE_NOTE (crates/modular_runtime/src/types.rs): the letter is
 // case-insensitive but the accidental is strictly lowercase `b` or `#`, so
 // e.g. "AB3" is rejected rather than silently parsed without the flat.
 const NOTE_RE = /^([a-gA-G])([#b]?)(-?\d+)?$/;
@@ -93,6 +93,17 @@ export function parseSliderValue(v: number | string): {
     throw new Error(
         `invalid slider value "${v}" — expected a number, an hz string like "440hz", or a note like "c4"`,
     );
+}
+
+/** `parseSliderValue` of any value, or null for one it does not take. */
+export function tryParseSliderValue(
+    v: unknown,
+): ReturnType<typeof parseSliderValue> | null {
+    try {
+        return parseSliderValue(v as number | string);
+    } catch {
+        return null;
+    }
 }
 
 /** Snap V/Oct volts to the nearest semitone (exact MIDI-integer volts). */

@@ -6,7 +6,7 @@
  * A curve is a bend, `[bend]` with a bend per lane, a quadratic
  * `[length, angle]` or a cubic `[length1, angle1, length2, angle2]`.
  */
-import { parseSliderValue } from '../../shared/dsl/sliderUnits';
+import { tryParseSliderValue } from '../../shared/dsl/sliderUnits';
 import { type Curve, KNOB, MAX_BEND, straightCubic } from './keyframesCurve';
 import { type CurvePoint, resolvePositions } from './keyframesMath';
 
@@ -54,7 +54,7 @@ export function decodeKeyframes(params: RawKeyframesParams): RawKeyframe[] {
 }
 
 /** How `curve` is written in the params. */
-export function encodeCurve(curve: Curve): unknown {
+export function encodeCurve(curve: Curve): number | number[] {
     switch (curve.kind) {
         case 'bend':
             return curve.bend;
@@ -126,17 +126,7 @@ export function wraps(params: RawKeyframesParams): boolean {
 
 /** A scalar's volts: numbers, and note or frequency strings. */
 function constantVolts(value: unknown): number | null {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : null;
-    }
-    if (typeof value !== 'string') {
-        return null;
-    }
-    try {
-        return parseSliderValue(value).volts;
-    } catch {
-        return null;
-    }
+    return tryParseSliderValue(value)?.volts ?? null;
 }
 
 /** The lanes a keyframe value spreads over: one, or its array's length. */

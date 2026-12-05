@@ -4,11 +4,12 @@
         ".": {
             "entry": [
                 "src/main/main.ts",
-                "src/main/languageService/__tests__/contentMapperEntry.ts",
+                "src/lsp/entry.ts",
                 "src/preload/preload.ts",
-                "vite.main.config.ts",
-                "vite.preload.config.ts",
-                "vite.renderer.config.ts",
+                "vite.main.config.mts",
+                "vite.lsp.config.mts",
+                "vite.preload.config.mts",
+                "vite.renderer.config.mts",
                 "forge.config.ts",
                 "scripts/**/*.{ts,mjs}",
                 "src/main/dsl/GraphBuilder.ts",
@@ -29,7 +30,6 @@
             "ignoreDependencies": [
                 "babel-plugin-react-compiler",
                 "@strudel/core",
-                "@modular/core",
                 "@fontsource/anonymous-pro",
                 "@fontsource/cascadia-code",
                 "@fontsource/commit-mono",
@@ -56,6 +56,8 @@
                 "@electron-forge/maker-flatpak",
                 "@electron/notarize",
                 "@electron/osx-sign",
+                "@electron/windows-sign",
+                "electron-winstaller",
                 "playwright",
                 "@electron-forge/shared-types",
                 "@modular/core-android-arm64",
