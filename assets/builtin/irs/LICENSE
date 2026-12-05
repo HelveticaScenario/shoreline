@@ -1,0 +1,86 @@
+The impulse responses in this folder come from the OpenAIR library
+(www.openairlib.net, Audiolab, University of York) and from Freesound
+(freesound.org). Each is licensed under the Creative Commons Attribution 4.0
+International License (https://creativecommons.org/licenses/by/4.0/) or
+dedicated to the public domain under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/), as listed below.
+
+scripts/builtin-assets/irs.py made them from the recordings below: it decoded
+B-format recordings to stereo, decimated recordings above 48 kHz to 48 kHz,
+removed content above 18 kHz, trimmed each response to start just before the
+direct sound and to end where its tail meets the noise floor, faded out the
+end, and normalized the level.
+
+From OpenAIR, CC BY 4.0:
+
+york-minster.wav
+    York Minster, stereo/minster1_000_ortf_48k.wav
+    www.openairlib.net; Audiolab, University of York; Damian T. Murphy
+
+hamilton-mausoleum.wav
+    Hamilton Mausoleum, stereo/hm2_000_ortf_48k.wav
+    www.openairlib.net; Audiolab, University of York; Damian T. Murphy
+
+st-albans-lady-chapel.wav
+    Lady Chapel, St Albans Cathedral, stereo/stalbans_a_ortf.wav
+    www.openairlib.net; Audiolab, University of York; Marcin Gorzel,
+    Gavin Kearney, Aglaia Foteinou, Sorrel Hoare, Simon Shelley
+
+st-andrews-church.wav
+    St Andrew's Church, stereo/lyd3_000_ortf_48k.wav
+    www.openairlib.net; Audiolab, University of York; Damian T. Murphy
+
+reactor-hall.wav
+    R1 Nuclear Reactor Hall, stereo/r1_ortf-48k.wav
+    www.openairlib.net; Audiolab, University of York; Dr. Damian T. Murphy
+
+factory-warehouse.wav
+    Terry's Factory Warehouse, stereo/terrys_warehouse_stereo.wav
+    www.openairlib.net; Audiolab, University of York; Dr. Damian T. Murphy
+
+stairwell.wav
+    Stairway, University of York, stereo/stairwell_ortf.wav
+    Audiolab, University of York; Simon Shelley
+
+maes-howe.wav
+    Maes Howe, stereo/mh3_000_ortf_48k.wav
+    www.openairlib.net; Audiolab, University of York; Damian T. Murphy
+
+railway-tunnel.wav
+    Innocent Railway Tunnel, b-format/middle_tunnel_4way_bformat.wav
+    www.openairlib.net
+
+snowy-forest.wav
+    Koli National Park - Winter, b-format/koli_snow_site1_4way_bformat.wav
+    www.openairlib.net; Audio Lab, University of York; Andrew Chadwick,
+    Simon Shelley
+
+From Freesound:
+
+concrete-tunnel.wav
+    "Concrete Tunnel 05" by recordinghopkins, CC BY 4.0
+    https://freesound.org/people/recordinghopkins/sounds/175363/
+
+studio.wav
+    "Studio B Far" by recordinghopkins, CC BY 4.0
+    https://freesound.org/people/recordinghopkins/sounds/175324/
+
+plate.wav
+    "Large Dark Plate 04" by recordinghopkins, CC BY 4.0
+    https://freesound.org/people/recordinghopkins/sounds/175317/
+
+plate-quadraverb.wav
+    "QV_Plate_dec10_diff5.wav" by mansardian, CC BY 4.0
+    https://freesound.org/people/mansardian/sounds/645296/
+
+bathroom.wav
+    "Bathroom - 1 - Flattened More.wav" by Ligidium, CC0 1.0
+    https://freesound.org/people/Ligidium/sounds/192296/
+
+spring-fisher.wav
+    "FISHER K10 STEREO.wav" by derickgtwk, CC0 1.0
+    https://freesound.org/people/derickgtwk/sounds/528139/
+
+spring-re301.wav
+    "Roland RE-301 Spring Reverb Impulse" by 0e0, CC0 1.0
+    https://freesound.org/people/0e0/sounds/131034/

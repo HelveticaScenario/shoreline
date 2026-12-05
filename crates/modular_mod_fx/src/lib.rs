@@ -16,6 +16,7 @@ pub use modular_dsp_common::enosc_tables;
 
 pub mod beads;
 pub mod cheby;
+pub mod convolve;
 pub mod dattorro;
 pub mod filterdc;
 pub mod fold;
@@ -29,6 +30,7 @@ pub mod soft_clip;
 pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     fold::Fold::install_constructor(map);
     cheby::Cheby::install_constructor(map);
+    convolve::Convolve::install_constructor(map);
     dattorro::Dattorro::install_constructor(map);
     overdrive::Overdrive::install_constructor(map);
     filterdc::FilterDc::install_constructor(map);
@@ -47,6 +49,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
 pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer>) {
     fold::Fold::install_params_deserializer(map);
     cheby::Cheby::install_params_deserializer(map);
+    convolve::Convolve::install_params_deserializer(map);
     dattorro::Dattorro::install_params_deserializer(map);
     overdrive::Overdrive::install_params_deserializer(map);
     filterdc::FilterDc::install_params_deserializer(map);
@@ -66,6 +69,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
     vec![
         fold::Fold::get_schema(),
         cheby::Cheby::get_schema(),
+        convolve::Convolve::get_schema(),
         dattorro::Dattorro::get_schema(),
         overdrive::Overdrive::get_schema(),
         filterdc::FilterDc::get_schema(),

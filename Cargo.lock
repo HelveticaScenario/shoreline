@@ -1460,6 +1460,7 @@ dependencies = [
  "modular_dsp_common",
  "modular_filters_fx_dsp",
  "modular_runtime",
+ "rustfft",
  "schemars",
  "serde",
  "serde_json",
