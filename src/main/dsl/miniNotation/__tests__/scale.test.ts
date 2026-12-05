@@ -124,15 +124,35 @@ describe('.trans', () => {
         expect(r.__kind).toBe('TransPattern');
     });
 
-    test('a pattern that is not a scale pattern has no .trans', () => {
-        const plain = $('c4') as unknown as { trans: unknown };
-        expect(() => plain.trans).toThrow(/needs a scale pattern/);
-        const mixed = $arrange(
-            [1, $('c4')],
-            [1, $('0').scale('c(maj)')],
-        ) as unknown as { trans: unknown };
-        expect(() => mixed.trans).toThrow(/needs a scale pattern/);
+    test('works on non-scale patterns and mixed arrangements', () => {
+        const plain = patternPayload($('c4 e4').trans('0 7'));
+        expect(kinds(plain)).toEqual(['TransPattern', 'ParsedPattern']);
+        expect(plain.mode).toBe('in');
+        expect(plain.rhs.source).toBe('0 7');
+        expect(plain.argument_spans.length).toBe(2);
+
+        const squeezed = patternPayload($('c4').fast(2).trans.squeeze('0 4 7'));
+        expect(kinds(squeezed)).toEqual([
+            'TransPattern',
+            'FastPattern',
+            'ParsedPattern',
+        ]);
+        expect(squeezed.mode).toBe('squeeze');
+
+        const mixed = patternPayload(
+            $arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('7'),
+        );
+        expect(kinds(mixed)).toEqual(['TransPattern', 'ArrangePattern']);
+        expect('trans' in $('c4')).toBe(true);
         expect('trans' in $('0').scale('c(maj)')).toBe(true);
+
+        const beforeScale = patternPayload($('0 2').trans('1').scale('c(maj)'));
+        expect(kinds(beforeScale)).toEqual([
+            'ScalePattern',
+            'TransPattern',
+            'ParsedPattern',
+        ]);
+        expect(beforeScale.argument_spans.length).toBe(2);
     });
 
     test('chain is immutable', () => {
@@ -145,8 +165,12 @@ describe('.trans', () => {
         const base = $('0 2').scale('c(maj)');
         expect(() => base.trans('')).toThrow(MiniParseError);
         expect(() => base.trans('   ')).toThrow(MiniParseError);
-        expect(() => base.trans(123 as never)).toThrow(MiniParseError);
-        expect(() => base.trans.squeeze(null as never)).toThrow(MiniParseError);
+        expect(() => base.trans(123 as never)).toThrow(
+            /trans\(\) expects a string RHS/,
+        );
+        expect(() => base.trans.squeeze(null as never)).toThrow(
+            /trans\.squeeze\(\) expects a string RHS/,
+        );
     });
 
     test('RHS is parsed into its own AST', () => {

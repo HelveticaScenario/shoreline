@@ -445,9 +445,9 @@ pub enum ScaleKindTag {
     ScalePattern,
 }
 
-/// JSON payload for `pattern.trans(rhs)`: add the degrees of `rhs` to the
-/// scale pattern `pattern`, aligned by `mode`. `rhs` is its own highlightable
-/// source, after `pattern`'s.
+/// JSON payload for `pattern.trans(rhs)`: add `rhs` to `pattern`, aligned by
+/// `mode` — as scale degrees on a scale pattern, or as V/Oct semitone offsets
+/// otherwise. `rhs` is its own highlightable source, after `pattern`'s.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct TransPatternPayload {
     /// Discriminator — TS-side `.trans` sets this so the `SeqPatternSource`
@@ -2155,23 +2155,254 @@ mod tests {
     }
 
     #[test]
-    fn test_trans_needs_a_scale_pattern() {
-        let err = SeqPatternParam::from_source(trans_src(
-            single_source("0"),
-            parsed("1"),
+    fn test_trans_on_non_scale_pattern_applies_semitone_offsets() {
+        // Notes: C4, E4, G4, B4 shifted by +7, then -12 across halves of the cycle.
+        let param = SeqPatternParam::from_source(trans_src(
+            single_source("c4 e4 g4 b4"),
+            parsed("7 -12"),
             SpAlignmentMode::In,
         ))
-        .unwrap_err();
-        assert!(err.contains(".scale"), "{err}");
-        // An arrangement with a plain section is not a scale pattern.
-        let arrangement = SeqPatternSource::Arrange(arrange_payload(vec![
-            section(1.0, single_source("0")),
-            section(1.0, scale_source("0", "a(min)")),
-        ]));
-        assert!(
-            SeqPatternParam::from_source(trans_src(arrangement, parsed("1"), SpAlignmentMode::In))
-                .is_err()
+        .unwrap();
+        // C4+7=7 (G4), E4+7=11 (B4), G4-12=-5 (G3), B4-12=-1 (B3).
+        assert_eq!(onset_semitones(&param, 0), [7.0, 11.0, -5.0, -1.0]);
+
+        // Bare numbers are V/Oct voltages (0 V = 0 st, 1 V = 12 st).
+        let nums = SeqPatternParam::from_source(trans_src(
+            single_source("0 1"),
+            parsed("7"),
+            SpAlignmentMode::In,
+        ))
+        .unwrap();
+        assert_semitones(
+            &cycle_voltages(&nums, 0)
+                .iter()
+                .map(|v| v * 12.0)
+                .collect::<Vec<_>>(),
+            &[7.0, 19.0],
         );
+
+        // Hz atoms shift by exact octaves/semitones in V/Oct (440 Hz + 12 st = 880 Hz).
+        let hz = SeqPatternParam::from_source(trans_src(
+            single_source("440hz"),
+            parsed("12"),
+            SpAlignmentMode::In,
+        ))
+        .unwrap();
+        assert_semitones(
+            &cycle_voltages(&hz, 0)
+                .iter()
+                .map(|v| v * 12.0)
+                .collect::<Vec<_>>(),
+            &[21.0],
+        );
+
+        // Chords transpose every voice together.
+        let chord = SeqPatternParam::from_source(trans_src(
+            single_source("c4:M7"),
+            parsed("2"),
+            SpAlignmentMode::In,
+        ))
+        .unwrap();
+        let mut chord_semis: Vec<f64> = cycle_voltages(&chord, 0)
+            .iter()
+            .map(|v| (v * 12.0).round())
+            .collect();
+        chord_semis.sort_by(f64::total_cmp);
+        assert_eq!(chord_semis, [2.0, 6.0, 9.0, 13.0]);
+
+        // Alignment modes work on non-scale patterns too.
+        let squeezed = SeqPatternParam::from_source(trans_src(
+            single_source("c4 g4"),
+            parsed("0 4 7"),
+            SpAlignmentMode::Squeeze,
+        ))
+        .unwrap();
+        assert_eq!(
+            onset_semitones(&squeezed, 0),
+            [0.0, 4.0, 7.0, 7.0, 11.0, 14.0]
+        );
+
+        // Stacked RHS builds a chord from a single pitch; euclidean RHS adds rests.
+        let stack = SeqPatternParam::from_source(trans_src(
+            single_source("c4"),
+            parsed("0,4,7"),
+            SpAlignmentMode::In,
+        ))
+        .unwrap();
+        let mut stack_semis: Vec<f64> = cycle_voltages(&stack, 0)
+            .iter()
+            .map(|v| (v * 12.0).round())
+            .collect();
+        stack_semis.sort_by(f64::total_cmp);
+        assert_eq!(stack_semis, [0.0, 4.0, 7.0]);
+
+        let euclid = SeqPatternParam::from_source(trans_src(
+            single_source("c4"),
+            parsed("7(3,8)"),
+            SpAlignmentMode::Out,
+        ))
+        .unwrap();
+        let euclid_haps = euclid
+            .pattern()
+            .unwrap()
+            .query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
+        assert_eq!(euclid_haps.len(), 8);
+        assert_eq!(cycle_voltages(&euclid, 0).len(), 3);
+        assert_semitones(
+            &cycle_voltages(&euclid, 0)
+                .iter()
+                .map(|v| v * 12.0)
+                .collect::<Vec<_>>(),
+            &[7.0, 7.0, 7.0],
+        );
+    }
+
+    #[test]
+    fn test_trans_on_non_scale_pattern_rests_and_glide() {
+        // Rest on either side becomes a rest.
+        let lhs_rest = SeqPatternParam::from_source(trans_src(
+            single_source("c4 ~ e4"),
+            parsed("7"),
+            SpAlignmentMode::In,
+        ))
+        .unwrap();
+        let haps = lhs_rest
+            .pattern()
+            .unwrap()
+            .query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
+        assert!(haps[1].value.is_rest());
+        assert_semitones(
+            &cycle_voltages(&lhs_rest, 0)
+                .iter()
+                .map(|v| v * 12.0)
+                .collect::<Vec<_>>(),
+            &[7.0, 11.0],
+        );
+
+        let rhs_rest = SeqPatternParam::from_source(trans_src(
+            single_source("c4 e4"),
+            parsed("7 ~"),
+            SpAlignmentMode::In,
+        ))
+        .unwrap();
+        let haps = rhs_rest
+            .pattern()
+            .unwrap()
+            .query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
+        assert!(!haps[0].value.is_rest());
+        assert!(haps[1].value.is_rest());
+
+        // Glide length and non-default ease survive non-scale .trans.
+        let expected_ease = GlideEase {
+            curve: GlideCurve::Expo,
+            mode: GlideMode::Out,
+        };
+        let glided = SeqPatternSource::Glide(GlidePatternPayload {
+            kind: GlideKindTag::GlidePattern,
+            pattern: Box::new(single_source("c4")),
+            length: FactorPayload::Const(0.25),
+            curve: expected_ease.curve,
+            mode: expected_ease.mode,
+        });
+        let param =
+            SeqPatternParam::from_source(trans_src(glided, parsed("5"), SpAlignmentMode::In))
+                .unwrap();
+        let haps = param
+            .pattern()
+            .unwrap()
+            .query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
+        match haps[0].value {
+            SeqValue::Voltage { volts, glide, ease } => {
+                assert!((volts - 5.0 / 12.0).abs() < 1e-9, "volts={volts}");
+                assert!((glide - 0.25).abs() < 1e-9, "glide={glide}");
+                assert_eq!(ease, expected_ease);
+            }
+            SeqValue::Rest => panic!("expected a note"),
+        }
+    }
+
+    #[test]
+    fn test_trans_on_non_scale_pattern_highlights_all_sources() {
+        // `$("c4").trans("7").fast("2 4").trans("-5")`: sources are
+        // pitch, first rhs, factor, then second rhs.
+        let source = trans_src(
+            SeqPatternSource::Fast(fast_payload(
+                "2 4",
+                trans_src(single_source("c4"), parsed("7"), SpAlignmentMode::In),
+            )),
+            parsed("-5"),
+            SpAlignmentMode::In,
+        );
+        let mut param = SeqPatternParam::from_source(source).unwrap();
+        assert!(param.is_multi_source());
+        let sources: Vec<&str> = param
+            .per_source()
+            .iter()
+            .map(|m| m.source.as_str())
+            .collect();
+        assert_eq!(sources, ["c4", "7", "2 4", "-5"]);
+        assert_eq!(onset_semitones(&param, 0), [2.0, 2.0, 2.0]);
+        param.bake(0.0, 1.0);
+        for storage in param.cached_haps().iter() {
+            for hap in &storage.haps {
+                let spans = &storage.span_arena
+                    [hap.span_offset as usize..(hap.span_offset + hap.span_len) as usize];
+                let mut idxs: Vec<u32> = spans.iter().map(|s| s.pattern_idx).collect();
+                idxs.sort_unstable();
+                idxs.dedup();
+                assert_eq!(idxs, [0, 1, 2, 3], "every note reads all four sources");
+            }
+        }
+    }
+
+    #[test]
+    fn test_trans_over_mixed_arrangement_uses_semitones() {
+        // A mixed arrangement (plain + scale section) lowers to voltages first,
+        // so `.trans` shifts both sections by semitones.
+        let arrangement = SeqPatternSource::Arrange(arrange_payload(vec![
+            section(1.0, single_source("c4")),
+            section(1.0, scale_source("0 2", "c(maj)")),
+        ]));
+        let param =
+            SeqPatternParam::from_source(trans_src(arrangement, parsed("7"), SpAlignmentMode::In))
+                .unwrap();
+        assert_eq!(onset_semitones(&param, 0), [7.0]);
+        assert_eq!(onset_semitones(&param, 1), [7.0, 11.0]);
+    }
+
+    #[test]
+    fn test_trans_on_non_scale_pattern_rejects_invalid_rhs_atoms() {
+        for (rhs, expected) in [
+            ("1.5", "integer semitone"),
+            ("3000000000", "out of range"),
+            ("e4", "note names"),
+            ("c4:M7", "note names"),
+            ("c4(maj)", "note names"),
+            ("440hz", "Hz atoms"),
+            ("1+", "space before"),
+            ("x", ".struct()"),
+            ("", "empty pattern source"),
+        ] {
+            let err = SeqPatternParam::from_source(trans_src(
+                single_source("c4"),
+                parsed(rhs),
+                SpAlignmentMode::In,
+            ))
+            .unwrap_err();
+            assert!(
+                err.contains(expected),
+                "rhs={rhs:?}: expected {expected:?} in {err:?}"
+            );
+        }
+
+        // Calling `.scale(...)` outside `.trans(...)` puts the whole inner tree
+        // in the scale-degree domain, so note names inside are rejected.
+        let err = SeqPatternParam::from_source(scale_src(
+            trans_src(single_source("c4"), parsed("1"), SpAlignmentMode::In),
+            "c(maj)".to_string(),
+        ))
+        .unwrap_err();
+        assert!(err.contains("note names"), "{err}");
     }
 
     #[test]

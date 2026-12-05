@@ -151,6 +151,30 @@ describe('pattern highlight spans', () => {
         expect(slice.includes('0 5')).toBe(true);
     });
 
+    test('non-scale .trans(...) wire payload preserves both argument_spans', () => {
+        const source =
+            "const pat = $('c4 e4').trans('0 7')\n" +
+            'const seq = $cycle(pat)\n' +
+            'out: seq';
+        const patch = execPatch(source);
+        const cycles = findModules(patch, '$cycle');
+        expect(cycles.length).toBe(1);
+
+        const pattern = cycles[0].params.pattern as {
+            __kind: string;
+            rhs: { source: string };
+            mode: string;
+            argument_spans: Array<{ start: number; end: number }>;
+        };
+        expect(pattern.__kind).toBe('TransPattern');
+        expect(pattern.rhs.source).toBe('0 7');
+        expect(pattern.mode).toBe('in');
+        expect(pattern.argument_spans.length).toBe(2);
+        const [lhsSpan, rhsSpan] = pattern.argument_spans;
+        expect(source.slice(lhsSpan.start, lhsSpan.end)).toContain('c4 e4');
+        expect(source.slice(rhsSpan.start, rhsSpan.end)).toContain('0 7');
+    });
+
     test('scale chain on a const-bound pattern captures RHS argument_spans', () => {
         // A `.trans` link on a pattern stored in a const resolves its chain
         // root back to `$(...)`, so the analyzer registers the RHS literal
