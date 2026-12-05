@@ -6,7 +6,7 @@ test('a run records the channels of each call that could not be known before', (
         "kick: $sampler('/kick.wav', $`c e`)",
         "drum: $sampler('/stereo.wav', $`c`)",
     ].join('\n');
-    const { moduleChannels } = runPatch(source, { loadWav });
+    const { moduleChannels } = runPatch(source, { loaders: { wav: loadWav } });
     expect(
         moduleChannels.map(({ callAnchor, channels, module }) => [
             source.slice(0, callAnchor).split('\n').length,

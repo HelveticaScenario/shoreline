@@ -8,6 +8,7 @@
 import type schemas from '@modular/core/schemas.json';
 import { propertyKey } from '@shoreline/lang';
 import { refName, type JSONSchema } from './jsonSchema';
+import { ASSET_PARAM_KINDS } from './assetParamTypes';
 
 /**
  * A single module schema entry, typed from the actual schemas.json data.
@@ -18,10 +19,10 @@ export type Schema = (typeof schemas)[number];
 /** The full schemas array type inferred from schemas.json. */
 export type Schemas = typeof schemas;
 
-/** The DSL type of each `$def` that has one of its own. */
+/** The DSL type of each `$def` that has one of its own; a file is its path. */
 const DEF_TYPES: ReadonlyMap<string, string> = new Map([
+    ...Object.keys(ASSET_PARAM_KINDS).map((def) => [def, 'string'] as const),
     ['Buffer', 'BufferOutputRef'],
-    ['Dx7Voice', 'string'],
     ['EnoscScale', 'EnoscScale'],
     ['KeyframeCurve', 'KeyframeCurve'],
     ['KeyframeSchema', 'Keyframe'],
@@ -31,7 +32,6 @@ const DEF_TYPES: ReadonlyMap<string, string> = new Map([
     // The wire payload of a pattern, which recurses.
     ['SeqPatternSource', 'Pattern'],
     ['Signal', 'Signal'],
-    ['Wav', 'string'],
 ]);
 
 /** The `$def` of `rootSchema` that `ref` leads to. */
