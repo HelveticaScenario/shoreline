@@ -81,6 +81,15 @@ export function useEqGraphGestures({
     const baseOf = (index: number, codeOnly: boolean): EqSectionView =>
         (codeOnly && ghosts[index]) || sections[index];
 
+    /** The event's point on the graph and the node under it, if any. */
+    const pointAndNode = (
+        geo: EqGeometry,
+        e: { clientX: number; clientY: number },
+    ) => {
+        const { x, y } = pointOn(canvasRef, e);
+        return { index: hitTestNode(geo, sections, x, y), x, y };
+    };
+
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
         e.stopPropagation();
         if (!geometry || e.button !== 0) {
@@ -209,8 +218,7 @@ export function useEqGraphGestures({
         if (!geometry || dragRef.current) {
             return;
         }
-        const { x, y } = pointOn(canvasRef, e);
-        const index = hitTestNode(geometry, sections, x, y);
+        const { index } = pointAndNode(geometry, e);
         if (index === null) {
             return;
         }
@@ -231,8 +239,7 @@ export function useEqGraphGestures({
         if (!geometry) {
             return;
         }
-        const { x, y } = pointOn(canvasRef, e);
-        const index = hitTestNode(geometry, sections, x, y);
+        const { index, x, y } = pointAndNode(geometry, e);
         if (index === null) {
             if (sections.length < MAX_EQ_SECTIONS) {
                 onAdd(xToFreq(geometry, x), yToGain(geometry, y));
@@ -255,8 +262,7 @@ export function useEqGraphGestures({
         if (!geometry) {
             return;
         }
-        const { x, y } = pointOn(canvasRef, e);
-        const index = hitTestNode(geometry, sections, x, y);
+        const { index } = pointAndNode(geometry, e);
         if (index === null) {
             return;
         }
