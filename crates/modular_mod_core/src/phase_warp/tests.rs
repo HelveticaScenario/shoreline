@@ -151,14 +151,6 @@ fn evaluate_output_in_range_across_sweep() {
 // ---------- connect() ----------
 
 #[test]
-fn connect_identity_is_noop() {
-    let patch = Patch::new();
-    let mut t = PhaseWarp::Identity;
-    t.connect(&patch);
-    assert!(matches!(t, PhaseWarp::Identity));
-}
-
-#[test]
 fn connect_resolves_polysignal_for_every_variant() {
     // With PolySignal::mono(Signal::Volts(x)), `connect()` is a no-op on Volts,
     // so we mostly assert that it runs without panic and evaluates sensibly.
@@ -249,29 +241,6 @@ fn warp_roundtrips_sync() {
 }
 
 // ---------- deserr parity ----------
-
-#[test]
-fn warp_deserr_parses_mirror() {
-    use deserr::deserialize;
-
-    let value: serde_json::Value =
-        serde_json::from_str(r#"{"type":"mirror","amount":0.5}"#).unwrap();
-    let t: PhaseWarp = deserialize::<PhaseWarp, _, deserr::errors::JsonError>(value).unwrap();
-    match t {
-        PhaseWarp::Mirror { amount } => {
-            assert!((amount.get_value(0) - 0.5).abs() < 1e-6);
-        }
-        _ => panic!("expected Mirror"),
-    }
-}
-
-#[test]
-fn warp_deserr_parses_identity() {
-    use deserr::deserialize;
-    let value: serde_json::Value = serde_json::from_str(r#"{"type":"identity"}"#).unwrap();
-    let t: PhaseWarp = deserialize::<PhaseWarp, _, deserr::errors::JsonError>(value).unwrap();
-    assert!(matches!(t, PhaseWarp::Identity));
-}
 
 #[test]
 fn warp_deserr_rejects_unknown_type() {

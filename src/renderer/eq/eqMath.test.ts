@@ -4,6 +4,8 @@ import {
     DEFAULT_Q,
     type EqSectionValues,
     constantSignalValue,
+    formatGain,
+    formatHz,
     quantizeGain,
     quantizeHz,
     quantizeQ,
@@ -125,5 +127,20 @@ describe('sectionResponseDb', () => {
             1,
         );
         expect(responseAt(at('notch', 0, 4), 1000)).toBeLessThan(-60);
+    });
+});
+
+describe('readouts', () => {
+    it.each([
+        [formatHz(57.34), '57.3 Hz'],
+        [formatHz(250), '250 Hz'],
+        [formatHz(1000), '1 kHz'],
+        [formatHz(1250), '1.25 kHz'],
+        [formatHz(12345), '12.3 kHz'],
+        [formatGain(3), '+3.0 dB'],
+        [formatGain(-1.5), '-1.5 dB'],
+        [formatGain(0), '0.0 dB'],
+    ])('reads %s as %s', (shown, expected) => {
+        expect(shown).toBe(expected);
     });
 });

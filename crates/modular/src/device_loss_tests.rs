@@ -66,7 +66,7 @@ fn unplug(device: AudioObjectID) {
     assert_eq!(unsafe { AudioHardwareDestroyAggregateDevice(device) }, 0);
 }
 
-fn poll_until(
+pub(crate) fn poll_until(
     synth: &mut Synthesizer,
     want: DeviceEvent,
     within: Duration,

@@ -1,13 +1,17 @@
 import {
+    computeTrackOptionEdit,
+    computeTrackSendEdit,
+    formatControlValue,
+} from '@shoreline/lang';
+import {
     type ControlParams,
     outPanParams,
     sendLevelParams,
 } from '../../shared/dsl/controlRanges';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
-import { computeTrackSendEdit } from '../dsl/trackSendEdit';
-import { computeTrackOptionEdit } from '../dsl/trackSourceEdit';
 import { type KnobId, busOfKnob, knobControl } from './mixerKnobId';
 import type { MixerParts } from './mixerParts';
+import type { ControlEdit } from './mixerSourceEdits';
 
 /** `output` with knob `id`'s control showing `value`. */
 function withValue(output: VuMeterDef, id: KnobId, value: number): VuMeterDef {
@@ -24,49 +28,48 @@ function withValue(output: VuMeterDef, id: KnobId, value: number): VuMeterDef {
 const liveParams = (id: KnobId, value: number): ControlParams =>
     id === 'pan' ? outPanParams(value) : sendLevelParams(value);
 
-const timerKey = (key: string, id: KnobId) => `${key}:${id}`;
-
-/** Write `value` into the source; a release (`final`) at 0 removes a send,
- *  and pan at its centre is always left out. */
-function writeKnob(
-    { store, edits }: MixerParts,
-    key: string,
+/** Writes `value` into the source; a release (`final`) at 0 removes a send, or
+ *  a pan's option. */
+function knobEdit(
+    outputs: readonly VuMeterDef[],
+    output: VuMeterDef,
     id: KnobId,
     value: number,
     final: boolean,
-): void {
-    const output = store.output(key);
-    if (!output) {
-        return;
-    }
+): ControlEdit {
     const fromTrack = output.fromTrack === true;
+    const option = final && value === 0 ? null : value;
+    const text = option === null ? null : formatControlValue(option);
     if (id === 'pan') {
-        edits.apply(key, (source, anchor, name) =>
-            computeTrackOptionEdit(
+        return {
+            makeEdit: (source, anchor, name, style) =>
+                computeTrackOptionEdit(
+                    source,
+                    anchor,
+                    name,
+                    'pan',
+                    option,
+                    fromTrack,
+                    style,
+                ),
+            text,
+        };
+    }
+    const buses = new Set(outputs.filter((o) => o.isBus).map((o) => o.key));
+    return {
+        makeEdit: (source, anchor, name, style) =>
+            computeTrackSendEdit(
                 source,
                 anchor,
                 name,
-                'pan',
-                value === 0 ? null : value,
+                busOfKnob(id),
+                option,
                 fromTrack,
+                buses,
+                style,
             ),
-        );
-        return;
-    }
-    const buses = new Set(
-        store.outputs.filter((o) => o.isBus).map((o) => o.key),
-    );
-    edits.apply(key, (source, anchor, name) =>
-        computeTrackSendEdit(
-            source,
-            anchor,
-            name,
-            busOfKnob(id),
-            final && value === 0 ? null : value,
-            fromTrack,
-            buses,
-        ),
-    );
+        text,
+    };
 }
 
 /**
@@ -115,27 +118,40 @@ export class MixerKnobs {
 
     /**
      * A drag on a pan knob or send dial: drive the knob's lifted control
-     * live and write the value into the track's `.track()` at the throttled
-     * rate. A code-only (Ctrl/Cmd) gesture writes the source alone and
-     * leaves a ghost of the code-side value on the knob until a patch update
-     * applies it.
+     * live and write the value into the track's `.track()` once per frame. A
+     * code-only (Ctrl/Cmd) gesture writes the source alone and leaves a ghost
+     * of the code-side value on the knob until a patch update applies it.
      */
     change(key: string, id: KnobId, value: number, codeOnly: boolean): void {
-        const { parts } = this;
-        if (applyGesture(parts, key, id, value, codeOnly)) {
-            parts.edits.schedule(timerKey(key, id), () =>
-                writeKnob(parts, key, id, value, false),
-            );
+        const edit = this.set(key, id, value, codeOnly, false);
+        if (edit) {
+            this.parts.edits.drag(key, id, edit);
         }
     }
 
     /** The release of a knob drag, or a reset or revert: write the final
      *  value. */
     commit(key: string, id: KnobId, value: number, codeOnly: boolean): void {
-        const { parts } = this;
-        if (applyGesture(parts, key, id, value, codeOnly)) {
-            parts.edits.cancel(timerKey(key, id));
-            writeKnob(parts, key, id, value, true);
+        const edit = this.set(key, id, value, codeOnly, true);
+        if (edit) {
+            this.parts.edits.release(key, id, edit);
         }
+    }
+
+    /** Apply a gesture's value; the edit that writes it, or null for a knob
+     *  the gesture does not set. */
+    private set(
+        key: string,
+        id: KnobId,
+        value: number,
+        codeOnly: boolean,
+        final: boolean,
+    ): ControlEdit | null {
+        const { parts } = this;
+        const { outputs } = parts.store;
+        const output = parts.store.output(key);
+        return output && applyGesture(parts, key, id, value, codeOnly)
+            ? knobEdit(outputs, output, id, value, final)
+            : null;
     }
 }

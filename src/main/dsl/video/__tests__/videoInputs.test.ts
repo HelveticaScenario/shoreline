@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import schemas from '@modular/core/schemas.json';
-import { buildLibSource } from '../../typescriptLibGen';
+import { buildDeclarations } from '../../typescriptLibGen';
 import { exec } from './videoExec';
 
 describe('$v inputs from the audio graph', () => {
@@ -128,7 +128,7 @@ describe('$v inputs from the audio graph', () => {
     });
 
     it('does not declare internal video modules in the DSL typings', () => {
-        const lib = buildLibSource(schemas as never);
+        const lib = buildDeclarations(schemas as never).libSource;
         expect(lib).not.toContain('_videoTap');
         expect(lib).not.toContain('_videoPlayhead');
     });

@@ -2,7 +2,9 @@
 //! hits twice as hard, and the level a strike takes holds through the hit
 //! without stepping what still rings.
 
+#[path = "../../modular_mod_drums/tests/drum_common/mod.rs"]
 mod drum_common;
+use modular_mod_mi as registry;
 mod dx7_common;
 
 use drum_common::*;

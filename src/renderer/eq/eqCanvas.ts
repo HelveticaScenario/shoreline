@@ -85,6 +85,30 @@ export function makeScratch(g: EqGeometry): EqScratch {
     };
 }
 
+/** Add a section's response to `scratch.sum`; false when it has none yet. */
+function addResponse(
+    view: EqSectionView,
+    state: EqDrawState,
+    g: EqGeometry,
+    scratch: EqScratch,
+): boolean {
+    const values = knownValues(view);
+    if (!values) {
+        return false;
+    }
+    sectionResponseDb(
+        values,
+        state.adaptiveQ,
+        state.sampleRate,
+        g.freqs,
+        scratch.section,
+    );
+    for (let k = 0; k < scratch.sum.length; k++) {
+        scratch.sum[k] += scratch.section[k];
+    }
+    return true;
+}
+
 /** Sum the responses of a list's constant sections into `scratch.sum`. */
 function sumResponse(
     list: EqSectionView[],
@@ -94,20 +118,7 @@ function sumResponse(
 ): void {
     scratch.sum.fill(0);
     for (const view of list) {
-        const values = knownValues(view);
-        if (!values) {
-            continue;
-        }
-        sectionResponseDb(
-            values,
-            state.adaptiveQ,
-            state.sampleRate,
-            g.freqs,
-            scratch.section,
-        );
-        for (let k = 0; k < scratch.sum.length; k++) {
-            scratch.sum[k] += scratch.section[k];
-        }
+        addResponse(view, state, g, scratch);
     }
 }
 
@@ -156,19 +167,8 @@ export function drawEq(
 
     scratch.sum.fill(0);
     state.sections.forEach(({ view }, i) => {
-        const values = knownValues(view);
-        if (!values) {
+        if (!addResponse(view, state, g, scratch)) {
             return;
-        }
-        sectionResponseDb(
-            values,
-            state.adaptiveQ,
-            state.sampleRate,
-            g.freqs,
-            scratch.section,
-        );
-        for (let k = 0; k < scratch.sum.length; k++) {
-            scratch.sum[k] += scratch.section[k];
         }
         if (i === state.selected || i === state.hovered) {
             fillToZero(ctx, g, scratch.section);

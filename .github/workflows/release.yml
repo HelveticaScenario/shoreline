@@ -199,6 +199,30 @@ jobs:
                   NO_COLOR: 1
                   CARGO_TERM_COLOR: never
 
+            # The publish job needs this one, so a package that fails its test
+            # stays a draft. Runners have no audio output, which the app needs to
+            # start: macOS and Linux get a virtual one, and Windows, which has
+            # none to install, checks the files alone.
+            - name: Test packaged app (macOS)
+              if: runner.os == 'macOS'
+              run: |
+                  brew install --cask blackhole-2ch
+                  sudo killall coreaudiod
+                  ditto -x -k out/make/zip/darwin/*/*.zip "$RUNNER_TEMP/packaged"
+                  node scripts/test-packaged.mjs "$RUNNER_TEMP/packaged"
+
+            - name: Test packaged app (Linux)
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get install -y pulseaudio xvfb
+                  pulseaudio --start --exit-idle-time=-1
+                  pactl load-module module-null-sink
+                  xvfb-run --auto-servernum node scripts/test-packaged.mjs
+
+            - name: Test packaged app (Windows)
+              if: runner.os == 'Windows'
+              run: node scripts/test-packaged.mjs --no-launch
+
             # macOS-specific: Cleanup keychain
             - name: Cleanup Keychain
               if: runner.os == 'macOS' && always()

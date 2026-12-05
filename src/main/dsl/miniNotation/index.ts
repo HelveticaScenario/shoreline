@@ -11,13 +11,8 @@
  * output reads through one shared `$cycle`, made on first use.
  */
 
-import type {
-    AtomValue,
-    MiniAST,
-    ParsedPattern,
-    SourceSpan,
-    Located,
-} from './ast';
+import type { SourceSpan } from '@shoreline/lang';
+import type { AtomValue, MiniAST, ParsedPattern, Located } from './ast';
 import { collectLeafSpans } from './collectLeafSpans';
 import { MiniParseError, parseMini } from './parser';
 import { ALIGNMENT_MODES, type AlignmentMode } from '../alignmentModes';
@@ -846,4 +841,4 @@ function patternHandle<T extends PatternPayload>(
 }
 
 // `Located` is re-exported for tests that hand-construct ASTs.
-export type { AtomValue, Located, SourceSpan };
+export type { AtomValue, Located };

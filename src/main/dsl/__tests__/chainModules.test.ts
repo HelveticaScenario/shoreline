@@ -17,21 +17,16 @@ import {
     type GraphBuilder,
     ModuleOutput,
 } from '../GraphBuilder';
-import { executePatchScript } from '../executor';
+import { runPatch } from './runPatch';
 import { dslModules } from '../../../shared/dsl/dslModuleDocs';
 import { chainNames, functionName } from '../../../shared/dsl/referenceDocs';
-import { buildSignalSiteTables } from '../signalSiteTables';
+import { signalSiteTablesOf } from '../../../lsp/siteTables';
 import { PATTERN_METHODS } from '../miniNotation';
 import { TrackTap } from '../trackTap';
 import { processModuleSchema, qualifiesForChain } from '../paramsSchema';
 
-const EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
-
 function execPatch(source: string): PatchGraph {
-    return executePatchScript(source, schemas, EXECUTION_OPTIONS).patch;
+    return runPatch(source).patch;
 }
 
 /** Recursively drop `__argument_spans` (which differ by source text, not graph). */
@@ -180,7 +175,7 @@ describe('modules the DSL builds', () => {
     });
 
     test('each has a signal site that chains as its docs say', () => {
-        const { modules } = buildSignalSiteTables(schemas as never);
+        const { modules } = signalSiteTablesOf(schemas as never);
         for (const fn of dslModules(schemas)) {
             const name = functionName(fn);
             expect(modules[name]?.chainable, name).toBe(Boolean(fn.chainable));

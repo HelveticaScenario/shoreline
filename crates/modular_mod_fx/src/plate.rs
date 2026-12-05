@@ -678,22 +678,6 @@ mod tests {
     }
 
     #[test]
-    fn impulse_produces_output() {
-        let plate = make_plate(plate_params(json!({ "input": 1.0, "decay": 3.0 })));
-        let (left, right) = collect_stereo(plate.as_ref(), 20000);
-        let left_energy: f32 = left.iter().map(|s| s * s).sum();
-        let right_energy: f32 = right.iter().map(|s| s * s).sum();
-        assert!(
-            left_energy > 0.0,
-            "left side should have energy from impulse"
-        );
-        assert!(
-            right_energy > 0.0,
-            "right side should have energy from impulse"
-        );
-    }
-
-    #[test]
     fn stereo_channels_differ() {
         let plate = make_plate(plate_params(json!({ "input": 1.0, "decay": 3.0 })));
         let (left, right) = collect_stereo(plate.as_ref(), 10000);

@@ -1,17 +1,14 @@
 /** Per-panel state of an inline keyframe editor and what its operations need. */
 import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
-import { type WriterContext, panelNotices } from '../inlinePanel/codeWriter';
+import {
+    blankPanel,
+    type PanelContext,
+    type WritablePanel,
+} from '../inlinePanel/codeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
-import type { HostedPanel } from '../inlinePanel/InlinePanelHost';
-import type { PanelSetup } from '../inlinePanel/panelSetup';
 import type { Curve } from './keyframesCurve';
 import type { PenMode, PenStroke } from './keyframesPen';
 import type { KeyframesLive, RawKeyframesParams } from './keyframesModel';
-
-export type KeyframesPanelSetup = PanelSetup<
-    KeyframesPanelDef,
-    RawKeyframesParams
->;
 
 /** A dragged keyframe's new place; an absent axis is left as it is. */
 export interface KeyframeMove {
@@ -37,12 +34,11 @@ export interface KeyframesPanelCallbacks {
     onSplit: (index: number) => void;
 }
 
-/** Literals awaiting the next throttled write for one keyframe. */
+/** Literals awaiting the next frame's write for one keyframe. */
 export interface PendingKeyframeCode {
     value?: { lane: number; text: string };
     position?: string;
-    /** Null leaves the segment straight. */
-    curve?: Curve | null;
+    curve?: Curve;
 }
 
 export interface PenSettings {
@@ -58,7 +54,7 @@ export interface StrokeState extends PenStroke {
     positions: number[];
 }
 
-export interface KeyframesPanel extends HostedPanel {
+export interface KeyframesPanel extends WritablePanel {
     def: KeyframesPanelDef;
     params: RawKeyframesParams;
     lane: number;
@@ -67,6 +63,8 @@ export interface KeyframesPanel extends HostedPanel {
     grid: number;
     live: KeyframesLive | null;
     pendingCode: Map<number, PendingKeyframeCode>;
+    /** The keyframes whose curve the open gesture has written. */
+    curved: Set<number>;
     pen: PenSettings;
     stroke: StrokeState | null;
     /** Sequence number of the panel's latest edit. */
@@ -74,17 +72,26 @@ export interface KeyframesPanel extends HostedPanel {
     callbacks: KeyframesPanelCallbacks;
 }
 
-export interface KeyframesPanelContext extends WriterContext {
-    readonly setup: KeyframesPanelSetup | null;
-    setModuleParam: (
-        moduleId: string,
-        moduleType: string,
-        params: unknown,
-    ) => Promise<unknown>;
-    render(panel: KeyframesPanel): void;
-    nextEditSeq(): number;
-}
+export type KeyframesPanelContext = PanelContext<KeyframesPanel>;
 
-export const NOTICES = panelNotices(
-    'not a literal the panel can rewrite — live only',
-);
+/** A panel that holds no patch run's params yet. */
+export function emptyKeyframesPanel(
+    def: KeyframesPanelDef,
+    callbacks: KeyframesPanelCallbacks,
+): KeyframesPanel {
+    return {
+        ...blankPanel(),
+        callbacks,
+        curved: new Set(),
+        def,
+        grid: 16,
+        lane: 0,
+        lastEditSeq: 0,
+        live: null,
+        params: { keyframes: [] },
+        pen: { mode: 'step', on: false },
+        pendingCode: new Map(),
+        selected: null,
+        stroke: null,
+    };
+}

@@ -1,36 +1,20 @@
-/**
- * Tests for the context-key service. The service is a global singleton,
- * so each test calls `reset()` in afterEach.
- */
-
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { contextKeys, evaluateWhen } from './contextKey';
 
+// The service is a global singleton.
 afterEach(() => {
     contextKeys.reset();
 });
 
 describe('ContextKeyService', () => {
-    test('set / get round-trip', () => {
-        contextKeys.set('editorFocused', true);
-        expect(contextKeys.get('editorFocused')).toBe(true);
-
-        contextKeys.set('editorFocused', false);
-        expect(contextKeys.get('editorFocused')).toBe(false);
-    });
-
-    test('unset removes the key', () => {
-        contextKeys.set('settingsVisible', true);
-        contextKeys.unset('settingsVisible');
-        expect(contextKeys.get('settingsVisible')).toBeUndefined();
-    });
-
-    test('setMany sets every entry at once', () => {
+    test('stores, overwrites and clears keys', () => {
         contextKeys.setMany({ a: 1, b: 2, c: 3 });
+        contextKeys.set('a', false);
+        contextKeys.unset('b');
 
-        expect(contextKeys.get('a')).toBe(1);
-        expect(contextKeys.get('b')).toBe(2);
+        expect(contextKeys.get('a')).toBe(false);
+        expect(contextKeys.get('b')).toBeUndefined();
         expect(contextKeys.get('c')).toBe(3);
     });
 
@@ -43,5 +27,15 @@ describe('ContextKeyService', () => {
 
         expect(evaluateWhen('')).toBe(true);
         expect(evaluateWhen(undefined)).toBe(true);
+    });
+
+    test('a malformed when-clause never applies', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(evaluateWhen('a ==')).toBe(false);
+            expect(evaluateWhen('a =~ b')).toBe(false);
+        } finally {
+            warn.mockRestore();
+        }
     });
 });

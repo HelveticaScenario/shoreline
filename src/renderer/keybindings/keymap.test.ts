@@ -98,6 +98,16 @@ describe('mergeKeymap', () => {
         expect(mergeKeymap(defaults, [], 'other')).toEqual([]);
     });
 
+    test('an empty mac binds everywhere but darwin', () => {
+        const defaults: DefaultKeybinding[] = [
+            { key: '$mod+y', mac: '', command: 'redo' },
+        ];
+        expect(mergeKeymap(defaults, [], 'darwin')).toEqual([]);
+        expect(mergeKeymap(defaults, [], 'other')).toEqual([
+            { key: 'Control+y', command: 'redo' },
+        ]);
+    });
+
     test('a mac-only line-insert default never shadows the Ctrl transport key off darwin', () => {
         const defaults: DefaultKeybinding[] = [
             { key: 'Control+Enter', command: 'shoreline.updatePatch' },

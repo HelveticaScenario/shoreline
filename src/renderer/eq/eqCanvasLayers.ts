@@ -2,7 +2,7 @@
  * The EQ graph's painted layers that don't depend on the response: theme
  * colors, the frequency/gain grid, the spectrum fill, and section nodes.
  */
-import { readCssColor } from '../inlinePanel/canvas';
+import { readCssColor, drawGridLines } from '../inlinePanel/canvas';
 import {
     type EqGeometry,
     NODE_RADIUS,
@@ -56,38 +56,18 @@ export function drawGrid(
     g: EqGeometry,
     colors: EqColors,
 ): void {
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = colors.grid;
-    ctx.beginPath();
+    const columns: number[] = [];
     for (let decade = 10; decade <= 10000; decade *= 10) {
         for (let m = 1; m < 10; m++) {
             const f = decade * m;
-            if (f < g.fMin || f > g.fMax) {
-                continue;
+            if (f >= g.fMin && f <= g.fMax) {
+                columns.push(freqToX(g, f));
             }
-            const x = Math.round(freqToX(g, f)) + 0.5;
-            ctx.moveTo(x, g.top);
-            ctx.lineTo(x, g.bottom);
         }
     }
-    for (const db of [-18, -12, -6, 6, 12, 18]) {
-        const y = Math.round(gainToY(g, db)) + 0.5;
-        ctx.moveTo(g.left, y);
-        ctx.lineTo(g.right, y);
-    }
-    ctx.stroke();
+    const rows = [-18, -12, -6, 6, 12, 18].map((db) => gainToY(g, db));
+    drawGridLines(ctx, { ...g, columns, rows, zeroY: gainToY(g, 0) }, colors);
 
-    ctx.strokeStyle = colors.text;
-    ctx.globalAlpha = 0.5;
-    ctx.beginPath();
-    const y0 = Math.round(gainToY(g, 0)) + 0.5;
-    ctx.moveTo(g.left, y0);
-    ctx.lineTo(g.right, y0);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    ctx.fillStyle = colors.text;
-    ctx.font = `10px ${colors.font}`;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'center';
     for (const [f, label] of FREQ_LABELS) {

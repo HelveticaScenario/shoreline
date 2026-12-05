@@ -44,9 +44,10 @@ describe('cycleToLanes()', () => {
         expect(ids(cycleToLanes(stereo, 5))).toEqual([a, b, a, b, a]);
     });
 
-    test('truncates to a narrower target', () => {
-        const out = cycleToLanes(sig(4), 2);
-        expect(out.length).toBe(2);
+    test('truncates to a narrower target, keeping the first lanes', () => {
+        const quad = sig(4);
+        const [a, b] = ids(quad);
+        expect(ids(cycleToLanes(quad, 2))).toEqual([a, b]);
     });
 
     test('accepts one lane of a wider signal', () => {
