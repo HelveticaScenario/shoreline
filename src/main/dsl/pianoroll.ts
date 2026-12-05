@@ -35,12 +35,6 @@ export interface PianorollRequest {
     sourceLocation?: PatchLocation;
 }
 
-/** The one cable a param holds, alone or as a one-lane array. */
-function cableOf(param: unknown) {
-    const value = Array.isArray(param) && param.length === 1 ? param[0] : param;
-    return isCableRef(value) ? value : null;
-}
-
 /**
  * The groove a `$cycle` follows, when it can be known ahead: the global one
  * unless it passes `0` (straight) or a `$groove` of its own. Undefined when
@@ -59,7 +53,7 @@ function grooveOf(
     if (single === 0) {
         return null;
     }
-    const cable = cableOf(single);
+    const cable = isCableRef(single) ? single : null;
     const source = cable && builder.getModule(cable.module);
     if (
         source?.moduleType !== '$groove' ||
@@ -176,7 +170,12 @@ export function resolvePianorolls(
                     (l, c) => Math.max(l, c.end - c.start),
                     0,
                 );
-                const reach = pattern.groove ? 1 / gridOf(pattern.groove) : 0;
+                const grid = pattern.groove ? gridOf(pattern.groove) : 0;
+                const reach = pattern.groove
+                    ? grid > 0
+                        ? 1 / grid
+                        : Infinity
+                    : 0;
                 const lapSpan =
                     history + Math.max(longestNote, longestChord) + 2 * reach;
                 if (lapSpan / pattern.period <= MAX_PATTERN_LAPS) {

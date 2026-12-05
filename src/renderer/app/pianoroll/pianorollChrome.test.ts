@@ -21,4 +21,19 @@ describe('rulerBars', () => {
         expect(rulerBars(6.5, 100, 7, 15)).toEqual([4, 7, 9, 11]);
         expect(rulerBars(5.5, 100, null, 10)).toEqual([3, 6, 9, 12, 15]);
     });
+
+    test('returns empty when right is non-positive or barWidth is non-finite', () => {
+        expect(rulerBars(5.5, 0, null, 10)).toEqual([]);
+        expect(rulerBars(5.5, -10, 4, 10)).toEqual([]);
+        expect(rulerBars(0, 100, 4, Number.NaN)).toEqual([]);
+        expect(rulerBars(0, 100, 4, Number.POSITIVE_INFINITY)).toEqual([]);
+    });
+
+    test('handles large periods in O(1) per tick and terminates at huge clock positions', () => {
+        // period = 1024, barWidth = 0.03125 -> every = 896 < 1024; only repeat starts fit.
+        expect(rulerBars(900, 100, 1024, 0.03125)).toEqual([
+            0, 1024, 2048, 3072, 4096,
+        ]);
+        expect(rulerBars(1e18, 100, 4, 10)).toHaveLength(1);
+    });
 });

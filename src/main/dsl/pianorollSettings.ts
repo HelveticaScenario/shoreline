@@ -26,11 +26,17 @@ const RANGE_ORDER = "pianoroll range is two notes, lowest first: ['c3', 'c5']";
 const MIN_SEMITONE = -128;
 const MAX_SEMITONE = 127;
 
+function formatValue(value: unknown): string {
+    return typeof value === 'number' && !isFinite(value)
+        ? String(value)
+        : JSON.stringify(value);
+}
+
 function semitoneOf(value: unknown): number {
     const parsed = tryParseSliderValue(value);
     if (!parsed || parsed.unit === 'hz') {
         throw new Error(
-            `pianoroll range takes notes like 'c3' or V/Oct volts, got ${JSON.stringify(value)}`,
+            `pianoroll range takes notes like 'c3' or V/Oct volts, got ${formatValue(value)}`,
         );
     }
     const semitone = Math.round(parsed.volts * 12);
@@ -40,7 +46,7 @@ function semitoneOf(value: unknown): number {
         semitone > MAX_SEMITONE
     ) {
         throw new Error(
-            `pianoroll range must stay within ${MIN_SEMITONE}..${MAX_SEMITONE} semitones from c4, got ${JSON.stringify(value)}`,
+            `pianoroll range must stay within ${MIN_SEMITONE}..${MAX_SEMITONE} semitones from c4, got ${formatValue(value)}`,
         );
     }
     return semitone;
@@ -90,7 +96,7 @@ export function pianorollSettings(config: PianorollConfig): PianorollSettings {
             !isFinite(config.history)
         ) {
             throw new Error(
-                `pianoroll history is a number of bars, at least 1/${1 / MIN_PIANOROLL_HISTORY}, got ${JSON.stringify(config.history)}`,
+                `pianoroll history is a number of bars, at least 1/${1 / MIN_PIANOROLL_HISTORY}, got ${formatValue(config.history)}`,
             );
         }
         history = config.history;

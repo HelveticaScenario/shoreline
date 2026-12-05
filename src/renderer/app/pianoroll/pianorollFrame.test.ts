@@ -345,6 +345,69 @@ describe('patternFrame', () => {
         expect(frame.current).toEqual({ name: 'c4,e4', notes: ['c4', 'e4'] });
     });
 
+    test('multi-period note overhangs do not inflate chord endings at periodEnd', () => {
+        // `c4` starts at 0 and holds for 3 bars across a 1-bar period.
+        const def = patternDef({
+            history: 2,
+            lanes: 1,
+            pattern: pattern({
+                chords: [{ end: 1, name: 'c4', start: 0 }],
+                groove: { grid: 2, timing: [0, 0.25] },
+                notes: [{ end: 3, semitone: 0, start: 0 }],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 1.5);
+        for (const chord of frame.chords) {
+            expect(chord.end - chord.start).toBeCloseTo(1, 12);
+        }
+    });
+
+    test('partial chord steals under swing use batch min-cost pitch matching', () => {
+        // 3 overhanging voices {0, 5, 11}; incoming chord [4, 6] matches {0, 5}
+        // (total distance 5 vs 6 for {5, 11}), leaving 11 uncut.
+        const def = patternDef({
+            history: 1,
+            lanes: 3,
+            pattern: pattern({
+                chords: [
+                    { end: 0.5, name: 'c4,f4,b4', start: 0.25 },
+                    { end: 1, name: 'e4,f#4', start: 0.5 },
+                ],
+                groove: { grid: 4, timing: [0, 0.5] },
+                notes: [
+                    { end: 0.5, semitone: 0, start: 0.25 },
+                    { end: 0.5, semitone: 5, start: 0.25 },
+                    { end: 0.5, semitone: 11, start: 0.25 },
+                    { end: 1, semitone: 4, start: 0.5 },
+                    { end: 1, semitone: 6, start: 0.5 },
+                ],
+                period: 1,
+                ribbonLength: 1,
+            }),
+        });
+        const frame = patternFrame(def, 0.5);
+        const at = (t: number) => t + frame.from;
+        const firstGroup = frame.notes
+            .filter((n) => Math.abs(at(n.start) - 0.375) < 1e-9)
+            .map((n) => [n.semitone, at(n.end)]);
+        expect(firstGroup).toEqual([
+            [0, 0.5],
+            [5, 0.5],
+            [11, 0.625],
+        ]);
+    });
+
+    test('a zero period falls back to clock bar numbering instead of NaN', () => {
+        const frame = patternFrame(
+            patternDef({ pattern: pattern({ period: 0, ribbonLength: 0 }) }),
+            1,
+        );
+        expect(frame.barPeriod).toBeNull();
+        expect(frame.barLabel(0)).toBe('1');
+    });
+
     test('a note whose voice is taken as it starts is not drawn', () => {
         const def = patternDef({ lanes: 2 });
         const frame = patternFrame(def, 0.5);

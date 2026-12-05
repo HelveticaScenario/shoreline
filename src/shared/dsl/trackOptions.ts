@@ -50,7 +50,7 @@ export const PIANOROLL_OPTIONS: readonly OptionField[] = [
         type: '[Note | number, Note | number]',
     },
     {
-        doc: "Bars the roll spans: how far back a signal's roll looks (default 8), or how wide a pattern's roll is (default: one repeat, or 8 when it takes longer to repeat)",
+        doc: "Bars the roll spans: how far back a signal's roll looks (default 8), or how wide a pattern's roll is (default: one repeat up to 32 bars, else 8)",
         name: 'history',
         type: 'number',
     },

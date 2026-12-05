@@ -133,7 +133,12 @@ export function rulerBars(
     barPeriod: number | null,
     barWidth: number,
 ): number[] {
-    if (!(barWidth > 0)) {
+    if (
+        !(barWidth > 0) ||
+        !Number.isFinite(barWidth) ||
+        !(right > 0) ||
+        !Number.isFinite(from)
+    ) {
         return [];
     }
     const every = Math.max(1, Math.ceil(BAR_LABEL_WIDTH / barWidth));
@@ -146,33 +151,37 @@ export function rulerBars(
             ? Math.ceil(every / period) * period
             : every;
     const uniform = period === null || every >= period;
-    const numbered = (bar: number): boolean => {
-        if (uniform) {
-            return bar % step === 0;
-        }
-        const inPeriod = mod(bar, period);
-        return (
-            inPeriod % every === 0 &&
-            (inPeriod === 0 || inPeriod + every <= period)
-        );
-    };
     const clampedFrom = Math.max(0, from);
-    let first = uniform
-        ? Math.floor(clampedFrom / step) * step
-        : Math.floor(clampedFrom);
-    if (!uniform) {
-        while (first > 0 && !numbered(first)) {
-            first--;
-        }
+    let first: number;
+    if (uniform) {
+        first = Math.floor(clampedFrom / step) * step;
+    } else {
+        const pStart = Math.floor(clampedFrom / period) * period;
+        const lastInPeriod = Math.floor((period - every) / every) * every;
+        const offset = Math.min(
+            Math.floor((Math.floor(clampedFrom) - pStart) / every) * every,
+            lastInPeriod,
+        );
+        first = pStart + Math.max(0, offset);
     }
     const bars: number[] = [];
     for (let bar = first; (bar - from) * barWidth < right;) {
-        if (numbered(bar)) {
-            bars.push(bar);
-            bar += uniform ? step : every;
+        bars.push(bar);
+        let nextBar: number;
+        if (uniform) {
+            nextBar = bar + step;
         } else {
-            bar++;
+            const inPeriod = mod(bar, period);
+            const nextInPeriod = inPeriod + every;
+            nextBar =
+                nextInPeriod + every <= period
+                    ? bar + every
+                    : bar + (period - inPeriod);
         }
+        if (nextBar <= bar) {
+            break;
+        }
+        bar = nextBar;
     }
     return bars;
 }
@@ -336,10 +345,13 @@ export class PianorollChrome {
     }
 
     private layChords(frame: RollFrame, barWidth: number): LaidCell[] {
-        sizePool(this.chordPool, frame.chords.length, this.chordStrip, () =>
+        const visible = frame.chords.filter(
+            (chord) => (chord.end - chord.start) * barWidth > LABEL_INSET,
+        );
+        sizePool(this.chordPool, visible.length, this.chordStrip, () =>
             labelCell('pianoroll-chord'),
         );
-        return frame.chords.map((chord, i) => {
+        return visible.map((chord, i) => {
             const cell = this.chordPool[i];
             if (cell.dataset.time !== chord.time) {
                 cell.dataset.time = chord.time;

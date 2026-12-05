@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`.pianoroll({ history })` now sets the visible width of pattern rolls as well as recorded signal rolls, and `groove: 0` opts a pattern roll out of `$setGroove`. Fixed swung voice stealing and chord endings across repeat seams, ribbon edge cases, and roll redraws on resize, theme changes, and tab switches.'
+time: 2026-12-05T16:15:43.96551-05:00

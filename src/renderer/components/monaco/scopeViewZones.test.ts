@@ -34,11 +34,17 @@ interface FakeElement {
     width: number;
     height: number;
     children: FakeElement[];
+    listeners: Record<string, ((e: { stopPropagation: () => void }) => void)[]>;
+    addEventListener: (
+        type: string,
+        cb: (e: { stopPropagation: () => void }) => void,
+    ) => void;
     appendChild: (child: FakeElement) => FakeElement;
 }
 
 function makeElement(): FakeElement {
     const children: FakeElement[] = [];
+    const listeners: FakeElement['listeners'] = {};
     return {
         style: {
             setProperty: () => {},
@@ -51,6 +57,10 @@ function makeElement(): FakeElement {
         width: 0,
         height: 0,
         children,
+        listeners,
+        addEventListener: (type, cb) => {
+            (listeners[type] ??= []).push(cb);
+        },
         appendChild: (child) => {
             children.push(child);
             return child;
@@ -242,12 +252,18 @@ describe('createScopeViewZones', () => {
 
         expect(addedZones).toHaveLength(1);
         const zone = addedZones[0];
-        expect(zone.suppressMouseDown).toBe(true);
+        expect(zone.suppressMouseDown).toBe(false);
         expect(zone.domNode.style.zIndex).toBe('10');
         expect(zone.domNode.style.position).toBe('relative');
         expect(zone.domNode.style.pointerEvents).toBe('auto');
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const layout = (zone.domNode as any).children[0];
+        const dom = zone.domNode as unknown as FakeElement;
+        for (const eventType of ['mousedown', 'pointerdown']) {
+            const stopPropagation = vi.fn();
+            expect(dom.listeners[eventType]).toHaveLength(1);
+            dom.listeners[eventType][0]({ stopPropagation });
+            expect(stopPropagation).toHaveBeenCalledOnce();
+        }
+        const layout = dom.children[0];
         expect(layout.style.width).toBe('792px');
 
         emitLayout({ contentWidth: 600, verticalScrollbarWidth: 8 });

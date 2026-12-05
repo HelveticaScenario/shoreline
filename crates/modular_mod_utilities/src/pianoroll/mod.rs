@@ -181,6 +181,7 @@ impl Default for PianorollLane {
 
 impl PianorollLane {
     fn clear(&mut self) {
+        self.gate = SchmittTrigger::default();
         self.open = None;
         self.bins.fill(Bin::EMPTY);
         self.trace.fill(Span::EMPTY);
@@ -195,8 +196,11 @@ struct PianorollState {
     history: f64,
     /// Bins per bar, from `history`.
     bins_per_bar: f64,
-    /// Counts the times the bins were cleared, so a publish knows to copy
-    /// them whole.
+    /// Active voice count at the last patch update, so a shrink-then-widen
+    /// across missed polls still forces a whole copy.
+    last_lanes: usize,
+    /// Counts the times the bins were cleared or resized, so a publish knows
+    /// to copy them whole.
     generation: u64,
 }
 
@@ -207,6 +211,7 @@ impl Default for PianorollState {
             index: i64::MIN,
             history: f64::NAN,
             bins_per_bar: ROLL_BINS as f64 / DEFAULT_HISTORY,
+            last_lanes: 0,
             generation: 0,
         }
     }
@@ -272,6 +277,9 @@ impl Pianoroll {
             .as_ref()
             .map_or(0.0, LaneSum::get_value_f64);
         let Some(index) = slice_index(now, self.state.bins_per_bar) else {
+            if self.state.index != i64::MIN {
+                self.state.clear(&mut self.lane_state);
+            }
             self.state.playhead = f64::NAN;
             self.outputs.playhead = f32::NAN;
             return;
@@ -352,7 +360,10 @@ impl Pianoroll {
                 lane.trace[slot] = Span::EMPTY;
             }
             if self.params.trace && sounding {
-                lane.trace[slot].include(semitones as f32);
+                let trace_semitones = semitones as f32;
+                if trace_semitones.is_finite() {
+                    lane.trace[slot].include(trace_semitones);
+                }
             }
             if let Some(open) = lane.open {
                 if started || bin.flags & SOUNDING == 0 {
@@ -369,15 +380,19 @@ impl modular_runtime::types::PatchUpdateHandler for Pianoroll {
     /// currently beyond `pitch` are cleared so stale bins never resurface if
     /// `pitch` widens again later.
     fn on_patch_update(&mut self) {
+        let active = self.lanes();
         if self.params.history != self.state.history {
             self.state.clear(&mut self.lane_state);
             self.state.history = self.params.history;
         } else {
-            let active = self.lanes();
+            if active != self.state.last_lanes {
+                self.state.generation += 1;
+            }
             for lane in &mut self.lane_state[active..] {
                 lane.clear();
             }
         }
+        self.state.last_lanes = active;
         self.state.bins_per_bar = ROLL_BINS as f64 / self.params.history.max(MIN_HISTORY);
     }
 }

@@ -106,11 +106,13 @@ function patternRoll(key: string): ScopeView {
 
 describe('ScopeCanvases', () => {
     let accent = '#111111';
-    let rafQueue: (() => void)[] = [];
+    let rafQueue: Map<number, () => void> = new Map();
+    let nextRafId = 1;
 
     beforeEach(() => {
         accent = '#111111';
-        rafQueue = [];
+        rafQueue = new Map();
+        nextRafId = 1;
         vi.stubGlobal('window', { devicePixelRatio: 1 });
         vi.stubGlobal('document', {
             createElement: (tag: string) => makeElement(tag),
@@ -121,10 +123,13 @@ describe('ScopeCanvases', () => {
                 name === '--accent-primary' ? accent : '',
         }));
         vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
-            rafQueue.push(cb);
-            return rafQueue.length;
+            const id = nextRafId++;
+            rafQueue.set(id, cb);
+            return id;
         });
-        vi.stubGlobal('cancelAnimationFrame', () => {});
+        vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+            rafQueue.delete(id);
+        });
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -189,8 +194,11 @@ describe('ScopeCanvases', () => {
         secondChrome.canvas.getContext = (() => ctx) as never;
         canvases.register(view.key, secondChrome.canvas);
 
-        expect(rafQueue).toHaveLength(1);
-        rafQueue.shift()!();
+        expect(rafQueue.size).toBe(1);
+        for (const [id, cb] of [...rafQueue]) {
+            rafQueue.delete(id);
+            cb();
+        }
         expect(fills).toContain('#ff00ff');
 
         // Another theme switch while stopped redraws immediately via redrawPianorolls.
@@ -198,5 +206,52 @@ describe('ScopeCanvases', () => {
         accent = '#00ffaa';
         canvases.redrawPianorolls();
         expect(fills).toContain('#00ffaa');
+    });
+
+    test('setViews evicts stale frames and pending redraws when a new patch reuses a key', () => {
+        const canvases = new ScopeCanvases();
+        const key = 'pianoroll:0:$cycle-1';
+        const firstView = patternRoll(key);
+        canvases.setViews([firstView]);
+
+        const firstChrome = createPianorollChrome(1);
+        canvases.register(key, firstChrome.canvas);
+        canvases.drawPianorolls(TRANSPORT, null);
+
+        // Child view-zone effect unregisters the old canvas and mounts the new
+        // one before parent setViews commits the new patch's PianorollDef.
+        canvases.unregister(key);
+        expect(firstChrome.onResize).toBeNull();
+
+        const secondChrome = createPianorollChrome(1);
+        const fills: string[] = [];
+        const ctx = {
+            clearRect: () => {},
+            fillRect: () => {
+                fills.push(ctx.fillStyle);
+            },
+            setLineDash: () => {},
+            strokeRect: () => {},
+            fillStyle: '',
+            globalAlpha: 1,
+            lineWidth: 1,
+            strokeStyle: '',
+        };
+        secondChrome.canvas.getContext = (() => ctx) as never;
+        canvases.register(key, secondChrome.canvas);
+        expect(rafQueue.size).toBe(1);
+
+        const secondView = patternRoll(key);
+        canvases.setViews([secondView]);
+        expect(rafQueue.size).toBe(0);
+
+        canvases.redrawPianorolls();
+        expect(fills).toEqual([]);
+
+        // Overwriting a key with another canvas detaches the replaced chrome.
+        const thirdChrome = createPianorollChrome(1);
+        canvases.register(key, thirdChrome.canvas);
+        expect(secondChrome.onResize).toBeNull();
+        expect(thirdChrome.onResize).not.toBeNull();
     });
 });

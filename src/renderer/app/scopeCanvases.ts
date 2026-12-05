@@ -7,7 +7,11 @@ import type {
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 import type { ScopeView } from '../types/editor';
 import { drawOscilloscope, readScopeColors } from './oscilloscope';
-import { drawPianoroll, readRollColors } from './pianoroll/drawPianoroll';
+import {
+    type RollColors,
+    drawPianoroll,
+    readRollColors,
+} from './pianoroll/drawPianoroll';
 import { chromeOf } from './pianoroll/pianorollChrome';
 import {
     type RollFrame,
@@ -42,14 +46,17 @@ export class ScopeCanvases {
 
     /** Take the running patch's views, so its piano roll canvases draw notes. */
     setViews(views: ScopeView[]): void {
-        this.pianorolls = new Map(
+        const prev = this.pianorolls;
+        const next = new Map(
             views.flatMap((view) =>
                 view.pianoroll ? [[view.key, view.pianoroll] as const] : [],
             ),
         );
+        this.pianorolls = next;
         for (const key of this.lastPianorolls.keys()) {
-            if (!this.pianorolls.has(key)) {
+            if (prev.get(key) !== next.get(key)) {
                 this.lastPianorolls.delete(key);
+                this.cancelPendingRedraw(key);
             }
         }
     }
@@ -69,8 +76,12 @@ export class ScopeCanvases {
 
     /** Redraw every mounted pianoroll from its last frame with current theme colors. */
     redrawPianorolls(): void {
+        if (this.canvases.size === 0 || this.lastPianorolls.size === 0) {
+            return;
+        }
+        const colors = readRollColors();
         for (const key of this.canvases.keys()) {
-            this.drawLast(key);
+            this.drawLast(key, colors);
         }
     }
 
@@ -112,6 +123,7 @@ export class ScopeCanvases {
                 frame = signalFrame(def, live);
             }
             const beatsPerBar = transport.timeSigNumerator;
+            this.cancelPendingRedraw(key);
             this.lastPianorolls.set(key, {
                 beatsPerBar,
                 color: def.color,
@@ -126,7 +138,26 @@ export class ScopeCanvases {
         }
     }
 
-    private drawLast(key: string): void {
+    private cancelPendingRedraw(key: string): void {
+        const pending = this.pendingRedraw.get(key);
+        if (pending !== undefined) {
+            cancelAnimationFrame(pending);
+            this.pendingRedraw.delete(key);
+        }
+    }
+
+    private detachChrome(canvas: HTMLCanvasElement | undefined): void {
+        if (!canvas) {
+            return;
+        }
+        const chrome = chromeOf(canvas);
+        if (chrome) {
+            chrome.onResize = null;
+        }
+    }
+
+    private drawLast(key: string, colors?: RollColors): void {
+        this.cancelPendingRedraw(key);
         const canvas = this.canvases.get(key);
         const last = this.lastPianorolls.get(key);
         if (!canvas || !last) {
@@ -136,7 +167,7 @@ export class ScopeCanvases {
         drawPianoroll(canvas, last.frame, {
             beatsPerBar: last.beatsPerBar,
             color: last.color,
-            colors: readRollColors(),
+            colors: colors ?? readRollColors(),
         });
     }
 
@@ -152,6 +183,10 @@ export class ScopeCanvases {
     }
 
     readonly register = (key: string, canvas: HTMLCanvasElement): void => {
+        const prev = this.canvases.get(key);
+        if (prev && prev !== canvas) {
+            this.detachChrome(prev);
+        }
         this.canvases.set(key, canvas);
         const chrome = chromeOf(canvas);
         if (chrome) {
@@ -159,15 +194,14 @@ export class ScopeCanvases {
             if (this.lastPianorolls.has(key)) {
                 this.scheduleRedraw(key);
             }
+        } else {
+            this.cancelPendingRedraw(key);
         }
     };
 
     readonly unregister = (key: string): void => {
-        const pending = this.pendingRedraw.get(key);
-        if (pending !== undefined) {
-            cancelAnimationFrame(pending);
-            this.pendingRedraw.delete(key);
-        }
+        this.cancelPendingRedraw(key);
+        this.detachChrome(this.canvases.get(key));
         this.canvases.delete(key);
     };
 

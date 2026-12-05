@@ -166,10 +166,14 @@ export function createScopeViewZones({
         container.style.height = `${zoneHeight}px`;
         container.style.width = '100%';
         if (view.pianoroll) {
-            // Above Monaco's .view-lines layer so hover reaches chord tooltips.
+            // Above Monaco's .view-lines layer so hover reaches chord tooltips
+            // without clicks moving the editor cursor.
             container.style.position = 'relative';
             container.style.zIndex = '10';
             container.style.pointerEvents = 'auto';
+            for (const type of ['mousedown', 'pointerdown']) {
+                container.addEventListener(type, (e) => e.stopPropagation());
+            }
         }
 
         // Monaco owns the zone node's `display` and `width`, so layout lives on
@@ -228,7 +232,7 @@ export function createScopeViewZones({
             domNode: container,
             heightInPx: zoneHeight,
             marginDomNode: undefined,
-            suppressMouseDown: Boolean(view.pianoroll),
+            suppressMouseDown: false,
         };
 
         return {

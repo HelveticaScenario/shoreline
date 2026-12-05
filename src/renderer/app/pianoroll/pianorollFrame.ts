@@ -186,9 +186,12 @@ function laidOut(pattern: PianorollPatternData): Laid {
         }
         starts.add(key(n.start));
         addEnding(n.end, { lapOffset: 0, note: n });
-        if (n.end > periodEnd + 1e-9 && pattern.period > 0) {
-            const overhang = Math.min(n.end - periodEnd, pattern.period);
-            addEnding(pattern.ribbonOffset + overhang, {
+        if (
+            pattern.period > 0 &&
+            n.end > periodEnd + 1e-9 &&
+            n.end <= periodEnd + pattern.period + 1e-9
+        ) {
+            addEnding(pattern.ribbonOffset + (n.end - periodEnd), {
                 lapOffset: -pattern.period,
                 note: n,
             });
@@ -262,6 +265,70 @@ function* laps<T extends { start: number }>(
 }
 
 /**
+ * Order-preserving min-cost matching between `onsets` and `candidates` by
+ * semitone distance, matching `$cycle`'s `assign_nearest`. Returns `[onsetIdx,
+ * candidateIdx]` pairs.
+ */
+function matchNearest(
+    onsets: { note: PatternNote }[],
+    candidates: { note: PatternNote }[],
+): [number, number][] {
+    if (onsets.length === 0 || candidates.length === 0) {
+        return [];
+    }
+    const byPitch = (
+        a: { pitch: number; idx: number },
+        b: { pitch: number; idx: number },
+    ) => a.pitch - b.pitch || a.idx - b.idx;
+    const evs = onsets
+        .map((o, idx) => ({ idx, pitch: o.note.semitone }))
+        .sort(byPitch);
+    const cands = candidates
+        .map((c, idx) => ({ idx, pitch: c.note.semitone }))
+        .sort(byPitch);
+    const eventsAreRows = evs.length <= cands.length;
+    const rows = eventsAreRows ? evs : cands;
+    const cols = eventsAreRows ? cands : evs;
+    const s = rows.length;
+    const l = cols.length;
+    const stride = l + 1;
+    const decision = new Uint8Array((s + 1) * stride);
+    let dpPrev = new Float64Array(stride);
+    let dpCur = new Float64Array(stride);
+    for (let i = 1; i <= s; i++) {
+        dpCur[0] = Infinity;
+        for (let j = 1; j <= l; j++) {
+            const skip = dpCur[j - 1];
+            const take = Number.isFinite(dpPrev[j - 1])
+                ? dpPrev[j - 1] +
+                  Math.abs(rows[i - 1].pitch - cols[j - 1].pitch)
+                : Infinity;
+            if (take < skip) {
+                dpCur[j] = take;
+                decision[i * stride + j] = 1;
+            } else {
+                dpCur[j] = skip;
+                decision[i * stride + j] = 0;
+            }
+        }
+        [dpPrev, dpCur] = [dpCur, dpPrev];
+    }
+    const pairs: [number, number][] = [];
+    for (let i = s, j = l; i > 0 && j > 0;) {
+        if (decision[i * stride + j]) {
+            const rowIdx = rows[i - 1].idx;
+            const colIdx = cols[j - 1].idx;
+            pairs.push(eventsAreRows ? [rowIdx, colIdx] : [colIdx, rowIdx]);
+            i--;
+            j--;
+        } else {
+            j--;
+        }
+    }
+    return pairs;
+}
+
+/**
  * A pattern roll at clock position `bars`, scrolling `def.history` bars wide
  * with the playhead held in the middle. Each note starts where the groove
  * brings it round, and lasts as long as it is written. `live` holds its
@@ -285,17 +352,66 @@ export function patternFrame(
     // gathers the laps that far either side of it.
     const reach = groove ? 1 / gridOf(groove) : 0;
 
-    // Notes on the clock, in the order they start. When every voice sounds,
-    // an onset may only steal a voice whose note has passed its grooved end
-    // (matching the sequencer's Tier 2), nearest in pitch; active continuations
-    // and sibling chord notes are never stolen, so excess onsets are dropped.
-    const placed: {
+    // Notes on the clock, grouped by simultaneous onset. Free voices fill
+    // first; remaining onsets match voices past their grooved end (matching
+    // the sequencer's Tier 2) by min-cost pitch distance, dropping excess
+    // onsets while active notes hold.
+    type PlacedNote = {
         note: PatternNote;
         start: number;
         end: number;
         rawEnd: number;
-    }[] = [];
-    const sounding: typeof placed = [];
+    };
+    const placed: PlacedNote[] = [];
+    const sounding: PlacedNote[] = [];
+    const flushBatch = (
+        batch: PlacedNote[],
+        rawStart: number,
+        start: number,
+    ) => {
+        for (let i = sounding.length - 1; i >= 0; i--) {
+            if (sounding[i].end <= start) {
+                sounding.splice(i, 1);
+            }
+        }
+        const free = Math.max(0, def.lanes - sounding.length);
+        const takeFree = Math.min(free, batch.length);
+        for (let i = 0; i < takeFree; i++) {
+            sounding.push(batch[i]);
+            placed.push(batch[i]);
+        }
+        if (takeFree >= batch.length) {
+            return;
+        }
+        const remaining = batch.slice(takeFree);
+        const endedIndices: number[] = [];
+        const endedVoices: PlacedNote[] = [];
+        for (let i = 0; i < sounding.length; i++) {
+            if (sounding[i].rawEnd <= rawStart + 1e-9) {
+                endedIndices.push(i);
+                endedVoices.push(sounding[i]);
+            }
+        }
+        const matched = matchNearest(remaining, endedVoices);
+        const stolen = new Set<number>();
+        for (const [onsetIdx, candIdx] of matched) {
+            const voiceIdx = endedIndices[candIdx];
+            sounding[voiceIdx].end = start;
+            stolen.add(voiceIdx);
+            placed.push(remaining[onsetIdx]);
+        }
+        for (let i = sounding.length - 1; i >= 0; i--) {
+            if (stolen.has(i)) {
+                sounding.splice(i, 1);
+            }
+        }
+        for (const [onsetIdx] of matched) {
+            sounding.push(remaining[onsetIdx]);
+        }
+    };
+    let batch: PlacedNote[] = [];
+    let batchRawStart = 0;
+    let batchStart = 0;
     for (const [note, shift] of laps(
         laid.notes,
         pattern,
@@ -304,37 +420,24 @@ export function patternFrame(
     )) {
         const rawStart = note.start + shift;
         const start = straight(rawStart);
-        const here = {
+        const here: PlacedNote = {
             end: start + note.end - note.start,
             note,
             rawEnd: note.end + shift,
             start,
         };
-        for (let i = sounding.length - 1; i >= 0; i--) {
-            if (sounding[i].end <= start) {
-                sounding.splice(i, 1);
-            }
+        if (batch.length > 0 && rawStart - batchRawStart > 1e-9) {
+            flushBatch(batch, batchRawStart, batchStart);
+            batch = [];
         }
-        if (sounding.length >= def.lanes) {
-            let nearest = -1;
-            let bestDist = Infinity;
-            sounding.forEach((other, i) => {
-                if (other.rawEnd > rawStart + 1e-9) {
-                    return;
-                }
-                const dist = Math.abs(other.note.semitone - note.semitone);
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    nearest = i;
-                }
-            });
-            if (nearest < 0) {
-                continue;
-            }
-            sounding.splice(nearest, 1)[0].end = start;
+        if (batch.length === 0) {
+            batchRawStart = rawStart;
+            batchStart = start;
         }
-        sounding.push(here);
-        placed.push(here);
+        batch.push(here);
+    }
+    if (batch.length > 0) {
+        flushBatch(batch, batchRawStart, batchStart);
     }
     const notes: RollNote[] = [];
     for (const { note, start: at, end: until } of placed) {
@@ -410,7 +513,7 @@ export function patternFrame(
 
     // Every note of the period is known, so the keys hold still as it scrolls.
     const [low, high] = fitRange(def.range, laid.notes);
-    const wholePeriod = Number.isInteger(period) ? period : null;
+    const wholePeriod = Number.isInteger(period) && period > 0 ? period : null;
     return {
         barLabel:
             wholePeriod !== null

@@ -65,7 +65,7 @@ pub fn pattern_roll(params: &SeqParams) -> Option<PatternRoll> {
                 .filter(|hap| {
                     hap.has_onset
                         && hap.whole_end > hap.whole_begin
-                        && hap.part_end > offset
+                        && hap.part_end > offset + 1e-9
                         && hap.whole_begin < end
                 })
                 .filter_map(|hap| match hap.value {
@@ -289,5 +289,18 @@ mod tests {
             got.chords
         );
         assert_eq!(got.chords[0].name, "c3");
+    }
+
+    #[test]
+    fn rounding_at_ribbon_offset_does_not_emit_phantom_sliver_notes() {
+        // 0.1 + 0.7 rounds slightly below 0.8 in f64 where the 4th note (`a3`) ends.
+        let got = roll("c3 e3 g3 a3 b3", Some((0.1 + 0.7, 0.2))).unwrap();
+        assert!(
+            got.notes.iter().all(|n| n.end - n.start > 1e-6),
+            "unexpected tiny note: {:?}",
+            got.notes
+        );
+        assert_eq!(got.chords.len(), 1);
+        assert_eq!(got.chords[0].name, "b3");
     }
 }

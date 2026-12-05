@@ -138,14 +138,32 @@ fn a_small_rewind_keeps_what_was_recorded() {
 fn a_small_rewind_clears_bins_ahead_of_the_playhead() {
     let mut roll = make(1, true);
     roll.params.trace = true;
+    let mut live = PianorollLive::default();
     step(&mut roll, 3.0, 0.0, 5.0);
     step(&mut roll, 3.5, 0.0, 5.0);
+    roll.write_module_state(&mut live);
     // Rewind within REWIND_TOLERANCE and release the gate; bin at 3.5 must not
-    // survive as a ghost note when the playhead crosses 3.5 again silently.
+    // survive as a ghost note or trace when the playhead crosses 3.5 silently.
     step(&mut roll, 3.499, 0.0, 0.0);
+    roll.write_module_state(&mut live);
     step(&mut roll, 3.5, 0.0, 0.0);
     step(&mut roll, 3.75, 0.0, 0.0);
+    roll.write_module_state(&mut live);
+    let json = PianorollMeta.build_json(&live);
+    assert_eq!(json, published(&roll));
     assert_eq!(notes(&roll), vec![(0, 3.0, Some(3.5))]);
+    let trace_first = json["trace"]["first"].as_f64().unwrap();
+    let trace_width = json["trace"]["width"].as_f64().unwrap();
+    for run in json["trace"]["lanes"][0].as_array().unwrap() {
+        let items = run.as_array().unwrap();
+        let start_bin = items[0].as_u64().unwrap() as usize;
+        let bins = (items.len() - 1) / 2;
+        let last_bar = trace_first + (start_bin + bins - 1) as f64 * trace_width;
+        assert!(
+            last_bar < 3.5 - 1e-9,
+            "ghost trace bin at bar {last_bar} after rewind"
+        );
+    }
 }
 
 #[test]
@@ -292,7 +310,7 @@ fn an_out_of_range_pitch_stays_one_sustained_note() {
 fn extreme_or_non_finite_playheads_do_not_overflow_or_corrupt_bins() {
     let mut roll = make(1, true);
     let mut live = PianorollLive::default();
-    step(&mut roll, -1.0, 0.0, 5.0);
+    step(&mut roll, 2.0, 0.0, 5.0);
     roll.write_module_state(&mut live);
     for bad in [f64::NAN, f64::INFINITY, -1e18, 1e18] {
         roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(
@@ -302,30 +320,52 @@ fn extreme_or_non_finite_playheads_do_not_overflow_or_corrupt_bins() {
         roll.write_module_state(&mut live);
         assert_eq!(PianorollMeta.build_json(&live)["playhead"], Value::Null);
     }
+    // Resuming at a valid playhead starts clean without painting a ghost note
+    // across the gap or carrying a stale high SchmittTrigger state.
+    step(&mut roll, 5.0, 0.0, 0.5);
+    roll.write_module_state(&mut live);
+    let json = PianorollMeta.build_json(&live);
+    assert_eq!(json["playhead"], json!(5.0));
+    assert_eq!(json["notes"], json!([]));
+    assert_eq!(json, published(&roll));
+}
+
+#[test]
+fn extreme_finite_pitch_does_not_emit_null_in_trace() {
+    let mut roll = make(1, true);
+    roll.params.trace = true;
+    step(&mut roll, 0.0, f32::MAX, 5.0);
+    let json = published(&roll);
+    assert_eq!(json["trace"]["lanes"][0], json!([]));
 }
 
 #[test]
 fn shrinking_pitch_under_a_wider_gate_clears_inactive_lanes() {
     let mut roll = make(2, true);
+    roll.params.trace = true;
+    let mut live = PianorollLive::default();
     roll.params.pitch = PolySignal::poly(&[Signal::Volts(0.0), Signal::Volts(4.0 / 12.0)]);
     roll.params.gate = Some(PolySignal::poly(&[Signal::Volts(5.0), Signal::Volts(5.0)]));
     roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(1.0))));
     roll.update(48_000.0);
+    roll.write_module_state(&mut live);
 
-    // Shrink pitch to 1 lane while keeping the 2-lane gate.
+    // Shrink pitch to 1 lane while keeping the 2-lane gate, with no poll in between.
     roll.params.pitch = PolySignal::mono(Signal::Volts(0.0));
     roll.on_patch_update();
     roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(1.5))));
     roll.update(48_000.0);
 
-    // Widen pitch back to 2 lanes with lane 1 silent; lane 1 must not resurface
-    // its old bar-1.0 note.
+    // Widen pitch back to 2 lanes with lane 1 in the gate hysteresis band;
+    // neither stale bar-1.0 bins nor a stale high gate may resurface on lane 1.
     roll.params.pitch = PolySignal::poly(&[Signal::Volts(0.0), Signal::Volts(4.0 / 12.0)]);
-    roll.params.gate = Some(PolySignal::poly(&[Signal::Volts(5.0), Signal::Volts(0.0)]));
+    roll.params.gate = Some(PolySignal::poly(&[Signal::Volts(5.0), Signal::Volts(0.5)]));
     roll.on_patch_update();
     roll.params.playhead = Some(LaneSum::from_poly(PolySignal::mono(Signal::Volts(2.0))));
     roll.update(48_000.0);
-    let json = published(&roll);
+    roll.write_module_state(&mut live);
+    let json = PianorollMeta.build_json(&live);
+    assert_eq!(json, published(&roll));
     let lane1_notes: Vec<_> = json["notes"]
         .as_array()
         .unwrap()
@@ -336,4 +376,5 @@ fn shrinking_pitch_under_a_wider_gate_clears_inactive_lanes() {
         lane1_notes.is_empty(),
         "stale lane 1 notes: {lane1_notes:?}"
     );
+    assert_eq!(json["trace"]["lanes"][1], json!([]));
 }

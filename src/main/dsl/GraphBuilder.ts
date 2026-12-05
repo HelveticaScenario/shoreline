@@ -2045,10 +2045,10 @@ export class GraphBuilder implements ChainHost {
         const settings = pianorollSettings(config);
         const rawGate = config.gate;
         if (rawGate !== undefined) {
-            if (
-                isSignalGroupLike(rawGate) ||
-                (Array.isArray(rawGate) && rawGate.some(isSignalGroupLike))
-            ) {
+            const hasSignalGroup = (value: unknown): boolean =>
+                isSignalGroupLike(value) ||
+                (Array.isArray(value) && value.some(hasSignalGroup));
+            if (hasSignalGroup(rawGate)) {
                 throw new Error(
                     'pianoroll gate cannot be a signal group ($g1/$g2/$g3): pass a signal or array of signals',
                 );

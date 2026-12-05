@@ -226,7 +226,7 @@ lead: $saw($cycle($\`c3 e3\`, { groove: 0 }).pianoroll())`;
         expect(runPatch(source).pianorolls[0].lanes).toBe(16);
     });
 
-    test('a traced pattern roll caps its recorder at 16 voices', () => {
+    test('a traced pattern roll records at most 16 voices', () => {
         const stack = Array.from(
             { length: 18 },
             (_, i) => `c${(i % 4) + 2}`,
@@ -293,8 +293,22 @@ b: $saw($\`g3 b3\`.pianoroll(opts))`;
             ),
         ).toThrow(/signal group/);
         expect(() =>
+            runPatch(
+                "lead: $saw($sine(['c3', 'e3']).pianoroll({ gate: [[$g1([$`c3 ~`, $`~ e3`])]] }))",
+            ),
+        ).toThrow(/signal group/);
+        expect(() =>
             runPatch('lead: $sine($`c3`.pianoroll({ history: 0 }))'),
         ).toThrow(/history/);
+        expect(() =>
+            runPatch('lead: $sine($`c3`.pianoroll({ history: NaN }))'),
+        ).toThrow(/got NaN/);
+        expect(() =>
+            runPatch('lead: $sine($`c3`.pianoroll({ history: Infinity }))'),
+        ).toThrow(/got Infinity/);
+        expect(() =>
+            runPatch("lead: $sine($`c3`.pianoroll({ range: [NaN, 'c5'] }))"),
+        ).toThrow(/got NaN/);
         expect(() =>
             runPatch("lead: $sine($`c3`.pianoroll({ color: 'blue' }))"),
         ).toThrow(/'single' or 'rainbow'/);
