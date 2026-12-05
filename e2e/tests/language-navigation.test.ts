@@ -31,11 +31,12 @@ async function pointOn(
     window: Page,
     text: string,
 ): Promise<{ x: number; y: number }> {
-    const box = (await window
+    const span = window
         .locator('.monaco-editor .view-line span span')
         .filter({ hasText: text })
-        .last()
-        .boundingBox())!;
+        .last();
+    await expect(span).toBeVisible();
+    const box = (await span.boundingBox())!;
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
@@ -95,8 +96,8 @@ test.describe('from a name to what it means', () => {
         window,
     }) => {
         await setPatch(window, "lead: $saw('c3')\n\n\nout: lead.lpf('c4')|");
-        const at = await pointOn(window, 'lead');
         await expect(async () => {
+            const at = await pointOn(window, 'lead');
             await window.mouse.move(at.x, at.y + 60);
             await window.keyboard.down('ControlOrMeta');
             await window.mouse.move(at.x, at.y);
