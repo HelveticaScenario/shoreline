@@ -2288,6 +2288,33 @@ mod wav_cache_tests {
     }
 
     #[test]
+    fn bundled_impulse_responses_load() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/builtin");
+        let mut cache = WavCache::new(std::path::PathBuf::new());
+        cache.set_builtin_path(assets.clone());
+        let mut names: Vec<_> = std::fs::read_dir(assets.join("irs"))
+            .expect("bundled impulse responses")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".wav"))
+            .collect();
+        names.sort();
+        assert!(!names.is_empty());
+        for name in names {
+            let path = format!("builtin/irs/{name}");
+            let info = cache
+                .load(&path)
+                .unwrap_or_else(|e| panic!("{path}: {}", e.reason));
+            assert!([1, 2].contains(&info.channels), "{path}");
+            let seconds = info.frame_count as f64 / f64::from(info.sample_rate);
+            assert!((0.5..=20.0).contains(&seconds), "{path}: {seconds} s");
+            let peak = (0..info.channels as usize)
+                .flat_map(|c| cache.entries[&path].data.channel(c).iter())
+                .fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.85..=0.9).contains(&peak), "{path}: peak {peak}");
+        }
+    }
+
+    #[test]
     fn bundled_amen_break_carries_loop_metadata_and_cues() {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/builtin");
         let mut cache = WavCache::new(std::path::PathBuf::new());

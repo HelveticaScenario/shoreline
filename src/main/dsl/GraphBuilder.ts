@@ -2106,13 +2106,25 @@ export class GraphBuilder implements ChainHost {
             );
         }
         const settings = pianorollSettings(config);
-        if (config.gate !== undefined && !isSignalValue(config.gate)) {
-            throw new Error(
-                `pianoroll gate is a signal, got ${JSON.stringify(config.gate)}`,
-            );
+        const rawGate = config.gate;
+        if (rawGate !== undefined) {
+            const hasSignalGroup = (value: unknown): boolean =>
+                isSignalGroupLike(value) ||
+                (Array.isArray(value) && value.some(hasSignalGroup));
+            if (hasSignalGroup(rawGate)) {
+                throw new Error(
+                    'pianoroll gate cannot be a signal group ($g1/$g2/$g3): pass a signal or array of signals',
+                );
+            }
+            if (!isSignalValue(rawGate)) {
+                throw new Error(
+                    `pianoroll gate is a signal, got ${JSON.stringify(rawGate)}`,
+                );
+            }
         }
+        const gate = Array.isArray(rawGate) ? [...rawGate] : rawGate;
         this.pianorollRequests.push({
-            config,
+            gate,
             items,
             settings,
             sourceLocation,

@@ -13,6 +13,7 @@ import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import {
     PIANOROLL_HEIGHT,
+    chromeOf,
     createPianorollChrome,
 } from '../../app/pianoroll/pianorollChrome';
 import {
@@ -94,8 +95,8 @@ export function createScopeViewZones({
     const scopeCanvasMap = new Map<string, HTMLCanvasElement>();
     let resizeObserver: ResizeObserver | null = null;
     let dprQuery: MediaQueryList | null = null;
-    /** Each zone's layout element, kept at the editor's visible content width. */
-    const zoneLayouts: HTMLElement[] = [];
+    /** Each zone's layout element, 1:1 with viewZoneIds, kept at the visible content width. */
+    const zoneLayouts: (HTMLElement | null)[] = [];
     let layoutListener: { dispose: () => void } | null = null;
     /** Active drag-resize teardown callbacks, cleaned up on dispose. */
     const dragCleanups: (() => void)[] = [];
@@ -121,7 +122,8 @@ export function createScopeViewZones({
         viewCanvasKeys.length = 0;
         viewDecorationIndexes.length = 0;
 
-        scopeCanvasMap.forEach((_canvas, key) => {
+        scopeCanvasMap.forEach((canvas, key) => {
+            chromeOf(canvas)?.dispose();
             onUnregisterScopeCanvas?.(key);
         });
         scopeCanvasMap.clear();
@@ -257,6 +259,7 @@ export function createScopeViewZones({
                 canvasKeys: [],
                 decorationIndex: view.decorationIndex,
                 delegate: null,
+                layout: null,
             };
         }
 
@@ -353,18 +356,22 @@ export function createScopeViewZones({
         container.className = 'scope-view-zone';
         container.style.height = `${zoneHeight}px`;
         container.style.width = '100%';
-        if (!view.pianoroll) {
-            // Sit above Monaco's .view-lines layer so hover buttons and the
-            // bottom resize handle receive pointer events cleanly.
-            container.style.pointerEvents = 'auto';
-            container.style.position = 'relative';
-            container.style.zIndex = '10';
+        // Sit above Monaco's .view-lines layer so hover buttons, chord tooltips
+        // and the bottom resize handle receive pointer events cleanly.
+        container.style.pointerEvents = 'auto';
+        container.style.position = 'relative';
+        container.style.zIndex = '10';
+        if (view.pianoroll) {
+            // Clicks on a roll must not move the editor cursor.
+            for (const type of ['mousedown', 'pointerdown']) {
+                container.addEventListener(type, (e) => e.stopPropagation());
+            }
         }
 
         // Monaco owns the zone node's `display` and `width`, so layout lives on
         // an inner element. The zone spans the editor's scroll width, which a
         // long line widens past the visible area; the layout is pinned to the
-        // visible content width instead.
+        // visible content width (minus the vertical scrollbar) instead.
         const layout = document.createElement('div');
         layout.style.width = `${initialWidth}px`;
         layout.style.height = '100%';
@@ -373,7 +380,6 @@ export function createScopeViewZones({
         layout.style.flexDirection = 'column';
         layout.style.gap = hasGroupBar ? '0px' : `${splitGap}px`;
         container.appendChild(layout);
-        zoneLayouts.push(layout);
 
         const groupBar = hasGroupBar
             ? (() => {
@@ -698,15 +704,17 @@ export function createScopeViewZones({
             canvasKeys: allCanvasKeys,
             decorationIndex: view.decorationIndex,
             delegate,
+            layout,
         };
     });
 
     editor.changeViewZones((accessor) => {
-        for (const { canvasKeys, decorationIndex, delegate } of zones) {
+        for (const { canvasKeys, decorationIndex, delegate, layout } of zones) {
             viewZoneDelegates.push(delegate);
             viewZoneIds.push(delegate ? accessor.addZone(delegate) : null);
             viewCanvasKeys.push(canvasKeys);
             viewDecorationIndexes.push(decorationIndex);
+            zoneLayouts.push(layout);
         }
     });
 
@@ -734,9 +742,13 @@ export function createScopeViewZones({
                 idsToRemove.push(viewZoneIds[i]!);
                 viewZoneIds[i] = null;
                 viewZoneDelegates[i] = null;
+                zoneLayouts[i] = null;
 
                 for (const key of viewCanvasKeys[i]) {
-                    if (scopeCanvasMap.has(key)) {
+                    const canvas = scopeCanvasMap.get(key);
+                    if (canvas) {
+                        resizeObserver?.unobserve(canvas);
+                        chromeOf(canvas)?.dispose();
                         onUnregisterScopeCanvas?.(key);
                         scopeCanvasMap.delete(key);
                     }
@@ -792,14 +804,17 @@ export function createScopeViewZones({
             scopeChromeOf(canvas)?.updateNarrowLayout();
             if (resized) {
                 scopeChromeOf(canvas)?.onResize?.();
+                chromeOf(canvas)?.onResize?.();
             }
         });
     };
 
     layoutListener = editor.onDidLayoutChange((info) => {
-        const w = visibleContentWidth(info);
+        const width = visibleContentWidth(info);
         for (const layout of zoneLayouts) {
-            layout.style.width = `${w}px`;
+            if (layout) {
+                layout.style.width = `${width}px`;
+            }
         }
     });
 

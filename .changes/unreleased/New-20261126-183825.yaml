@@ -1,0 +1,3 @@
+kind: New
+body: 'New `$convolve` convolution reverb plays any sound through an impulse response WAV, loaded like `$sampler` files, with seventeen built in, from York Minster to a tiled bathroom, a vintage plate and two springs: `sig.convolve(''builtin/irs/york-minster.wav'')`. `predelay` takes a signal, `length` and `reverse` reshape the response, and changing the response lets the old tail ring out under the new one.'
+time: 2026-11-26T18:38:25.461235-05:00
