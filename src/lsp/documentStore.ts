@@ -17,19 +17,33 @@ import {
     offsetAfter,
     parseShoreline,
     projectOriginalPosition,
+    takesExpectedType,
     toPatchSpan,
+    validateShorelineAst,
     type LoweredResult,
     type ParseResult,
     type ScopeIndex,
     type SourceEdit,
     type ValidationResult,
 } from '@shoreline/lang';
+import {
+    expectedTypesOf,
+    NO_KEYED_TYPES,
+    keptTypes,
+    sameKeyedTypes,
+    untypedBindings,
+    type KeyedTypes,
+} from './expectedTypes';
+import type { ReadExpectedTypes } from './expectedTypeReader';
 import { offsetRangeFromLspRange, rangeFromOffsets } from './lspHelpers';
 import type { SessionDirectory } from './sessionDir';
 import type { TscBridge } from './tscBridge';
 
 /** Versions of one document that positions can be followed from. */
 const EDIT_LOG_LIMIT = 1000;
+
+/** Checks of one text to settle its `:=` names' expected types. */
+const MAX_TYPE_PASSES = 3;
 
 export interface OpenDocumentState {
     uri: string;
@@ -45,20 +59,42 @@ export interface OpenDocumentState {
     parsed: ParseResult;
     lowered: LoweredResult;
     validation: ValidationResult;
+    /** The expected types `lowered` gives `:=` names. */
+    expected: KeyedTypes;
+    /** Expected types that `lowered` leaves out, as they would mean others. */
+    refused: KeyedTypes;
     readonly scopes: ScopeIndex;
 }
+
+/** Reads what the code around each `:=` of `doc` expects of it. */
+export type ExpectedTypeReader = (
+    doc: OpenDocumentState,
+    signal: AbortSignal,
+) => Promise<ReadExpectedTypes | null>;
 
 /**
  * What `text` reads as. One the parser fails on, such as text nested too
  * deeply for it, reads as no code and one error.
  */
-function readPatch(text: string): {
+function readPatch(
+    text: string,
+    expected: KeyedTypes,
+): {
     parsed: ParseResult;
     lowered: LoweredResult;
 } {
     try {
         const parsed = parseShoreline(text, { recover: true });
-        return { lowered: lowerShoreline(parsed, 'check'), parsed };
+        const validation = validateShorelineAst(parsed);
+        return {
+            lowered: lowerShoreline(
+                parsed,
+                'check',
+                validation,
+                expectedTypesOf(validation, expected),
+            ),
+            parsed,
+        };
     } catch (err) {
         console.error('[shoreline-lsp] A patch could not be read:', err);
         const parsed: ParseResult = {
@@ -114,6 +150,12 @@ function applyContentChanges(
 export class DocumentStore {
     private readonly docs = new Map<string, OpenDocumentState>();
     private readonly editLogs = new Map<string, LoggedChange[]>();
+    private readonly settling = new Map<
+        string,
+        { done: Promise<void>; stop: AbortController }
+    >();
+    /** How expected types are read. They settle only while tsc is ready. */
+    readExpectedTypes: ExpectedTypeReader | null = null;
 
     constructor(
         private readonly sessionDir: SessionDirectory,
@@ -135,9 +177,15 @@ export class DocumentStore {
         version: number,
         text: string,
         prev?: OpenDocumentState,
+        {
+            refused = prev?.refused ?? NO_KEYED_TYPES,
+            types: expected = prev?.expected ?? NO_KEYED_TYPES,
+        }: Partial<ReadExpectedTypes> = {},
     ): OpenDocumentState {
-        const { lowered, parsed } = readPatch(text);
+        const { lowered, parsed } = readPatch(text, expected);
         return {
+            expected,
+            refused,
             lines: new LineIndex(text),
             lowered,
             opening: prev?.opening ?? Symbol(uri),
@@ -161,6 +209,91 @@ export class DocumentStore {
             doc.virtualVersion,
             doc.lowered.code,
         );
+        this.settle(doc);
+    }
+
+    /**
+     * Resolves once the open text of `uri` has its `:=` names' expected types,
+     * or once they cannot be read.
+     */
+    async settled(uri: string): Promise<void> {
+        await this.settling.get(uri)?.done;
+    }
+
+    /**
+     * Reads the expected types of every open text again. Resolves once they
+     * settle, to whether any text's lowered code changed.
+     */
+    async settleAll(): Promise<boolean> {
+        const before = [...this.docs.values()];
+        for (const doc of before) {
+            this.settle(doc);
+        }
+        await Promise.all(before.map(({ uri }) => this.settled(uri)));
+        return before.some((doc) => this.docs.get(doc.uri) !== doc);
+    }
+
+    /**
+     * Gives `doc`'s `:=` names the types that the code around them expects,
+     * as another version of its lowered code, until they no longer change.
+     */
+    private settle(doc: OpenDocumentState): void {
+        this.settling.get(doc.uri)?.stop.abort();
+        this.settling.delete(doc.uri);
+        const readTypes = this.readExpectedTypes;
+        if (
+            !readTypes ||
+            !this.bridge.isReady ||
+            ![...untypedBindings(doc.validation).values()].some(({ node }) =>
+                takesExpectedType(node),
+            )
+        ) {
+            return;
+        }
+        const stop = new AbortController();
+        const run = async () => {
+            let current = doc;
+            for (let pass = 0; pass < MAX_TYPE_PASSES; pass++) {
+                const read = await readTypes(current, stop.signal).catch(
+                    () => null,
+                );
+                // A type is kept only once a read has checked it.
+                const types =
+                    read && pass === MAX_TYPE_PASSES - 1
+                        ? { ...read, types: keptTypes(read) }
+                        : read;
+                if (
+                    !types ||
+                    stop.signal.aborted ||
+                    this.docs.get(current.uri) !== current ||
+                    sameKeyedTypes(types.types, current.expected)
+                ) {
+                    return;
+                }
+                current = this.buildState(
+                    current.uri,
+                    current.version,
+                    current.text,
+                    current,
+                    types,
+                );
+                this.docs.set(current.uri, current);
+                this.bridge.syncOverlay(
+                    current.virtualUri,
+                    current.virtualVersion,
+                    current.lowered.code,
+                );
+                if (types.isSettled) {
+                    return;
+                }
+            }
+        };
+        const done = run().finally(() => {
+            if (this.settling.get(doc.uri)?.stop === stop) {
+                this.settling.delete(doc.uri);
+            }
+        });
+        this.settling.set(doc.uri, { done, stop });
     }
 
     onDidOpen(params: DidOpenTextDocumentParams): void {
@@ -199,6 +332,8 @@ export class DocumentStore {
         }
         this.docs.delete(uri);
         this.editLogs.delete(uri);
+        this.settling.get(uri)?.stop.abort();
+        this.settling.delete(uri);
         this.bridge.closeOverlay(doc.virtualUri);
     }
 

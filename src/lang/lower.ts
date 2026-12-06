@@ -18,6 +18,7 @@ import {
     LET_DECL_FEATURES,
     PatchSpanMap,
     SL_BIND_FN,
+    SL_EXPECTED_TYPE,
     SL_MIXER_FN,
     SL_TRACK_FN,
     SpanEmitter,
@@ -38,6 +39,7 @@ export {
     SL_TRACK_FN,
     projectOriginalPosition,
 } from './spanEmitter';
+import { resultsOf } from './nodeQueries';
 import { walkAst } from './walk';
 
 export type LowerMode = 'check' | 'runtime';
@@ -59,6 +61,8 @@ export interface LoweredResult {
     trackCallSpans: TrackCallSpan[];
     /** The lowered text that declares each valid track's name. */
     trackDeclarations: readonly SourceSpan[];
+    /** The type that each name lowered code gives an expected type stands for. */
+    expectedTypeNames: ReadonlyMap<string, string>;
     validation: ValidationResult;
 }
 
@@ -73,6 +77,52 @@ const PATTERN_QUOTE_ATOM_FEATURES =
     SpanMapFeature.Hover |
     SpanMapFeature.SignatureHelp |
     SpanMapFeature.Completion;
+
+/** Values whose type the code around them shapes. */
+const SHAPED_VALUES: ReadonlySet<string> = new Set([
+    'ArrayExpression',
+    'ArrowFunctionExpression',
+    'FunctionExpression',
+    'ObjectExpression',
+    'TemplateLiteral',
+]);
+
+/**
+ * Whether the value of `binding` can take a shape from the type its place
+ * expects: a list, object, function or string. Any other value, such as a
+ * call, has the same type wherever it is.
+ */
+export function takesExpectedType(binding: InlineBindingExpression): boolean {
+    return resultsOf(binding.right).some(
+        (value) =>
+            (isInlineBindingExpression(value) && takesExpectedType(value)) ||
+            SHAPED_VALUES.has(value.type) ||
+            (value.type === 'Literal' &&
+                typeof (value as { value?: unknown }).value === 'string'),
+    );
+}
+
+/** Values that `satisfies` takes whole without parentheses around them. */
+const SATISFIES_OPERANDS: ReadonlySet<string> = new Set([
+    'ArrayExpression',
+    'AwaitExpression',
+    'CallExpression',
+    'ChainExpression',
+    'ClassExpression',
+    'FunctionExpression',
+    'Identifier',
+    'InvalidPatternQuote',
+    'Literal',
+    'MemberExpression',
+    'NewExpression',
+    'ObjectExpression',
+    'TaggedTemplateExpression',
+    'TemplateLiteral',
+    'ThisExpression',
+    'TSNonNullExpression',
+    'UnaryExpression',
+    'UpdateExpression',
+]);
 
 /** Generated text around a hoist target, outside its declarations. */
 const HOIST_WRAPPERS: Record<HoistTarget['kind'], [string, string]> = {
@@ -93,11 +143,18 @@ class PatchLowerer {
     private readonly bindings: ReadonlyMap<ShorelineNode, AnalyzedBinding>;
     private readonly hoists: ReadonlyMap<ShorelineNode, AnalyzedBinding[]>;
     private readonly brokenNames: BrokenNames;
+    readonly expectedTypeNames = new Map<string, string>();
+    private readonly expectedNames = new Map<InlineBindingExpression, string>();
+    private readonly expectedNamesIn = new Map<
+        ShorelineNode,
+        Map<string, string>
+    >();
 
     constructor(
         private readonly parsed: ParseResult,
         private readonly mode: LowerMode,
         private readonly validation: ValidationResult,
+        private readonly expectedTypes: ExpectedTypes,
     ) {
         this.source = parsed.source;
         this.scopes = buildScopes(parsed.program);
@@ -208,10 +265,55 @@ class PatchLowerer {
         this.emitter.writeVerbatim(cursor, range.end);
     }
 
+    /** The expected type of `node` as lowered code names it, if it has one. */
+    private expectedOf(node: InlineBindingExpression): string | undefined {
+        const binding = this.bindings.get(node);
+        return this.mode === 'check' &&
+            binding &&
+            !binding.typeSpan &&
+            takesExpectedType(node)
+            ? this.expectedTypes.get(node)
+            : undefined;
+    }
+
+    /**
+     * Declares each expected type of `bindings` once in the scope their names
+     * are declared in, where any name it uses is in scope. Every value that
+     * expects one type then expects the same type, which tsc compares with
+     * once.
+     */
+    private emitExpectedTypes(bindings: readonly AnalyzedBinding[]): void {
+        const { hoist } = bindings[0];
+        const scope =
+            hoist.kind === 'statement'
+                ? (this.scopes.parentOf(hoist.node) ?? hoist.node)
+                : hoist.node;
+        let names = this.expectedNamesIn.get(scope);
+        if (!names) {
+            names = new Map();
+            this.expectedNamesIn.set(scope, names);
+        }
+        for (const { node } of bindings) {
+            const type = this.expectedOf(node);
+            if (type === undefined) {
+                continue;
+            }
+            let name = names.get(type);
+            if (name === undefined) {
+                name = `${SL_EXPECTED_TYPE}${this.expectedTypeNames.size}`;
+                names.set(type, name);
+                this.expectedTypeNames.set(name, type);
+                this.emitter.writeSynthetic(`type ${name} = ${type}; `);
+            }
+            this.expectedNames.set(node, name);
+        }
+    }
+
     private emitHoist(bindings: readonly AnalyzedBinding[]): void {
         const { hoist: target } = bindings[0];
         const [before, after] = HOIST_WRAPPERS[target.kind];
         this.emitter.writeSynthetic(before);
+        this.emitExpectedTypes(bindings);
         for (const binding of bindings) {
             const { nameEnd, nameStart, typeSpan } = binding;
             this.emitter.writeSynthetic('let ');
@@ -257,6 +359,12 @@ class PatchLowerer {
             return;
         }
         const bind = this.mode === 'check' && !binding.typeSpan;
+        const expected = this.expectedNames.get(node);
+        // Without parentheses where it can be: tsc offers no strings inside them.
+        const bracket =
+            expected !== undefined &&
+            value.start === node.right.start &&
+            !SATISFIES_OPERANDS.has(node.right.type);
         this.emitter.writeSynthetic('(');
         this.emitter.writeVerbatim(
             binding.nameStart,
@@ -264,7 +372,12 @@ class PatchLowerer {
             BINDING_SITE_FEATURES,
         );
         this.emitter.writeSynthetic(bind ? ` = ${SL_BIND_FN}(` : ' = ');
+        this.emitter.writeSynthetic(bracket ? '(' : '');
         this.emitRange(node.right, value);
+        this.emitter.writeSynthetic(bracket ? ')' : '');
+        this.emitter.writeSynthetic(
+            expected === undefined ? '' : ` satisfies ${expected}`,
+        );
         this.emitter.writeSynthetic(bind ? '))' : ')');
     }
 
@@ -356,20 +469,31 @@ class PatchLowerer {
 }
 
 /**
+ * The type that the code around each `:=` with no written type expects of its
+ * value, as TypeScript, where it expects one and it is not the value's own.
+ */
+export type ExpectedTypes = ReadonlyMap<InlineBindingExpression, string>;
+
+/**
  * Lowers a parsed patch to TypeScript: for the checker, as a module with the
  * tracks' names declared, or to run. Both put each track and `:=` name the same
- * way, and map every position back to the patch.
+ * way, and map every position back to the patch. For the checker, the value
+ * of each `:=` in `expectedTypes` satisfies that type, and its name keeps the
+ * value's own type.
  */
 export function lowerShoreline(
     parsed: ParseResult,
     mode: LowerMode,
     validation: ValidationResult = validateShorelineAst(parsed),
+    expectedTypes: ExpectedTypes = new Map(),
 ): LoweredResult {
-    const lowerer = new PatchLowerer(parsed, mode, validation);
+    const lowerer = new PatchLowerer(parsed, mode, validation, expectedTypes);
     lowerer.emitPatch();
-    const { emitter, trackCallSpans, trackDeclarations } = lowerer;
+    const { emitter, expectedTypeNames, trackCallSpans, trackDeclarations } =
+        lowerer;
     return {
         code: emitter.code,
+        expectedTypeNames,
         segments: emitter.segments,
         spanMap: new PatchSpanMap(emitter.segments, parsed.source),
         trackCallSpans,
