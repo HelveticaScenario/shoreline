@@ -12,11 +12,13 @@ import {
     toPatchSpan,
     type LoweredResult,
     type ParseResult,
+    validateShorelineAst,
     type PatchRename,
 } from '@shoreline/lang';
 import { REFACTOR_TIMEOUT_MS, type CheckerContext } from './checker';
 import type { OpenDocumentState } from './documentStore';
 import { currentTypeErrors, errorKind, typeErrorsWith } from './editCheck';
+import { carriedTypes } from './expectedTypes';
 import type { RequestContext } from './serverServices';
 import { isLibraryName } from './tscQuery';
 
@@ -27,7 +29,13 @@ async function newTypeError(
     rename: PatchRename,
     renamed: ParseResult,
 ): Promise<Diagnostic | undefined> {
-    const after = lowerShoreline(renamed, 'check');
+    const validation = validateShorelineAst(renamed);
+    const after = lowerShoreline(
+        renamed,
+        'check',
+        validation,
+        carriedTypes(doc, validation),
+    );
     const [known, errors] = await Promise.all([
         currentTypeErrors(context),
         typeErrorsWith(context, after.code),

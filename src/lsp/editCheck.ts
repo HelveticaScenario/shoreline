@@ -6,10 +6,12 @@ import {
     lowerShoreline,
     parseShoreline,
     type ParseResult,
+    validateShorelineAst,
     type ShorelineDiagnostic,
 } from '@shoreline/lang';
 import type { CheckerContext } from './checker';
 import type { OpenDocumentState } from './documentStore';
+import { carriedTypes } from './expectedTypes';
 import { tscText } from './tscOverlays';
 
 /** Says that a name has no written type, which a patch need not give. */
@@ -110,7 +112,13 @@ export class EditChecker {
         if (parsed.recovered) {
             return null;
         }
-        const { code, validation } = lowerShoreline(parsed, 'check');
+        const validation = validateShorelineAst(parsed);
+        const { code } = lowerShoreline(
+            parsed,
+            'check',
+            validation,
+            carriedTypes(this.doc, validation),
+        );
         const controls = readControls(parsed, this.schemas);
         const isWrong =
             firstNewError(

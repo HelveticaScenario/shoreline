@@ -398,3 +398,48 @@ describe('Shoreline errors', () => {
         ]);
     });
 });
+
+describe('a := value in a place that expects a type', () => {
+    test('is checked as that place expects', async () => {
+        expect(
+            await errorsIn('a: $keyframes([0, 5], k := { playhed: 1 })'),
+        ).toEqual([
+            [
+                2561,
+                'playhed',
+                expect.stringContaining("Did you mean to write 'playhead'?"),
+            ],
+        ]);
+    });
+
+    test('is said to be of the type it expects', async () => {
+        const [[, , message]] = await errorsIn(
+            'a: $keyframes([0, 5], k := { playhed: 1 })',
+        );
+        expect(message).toContain(
+            "'playhed' does not exist in type '{ playhead?: LaneSum<Signal>;",
+        );
+    });
+
+    test('can expect a type declared where it is', async () => {
+        expect(
+            await errorsIn(
+                'function f() {\n  type K = { a: number }\n  const g = (k: K) => k\n  return g(x := { a: 1 })\n}\nlead: $saw(f().a)',
+            ),
+        ).toEqual([]);
+    });
+
+    test('that does not fit it has one error', async () => {
+        expect(await errorsIn("const v = $hzToV(f := 'x')")).toEqual([
+            [expect.any(Number), "f := 'x'", expect.any(String)],
+        ]);
+    });
+
+    test('leaves its name its own type', async () => {
+        expect(
+            await errorsIn(
+                'a: $saw(seq := $`c e`).amp($perc(seq.fast(2)))\nconst v = $hzToV(f := 220)\nconst n: 220 = f',
+            ),
+        ).toEqual([]);
+    });
+});

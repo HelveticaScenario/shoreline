@@ -17,6 +17,7 @@ import {
 import { createCheckerAccess } from './checker';
 import { ClientSession, type LspTransport } from './clientSession';
 import { CODE_ACTION_CAPABILITIES, handleCodeAction } from './codeActions';
+import { readExpectedTypes } from './expectedTypeReader';
 import {
     COMPLETION_CAPABILITIES,
     handleCompletion,
@@ -93,6 +94,9 @@ const REQUEST_HANDLERS: Readonly<Record<string, RequestHandler>> = {
     'textDocument/typeDefinition': handleTypeDefinition,
 };
 
+/** Longer than reading them takes; an edit cancels it, so nothing waits long. */
+const EXPECTED_TYPES_TIMEOUT_MS = 10_000;
+
 const INITIALIZE_RESULT: InitializeResult = {
     capabilities: {
         ...CODE_ACTION_CAPABILITIES,
@@ -140,11 +144,26 @@ export class ShorelineLspServer {
             beforeSpawn: () => this.sessionDir.restore(),
             executablePath: options.tscExecutablePath,
             onRecovered: () => this.refreshClient(),
-            onStatus: options.onStatus,
+            onStatus: (state, message) => {
+                options.onStatus?.(state, message);
+                if (state === 'ready') {
+                    void this.docs.settleAll().then((changed) => {
+                        if (changed) {
+                            this.refreshClient();
+                        }
+                    });
+                }
+            },
             rootDir: this.sessionDir.paths.root,
             rootUri: this.sessionDir.paths.rootUri,
         });
         this.docs = new DocumentStore(this.sessionDir, this.bridge);
+        this.docs.readExpectedTypes = (doc, signal) =>
+            this.services.checker.withChecker(
+                doc,
+                { signal, timeoutMs: EXPECTED_TYPES_TIMEOUT_MS },
+                (context) => readExpectedTypes(context, doc.lowered),
+            );
         this.services = {
             bridge: this.bridge,
             checker: createCheckerAccess(this.bridge, this.docs),
@@ -307,23 +326,42 @@ export class ShorelineLspServer {
     /**
      * What `run` answers about `uri`. The answer's positions are in the text
      * `run` began with, so it rejects with ContentModified when that changed.
+     * It answers about the text once its `:=` names have their expected types,
+     * so it runs again when they settle while it runs.
      */
     private async runOnOneText(
         uri: string,
         run: () => Promise<unknown>,
     ): Promise<unknown> {
-        const doc = this.docs.get(uri);
-        const [answer] = await Promise.allSettled([run()]);
-        if (this.docs.get(uri) !== doc) {
-            throw new ResponseError(
-                LSPErrorCodes.ContentModified,
-                `${uri} changed`,
+        const asked = this.docs.get(uri);
+        const isAsked = () => {
+            const now = this.docs.get(uri);
+            return (
+                now?.opening === asked?.opening &&
+                now?.version === asked?.version
             );
+        };
+        const changed = () =>
+            new ResponseError(LSPErrorCodes.ContentModified, `${uri} changed`);
+        while (true) {
+            await this.docs.settled(uri);
+            const doc = this.docs.get(uri);
+            if (!isAsked()) {
+                throw changed();
+            }
+            const [answer] = await Promise.allSettled([run()]);
+            await this.docs.settled(uri);
+            if (!isAsked()) {
+                throw changed();
+            }
+            if (this.docs.get(uri) !== doc) {
+                continue;
+            }
+            if (answer.status === 'rejected') {
+                throw answer.reason;
+            }
+            return answer.value;
         }
-        if (answer.status === 'rejected') {
-            throw answer.reason;
-        }
-        return answer.value;
     }
 
     async dispose(): Promise<void> {
