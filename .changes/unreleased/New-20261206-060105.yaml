@@ -1,0 +1,3 @@
+kind: New
+body: Added `$bars(bars?)`, converting a fraction of bars at the current tempo and time signature into duration in seconds (`_seconds`) and V/Oct frequency whose period is that duration (`_freq`). Plugged directly into a pitch or frequency input it resolves to `_freq`; everywhere else it resolves to `_seconds`.
+time: 2026-12-06T06:01:05.626623-05:00

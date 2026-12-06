@@ -3231,12 +3231,13 @@ pub enum ParamType {
 }
 
 /// What an output emits, named in `#[output(type = …)]`: a continuous
-/// voltage, or a gate or trigger on the 0–5 V convention.
+/// voltage, a V/Oct pitch, or a gate or trigger on the 0–5 V convention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[napi(string_enum = "lowercase")]
 pub enum OutputType {
     Cv,
+    Pitch,
     Gate,
     Trig,
 }

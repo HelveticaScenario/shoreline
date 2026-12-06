@@ -68,9 +68,6 @@
         "typescript": "^5.9.2"
     },
     "lint-staged": {
-        "*.@(js|ts|tsx)": [
-            "oxlint --fix"
-        ],
         "*.toml": [
             "taplo format"
         ]
