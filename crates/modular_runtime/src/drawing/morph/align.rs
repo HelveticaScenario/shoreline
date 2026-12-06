@@ -1,10 +1,17 @@
 //! Choosing where a matched stroke starts and which way it runs, so it morphs
 //! onto its partner without twisting.
 
-use super::stroke::{ALIGN_SAMPLES, Alignment, FittedStroke, Samples, StrokeCursor};
+use super::stroke::{ALIGN_SAMPLES, Alignment, FittedStroke, Samples, StrokeCursor, dist_sq_f64};
 
 /// Relative tolerance for keeping an identity alignment when costs tie.
 const TIE_EPS: f64 = 1e-6;
+
+/// Whether a candidate costing `cost` clearly beats the best so far, so a
+/// near tie keeps the earlier alignment.
+#[inline]
+fn beats(cost: f64, best: f64) -> bool {
+    cost + TIE_EPS * best + 1e-7 < best
+}
 
 /// Coarse alignment of `b` against `a` at `ALIGN_SAMPLES` resolution, and its
 /// mean squared distance. When `a` is closed and `b` open, the cost is that of
@@ -19,7 +26,7 @@ pub(super) fn best_alignment_coarse(a: &FittedStroke, b: &FittedStroke) -> (Alig
         let fwd = slice_sq_dist(&a.samples.x, &a.samples.y, &b.samples.x, &b.samples.y)
             / ALIGN_SAMPLES as f64;
         let rev = mse_open_reversed(&a.samples, &b.samples);
-        if rev + TIE_EPS * fwd + 1e-7 < fwd {
+        if beats(rev, fwd) {
             (
                 Alignment {
                     shift: 0.0,
@@ -50,20 +57,13 @@ pub(super) fn open_direction(a: &FittedStroke, align_a: Alignment, b: &FittedStr
     for i in 0..ALIGN_SAMPLES {
         let p = cursor.sample(i as f64 * inv);
         let j = ALIGN_SAMPLES - 1 - i;
-        fwd += sq(p, b.samples.x[i], b.samples.y[i]);
-        rev += sq(p, b.samples.x[j], b.samples.y[j]);
+        fwd += dist_sq_f64(p, [b.samples.x[i], b.samples.y[i]]);
+        rev += dist_sq_f64(p, [b.samples.x[j], b.samples.y[j]]);
     }
     Alignment {
         shift: 0.0,
-        reversed: rev + TIE_EPS * fwd + 1e-7 < fwd,
+        reversed: beats(rev, fwd),
     }
-}
-
-#[inline]
-fn sq(p: [f32; 2], x: f32, y: f32) -> f64 {
-    let dx = f64::from(p[0]) - f64::from(x);
-    let dy = f64::from(p[1]) - f64::from(y);
-    dx * dx + dy * dy
 }
 
 /// Finds the coarse cyclic shift and direction of closed `target` that best
@@ -101,7 +101,7 @@ fn best_closed_coarse(reference: &Samples, target: &Samples) -> (Alignment, f64)
             &fwd_x[shift_idx..shift_idx + ALIGN_SAMPLES],
             &fwd_y[shift_idx..shift_idx + ALIGN_SAMPLES],
         ) * inv_n;
-        if c + TIE_EPS * best_cost + 1e-7 < best_cost {
+        if beats(c, best_cost) {
             best_cost = c;
             best_align = Alignment {
                 shift: shift_idx as f64 * inv_n,
@@ -118,7 +118,7 @@ fn best_closed_coarse(reference: &Samples, target: &Samples) -> (Alignment, f64)
             &rev_x[s..s + ALIGN_SAMPLES],
             &rev_y[s..s + ALIGN_SAMPLES],
         ) * inv_n;
-        if c + TIE_EPS * best_cost + 1e-7 < best_cost {
+        if beats(c, best_cost) {
             best_cost = c;
             best_align = Alignment {
                 shift: shift_idx as f64 * inv_n,
@@ -172,7 +172,7 @@ fn refine_closed(
                 reversed: best_align.reversed,
             };
             let c = mse_sampled_closed(reference, target, cand);
-            if c + TIE_EPS * best_cost + 1e-7 < best_cost {
+            if beats(c, best_cost) {
                 best_cost = c;
                 best_align = cand;
             }
@@ -186,9 +186,7 @@ fn mse_open_reversed(a: &Samples, b: &Samples) -> f64 {
     let mut sum = 0.0f64;
     for i in 0..ALIGN_SAMPLES {
         let j = ALIGN_SAMPLES - 1 - i;
-        let dx = f64::from(a.x[i]) - f64::from(b.x[j]);
-        let dy = f64::from(a.y[i]) - f64::from(b.y[j]);
-        sum += dx * dx + dy * dy;
+        sum += dist_sq_f64([a.x[i], a.y[i]], [b.x[j], b.y[j]]);
     }
     sum / ALIGN_SAMPLES as f64
 }

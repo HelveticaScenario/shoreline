@@ -6,7 +6,7 @@ use super::fit::{Fit, clamp_to_square};
 use super::flatten::extract_strokes;
 use super::morph::Morphs;
 use super::parse::parse_svg_tree;
-use super::{CLOSED_EPS, DRAWING_TABLE_LEN, Stroke, distance, distance_f64, parallel_map};
+use super::{CLOSED_EPS, DRAWING_TABLE_LEN, Stroke, distance, distance_f64, lerp, parallel_map};
 
 /// Maps `phase` (wrapping into `0..1`) to a `(table_index, frac)` pair for
 /// linear interpolation across a `DRAWING_TABLE_LEN` table.
@@ -43,9 +43,6 @@ impl Frame {
 
     fn from_strokes(own: &[Stroke], shared: &[Stroke], fit: &Fit) -> Self {
         let total_strokes = own.len() + shared.len();
-        if total_strokes == 0 {
-            return Self::blank();
-        }
         let stroke_at = |idx: usize| -> &Stroke {
             if idx < own.len() {
                 &own[idx]
@@ -90,10 +87,7 @@ impl Frame {
                     } else {
                         0.0
                     };
-                    points.push(clamp_to_square([
-                        seg_a[0] + (seg_b[0] - seg_a[0]) * t,
-                        seg_a[1] + (seg_b[1] - seg_a[1]) * t,
-                    ]));
+                    points.push(clamp_to_square(lerp(seg_a, seg_b, t)));
                     if k > 0 && stroke != prev_stroke {
                         lifts[k - 1] = true;
                     }
@@ -219,8 +213,7 @@ impl DrawingTable {
         if f.lifts[i] {
             return a;
         }
-        let b = f.points[(i + 1) % DRAWING_TABLE_LEN];
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        lerp(a, f.points[(i + 1) % DRAWING_TABLE_LEN], t)
     }
 
     /// The pen position at `phase`, blending smoothly across adjacent frames at

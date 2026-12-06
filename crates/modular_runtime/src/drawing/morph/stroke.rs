@@ -1,7 +1,7 @@
 //! Fitted strokes, their resamples, and the cursor that walks them.
 
 use super::super::fit::Fit;
-use super::super::{CLOSED_EPS, distance, distance_f64};
+use super::super::{CLOSED_EPS, distance, distance_f64, lerp};
 
 /// Samples per stroke used to score cyclic shift and winding alignment.
 pub(super) const ALIGN_SAMPLES: usize = 64;
@@ -114,7 +114,7 @@ fn resample_linear(points: &[[f32; 2]], cum_len: &[f64], total: f64, closed: boo
     let denom = if closed {
         ALIGN_SAMPLES as f64
     } else {
-        (ALIGN_SAMPLES - 1).max(1) as f64
+        (ALIGN_SAMPLES - 1) as f64
     };
     let step = total / denom;
     let last_seg = points.len() - 2;
@@ -128,8 +128,7 @@ fn resample_linear(points: &[[f32; 2]], cum_len: &[f64], total: f64, closed: boo
         let seg_len = cum_len[seg + 1] - cum_len[seg];
         let p = if seg_len > 0.0 {
             let t = ((target - cum_len[seg]) / seg_len).clamp(0.0, 1.0) as f32;
-            let (a, b) = (points[seg], points[seg + 1]);
-            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+            lerp(points[seg], points[seg + 1], t)
         } else {
             points[seg]
         };
@@ -246,8 +245,7 @@ impl<'a> StrokeCursor<'a> {
             return pts[lo];
         }
         let t = ((target - cum[lo]) / seg_len).clamp(0.0, 1.0) as f32;
-        let (a, b) = (pts[lo], pts[lo + 1]);
-        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        lerp(pts[lo], pts[lo + 1], t)
     }
 }
 

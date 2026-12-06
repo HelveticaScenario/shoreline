@@ -41,11 +41,14 @@ fn parse_view_box_size(value: &str) -> Option<[f32; 2]> {
         .then_some([w, h])
 }
 
+fn unreadable(e: &dyn std::fmt::Display) -> String {
+    format!("not a readable SVG drawing: {e}")
+}
+
 /// Parses `svg` into a [`usvg::Tree`], identifying top-level `<g>` frame groups,
 /// the root's `data-fps`, and any valid `viewBox`. Reuses the `roxmltree`
 /// document directly when every frame group already carries a unique non-empty id.
 pub(super) fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
-    let unreadable = |e: &dyn std::fmt::Display| format!("not a readable SVG drawing: {e}");
     let doc = roxmltree::Document::parse_with_options(
         svg,
         roxmltree::ParsingOptions {
@@ -79,7 +82,14 @@ pub(super) fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
                 .filter(|id| !id.is_empty())
                 .is_none_or(|id| !seen_frame_ids.insert(id))
         });
-    if !needs_rewrite {
+    let (tree, frame_ids) = if needs_rewrite {
+        let (marked, frame_ids) = mark_frame_ids(svg, &doc, &groups)?;
+        // Drop `doc` before `usvg` builds its own tree to keep peak memory lower.
+        drop(doc);
+        let tree =
+            usvg::Tree::from_str(&marked, &usvg::Options::default()).map_err(|e| unreadable(&e))?;
+        (tree, frame_ids)
+    } else {
         let frame_ids = if groups.len() < 2 {
             Vec::new()
         } else {
@@ -90,17 +100,26 @@ pub(super) fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
         };
         let tree = usvg::Tree::from_xmltree(&doc, &usvg::Options::default())
             .map_err(|e| unreadable(&e))?;
-        return Ok(ParsedSvg {
-            tree,
-            frame_ids,
-            fps,
-            view_box,
-            aspect_rule,
-        });
-    }
+        (tree, frame_ids)
+    };
+    Ok(ParsedSvg {
+        tree,
+        frame_ids,
+        fps,
+        view_box,
+        aspect_rule,
+    })
+}
 
-    // Reserve every existing non-empty id in the document (borrowing directly
-    // from `doc`) so generated frame ids never collide with any element.
+/// `svg` with a unique id on every frame group in `groups` whose id is
+/// missing, empty or taken by an earlier group, and every group's frame id.
+fn mark_frame_ids(
+    svg: &str,
+    doc: &roxmltree::Document<'_>,
+    groups: &[roxmltree::Node<'_, '_>],
+) -> StdResult<(String, Vec<String>), String> {
+    // Reserve every existing non-empty id in the document so generated frame
+    // ids never collide with any element.
     let used_ids: HashSet<&str> = doc
         .descendants()
         .filter_map(|n| n.attribute("id").filter(|id| !id.is_empty()))
@@ -110,7 +129,7 @@ pub(super) fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
     let mut marked = String::with_capacity(svg.len() + groups.len() * 32);
     let mut copied = 0;
     let mut frame_ids = Vec::with_capacity(groups.len());
-    for group in &groups {
+    for group in groups {
         if let Some(id) = group.attribute("id").filter(|id| !id.is_empty())
             && claimed_frame_ids.insert(id)
         {
@@ -148,17 +167,7 @@ pub(super) fn parse_svg_tree(svg: &str) -> StdResult<ParsedSvg, String> {
         frame_ids.push(id);
     }
     marked.push_str(&svg[copied..]);
-    // Drop `doc` before `usvg` builds its own tree to keep peak memory lower.
-    drop(doc);
-    let tree =
-        usvg::Tree::from_str(&marked, &usvg::Options::default()).map_err(|e| unreadable(&e))?;
-    Ok(ParsedSvg {
-        tree,
-        frame_ids,
-        fps,
-        view_box,
-        aspect_rule,
-    })
+    Ok((marked, frame_ids))
 }
 
 #[cfg(test)]

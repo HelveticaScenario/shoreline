@@ -76,6 +76,21 @@ pub(super) fn parse_preserve_aspect_ratio(value: &str) -> AspectRule {
 }
 
 impl Fit {
+    /// The fit centering `center` and scaling `extent` to the square, or
+    /// `None` for an empty or unbounded extent. An unusable `raw_aspect` is 1.
+    fn centered(center: [f32; 2], extent: f32, raw_aspect: f32) -> Option<Self> {
+        let aspect = if raw_aspect.is_finite() && raw_aspect > 0.0 {
+            raw_aspect
+        } else {
+            1.0
+        };
+        (extent.is_finite() && extent > 0.0).then(|| Self {
+            center,
+            scale: 2.0 * DRAWING_HALF_SPAN / extent,
+            aspect,
+        })
+    }
+
     /// Fits the SVG's `viewBox` (`vb_w × vb_h`) as mapped by `usvg` into
     /// `[0, tree_w] × [0, tree_h]` under `aspect_rule` uniformly into ±5 V.
     pub(super) fn from_view_box(
@@ -124,17 +139,7 @@ impl Fit {
                 )
             }
         };
-        let extent = mapped_w.max(mapped_h);
-        let aspect = if raw_aspect.is_finite() && raw_aspect > 0.0 {
-            raw_aspect
-        } else {
-            1.0
-        };
-        (extent.is_finite() && extent > 0.0).then(|| Self {
-            center,
-            scale: 2.0 * DRAWING_HALF_SPAN / extent,
-            aspect,
-        })
+        Self::centered(center, mapped_w.max(mapped_h), raw_aspect)
     }
 
     /// The fit of every stroke of every frame and shared shapes, or `None` if
@@ -149,18 +154,12 @@ impl Fit {
         }
         let w = max[0] - min[0];
         let h = max[1] - min[1];
-        let extent = w.max(h);
         let raw_aspect = if w > 0.0 && h > 0.0 { w / h } else { 1.0 };
-        let aspect = if raw_aspect.is_finite() && raw_aspect > 0.0 {
-            raw_aspect
-        } else {
-            1.0
-        };
-        (extent.is_finite() && extent > 0.0).then(|| Self {
-            center: [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5],
-            scale: 2.0 * DRAWING_HALF_SPAN / extent,
-            aspect,
-        })
+        Self::centered(
+            [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5],
+            w.max(h),
+            raw_aspect,
+        )
     }
 
     #[inline]

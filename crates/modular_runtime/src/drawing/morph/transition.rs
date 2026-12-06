@@ -3,7 +3,7 @@
 
 use super::align::{best_alignment_coarse, refine_alignment};
 use super::assign::{
-    AlignScratch, MAX_HUNGARIAN_STROKES, greedy_assign_spatial, heuristic_pair_cost,
+    AlignScratch, MAX_HUNGARIAN_STROKES, finite_cost, greedy_assign_spatial, heuristic_pair_cost,
     hungarian_assign,
 };
 use super::stroke::{Alignment, FittedStroke, dist_sq};
@@ -33,12 +33,6 @@ pub(super) fn compute_raw_transition(
     let na = from_raw.len();
     let nb = to_raw.len();
 
-    if na == 0 && nb == 0 {
-        return RawTransition {
-            from_match: Vec::new(),
-            unmatched_to: Vec::new(),
-        };
-    }
     if na == 0 {
         return RawTransition {
             from_match: Vec::new(),
@@ -66,8 +60,7 @@ pub(super) fn compute_raw_transition(
                 scratch.cost[row + j] = if detailed_matrix {
                     let (align, c) = best_alignment_coarse(a_stroke, b_stroke);
                     scratch.coarse_aligns[row + j] = align;
-                    let total = c + 1e-6 * (i as f64 - j as f64).abs();
-                    if total.is_finite() { total } else { 1e30 }
+                    finite_cost(c + 1e-6 * (i as f64 - j as f64).abs())
                 } else {
                     heuristic_pair_cost(i, a_stroke, j, b_stroke)
                 };

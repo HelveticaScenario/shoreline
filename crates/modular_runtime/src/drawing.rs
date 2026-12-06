@@ -38,6 +38,12 @@ fn distance_f64(a: &[f32; 2], b: &[f32; 2]) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
+/// The point `t` of the way from `a` to `b`.
+#[inline]
+fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
 /// Runs `f` over `items`, splitting across worker threads when `items` is large
 /// enough to amortize thread spawning. Each worker thread initializes its own
 /// reusable scratch state once via `init`.

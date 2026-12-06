@@ -3,6 +3,7 @@
 use super::super::DRAWING_HALF_SPAN;
 use super::stroke::{Alignment, FittedStroke, dist_sq_f64};
 
+/// Most strokes a frame may have for exact Hungarian matching; larger
 /// frames fall back to spatial-grid greedy nearest-neighbor matching.
 pub(super) const MAX_HUNGARIAN_STROKES: usize = 128;
 
@@ -145,9 +146,15 @@ pub(super) fn hungarian_assign(
 #[inline]
 pub(super) fn heuristic_pair_cost(i: usize, a: &FittedStroke, j: usize, b: &FittedStroke) -> f64 {
     let dl = a.length() - b.length();
-    let total =
-        dist_sq_f64(a.centroid, b.centroid) + 0.05 * dl * dl + 1e-6 * (i as f64 - j as f64).abs();
-    if total.is_finite() { total } else { 1e30 }
+    finite_cost(
+        dist_sq_f64(a.centroid, b.centroid) + 0.05 * dl * dl + 1e-6 * (i as f64 - j as f64).abs(),
+    )
+}
+
+/// `cost`, or a cost too high to choose when it is not finite.
+#[inline]
+pub(super) fn finite_cost(cost: f64) -> f64 {
+    if cost.is_finite() { cost } else { 1e30 }
 }
 
 /// Fast spatial-grid greedy assignment for frames with more than

@@ -1,8 +1,8 @@
 //! Each frame's own table for morphing: its strokes in their planned order
 //! and alignment, every stroke's slots running it from end to end.
 
-use super::super::DRAWING_TABLE_LEN;
 use super::super::fit::clamp_to_square;
+use super::super::{DRAWING_TABLE_LEN, lerp};
 use super::plan::OrientedStroke;
 use super::stroke::{Alignment, FittedStroke, StrokeCursor};
 
@@ -33,13 +33,10 @@ impl Span {
                 let last = count - 1;
                 let pos = u * last as f32;
                 let i = (pos as usize).min(last);
-                let a = points[start + i];
                 if i == last {
-                    return a;
+                    return points[start + i];
                 }
-                let b = points[start + i + 1];
-                let t = pos - i as f32;
-                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+                lerp(points[start + i], points[start + i + 1], pos - i as f32)
             }
         }
     }
