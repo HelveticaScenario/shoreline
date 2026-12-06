@@ -126,6 +126,9 @@ struct EchoTables {
     source: Box<[u16]>,
     /// Feedback gain per pass.
     feedback: Box<[f32]>,
+    /// Gain per pass while frozen: unity, or less where a rising shimmer
+    /// spreads the tail across more bins.
+    frozen: Box<[f32]>,
     /// Gain on the input entering the loop.
     send: Box<[f32]>,
 }
@@ -189,10 +192,17 @@ impl EchoSide {
                 (MIN_DELAY_FRAMES as f32 + scatter * (longest - MIN_DELAY_FRAMES as f32)).round();
             let pass_seconds = frames * hop_seconds;
             let t60 = damped_seconds(seconds, k.max(1) as f32 * bin_hz, controls.damping);
+            let ratio = ratio_per_second.powf(pass_seconds);
+            let source = (k as f32 / ratio).round();
+            // Shifting up by `ratio` copies each bin into about `ratio` bins,
+            // and shifting down keeps one in `1 / ratio`; scaling the level
+            // by `1 / sqrt(ratio)` keeps the tail's power where the feedback
+            // puts it.
+            let spread = ratio.recip().sqrt();
             let feedback = decay_gain(pass_seconds, t60).min(MAX_FEEDBACK);
-            let source = (k as f32 / ratio_per_second.powf(pass_seconds)).round();
             tables.delay[k] = frames as u8;
-            tables.feedback[k] = feedback;
+            tables.feedback[k] = (feedback * spread).min(MAX_FEEDBACK);
+            tables.frozen[k] = spread.min(1.0);
             tables.send[k] = input_gain(feedback * feedback).sqrt();
             tables.source[k] = if source >= 1.0 && source < last as f32 {
                 source as u16
@@ -249,7 +259,7 @@ impl EchoSide {
                 }
             }
             let kept = if controls.frozen {
-                fed
+                fed * tables.frozen[k]
             } else {
                 spectrum[k] * tables.send[k] + fed * tables.feedback[k]
             };
@@ -327,6 +337,7 @@ impl SpectralEcho {
                 delay: vec![0; bins].into_boxed_slice(),
                 source: vec![NO_SOURCE; bins].into_boxed_slice(),
                 feedback: vec![0.0; bins].into_boxed_slice(),
+                frozen: vec![0.0; bins].into_boxed_slice(),
                 send: vec![0.0; bins].into_boxed_slice(),
             };
         }
@@ -651,6 +662,23 @@ mod tests {
     }
 
     #[test]
+    fn a_frozen_shimmering_tail_never_gains_power() {
+        for shimmer in [-5.0, 5.0] {
+            let mut module = echo(Knobs {
+                shimmer: Some(shimmer),
+                ..Default::default()
+            });
+            let burst = |n| if n < BURST { tone(n) } else { 0.0 };
+            let (left, _) = run(&mut module, 240_000, burst, Some(BURST + 4_096));
+            let seconds: Vec<f32> = left[48_000..].chunks(48_000).map(rms).collect();
+            assert!(
+                seconds.iter().all(|&level| level <= seconds[0] * 1.1),
+                "shimmer {shimmer}: {seconds:?}"
+            );
+        }
+    }
+
+    #[test]
     fn controls_swept_every_frame_stay_bounded() {
         let mut module = echo(Knobs::default());
         let mut rng = LcgRng::default();
@@ -676,7 +704,7 @@ mod tests {
 
     #[test]
     fn extreme_and_non_finite_settings_stay_bounded_at_every_rate() {
-        for sample_rate in [44_100.0, 48_000.0, 96_000.0] {
+        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             for (decay, size, damping, blur, shimmer) in [
                 (5.0, 5.0, -5.0, 5.0, 5.0),
                 (50.0, 50.0, 50.0, 50.0, -50.0),

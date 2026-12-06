@@ -1,4 +1,4 @@
-//! Reverbs that work on the spectrum of the input instead of on delay lines.
+//! Reverbs that rewrite the spectrum of the input frame by frame.
 
 pub mod echo;
 mod stft;

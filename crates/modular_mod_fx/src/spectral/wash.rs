@@ -159,7 +159,8 @@ impl WashTables {
 }
 
 impl WashSide {
-    /// Slide the held spectrum by `ratio` in frequency.
+    /// Slide the held spectrum by `ratio` in frequency. Each bin's power is
+    /// scaled by the change in bin spacing, so the total stays put.
     fn shift(&mut self, ratio: f32) {
         let last = self.held.len() - 1;
         let step = 1.0 / ratio;
@@ -170,7 +171,7 @@ impl WashSide {
                 0.0
             } else {
                 let frac = from - index as f32;
-                self.held[index] + (self.held[index + 1] - self.held[index]) * frac
+                (self.held[index] + (self.held[index + 1] - self.held[index]) * frac) * step
             };
         }
         std::mem::swap(&mut self.held, &mut self.moved);
@@ -520,7 +521,7 @@ mod tests {
 
     #[test]
     fn extreme_and_non_finite_settings_stay_bounded_at_every_rate() {
-        for sample_rate in [44_100.0, 48_000.0, 96_000.0] {
+        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             for (decay, damping, blur, shimmer) in [
                 (5.0, -5.0, 5.0, 5.0),
                 (50.0, 50.0, 50.0, -50.0),
@@ -583,6 +584,23 @@ mod tests {
             assert!(
                 late <= early * 1.01,
                 "shimmer {shimmer}: early {early}, late {late}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frozen_shimmering_tail_never_gains_power() {
+        for shimmer in [-5.0, 5.0] {
+            let mut module = wash(Knobs {
+                shimmer: Some(shimmer),
+                ..Default::default()
+            });
+            let burst = |n| if n < BURST { tone(n) } else { 0.0 };
+            let (left, _) = run(&mut module, 240_000, burst, Some(BURST + 4_096));
+            let seconds: Vec<f32> = left[48_000..].chunks(48_000).map(rms).collect();
+            assert!(
+                seconds.iter().all(|&level| level <= seconds[0] * 1.1),
+                "shimmer {shimmer}: {seconds:?}"
             );
         }
     }
