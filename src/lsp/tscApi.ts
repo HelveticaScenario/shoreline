@@ -2,9 +2,29 @@ import type { Socket } from 'node:net';
 import { API } from 'typescript-7/async';
 import { untilAborted } from './responseError';
 
-/** The parts of an `API` that report its connection, which it keeps private. */
+/** The parts of an `API` that run its connection, which it keeps private. */
 interface ApiConnection {
-    client: { close(): Promise<void>; socket?: Socket };
+    client: {
+        connect(): Promise<void>;
+        close(): Promise<void>;
+        socket?: Socket;
+    };
+    ensureInitialized(): Promise<void>;
+}
+
+/**
+ * Opens the API session on `pipe`, guarding its socket before anything is
+ * written to it.
+ */
+async function openApi(pipe: string): Promise<API<true>> {
+    const api = new API({ pipe }) as API<true>;
+    const connection = api as unknown as ApiConnection;
+    await connection.client.connect();
+    if (connection.client.socket) {
+        ignoreFailedWrites(connection.client.socket);
+    }
+    await connection.ensureInitialized();
+    return api;
 }
 
 /** An API session attached to a running `tsc --lsp`. */
@@ -55,7 +75,7 @@ export async function connectTscApi(
     timeoutMs: number,
     onLost: () => void,
 ): Promise<TscApi> {
-    const connecting = API.fromLSPConnection({ pipe });
+    const connecting = openApi(pipe);
     const limit = AbortSignal.timeout(timeoutMs);
     const api = await untilAborted(connecting, limit).catch((err) => {
         // One that answers too late is of no use.
@@ -81,6 +101,5 @@ export async function connectTscApi(
             onLost();
         }
     });
-    ignoreFailedWrites(socket);
     return { api, close };
 }

@@ -1,20 +1,35 @@
 import type { ScopeStats } from '@modular/core';
 import type {
+    PianorollColor,
     PianorollDef,
     PianorollLiveState,
 } from '../../shared/dsl/pianorollTypes';
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 import type { ScopeView } from '../types/editor';
 import { drawOscilloscope, readScopeColors } from './oscilloscope';
-import { drawPianoroll, readRollColors } from './pianoroll/drawPianoroll';
+import {
+    type RollColors,
+    drawPianoroll,
+    readRollColors,
+} from './pianoroll/drawPianoroll';
 import { chromeOf } from './pianoroll/pianorollChrome';
-import { patternFrame, signalFrame } from './pianoroll/pianorollFrame';
+import {
+    type RollFrame,
+    patternFrame,
+    signalFrame,
+} from './pianoroll/pianorollFrame';
 
 /** One poll of the engine's scope buffers, by buffer key. */
 export type ScopeFrames = Map<
     string,
     { data: Float32Array; stats: ScopeStats }
 >;
+
+interface LastPianoroll {
+    frame: RollFrame;
+    color: PianorollColor;
+    beatsPerBar: number;
+}
 
 /**
  * The editor's scope canvases, drawn outside React from each poll of the
@@ -24,16 +39,50 @@ export class ScopeCanvases {
     private readonly canvases = new Map<string, HTMLCanvasElement>();
     /** The piano rolls among the views, by canvas key. */
     private pianorolls = new Map<string, PianorollDef>();
-    /** Each roll's last drawing, so a roll redraws when resized while frozen. */
-    private readonly lastDrawn = new Map<string, () => void>();
+    /** Each roll's last frame, so a roll redraws on resize, tab switch, or theme change while stopped. */
+    private readonly lastPianorolls = new Map<string, LastPianoroll>();
+    /** Pending animation-frame redraws for resized rolls, keyed by canvas key. */
+    private readonly pendingRedraw = new Map<string, number>();
 
     /** Take the running patch's views, so its piano roll canvases draw notes. */
     setViews(views: ScopeView[]): void {
-        this.pianorolls = new Map(
+        const prev = this.pianorolls;
+        const next = new Map(
             views.flatMap((view) =>
                 view.pianoroll ? [[view.key, view.pianoroll] as const] : [],
             ),
         );
+        this.pianorolls = next;
+        for (const key of this.lastPianorolls.keys()) {
+            if (prev.get(key) !== next.get(key)) {
+                this.lastPianorolls.delete(key);
+                this.cancelPendingRedraw(key);
+            }
+        }
+    }
+
+    /** Whether any mounted pianoroll canvas needs live module state polling. */
+    hasMountedRecordedPianoroll(): boolean {
+        for (const [key, def] of this.pianorolls) {
+            if (
+                (def.kind === 'signal' || def.trace) &&
+                this.canvases.has(key)
+            ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Redraw every mounted pianoroll from its last frame with current theme colors. */
+    redrawPianorolls(): void {
+        if (this.canvases.size === 0 || this.lastPianorolls.size === 0) {
+            return;
+        }
+        const colors = readRollColors();
+        for (const key of this.canvases.keys()) {
+            this.drawLast(key, colors);
+        }
     }
 
     /**
@@ -60,7 +109,7 @@ export class ScopeCanvases {
             const live = (
                 recorded ? moduleStates?.[def.moduleId] : undefined
             ) as PianorollLiveState | undefined;
-            let frame;
+            let frame: RollFrame;
             if (def.kind === 'pattern') {
                 frame = patternFrame(
                     def,
@@ -73,33 +122,87 @@ export class ScopeCanvases {
                 }
                 frame = signalFrame(def, live);
             }
-            const options = {
-                beatsPerBar: transport.timeSigNumerator,
+            const beatsPerBar = transport.timeSigNumerator;
+            this.cancelPendingRedraw(key);
+            this.lastPianorolls.set(key, {
+                beatsPerBar,
+                color: def.color,
+                frame,
+            });
+            chromeOf(canvas)?.update(frame);
+            drawPianoroll(canvas, frame, {
+                beatsPerBar,
                 color: def.color,
                 colors,
-            };
-            const shown = frame;
-            const draw = () => {
-                chromeOf(canvas)?.update(shown);
-                drawPianoroll(canvas, shown, options);
-            };
-            draw();
-            this.lastDrawn.set(key, draw);
+            });
         }
     }
 
+    private cancelPendingRedraw(key: string): void {
+        const pending = this.pendingRedraw.get(key);
+        if (pending !== undefined) {
+            cancelAnimationFrame(pending);
+            this.pendingRedraw.delete(key);
+        }
+    }
+
+    private detachChrome(canvas: HTMLCanvasElement | undefined): void {
+        if (!canvas) {
+            return;
+        }
+        const chrome = chromeOf(canvas);
+        if (chrome) {
+            chrome.onResize = null;
+        }
+    }
+
+    private drawLast(key: string, colors?: RollColors): void {
+        this.cancelPendingRedraw(key);
+        const canvas = this.canvases.get(key);
+        const last = this.lastPianorolls.get(key);
+        if (!canvas || !last) {
+            return;
+        }
+        chromeOf(canvas)?.update(last.frame);
+        drawPianoroll(canvas, last.frame, {
+            beatsPerBar: last.beatsPerBar,
+            color: last.color,
+            colors: colors ?? readRollColors(),
+        });
+    }
+
+    private scheduleRedraw(key: string): void {
+        if (this.pendingRedraw.has(key)) {
+            return;
+        }
+        const id = requestAnimationFrame(() => {
+            this.pendingRedraw.delete(key);
+            this.drawLast(key);
+        });
+        this.pendingRedraw.set(key, id);
+    }
+
     readonly register = (key: string, canvas: HTMLCanvasElement): void => {
+        const prev = this.canvases.get(key);
+        if (prev && prev !== canvas) {
+            this.detachChrome(prev);
+        }
         this.canvases.set(key, canvas);
         const chrome = chromeOf(canvas);
         if (chrome) {
-            chrome.onResize = () =>
-                requestAnimationFrame(() => this.lastDrawn.get(key)?.());
+            chrome.onResize = () => this.scheduleRedraw(key);
+            if (this.lastPianorolls.has(key)) {
+                this.scheduleRedraw(key);
+            }
+        } else {
+            this.cancelPendingRedraw(key);
         }
     };
 
     readonly unregister = (key: string): void => {
+        this.cancelPendingRedraw(key);
+        this.detachChrome(this.canvases.get(key));
         this.canvases.delete(key);
-        this.lastDrawn.delete(key);
     };
 
     draw(frames: ScopeFrames): void {

@@ -12,6 +12,7 @@ import {
     createBridge,
     fakeTsc,
     killTsc,
+    posixTest,
     type BridgeFixture,
 } from './tscFixtures';
 
@@ -171,7 +172,7 @@ test('a check past its time limit answers ServerCancelled and stops', async () =
     await vi.waitFor(() => expect(state.ended).toBe(true));
 });
 
-test('the time limit covers waiting for tsc', async () => {
+posixTest('the time limit covers waiting for tsc', async () => {
     await fixture.dispose();
     const program = fakeTsc('onMessage(() => {}); setInterval(() => {}, 1e3);');
     setUp({ executablePath: program.executable });

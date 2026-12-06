@@ -6,6 +6,37 @@ import type { RollFrame, RollTime } from './pianorollFrame';
 /** Bar width (CSS px) from which beats get lines of their own. */
 const MIN_BAR_WIDTH_FOR_BEATS = 40;
 
+/** Smallest spacing (CSS px) between consecutive bar lines. */
+const MIN_BAR_LINE_SPACING = 4;
+
+/** Room each bar number takes on the ruler (CSS px), matching `pianorollChrome`. */
+const BAR_LABEL_WIDTH = 28;
+
+/** Smallest divisor of `n` that is at least `min` (for positive integers). */
+function smallestDivisorAtLeast(n: number, min: number): number {
+    if (min <= 1) {
+        return 1;
+    }
+    if (min >= n) {
+        return n;
+    }
+    let upper = n;
+    const limit = Math.floor(Math.sqrt(n));
+    for (let d = 1; d <= limit; d++) {
+        if (n % d !== 0) {
+            continue;
+        }
+        if (d >= min) {
+            return d;
+        }
+        const q = n / d;
+        if (q >= min && q < upper) {
+            upper = q;
+        }
+    }
+    return upper;
+}
+
 /**
  * One hue per voice for `color: 'rainbow'`: alike in lightness and chroma, so
  * no voice stands out, and light enough to read on every theme's ground.
@@ -56,11 +87,14 @@ export function drawPianoroll(
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.width;
     const h = canvas.height;
+    const { low, high, length } = frame;
+    if (w <= 0 || h <= 0 || !(length > 0)) {
+        return;
+    }
     const { colors } = options;
     const px = (n: number) => n * dpr;
     ctx.clearRect(0, 0, w, h);
 
-    const { low, high, length } = frame;
     const rowHeight = h / (high - low + 1);
     const xOf = (bars: number) => (bars / length) * w;
     const yOf = (semitone: number) => (high - semitone) * rowHeight;
@@ -78,16 +112,72 @@ export function drawPianoroll(
     }
 
     // Lines sit on the clock's bars and beats, so they travel with the notes.
-    const beats =
-        w / length >= px(MIN_BAR_WIDTH_FOR_BEATS) ? options.beatsPerBar : 1;
-    const phase = frame.from - Math.floor(frame.from);
-    for (let k = 0; k / beats - phase <= length; k++) {
-        const at = k / beats - phase;
-        if (at < 0) {
-            continue;
+    const barPx = w / length;
+    const rawStep = Math.max(1, Math.ceil(px(MIN_BAR_LINE_SPACING) / barPx));
+    if (rawStep > 1) {
+        const cssBarWidth = barPx / dpr;
+        const rulerEvery = Math.max(
+            1,
+            Math.ceil(BAR_LABEL_WIDTH / cssBarWidth),
+        );
+        const period =
+            frame.barPeriod !== null &&
+            Number.isInteger(frame.barPeriod) &&
+            frame.barPeriod > 0
+                ? frame.barPeriod
+                : null;
+        const uniform = period === null || rulerEvery >= period;
+        const rulerStep = uniform
+            ? period !== null
+                ? Math.ceil(rulerEvery / period) * period
+                : rulerEvery
+            : rulerEvery;
+        const barStep = smallestDivisorAtLeast(rulerStep, rawStep);
+        ctx.fillStyle = colors.barLine;
+        if (uniform) {
+            const firstBar = Math.ceil(frame.from / barStep) * barStep;
+            for (let bar = firstBar; bar - frame.from <= length;) {
+                ctx.fillRect(Math.round(xOf(bar - frame.from)), 0, px(1), h);
+                const nextBar = bar + barStep;
+                if (nextBar <= bar) {
+                    break;
+                }
+                bar = nextBar;
+            }
+        } else {
+            const startPeriod = Math.floor(frame.from / period) * period;
+            const offsetInPeriod = Math.max(0, frame.from - startPeriod);
+            const inPeriod = Math.ceil(offsetInPeriod / barStep) * barStep;
+            let bar =
+                inPeriod === 0 || inPeriod + barStep <= period
+                    ? startPeriod + inPeriod
+                    : startPeriod + period;
+            for (; bar - frame.from <= length;) {
+                ctx.fillRect(Math.round(xOf(bar - frame.from)), 0, px(1), h);
+                const pStart = Math.floor(bar / period) * period;
+                const nextInPeriod = bar - pStart + barStep;
+                const nextBar =
+                    nextInPeriod + barStep <= period
+                        ? bar + barStep
+                        : pStart + period;
+                if (nextBar <= bar) {
+                    break;
+                }
+                bar = nextBar;
+            }
         }
-        ctx.fillStyle = k % beats === 0 ? colors.barLine : colors.line;
-        ctx.fillRect(Math.round(xOf(at)), 0, px(1), h);
+    } else {
+        const beats =
+            barPx >= px(MIN_BAR_WIDTH_FOR_BEATS) ? options.beatsPerBar : 1;
+        const phase = frame.from - Math.floor(frame.from);
+        for (let k = 0; k / beats - phase <= length; k++) {
+            const at = k / beats - phase;
+            if (at < 0) {
+                continue;
+            }
+            ctx.fillStyle = k % beats === 0 ? colors.barLine : colors.line;
+            ctx.fillRect(Math.round(xOf(at)), 0, px(1), h);
+        }
     }
 
     // Notes; one beyond a pinned range sits as a stub on the edge it left by.
