@@ -1,0 +1,11 @@
+kind: Breaking
+body: |-
+    `.scope()` takes `timebase` in place of `msPerFrame` and `trigger` in place of `triggerThreshold`, and drops `triggerWaitToRender`, since a triggered scope always draws whole sweeps; an old option name, or a `range` with its larger value first, now stops the patch with an error. A scope of only gates and triggers shows one bar from 0 to 5 V unless you set `timebase` or `range`:
+
+    ```js
+    // before
+    lead: $saw('c3').scope({ msPerFrame: 20, triggerThreshold: 0, range: [5, -5] })
+    // after
+    lead: $saw('c3').scope({ timebase: 20, trigger: 0, range: [-5, 5] })
+    ```
+time: 2026-12-06T05:51:15.534389-05:00

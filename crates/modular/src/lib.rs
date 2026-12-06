@@ -22,6 +22,8 @@ mod output_choice;
 mod panic_log;
 mod params_cache;
 mod recording;
+mod scope_buffer;
+mod scope_swap;
 mod stream_health;
 mod stream_resolve;
 mod streams;
@@ -46,7 +48,7 @@ use std::{collections::HashMap, sync::Arc};
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ROOT_CLOCK_ID, ScopeBufferKey, ScopeStats},
+    types::{ROOT_CLOCK_ID, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
@@ -919,6 +921,41 @@ impl Synthesizer {
     #[napi]
     pub fn get_scopes(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
         self.state.get_audio_buffers()
+    }
+
+    #[napi]
+    pub fn set_scope_trigger_mode(&self, keys: Vec<ScopeBufferKey>, mode: String) {
+        self.state.set_scope_trigger_mode(&keys, &mode);
+    }
+
+    #[napi]
+    pub fn set_scope_trigger_threshold(&self, keys: Vec<ScopeBufferKey>, threshold: f64) {
+        self.state.set_scope_trigger_threshold(&keys, threshold);
+    }
+
+    #[napi]
+    pub fn set_scope_timebase(
+        &self,
+        keys: Vec<ScopeBufferKey>,
+        ms: Option<f64>,
+        division: Option<String>,
+    ) {
+        self.state
+            .set_scope_timebase(&keys, ms, division.as_deref());
+    }
+
+    #[napi]
+    pub fn auto_scale_scope(&self, keys: Vec<ScopeBufferKey>) -> ScopeAutoScaleResult {
+        self.state.auto_scale_scope(&keys)
+    }
+
+    #[napi]
+    pub fn set_scope_trigger_source(
+        &self,
+        keys: Vec<ScopeBufferKey>,
+        master: Option<ScopeBufferKey>,
+    ) {
+        self.state.set_scope_trigger_source(&keys, master);
     }
 
     /// Snapshot every VU meter's current levels (per-channel RMS + windowed

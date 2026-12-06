@@ -43,7 +43,7 @@ interface EqPanelControllerDeps extends InlinePanelHostDeps {
 
 type ScopeFrames = Map<
     string,
-    { data: Float32Array; stats: { readOffset: number } }
+    { data: Float32Array; stats: { writtenSamples: number } }
 >;
 
 export class EqPanelController extends InlinePanelHost<PanelRuntime> {
@@ -110,6 +110,10 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
                             portName: def.spectrum.portName,
                         },
                         def.spectrum.msPerFrame,
+                        undefined,
+                        undefined,
+                        undefined,
+                        true,
                     ),
                 ),
             });
@@ -128,6 +132,10 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
             .then((rate) => {
                 if (rate > 0 && rate !== this.sampleRate) {
                     this.sampleRate = rate;
+                    for (const panel of this.panels.values()) {
+                        panel.spectrum.sampleRate = rate;
+                        panel.spectrum.reset();
+                    }
                     this.renderAll();
                 }
             })
@@ -145,9 +153,7 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
                 continue;
             }
             panel.spectrum.sampleRate = this.sampleRate;
-            if (
-                panel.spectrum.push(entry.data, entry.stats.readOffset, nowMs)
-            ) {
+            if (panel.spectrum.push(entry.data, entry.stats.writtenSamples)) {
                 panel.spectrum.compute(nowMs);
                 for (const cb of panel.frameListeners) {
                     cb();

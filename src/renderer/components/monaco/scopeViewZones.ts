@@ -1,12 +1,13 @@
 import type { ScopeView } from '../../types/editor';
 import type { editor } from 'monaco-editor';
+import type { CodeStyle } from '@shoreline/lang';
+import { DEFAULT_SCOPE_HEIGHT } from '../../../shared/dsl/scopeConstants';
 import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
-import {
-    PIANOROLL_HEIGHT,
-    chromeOf,
-    createPianorollChrome,
-} from '../../app/pianoroll/pianorollChrome';
+import { chromeOf } from '../../app/pianoroll/pianorollChrome';
+import { scopeChromeOf } from '../../app/scopeChrome';
+import { buildScopeZone } from './scopeZone';
+import { createScopeSourceWriter } from './scopeZoneSourceEdits';
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
@@ -14,6 +15,8 @@ interface ScopeViewZoneParams {
     views: ScopeView[];
     /** Tracked decoration collection addressed by each view's `decorationIndex`. */
     scopeDecorations: ModelRanges | null;
+    /** Prettier code style for writing resized scope heights back to source. */
+    getCodeStyle?: () => CodeStyle | undefined;
     onRegisterScopeCanvas?: (key: string, canvas: HTMLCanvasElement) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
 }
@@ -50,6 +53,7 @@ export function createScopeViewZones({
     monaco: _monaco,
     views,
     scopeDecorations,
+    getCodeStyle,
     onRegisterScopeCanvas,
     onUnregisterScopeCanvas,
 }: ScopeViewZoneParams): ScopeViewZoneHandle {
@@ -66,10 +70,15 @@ export function createScopeViewZones({
     /** Each zone's layout element, 1:1 with viewZoneIds, kept at the visible content width. */
     const zoneLayouts: (HTMLElement | null)[] = [];
     let layoutListener: { dispose: () => void } | null = null;
-    const visibleContentWidth = (info: editor.EditorLayoutInfo): number =>
-        Math.max(0, info.contentWidth - (info.verticalScrollbarWidth ?? 0));
+    /** Active drag-resize teardown callbacks, cleaned up on dispose. */
+    const dragCleanups: (() => void)[] = [];
 
     const dispose = () => {
+        for (const cleanup of dragCleanups) {
+            cleanup();
+        }
+        dragCleanups.length = 0;
+
         const idsToRemove = viewZoneIds.filter(
             (id): id is string => id !== null,
         );
@@ -105,8 +114,6 @@ export function createScopeViewZones({
         }
     };
 
-    dispose();
-
     const noopHandle: ScopeViewZoneHandle = {
         dispose,
         repositionZones: () => {},
@@ -119,10 +126,29 @@ export function createScopeViewZones({
     const dpr =
         typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const layoutInfo = editor.getLayoutInfo();
-    const scopeHeight = 80; // Increased height for legend and stats
-    const splitGap = 4;
+    const visibleContentWidth = (info: editor.EditorLayoutInfo): number =>
+        Math.max(0, info.contentWidth - (info.verticalScrollbarWidth ?? 0));
+    const initialWidth = visibleContentWidth(layoutInfo);
+    const zoneContext = {
+        cleanups: dragCleanups,
+        dpr,
+        initialWidth,
+        layoutZone: (zoneIndex: number) => {
+            const zoneId = viewZoneIds[zoneIndex];
+            if (zoneId !== null && zoneId !== undefined) {
+                editor.changeViewZones((accessor) => {
+                    accessor.layoutZone(zoneId);
+                });
+            }
+        },
+        registerCanvas: (key: string, canvas: HTMLCanvasElement) => {
+            scopeCanvasMap.set(key, canvas);
+            onRegisterScopeCanvas?.(key, canvas);
+        },
+        writer: createScopeSourceWriter(editor, scopeDecorations, getCodeStyle),
+    };
 
-    const zones = views.map((view) => {
+    const zones = views.map((view, zoneIndex) => {
         // A view without a resolvable anchor (null decorationIndex, or a
         // decoration range that has collapsed) has no anchor line in the
         // document, so it gets no zone and no canvas — mirroring the removal
@@ -139,107 +165,9 @@ export function createScopeViewZones({
                 layout: null,
             };
         }
-
-        // A split view draws one canvas per lane, each registered under its
-        // own key so the render loop treats it as an independent scope.
-        const laneKeys = view.laneKeys ?? [];
-        const canvasSpecs =
-            view.split && laneKeys.length > 1
-                ? laneKeys.map((laneKey, i) => ({
-                      laneKeys: [laneKey],
-                      key: `${view.key}#${i}`,
-                  }))
-                : [{ laneKeys, key: view.key }];
-        const stacked = view.split === 'vertical';
-        const count = canvasSpecs.length;
-        const canvasHeight = view.pianoroll ? PIANOROLL_HEIGHT : scopeHeight;
-        const zoneHeight = stacked
-            ? count * canvasHeight + (count - 1) * splitGap
-            : canvasHeight;
-        const zoneWidth = visibleContentWidth(layoutInfo);
-        const seedWidth = stacked
-            ? zoneWidth
-            : (zoneWidth - (count - 1) * splitGap) / count;
-
-        const container = document.createElement('div');
-        container.className = 'scope-view-zone';
-        container.style.height = `${zoneHeight}px`;
-        container.style.width = '100%';
-        if (view.pianoroll) {
-            // Above Monaco's .view-lines layer so hover reaches chord tooltips
-            // without clicks moving the editor cursor.
-            container.style.position = 'relative';
-            container.style.zIndex = '10';
-            container.style.pointerEvents = 'auto';
-            for (const type of ['mousedown', 'pointerdown']) {
-                container.addEventListener(type, (e) => e.stopPropagation());
-            }
-        }
-
-        // Monaco owns the zone node's `display` and `width`, so layout lives on
-        // an inner element. The zone spans the editor's scroll width, which a
-        // long line widens past the visible area; the layout is pinned to the
-        // visible content width (minus the vertical scrollbar) instead.
-        const layout = document.createElement('div');
-        layout.style.width = `${zoneWidth}px`;
-        layout.style.height = '100%';
-        layout.style.display = 'flex';
-        layout.style.flexDirection = stacked ? 'column' : 'row';
-        layout.style.gap = `${splitGap}px`;
-        container.appendChild(layout);
-
-        for (const spec of canvasSpecs) {
-            // A roll draws its notes on a canvas inside HTML gutters.
-            const chrome = view.pianoroll
-                ? createPianorollChrome(view.pianoroll.lanes)
-                : null;
-            const canvas = chrome?.canvas ?? document.createElement('canvas');
-            // A roll's gutters size its canvas.
-            if (!chrome) {
-                if (stacked || count === 1) {
-                    canvas.style.width = '100%';
-                } else {
-                    canvas.style.flex = '1 1 0';
-                    canvas.style.minWidth = '0';
-                }
-                canvas.style.height = `${canvasHeight}px`;
-            }
-            canvas.dataset.scopeKey = spec.key;
-            if (!view.pianoroll) {
-                canvas.dataset.scopeRangeMin = String(view.range[0]);
-                canvas.dataset.scopeRangeMax = String(view.range[1]);
-                canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
-            }
-
-            // Seed the backing store from the editor content width; the canvas
-            // is still detached here so its own clientWidth is 0.
-            // resizeCanvases() below re-syncs it to the real display size once
-            // attached.
-            canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
-            canvas.height = Math.max(
-                1,
-                Math.floor((chrome?.gridHeight ?? canvasHeight) * dpr),
-            );
-
-            layout.appendChild(chrome?.root ?? canvas);
-
-            scopeCanvasMap.set(spec.key, canvas);
-            onRegisterScopeCanvas?.(spec.key, canvas);
-        }
-
-        const delegate: editor.IViewZone = {
-            afterLineNumber: resolvedLine,
-            domNode: container,
-            heightInPx: zoneHeight,
-            marginDomNode: undefined,
-            suppressMouseDown: false,
-        };
-
         return {
-            canvasKeys: canvasSpecs.map((spec) => spec.key),
+            ...buildScopeZone(view, zoneIndex, resolvedLine, zoneContext),
             decorationIndex: view.decorationIndex,
-            delegate,
-            layout,
         };
     });
 
@@ -325,7 +253,7 @@ export function createScopeViewZones({
             const displayWidth = canvas.clientWidth || canvas.width / nextDpr;
             const nextWidth = Math.max(1, Math.floor(displayWidth * nextDpr));
             const displayHeight =
-                parseFloat(canvas.style.height) || scopeHeight;
+                parseFloat(canvas.style.height) || DEFAULT_SCOPE_HEIGHT;
             const nextHeight = Math.max(1, Math.floor(displayHeight * nextDpr));
             let resized = false;
             if (canvas.width !== nextWidth) {
@@ -336,7 +264,9 @@ export function createScopeViewZones({
                 canvas.height = nextHeight;
                 resized = true;
             }
+            scopeChromeOf(canvas)?.updateNarrowLayout();
             if (resized) {
+                scopeChromeOf(canvas)?.onResize?.();
                 chromeOf(canvas)?.onResize?.();
             }
         });
@@ -360,6 +290,10 @@ export function createScopeViewZones({
     resizeObserver = new ResizeObserver(resizeCanvases);
     scopeCanvasMap.forEach((canvas) => {
         resizeObserver!.observe(canvas);
+        const chrome = scopeChromeOf(canvas);
+        if (chrome) {
+            resizeObserver!.observe(chrome.root);
+        }
     });
 
     // A pure devicePixelRatio change — dragging the window between displays of

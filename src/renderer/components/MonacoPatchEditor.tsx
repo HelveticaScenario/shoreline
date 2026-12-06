@@ -94,6 +94,7 @@ export function MonacoPatchEditor({
     // Before useBufferModels: a buffer's view zones are in place when its
     // view state is restored, so the restored scroll position counts them.
     useEditorViewZones({
+        codeStyle,
         currentFile,
         editor,
         monaco,

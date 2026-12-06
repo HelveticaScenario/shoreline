@@ -7,6 +7,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { editor } from 'monaco-editor';
 import { createScopeViewZones } from './scopeViewZones';
 import type { ScopeSplit } from '@modular/core';
+import {
+    DEFAULT_SCOPE_HEIGHT,
+    DEFAULT_SPLIT_PANE_HEIGHT,
+    SCOPE_GROUP_BAR_HEIGHT,
+    SCOPE_SPLIT_GAP,
+} from '../../../shared/dsl/scopeConstants';
 import type { ScopeView } from '../../types/editor';
 
 class FakeRange {
@@ -193,15 +199,57 @@ describe('createScopeViewZones', () => {
 
         const vertical = zonesFor([view('v', 'vertical')], line);
         expect(vertical.addedZones).toHaveLength(1);
-        expect(vertical.addedZones[0].heightInPx).toBe(3 * 80 + 2 * 4);
+        expect(vertical.addedZones[0].heightInPx).toBe(
+            SCOPE_GROUP_BAR_HEIGHT +
+                3 * DEFAULT_SPLIT_PANE_HEIGHT +
+                2 * SCOPE_SPLIT_GAP,
+        );
         expect(vertical.registered).toEqual(['v#0', 'v#1', 'v#2']);
         vertical.handle.dispose();
 
         const horizontal = zonesFor([view('h', 'horizontal')], line);
         expect(horizontal.addedZones).toHaveLength(1);
-        expect(horizontal.addedZones[0].heightInPx).toBe(80);
+        // 1-row split compensates for the fixed header bar so total height matches single-pane default.
+        expect(horizontal.addedZones[0].heightInPx).toBe(DEFAULT_SCOPE_HEIGHT);
         expect(horizontal.registered).toEqual(['h#0', 'h#1', 'h#2']);
         horizontal.handle.dispose();
+
+        const stereoView: ScopeView = {
+            decorationIndex: 0,
+            file: 'buf',
+            key: 'st',
+            laneKeys: ['l0:0', 'l0:1', 'l1:0', 'l1:1'],
+            laneRows: [
+                [
+                    { laneKey: 'l0:0', sideLabel: 'L' },
+                    { laneKey: 'l0:1', sideLabel: 'R' },
+                ],
+                [
+                    { laneKey: 'l1:0', sideLabel: 'L' },
+                    { laneKey: 'l1:1', sideLabel: 'R' },
+                ],
+            ],
+            range: [-5, 5],
+            split: 'stereo',
+        };
+        const stereo = zonesFor([stereoView], line);
+        expect(stereo.addedZones).toHaveLength(1);
+        expect(stereo.addedZones[0].heightInPx).toBe(
+            SCOPE_GROUP_BAR_HEIGHT +
+                2 * DEFAULT_SPLIT_PANE_HEIGHT +
+                SCOPE_SPLIT_GAP,
+        );
+        expect(stereo.registered).toEqual(['st#0', 'st#1', 'st#2', 'st#3']);
+        stereo.handle.dispose();
+
+        // Explicit total height on multi-row split keeps header fixed and divides remaining space equally.
+        const stretched = zonesFor(
+            [{ ...stereoView, height: 300, key: 'st-tall' }],
+            line,
+        );
+        expect(stretched.addedZones).toHaveLength(1);
+        expect(stretched.addedZones[0].heightInPx).toBe(300);
+        stretched.handle.dispose();
     });
 
     test('a null decoration collection creates no zones at all', () => {
