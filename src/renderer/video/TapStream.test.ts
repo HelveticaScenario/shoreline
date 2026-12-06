@@ -384,6 +384,56 @@ describe('TapStream', () => {
         expect(x.playing && y.playing).toBe(true);
     });
 
+    it.each([96_000, 192_000])(
+        'keeps a signal read a block later playing through a long gap at %d Hz',
+        (rate) => {
+            const clock = new TapClock();
+            const block = 512;
+            const x = new TapStream(clock);
+            const y = new TapStream(clock);
+            let read = { x: 0, y: 0 };
+            const take = (
+                stream: TapStream,
+                from: number,
+                to: number,
+                at: number,
+            ) => {
+                stream.push(
+                    Float32Array.from(
+                        { length: to - from },
+                        (_, i) => from + i,
+                    ),
+                    to,
+                    rate,
+                    at,
+                );
+            };
+            let started = false;
+            let nextHiccup = 1000;
+            for (let t = 0; t <= 20_000; t += 16) {
+                // A 150 ms gap between reads every second, as from patch
+                // evaluation, holds the trail near its longest.
+                if (t >= nextHiccup) {
+                    t += 150;
+                    nextHiccup += 1000;
+                }
+                const engine = Math.floor((t / 1000) * (rate / block)) * block;
+                const later = engine + block;
+                take(x, read.x, engine, t);
+                take(y, read.y, later, t);
+                read = { x: engine, y: later };
+                clock.advance(t);
+                started ||= x.playing && y.playing;
+                if (started) {
+                    expect(x.playing).toBe(true);
+                    expect(y.playing).toBe(true);
+                    expect(y.value()).toBe(x.value());
+                }
+            }
+            expect(started).toBe(true);
+        },
+    );
+
     it('starts a late signal in step with the others', () => {
         const clock = new TapClock();
         const rate = 48_000;

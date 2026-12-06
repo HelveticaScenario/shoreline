@@ -83,6 +83,9 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         path: string;
         snippet: string;
     } | null>(null);
+    // Bumped by every edit to the drawing or its path, so a save still in
+    // flight cannot report on a drawing no longer on screen.
+    const edits = useRef(0);
     const [copied, setCopied] = useState(false);
     const [layoutTick, setLayoutTick] = useState(0);
     const viewsRef = useRef<HTMLDivElement>(null);
@@ -188,10 +191,12 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
 
     const save = async () => {
         if (!drawing || !saveTarget || !canSave) return;
+        const edit = edits.current;
         const written = await electronAPI.filesystem.writeFile(
             saveTarget,
             drawing,
         );
+        if (edit !== edits.current) return;
         if (written.success) {
             setSaved({
                 path: saveTarget,
@@ -209,8 +214,13 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         }
     };
 
-    const change = (next: Partial<TraceSettings>) => {
+    const edited = () => {
+        edits.current += 1;
         setSaved(null);
+    };
+
+    const change = (next: Partial<TraceSettings>) => {
+        edited();
         setSettings((current) => ({ ...current, ...next }));
     };
 
@@ -265,7 +275,7 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                                     onTime={source.setTime}
                                     clip={clip}
                                     onClip={(next) => {
-                                        setSaved(null);
+                                        edited();
                                         setClipChoice((current) => ({
                                             ...current,
                                             ...next,
@@ -340,7 +350,7 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                                 value={outputPath}
                                 aria-label="Save as"
                                 onChange={(e) => {
-                                    setSaved(null);
+                                    edited();
                                     setSaveError(null);
                                     setOutputPath(e.target.value);
                                 }}

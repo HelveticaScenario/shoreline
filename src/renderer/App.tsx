@@ -398,7 +398,9 @@ function App() {
             />
             <SaveConflicts files={files} showError={errors.show} />
             <AppUpdates />
-            <TraceTool />
+            {/* Keyed by the workspace: a switch closes the dialog, whose save
+                path is relative to the workspace. */}
+            <TraceTool key={workspace.root} />
         </div>
     );
 }

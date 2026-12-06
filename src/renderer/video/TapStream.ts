@@ -1,5 +1,15 @@
 /** Samples the ring keeps; a power of two so indexing is a mask. */
-const RING = 16384;
+const RING = 65536;
+/**
+ * Samples one signal may hold past the clock's end: a read can pick up a later
+ * audio callback for one signal than for another.
+ */
+const LEAD = 16384;
+/**
+ * The most samples the cursor trails the clock's end by, so it stays within
+ * every signal's ring; above 192 kHz this cuts the trail short of `MAX_LATENCY`.
+ */
+const MAX_TRAIL = RING - LEAD;
 /** Shortest and longest the cursor will trail the newest sample, in seconds. */
 const MIN_LATENCY = 0.004;
 const MAX_LATENCY = 0.25;
@@ -131,7 +141,7 @@ export class TapClock {
     advance(nowMs: number): void {
         if (this.end === undefined || this.rate <= 0) return;
         if (this.at !== undefined && nowMs === this.lastMs) return;
-        const target = this.latency(nowMs) * this.rate;
+        const target = Math.min(MAX_TRAIL, this.latency(nowMs) * this.rate);
         const seconds = (nowMs - this.lastMs) / 1000;
         this.lastMs = nowMs;
         const restart = () => {
@@ -154,7 +164,7 @@ export class TapClock {
         if (this.end - this.at > 4 * target) restart();
         this.at = Math.min(
             this.end - 1,
-            Math.max(this.end - RING + 2, this.first, this.at),
+            Math.max(this.end - MAX_TRAIL, this.first, this.at),
         );
     }
 
