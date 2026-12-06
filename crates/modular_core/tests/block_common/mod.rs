@@ -436,7 +436,7 @@ thread_local! {
 }
 
 /// Counts heap allocations and frees made on a thread while it is inside
-/// [`allocations_while_rendering`]; other threads (parallel tests) are not
+/// [`allocations_while`]; other threads (parallel tests) are not
 /// counted. A test binary opts in with
 /// `#[global_allocator] static GLOBAL: CountingAllocator = CountingAllocator;`.
 pub(crate) struct CountingAllocator;

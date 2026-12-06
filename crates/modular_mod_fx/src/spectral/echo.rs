@@ -7,7 +7,10 @@ use rustfft::num_complex::Complex;
 use schemars::JsonSchema;
 
 use super::stft::Stft;
-use super::{damped_seconds, decay_gain, decay_seconds, input_gain, shimmer_ratio_per_second};
+use super::{
+    damped_seconds, damping_octaves, decay_gain, decay_seconds, input_gain,
+    shimmer_ratio_per_second,
+};
 use modular_dsp_common::utils::rng::{LcgRng, hash_bipolar, seed_base};
 use modular_dsp_common::utils::{SchmittTrigger, sanitize, sin_turns};
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
@@ -15,7 +18,7 @@ use modular_runtime::poly::{LaneSum, LaneSumExt, PairSignal, PolyOutput};
 use modular_runtime::reference_category::ReferenceCategory;
 
 /// Frames of spectrum each side keeps: covers [`MAX_SPAN_SECONDS`] at the
-/// shortest hop any engine rate gives.
+/// shortest hop any engine rate gives, a quarter of the STFT's 85 ms frame.
 const HISTORY_FRAMES: usize = 72;
 /// Shortest delay, in frames: one whole frame length, so a frame never feeds
 /// the frames it overlaps.
@@ -131,6 +134,9 @@ struct EchoTables {
     frozen: Box<[f32]>,
     /// Gain on the input entering the loop.
     send: Box<[f32]>,
+    /// Where each bin's delay falls between the shortest and `size`'s
+    /// longest, fixed per side.
+    scatter: Box<[f32]>,
 }
 
 #[derive(Default)]
@@ -151,8 +157,8 @@ struct SpectralEchoState {
     freeze: SchmittTrigger,
     /// Seconds between two frames of one side.
     hop_seconds: f32,
-    /// Width of a bin in Hz.
-    bin_hz: f32,
+    /// Each bin's [`damping_octaves`].
+    octaves: Box<[[f32; 2]]>,
 }
 
 #[derive(Clone, Copy)]
@@ -166,7 +172,7 @@ struct EchoControls {
 }
 
 impl EchoSide {
-    fn refresh(&mut self, index: usize, controls: &EchoControls, hop_seconds: f32, bin_hz: f32) {
+    fn refresh(&mut self, controls: &EchoControls, hop_seconds: f32, octaves: &[[f32; 2]]) {
         let key = [
             controls.decay.to_bits(),
             controls.size.to_bits(),
@@ -187,11 +193,11 @@ impl EchoSide {
         let last = self.tables.delay.len() - 1;
         let tables = &mut self.tables;
         for k in 0..=last {
-            let scatter = hash_bipolar(SCATTER_SEED + index as u64, k as u64) as f32 * 0.5 + 0.5;
-            let frames =
-                (MIN_DELAY_FRAMES as f32 + scatter * (longest - MIN_DELAY_FRAMES as f32)).round();
+            let frames = (MIN_DELAY_FRAMES as f32
+                + tables.scatter[k] * (longest - MIN_DELAY_FRAMES as f32))
+                .round();
             let pass_seconds = frames * hop_seconds;
-            let t60 = damped_seconds(seconds, k.max(1) as f32 * bin_hz, controls.damping);
+            let t60 = damped_seconds(seconds, octaves[k], controls.damping);
             let ratio = ratio_per_second.powf(pass_seconds);
             let source = (k as f32 / ratio).round();
             // Shifting up by `ratio` copies each bin into about `ratio` bins,
@@ -329,7 +335,10 @@ impl SpectralEcho {
         state.stft.allocate(sample_rate);
         let bins = state.stft.bins();
         state.hop_seconds = state.stft.hop() as f32 / sample_rate;
-        state.bin_hz = sample_rate / state.stft.size() as f32;
+        let bin_hz = sample_rate / state.stft.size() as f32;
+        state.octaves = (0..bins)
+            .map(|k| damping_octaves(k.max(1) as f32 * bin_hz))
+            .collect();
         for (i, side) in state.sides.iter_mut().enumerate() {
             side.rng.seed(seed, i);
             side.history = vec![Complex::default(); bins * HISTORY_FRAMES].into_boxed_slice();
@@ -339,6 +348,9 @@ impl SpectralEcho {
                 feedback: vec![0.0; bins].into_boxed_slice(),
                 frozen: vec![0.0; bins].into_boxed_slice(),
                 send: vec![0.0; bins].into_boxed_slice(),
+                scatter: (0..bins)
+                    .map(|k| hash_bipolar(SCATTER_SEED + i as u64, k as u64) as f32 * 0.5 + 0.5)
+                    .collect(),
             };
         }
     }
@@ -355,7 +367,7 @@ impl SpectralEcho {
             stft,
             sides,
             hop_seconds,
-            bin_hz,
+            octaves,
             ..
         } = &mut self.state;
         for (i, (side, x)) in sides.iter_mut().zip(input).enumerate() {
@@ -368,7 +380,7 @@ impl SpectralEcho {
                     shimmer: sanitize(params.shimmer.value_or(0.0)),
                     frozen,
                 };
-                side.refresh(i, &controls, *hop_seconds, *bin_hz);
+                side.refresh(&controls, *hop_seconds, octaves);
                 side.frame(spectrum, &controls);
             });
             self.outputs.sample.set(i, out);
@@ -536,7 +548,7 @@ mod tests {
             size: Some(0.0),
             ..Default::default()
         });
-        let (left, _) = run(&mut module, 240_000, burst, Some(24_000));
+        let (left, _) = run(&mut module, 240_000, burst, Some(24_000..usize::MAX));
         let early = rms(&left[48_000..96_000]);
         let late = rms(&left[192_000..240_000]);
         assert!(early > 1e-3, "frozen tail should sound, got {early}");
@@ -652,7 +664,12 @@ mod tests {
                 shimmer: Some(shimmer),
                 ..Default::default()
             });
-            let (left, _) = run(&mut module, 1_440_000, noise_burst(), Some(BURST + 4_096));
+            let (left, _) = run(
+                &mut module,
+                1_440_000,
+                noise_burst(),
+                Some(BURST + 4_096..usize::MAX),
+            );
             let (early, late) = (rms(&left[48_000..144_000]), rms(&left[1_344_000..]));
             assert!(
                 late <= early * 1.01,
@@ -669,13 +686,33 @@ mod tests {
                 ..Default::default()
             });
             let burst = |n| if n < BURST { tone(n) } else { 0.0 };
-            let (left, _) = run(&mut module, 240_000, burst, Some(BURST + 4_096));
+            let (left, _) = run(&mut module, 240_000, burst, Some(BURST + 4_096..usize::MAX));
             let seconds: Vec<f32> = left[48_000..].chunks(48_000).map(rms).collect();
             assert!(
                 seconds.iter().all(|&level| level <= seconds[0] * 1.1),
                 "shimmer {shimmer}: {seconds:?}"
             );
         }
+    }
+
+    #[test]
+    fn releasing_freeze_lets_the_tail_fall_and_the_input_back_in() {
+        let knobs = || Knobs {
+            decay: Some(1.0),
+            ..Default::default()
+        };
+        let (left, _) = run(&mut echo(knobs()), 144_000, burst, Some(24_000..96_000));
+        let (held, released) = (rms(&left[72_000..96_000]), rms(&left[120_000..144_000]));
+        assert!(held > 1e-3, "frozen tail should sound, got {held}");
+        assert!(released < held * 0.1, "held {held}, released {released}");
+
+        let late_tone = |n| if n >= 96_000 { tone(n) } else { 0.0 };
+        let (left, _) = run(&mut echo(knobs()), 192_000, late_tone, Some(24_000..96_000));
+        let heard = rms(&left[144_000..]);
+        assert!(
+            heard > 0.1,
+            "a tone after the release should sound, got {heard}"
+        );
     }
 
     #[test]
@@ -704,7 +741,7 @@ mod tests {
 
     #[test]
     fn extreme_and_non_finite_settings_stay_bounded_at_every_rate() {
-        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
             for (decay, size, damping, blur, shimmer) in [
                 (5.0, 5.0, -5.0, 5.0, 5.0),
                 (50.0, 50.0, 50.0, 50.0, -50.0),

@@ -21,7 +21,7 @@ const DAMP_LOW_FROM_HZ: f32 = 10_000.0;
 /// Octaves of decay time lost per octave of frequency at full damping.
 const DAMP_SLOPE: f32 = 0.6;
 
-/// Largest input level compensation exponent: see [`input_gain`].
+/// Share of a loop's build-up, in decibels, that [`input_gain`] takes back.
 const BUILD_UP_SHARE: f32 = 0.5;
 
 /// Decay time in seconds for a `decay` voltage.
@@ -29,16 +29,26 @@ fn decay_seconds(decay: f32) -> f32 {
     MIN_T60 * (MAX_T60 / MIN_T60).powf(decay.clamp(0.0, 5.0) / 5.0)
 }
 
-/// Decay time at `freq` for a `damping` voltage: positive damping shortens
-/// the highs, negative the lows.
-fn damped_seconds(seconds: f32, freq: f32, damping: f32) -> f32 {
+/// Octaves `freq` lies above [`DAMP_HIGH_FROM_HZ`] and below
+/// [`DAMP_LOW_FROM_HZ`], floored at zero: what positive and negative
+/// `damping` act on.
+fn damping_octaves(freq: f32) -> [f32; 2] {
+    [
+        (freq / DAMP_HIGH_FROM_HZ).log2().max(0.0),
+        (DAMP_LOW_FROM_HZ / freq).log2().max(0.0),
+    ]
+}
+
+/// Decay time for a bin with `octaves` from [`damping_octaves`] at a
+/// `damping` voltage: positive damping shortens the highs, negative the lows.
+fn damped_seconds(seconds: f32, octaves: [f32; 2], damping: f32) -> f32 {
     let amount = damping.clamp(-5.0, 5.0) / 5.0;
     let octaves = if amount >= 0.0 {
-        (freq / DAMP_HIGH_FROM_HZ).log2()
+        octaves[0]
     } else {
-        (DAMP_LOW_FROM_HZ / freq).log2()
+        octaves[1]
     };
-    seconds * (-amount.abs() * DAMP_SLOPE * octaves.max(0.0)).exp2()
+    seconds * (-amount.abs() * DAMP_SLOPE * octaves).exp2()
 }
 
 /// Gain left after `seconds_passed` of a tail that falls 60 dB in `t60`.

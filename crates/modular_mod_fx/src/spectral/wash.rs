@@ -8,7 +8,10 @@ use rustfft::num_complex::Complex;
 use schemars::JsonSchema;
 
 use super::stft::Stft;
-use super::{damped_seconds, decay_gain, decay_seconds, input_gain, shimmer_ratio_per_second};
+use super::{
+    damped_seconds, damping_octaves, decay_gain, decay_seconds, input_gain,
+    shimmer_ratio_per_second,
+};
 use modular_dsp_common::utils::rng::{LcgRng, seed_base};
 use modular_dsp_common::utils::{SchmittTrigger, sanitize, sin_turns};
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
@@ -113,6 +116,8 @@ struct WashTables {
     kept: Box<[f32]>,
     /// Gain on the power a bin receives from the input.
     received: Box<[f32]>,
+    /// Each bin's [`damping_octaves`].
+    octaves: Box<[[f32; 2]]>,
 }
 
 #[derive(Default)]
@@ -123,8 +128,6 @@ struct SpectralWashState {
     freeze: SchmittTrigger,
     /// Seconds between two frames of one side.
     hop_seconds: f32,
-    /// Width of a bin in Hz.
-    bin_hz: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -137,21 +140,23 @@ struct WashControls {
 }
 
 impl WashTables {
-    fn refresh(&mut self, controls: &WashControls, hop_seconds: f32, bin_hz: f32) {
+    fn refresh(&mut self, controls: &WashControls, hop_seconds: f32) {
         let key = (controls.decay.to_bits(), controls.damping.to_bits());
         if self.key == Some(key) {
             return;
         }
         self.key = Some(key);
         let seconds = decay_seconds(controls.decay);
-        for (k, (kept, received)) in self
+        for ((kept, received), &octaves) in self
             .kept
             .iter_mut()
             .zip(self.received.iter_mut())
-            .enumerate()
+            .zip(self.octaves.iter())
         {
-            let freq = k.max(1) as f32 * bin_hz;
-            let gain = decay_gain(hop_seconds, damped_seconds(seconds, freq, controls.damping));
+            let gain = decay_gain(
+                hop_seconds,
+                damped_seconds(seconds, octaves, controls.damping),
+            );
             *kept = gain * gain;
             *received = OUTPUT_POWER * input_gain(*kept);
         }
@@ -292,7 +297,7 @@ impl SpectralWash {
         state.stft.allocate(sample_rate);
         let bins = state.stft.bins();
         state.hop_seconds = state.stft.hop() as f32 / sample_rate;
-        state.bin_hz = sample_rate / state.stft.size() as f32;
+        let bin_hz = sample_rate / state.stft.size() as f32;
         for (i, side) in state.sides.iter_mut().enumerate() {
             side.rng.seed(seed, i);
             side.held = vec![0.0; bins].into_boxed_slice();
@@ -300,6 +305,9 @@ impl SpectralWash {
         }
         state.tables.kept = vec![0.0; bins].into_boxed_slice();
         state.tables.received = vec![0.0; bins].into_boxed_slice();
+        state.tables.octaves = (0..bins)
+            .map(|k| damping_octaves(k.max(1) as f32 * bin_hz))
+            .collect();
     }
 
     fn update(&mut self, _sample_rate: f32) {
@@ -315,7 +323,6 @@ impl SpectralWash {
             sides,
             tables,
             hop_seconds,
-            bin_hz,
             ..
         } = &mut self.state;
         for (i, (side, x)) in sides.iter_mut().zip(input).enumerate() {
@@ -327,7 +334,7 @@ impl SpectralWash {
                     shimmer: sanitize(params.shimmer.value_or(0.0)),
                     frozen,
                 };
-                tables.refresh(&controls, *hop_seconds, *bin_hz);
+                tables.refresh(&controls, *hop_seconds);
                 side.frame(spectrum, tables, &controls, *hop_seconds);
             });
             self.outputs.sample.set(i, out);
@@ -465,7 +472,7 @@ mod tests {
             decay: Some(1.0),
             ..Default::default()
         });
-        let (left, _) = run(&mut module, 240_000, burst, Some(24_000));
+        let (left, _) = run(&mut module, 240_000, burst, Some(24_000..usize::MAX));
         // A note's few bins at random phases wander in level from second
         // to second; an unfrozen tail would have fallen 380 dB by `late`.
         let early = rms(&left[48_000..96_000]);
@@ -521,7 +528,7 @@ mod tests {
 
     #[test]
     fn extreme_and_non_finite_settings_stay_bounded_at_every_rate() {
-        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
             for (decay, damping, blur, shimmer) in [
                 (5.0, -5.0, 5.0, 5.0),
                 (50.0, 50.0, 50.0, -50.0),
@@ -579,7 +586,12 @@ mod tests {
                 shimmer: Some(shimmer),
                 ..Default::default()
             });
-            let (left, _) = run(&mut module, 1_440_000, noise_burst(), Some(BURST + 4_096));
+            let (left, _) = run(
+                &mut module,
+                1_440_000,
+                noise_burst(),
+                Some(BURST + 4_096..usize::MAX),
+            );
             let (early, late) = (rms(&left[48_000..144_000]), rms(&left[1_344_000..]));
             assert!(
                 late <= early * 1.01,
@@ -596,13 +608,33 @@ mod tests {
                 ..Default::default()
             });
             let burst = |n| if n < BURST { tone(n) } else { 0.0 };
-            let (left, _) = run(&mut module, 240_000, burst, Some(BURST + 4_096));
+            let (left, _) = run(&mut module, 240_000, burst, Some(BURST + 4_096..usize::MAX));
             let seconds: Vec<f32> = left[48_000..].chunks(48_000).map(rms).collect();
             assert!(
                 seconds.iter().all(|&level| level <= seconds[0] * 1.1),
                 "shimmer {shimmer}: {seconds:?}"
             );
         }
+    }
+
+    #[test]
+    fn releasing_freeze_lets_the_tail_fall_and_the_input_back_in() {
+        let knobs = || Knobs {
+            decay: Some(1.0),
+            ..Default::default()
+        };
+        let (left, _) = run(&mut wash(knobs()), 144_000, burst, Some(24_000..96_000));
+        let (held, released) = (rms(&left[72_000..96_000]), rms(&left[120_000..144_000]));
+        assert!(held > 1e-3, "frozen tail should sound, got {held}");
+        assert!(released < held * 0.1, "held {held}, released {released}");
+
+        let late_tone = |n| if n >= 96_000 { tone(n) } else { 0.0 };
+        let (left, _) = run(&mut wash(knobs()), 192_000, late_tone, Some(24_000..96_000));
+        let heard = rms(&left[144_000..]);
+        assert!(
+            heard > 0.1,
+            "a tone after the release should sound, got {heard}"
+        );
     }
 
     #[test]

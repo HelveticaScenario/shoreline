@@ -1,6 +1,8 @@
 //! Signals, a driver and spectrum measures shared by the spectral reverbs'
 //! tests.
 
+use std::ops::Range;
+
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
@@ -46,20 +48,24 @@ pub(super) fn noise_burst() -> impl FnMut(usize) -> f32 {
 }
 
 /// `frames` samples of each side of `module` fed `input` on both sides, with
-/// `freeze` high from sample `freeze_from` on.
+/// `freeze` high over the samples in `frozen`.
 pub(super) fn run(
     module: &mut impl Driven,
     frames: usize,
     mut input: impl FnMut(usize) -> f32,
-    freeze_from: Option<usize>,
+    frozen: Option<Range<usize>>,
 ) -> (Vec<f32>, Vec<f32>) {
     let (mut left, mut right) = (Vec::with_capacity(frames), Vec::with_capacity(frames));
     for n in 0..frames {
         module.set_input(PairSignal::from_mono(PolySignal::mono(Signal::Volts(
             input(n),
         ))));
-        if freeze_from == Some(n) {
-            module.set_freeze(control(5.0));
+        if let Some(frozen) = &frozen {
+            if n == frozen.start {
+                module.set_freeze(control(5.0));
+            } else if n == frozen.end {
+                module.set_freeze(control(0.0));
+            }
         }
         let [l, r] = module.step();
         left.push(l);

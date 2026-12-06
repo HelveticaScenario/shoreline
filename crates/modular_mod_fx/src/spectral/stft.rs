@@ -9,16 +9,15 @@ use crate::fft::{FftPair, fft_pair};
 /// Frames overlap by this factor: the hop is `size / OVERLAP`.
 const OVERLAP: usize = 4;
 
-/// Frame size for an engine rate: about 85 ms, so the frequency resolution
-/// and the latency stay close across rates.
+/// Frame length the frame size is rounded up from, so the frequency
+/// resolution and the latency stay close at every engine rate and no hop is
+/// shorter than a quarter of it.
+const FRAME_SECONDS: f32 = 0.085;
+
+/// Frame size for an engine rate: the power of two at or above
+/// [`FRAME_SECONDS`].
 fn frame_size(sample_rate: f32) -> usize {
-    if sample_rate <= 50_000.0 {
-        4096
-    } else if sample_rate <= 100_000.0 {
-        8192
-    } else {
-        16384
-    }
+    ((sample_rate * FRAME_SECONDS) as usize).next_power_of_two()
 }
 
 #[derive(Default)]
@@ -153,7 +152,7 @@ mod tests {
 
     #[test]
     fn an_untouched_spectrum_returns_the_input_one_frame_late() {
-        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
             let mut stft = Stft::default();
             stft.allocate(sample_rate);
             let size = stft.size();
