@@ -4,10 +4,9 @@
  */
 
 import { test, expect, openUntitledBuffer } from './fixtures';
-import { DOCS_EXAMPLE_ROOT } from '../src/renderer/components/monaco/docsExampleFiles';
+import { DOCS_EXAMPLE_ROOT } from '../src/shared/languageTooling';
 
 const HOVER = '.monaco-hover:not(.hidden)';
-/** A plain `.js` buffer reads as a script unless the editor makes it a module. */
 
 test('a guide example hovers like the patch editor', async ({ window }) => {
     await openUntitledBuffer(window);

@@ -2,7 +2,6 @@ import {
     BrowserWindow,
     Menu,
     MenuItem,
-    MessageChannelMain,
     app,
     autoUpdater,
     clipboard,
@@ -26,9 +25,11 @@ import type {
     ContextMenuOptions,
     EditorContextMenuOptions,
     AudioDeviceNotice,
+    DslExecuteRequest,
     DSLExecuteResult,
     KeybindingOverride,
     MainLogLevel,
+    FileTreeEntry,
     MainLogEntry,
     SyphonToggleResult,
     UpdateAvailableInfo,
@@ -38,6 +39,7 @@ import {
     LANGUAGE_SERVER_CONNECT_CHANNEL,
     MENU_CHANNELS,
 } from '../shared/ipcTypes';
+import type { LanguageStatus } from '../shared/languageTooling';
 import {
     stampPatchVersionSource,
     stripPatchVersionStamp,
@@ -77,6 +79,7 @@ import {
 import {
     controlParamValue,
     getVideoShader,
+    isLiveVideoUpdate,
     pullVideo,
     setVideoControl,
     setVideoTapSource,
@@ -98,16 +101,13 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
+import type { CompileResult } from '@shoreline/lang';
 import { executePatchScript } from './dsl/executor';
-import { buildSignalSiteTables } from './dsl/signalSiteTables';
-import type { SignalSiteTables } from '../shared/dsl/signalSites';
+import { patchRefusal } from './dsl/patchRefusal';
+import { PatchRuns } from './dsl/patchRuns';
 import { videoCvParams } from '../shared/dsl/controlRanges';
-import { buildLibSource } from './dsl/typescriptLibGen';
-import {
-    currentChecker,
-    pipeLanguageServer,
-} from './languageService/languageServer';
-import { PatchRefactors } from './languageService/patchRefactors';
+import { buildDeclarations } from './dsl/typescriptLibGen';
+import { LspSupervisor } from './languageService/supervisor';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -115,6 +115,7 @@ import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
+import { workspaceAssets } from './workspaceAssets';
 import { z } from 'zod';
 
 // Enable Node's source-map support so production stack traces (panics, errors)
@@ -233,16 +234,16 @@ function setupSyphonBridge(): void {
 
 function promptScreenRecordingPermission(): void {
     // In dev, macOS attributes Screen Recording to the *responsible process* —
-    // the app that launched the `yarn start` process tree (your terminal or
+    // the app that launched the `pnpm start` process tree (your terminal or
     // editor, e.g. Visual Studio Code), not "Shoreline"/"Electron". A packaged
     // build run from Finder attributes it to Shoreline.app, which is the real
     // behavior the dialog below describes.
     if (!app.isPackaged) {
         console.warn(
             '[syphon-bridge] Dev permission note: grant Screen Recording to the app ' +
-                'that launched `yarn start` (your terminal / VS Code), then fully quit ' +
+                'that launched `pnpm start` (your terminal / VS Code), then fully quit ' +
                 'and reopen it. Granting "Shoreline"/"Electron"/"shoreline-syphon" will ' +
-                'not help in dev. Test the real Shoreline.app attribution via `yarn package`.',
+                'not help in dev. Test the real Shoreline.app attribution via `pnpm package`.',
         );
     }
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -716,7 +717,7 @@ function sendDeviceNotice(notice: AudioDeviceNotice, disconnected = false) {
 // The saved config is left alone: it holds the settings asked for, which the
 // next launch opens and a move falls back to where its device allows them.
 setInterval(() => {
-    const polled = pollAudioDevices(synth, appliedPatch);
+    const polled = pollAudioDevices(synth, appliedPatch, patchRuns);
     if (!polled) {
         return;
     }
@@ -744,6 +745,7 @@ function startConfigWatcher() {
     // Watch for config file changes
     configWatcher = configStore.watch((config) => {
         setPerformanceAspect(config.performanceAspect ?? 'free');
+        lspSupervisor.updateSettings(config.prettier ?? {});
         // Send updated config to renderer
         if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(IPC_CHANNELS.CONFIG_ON_CHANGE, config);
@@ -955,57 +957,35 @@ registerIPCHandler('GET_SCHEMAS', () => schemas);
 registerIPCHandler('SYPHON_TOGGLE', () => toggleSyphonPublish());
 registerIPCHandler('SYPHON_IS_SUPPORTED', () => SyphonBridge.supported);
 
-// DSL lib source for Monaco autocomplete - cached since schemas don't change at runtime
-let cachedLibSource: string | null = null;
-registerIPCHandler('GET_DSL_LIB_SOURCE', () => {
-    if (!cachedLibSource) {
-        cachedLibSource = buildLibSource(schemas);
+function sendLanguageStatus(status: LanguageStatus) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.LANGUAGE_STATUS, status);
     }
-    return cachedLibSource;
-});
+}
 
-let patchRefactors: PatchRefactors | null = null;
-const refactorService = () => {
-    cachedLibSource ??= buildLibSource(schemas);
-    patchRefactors ??= new PatchRefactors(cachedLibSource);
-    return patchRefactors;
-};
-registerIPCHandler('LANGUAGE_SERVICE_REFACTORS', (text, start, end, invoked) =>
-    refactorService().refactors(text, start, end, invoked),
-);
-registerIPCHandler(
-    'LANGUAGE_SERVICE_REFACTOR_EDITS',
-    (text, start, end, refactor, action, style) =>
-        refactorService().edits(text, start, end, refactor, action, style),
-);
-registerIPCHandler('LANGUAGE_SERVICE_SIGNAL_SITES', async (uri, text) => {
-    const checker = await currentChecker();
-    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
-    return checker
-        ? checker.signalSites(uri, text, cachedSignalSiteTables)
-        : [];
+const lspSupervisor = new LspSupervisor({
+    getDeclarations: () => ({ ...buildDeclarations(schemas), schemas }),
+    onStatus: sendLanguageStatus,
 });
-registerIPCHandler('LANGUAGE_SERVICE_TRACK_KINDS', async (uri, names) => {
-    const checker = await currentChecker();
-    return checker ? checker.trackKinds(uri, names) : { kinds: {}, taken: [] };
-});
-// A language client of the renderer's own talks to the server through a
-// message port, which the reply carries with the request's id.
+lspSupervisor.updateSettings(configStore.load().prettier ?? {});
+registerIPCHandler('LANGUAGE_RETRY', () => lspSupervisor.retry());
+registerIPCHandler('LANGUAGE_PATCH_CLOSED', (uri) =>
+    lspSupervisor.forgetRunRecords(uri),
+);
+
+// Renderer connects directly to `shoreline-lsp` via a transferred MessagePort.
 ipcMain.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, id: string) => {
-    cachedLibSource ??= buildLibSource(schemas);
-    const { port1, port2 } = new MessageChannelMain();
-    const info = pipeLanguageServer(cachedLibSource, port1);
-    event.sender.postMessage(LANGUAGE_SERVER_CONNECT_CHANNEL, { id, info }, [
-        port2,
-    ]);
+    lspSupervisor.connectClient(event.sender, id);
 });
 
-// The schemas are fixed for the life of the process, so the tables are too.
-let cachedSignalSiteTables: SignalSiteTables | null = null;
-registerIPCHandler('GET_SIGNAL_SITE_TABLES', () => {
-    cachedSignalSiteTables ??= buildSignalSiteTables(schemas);
-    return cachedSignalSiteTables;
-});
+/** How often the MIDI inputs are listed. */
+const MIDI_INPUT_POLL_MS = 2000;
+const pollMidiInputs = () =>
+    lspSupervisor.updateMidiInputs(
+        synth.listMidiInputs().map(({ name }) => name),
+    );
+pollMidiInputs();
+setInterval(pollMidiInputs, MIDI_INPUT_POLL_MS);
 
 /** Rebuilds of a patch update whose baseline went stale while it was prepared. */
 const MAX_BASELINE_RETRIES = 2;
@@ -1149,117 +1129,86 @@ const syxVoiceNames = createSyxVoiceNames(
     loadSyx,
 );
 
-registerIPCHandler('FS_LIST_SYX_VOICES', (paths) => syxVoiceNames(paths));
+const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
-registerIPCHandler(
-    'DSL_EXECUTE',
-    (source, sourceId, trigger): DSLExecuteResult => {
-        try {
-            const {
-                patch,
-                sourceLocationMap,
-                interpolationResolutions,
-                sliders,
-                buttons,
-                callSiteSpans,
-                eqPanels,
-                pianorolls,
-                keyframesPanels,
-                video,
-                videoPreviews,
-                outputResolutions,
-            } = executePatchScript(source, schemas, {
-                inputChannels: synth.inputChannels(),
-                mediaExists: (relative) =>
-                    mediaFileExists(currentWorkspaceRoot, relative),
-                sampleRate: synth.sampleRate(),
-                workspaceRoot: currentWorkspaceRoot,
-                loadMediaAudio: inWavWorkspace((mediaPath) =>
-                    synth.loadMediaAudio(mediaPath),
-                ),
-                loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
-                loadSyx,
+/** Runs a compiled patch and gives it to the engine. */
+function runPatch(
+    { source, sourceId, trigger, uri, version }: DslExecuteRequest,
+    compile: CompileResult,
+): DSLExecuteResult {
+    if (compile.status === 'refused') {
+        throw patchRefusal(source, compile.diagnostics);
+    }
+    if (compile.status === 'unavailable') {
+        throw new Error(`Could not compile this patch. ${compile.reason}`);
+    }
+    const run = executePatchScript(compile.compiled, schemas, {
+        inputChannels: synth.inputChannels(),
+        mediaExists: (relative) =>
+            mediaFileExists(currentWorkspaceRoot, relative),
+        sampleRate: synth.sampleRate(),
+        workspaceRoot: currentWorkspaceRoot,
+        loadMediaAudio: inWavWorkspace((mediaPath) =>
+            synth.loadMediaAudio(mediaPath),
+        ),
+        loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
+        loadSyx,
+    });
+    const { patch } = run;
+    patch.moduleIdRemaps = [];
+    const {
+        errors,
+        moduleIdRemap,
+        updateId,
+        video: placedVideo,
+    } = submitPatchUpdate(patch, sourceId, trigger, run.video);
+    if (errors.length === 0) {
+        updateVideoShader(placedVideo, updateId);
+        if (uri !== undefined && version !== undefined) {
+            lspSupervisor.updateRunRecords({
+                mono: run.moduleChannels,
+                outputs: run.outputResolutions,
+                uri,
+                version,
             });
-            patch.moduleIdRemaps = [];
-
-            // Convert Map to Record for IPC serialization
-            const sourceLocationRecord: Record<
-                string,
-                { line: number; column: number; idIsExplicit: boolean }
-            > = {};
-            for (const [moduleId, loc] of sourceLocationMap) {
-                sourceLocationRecord[moduleId] = loc;
-            }
-
-            // Convert interpolation resolutions Map to Record for IPC serialization
-            const interpolationResolutionsRecord: Record<string, any[]> = {};
-            for (const [key, resolutions] of interpolationResolutions) {
-                interpolationResolutionsRecord[key] = resolutions;
-            }
-
-            // Convert call site spans Map to Record for IPC serialization
-            const callSiteSpansRecord: Record<
-                string,
-                { startLine: number; endLine: number }
-            > = {};
-            for (const [key, span] of callSiteSpans) {
-                callSiteSpansRecord[key] = span;
-            }
-
-            const {
-                errors,
-                moduleIdRemap,
-                updateId,
-                video: placedVideo,
-            } = submitPatchUpdate(patch, sourceId, trigger, video);
-
-            if (errors.length > 0) {
-                return {
-                    appliedPatch: patch,
-                    buttons,
-                    callSiteSpans: callSiteSpansRecord,
-                    eqPanels,
-                    errors,
-                    pianorolls,
-                    keyframesPanels,
-                    interpolationResolutions: interpolationResolutionsRecord,
-                    moduleIdRemap,
-                    sliders,
-                    sourceLocationMap: sourceLocationRecord,
-                    success: false,
-                    updateId,
-                    videoPreviews,
-                };
-            }
-
-            updateVideoShader(placedVideo, updateId);
-            return {
-                appliedPatch: patch,
-                buttons,
-                callSiteSpans: callSiteSpansRecord,
-                eqPanels,
-                errors: [],
-                pianorolls,
-                keyframesPanels,
-                interpolationResolutions: interpolationResolutionsRecord,
-                moduleIdRemap,
-                outputResolutions,
-                sliders,
-                sourceLocationMap: sourceLocationRecord,
-                success: true,
-                updateId,
-                videoPreviews,
-            };
-        } catch (error) {
-            const errorMessage =
-                error instanceof Error ? error.message : String(error);
-            return {
-                errorMessage,
-                success: false,
-            };
         }
-    },
-);
+    }
+    return {
+        appliedPatch: patch,
+        buttons: run.buttons,
+        callEndLines: run.callEndLines,
+        eqPanels: run.eqPanels,
+        errors,
+        pianorolls: run.pianorolls,
+        keyframesPanels: run.keyframesPanels,
+        interpolationResolutions: run.interpolationResolutions,
+        moduleIdRemap,
+        sliders: run.sliders,
+        sourceLocationMap: Object.fromEntries(run.sourceLocationMap),
+        success: errors.length === 0,
+        updateId,
+        videoPreviews: run.videoPreviews,
+    };
+}
+
+registerIPCHandler('DSL_EXECUTE', async (request) => {
+    const { source, trigger, uri } = request;
+    try {
+        const result = await patchRuns.run(
+            trigger === 'NextBar' || trigger === 'NextBeat',
+            (signal) =>
+                lspSupervisor.compileForRuntime({ source, uri }, signal),
+            (compile) => runPatch(request, compile),
+        );
+        return result ?? { cancelled: true, success: false };
+    } catch (error) {
+        return {
+            errorMessage:
+                error instanceof Error ? error.message : String(error),
+            success: false,
+        };
+    }
+});
 
 registerIPCHandler('VIDEO_GET_SHADER', () => getVideoShader());
 setVideoTapSource({
@@ -1285,23 +1234,32 @@ registerIPCHandler('VIDEO_REQUEST_CAMERA', () => requestCameraAccess());
 registerIPCHandler('VIDEO_SCREEN_SOURCE', (display) => screenSource(display));
 
 /**
- * The value each region's signal holds, so a frame that repeats it constructs
- * no module. Applying a patch update or rebuilding the audio streams rebuilds
- * the signals at 0, which empties the record.
+ * The value each video-driven signal holds, so a frame that repeats it
+ * constructs no module. Applying a patch update or rebuilding the audio streams
+ * rebuilds the signals at their initial values, which empties the record.
  */
 const cvSent = { updateId: -1, values: new Map<string, number>() };
 
-// Region averages computed by the video renderer drive audio signals.
-registerIPCHandler('VIDEO_CV_VALUES', (values) => {
+// Region averages and video playheads from the video renderer drive audio signals.
+registerIPCHandler('VIDEO_CV_VALUES', (values, updateId) => {
     const applied = synth.getTransportState().lastAppliedUpdateId;
+    if (!isLiveVideoUpdate(updateId, applied)) return;
     if (applied !== cvSent.updateId) {
         cvSent.updateId = applied;
         cvSent.values.clear();
     }
-    for (const { id, value } of values) {
+    for (const { id, kind, value } of values) {
         if (cvSent.values.get(id) === value) continue;
-        synth.setModuleParam(id, '$signal', videoCvParams(value));
-        cvSent.values.set(id, value);
+        try {
+            if (kind === 'playhead') {
+                synth.setModuleParam(id, '_videoPlayhead', { value });
+            } else {
+                synth.setModuleParam(id, '$signal', videoCvParams(value));
+            }
+            cvSent.values.set(id, value);
+        } catch {
+            // Skip a module that was removed by a concurrent patch swap.
+        }
     }
 });
 
@@ -1319,15 +1277,6 @@ registerIPCHandler('SYNTH_GET_SCOPES', () => synth.getScopes());
 registerIPCHandler('SYNTH_GET_VU_METERS', () => synth.getVuMeters());
 
 registerIPCHandler('SYNTH_GET_MODULE_STATES', () => synth.getModuleStates());
-
-registerIPCHandler('SYNTH_UPDATE_PATCH', (patch, sourceId, trigger) => {
-    const { errors, moduleIdRemap, updateId } = submitPatchUpdate(
-        patch,
-        sourceId,
-        trigger,
-    );
-    return { appliedPatch: patch, errors, moduleIdRemap, updateId };
-});
 
 registerIPCHandler('SYNTH_START_RECORDING', (filePath) =>
     synth.startRecording(filePath),
@@ -1365,22 +1314,26 @@ registerIPCHandler('SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE', (rate: number) => {
 });
 
 registerIPCHandler('SYNTH_STOP', () => {
+    patchRuns.cancel();
     synth.stop();
     appliedPatch.clear();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
+    patchRuns.cancelQueued();
     synth.cancelQueuedUpdate();
 });
 
 registerIPCHandler('SYNTH_IS_STOPPED', () => synth.isStopped());
 
 registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, params) => {
-    synth.setModuleParam(moduleId, moduleType, params);
-    const value = controlParamValue(params);
-    if (value !== undefined) {
-        setVideoControl(moduleId, value);
-    }
+    patchRuns.change(() => {
+        synth.setModuleParam(moduleId, moduleType, params);
+        const value = controlParamValue(params);
+        if (value !== undefined) {
+            setVideoControl(moduleId, value);
+        }
+    });
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
@@ -1467,8 +1420,6 @@ registerIPCHandler(
 registerIPCHandler('AUDIO_GET_INPUT_CHANNELS', () => synth.inputChannels());
 
 // MIDI device operations
-registerIPCHandler('MIDI_LIST_INPUTS', () => synth.listMidiInputs());
-
 registerIPCHandler('MIDI_GET_INPUT', () => synth.getMidiInputName());
 
 registerIPCHandler('MIDI_SET_INPUT', (portName: string | null) => {
@@ -1648,8 +1599,21 @@ registerIPCHandler('FS_GET_WORKSPACE', () =>
     currentWorkspaceRoot ? { path: currentWorkspaceRoot } : null,
 );
 
+let assetsPush: ReturnType<typeof setImmediate> | null = null;
+
+/** Sends the language server the assets in a listing of the workspace, once
+ *  the listing has been answered. A newer listing replaces one still waiting. */
+function pushWorkspaceAssets(entries: readonly FileTreeEntry[]) {
+    if (assetsPush) clearImmediate(assetsPush);
+    assetsPush = setImmediate(() => {
+        assetsPush = null;
+        lspSupervisor.updateAssets(workspaceAssets(entries, syxVoiceNames));
+    });
+}
+
 registerIPCHandler('FS_LIST_FILES', () => {
     if (!currentWorkspaceRoot) {
+        pushWorkspaceAssets([]);
         return [];
     }
     const tree = readWorkspaceTree(currentWorkspaceRoot);
@@ -1664,6 +1628,7 @@ registerIPCHandler('FS_LIST_FILES', () => {
         tree.missingTargets,
         watchMissingTarget,
     );
+    pushWorkspaceAssets(tree.entries);
     return tree.entries;
 });
 
@@ -1931,7 +1896,7 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
     }
 
     const fileName = defaultPath || `untitled${PATCH_EXTENSION}`;
-    for (;;) {
+    while (true) {
         const result = await dialog.showSaveDialog({
             defaultPath: path.join(currentWorkspaceRoot, fileName),
             filters: [
@@ -2009,6 +1974,9 @@ registerIPCHandler('CONFIG_WRITE', (partial: Partial<AppConfig>) => {
     configStore.update((config) => {
         Object.assign(config, partial);
     });
+    if (partial.prettier) {
+        lspSupervisor.updateSettings(partial.prettier);
+    }
 });
 
 // User keybinding overrides. The file is VS Code-style `keybindings.json`,
@@ -2181,7 +2149,7 @@ const createWindow = (): void => {
             // performance window is open (see applySyphonRenderTuning), so a
             // backgrounded window keeps feeding both at full rate without
             // paying the cost when neither is in use.
-            preload: path.join(__dirname, 'preload.js'),
+            preload: path.join(__dirname, 'preload.cjs'),
         },
         title: app.name,
         width: 1500,
@@ -2260,6 +2228,7 @@ const createWindow = (): void => {
     // ready — anything sent earlier would be dropped by the loading page.
     mainWindow.webContents.on('did-finish-load', () => {
         flushPendingLogs();
+        sendLanguageStatus(lspSupervisor.status);
         if (pendingDeviceNotice) {
             const { notice, disconnected } = pendingDeviceNotice;
             pendingDeviceNotice = null;
@@ -2726,10 +2695,9 @@ app.on('ready', () => {
     }
 
     // Dev-only: register a hotkey to restart the main process.
-    // Connecting to the wrapper script's restart socket makes it inject `rs`
-    // into forge's stdin, so the Vite dev server stays alive and only Electron
-    // restarts. The hotkey is system-wide, so a background launch leaves it to
-    // the user's instance.
+    // Connecting to the wrapper script's restart socket asks Forge to restart
+    // Electron while keeping the Vite dev server alive. The hotkey is
+    // system-wide, so a background launch leaves it to the user's instance.
     const devRestartSocket = process.env.DEV_RESTART_SOCKET;
     if (!app.isPackaged && devRestartSocket && !BACKGROUND_LAUNCH) {
         globalShortcut.register('CommandOrControl+Shift+R', () => {
@@ -2746,6 +2714,7 @@ app.on('ready', () => {
 });
 
 app.on('will-quit', () => {
+    lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();
     syphonBridge?.dispose();

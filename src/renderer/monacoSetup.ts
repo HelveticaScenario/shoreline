@@ -13,7 +13,8 @@ import {
     getEnhancedMonacoEnvironment,
     MonacoVscodeApiWrapper,
 } from 'monaco-languageclient/vscodeApiWrapper';
-// Local entries, so the dependency optimizer leaves the workers to Vite.
+// Local entries, so Vite builds each worker itself. The packages they import
+// still need `optimizeDeps.include` in vite.renderer.config.mts.
 import editorWorker from './monacoWorkers/editor?worker';
 import jsonWorker from './monacoWorkers/json?worker';
 import type { Monaco } from './hooks/useCustomMonaco';

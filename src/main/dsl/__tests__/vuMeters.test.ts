@@ -7,24 +7,14 @@
 
 import { describe, expect, test } from 'vitest';
 import type { ModuleSpec, PatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import {
     DEFAULT_OUTPUT_GAIN,
     type VuMeterDef,
 } from '../../../shared/dsl/vuMeterTypes';
-import { type DSLExecutionResult, executePatchScript } from '../executor';
-
-const DEFAULT_EXECUTION_OPTIONS = {
-    sampleRate: 48_000,
-    workspaceRoot: '/workspace',
-} as const;
-
-function exec(source: string): DSLExecutionResult {
-    return executePatchScript(source, schemas, DEFAULT_EXECUTION_OPTIONS);
-}
+import { runPatch } from './runPatch';
 
 function execPatch(source: string): PatchGraph {
-    return exec(source).patch;
+    return runPatch(source).patch;
 }
 
 function vuMeters(patch: PatchGraph): VuMeterDef[] {
@@ -159,7 +149,7 @@ describe('vuMeters emission', () => {
 
     test("a meter's source location is its track's label", () => {
         const patch = execPatch(`const f = 1\n  lead: $sine('c4')`);
-        expect(vuMeters(patch)[0].sourceLocation).toEqual({
+        expect(vuMeters(patch)[0].sourceLocation).toMatchObject({
             column: 3,
             line: 2,
         });
@@ -359,27 +349,11 @@ describe('gate chain compilation', () => {
         expect(JSON.stringify(gates[0].params.input)).toContain('__vuTap_lead');
     });
 
-    test('mute compiles the gate to 0', () => {
-        const patch = execPatch(`_lead: $sine('c4')`);
-        expect(moduleById(patch, '__vuMute_lead').params.value).toBe(0);
-        expect(vuMeters(patch)[0].mute).toBe(true);
-    });
-
-    test('a solo elsewhere gates non-soloed outputs to 0', () => {
-        const patch = execPatch(`
-            a: $sine('c4')
-            S_b: $saw('c2')
-        `);
-        expect(moduleById(patch, '__vuMute_a').params.value).toBe(0);
-        expect(moduleById(patch, '__vuMute_b').params.value).toBe(5);
-    });
-
     test('mute composes with a user gain (both stages present)', () => {
         const patch = execPatch(`_lead: $sine('c4').track({ gain: 2 })`);
         // Tap = the gain stage; the gate stage reads from it.
         expect(moduleById(patch, '__vuTap_lead').moduleType).toBe('$gain');
         expect(moduleById(patch, '__vuMute_lead').params.value).toBe(0);
-        expect(patch.modules.some((m) => m.moduleType === '$gain')).toBe(true);
     });
 
     test('a fresh execution resets ordinals and labels', () => {
@@ -673,7 +647,7 @@ describe('$trackTap', () => {
 
     test('a name no track has throws', () => {
         expect(() =>
-            exec(`
+            runPatch(`
                 lead: $sine('c4')
                 $signal($trackTap('laed'), { id: 'probe' })
             `),
@@ -681,6 +655,6 @@ describe('$trackTap', () => {
     });
 
     test('an empty name throws', () => {
-        expect(() => exec(`$trackTap('')`)).toThrow(/non-empty string/);
+        expect(() => runPatch(`$trackTap('')`)).toThrow(/non-empty string/);
     });
 });

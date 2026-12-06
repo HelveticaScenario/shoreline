@@ -5,21 +5,19 @@
  * `keyframesPanelOps`.
  */
 import React from 'react';
-import type { editor } from 'monaco-editor';
 
 import type { KeyframesPanelDef } from '../../shared/dsl/keyframesPanelTypes';
-import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { editable } from '../inlinePanel/codeWriter';
 import {
     InlinePanelHost,
     type InlinePanelHostDeps,
 } from '../inlinePanel/InlinePanelHost';
-import { createPanelSetup } from '../inlinePanel/panelSetup';
+import type { PanelSetup } from '../inlinePanel/panelSetup';
 import { KEYFRAMES_PANEL_HEIGHT, KeyframesPanelView } from './KeyframesPanel';
+import { keyframesWriter } from './keyframesCodeWriter';
 import {
     type KeyframesLive,
     type KeyframeView,
-    type RawKeyframesParams,
     decodeKeyframes,
     laneCount,
     viewLane,
@@ -28,7 +26,6 @@ import {
 import {
     addKeyframe,
     drawStroke,
-    flushCode,
     moveKeyframe,
     removeKeyframe,
     selectLane,
@@ -38,42 +35,21 @@ import {
 } from './keyframesPanelOps';
 import {
     type KeyframesPanel,
-    type KeyframesPanelContext,
-    type KeyframesPanelSetup,
-    NOTICES,
+    emptyKeyframesPanel,
 } from './keyframesPanelRuntime';
 
-/** Build the setup for a patch run, anchored in the editor's model. */
-export function createKeyframesPanelSetup(
-    result: DSLExecuteResult,
-    editorInstance: editor.IStandaloneCodeEditor | null,
-    stagedSeq: number,
-): KeyframesPanelSetup {
-    return createPanelSetup(
-        result,
-        result.keyframesPanels ?? [],
-        editorInstance,
-        stagedSeq,
-        (raw) => {
-            const p = raw as RawKeyframesParams;
-            if (!Array.isArray(p.keyframes)) {
-                p.keyframes = [];
-            }
-            return p;
-        },
-    );
-}
-
-export class KeyframesPanelController
-    extends InlinePanelHost<KeyframesPanel, KeyframesPanelSetup>
-    implements KeyframesPanelContext
-{
+export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
     private playing = false;
 
     constructor(deps: InlinePanelHostDeps) {
         super(deps, {
-            className: 'keyframes-view-zone',
-            height: KEYFRAMES_PANEL_HEIGHT,
+            defsOf: (result) => result.keyframesPanels,
+            listKey: 'keyframes',
+            writer: keyframesWriter,
+            zone: {
+                className: 'keyframes-view-zone',
+                height: KEYFRAMES_PANEL_HEIGHT,
+            },
         });
     }
 
@@ -111,16 +87,8 @@ export class KeyframesPanelController
         this.updateLivePolling();
     }
 
-    /** Build the panels of a submitted patch run, to commit when it applies. */
-    stage(
-        result: DSLExecuteResult,
-        editorInstance: editor.IStandaloneCodeEditor | null,
-    ): KeyframesPanelSetup {
-        return createKeyframesPanelSetup(result, editorInstance, this.editSeq);
-    }
-
     /** Make `setup` the live panel set (its patch run has applied). */
-    commit(setup: KeyframesPanelSetup): void {
+    commit(setup: PanelSetup<KeyframesPanel>): void {
         this.commitPanels(setup, (panel, def, index, params) => {
             const editedSince = panel.lastEditSeq > setup.stagedSeq;
             const lanes = laneCount(decodeKeyframes(params), null);
@@ -128,7 +96,7 @@ export class KeyframesPanelController
                 def,
                 index,
                 lane: panel.lane < lanes ? panel.lane : 0,
-                notice: editedSince ? NOTICES.queued : null,
+                notice: editedSince ? keyframesWriter.notices.queued : null,
                 params,
                 selected:
                     panel.selected !== null &&
@@ -139,9 +107,6 @@ export class KeyframesPanelController
             panel.pendingCode.clear();
             panel.stroke = null;
         });
-        this.syncZones();
-        this.updateLivePolling();
-        this.renderAll();
     }
 
     /** Live panel state, for tests. */
@@ -161,74 +126,36 @@ export class KeyframesPanelController
         }));
     }
 
-    protected flushPanel(panel: KeyframesPanel): void {
-        flushCode(this, panel, true);
-    }
-
     protected newPanel(def: KeyframesPanelDef): KeyframesPanel {
-        const panel: KeyframesPanel = {
-            callbacks: {
-                onAdd: (position, value) =>
-                    this.ifCurrent(panel, () =>
-                        addKeyframe(this, panel, position, value),
-                    ),
-                onCurve: (index, curve, phase) =>
-                    this.ifCurrent(panel, () =>
-                        setCurve(this, panel, index, curve, phase),
-                    ),
-                onDraw: (position, volts, phase) =>
-                    this.ifCurrent(panel, () =>
-                        drawStroke(this, panel, position, volts, phase),
-                    ),
-                onPen: (pen) =>
-                    this.ifCurrent(panel, () => {
-                        panel.pen = pen;
-                        this.render(panel);
-                    }),
-                onWrap: (wrap) =>
-                    this.ifCurrent(panel, () => setWrap(this, panel, wrap)),
-                onGrid: (division) =>
-                    this.ifCurrent(panel, () => {
-                        panel.grid = division;
-                        this.render(panel);
-                    }),
-                onLane: (lane) =>
-                    this.ifCurrent(panel, () => selectLane(this, panel, lane)),
-                onMove: (index, move, phase) =>
-                    this.ifCurrent(panel, () =>
-                        moveKeyframe(this, panel, index, move, phase),
-                    ),
-                onRemove: (index) =>
-                    this.ifCurrent(panel, () =>
-                        removeKeyframe(this, panel, index),
-                    ),
-                onSelect: (index) =>
-                    this.ifCurrent(panel, () => {
-                        panel.selected = index;
-                        this.render(panel);
-                    }),
-                onSplit: (index) =>
-                    this.ifCurrent(panel, () =>
-                        splitKeyframe(this, panel, index),
-                    ),
-            },
-            codeTimer: null,
-            def,
-            engineFrame: null,
-            grid: 16,
-            index: 0,
-            lane: 0,
-            lastCodeWrite: 0,
-            lastEditSeq: 0,
-            live: null,
-            notice: null,
-            params: { keyframes: [] },
-            pen: { mode: 'step', on: false },
-            pendingCode: new Map(),
-            selected: null,
-            stroke: null,
-            zone: null,
-        };
+        const panel: KeyframesPanel = emptyKeyframesPanel(def, {
+            onAdd: (position, value) =>
+                this.ifCurrent(panel, () =>
+                    addKeyframe(this, panel, position, value),
+                ),
+            onCurve: (index, curve, phase) =>
+                this.ifCurrent(panel, () =>
+                    setCurve(this, panel, index, curve, phase),
+                ),
+            onDraw: (position, volts, phase) =>
+                this.ifCurrent(panel, () =>
+                    drawStroke(this, panel, position, volts, phase),
+                ),
+            onPen: (pen) => this.show(panel, { pen }),
+            onWrap: (wrap) =>
+                this.ifCurrent(panel, () => setWrap(this, panel, wrap)),
+            onGrid: (grid) => this.show(panel, { grid }),
+            onLane: (lane) =>
+                this.ifCurrent(panel, () => selectLane(this, panel, lane)),
+            onMove: (index, move, phase) =>
+                this.ifCurrent(panel, () =>
+                    moveKeyframe(this, panel, index, move, phase),
+                ),
+            onRemove: (index) =>
+                this.ifCurrent(panel, () => removeKeyframe(this, panel, index)),
+            onSelect: (selected) => this.show(panel, { selected }),
+            onSplit: (index) =>
+                this.ifCurrent(panel, () => splitKeyframe(this, panel, index)),
+        });
         return panel;
     }
 

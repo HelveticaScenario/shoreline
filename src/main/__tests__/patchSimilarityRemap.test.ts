@@ -164,7 +164,7 @@ describe('reconcilePatchBySimilarity', () => {
         expect(moduleIdRemap).toEqual({ a: 'x', b: 'y' });
     });
 
-    test('stress test large graph', () => {
+    test('remaps every module of a 300-module shuffled graph to its counterpart', () => {
         const N = 150;
         const perm = (i: number) => (i * 73) % N;
 
@@ -226,14 +226,12 @@ describe('reconcilePatchBySimilarity', () => {
             matchThreshold: 0.95,
         });
 
-        expect(Object.keys(moduleIdRemap).length).toBe(2 * N);
-
-        expect(moduleIdRemap['a0']).toBe('s0');
-        expect(moduleIdRemap['ga0']).toBe('g0');
-        expect(moduleIdRemap['a1']).toBe(`s${perm(1)}`);
-        expect(moduleIdRemap['ga1']).toBe(`g${perm(1)}`);
-        expect(moduleIdRemap[`a${N - 1}`]).toBe(`s${perm(N - 1)}`);
-        expect(moduleIdRemap[`ga${N - 1}`]).toBe(`g${perm(N - 1)}`);
+        const expected: Record<string, string> = {};
+        for (let i = 0; i < N; i++) {
+            expected[`a${i}`] = `s${perm(i)}`;
+            expected[`ga${i}`] = `g${perm(i)}`;
+        }
+        expect(moduleIdRemap).toEqual(expected);
     });
 
     describe('buffer_ref support', () => {

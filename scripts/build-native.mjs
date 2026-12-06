@@ -5,7 +5,7 @@
 // usage: build-native.mjs <release|dev|test|debug> [--features=...]
 //
 //   release  shipping build: fat LTO (cargo profile `release`)
-//   dev      `yarn start`: release opts without cross-crate LTO, incremental
+//   dev      `pnpm start`: release opts without cross-crate LTO, incremental
 //            (profile `dev-opt`)
 //   test     bindings for vitest and e2e (profile `quick`)
 //   debug    unoptimised, for a native debugger (profile `dev`)

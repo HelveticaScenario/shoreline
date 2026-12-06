@@ -61,7 +61,7 @@ export function useEngineFrames({
     /** Whether to poll the mixer's meters; a hidden mixer costs no IPC. */
     pollMeters: boolean;
     /** Whether to poll module states, which signal piano rolls and traced pattern rolls draw from. */
-    pollModuleStates: boolean;
+    pollModuleStates: () => boolean;
     onFrame: (frame: EngineFrame) => void;
 }): void {
     const linkEnabled = useTransportLinkEnabled();
@@ -73,7 +73,7 @@ export function useEngineFrames({
             pollMeters
                 ? electronAPI.synthesizer.getVuMeters()
                 : Promise.resolve([]),
-            pollModuleStates ? fetchModuleStates() : Promise.resolve(null),
+            pollModuleStates() ? fetchModuleStates() : Promise.resolve(null),
         ]),
     );
     const deliver = useEffectEvent(onFrame);

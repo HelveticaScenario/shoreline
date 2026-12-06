@@ -13,8 +13,7 @@ const gpu = vi.hoisted(() => ({
         reject: (error: Error) => void;
     }[],
     previewFrame: null as
-        | ((frame: VideoPreviewFrame, drawnBy: number) => void)
-        | null,
+        ((frame: VideoPreviewFrame, drawnBy: number) => void) | null,
     delivered: [] as number[],
     /** What the audio inputs forget on the next reset. */
     forgotten: [] as number[],
@@ -23,6 +22,10 @@ const gpu = vi.hoisted(() => ({
     /** Audio input and scope trail clears. */
     clears: 0,
     trailClears: 0,
+    /** Source lifecycle events recorded in order (`sync` / `restart`). */
+    sourceEvents: [] as string[],
+    /** Playback time each source reports, by source index. */
+    sourceTimes: new Map<number, number>(),
 }));
 
 vi.mock('./ShaderProgram', () => ({
@@ -35,9 +38,16 @@ vi.mock('./ShaderProgram', () => ({
 }));
 vi.mock('./SourceTextures', () => ({
     SourceTextures: class {
-        sync() {}
+        sync() {
+            gpu.sourceEvents.push('sync');
+        }
         update() {}
-        restart() {}
+        currentTime(index: number) {
+            return gpu.sourceTimes.get(index) ?? null;
+        }
+        restart() {
+            gpu.sourceEvents.push('restart');
+        }
         pause() {}
         destroy() {}
     },
@@ -114,7 +124,9 @@ function fakeProgram(previewCount = 0) {
         hasOutput: true,
         histories: [],
         pipeline: {},
+        playheads: [] as { id: string; source: number }[],
         previewCount,
+        sampledSourceCount: 0,
         setControl: vi.fn(),
         sources: [],
         scopes: [],
@@ -138,17 +150,17 @@ function fakeDevice() {
     const device = {
         addEventListener: (type: string, listener: (event: unknown) => void) =>
             listeners.set(type, listener),
-        createCommandEncoder: () => ({
+        createCommandEncoder: vi.fn(() => ({
             beginRenderPass: () => pass,
             finish: () => ({}),
-        }),
+        })),
         createSampler: () => ({}),
         destroy: vi.fn(),
         limits: { maxTextureDimension2D: 8192 },
         lost: new Promise((resolve) => {
             lose = resolve;
         }),
-        queue: { submit() {}, writeBuffer() {} },
+        queue: { submit: vi.fn(), writeBuffer() {} },
     };
     return {
         device,
@@ -173,6 +185,8 @@ describe('VideoRenderer', () => {
         gpu.pushed = [];
         gpu.clears = 0;
         gpu.trailClears = 0;
+        gpu.sourceEvents = [];
+        gpu.sourceTimes = new Map();
         nextFrame = null;
         engine = { applied: 0, cancelled: 0, running: true, taps: [] };
         gpuDevice = fakeDevice();
@@ -333,12 +347,134 @@ describe('VideoRenderer', () => {
         };
         gpu.previewFrame?.(region, drawnBy);
         expect(cv).toHaveBeenCalledTimes(1);
+        expect(cv).toHaveBeenCalledWith(
+            [{ id: 'cv', kind: 'cv', value: 1 }],
+            1,
+        );
 
         void renderer.setShader({ shader, updateId: 2 });
         engine.applied = 2;
         await frame();
         gpu.previewFrame?.(region, drawnBy);
         expect(cv).toHaveBeenCalledTimes(1);
+    });
+
+    describe('video playheads', () => {
+        /** A live program tracking the playheads of sources 0 and 1, none playing yet. */
+        async function playheads() {
+            const renderer = await makeRenderer();
+            const cv = vi.fn();
+            renderer.setCvSink(cv);
+            const live = fakeProgram();
+            live.playheads = [
+                { id: '__videoPlayhead_0', source: 0 },
+                { id: '__videoPlayhead_1', source: 1 },
+            ];
+            await goLive(renderer, live, 1);
+            return { renderer, cv };
+        }
+
+        it('publishes only the sources with a playback time', async () => {
+            const { cv } = await playheads();
+            gpu.sourceTimes.set(0, 1.5);
+            await frame();
+            expect(cv).toHaveBeenLastCalledWith(
+                [{ id: '__videoPlayhead_0', kind: 'playhead', value: 1.5 }],
+                1,
+            );
+        });
+
+        it('publishes every playing source in one call per frame', async () => {
+            const { cv } = await playheads();
+            gpu.sourceTimes.set(0, 2.25);
+            gpu.sourceTimes.set(1, 0.75);
+            cv.mockClear();
+            await frame();
+            expect(cv).toHaveBeenCalledTimes(1);
+            expect(cv).toHaveBeenCalledWith(
+                [
+                    { id: '__videoPlayhead_0', kind: 'playhead', value: 2.25 },
+                    { id: '__videoPlayhead_1', kind: 'playhead', value: 0.75 },
+                ],
+                1,
+            );
+        });
+
+        it('publishes nothing while no source has a playback time', async () => {
+            const { cv } = await playheads();
+            cv.mockClear();
+            await frame();
+            expect(cv).not.toHaveBeenCalled();
+        });
+
+        it('stops publishing while it waits for the shader of an applied update', async () => {
+            const { renderer, cv } = await playheads();
+            gpu.sourceTimes.set(0, 3);
+            void renderer.setShader({ shader, updateId: 2 });
+            engine.applied = 2;
+            await frame();
+            cv.mockClear();
+            await frame();
+            expect(cv).not.toHaveBeenCalled();
+        });
+
+        it('stops publishing while the engine is paused and resumes when it runs', async () => {
+            const { cv } = await playheads();
+            gpu.sourceTimes.set(0, 3);
+            engine.running = false;
+            await frame();
+            cv.mockClear();
+            await frame();
+            expect(cv).not.toHaveBeenCalled();
+
+            engine.running = true;
+            gpu.sourceTimes.set(0, 0.5);
+            await frame();
+            await frame();
+            expect(cv).toHaveBeenLastCalledWith(
+                [{ id: '__videoPlayhead_0', kind: 'playhead', value: 0.5 }],
+                1,
+            );
+        });
+    });
+
+    it('skips GPU draw passes for a playhead-only program while still publishing playheads', async () => {
+        const renderer = await makeRenderer();
+        const cv = vi.fn();
+        renderer.setCvSink(cv);
+        const program = fakeProgram();
+        program.hasOutput = false;
+        program.playheads = [{ id: '__videoPlayhead_0', source: 0 }];
+        gpu.sourceTimes.set(0, 1.25);
+        await goLive(renderer, program, 1);
+
+        // First frame after activation clears the canvas once; subsequent frames skip GPU work.
+        gpuDevice.device.queue.submit.mockClear();
+        await frame();
+        await frame();
+        expect(gpuDevice.device.queue.submit).not.toHaveBeenCalled();
+        expect(cv).toHaveBeenLastCalledWith(
+            [{ id: '__videoPlayhead_0', kind: 'playhead', value: 1.25 }],
+            1,
+        );
+    });
+
+    it('defers restarting video sources until a pending shader syncs them after resume', async () => {
+        const renderer = await makeRenderer();
+        await goLive(renderer, fakeProgram(), 1);
+        engine.running = false;
+        await frame();
+
+        gpu.sourceEvents = [];
+        const built = renderer.setShader({ shader, updateId: 2 });
+        engine.running = true;
+        engine.applied = 2;
+        await frame();
+        expect(gpu.sourceEvents).toEqual([]);
+
+        gpu.builds.at(-1)?.resolve(fakeProgram());
+        await built;
+        expect(gpu.sourceEvents).toEqual(['sync', 'restart']);
     });
 
     describe('audio taps across a patch update', () => {

@@ -6,75 +6,34 @@
  */
 import type { editor, IRange, Range } from 'monaco-editor';
 
-export interface ModelAnchors {
-    /** The current offset of anchor `index`, or null when it has none. */
-    offsetOf(index: number): number | null;
-    clear(): void;
-}
-
-/** One anchor per entry of `positions`, at its 1-based line and column. */
-export function createModelAnchors(
-    model: editor.ITextModel,
-    positions: readonly ({ line: number; column: number } | null)[],
-): ModelAnchors {
-    const placed = positions.flatMap((p, index) => (p ? [{ index, p }] : []));
-    let ids = model.deltaDecorations(
-        [],
-        placed.map(({ p }) => ({
-            options: {
-                // NeverGrowsWhenTypingAtEdges
-                stickiness: 1,
-            },
-            range: {
-                endColumn: p.column + 1,
-                endLineNumber: p.line,
-                startColumn: p.column,
-                startLineNumber: p.line,
-            },
-        })),
-    );
-    const idOf = new Map(placed.map(({ index }, i) => [index, ids[i]]));
-    return {
-        clear() {
-            if (!model.isDisposed()) {
-                model.deltaDecorations(ids, []);
-            }
-            ids = [];
-            idOf.clear();
-        },
-        offsetOf(index) {
-            const id = idOf.get(index);
-            const range =
-                id === undefined || model.isDisposed()
-                    ? null
-                    : model.getDecorationRange(id);
-            return range ? model.getOffsetAt(range.getStartPosition()) : null;
-        },
-    };
-}
+/** Monaco's TrackedRangeStickiness: whether text typed at either edge of a
+ *  range is part of it. */
+export const Stickiness = {
+    AlwaysGrows: 0,
+    NeverGrows: 1,
+} as const;
 
 /** Ranges in a text model that follow the user's edits. */
 export interface ModelRanges {
     /** The current range of entry `index`, or null when it has none. */
     getRange(index: number): Range | null;
-    clear(): void;
+    clear: () => void;
 }
 
-/** One tracked range per entry of `ranges`, which typing at an edge leaves. */
+/** One tracked range per entry of `ranges` that is not null. */
 export function createModelRanges(
     model: editor.ITextModel,
-    ranges: readonly IRange[],
+    ranges: readonly (IRange | null)[],
+    stickiness: number = Stickiness.NeverGrows,
 ): ModelRanges {
     let ids = model.deltaDecorations(
         [],
-        ranges.map((range) => ({
-            options: {
-                // NeverGrowsWhenTypingAtEdges
-                stickiness: 1,
-            },
-            range,
-        })),
+        ranges.flatMap((range) =>
+            range ? [{ options: { stickiness }, range }] : [],
+        ),
     );
+    let next = 0;
+    const slots = ranges.map((range) => (range ? next++ : null));
     return {
         clear() {
             if (!model.isDisposed()) {
@@ -83,10 +42,48 @@ export function createModelRanges(
             ids = [];
         },
         getRange(index) {
-            const id = ids.at(index);
+            const slot = slots[index] ?? null;
+            const id = slot === null ? undefined : ids[slot];
             return id === undefined || model.isDisposed()
                 ? null
                 : model.getDecorationRange(id);
+        },
+    };
+}
+
+/** The `length` characters after a 1-based line and column. */
+export function rangeOnLine(
+    { column, line }: { line: number; column: number },
+    length: number,
+): IRange {
+    return {
+        endColumn: column + length,
+        endLineNumber: line,
+        startColumn: column,
+        startLineNumber: line,
+    };
+}
+
+export interface ModelAnchors {
+    /** The current offset of anchor `index`, or null when it has none. */
+    offsetOf(index: number): number | null;
+    clear: () => void;
+}
+
+/** One anchor per entry of `positions`, at its 1-based line and column. */
+export function createModelAnchors(
+    model: editor.ITextModel,
+    positions: readonly ({ line: number; column: number } | null)[],
+): ModelAnchors {
+    const ranges = createModelRanges(
+        model,
+        positions.map((p) => p && rangeOnLine(p, 1)),
+    );
+    return {
+        clear: ranges.clear,
+        offsetOf(index) {
+            const range = ranges.getRange(index);
+            return range && model.getOffsetAt(range.getStartPosition());
         },
     };
 }

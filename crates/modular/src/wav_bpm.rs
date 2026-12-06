@@ -17,7 +17,7 @@ const TEMPO_HOP_SIZE: usize = 512;
 ///   2. `(\d{2,3})$` — trailing 2–3 digit number on the stem, e.g. `breaks125`.
 ///
 /// Only values in [BPM_MIN, BPM_MAX] are accepted.
-pub fn parse_bpm_from_filename(path: &Path) -> Option<f64> {
+pub(crate) fn parse_bpm_from_filename(path: &Path) -> Option<f64> {
     let stem = path.file_stem()?.to_str()?;
 
     let explicit_re = Regex::new(r"(?i)(\d{2,3})\s*bpm").ok()?;
@@ -48,7 +48,7 @@ pub fn parse_bpm_from_filename(path: &Path) -> Option<f64> {
 /// - aubio fails to construct (rare — only on degenerate sample rates),
 /// - confidence falls below `ANALYSIS_MIN_CONFIDENCE`,
 /// - the resulting BPM is outside `[BPM_MIN, BPM_MAX]`.
-pub fn estimate_bpm_from_audio(samples: &[f32], sample_rate: u32) -> Option<f64> {
+pub(crate) fn estimate_bpm_from_audio(samples: &[f32], sample_rate: u32) -> Option<f64> {
     if sample_rate == 0 {
         return None;
     }
@@ -86,7 +86,7 @@ pub fn estimate_bpm_from_audio(samples: &[f32], sample_rate: u32) -> Option<f64>
 /// `ts.0` = numerator (beats per bar), `ts.1` = denominator (note value of one beat).
 /// BPM is conventionally expressed in quarter notes, so the conversion factor is
 /// `4 / denominator`. Default time signature is `(4, 4)`.
-pub fn compute_bar_count(duration_seconds: f64, bpm: f64, ts: (u16, u16)) -> f64 {
+pub(crate) fn compute_bar_count(duration_seconds: f64, bpm: f64, ts: (u16, u16)) -> f64 {
     let bar_seconds = (60.0 * ts.0 as f64 * 4.0) / (bpm * ts.1 as f64);
     duration_seconds / bar_seconds
 }

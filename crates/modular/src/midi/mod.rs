@@ -20,11 +20,11 @@ use std::sync::Arc;
 /// Maximum MIDI messages buffered. Also the capacity of the audio thread's
 /// drain scratch — the two vectors swap wholesale, and neither side ever
 /// pushes past this bound, so neither ever grows.
-pub const MIDI_BUFFER_SIZE: usize = 1024;
+pub(crate) const MIDI_BUFFER_SIZE: usize = 1024;
 
 /// A MIDI message with its timestamp (microseconds from midir)
 #[derive(Debug, Clone)]
-pub struct TimestampedMessage {
+pub(crate) struct TimestampedMessage {
     /// Timestamp in microseconds (from midir callback)
     pub timestamp_us: u64,
     /// Arrival order within this manager. Tie-breaks equal timestamps so the
@@ -37,13 +37,13 @@ pub struct TimestampedMessage {
 
 /// Information about a MIDI input port
 #[derive(Debug, Clone)]
-pub struct MidiPortInfo {
+pub(crate) struct MidiPortInfo {
     pub name: String,
     pub index: usize,
 }
 
 /// Manages multiple MIDI input connections
-pub struct MidiInputManager {
+pub(crate) struct MidiInputManager {
     /// Active connections keyed by device name
     connections: Mutex<HashMap<String, MidiInputConnection<()>>>,
     /// Shared parse state (messages, 14-bit CC and held-note tracking)
@@ -60,7 +60,7 @@ pub struct MidiInputManager {
 
 impl MidiInputManager {
     /// Create a new MIDI input manager
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             connections: Mutex::new(HashMap::new()),
             parse_state: Arc::new(Mutex::new(MidiParseState::new())),
@@ -70,7 +70,7 @@ impl MidiInputManager {
     }
 
     /// List available MIDI input ports
-    pub fn list_ports() -> Vec<MidiPortInfo> {
+    pub(crate) fn list_ports() -> Vec<MidiPortInfo> {
         let midi_in = match MidiInput::new("modular-list") {
             Ok(m) => m,
             Err(_) => return Vec::new(),
@@ -91,7 +91,7 @@ impl MidiInputManager {
 
     /// Connect to a MIDI input port by name.
     /// Returns Ok(true) if newly connected, Ok(false) if already connected.
-    pub fn connect(&self, port_name: &str) -> Result<bool, String> {
+    pub(crate) fn connect(&self, port_name: &str) -> Result<bool, String> {
         // Add to desired devices for reconnection
         self.desired_devices.lock().insert(port_name.to_string());
         // Cancel any pending deferred close — the device is wanted again.
@@ -146,7 +146,7 @@ impl MidiInputManager {
     }
 
     /// Disconnect from all MIDI inputs
-    pub fn disconnect_all(&self) {
+    pub(crate) fn disconnect_all(&self) {
         self.desired_devices.lock().clear();
         self.deferred_disconnects.lock().clear();
         let connections = std::mem::take(&mut *self.connections.lock());
@@ -199,13 +199,13 @@ impl MidiInputManager {
     }
 
     /// Get list of currently connected port names
-    pub fn connected_ports(&self) -> Vec<String> {
+    pub(crate) fn connected_ports(&self) -> Vec<String> {
         self.connections.lock().keys().cloned().collect()
     }
 
     /// Get the name of a single connected port (for backward compatibility)
     /// Returns the first connected port, or None if no ports are connected
-    pub fn connected_port(&self) -> Option<String> {
+    pub(crate) fn connected_port(&self) -> Option<String> {
         self.connections.lock().keys().next().cloned()
     }
 
@@ -221,7 +221,7 @@ impl MidiInputManager {
     /// `wants_all_devices` marks a patch containing a deviceless MIDI module
     /// (which receives from every device): every open or previously desired
     /// device stays wanted, and no closes are scheduled.
-    pub fn sync_devices(
+    pub(crate) fn sync_devices(
         &self,
         device_names: &HashSet<String>,
         wants_all_devices: bool,
@@ -257,7 +257,7 @@ impl MidiInputManager {
     /// Handles are removed under the `connections` lock but dropped after it is
     /// released — dropping a `MidiInputConnection` tears down the port and can
     /// block, so it must not happen while holding the lock.
-    pub fn prune_disconnects(&self, applied_update_id: u64) {
+    pub(crate) fn prune_disconnects(&self, applied_update_id: u64) {
         let to_close = {
             let mut deferred = self.deferred_disconnects.lock();
             let desired = self.desired_devices.lock();
@@ -292,7 +292,7 @@ impl MidiInputManager {
 
     /// Attempt to reconnect to any desired devices that aren't currently connected.
     /// Call this periodically to handle hot-plugged devices.
-    pub fn try_reconnect(&self) {
+    pub(crate) fn try_reconnect(&self) {
         let desired: Vec<String> = self.desired_devices.lock().iter().cloned().collect();
 
         for name in desired {
@@ -311,7 +311,7 @@ impl MidiInputManager {
     /// sorts by `(timestamp_us, seq)` for correct temporal order. Uses
     /// `try_lock` so a MIDI-thread writer never blocks the audio thread; on
     /// contention the messages simply wait for the next poll.
-    pub fn take_messages_into(&self, out: &mut Vec<TimestampedMessage>) {
+    pub(crate) fn take_messages_into(&self, out: &mut Vec<TimestampedMessage>) {
         debug_assert!(out.is_empty());
         if let Some(mut state) = self.parse_state.try_lock() {
             std::mem::swap(&mut state.messages, out);

@@ -46,14 +46,9 @@
     background: var(--accent-primary);
 }
 
-.app-sash.active::after,
-.app-sash:focus-visible::after {
+.app-sash.active::after {
     transition-delay: 0s;
     background: var(--accent-primary);
-}
-
-.app-sash:focus-visible {
-    outline: none;
 }
 
 body.app-sash-resizing-x {

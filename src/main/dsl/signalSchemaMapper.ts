@@ -1,4 +1,9 @@
-type JsonSchema = Record<string, unknown>;
+import {
+    branches,
+    refName,
+    SIGNAL_DEFS,
+    type JSONSchema,
+} from '../../shared/dsl/jsonSchema';
 
 /** Applies `map` to the value at each signal position, keyed by its path. */
 export type SignalMapper = (
@@ -7,14 +12,8 @@ export type SignalMapper = (
     map: (value: unknown, path: string) => unknown,
 ) => unknown;
 
-const SIGNAL_DEFS = new Set(['PolySignal', 'LaneSum', 'Signal']);
-
 /** Deeper than any param schema nests signals; also stops recursive defs. */
 const MAX_DEPTH = 8;
-
-function isTuple(schema: JsonSchema): boolean {
-    return Array.isArray(schema.prefixItems);
-}
 
 /**
  * Build a mapper that rewrites the signal positions of a param whose schema
@@ -22,15 +21,15 @@ function isTuple(schema: JsonSchema): boolean {
  * `$keyframes.keyframes`, …). Returns null when the schema holds no signal.
  */
 export function buildSignalMapper(
-    schema: JsonSchema,
-    defs: Record<string, JsonSchema> | undefined,
+    schema: JSONSchema,
+    defs: JSONSchema['$defs'],
 ): SignalMapper | null {
-    const build = (node: JsonSchema, depth: number): SignalMapper | null => {
+    const build = (node: JSONSchema, depth: number): SignalMapper | null => {
         if (depth > MAX_DEPTH) {
             return null;
         }
-        if (typeof node.$ref === 'string') {
-            const name = node.$ref.replace('#/$defs/', '');
+        const name = refName(node);
+        if (name !== null) {
             if (SIGNAL_DEFS.has(name)) {
                 return (value, path, map) => map(value, path);
             }
@@ -41,8 +40,8 @@ export function buildSignalMapper(
             const def = defs?.[name];
             return def ? build(def, depth + 1) : null;
         }
-        if (isTuple(node)) {
-            const slots = node.prefixItems as JsonSchema[];
+        const slots = node.prefixItems;
+        if (slots) {
             const items = slots.map((item) => build(item, depth + 1));
             if (items.every((m) => m === null)) {
                 return null;
@@ -52,15 +51,15 @@ export function buildSignalMapper(
                     ? value.map((v, i) =>
                           items[i]
                               ? items[i](v, `${path}.${i}`, map)
-                              : slots[i]?.type === 'null'
+                              : slots.at(i)?.type === 'null'
                                 ? // An undefined element would read as silence.
                                   null
                                 : v,
                       )
                     : value;
         }
-        if (node.type === 'array' && node.items && !Array.isArray(node.items)) {
-            const item = build(node.items as JsonSchema, depth + 1);
+        if (node.items) {
+            const item = build(node.items, depth + 1);
             return item
                 ? (value, path, map) =>
                       Array.isArray(value)
@@ -68,30 +67,22 @@ export function buildSignalMapper(
                           : value
                 : null;
         }
-        const union = (node.anyOf ?? node.oneOf) as JsonSchema[] | undefined;
-        if (union) {
-            const branches = union.map((branch) => ({
-                mapper: build(branch, depth + 1),
-                tuple: isTuple(branch) ? branch : null,
-            }));
-            if (branches.every((b) => b.mapper === null)) {
-                return null;
-            }
-            const wrapsBare = branches.some(
-                (b) =>
-                    (b.tuple?.prefixItems as unknown[] | undefined)?.length ===
-                    1,
-            );
+        const options = branches(node).map((branch) => ({
+            mapper: build(branch, depth + 1),
+            tuple: branch.prefixItems,
+        }));
+        if (options.some((o) => o.mapper !== null)) {
+            const wrapsBare = options.some((o) => o.tuple?.length === 1);
             return (value, path, map) => {
                 // A tuple branch applies to an array of exactly its length
                 // whose array-typed slots hold arrays; any other value is a
                 // plain signal.
-                const picked = branches.find(
+                const picked = options.find(
                     (b) =>
                         b.mapper &&
                         (b.tuple
                             ? tupleFits(b.tuple, value)
-                            : !branches.some(
+                            : !options.some(
                                   (o) => o.tuple && tupleFits(o.tuple, value),
                               )),
                 );
@@ -111,8 +102,7 @@ export function buildSignalMapper(
     return build(schema, 0);
 }
 
-function tupleFits(tuple: JsonSchema, value: unknown): boolean {
-    const slots = tuple.prefixItems as JsonSchema[];
+function tupleFits(slots: readonly JSONSchema[], value: unknown): boolean {
     return (
         Array.isArray(value) &&
         value.length === slots.length &&

@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
+import { stubFrames } from '../../app/__tests__/stubFrames';
 import { mixerOn, track } from './mixerHarness';
 
 const SOURCE = "lead: $sine('c4')\nfx: $bus()\n";
@@ -12,15 +13,9 @@ const tracks = () => [
     track('fx', { isBus: true }),
 ];
 
-// The source-write throttle runs on window timers.
+let frames: ReturnType<typeof stubFrames>;
 beforeEach(() => {
-    vi.stubGlobal('window', globalThis);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-    vi.advanceTimersByTime(1000);
-});
-afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+    frames = stubFrames();
 });
 
 describe('the pan knob', () => {
@@ -31,26 +26,37 @@ describe('the pan knob', () => {
             ['pan-lead', '_smoothControl', { max: 5, min: -5, value: 2.5 }],
         ]);
         expect(mixer.store.output('lead')?.pan?.value).toBe(2.5);
+        frames.next();
         expect(text()).toBe(
             "lead: $sine('c4').track({ pan: 2.5 })\nfx: $bus()\n",
         );
     });
 
-    test('leaves the option out at its centre', () => {
+    test('removes the option when released at its centre', () => {
         const { mixer, text } = mixerOn(SOURCE, tracks());
         mixer.knobs.commit('lead', 'pan', 2.5, false);
+        mixer.knobs.change('lead', 'pan', 0, false);
+        frames.next();
+        expect(text()).toContain('pan: 0 ');
         mixer.knobs.commit('lead', 'pan', 0, false);
         expect(text()).toBe(SOURCE);
     });
 
-    test('writes a drag at the throttled rate and its release at once', () => {
+    test('writes a drag once per frame', () => {
         const { mixer, text } = mixerOn(SOURCE, tracks());
         mixer.knobs.change('lead', 'pan', 1, false);
         mixer.knobs.change('lead', 'pan', 2, false);
-        expect(text()).toContain('pan: 1 ');
+        expect(text()).toBe(SOURCE);
+        frames.next();
+        expect(text()).toContain('pan: 2 ');
+    });
+
+    test('writes its release at once, and the frame waiting after it writes nothing', () => {
+        const { mixer, text } = mixerOn(SOURCE, tracks());
+        mixer.knobs.change('lead', 'pan', 2, false);
         mixer.knobs.commit('lead', 'pan', 3, false);
         expect(text()).toContain('pan: 3 ');
-        vi.advanceTimersByTime(1000);
+        frames.next();
         expect(text()).toContain('pan: 3 ');
     });
 
@@ -83,8 +89,9 @@ describe('a send dial', () => {
     test('removes the send when released at 0, not while dragging', () => {
         const { mixer, text } = mixerOn(SOURCE, tracks());
         mixer.knobs.commit('lead', 'send:fx', 1.5, false);
-        vi.advanceTimersByTime(1000);
+        frames.next();
         mixer.knobs.change('lead', 'send:fx', 0, false);
+        frames.next();
         expect(text()).toContain('sends: [fx, 0]');
         mixer.knobs.commit('lead', 'send:fx', 0, false);
         expect(text()).toBe(SOURCE);

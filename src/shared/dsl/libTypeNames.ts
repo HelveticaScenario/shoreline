@@ -7,8 +7,8 @@
 export const CLOCK_MODULE = '_clock';
 export const CLOCK_GLOBAL = '$clock';
 
-/** Appended to a multi-output interface's name for its chained form. */
-export const CHAINED_SUFFIX = 'Of';
+/** The lib types of a pattern, each a root of `$cycle`'s outputs. */
+export const PATTERN_TYPES: readonly string[] = ['Pattern'];
 
 /** The interface naming a multi-output module's outputs: `$lpf` is `LpfOutputs`. */
 export function multiOutputInterfaceName(moduleSchema: {
@@ -35,14 +35,4 @@ export function qualifiedMultiOutputInterfaceName(moduleSchema: {
         .filter((p: string) => p.length > 0)
         .slice(0, -1);
     return [...namespaces, multiOutputInterfaceName(moduleSchema)].join('.');
-}
-
-/**
- * The qualified name of the type a multi-output module's chain method
- * returns: the signal it was chained from with the module's outputs, each
- * typed as that signal too, so a chain from a bus or group stays one
- * through any output.
- */
-export function chainedOutputsTypeName(moduleSchema: { name: string }): string {
-    return `${qualifiedMultiOutputInterfaceName(moduleSchema)}${CHAINED_SUFFIX}`;
 }

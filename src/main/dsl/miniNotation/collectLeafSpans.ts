@@ -2,7 +2,7 @@
  * Collect all leaf source spans from a MiniAST.
  *
  * Direct TypeScript port of Rust's `collect_leaf_spans` in
- * `crates/modular_core/src/pattern_system/mini/ast.rs`. Used by `$()` to
+ * `crates/modular_pattern/src/mini/ast.rs`. Used by `$()` to
  * pre-compute the `all_spans` field so Monaco can create tracked decorations
  * without round-tripping through the Rust side.
  *
@@ -13,13 +13,8 @@
  * the correct sibling walker for nested modifier args.
  */
 
-import type {
-    MiniAST,
-    MiniASTF64,
-    MiniASTI32,
-    MiniASTU32,
-    SourceSpan,
-} from './ast';
+import type { SourceSpan } from '@shoreline/lang';
+import type { MiniAST, MiniASTF64, MiniASTI32, MiniASTU32 } from './ast';
 
 type Span = [number, number];
 

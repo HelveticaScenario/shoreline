@@ -1,0 +1,191 @@
+use std::ops::Range;
+
+use super::*;
+use crate::input::{Input, Live, each_slot};
+use modular_drums_dsp::voice::rails;
+use modular_runtime::module_docs::{DocExample, ModuleDocs};
+use modular_runtime::reference_category::ReferenceCategory;
+
+#[params]
+#[derive(Clone, Deserr, JsonSchema, Connect, LaneCount, BlockInputs)]
+#[serde(rename_all = "camelCase")]
+#[deserr(rename_all = camelCase, deny_unknown_fields)]
+struct Cp808Params {
+    #[input("rising edges clap", type = trig)]
+    trigger: PolySignal,
+    #[input(
+        "how hard the clap lands, read at each strike: up to twice as loud at 5 V, with a longer tail",
+        type = control,
+        default = 0.0,
+        range = (0.0, 5.0),
+    )]
+    #[deserr(default)]
+    accent: Option<PolySignal>,
+    #[input(
+        "start every clap from rest, fading out one still sounding over 2 ms; off, each clap runs into the last, as on the 808"
+    )]
+    #[serde(default)]
+    #[deserr(default)]
+    restart: bool,
+}
+
+#[derive(Outputs, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Cp808Outputs {
+    #[output("output", "drum output; an unaccented hit peaks near ±5 V", type = cv, default, range = (-10.0, 10.0))]
+    sample: PolyOutput,
+}
+
+const CP808_DOCS: ModuleDocs = ModuleDocs {
+    summary: "TR-808 hand clap",
+    description: "The 808's hand clap: bursts of filtered noise in quick succession, \
+                  like several hands clapping at once, over a softer noise tail.",
+    categories: &[ReferenceCategory::Drum],
+    sections: &[],
+    examples: &[DocExample {
+        title: "Clap on two and four",
+        code: r#"
+            kick: $tr808.kick($`c*4`)
+            clap: $tr808.clap($`~ c ~ c`)
+        "#,
+    }],
+};
+
+#[module(
+    name = "$tr808.clap",
+    docs = CP808_DOCS,
+    has_init,
+    patch_update,
+    args(trigger),
+    block
+)]
+pub(crate) struct Cp808 {
+    outputs: Cp808Outputs,
+    params: Cp808Params,
+    state: CpState,
+    lane_state: Box<[Lane]>,
+}
+
+#[derive(Default)]
+struct CpState {
+    shared: ClapShared,
+    groups: Groups<ClapDrum>,
+}
+
+#[derive(Clone, Copy, Default, SeedSide)]
+struct Lane {
+    voices: Voices<Clap>,
+    #[seed_side(keep)]
+    noise: WhiteNoise,
+}
+
+impl Cp808 {
+    fn init(&mut self, sample_rate: f32) {
+        self.state.groups = Groups::new();
+        self.state.shared = ClapShared::new(sample_rate);
+    }
+
+    fn update(&mut self, _sample_rate: f32) {
+        let lanes = self.lane_count();
+        let p = &self.params;
+        let inputs = [
+            Live::new(&p.trigger),
+            Live::or(&p.accent, Cp808Params::ACCENT_DEFAULT),
+        ];
+        let out = &mut self.outputs.sample;
+        self.state.tick(
+            &mut self.lane_state[..lanes],
+            p.restart,
+            inputs,
+            |lane, v| out.set(lane, v),
+        );
+    }
+
+    fn process_block(
+        &mut self,
+        outputs: &mut Cp808BlockOutputs,
+        range: Range<usize>,
+        _sample_rate: f32,
+    ) -> Option<()> {
+        let lanes = self.lane_count();
+        let p = &self.params;
+        let mut scratch = Default::default();
+        let Cp808ParamsBlockInputs { trigger, accent } =
+            p.block_inputs(range.clone(), lanes, &mut scratch)?;
+        let lane_state = &mut self.lane_state[..lanes];
+        each_slot(
+            &mut outputs.sample,
+            range,
+            [trigger, accent],
+            |inputs, mut slot| {
+                self.state
+                    .tick(lane_state, p.restart, inputs, |lane, v| slot.set(lane, v))
+            },
+        );
+        Some(())
+    }
+}
+
+impl CpState {
+    /// Runs one sample of every lane on its `[trigger, accent]`, handing
+    /// `out` each one's output.
+    #[inline(always)]
+    fn tick<I: Input>(
+        &mut self,
+        lanes: &mut [Lane],
+        restart: bool,
+        [trigger, accent]: [I; 2],
+        mut out: impl FnMut(usize, f32),
+    ) {
+        let run = Run {
+            accent,
+            restart,
+            fade_samples: self.shared.timing.fade_samples,
+            shared: &self.shared,
+        };
+        let inputs = CpInputs {
+            trigger,
+            noise_scale: self.shared.noise_scale,
+        };
+        self.groups.run(&inputs, lanes, &run, |lane, v| {
+            out(lane, rails(v * OUTPUT_GAIN))
+        });
+    }
+}
+
+impl modular_runtime::types::PatchUpdateHandler for Cp808 {
+    fn on_patch_update(&mut self) {
+        let base = seed_base(self);
+        for (lane, cs) in self.lane_state.iter_mut().enumerate() {
+            cs.noise.seed(base, lane);
+        }
+        let count = self.lane_count();
+        self.state
+            .groups
+            .layout::<CpInputs<&[f32]>>(&mut self.lane_state, count, self._channels);
+    }
+}
+
+message_handlers!(impl Cp808 {});
+
+/// The inputs every lane of the clap reads.
+struct CpInputs<I> {
+    trigger: I,
+    noise_scale: f32,
+}
+
+impl<I: Input> LaneInputs<ClapDrum> for CpInputs<I> {
+    type Lane = Lane;
+
+    fn voices(lane: &mut Lane) -> &mut Voices<Clap> {
+        &mut lane.voices
+    }
+
+    #[inline(always)]
+    fn inputs(&self, lane_index: usize, lane: &mut Lane) -> (f32, f32) {
+        (
+            self.trigger.at(lane_index),
+            lane.noise.next(self.noise_scale),
+        )
+    }
+}

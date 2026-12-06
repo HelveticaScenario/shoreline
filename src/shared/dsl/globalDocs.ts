@@ -262,14 +262,11 @@ export const GLOBALS: FunctionDoc[] = [
         returns: { description: 'The pattern' },
     },
     {
-        declarations: [
-            '$arrange(...sections: [number, ScalePattern][]): ScalePattern',
-            '$arrange(...sections: [number, Pattern][]): Pattern',
-        ],
+        declarations: ['$arrange(...sections: [number, Pattern][]): Pattern'],
         docs: {
             categories: ['sequencer'],
             description:
-                'Plays patterns back to back, each `[cycles, pattern]` section for its number of cycles, looping over their total. Each scale section keeps its own scale, so an arrangement can change key, and `.trans` moves each section within its scale.',
+                'Plays patterns back to back, each `[cycles, pattern]` section for its number of cycles, looping over their total. Each scale section keeps its own scale, so an arrangement can change key; `.trans` moves each section within its scale when every section is scaled, or by semitones otherwise.',
             examples: [
                 {
                     code: "melody: $arrange(\n  [4, $`0 2 4 7`.scale('c(major)')],\n  [2, $`0 2 4`.scale('a(min)')],\n)\n  .trans('<0 1>')\n  .saw()",
@@ -291,8 +288,7 @@ export const GLOBALS: FunctionDoc[] = [
         },
         params: { sections: '`[cycles, pattern]` sections, in play order' },
         returns: {
-            description:
-                'The arrangement, a scale pattern when every section is one',
+            description: 'The arrangement',
         },
     },
     {
@@ -549,18 +545,20 @@ export const GLOBALS: FunctionDoc[] = [
         },
     },
     {
-        declarations: ['$group(): GroupSignal'],
+        declarations: [
+            '$group(process?: (mix: Collection) => Poly<Signal>): Group',
+        ],
         docs: {
             categories: ['mixer'],
             description:
-                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Chain effects on it and label the result: that track is the group.',
+                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays.',
             examples: [
                 {
-                    code: 'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group().comp().track({ gain: 4 })',
+                    code: 'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp()).track({ gain: 4 })',
                     title: 'Drums through one compressor',
                 },
                 {
-                    code: "kick$drums: $tr808.kick($`c ~ c ~`)\ndrums$rhythm: $group()\nbass$rhythm: $saw('c2')\nrhythm$2: $group().lpf('c7')",
+                    code: "kick$drums: $tr808.kick($`c ~ c ~`)\ndrums$rhythm: $group()\nbass$rhythm: $saw('c2')\nrhythm$2: $group((mix) => mix.lpf('c7'))",
                     title: 'Nested groups on channels 2 and 3',
                 },
             ],
@@ -573,22 +571,27 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             summary: 'Group of tracks',
         },
-        params: {},
-        returns: { description: 'The group’s signal, to chain on and label' },
+        params: {
+            process:
+                'What the group’s track plays, from the sum of its tracks; the sum as it is when left out',
+        },
+        returns: { description: 'The group, to label' },
     },
     {
-        declarations: ['$bus(): BusSignal'],
+        declarations: [
+            '$bus(process?: (mix: Collection) => Poly<Signal>): Bus',
+        ],
         docs: {
             categories: ['mixer'],
             description:
-                'A send-return bus: the mix, as one stereo lane, of every signal sent to it through the `sends` option of `.track()`. Chain effects on it and label the result to hear it: that track is the bus, and its name is what `sends` takes.',
+                'A send-return bus: the mix, as one stereo lane, of every signal sent to it through the `sends` option of `.track()`. Label it to hear it: a track whose value is a bus, written `$bus(…)` or given by a const or function that always gives one, is the bus, its name is what `sends` takes, and the function given to `$bus` processes the mix it plays.',
             examples: [
                 {
-                    code: "fx: $bus().plate()\ntone: $saw('a').track({ sends: [fx, 3] })\nbass: $sine('a2').track({ sends: fx })",
+                    code: "fx: $bus((mix) => mix.plate())\ntone: $saw('a').track({ sends: [fx, 3] })\nbass: $sine('a2').track({ sends: fx })",
                     title: 'A shared plate',
                 },
                 {
-                    code: "verb: $bus().plate().track({ gain: 3 })\necho: $bus().delay(0.25)\nkeys: $saw('c3').track({\n  sends: [\n    [verb, 2],\n    [echo, 4],\n  ],\n})",
+                    code: "verb: $bus((mix) => mix.plate()).track({ gain: 3 })\necho: $bus((mix) => mix.delay(0.25))\nkeys: $saw('c3').track({\n  sends: [\n    [verb, 2],\n    [echo, 4],\n  ],\n})",
                     title: 'One track feeding two buses',
                 },
             ],
@@ -601,8 +604,11 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             summary: 'Send-return bus',
         },
-        params: {},
-        returns: { description: 'The bus’s signal, to chain on and label' },
+        params: {
+            process:
+                'What the bus’s track plays, from the mix of its sends; the mix as it is when left out',
+        },
+        returns: { description: 'The bus, to label' },
     },
     {
         declarations: ['$trackTap(name: string): TrackTap'],

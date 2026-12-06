@@ -4,6 +4,7 @@ import type { ModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import {
     PIANOROLL_HEIGHT,
+    chromeOf,
     createPianorollChrome,
 } from '../../app/pianoroll/pianorollChrome';
 
@@ -62,9 +63,11 @@ export function createScopeViewZones({
     const scopeCanvasMap = new Map<string, HTMLCanvasElement>();
     let resizeObserver: ResizeObserver | null = null;
     let dprQuery: MediaQueryList | null = null;
-    /** Each zone's layout element, kept at the editor's visible content width. */
-    const zoneLayouts: HTMLElement[] = [];
+    /** Each zone's layout element, 1:1 with viewZoneIds, kept at the visible content width. */
+    const zoneLayouts: (HTMLElement | null)[] = [];
     let layoutListener: { dispose: () => void } | null = null;
+    const visibleContentWidth = (info: editor.EditorLayoutInfo): number =>
+        Math.max(0, info.contentWidth - (info.verticalScrollbarWidth ?? 0));
 
     const dispose = () => {
         const idsToRemove = viewZoneIds.filter(
@@ -82,7 +85,8 @@ export function createScopeViewZones({
         viewCanvasKeys.length = 0;
         viewDecorationIndexes.length = 0;
 
-        scopeCanvasMap.forEach((_canvas, key) => {
+        scopeCanvasMap.forEach((canvas, key) => {
+            chromeOf(canvas)?.dispose();
             onUnregisterScopeCanvas?.(key);
         });
         scopeCanvasMap.clear();
@@ -132,6 +136,7 @@ export function createScopeViewZones({
                 canvasKeys: [],
                 decorationIndex: view.decorationIndex,
                 delegate: null,
+                layout: null,
             };
         }
 
@@ -151,27 +156,37 @@ export function createScopeViewZones({
         const zoneHeight = stacked
             ? count * canvasHeight + (count - 1) * splitGap
             : canvasHeight;
+        const zoneWidth = visibleContentWidth(layoutInfo);
         const seedWidth = stacked
-            ? layoutInfo.contentWidth
-            : (layoutInfo.contentWidth - (count - 1) * splitGap) / count;
+            ? zoneWidth
+            : (zoneWidth - (count - 1) * splitGap) / count;
 
         const container = document.createElement('div');
         container.className = 'scope-view-zone';
         container.style.height = `${zoneHeight}px`;
         container.style.width = '100%';
+        if (view.pianoroll) {
+            // Above Monaco's .view-lines layer so hover reaches chord tooltips
+            // without clicks moving the editor cursor.
+            container.style.position = 'relative';
+            container.style.zIndex = '10';
+            container.style.pointerEvents = 'auto';
+            for (const type of ['mousedown', 'pointerdown']) {
+                container.addEventListener(type, (e) => e.stopPropagation());
+            }
+        }
 
         // Monaco owns the zone node's `display` and `width`, so layout lives on
         // an inner element. The zone spans the editor's scroll width, which a
         // long line widens past the visible area; the layout is pinned to the
-        // visible content width instead.
+        // visible content width (minus the vertical scrollbar) instead.
         const layout = document.createElement('div');
-        layout.style.width = `${layoutInfo.contentWidth}px`;
+        layout.style.width = `${zoneWidth}px`;
         layout.style.height = '100%';
         layout.style.display = 'flex';
         layout.style.flexDirection = stacked ? 'column' : 'row';
         layout.style.gap = `${splitGap}px`;
         container.appendChild(layout);
-        zoneLayouts.push(layout);
 
         for (const spec of canvasSpecs) {
             // A roll draws its notes on a canvas inside HTML gutters.
@@ -217,21 +232,24 @@ export function createScopeViewZones({
             domNode: container,
             heightInPx: zoneHeight,
             marginDomNode: undefined,
+            suppressMouseDown: false,
         };
 
         return {
             canvasKeys: canvasSpecs.map((spec) => spec.key),
             decorationIndex: view.decorationIndex,
             delegate,
+            layout,
         };
     });
 
     editor.changeViewZones((accessor) => {
-        for (const { canvasKeys, decorationIndex, delegate } of zones) {
+        for (const { canvasKeys, decorationIndex, delegate, layout } of zones) {
             viewZoneDelegates.push(delegate);
             viewZoneIds.push(delegate ? accessor.addZone(delegate) : null);
             viewCanvasKeys.push(canvasKeys);
             viewDecorationIndexes.push(decorationIndex);
+            zoneLayouts.push(layout);
         }
     });
 
@@ -259,9 +277,13 @@ export function createScopeViewZones({
                 idsToRemove.push(viewZoneIds[i]!);
                 viewZoneIds[i] = null;
                 viewZoneDelegates[i] = null;
+                zoneLayouts[i] = null;
 
                 for (const key of viewCanvasKeys[i]) {
-                    if (scopeCanvasMap.has(key)) {
+                    const canvas = scopeCanvasMap.get(key);
+                    if (canvas) {
+                        resizeObserver?.unobserve(canvas);
+                        chromeOf(canvas)?.dispose();
                         onUnregisterScopeCanvas?.(key);
                         scopeCanvasMap.delete(key);
                     }
@@ -305,18 +327,27 @@ export function createScopeViewZones({
             const displayHeight =
                 parseFloat(canvas.style.height) || scopeHeight;
             const nextHeight = Math.max(1, Math.floor(displayHeight * nextDpr));
+            let resized = false;
             if (canvas.width !== nextWidth) {
                 canvas.width = nextWidth;
+                resized = true;
             }
             if (canvas.height !== nextHeight) {
                 canvas.height = nextHeight;
+                resized = true;
+            }
+            if (resized) {
+                chromeOf(canvas)?.onResize?.();
             }
         });
     };
 
     layoutListener = editor.onDidLayoutChange((info) => {
+        const width = visibleContentWidth(info);
         for (const layout of zoneLayouts) {
-            layout.style.width = `${info.contentWidth}px`;
+            if (layout) {
+                layout.style.width = `${width}px`;
+            }
         }
     });
 

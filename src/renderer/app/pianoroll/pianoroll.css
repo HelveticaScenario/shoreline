@@ -18,6 +18,7 @@
     background: color-mix(in srgb, var(--bg-primary) 65%, transparent);
     font-family: var(--font-mono);
     color: var(--text-secondary);
+    user-select: none;
 }
 
 @container (max-width: 359px) {

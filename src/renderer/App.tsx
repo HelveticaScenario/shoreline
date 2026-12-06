@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
+import { codeStyleFromPrettier } from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
@@ -29,6 +30,7 @@ import { ControlPanel } from './components/ControlPanel';
 import { EngineHealth } from './components/EngineHealth';
 import { ErrorDisplay } from './components/ErrorDisplay';
 import { FileExplorer } from './components/FileExplorer';
+import { LanguageStatusPill } from './components/LanguageStatusPill';
 import { ModuleProfile } from './components/ModuleProfile';
 import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor';
 import { PerformancePanel } from './components/PerformancePanel';
@@ -36,8 +38,7 @@ import { SaveConflicts } from './components/SaveConflicts';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { VuMeterPanel } from './components/VuMeterPanel';
-import { resolvePrettierOptions } from './components/monaco/formattingProvider';
-import { codeStyleFromPrettier } from './dsl/listEdits';
+import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
@@ -56,33 +57,18 @@ const createEqController = () =>
     new EqPanelController({
         getModuleStates: fetchModuleStates,
         getSampleRate: () => electronAPI.synthesizer.getSampleRate(),
-        setModuleParam: (moduleId, moduleType, params) =>
-            electronAPI.synthesizer.setModuleParam(
-                moduleId,
-                moduleType,
-                params as object,
-            ),
+        setModuleParam: electronAPI.synthesizer.setModuleParam,
     });
 
 const createKeyframesController = () =>
     new KeyframesPanelController({
         getModuleStates: fetchModuleStates,
-        setModuleParam: (moduleId, moduleType, params) =>
-            electronAPI.synthesizer.setModuleParam(
-                moduleId,
-                moduleType,
-                params as object,
-            ),
+        setModuleParam: electronAPI.synthesizer.setModuleParam,
     });
 
 const createMixer = () =>
     new MixerController({
-        setModuleParam: (moduleId, moduleType, params) =>
-            electronAPI.synthesizer.setModuleParam(
-                moduleId,
-                moduleType,
-                params,
-            ),
+        setModuleParam: electronAPI.synthesizer.setModuleParam,
     });
 
 const toggleLink = (enabled: boolean) => {
@@ -96,7 +82,7 @@ const toggleLink = (enabled: boolean) => {
 };
 
 function App() {
-    const { codeBackdropOpacity, performanceScale, prettierConfig } =
+    const { codeBackdropOpacity, performanceScale, prettierConfig, theme } =
         useTheme();
     const prettierOptions = resolvePrettierOptions(prettierConfig);
     const codeStyle = codeStyleFromPrettier(prettierOptions);
@@ -162,6 +148,12 @@ function App() {
     useEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
+    useEffect(() => {
+        const id = requestAnimationFrame(() =>
+            scopeCanvases.redrawPianorolls(),
+        );
+        return () => cancelAnimationFrame(id);
+    }, [scopeCanvases, theme]);
     const recording = useRecording();
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
@@ -191,7 +183,8 @@ function App() {
     useEffect(() => {
         eqController.setCodeStyle(codeStyle);
         keyframesController.setCodeStyle(codeStyle);
-    }, [eqController, keyframesController, codeStyle]);
+        mixer.edits.setCodeStyle(codeStyle);
+    }, [eqController, keyframesController, mixer, codeStyle]);
     useEffect(() => {
         keyframesController.setPlaying(isClockRunning);
         if (!isClockRunning) {
@@ -219,13 +212,8 @@ function App() {
             patch.settleQueuedUpdate(transport);
         },
         pollMeters: isMixerVisible,
-        // Only a roll shown in the open file draws module states.
-        pollModuleStates: patchUi.scopeViews.some(
-            (view) =>
-                view.file === activeBufferId &&
-                view.decorationIndex !== null &&
-                (view.pianoroll?.kind === 'signal' || view.pianoroll?.trace),
-        ),
+        // Only poll module states while a mounted signal or traced roll reads them.
+        pollModuleStates: () => scopeCanvases.hasMountedRecordedPianoroll(),
         running: isClockRunning,
     });
 
@@ -275,7 +263,7 @@ function App() {
         openModuleProfile: () => setIsModuleProfileOpen(true),
         setMixerVisible: (visible) =>
             bottomPanel.show(visible ? 'mixer' : null),
-        submit: () => void patch.submit(),
+        submit: () => patch.submit(),
     });
 
     const fileName = (buffer: EditorBuffer) =>
@@ -310,6 +298,7 @@ function App() {
             />
             <AudioPanicDialog />
             <AudioDeviceBanner playing={isClockRunning} />
+            <LanguageStatusPill />
             <CommandPalette
                 open={isPaletteOpen}
                 onOpenChange={setIsPaletteOpen}
@@ -393,6 +382,7 @@ function App() {
                             buttons={controls.views.buttons}
                             groups={controls.groups}
                             onGroupToggle={controlActions.toggleGroup}
+                            onHistory={controlActions.runHistory}
                             onSliderChange={controlActions.changeSlider}
                             onButtonChange={controlActions.changeButton}
                             onJump={controlActions.jumpTo}
