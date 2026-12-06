@@ -15,6 +15,7 @@ mod mirror;
 mod pitch;
 mod push;
 mod render;
+mod rescan;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -24,10 +25,12 @@ mod trigger;
 pub(crate) use auto_scale::auto_scale_group;
 pub(crate) use auto_scale::{apply_auto_scale_group, prepare_auto_scale_group};
 pub(crate) use mirror::ScopeMirrors;
-pub(crate) use snapshot::ScopeSnapshotPlan;
+use rescan::Rescan;
 #[cfg(test)]
-pub(crate) use trigger::settle_rescans_in_place;
-pub(crate) use trigger::{ScanJob, align_group_followers, scan_for_trigger};
+pub(crate) use rescan::settle_rescans_in_place;
+pub(crate) use rescan::{ScanJob, scan_for_trigger};
+pub(crate) use snapshot::ScopeSnapshotPlan;
+pub(crate) use trigger::align_group_followers;
 
 use modular_core::types::{OutputType, ScopeMode};
 
@@ -228,14 +231,4 @@ pub(crate) struct ScopeBuffer {
     pub(crate) push_mark: (u64, usize),
     /// A ring scan a main-thread control asked for, not yet settled.
     pub(crate) rescan: Option<Rescan>,
-}
-
-/// A pending ring scan, identified by `epoch`.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Rescan {
-    epoch: u64,
-    /// Keep the current capture unless the scan finds one spanning more.
-    widen: bool,
-    /// The completed capture when the scan was asked for.
-    before: Option<TriggerCapture>,
 }

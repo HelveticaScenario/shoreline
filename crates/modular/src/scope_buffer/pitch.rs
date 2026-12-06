@@ -46,8 +46,8 @@ pub(super) fn estimate_hz_yin(samples: &[f32], sample_rate: f32) -> Option<f64> 
     // First true local minimum below the YIN threshold gives the fundamental
     // rather than a subharmonic. Require `tau + 1 < max_tau` so signals just
     // below `sample_rate / max_tau` (whose CMNDF is still falling at the array
-    // edge) return `None` instead of clamping sharp, letting the bass fallback
-    // tracker resolve them accurately.
+    // edge) return `None`, leaving them to the bass fallback tracker, which
+    // resolves them accurately.
     const THRESHOLD: f32 = 0.15;
     let mut best_tau = None;
     let mut tau = 2;

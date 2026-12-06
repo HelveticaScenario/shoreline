@@ -59,7 +59,7 @@ fn high_sr_empty_auto_freeze_and_inf_inputs_stay_finite() {
     let ext = high_sr.auto_range_extrema().expect("extrema at 384 kHz");
     assert!(ext.0 < -2.5 && ext.1 > 2.5);
 
-    // 2. Empty AutoScaleWork must return all-None instead of bogus 500 ms roll.
+    // 2. Auto over no lanes chooses nothing.
     let empty = auto_scale_group(&[], None, &mut HashMap::new());
     assert_eq!(empty.ms, None);
     assert_eq!(empty.division, None);
@@ -101,7 +101,7 @@ fn high_sr_empty_auto_freeze_and_inf_inputs_stay_finite() {
     assert!(inf_stats.trigger_offset.is_finite());
     assert_eq!(inf_stats.active_mode, ScopeActiveMode::Wait);
 
-    // 6. First crossing must not record a bogus ~12.4 hr initial interval.
+    // 6. The first crossing records no interval: nothing came before it.
     let mut fresh = ScopeBuffer::new_with_options(500, None, None, OutputType::Cv, SR);
     for _ in 0..10 {
         fresh.push(-3.0);
@@ -166,7 +166,7 @@ fn auto_scale_group_aligns_poly_and_silent_lanes_and_lfo_to_bar() {
         scopes.get_mut(&keys[2]).unwrap().push(0.0);
     }
 
-    // Before clicking Auto, all three stayed fixed at 50 ms.
+    // Until Auto runs, all three hold 50 ms.
     for k in &keys {
         assert!((scopes[k].compute_stats().ms_per_frame - 50.0).abs() < 0.1);
     }
