@@ -10,7 +10,7 @@ import {
     initialize,
 } from './lspTestHarness';
 import { hintLabels } from './serverRequests';
-import { openFake } from './tscFixtures';
+import { openFake, posixTest } from './tscFixtures';
 
 type Listener = (event: { data: unknown; ports?: unknown[] }) => void;
 
@@ -129,31 +129,37 @@ test('Main is told as tsc starts and once it is ready', async () => {
     expect(pid).toBeGreaterThan(0);
 });
 
-test('Main is told that tsc is missing, and a retry starts it', async () => {
-    const program = openFake(`
+posixTest(
+    'Main is told that tsc is missing, and a retry starts it',
+    async () => {
+        const program = openFake(`
         onMessage(({ id, method }) => {
             if (id !== undefined) send({ id, result: method });
         });
     `);
-    const moved = `${program.executable}-moved`;
-    fs.renameSync(program.executable, moved);
-    const { send, sentOf } = await startWithWindow('--tsc', program.executable);
-    const last = () => sentOf('typeChecker').at(-1);
-    await vi.waitFor(() =>
-        expect(last()).toEqual({
-            message: expect.stringContaining('ENOENT'),
-            pid: null,
-            state: 'missing',
-            type: 'typeChecker',
-        }),
-    );
-    fs.renameSync(moved, program.executable);
-    send({ type: 'retryTypeChecker' });
-    // tsc starts in real time, slower on a busy machine.
-    await vi.waitFor(() => expect(last()?.state).toBe('ready'), {
-        timeout: 20_000,
-    });
-});
+        const moved = `${program.executable}-moved`;
+        fs.renameSync(program.executable, moved);
+        const { send, sentOf } = await startWithWindow(
+            '--tsc',
+            program.executable,
+        );
+        const last = () => sentOf('typeChecker').at(-1);
+        await vi.waitFor(() =>
+            expect(last()).toEqual({
+                message: expect.stringContaining('ENOENT'),
+                pid: null,
+                state: 'missing',
+                type: 'typeChecker',
+            }),
+        );
+        fs.renameSync(moved, program.executable);
+        send({ type: 'retryTypeChecker' });
+        // tsc starts in real time, slower on a busy machine.
+        await vi.waitFor(() => expect(last()?.state).toBe('ready'), {
+            timeout: 20_000,
+        });
+    },
+);
 
 test('new declarations reach the checker', async () => {
     const { client, send } = await startWithWindow();
