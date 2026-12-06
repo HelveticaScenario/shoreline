@@ -98,6 +98,8 @@ impl ScopeBuffer {
             current_ms,
             musical_division,
             raw_full_rate: false,
+            push_mark: (0, 0),
+            rescan: None,
         }
     }
 
@@ -110,6 +112,22 @@ impl ScopeBuffer {
     }
 
     #[inline]
+    /// This buffer without its ring, for a key expected to take over a live
+    /// buffer's ring at install. Until it holds one, pushes skip it and it
+    /// records nothing; [`Self::install_ring`] gives it one on the main thread.
+    pub(crate) fn without_ring(mut self) -> Self {
+        self.ring = Box::default();
+        self
+    }
+
+    /// Give a ringless buffer the zeroed `ring` it records into. Main thread only.
+    pub(crate) fn install_ring(&mut self, ring: Box<[f32]>) {
+        debug_assert_eq!(ring.len(), SCOPE_RING_CAPACITY);
+        if self.ring.is_empty() {
+            self.ring = ring;
+        }
+    }
+
     pub(super) fn clear_ring(&mut self) {
         self.ring_id = next_ring_id();
         self.total_written = 0;
@@ -265,12 +283,8 @@ impl ScopeBuffer {
                 .filter(|&c| self.capture_valid(c))
                 .map(|c| self.capture_available_samples(c))
                 .unwrap_or(0);
-            if cur_avail < target
-                && let Some(cap) = self.find_latest_trigger_in_ring(self.trigger_level)
-                && self.capture_available_samples(cap) > cur_avail
-            {
-                self.completed_capture = Some(cap);
-                self.samples_since_capture = 0;
+            if cur_avail < target {
+                self.request_rescan(true);
             }
         }
     }

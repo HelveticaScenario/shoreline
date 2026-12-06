@@ -25,7 +25,9 @@ pub(crate) use auto_scale::auto_scale_group;
 pub(crate) use auto_scale::{apply_auto_scale_group, prepare_auto_scale_group};
 pub(crate) use mirror::ScopeMirrors;
 pub(crate) use snapshot::ScopeSnapshotPlan;
-pub(crate) use trigger::align_group_followers;
+#[cfg(test)]
+pub(crate) use trigger::settle_rescans_in_place;
+pub(crate) use trigger::{ScanJob, align_group_followers, scan_for_trigger};
 
 use modular_core::types::{OutputType, ScopeMode};
 
@@ -152,7 +154,9 @@ pub(crate) struct TriggerCapture {
 pub(crate) struct ScopeBuffer {
     sample_rate: f32,
     /// Full-rate ring buffer (`SCOPE_RING_CAPACITY` samples = 1 MiB), heap-allocated
-    /// once on the main thread and swapped O(1) across patch updates.
+    /// on the main thread and swapped O(1) across patch updates. Empty while a
+    /// buffer waits for one (see [`ScopeBuffer::without_ring`]), in which case
+    /// `total_written` stays 0.
     pub(crate) ring: Box<[f32]>,
     /// Identity of `ring`'s contents: travels with the ring across history
     /// transfers and changes whenever the ring restarts, so a main-thread copy
@@ -219,4 +223,19 @@ pub(crate) struct ScopeBuffer {
     /// True for headless spectrum scopes (e.g. `$eq`) that must receive raw
     /// full-rate samples without display decimation even at 96/192 kHz.
     raw_full_rate: bool,
+    /// The push pass and scope group that last pushed this buffer, so a key
+    /// shared by overlapping groups is pushed once per pass.
+    pub(crate) push_mark: (u64, usize),
+    /// A ring scan a main-thread control asked for, not yet settled.
+    pub(crate) rescan: Option<Rescan>,
+}
+
+/// A pending ring scan, identified by `epoch`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rescan {
+    epoch: u64,
+    /// Keep the current capture unless the scan finds one spanning more.
+    widen: bool,
+    /// The completed capture when the scan was asked for.
+    before: Option<TriggerCapture>,
 }

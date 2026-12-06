@@ -31,6 +31,8 @@ fn default_timebase_stays_steady_and_one_shot_auto_snaps_to_signal() {
     assert!((unipolar.compute_stats().trigger_level.unwrap() - 0.0).abs() < 1e-4);
 
     unipolar.set_trigger_threshold(2.5);
+
+    unipolar.settle_rescan();
     push_sine(&mut unipolar, 440.0, 2.5, 2.5, 0.5);
     let ustats = unipolar.compute_stats();
     assert_eq!(ustats.active_mode, ScopeActiveMode::Trig);

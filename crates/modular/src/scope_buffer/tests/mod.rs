@@ -1,5 +1,6 @@
 mod auto_scale;
 mod mirror;
+mod rescan;
 mod timebase;
 mod trigger;
 

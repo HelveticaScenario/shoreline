@@ -13,6 +13,9 @@ impl ScopeBuffer {
     /// phase-aligned follower lanes in the same scope group can mirror it.
     pub(crate) fn push_as_master(&mut self, value: f32) -> MasterStep {
         self.is_trigger_follower = false;
+        if self.ring.is_empty() {
+            return MasterStep::Waiting;
+        }
         if self.frozen {
             return MasterStep::Frozen;
         }
@@ -95,6 +98,9 @@ impl ScopeBuffer {
     /// master down to the sub-sample trigger offset.
     pub(crate) fn push_as_follower(&mut self, value: f32, step: MasterStep) {
         self.is_trigger_follower = true;
+        if self.ring.is_empty() {
+            return;
+        }
         if matches!(step, MasterStep::Frozen) || self.frozen {
             self.frozen = true;
             return;
@@ -133,7 +139,7 @@ impl ScopeBuffer {
         range: std::ops::Range<usize>,
         sample: impl Fn(usize) -> f32,
     ) {
-        if self.frozen {
+        if self.frozen || self.ring.is_empty() {
             return;
         }
         if self.trigger_mode.is_some() {

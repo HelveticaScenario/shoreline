@@ -1,7 +1,7 @@
 //! Installing a patch update's scope membership on the audio thread.
 //!
-//! The main thread holds the scope locks for ring-sized work (trigger scans,
-//! auto-scale), so the audio thread only ever `try_lock`s them. A patch swap
+//! The main thread holds the scope locks for its copies and control changes,
+//! so the audio thread only ever `try_lock`s them. A patch swap
 //! that loses that race plays its new patch at once and leaves its scope
 //! membership pending, retried every block and every callback until it
 //! installs.
@@ -244,6 +244,39 @@ mod tests {
     }
 
     #[test]
+    fn a_ringless_buffer_takes_over_the_live_ring() {
+        let mut live = buffer(None);
+        for _ in 0..100 {
+            live.push(1.0);
+        }
+        let mut scopes = HashMap::from([(key("osc", None), live)]);
+        // A config edit makes a new key on the same tap: history transfers.
+        let mut next = key("osc", None);
+        next.ms_per_frame = 40;
+        let mut update = PatchUpdate::default();
+        update
+            .scope_next
+            .insert(next.clone(), buffer(None).without_ring());
+        install(&mut update, &mut scopes);
+        assert_eq!(
+            scopes[&next].ring.len(),
+            crate::scope_buffer::SCOPE_RING_CAPACITY
+        );
+        assert_eq!(scopes[&next].total_written, 100);
+    }
+
+    #[test]
+    fn a_ringless_buffer_records_once_given_a_ring() {
+        let mut scope = buffer(Some((0, ScopeMode::Trig))).without_ring();
+        scope.push(1.0);
+        scope.push_block(0..8, |_| 2.0);
+        assert_eq!(scope.total_written, 0);
+        scope.install_ring(vec![0.0; crate::scope_buffer::SCOPE_RING_CAPACITY].into_boxed_slice());
+        scope.push(1.0);
+        assert_eq!(scope.total_written, 1);
+    }
+
+    #[test]
     fn a_fresh_module_at_a_live_id_starts_an_empty_scope() {
         let mut scopes = HashMap::new();
         let mut live = buffer(None);
@@ -266,6 +299,7 @@ mod tests {
         }
         assert_eq!(live.compute_stats().active_mode, ScopeActiveMode::Single);
         live.set_trigger_threshold(1.0);
+        live.settle_rescan();
         HashMap::from([(key("osc", Some((0, ScopeMode::Single))), live)])
     }
 

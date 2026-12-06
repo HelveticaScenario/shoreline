@@ -102,9 +102,8 @@ impl ScopeBuffer {
         self.trigger_mode == Some(ScopeMode::Single)
     }
 
-    /// Apply a one-shot `AUTO` plan directly in a single pass without redundant
-    /// intermediate ring scans. Caller aligns followers or runs at most one scan
-    /// per standalone/master buffer.
+    /// Apply a one-shot `AUTO` plan in a single pass, asking for at most one
+    /// ring scan per standalone or master buffer; the caller aligns followers.
     fn apply_auto_plan(
         &mut self,
         ms: Option<f32>,
@@ -132,10 +131,7 @@ impl ScopeBuffer {
         if let Some(m) = mode {
             self.apply_trigger_mode(m, allow_ring_scan);
         } else if allow_ring_scan && self.trigger_mode == Some(ScopeMode::Trig) {
-            self.completed_capture = self.find_latest_trigger_in_ring(self.trigger_level);
-            if self.completed_capture.is_some() {
-                self.samples_since_capture = 0;
-            }
+            self.request_rescan(false);
         }
     }
 
@@ -259,5 +255,7 @@ pub(crate) fn auto_scale_group(
 ) -> ScopeAutoScaleResult {
     let work = prepare_auto_scale_group(keys, master, scopes);
     let plan = work.compute();
-    apply_auto_scale_group(keys, master, plan, scopes)
+    let result = apply_auto_scale_group(keys, master, plan, scopes);
+    super::settle_rescans_in_place(keys, master, scopes);
+    result
 }

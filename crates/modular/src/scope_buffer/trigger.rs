@@ -1,12 +1,13 @@
-//! Trigger modes, ring-scanning for crossings, `SINGLE` hold state and
+//! Trigger modes, deferred ring scans for crossings, `SINGLE` hold state and
 //! follower alignment to a group's master lane.
 
 use super::{
-    MIN_ACTIVE_SPAN, SCOPE_RING_CAPACITY, SCOPE_RING_MASK, ScopeBuffer, TriggerCapture,
+    MIN_ACTIVE_SPAN, Rescan, SCOPE_RING_CAPACITY, SCOPE_RING_MASK, ScopeBuffer, TriggerCapture,
     TriggerRoleSync,
 };
 use modular_core::types::{ScopeBufferKey, ScopeMode};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[inline]
 pub(super) fn crossing_offset(prev: f32, cur: f32, threshold: f32) -> f32 {
@@ -37,10 +38,7 @@ impl ScopeBuffer {
             Some(ScopeMode::Trig) => {
                 self.pending_trigger = None;
                 if !self.is_trigger_follower {
-                    self.completed_capture = self.find_latest_trigger_in_ring(threshold_volts);
-                    if self.completed_capture.is_some() {
-                        self.samples_since_capture = 0;
-                    }
+                    self.request_rescan(false);
                 }
             }
             None => {}
@@ -57,6 +55,7 @@ impl ScopeBuffer {
         let was_frozen = self.frozen;
         match mode {
             "roll" => {
+                self.rescan = None;
                 self.trigger_mode = None;
                 self.pending_trigger = None;
                 self.completed_capture = None;
@@ -78,13 +77,11 @@ impl ScopeBuffer {
                     self.clear_ring();
                     self.completed_capture = None;
                 } else if allow_ring_scan {
-                    self.completed_capture = self.find_latest_trigger_in_ring(self.trigger_level);
-                    if self.completed_capture.is_some() {
-                        self.samples_since_capture = 0;
-                    }
+                    self.request_rescan(false);
                 }
             }
             "single" | "arm" => {
+                self.rescan = None;
                 self.trigger_mode = Some(ScopeMode::Single);
                 self.trigger_high = true;
                 self.single_armed = true;
@@ -172,18 +169,16 @@ impl ScopeBuffer {
                 self.is_trigger_follower = false;
                 if self.trigger_mode == Some(ScopeMode::Trig) {
                     self.pending_trigger = None;
-                    self.completed_capture = self.find_latest_trigger_in_ring(self.trigger_level);
-                    if self.completed_capture.is_some() {
-                        self.samples_since_capture = 0;
-                    }
+                    self.request_rescan(false);
                 }
             }
         }
     }
 
     /// Return `(age_from_end, trigger_offset, valid_span)` of this master
-    /// lane's active capture (or retroactively-found crossing in `TRIG` mode),
-    /// used to align follower lanes without touching `ROLL` or armed `SINGLE`.
+    /// lane's active capture, used to align follower lanes without touching
+    /// `ROLL` or armed `SINGLE`. A `TRIG` master with no capture asks for a
+    /// ring scan and reports none until it settles.
     pub(crate) fn latest_trigger_info(&mut self) -> Option<(u64, f32, Option<u64>)> {
         self.is_trigger_follower = false;
         let cap = match self.trigger_mode {
@@ -194,96 +189,86 @@ impl ScopeBuffer {
                 }
                 self.completed_capture.filter(|&c| self.capture_valid(c))?
             }
-            Some(ScopeMode::Trig) => self
-                .completed_capture
-                .filter(|&c| self.capture_valid(c))
-                .or_else(|| {
-                    let found = self.find_latest_trigger_in_ring(self.trigger_level)?;
-                    self.completed_capture = Some(found);
-                    self.samples_since_capture = 0;
-                    Some(found)
-                })?,
+            Some(ScopeMode::Trig) => {
+                let Some(cap) = self.completed_capture.filter(|&c| self.capture_valid(c)) else {
+                    if self.rescan.is_none() {
+                        self.request_rescan(false);
+                    }
+                    return None;
+                };
+                cap
+            }
         };
         let age = self.total_written.saturating_sub(cap.start_seq);
         let valid_span = cap.valid_end.map(|end| end.saturating_sub(cap.start_seq));
         Some((age, cap.offset, valid_span))
     }
 
-    /// Scan the full-rate ring for a rising crossing of `threshold`:
-    /// 1. Prefer the most recent crossing that has a full `capture_target_samples()`
-    ///    post-trigger span.
-    /// 2. If the ring holds fewer than that (or no full-window crossing exists),
-    ///    return the earliest crossing in the ring so partial data displays as
-    ///    much post-trigger signal as available.
-    pub(super) fn find_latest_trigger_in_ring(&self, threshold: f32) -> Option<TriggerCapture> {
-        let available = self
-            .total_written
-            .saturating_sub(self.continuous_start)
-            .min(SCOPE_RING_CAPACITY as u64);
-        if available < 3 {
-            return None;
+    /// Ask for a scan of the ring for the latest crossing of the trigger
+    /// level. A main-thread control never scans under the scope lock: the
+    /// request settles through [`ScanJob`] against a copy of the ring.
+    /// `widen` keeps the current capture unless the scan finds a longer one.
+    pub(super) fn request_rescan(&mut self, widen: bool) {
+        static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
+        self.rescan = Some(Rescan {
+            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
+            widen,
+            before: self.completed_capture,
+        });
+    }
+
+    /// The scan this buffer is waiting on, read under the scope lock.
+    pub(crate) fn rescan_job(&self) -> Option<ScanJob> {
+        Some(ScanJob {
+            rescan: self.rescan?,
+            ring_id: self.ring_id,
+            threshold: self.trigger_level,
+            total_written: self.total_written,
+            continuous_start: self.continuous_start,
+            span: (self.env_max - self.env_min).max(0.0),
+            target: self.capture_target_samples(),
+        })
+    }
+
+    /// Take the result of `job`. It lands only while the buffer still waits
+    /// on that very request over the same unbroken ring, and never replaces
+    /// a capture the audio thread completed since.
+    pub(crate) fn finish_rescan(&mut self, job: &ScanJob, found: Option<TriggerCapture>) {
+        if self.rescan.map(|r| r.epoch) != Some(job.rescan.epoch)
+            || self.ring_id != job.ring_id
+            || self.continuous_start != job.continuous_start
+        {
+            return;
         }
-        let earliest = self.total_written - available;
-        let span = (self.env_max - self.env_min).max(0.0);
-        if span < MIN_ACTIVE_SPAN {
-            return None;
+        self.rescan = None;
+        if self.trigger_mode != Some(ScopeMode::Trig) || self.is_trigger_follower {
+            return;
         }
-        let hyst = (span * 0.04).clamp(0.005, 0.05);
-        let check_crossing = |s: u64| -> Option<TriggerCapture> {
-            let cur = self.ring[(s as usize) & SCOPE_RING_MASK];
-            let prev = self.ring[((s - 1) as usize) & SCOPE_RING_MASK];
-            if prev.is_finite() && cur.is_finite() && prev <= threshold && cur > threshold {
-                let mut armed = prev < threshold - hyst;
-                if !armed {
-                    let mut k = s - 1;
-                    let floor = earliest.max(s.saturating_sub(4096));
-                    while k > floor {
-                        k -= 1;
-                        let v = self.ring[(k as usize) & SCOPE_RING_MASK];
-                        if !v.is_finite() {
-                            break;
-                        }
-                        if v < threshold - hyst {
-                            armed = true;
-                            break;
-                        }
-                        if v > threshold {
-                            break;
-                        }
-                    }
-                }
-                if armed {
-                    return Some(TriggerCapture {
-                        start_seq: s,
-                        offset: crossing_offset(prev, cur, threshold),
-                        valid_end: None,
-                    });
-                }
-            }
-            None
+        let found = found.filter(|&c| self.capture_valid(c));
+        let take = if job.rescan.widen {
+            let current = self
+                .completed_capture
+                .filter(|&c| self.capture_valid(c))
+                .map_or(0, |c| self.capture_available_samples(c));
+            found.is_some_and(|c| self.capture_available_samples(c) > current)
+        } else {
+            self.completed_capture == job.rescan.before
         };
-
-        let target = self.capture_target_samples();
-        let full_start = self.total_written.saturating_sub(target);
-        if full_start > earliest {
-            let mut s = full_start;
-            while s > earliest {
-                if let Some(cap) = check_crossing(s) {
-                    return Some(cap);
-                }
-                s -= 1;
+        if take {
+            self.completed_capture = found;
+            if found.is_some() {
+                self.samples_since_capture = 0;
             }
         }
+    }
 
-        // Fall back to the earliest crossing after `full_start` (or in the
-        // entire ring when `available < target`) to maximize partial coverage.
-        let scan_from = full_start.max(earliest) + 1;
-        for s in scan_from..self.total_written {
-            if let Some(cap) = check_crossing(s) {
-                return Some(cap);
-            }
+    /// Settle a pending scan against this buffer's own ring.
+    #[cfg(test)]
+    pub(crate) fn settle_rescan(&mut self) {
+        if let Some(job) = self.rescan_job() {
+            let found = scan_for_trigger(&self.ring, &job);
+            self.finish_rescan(&job, found);
         }
-        None
     }
 
     #[inline]
@@ -343,6 +328,115 @@ impl ScopeBuffer {
         let end = cap.valid_end.unwrap_or(self.total_written);
         end.saturating_sub(cap.start_seq)
             .min(SCOPE_RING_CAPACITY as u64) as usize
+    }
+}
+
+/// A trigger scan a control asked for: the threshold and the shape of the
+/// ring when it was read under the scope lock.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScanJob {
+    rescan: Rescan,
+    pub(crate) ring_id: u64,
+    threshold: f32,
+    total_written: u64,
+    continuous_start: u64,
+    span: f32,
+    target: u64,
+}
+
+/// Scan `ring` (a scope ring or a synced copy of one) for a rising crossing
+/// of `job.threshold`:
+/// 1. Prefer the most recent crossing with a full `job.target` post-trigger span.
+/// 2. If the ring holds fewer than that (or no full-window crossing exists),
+///    return the earliest crossing in the ring so partial data displays as
+///    much post-trigger signal as available.
+pub(crate) fn scan_for_trigger(ring: &[f32], job: &ScanJob) -> Option<TriggerCapture> {
+    let threshold = job.threshold;
+    let available = job
+        .total_written
+        .saturating_sub(job.continuous_start)
+        .min(SCOPE_RING_CAPACITY as u64);
+    if available < 3 || job.span < MIN_ACTIVE_SPAN {
+        return None;
+    }
+    let earliest = job.total_written - available;
+    let hyst = (job.span * 0.04).clamp(0.005, 0.05);
+    let at = |s: u64| ring[(s as usize) & SCOPE_RING_MASK];
+    let check_crossing = |s: u64| -> Option<TriggerCapture> {
+        let cur = at(s);
+        let prev = at(s - 1);
+        if prev.is_finite() && cur.is_finite() && prev <= threshold && cur > threshold {
+            let mut armed = prev < threshold - hyst;
+            if !armed {
+                let mut k = s - 1;
+                let floor = earliest.max(s.saturating_sub(4096));
+                while k > floor {
+                    k -= 1;
+                    let v = at(k);
+                    if !v.is_finite() {
+                        break;
+                    }
+                    if v < threshold - hyst {
+                        armed = true;
+                        break;
+                    }
+                    if v > threshold {
+                        break;
+                    }
+                }
+            }
+            if armed {
+                return Some(TriggerCapture {
+                    start_seq: s,
+                    offset: crossing_offset(prev, cur, threshold),
+                    valid_end: None,
+                });
+            }
+        }
+        None
+    };
+
+    let full_start = job.total_written.saturating_sub(job.target);
+    if full_start > earliest {
+        let mut s = full_start;
+        while s > earliest {
+            if let Some(cap) = check_crossing(s) {
+                return Some(cap);
+            }
+            s -= 1;
+        }
+    }
+
+    // Fall back to the earliest crossing after `full_start` (or in the
+    // entire ring when `available < target`) to maximize partial coverage.
+    let scan_from = full_start.max(earliest) + 1;
+    (scan_from..job.total_written).find_map(check_crossing)
+}
+
+/// Settle the scans controls asked of `keys`' buffers against their own
+/// rings, re-aligning followers to `master` after each round.
+#[cfg(test)]
+pub(crate) fn settle_rescans_in_place(
+    keys: &[ScopeBufferKey],
+    master: Option<&ScopeBufferKey>,
+    scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
+) {
+    for _ in 0..3 {
+        let pending: Vec<&ScopeBufferKey> = keys
+            .iter()
+            .filter(|k| scopes.get(*k).is_some_and(|b| b.rescan.is_some()))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        for key in pending {
+            if let Some(buf) = scopes.get_mut(key) {
+                buf.settle_rescan();
+            }
+        }
+        if master.is_some() {
+            align_group_followers(keys, master, scopes);
+        }
     }
 }
 
