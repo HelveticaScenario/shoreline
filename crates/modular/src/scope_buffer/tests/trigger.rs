@@ -221,13 +221,13 @@ fn paused_ring_supports_auto_timebase_zoom_trigger_toggle_and_threshold_scrub() 
     // Engine is now paused: push ZERO additional samples below.
     // 1. Toggle ROLL -> TRIG: immediately locks on a rising 0 V crossing in the ring.
     scope.set_trigger_mode("trig");
-    let (trig_buf, trig_stats) = scope.snapshot_work().finish();
+    let (trig_buf, trig_stats) = scope.snapshot();
     assert_eq!(trig_stats.active_mode, ScopeActiveMode::Trig);
     assert!(trig_buf[0] >= 0.0 && trig_buf[0] < 0.5);
 
     // 2. Zoom timebase 500 ms -> 10 ms while paused.
     scope.set_timebase_override(Some(10.0), None);
-    let (zoom_buf, zoom_stats) = scope.snapshot_work().finish();
+    let (zoom_buf, zoom_stats) = scope.snapshot();
     assert_eq!(zoom_stats.active_mode, ScopeActiveMode::Trig);
     assert!((zoom_stats.ms_per_frame - 10.0).abs() < 0.1);
     assert_eq!(zoom_buf.len(), 480);
@@ -235,7 +235,7 @@ fn paused_ring_supports_auto_timebase_zoom_trigger_toggle_and_threshold_scrub() 
 
     // 3. Scrub trigger threshold to +2.5 V while paused: sample 0 moves to +2.5 V!
     scope.set_trigger_threshold(2.5);
-    let (scrub_buf, scrub_stats) = scope.snapshot_work().finish();
+    let (scrub_buf, scrub_stats) = scope.snapshot();
     assert_eq!(scrub_stats.active_mode, ScopeActiveMode::Trig);
     assert!(
         scrub_buf[0] >= 2.5 && scrub_buf[0] < 2.8,
@@ -245,7 +245,7 @@ fn paused_ring_supports_auto_timebase_zoom_trigger_toggle_and_threshold_scrub() 
 
     // 4. Zoom back OUT to 200 ms while paused: finds an earlier crossing spanning 200 ms.
     scope.set_timebase_override(Some(200.0), None);
-    let (_, wide_stats) = scope.snapshot_work().finish();
+    let (_, wide_stats) = scope.snapshot();
     assert_eq!(wide_stats.active_mode, ScopeActiveMode::Trig);
     assert!((wide_stats.ms_per_frame - 200.0).abs() < 0.5);
     assert!(wide_stats.envelope_max.is_some());

@@ -38,18 +38,31 @@ export function optimisticActiveMode(
     return mode === 'single' ? 'arm' : mode;
 }
 
-export function sameScopeViewConfig(
-    a: OscilloscopeView,
-    b: OscilloscopeView,
+/** The range a scope of only gates and triggers settles on when `range` is unset. */
+export const GATE_DEFAULT_RANGE: [number, number] = [0, 5];
+
+/**
+ * Whether `state` shows the range, timebase and trigger `view` configures,
+ * so the state may outlive the run that produced `view`.
+ */
+export function stateFollowsView(
+    state: ScopeViewState,
+    view: OscilloscopeView,
 ): boolean {
+    const range =
+        !view.rangeExplicit &&
+        state.rangeSettled &&
+        state.lastRangeInput?.isGateOrTrig
+            ? GATE_DEFAULT_RANGE
+            : view.range;
     return (
-        a.range[0] === b.range[0] &&
-        a.range[1] === b.range[1] &&
-        Boolean(a.rangeExplicit) === Boolean(b.rangeExplicit) &&
-        a.timebase === b.timebase &&
-        (a.triggerMode ?? 'roll') === (b.triggerMode ?? 'roll') &&
-        (a.triggerThresholdVolts ?? 0) === (b.triggerThresholdVolts ?? 0) &&
-        (a.triggerSourceKey ?? null) === (b.triggerSourceKey ?? null)
+        state.range[0] === range[0] &&
+        state.range[1] === range[1] &&
+        (state.rangeSettled || !view.rangeExplicit) &&
+        state.timebaseOverride === (view.timebase ?? null) &&
+        state.triggerMode === (view.triggerMode ?? 'roll') &&
+        state.triggerThreshold === (view.triggerThresholdVolts ?? 0) &&
+        state.triggerSource === (view.triggerSourceKey ?? null)
     );
 }
 
@@ -80,9 +93,11 @@ export interface ScopeViewState {
     controlGen: number;
     /** In-flight trigger mode/threshold/source IPC mutations suppressing stale poll sync. */
     pendingControlOps: number;
-    /** Coalesced trigger-threshold drag IPC state. */
-    dragIpcInFlight: boolean;
+    /** Coalesced trigger-threshold drag IPC: the request in flight and the next value. */
+    dragIpc: Promise<void> | null;
     dragIpcQueuedVolts: number | null;
+    /** Threshold before the current drag, restored if the drag is cancelled. */
+    dragStartThreshold: number | null;
     /** Last active mode reported to `groupBar` (for immediate chord freeze on `SINGLE`). */
     lastGroupActiveMode: ScopeActiveMode;
     /** Shared header bar for split scopes, wired once per mount. */
@@ -99,8 +114,9 @@ export function createViewState(
         : [-5, 5];
     return {
         controlGen: (prev?.controlGen ?? 0) + 1,
-        dragIpcInFlight: false,
+        dragIpc: null,
         dragIpcQueuedVolts: null,
+        dragStartThreshold: null,
         groupBar: prev?.groupBar ?? null,
         lastGroupActiveMode: optimisticActiveMode(triggerMode),
         lastRangeInput: prev?.lastRangeInput ?? null,

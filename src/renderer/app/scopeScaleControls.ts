@@ -192,10 +192,10 @@ export class ScopeScaleControls {
     readonly rangeSelect: HTMLSelectElement;
     readonly polarityBtn: HTMLButtonElement;
     readonly autoBtn: HTMLButtonElement;
-    private timebaseSynced: boolean;
-    private rangeSynced: boolean;
-    private rangeBipolar: boolean;
-    private rangeMagnitude: number;
+    private timebaseSynced = false;
+    private rangeSynced = false;
+    private rangeBipolar = true;
+    private rangeMagnitude = 5;
 
     constructor(
         initialTimebase: ScopeTimebaseLiteral | undefined,
@@ -216,23 +216,7 @@ export class ScopeScaleControls {
             opt.textContent = preset.label;
             tbSelect.appendChild(opt);
         }
-        let initialTbValue = DEFAULT_TIMEBASE_VALUE;
-        let hasExplicitTb = false;
-        if (initialTimebase === 'beat' || initialTimebase === 'bar') {
-            initialTbValue = `div:${initialTimebase}`;
-            hasExplicitTb = true;
-        } else if (
-            typeof initialTimebase === 'number' &&
-            Number.isFinite(initialTimebase) &&
-            initialTimebase > 0
-        ) {
-            initialTbValue = `ms:${initialTimebase}`;
-            ensureTimebaseOption(tbSelect, initialTbValue);
-            hasExplicitTb = true;
-        }
-        tbSelect.value = initialTbValue;
         this.timebaseSelect = tbSelect;
-        this.timebaseSynced = hasExplicitTb;
 
         const rngSelect = document.createElement('select');
         rngSelect.className = 'scope-overlay-btn scope-overlay-range';
@@ -243,18 +227,12 @@ export class ScopeScaleControls {
             opt.textContent = preset.label;
             rngSelect.appendChild(opt);
         }
-        const rngState = decomposeRange(initialRange);
-        ensureOption(rngSelect, rngState.value, rngState.label);
-        rngSelect.value = rngState.value;
         this.rangeSelect = rngSelect;
-        this.rangeSynced = rangeExplicit;
-        this.rangeBipolar = rngState.bipolar;
-        this.rangeMagnitude = rngState.magnitude;
 
         this.polarityBtn = document.createElement('button');
         this.polarityBtn.type = 'button';
         this.polarityBtn.className = 'scope-overlay-btn scope-overlay-polarity';
-        updatePolarityButton(this.polarityBtn, this.rangeBipolar);
+        this.reset(initialTimebase, initialRange, rangeExplicit);
 
         this.autoBtn = document.createElement('button');
         this.autoBtn.type = 'button';
@@ -302,6 +280,25 @@ export class ScopeScaleControls {
             e.stopPropagation();
             handlers.onAutoScale();
         });
+    }
+
+    /**
+     * Show the configured timebase and range. Unconfigured ones follow the
+     * engine's stats and the default range until set.
+     */
+    reset(
+        timebase: ScopeTimebaseLiteral | undefined,
+        range: [number, number],
+        rangeExplicit: boolean,
+    ): void {
+        if (timebase === undefined) {
+            this.timebaseSelect.value = DEFAULT_TIMEBASE_VALUE;
+            this.timebaseSynced = false;
+        } else {
+            this.setTimebase(timebase);
+        }
+        this.setRange(range);
+        this.rangeSynced = rangeExplicit;
     }
 
     setTimebase(timebase: ScopeTimebaseLiteral): void {

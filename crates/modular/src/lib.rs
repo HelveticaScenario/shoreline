@@ -23,6 +23,7 @@ mod panic_log;
 mod params_cache;
 mod recording;
 mod scope_buffer;
+mod scope_swap;
 mod stream_health;
 mod stream_resolve;
 mod streams;

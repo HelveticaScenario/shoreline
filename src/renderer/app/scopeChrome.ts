@@ -302,6 +302,17 @@ export class ScopeChrome {
         this.updateTriggerHandle();
     }
 
+    /** Show the scale a run configured, as a freshly built chrome would. */
+    resetScale(
+        timebase: ScopeTimebaseLiteral | undefined,
+        range: [number, number],
+        rangeExplicit: boolean,
+    ): void {
+        this.scaleControls?.reset(timebase, range, rangeExplicit);
+        this.applyRangeTicks(range);
+        this.updateTriggerHandle();
+    }
+
     syncRangeFromDefault(range: [number, number]): void {
         this.scaleControls?.syncRangeFromDefault(range);
         this.applyRangeTicks(range);

@@ -166,6 +166,15 @@ export class ScopeGroupBar {
         this.scaleControls.syncRangeFromDefault(range);
     }
 
+    /** Show the scale a run configured, as a freshly built bar would. */
+    resetScale(
+        timebase: ScopeTimebaseLiteral | undefined,
+        range: [number, number],
+        rangeExplicit: boolean,
+    ): void {
+        this.scaleControls.reset(timebase, range, rangeExplicit);
+    }
+
     setTriggerSource(laneKey: string | null): void {
         if (!this.triggerSelect) {
             return;

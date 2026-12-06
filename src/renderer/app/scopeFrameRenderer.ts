@@ -3,7 +3,11 @@ import { scopeChromeOf } from './scopeChrome';
 import type { ScopeFrames } from './scopeFrames';
 import { collectPaneSnapshots } from './scopePaneSnapshots';
 import type { ScopeViewRegistry } from './scopeViewRegistry';
-import { aggregateActiveModes, optimisticActiveMode } from './scopeViewState';
+import {
+    GATE_DEFAULT_RANGE,
+    aggregateActiveModes,
+    optimisticActiveMode,
+} from './scopeViewState';
 
 /** Draw every registered oscilloscope pane and its chrome from one engine poll. */
 export function drawScopeFrames(
@@ -53,12 +57,11 @@ export function drawScopeFrames(
         if (!state.rangeSettled) {
             state.rangeSettled = true;
             if (agg.allGateOrTrig) {
-                const gateDefault: [number, number] = [0, 5];
-                state.range = gateDefault;
-                state.groupBar?.syncRangeFromDefault(gateDefault);
+                state.range = GATE_DEFAULT_RANGE;
+                state.groupBar?.syncRangeFromDefault(GATE_DEFAULT_RANGE);
                 for (const [, rec] of views.siblingPanes(viewKey)) {
                     scopeChromeOf(rec.canvas)?.syncRangeFromDefault(
-                        gateDefault,
+                        GATE_DEFAULT_RANGE,
                     );
                 }
             }

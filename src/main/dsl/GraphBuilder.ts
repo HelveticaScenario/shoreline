@@ -202,6 +202,37 @@ export interface TrackOptions {
 
 const TRACK_OPTION_NAMES = new Set(['gain', 'pan', 'spread', 'sends']);
 
+const SCOPE_OPTION_NAMES = new Set([
+    'timebase',
+    'range',
+    'trigger',
+    'triggerSource',
+    'split',
+    'height',
+]);
+
+/** The option to write in place of each name `.scope()` rejects with a hint. */
+const SCOPE_OPTION_REPLACEMENTS: Record<string, string> = {
+    msPerFrame: 'use `timebase`, the window in milliseconds (`timebase: 20`)',
+    triggerThreshold:
+        'use `trigger`, the threshold in volts (`trigger: 0`, or `trigger: true` for 0 V)',
+    triggerWaitToRender:
+        'a triggered scope always draws whole sweeps, so leave it out',
+};
+
+/** Throw on any `.scope()` option the DSL does not take, naming its replacement. */
+function checkScopeOptions(config: ScopeConfig): void {
+    for (const key of Object.keys(config)) {
+        if (SCOPE_OPTION_NAMES.has(key)) {
+            continue;
+        }
+        const replacement = Object.hasOwn(SCOPE_OPTION_REPLACEMENTS, key)
+            ? SCOPE_OPTION_REPLACEMENTS[key]
+            : 'it takes timebase, range, trigger, triggerSource, split and height';
+        throw new Error(`.scope has no \`${key}\` option: ${replacement}`);
+    }
+}
+
 /** A `.scope()` on a track, drawn from the track's mixdown. */
 interface TrackScope {
     config?: ScopeConfig;
@@ -2382,6 +2413,7 @@ export class GraphBuilder implements ChainHost {
         config: ScopeConfig = {},
         sourceLocation?: PatchLocation,
     ) {
+        checkScopeOptions(config);
         const { timebase, range, trigger, triggerSource, split, height } =
             config;
         if (

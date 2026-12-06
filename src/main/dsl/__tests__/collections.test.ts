@@ -169,6 +169,28 @@ describe('chaining methods', () => {
         ).toThrow(/height/);
     });
 
+    test('.scope() rejects options it does not take, naming the replacement', () => {
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ msPerFrame: 20 })'),
+        ).toThrow(/no `msPerFrame` option: use `timebase`/);
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ triggerThreshold: 0 })'),
+        ).toThrow(/no `triggerThreshold` option: use `trigger`/);
+        expect(() =>
+            execPatch(
+                'out: $sine("C4").scope({ trigger: true, triggerWaitToRender: false })',
+            ),
+        ).toThrow(/no `triggerWaitToRender` option: a triggered scope/);
+        expect(() => execPatch('out: $sine("C4").scope({ zoom: 2 })')).toThrow(
+            /no `zoom` option: it takes timebase, range, trigger/,
+        );
+        expect(() =>
+            execPatch(
+                'out: $sine("C4").track({ gain: 1 }).scope({ msPerFrame: 20 })',
+            ),
+        ).toThrow(/no `msPerFrame` option/);
+    });
+
     test('.scope() with config', () => {
         const patch = execPatch(
             'out: $sine("C4").scope({ timebase: 100, range: [-10, 10] })',

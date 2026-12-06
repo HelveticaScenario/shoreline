@@ -113,7 +113,7 @@ fn high_sr_empty_auto_freeze_and_inf_inputs_stay_finite() {
     for i in 0..4000 {
         eq_scope.push((i as f32 * 0.05).sin());
     }
-    let (buf, eq_stats) = eq_scope.snapshot_work().finish();
+    let (buf, eq_stats) = eq_scope.snapshot();
     assert_eq!(buf.len(), 3840);
     assert!(eq_stats.envelope_min.is_none());
     assert!(eq_stats.envelope_max.is_none());

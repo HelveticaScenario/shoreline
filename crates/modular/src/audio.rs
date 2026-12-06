@@ -709,8 +709,10 @@ fn safety_clip(x: f32) -> f32 {
 
 pub(crate) use crate::scope_buffer::ScopeBuffer;
 use crate::scope_buffer::{
-    MasterStep, align_group_followers, apply_auto_scale_group, prepare_auto_scale_group,
+    MasterStep, ScopeMirrors, ScopeSnapshotPlan, align_group_followers, apply_auto_scale_group,
+    prepare_auto_scale_group,
 };
+use crate::scope_swap::{PendingScopeSwap, install_scope_membership};
 use modular_core::types::{ScopeAutoScaleResult, ScopeStats};
 
 /// All buffer keys belonging to a single multi-lane `.scope()` call, used on
@@ -723,37 +725,12 @@ pub(crate) struct ScopeGroup {
 }
 
 impl ScopeGroup {
-    fn master_key(&self) -> Option<&ScopeBufferKey> {
+    pub(crate) fn master_key(&self) -> Option<&ScopeBufferKey> {
         self.master_idx.and_then(|i| self.keys.get(i))
     }
 
     fn matches(&self, keys: &[ScopeBufferKey]) -> bool {
         keys.len() == self.keys.len() && self.keys.iter().all(|k| keys.contains(k))
-    }
-}
-
-fn same_tap_as_prev(live: &ScopeBufferKey, next: &ScopeBufferKey, prev_mod: Option<&str>) -> bool {
-    (live.module_id == next.module_id || prev_mod.is_some_and(|pm| live.module_id == pm))
-        && live.port_name == next.port_name
-        && live.lane == next.lane
-        && live.side == next.side
-}
-
-fn trigger_source_matches_prev(
-    live: &Option<modular_core::types::ScopeLane>,
-    next: &Option<modular_core::types::ScopeLane>,
-    previous_ids: &TransferSourceIds<'_>,
-) -> bool {
-    match (live, next) {
-        (None, None) => true,
-        (Some(l), Some(n)) => {
-            let prev_src = previous_ids.previous(&n.module_id);
-            (l.module_id == n.module_id || prev_src.is_some_and(|pm| l.module_id == pm))
-                && l.port_name == n.port_name
-                && l.lane == n.lane
-                && l.side == n.side
-        }
-        _ => false,
     }
 }
 
@@ -1381,6 +1358,8 @@ pub(crate) struct AudioState {
     scope_collection: Arc<Mutex<HashMap<ScopeBufferKey, ScopeBuffer>>>,
     /// Multi-lane scope groups for shared timebase and master/follower triggering
     scope_groups: Arc<Mutex<Vec<ScopeGroup>>>,
+    /// Main-thread copies of the scope rings that display snapshots render from.
+    scope_mirrors: Mutex<ScopeMirrors>,
     /// VU meter collection - shared with audio thread for UI reads. Replaced
     /// wholesale on patch updates; entries are in the patch's display order.
     vu_collection: Arc<Mutex<Vec<VuMeterState>>>,
@@ -1460,6 +1439,7 @@ impl AudioState {
             stopped: Arc::new(AtomicBool::new(true)),
             scope_collection: Arc::new(Mutex::new(HashMap::new())),
             scope_groups: Arc::new(Mutex::new(Vec::new())),
+            scope_mirrors: Mutex::new(ScopeMirrors::default()),
             vu_collection: Arc::new(Mutex::new(Vec::new())),
             recording_feed: Arc::new(Mutex::new(None)),
             recording_session: Mutex::new(None),
@@ -1737,12 +1717,14 @@ impl AudioState {
     }
 
     pub(crate) fn get_audio_buffers(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
-        // Extract downsampled traces and YIN slices while holding the lock,
-        // then drop the lock before running YIN pitch and chord analysis so
-        // the audio thread is never stalled on main-thread analysis.
-        // Deliberately served while stopped too so Auto, timebase zoom, and
-        // trigger controls keep working on the frozen 1 MiB ring buffer.
-        let work: Vec<(ScopeBufferKey, crate::scope_buffer::ScopeSnapshotWork)> = {
+        // Under the lock, plan each snapshot and copy only the samples written
+        // since the last poll into the main-thread ring mirrors; the envelopes,
+        // stats and pitch then render from the mirrors off-lock, so the audio
+        // thread's `try_lock` is never held off for a window-sized scan.
+        // Served while stopped too so Auto, timebase zoom, and trigger
+        // controls keep working on the frozen ring.
+        let mut mirrors = self.scope_mirrors.lock();
+        let plans: Vec<(ScopeBufferKey, ScopeSnapshotPlan)> = {
             let scope_collection = match self.scope_collection.try_lock() {
                 Some(sc) => sc,
                 None => return Vec::new(),
@@ -1752,15 +1734,20 @@ impl AudioState {
             }
             scope_collection
                 .iter()
-                .map(|(key, buffer)| (key.clone(), buffer.snapshot_work()))
+                .map(|(key, buffer)| {
+                    mirrors.sync(buffer);
+                    (key.clone(), buffer.snapshot_plan())
+                })
                 .collect()
         };
+        mirrors.prune();
 
-        let mut entries: Vec<(ScopeBufferKey, Float32Array, ScopeStats)> = work
+        let mut entries: Vec<(ScopeBufferKey, Float32Array, ScopeStats)> = plans
             .into_iter()
-            .map(|(key, snap)| {
-                let (data, stats) = snap.finish();
-                (key, data, stats)
+            .filter_map(|(key, plan)| {
+                let ring = mirrors.ring(plan.ring_id)?;
+                let (data, stats) = plan.render(ring);
+                Some((key, data, stats))
             })
             .collect();
 
@@ -2391,6 +2378,8 @@ struct AudioProcessor {
     scope_groups: Arc<Mutex<Vec<ScopeGroup>>>,
     /// Scope samples from a block whose `try_lock` lost to the renderer.
     scope_stash: ScopeStash,
+    /// Scope membership of the playing patch, waiting for the scope locks.
+    pending_scope_swap: Option<PendingScopeSwap>,
     /// Shared VU meter collection. Membership is swapped in wholesale on patch
     /// updates (built on the main thread); the per-sample path only mutates
     /// entries in place under a per-block `try_lock`.
@@ -2468,6 +2457,7 @@ impl AudioProcessor {
             scope_collection: shared.scope_collection,
             scope_groups: shared.scope_groups,
             scope_stash: ScopeStash::default(),
+            pending_scope_swap: None,
             vu_collection: shared.vu_collection,
             module_states: shared.module_states,
             midi_manager: shared.midi_manager,
@@ -2668,9 +2658,13 @@ impl AudioProcessor {
                     self.link.signal_stop();
                 }
                 GraphCommand::ClearPatch { mut fresh_patch } => {
-                    // Discard any pending queued update
+                    // Discard any pending queued update and any scope
+                    // membership still waiting for the cleared patch.
                     if let Some((old_update, _)) = self.queued_update.take() {
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
+                    }
+                    if let Some(pending) = self.pending_scope_swap.take() {
+                        self.try_push_garbage_item(GarbageItem::PatchUpdate(pending.update));
                     }
                     // Swap in the main-thread-built empty patch (hidden audio-in
                     // and message listeners already registered) and ship the
@@ -2719,8 +2713,8 @@ impl AudioProcessor {
     /// Everything the update displaces — the old patch, processing order and
     /// pointer capacity, scope map and groups, evicted profiler maps — is
     /// stowed back into the consumed `update` (the "husk") and shipped to the
-    /// garbage queue in a single push at the end, so applying a patch neither
-    /// allocates nor deallocates on the audio thread.
+    /// garbage queue in a single push once its scope membership installs, so
+    /// applying a patch neither allocates nor deallocates on the audio thread.
     fn apply_patch_update(&mut self, mut update: Box<PatchUpdate>, swap_pos: usize) {
         // The new patch arrives fully constructed but unconnected. Bring it to liveness
         // without ever touching the live patch's map, then swap.
@@ -2752,107 +2746,6 @@ impl AudioProcessor {
         std::mem::swap(&mut self.process_order, &mut update.process_order_scratch);
         // run after every structural change above so no pointer dangles
         self.rebuild_process_order_ptrs();
-
-        // Swap in the complete new scope membership built on the main thread.
-        // Lock `scope_groups` before `scope_collection` consistently to avoid
-        // lock-order inversions. Carried-over keys (including module ID remaps
-        // tracked in `previous_ids`) swap their live buffers in place (no
-        // allocation), and live UI-selected group masters survive unrelated
-        // patch edits. Displaced maps ride the husk back for main-thread drop.
-        {
-            let mut scope_groups = self.scope_groups.lock();
-            let mut scope_collection = self.scope_collection.lock();
-            // Samples stashed against the outgoing membership land first in lockstep.
-            self.scope_stash
-                .settle(&mut scope_collection, &scope_groups);
-            for (key, buffer) in update.scope_next.iter_mut() {
-                if let Some(live) = scope_collection.get_mut(key) {
-                    std::mem::swap(buffer, live);
-                    continue;
-                }
-                if let Some(prev_mod) = previous_ids.previous(&key.module_id)
-                    && let Some((_, live)) = scope_collection.iter_mut().find(|(k, b)| {
-                        b.total_written > 0
-                            && k.module_id == prev_mod
-                            && k.port_name == key.port_name
-                            && k.lane == key.lane
-                            && k.side == key.side
-                            && k.ms_per_frame == key.ms_per_frame
-                            && k.trigger_threshold == key.trigger_threshold
-                            && k.timebase_division == key.timebase_division
-                            && k.headless == key.headless
-                            && trigger_source_matches_prev(
-                                &k.trigger_source,
-                                &key.trigger_source,
-                                &previous_ids,
-                            )
-                    })
-                {
-                    std::mem::swap(buffer, live);
-                }
-            }
-            // Carry full-rate ring history across config-only edits (such as
-            // changing timebase on a live or held `SINGLE` scope) when an
-            // outgoing buffer taps the same `(module_id, port_name, lane, side)`.
-            for (key, buffer) in update.scope_next.iter_mut() {
-                if buffer.total_written > 0 {
-                    continue;
-                }
-                let prev_mod = previous_ids.previous(&key.module_id);
-                if let Some((prev_key, prev_buf)) = scope_collection.iter_mut().find(|(k, b)| {
-                    b.total_written > 0
-                        && k.headless == key.headless
-                        && same_tap_as_prev(k, key, prev_mod)
-                }) {
-                    let preserve_capture = prev_key.trigger_threshold == key.trigger_threshold;
-                    buffer.transfer_history_from(prev_buf, preserve_capture);
-                }
-            }
-            // Reset follower flags across every buffer first so a scope shrunk
-            // to 1 lane never keeps a stale `is_trigger_follower = true`, then
-            // preserve live UI-selected trigger masters only when the group's
-            // DSL config is unchanged (and had no explicit DSL `triggerSource`).
-            for buf in update.scope_next.values_mut() {
-                buf.set_trigger_follower(false);
-            }
-            for next_group in update.scope_groups_next.iter_mut() {
-                if next_group.master_idx.is_none()
-                    && let Some(nk0) = next_group.keys.first()
-                    && let Some(live_group) = scope_groups.iter().find(|g| {
-                        g.keys.len() == next_group.keys.len()
-                            && g.keys.first().is_some_and(|lk0| {
-                                lk0.trigger_source.is_none()
-                                    && lk0.ms_per_frame == nk0.ms_per_frame
-                                    && lk0.trigger_threshold == nk0.trigger_threshold
-                                    && lk0.timebase_division == nk0.timebase_division
-                                    && lk0.headless == nk0.headless
-                            })
-                            && next_group.keys.iter().all(|nk| {
-                                let prev_mod = previous_ids.previous(&nk.module_id);
-                                g.keys.iter().any(|lk| same_tap_as_prev(lk, nk, prev_mod))
-                            })
-                    })
-                    && let Some(live_master) = live_group.master_key()
-                {
-                    next_group.master_idx = next_group.keys.iter().position(|nk| {
-                        let prev_mod = previous_ids.previous(&nk.module_id);
-                        same_tap_as_prev(live_master, nk, prev_mod)
-                    });
-                }
-                if let Some(mi) = next_group.master_idx {
-                    for (i, key) in next_group.keys.iter().enumerate() {
-                        if i != mi
-                            && let Some(buf) = update.scope_next.get_mut(key)
-                        {
-                            buf.set_trigger_follower(true);
-                        }
-                    }
-                }
-            }
-            std::mem::swap(&mut *scope_collection, &mut update.scope_next);
-            std::mem::swap(&mut *scope_groups, &mut update.scope_groups_next);
-        }
-        std::mem::swap(&mut self.scope_stash, &mut update.scope_stash_next);
 
         // Profiler-map swap: `swap_records` updates the audio thread's TLS
         // records, `try_swap_shared` updates the cross-thread snapshot. Both
@@ -2926,10 +2819,58 @@ impl AudioProcessor {
             }
         }
 
-        // Ship the husk — old patch, old order ids and pointer capacity, the
-        // displaced scope map and groups, evicted profiler maps — in a single
-        // push for main-thread deallocation.
-        self.try_push_garbage_item(GarbageItem::PatchUpdate(update));
+        // The scope membership installs last: the husk — old patch, old order
+        // ids and pointer capacity, the displaced scope map and groups,
+        // evicted profiler maps — ships for main-thread deallocation in a
+        // single push once it has.
+        self.queue_scope_swap(update);
+    }
+
+    /// Install `update`'s scope membership now if both scope locks are free,
+    /// else leave it pending. An update superseding one still pending ships
+    /// the older one and installs without carrying history.
+    fn queue_scope_swap(&mut self, update: Box<PatchUpdate>) {
+        let carry_history = self.try_install_pending_scope_swap()
+            || match self.pending_scope_swap.take() {
+                Some(superseded) => {
+                    self.try_push_garbage_item(GarbageItem::PatchUpdate(superseded.update));
+                    false
+                }
+                None => true,
+            };
+        self.pending_scope_swap = Some(PendingScopeSwap {
+            update,
+            carry_history,
+        });
+        self.try_install_pending_scope_swap();
+    }
+
+    /// Install the pending scope membership if both scope locks are free,
+    /// never blocking. Returns whether nothing is left pending.
+    fn try_install_pending_scope_swap(&mut self) -> bool {
+        let Some(pending) = self.pending_scope_swap.as_mut() else {
+            return true;
+        };
+        // `scope_groups` is always locked before `scope_collection`.
+        let Some(mut groups) = self.scope_groups.try_lock() else {
+            return false;
+        };
+        let Some(mut scopes) = self.scope_collection.try_lock() else {
+            return false;
+        };
+        install_scope_membership(
+            &mut pending.update,
+            pending.carry_history,
+            &mut scopes,
+            &mut groups,
+            &mut self.scope_stash,
+        );
+        drop(scopes);
+        drop(groups);
+        if let Some(done) = self.pending_scope_swap.take() {
+            self.try_push_garbage_item(GarbageItem::PatchUpdate(done.update));
+        }
+        true
     }
 
     /// Pull one frame of host audio input per slot in `slots` from
@@ -3015,6 +2956,7 @@ impl AudioProcessor {
         if range.is_empty() {
             return;
         }
+        let membership_ready = self.try_install_pending_scope_swap();
         let sampleables = &self.patch.sampleables;
         let bpm = self.transport_meter.read_bpm() as f32;
         let beats_per_bar = self.transport_meter.snapshot().time_sig_numerator;
@@ -3025,7 +2967,8 @@ impl AudioProcessor {
         // pushing on contention, and skip locking `scope_collection` if
         // `scope_groups` is already contended.
         let mut drained = false;
-        if let Some(groups) = self.scope_groups.try_lock()
+        if membership_ready
+            && let Some(groups) = self.scope_groups.try_lock()
             && let Some(mut scopes) = self.scope_collection.try_lock()
         {
             self.scope_stash.settle(&mut scopes, &groups);
@@ -3067,7 +3010,13 @@ impl AudioProcessor {
             drained = true;
         }
         if !drained {
-            self.scope_stash.stash(range.len(), |key, dst| {
+            // A pending membership belongs to the patch now playing, so its
+            // stash takes the samples the live membership cannot.
+            let stash = match self.pending_scope_swap.as_mut() {
+                Some(pending) => &mut pending.update.scope_stash_next,
+                None => &mut self.scope_stash,
+            };
+            stash.stash(range.len(), |key, dst| {
                 let Some(tap) = Tap::resolve(
                     sampleables,
                     &key.module_id,
@@ -3683,6 +3632,7 @@ where
                     // is disabled (early-out inside the calls).
                     audio_processor.install_pending_profile_records();
                     audio_processor.retry_pending_profile_seed();
+                    audio_processor.try_install_pending_scope_swap();
                     modular_core::profiling::flush_into(&audio_processor.module_profile_collection);
 
                     let elapsed_ns = callback_start.elapsed().as_nanos() as u64;
@@ -4153,6 +4103,10 @@ pub struct TransportSnapshot {
 }
 
 #[cfg(test)]
+#[path = "scope_swap_tests.rs"]
+mod scope_swap_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use modular_core::Signal;
@@ -4390,7 +4344,7 @@ mod tests {
         create_test_processor_with_block_size(1)
     }
 
-    fn create_test_processor_with_block_size(
+    pub(super) fn create_test_processor_with_block_size(
         block_size: usize,
     ) -> (CommandProducer, AudioProcessor) {
         let (
@@ -5446,7 +5400,7 @@ mod tests {
     // Scope buffer tests
     // ============================================================================
 
-    fn test_scope(
+    pub(super) fn test_scope(
         ms_per_frame: u32,
         trigger: Option<(i32, ScopeMode)>,
         sample_rate: f32,
@@ -5634,7 +5588,7 @@ mod tests {
     // Scope collection swap tests
     // ============================================================================
 
-    fn scope_key(module_id: &str) -> ScopeBufferKey {
+    pub(super) fn scope_key(module_id: &str) -> ScopeBufferKey {
         ScopeBufferKey {
             module_id: module_id.into(),
             port_name: "output".into(),
@@ -5774,7 +5728,7 @@ mod tests {
         processor.apply_patch_update(Box::new(u2), 0);
 
         let collection = processor.scope_collection.lock();
-        let (buf, stats) = collection.get(&kept).unwrap().snapshot_work().finish();
+        let (buf, stats) = collection.get(&kept).unwrap().snapshot();
         assert_eq!(stats.written_samples, 1.0);
         assert_eq!(
             buf[buf.len() - 1],

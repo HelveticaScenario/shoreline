@@ -102,7 +102,7 @@ export class ScopeControls {
             state.pendingControlOps = Math.max(0, state.pendingControlOps - 1);
             if (
                 state.pendingControlOps === 0 &&
-                !state.dragIpcInFlight &&
+                state.dragIpc === null &&
                 state.dragIpcQueuedVolts === null &&
                 !this.views.isViewDraggingTrigger(viewKey)
             ) {
@@ -127,7 +127,7 @@ export class ScopeControls {
     }
 
     private flushDragThreshold(viewKey: string, state: ScopeViewState): void {
-        if (state.dragIpcInFlight || state.dragIpcQueuedVolts === null) {
+        if (state.dragIpc !== null || state.dragIpcQueuedVolts === null) {
             return;
         }
         const volts = state.dragIpcQueuedVolts;
@@ -136,8 +136,7 @@ export class ScopeControls {
         if (bufferKeys.length === 0) {
             return;
         }
-        state.dragIpcInFlight = true;
-        void electronAPI.synthesizer
+        state.dragIpc = electronAPI.synthesizer
             .setScopeTriggerThreshold(bufferKeys, volts)
             .then(() => {
                 if (state.dragIpcQueuedVolts === null) {
@@ -146,7 +145,7 @@ export class ScopeControls {
             })
             .catch(() => {})
             .finally(() => {
-                state.dragIpcInFlight = false;
+                state.dragIpc = null;
                 if (state.dragIpcQueuedVolts !== null) {
                     this.flushDragThreshold(viewKey, state);
                 }
@@ -158,6 +157,7 @@ export class ScopeControls {
         if (!state) {
             return;
         }
+        state.dragStartThreshold ??= state.triggerThreshold;
         state.triggerThreshold = volts;
         state.triggerThresholdOverride = volts;
         state.dragIpcQueuedVolts = volts;
@@ -165,14 +165,40 @@ export class ScopeControls {
         this.target.redrawLast();
     }
 
+    /**
+     * Put the engine, state and chrome back at the threshold the drag started
+     * from, after any drag request still in flight lands.
+     */
     private cancelTriggerThreshold(viewKey: string): void {
         const state = this.views.viewStates.get(viewKey);
         if (!state) {
             return;
         }
         state.dragIpcQueuedVolts = null;
-        state.triggerThresholdOverride = null;
-        this.refreshScopesFromEngine();
+        const volts = state.dragStartThreshold;
+        state.dragStartThreshold = null;
+        if (volts === null) {
+            state.triggerThresholdOverride = null;
+            this.refreshScopesFromEngine();
+            return;
+        }
+        state.triggerThreshold = volts;
+        state.triggerThresholdOverride = volts;
+        const bufferKeys = this.views.groupBufferKeys(viewKey);
+        if (bufferKeys.length > 0) {
+            const inFlight = state.dragIpc ?? Promise.resolve();
+            this.runControlIpc(viewKey, state, () =>
+                inFlight.then(() =>
+                    electronAPI.synthesizer.setScopeTriggerThreshold(
+                        bufferKeys,
+                        volts,
+                    ),
+                ),
+            );
+        } else {
+            state.triggerThresholdOverride = null;
+        }
+        this.target.redrawLast();
     }
 
     private commitTriggerThreshold(viewKey: string, volts: number): void {
@@ -183,6 +209,7 @@ export class ScopeControls {
         state.triggerThreshold = volts;
         state.triggerThresholdOverride = volts;
         state.dragIpcQueuedVolts = null;
+        state.dragStartThreshold = null;
         const bufferKeys = this.views.groupBufferKeys(viewKey);
         if (bufferKeys.length > 0) {
             this.runControlIpc(viewKey, state, () =>

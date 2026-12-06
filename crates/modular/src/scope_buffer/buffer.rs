@@ -6,10 +6,20 @@ use super::{
 };
 use modular_core::bounds::Bounds;
 use modular_core::types::{OutputType, ScopeMode};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+/// A fresh ring identity. Lock-free, so `clear_ring` may call it on the
+/// audio thread.
+fn next_ring_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Full-rate samples spanned by an `ms` timebase, capped at the ring so every
+/// window can fill; the reported `ms_per_frame` follows the capped span.
 fn compute_window_samples(ms: f32, sample_rate: f32) -> usize {
     let raw = ((ms / 1000.0) * sample_rate).round() as usize;
-    raw.max(16)
+    raw.clamp(16, SCOPE_RING_CAPACITY)
 }
 
 impl ScopeBuffer {
@@ -56,6 +66,7 @@ impl ScopeBuffer {
         Self {
             sample_rate: sr,
             ring: vec![0.0; SCOPE_RING_CAPACITY].into_boxed_slice(),
+            ring_id: next_ring_id(),
             total_written: 0,
             continuous_start: 0,
             window_samples,
@@ -100,6 +111,7 @@ impl ScopeBuffer {
 
     #[inline]
     pub(super) fn clear_ring(&mut self) {
+        self.ring_id = next_ring_id();
         self.total_written = 0;
         self.continuous_start = 0;
         self.awaiting_seed = true;
@@ -160,11 +172,17 @@ impl ScopeBuffer {
     /// outgoing buffer on the same tap during a config-only patch edit (such
     /// as changing `timebase` in code). Runs on the audio thread in O(1) with
     /// zero allocation (`mem::swap` on `Box<[f32]>`).
-    pub(crate) fn transfer_history_from(&mut self, prev: &mut Self, preserve_capture: bool) {
+    ///
+    /// A capture carries over when the trigger mode is unchanged and either
+    /// the DSL threshold is unchanged (`same_dsl_threshold`) or this buffer's
+    /// threshold equals the level `prev` is live-triggering on, as when a
+    /// dragged trigger line is written back to source.
+    pub(crate) fn transfer_history_from(&mut self, prev: &mut Self, same_dsl_threshold: bool) {
         if (self.sample_rate - prev.sample_rate).abs() > 1.0 {
             return;
         }
         std::mem::swap(&mut self.ring, &mut prev.ring);
+        std::mem::swap(&mut self.ring_id, &mut prev.ring_id);
         self.total_written = prev.total_written;
         self.continuous_start = prev.continuous_start;
         self.awaiting_seed = prev.awaiting_seed;
@@ -181,7 +199,9 @@ impl ScopeBuffer {
         self.bounds = prev.bounds;
         self.set_transport(prev.bpm, prev.beats_per_bar);
 
-        if preserve_capture && self.trigger_mode == prev.trigger_mode {
+        // DSL thresholds are whole millivolts.
+        let live_level_kept = (self.trigger_level - prev.trigger_level).abs() <= 0.000_5;
+        if self.trigger_mode == prev.trigger_mode && (same_dsl_threshold || live_level_kept) {
             self.pending_trigger = prev.pending_trigger;
             self.completed_capture = prev.completed_capture;
             self.single_armed = prev.single_armed;
@@ -219,7 +239,7 @@ impl ScopeBuffer {
 
     #[inline]
     pub(super) fn capture_target_samples(&self) -> u64 {
-        self.window_samples.min(SCOPE_RING_CAPACITY) as u64
+        self.window_samples as u64
     }
 
     pub(super) fn apply_timebase(
@@ -263,25 +283,31 @@ impl ScopeBuffer {
         seq
     }
 
-    /// Zero-allocation pair of contiguous slices covering `len` samples starting
-    /// at `start_seq` inside `ring`.
     #[inline]
     pub(super) fn ring_slices(&self, start_seq: u64, len: usize) -> (&[f32], &[f32]) {
-        let n = len.min(SCOPE_RING_CAPACITY);
-        let start_idx = (start_seq as usize) & SCOPE_RING_MASK;
-        let first = n.min(SCOPE_RING_CAPACITY - start_idx);
-        (
-            &self.ring[start_idx..start_idx + first],
-            &self.ring[..n - first],
-        )
+        ring_slices(&self.ring, start_seq, len)
     }
 
-    /// Copy up to `len` contiguous full-rate samples from `ring` starting at `start_seq`.
     pub(super) fn copy_ring_slice(&self, start_seq: u64, len: usize) -> Vec<f32> {
-        let (a, b) = self.ring_slices(start_seq, len);
-        let mut out = Vec::with_capacity(a.len() + b.len());
-        out.extend_from_slice(a);
-        out.extend_from_slice(b);
-        out
+        copy_ring_slice(&self.ring, start_seq, len)
     }
+}
+
+/// Zero-allocation pair of contiguous slices covering `len` samples starting
+/// at `start_seq` inside a full-rate `ring` (or a copy of one).
+#[inline]
+pub(super) fn ring_slices(ring: &[f32], start_seq: u64, len: usize) -> (&[f32], &[f32]) {
+    let n = len.min(SCOPE_RING_CAPACITY);
+    let start_idx = (start_seq as usize) & SCOPE_RING_MASK;
+    let first = n.min(SCOPE_RING_CAPACITY - start_idx);
+    (&ring[start_idx..start_idx + first], &ring[..n - first])
+}
+
+/// Copy up to `len` contiguous full-rate samples from `ring` starting at `start_seq`.
+pub(super) fn copy_ring_slice(ring: &[f32], start_seq: u64, len: usize) -> Vec<f32> {
+    let (a, b) = ring_slices(ring, start_seq, len);
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    out.extend_from_slice(a);
+    out.extend_from_slice(b);
+    out
 }

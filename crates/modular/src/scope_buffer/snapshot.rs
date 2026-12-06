@@ -1,44 +1,46 @@
-//! Display snapshots: the decimated trace, min/max envelope and stats sent
-//! to the renderer.
+//! Display snapshots: what the renderer is sent for one scope, planned from the
+//! buffer's state in O(1) under the scope lock and rendered from a copy of its
+//! ring off-lock (see `render.rs`).
 
-use super::pitch::estimate_hz_yin;
 use super::{
-    AUDIO_MAX_PERIOD_MS, MIN_ACTIVE_SPAN, SCOPE_DISPLAY_POINTS, SCOPE_RAW_MAX_POINTS,
-    SCOPE_RING_CAPACITY, SCOPE_RING_MASK, ScopeBuffer, YIN_SLICE_LEN,
+    AUDIO_MAX_PERIOD_MS, SCOPE_DISPLAY_POINTS, SCOPE_RAW_MAX_POINTS, SCOPE_RING_CAPACITY,
+    ScopeBuffer, YIN_SLICE_LEN,
 };
 use modular_core::types::{OutputType, ScopeActiveMode, ScopeMode, ScopeStats};
+#[cfg(test)]
 use napi::bindgen_prelude::Float32Array;
 
-/// Intermediate snapshot extracted while holding the `scope_collection` lock,
-/// allowing expensive YIN pitch detection to run after releasing the lock.
-pub(crate) struct ScopeSnapshotWork {
-    pub(crate) data: Float32Array,
-    pub(crate) stats: ScopeStats,
-    /// Full-rate samples for main-thread YIN pitch estimation (`None` when not needed).
-    pub(crate) yin_slice: Option<Vec<f32>>,
-    pub(crate) sample_rate: f32,
-    /// Fallback frequency from the full-rate periodic zero-crossing tracker
-    /// (covers bass frequencies below YIN's `max_tau` floor).
-    pub(crate) fallback_hz: Option<f64>,
+/// Everything a display snapshot needs from a [`ScopeBuffer`] except its ring
+/// samples. Taken under the scope lock without reading the ring.
+pub(crate) struct ScopeSnapshotPlan {
+    /// The ring this plan reads: [`ScopeBuffer::ring_id`].
+    pub(crate) ring_id: u64,
+    pub(super) active_mode: ScopeActiveMode,
+    pub(super) req_window: usize,
+    /// Ring sequence of the first real sample in the window.
+    pub(super) start_seq: u64,
+    /// Real samples in the window (at most `req_window`).
+    pub(super) avail_samples: usize,
+    /// Uncaptured leading samples before `start_seq`: non-zero only in `ROLL`
+    /// while the ring holds fewer than `req_window` samples.
+    pub(super) pad_left: usize,
+    pub(super) use_envelope: bool,
+    /// The live envelope follower's `(min, max)`, reported in place of the
+    /// trace's when the capture is stale.
+    pub(super) stale_envelope: Option<(f32, f32)>,
+    /// Pitch inputs for a CV display trace, used when it swings enough.
+    pub(super) pitch: Option<PitchPlan>,
+    pub(super) sample_rate: f32,
+    /// Every stat but the ones the trace decides.
+    pub(super) stats: ScopeStats,
 }
 
-impl ScopeSnapshotWork {
-    /// Finish pitch estimation outside the scope lock and return the final
-    /// `(Float32Array, ScopeStats)` pair.
-    pub(crate) fn finish(mut self) -> (Float32Array, ScopeStats) {
-        if let Some(slice) = self.yin_slice.as_deref() {
-            let yin_hz = estimate_hz_yin(slice, self.sample_rate);
-            // YIN covers >= sample_rate / 512 (~94 Hz at 48 kHz) accurately and
-            // rejects noise; below that floor, fall back to the full-rate
-            // low-jitter periodic crossing tracker.
-            let bass_ceiling = (self.sample_rate as f64 / 400.0).max(120.0);
-            self.stats.detected_hz = yin_hz.or_else(|| {
-                self.fallback_hz
-                    .filter(|&hz| (20.0..=bass_ceiling).contains(&hz))
-            });
-        }
-        (self.data, self.stats)
-    }
+pub(super) struct PitchPlan {
+    /// Ring range `(start_seq, len)` fed to YIN.
+    pub(super) yin_range: Option<(u64, usize)>,
+    /// Frequency from the full-rate periodic zero-crossing tracker (covers
+    /// bass below YIN's `max_tau` floor).
+    pub(super) fallback_hz: Option<f64>,
 }
 
 impl ScopeBuffer {
@@ -70,24 +72,16 @@ impl ScopeBuffer {
         }
     }
 
-    /// Extract the display trace (at most `SCOPE_DISPLAY_POINTS` columns),
-    /// min/max envelope when decimated, voltage stats, and an optional
-    /// full-rate slice for off-lock YIN pitch estimation.
+    /// Plan this buffer's display snapshot without touching the ring.
     ///
     /// When the ring holds fewer samples than the requested timebase window,
-    /// the returned trace preserves the true horizontal scale and marks only
+    /// the trace keeps the true horizontal scale and marks only
     /// `[valid_start .. valid_end)` as populated (right-aligned in `ROLL`,
-    /// left-aligned at the trigger edge in `TRIG`/`SINGLE`) instead of
-    /// stretching partial data or drawing flat zero padding.
-    pub(crate) fn snapshot_work(&self) -> ScopeSnapshotWork {
+    /// left-aligned at the trigger edge in `TRIG`/`SINGLE`).
+    pub(crate) fn snapshot_plan(&self) -> ScopeSnapshotPlan {
         let active_mode = self.active_mode();
         let req_window = self.window_samples.max(16);
 
-        // Resolve the real samples available inside the `req_window` frame:
-        // - `start_seq`: ring sequence of the first real sample
-        // - `avail_samples`: how many real samples exist (<= req_window)
-        // - `pad_left`: uncaptured leading samples before `start_seq` (non-zero
-        //   only in `ROLL` when the ring has fewer than `req_window` samples)
         let (start_seq, avail_samples, pad_left, raw_trigger_offset) = match active_mode {
             ScopeActiveMode::Roll => {
                 let avail =
@@ -113,144 +107,16 @@ impl ScopeBuffer {
             ScopeActiveMode::Wait | ScopeActiveMode::Arm => (0, 0, 0, 0.0),
         };
 
-        let has_valid_trace = avail_samples > 0;
         let max_display = if self.raw_full_rate {
             SCOPE_RAW_MAX_POINTS
         } else {
             SCOPE_DISPLAY_POINTS
         };
         let use_envelope = req_window > max_display;
-        let (
-            data_vec,
-            env_min_vec,
-            env_max_vec,
-            trace_min,
-            trace_max,
-            display_samples,
-            valid_start,
-            valid_end,
-        ) = if !has_valid_trace {
-            let len = if use_envelope {
-                SCOPE_DISPLAY_POINTS
-            } else {
-                req_window
-            };
-            (vec![0.0f32; len], None, None, 0.0f32, 0.0f32, len, 0, 0)
-        } else if !use_envelope {
-            // Full-rate: one column per sample (<= 1024 samples).
-            let mut data = vec![0.0f32; req_window];
-            let (a, b) = self.ring_slices(start_seq, avail_samples);
-            data[pad_left..pad_left + a.len()].copy_from_slice(a);
-            if !b.is_empty() {
-                data[pad_left + a.len()..pad_left + avail_samples].copy_from_slice(b);
-            }
-            let mut lo = f32::MAX;
-            let mut hi = f32::MIN;
-            for &v in &data[pad_left..pad_left + avail_samples] {
-                if v.is_finite() {
-                    if v < lo {
-                        lo = v;
-                    }
-                    if v > hi {
-                        hi = v;
-                    }
-                }
-            }
-            if lo > hi {
-                lo = 0.0;
-                hi = 0.0;
-            }
-            (
-                data,
-                None,
-                None,
-                lo,
-                hi,
-                req_window,
-                pad_left,
-                pad_left + avail_samples,
-            )
+        let display_samples = if use_envelope {
+            SCOPE_DISPLAY_POINTS
         } else {
-            // Decimated envelope: partition `req_window` into 1024 exact
-            // min/max buckets; skip uncaptured regions outside
-            // `[pad_left .. pad_left + avail_samples)`.
-            let cols = SCOPE_DISPLAY_POINTS;
-            let mut data = vec![0.0f32; cols];
-            let mut min_b = vec![0.0f32; cols];
-            let mut max_b = vec![0.0f32; cols];
-            let mut global_lo = f32::MAX;
-            let mut global_hi = f32::MIN;
-            let is_roll = active_mode == ScopeActiveMode::Roll;
-            let real_lo = pad_left;
-            let real_hi = pad_left + avail_samples;
-            let mut v_start = cols;
-            let mut v_end = 0usize;
-
-            for col in 0..cols {
-                let b_start = (col * req_window) / cols;
-                let b_end = ((col + 1) * req_window) / cols;
-                let s_lo = b_start.max(real_lo);
-                let s_hi = b_end.min(real_hi);
-                if s_lo >= s_hi {
-                    continue;
-                }
-                if v_start == cols {
-                    v_start = col;
-                }
-                v_end = col + 1;
-                let mut lo = f32::MAX;
-                let mut hi = f32::MIN;
-                let mut rep = 0.0f32;
-                let mut rep_set = false;
-                for off in s_lo..s_hi {
-                    let seq = start_seq + (off - real_lo) as u64;
-                    let v = self.ring[(seq as usize) & SCOPE_RING_MASK];
-                    if !v.is_finite() {
-                        continue;
-                    }
-                    if !rep_set && !is_roll {
-                        rep = v;
-                        rep_set = true;
-                    }
-                    if is_roll {
-                        rep = v;
-                    }
-                    if v < lo {
-                        lo = v;
-                    }
-                    if v > hi {
-                        hi = v;
-                    }
-                }
-                if lo <= hi {
-                    data[col] = rep;
-                    min_b[col] = lo;
-                    max_b[col] = hi;
-                    if lo < global_lo {
-                        global_lo = lo;
-                    }
-                    if hi > global_hi {
-                        global_hi = hi;
-                    }
-                }
-            }
-            if v_start > v_end {
-                v_start = 0;
-            }
-            if global_lo > global_hi {
-                global_lo = 0.0;
-                global_hi = 0.0;
-            }
-            (
-                data,
-                Some(min_b),
-                Some(max_b),
-                global_lo,
-                global_hi,
-                cols,
-                v_start,
-                v_end,
-            )
+            req_window
         };
 
         let frame_s = self.effective_ms_per_frame() / 1000.0;
@@ -259,13 +125,8 @@ impl ScopeBuffer {
         // `Arm`, `Wait`, and stalled `Trig` report the live untriggered envelope.
         let capture_is_stale = matches!(active_mode, ScopeActiveMode::Wait | ScopeActiveMode::Arm)
             || (active_mode == ScopeActiveMode::Trig && self.samples_since_capture > stale_samples);
-
-        let (min, max) = if capture_is_stale && self.env_initialized {
-            (self.env_min, self.env_max)
-        } else {
-            (trace_min, trace_max)
-        };
-        let peak_to_peak = (max - min).max(0.0);
+        let stale_envelope =
+            (capture_is_stale && self.env_initialized).then_some((self.env_min, self.env_max));
 
         let trigger_level = if self.is_trigger_follower || self.trigger_mode.is_none() {
             None
@@ -273,38 +134,37 @@ impl ScopeBuffer {
             Some(self.trigger_level as f64)
         };
 
-        // Always feed YIN a full-rate slice from `ring` (at any timebase!):
-        // - Held `Single`: slice from the frozen capture so pitch stays frozen.
-        // - Live modes: slice the latest `YIN_SLICE_LEN` continuous samples.
-        let recent_cutoff = ((AUDIO_MAX_PERIOD_MS / 1000.0) * self.sample_rate) as u32;
-        let (yin_slice, fallback_hz) = if !self.raw_full_rate
-            && self.output_type == OutputType::Cv
-            && peak_to_peak >= MIN_ACTIVE_SPAN
-        {
-            let slice = if active_mode == ScopeActiveMode::Single && has_valid_trace {
-                let avail = self
-                    .completed_capture
-                    .filter(|&c| self.capture_valid(c))
-                    .map(|c| self.capture_available_samples(c))
-                    .unwrap_or(0);
-                let len = avail.min(YIN_SLICE_LEN);
-                (len >= 64).then(|| self.copy_ring_slice(start_seq, len))
-            } else {
-                let avail = self
-                    .total_written
-                    .saturating_sub(self.continuous_start)
-                    .min(SCOPE_RING_CAPACITY as u64) as usize;
-                let len = avail.min(YIN_SLICE_LEN);
-                (len >= 64).then(|| self.copy_ring_slice(self.total_written - len as u64, len))
-            };
-            let fb = (self.audio_streak >= 3 && self.samples_since_crossing <= recent_cutoff)
-                .then(|| self.periodic_median_period_samples())
-                .flatten()
-                .map(|p| (self.sample_rate / p) as f64);
-            (slice, fb)
-        } else {
-            (None, None)
-        };
+        // YIN always reads a full-rate slice of the ring, at any timebase: a
+        // held `Single` slices its frozen capture so the pitch stays frozen,
+        // live modes the latest `YIN_SLICE_LEN` continuous samples.
+        let pitch = (!self.raw_full_rate && self.output_type == OutputType::Cv).then(|| {
+            let (slice_start, avail) =
+                if active_mode == ScopeActiveMode::Single && avail_samples > 0 {
+                    let avail = self
+                        .completed_capture
+                        .filter(|&c| self.capture_valid(c))
+                        .map(|c| self.capture_available_samples(c))
+                        .unwrap_or(0);
+                    (start_seq, avail)
+                } else {
+                    let avail = self
+                        .total_written
+                        .saturating_sub(self.continuous_start)
+                        .min(SCOPE_RING_CAPACITY as u64) as usize;
+                    let len = avail.min(YIN_SLICE_LEN);
+                    (self.total_written - len as u64, avail)
+                };
+            let len = avail.min(YIN_SLICE_LEN);
+            let recent_cutoff = ((AUDIO_MAX_PERIOD_MS / 1000.0) * self.sample_rate) as u32;
+            PitchPlan {
+                yin_range: (len >= 64).then_some((slice_start, len)),
+                fallback_hz: (self.audio_streak >= 3
+                    && self.samples_since_crossing <= recent_cutoff)
+                    .then(|| self.periodic_median_period_samples())
+                    .flatten()
+                    .map(|p| (self.sample_rate / p) as f64),
+            }
+        });
 
         let trigger_offset = if active_mode == ScopeActiveMode::Roll {
             0.0
@@ -315,15 +175,15 @@ impl ScopeBuffer {
         };
 
         let stats = ScopeStats {
-            min: min as f64,
-            max: max as f64,
-            peak_to_peak: peak_to_peak as f64,
+            min: 0.0,
+            max: 0.0,
+            peak_to_peak: 0.0,
             written_samples: self.total_written as f64,
             trigger_offset,
             ms_per_frame: self.effective_ms_per_frame() as f64,
             display_samples: display_samples as u32,
-            valid_start: valid_start as u32,
-            valid_end: valid_end as u32,
+            valid_start: 0,
+            valid_end: 0,
             active_mode,
             trigger_level,
             detected_hz: None,
@@ -331,26 +191,38 @@ impl ScopeBuffer {
             bounds: self.bounds.map(|(lo, hi)| (lo as f64, hi as f64)),
             output_type: self.output_type,
             timebase_label: self.musical_division.map(|d| d.label().to_string()),
-            envelope_min: env_min_vec.map(Float32Array::new),
-            envelope_max: env_max_vec.map(Float32Array::new),
+            envelope_min: None,
+            envelope_max: None,
         };
 
-        ScopeSnapshotWork {
-            data: Float32Array::new(data_vec),
-            stats,
-            yin_slice,
+        ScopeSnapshotPlan {
+            ring_id: self.ring_id,
+            active_mode,
+            req_window,
+            start_seq,
+            avail_samples,
+            pad_left,
+            use_envelope,
+            stale_envelope,
+            pitch,
             sample_rate: self.sample_rate,
-            fallback_hz,
+            stats,
         }
+    }
+
+    /// Plan and render a snapshot straight from this buffer's own ring.
+    #[cfg(test)]
+    pub(crate) fn snapshot(&self) -> (Float32Array, ScopeStats) {
+        self.snapshot_plan().render(&self.ring)
     }
 
     #[cfg(test)]
     pub(crate) fn get_buffer(&self) -> Float32Array {
-        self.snapshot_work().data
+        self.snapshot().0
     }
 
     #[cfg(test)]
     pub(crate) fn compute_stats(&self) -> ScopeStats {
-        self.snapshot_work().finish().1
+        self.snapshot().1
     }
 }

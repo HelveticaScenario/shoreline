@@ -3,16 +3,18 @@
 //!
 //! The audio thread only appends raw full-rate samples and tracks trigger edges;
 //! display downsampling (exact min/max envelopes), statistics, and full-rate
-//! YIN pitch estimation happen on demand on the main thread outside the scope
-//! lock. Timebase changes and `SINGLE`/`HELD` zoom re-slice already-captured
+//! YIN pitch estimation happen on demand on the main thread, from a copy of
+//! the ring kept in step outside the scope lock. Timebase changes and `SINGLE`/`HELD` zoom re-slice already-captured
 //! full-rate history immediately without clearing or reallocating.
 
 mod analysis;
 mod auto_plan;
 mod auto_scale;
 mod buffer;
+mod mirror;
 mod pitch;
 mod push;
+mod render;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -21,7 +23,8 @@ mod trigger;
 #[cfg(test)]
 pub(crate) use auto_scale::auto_scale_group;
 pub(crate) use auto_scale::{apply_auto_scale_group, prepare_auto_scale_group};
-pub(crate) use snapshot::ScopeSnapshotWork;
+pub(crate) use mirror::ScopeMirrors;
+pub(crate) use snapshot::ScopeSnapshotPlan;
 pub(crate) use trigger::align_group_followers;
 
 use modular_core::types::{OutputType, ScopeMode};
@@ -151,6 +154,10 @@ pub(crate) struct ScopeBuffer {
     /// Full-rate ring buffer (`SCOPE_RING_CAPACITY` samples = 1 MiB), heap-allocated
     /// once on the main thread and swapped O(1) across patch updates.
     pub(crate) ring: Box<[f32]>,
+    /// Identity of `ring`'s contents: travels with the ring across history
+    /// transfers and changes whenever the ring restarts, so a main-thread copy
+    /// of it stays valid while this matches.
+    pub(crate) ring_id: u64,
     /// Monotonic count of samples written into `ring`. Sample `s` lives at
     /// `ring[(s as usize) & SCOPE_RING_MASK]`.
     pub(crate) total_written: u64,

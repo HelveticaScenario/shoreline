@@ -7,7 +7,7 @@ import {
     type ScopeViewState,
     createViewState,
     optimisticActiveMode,
-    sameScopeViewConfig,
+    stateFollowsView,
 } from './scopeViewState';
 
 /**
@@ -26,7 +26,10 @@ export class ScopeViewRegistry {
     /** Latest engine buffer keys seen for each pane, used for IPC actions. */
     readonly lastBufferKeys = new Map<string, ScopeBufferKey[]>();
 
-    /** Take the running patch's scope views, resetting state for changed/removed ones. */
+    /**
+     * Take the running patch's scope views, resetting the state of removed
+     * ones and of any whose state no longer matches the code that ran.
+     */
     setViews(views: ScopeView[]): void {
         const liveScopeKeys = new Set<string>();
         for (const view of views) {
@@ -34,20 +37,18 @@ export class ScopeViewRegistry {
                 continue;
             }
             liveScopeKeys.add(view.key);
-            const prevView = this.scopeViews.get(view.key);
             this.scopeViews.set(view.key, view);
-            if (prevView && !sameScopeViewConfig(prevView, view)) {
-                const prevState = this.viewStates.get(view.key);
-                if (prevState) {
-                    prevState.controlGen++;
-                }
-                if (this.siblingPanes(view.key).length > 0) {
-                    const nextState = createViewState(view, prevState);
-                    this.viewStates.set(view.key, nextState);
-                    this.syncViewChrome(view.key, nextState);
-                } else {
-                    this.viewStates.delete(view.key);
-                }
+            const prevState = this.viewStates.get(view.key);
+            if (!prevState || stateFollowsView(prevState, view)) {
+                continue;
+            }
+            prevState.controlGen++;
+            if (this.siblingPanes(view.key).length > 0) {
+                const nextState = createViewState(view, prevState);
+                this.viewStates.set(view.key, nextState);
+                this.resetViewChrome(view, nextState);
+            } else {
+                this.viewStates.delete(view.key);
             }
         }
         for (const key of Array.from(this.scopeViews.keys())) {
@@ -121,6 +122,23 @@ export class ScopeViewRegistry {
             );
         }
         this.syncTriggerRoles(viewKey);
+    }
+
+    /** Rebuild every mounted chrome of `view` from its config, then from `state`. */
+    private resetViewChrome(
+        view: ScopeView & OscilloscopeView,
+        state: ScopeViewState,
+    ): void {
+        const rangeExplicit = Boolean(view.rangeExplicit);
+        state.groupBar?.resetScale(view.timebase, view.range, rangeExplicit);
+        for (const [, rec] of this.siblingPanes(view.key)) {
+            scopeChromeOf(rec.canvas)?.resetScale(
+                view.timebase,
+                view.range,
+                rangeExplicit,
+            );
+        }
+        this.syncViewChrome(view.key, state);
     }
 
     writeConfig(viewKey: string, patch: ScopeConfigPatch): void {

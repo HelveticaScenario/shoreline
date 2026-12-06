@@ -11,7 +11,7 @@ fn roll_trace_ends_with_newest_written_sample_and_reports_written_samples() {
     for _ in 0..second_n {
         scope.push(-1.0);
     }
-    let (buf, stats) = scope.snapshot_work().finish();
+    let (buf, stats) = scope.snapshot();
     assert_eq!(stats.written_samples, (first_n + second_n) as f64);
     assert!((buf[buf.len() - 1] - (-1.0)).abs() < 1e-4);
 }
@@ -50,7 +50,7 @@ fn retroactive_timebase_zoom_in_roll_mode_needs_no_refill() {
 
     // Immediately zoom to 10 ms without pushing a single extra sample!
     scope.set_timebase_override(Some(10.0), None);
-    let (zoom_buf, zoom_stats) = scope.snapshot_work().finish();
+    let (zoom_buf, zoom_stats) = scope.snapshot();
     assert!((zoom_stats.ms_per_frame - 10.0).abs() < 0.1);
     assert!(zoom_stats.envelope_max.is_none());
     assert_eq!(zoom_buf.len(), 480);
@@ -132,4 +132,31 @@ fn partial_buffer_reports_valid_column_span_without_stretching_or_zero_padding()
     assert_eq!(wait_stats.active_mode, ScopeActiveMode::Wait);
     assert_eq!(wait_stats.valid_start, 0);
     assert_eq!(wait_stats.valid_end, 0);
+}
+
+#[test]
+fn timebases_longer_than_the_ring_fill_the_whole_trace() {
+    // A 1-bar gate scope at 120 BPM spans 384,000 samples at 192 kHz, more
+    // than the ring holds: the window is the ring, and a full ring fills it.
+    let sr = 192_000.0;
+    let mut scope = ScopeBuffer::new_with_options(0, None, None, OutputType::Gate, sr);
+    scope.set_transport(120.0, 4);
+    for n in 0..SCOPE_RING_CAPACITY + 1000 {
+        scope.push(if n % 2 == 0 { 5.0 } else { 0.0 });
+    }
+    let stats = scope.compute_stats();
+    let ring_ms = SCOPE_RING_CAPACITY as f64 / sr as f64 * 1000.0;
+    assert!((stats.ms_per_frame - ring_ms).abs() < 0.01);
+    assert_eq!(stats.valid_start, 0);
+    assert_eq!(stats.valid_end, stats.display_samples);
+
+    // The longest manual timebase at 48 kHz is capped the same way.
+    let mut manual = ScopeBuffer::new_with_options(10_000, None, None, OutputType::Cv, SR);
+    for _ in 0..SCOPE_RING_CAPACITY {
+        manual.push(1.0);
+    }
+    let stats = manual.compute_stats();
+    assert!((stats.ms_per_frame - SCOPE_RING_CAPACITY as f64 / SR as f64 * 1000.0).abs() < 0.01);
+    assert_eq!(stats.valid_start, 0);
+    assert_eq!(stats.valid_end, stats.display_samples);
 }

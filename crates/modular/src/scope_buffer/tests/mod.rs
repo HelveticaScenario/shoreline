@@ -1,4 +1,5 @@
 mod auto_scale;
+mod mirror;
 mod timebase;
 mod trigger;
 
