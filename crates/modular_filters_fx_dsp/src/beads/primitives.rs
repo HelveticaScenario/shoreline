@@ -120,22 +120,27 @@ impl Ramp {
 /// leaves above it, and a two-stage release set by `decay` (a per-sample
 /// coefficient).
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Limiter {
+pub struct Limiter {
     peak: f32,
     peak_lp: f32,
     decay: f32,
 }
 
 impl Limiter {
-    pub(super) fn init(&mut self, decay: f32) {
+    pub fn init(&mut self, decay: f32) {
         self.peak = 0.5;
         self.peak_lp = 0.5;
         self.decay = decay;
     }
 
+    /// Change the release without disturbing the tracked peak.
+    pub fn set_decay(&mut self, decay: f32) {
+        self.decay = decay;
+    }
+
     /// Track the peak `level` of one sample and return the gain to apply.
     #[inline]
-    fn gain(&mut self, level: f32) -> f32 {
+    pub fn gain(&mut self, level: f32) -> f32 {
         slope(&mut self.peak, level, 1.0, self.decay);
         let peak = self.peak;
         slope(&mut self.peak_lp, peak, 1.0, self.decay);
