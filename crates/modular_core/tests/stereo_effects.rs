@@ -15,8 +15,8 @@ const EFFECTS: &[&str] = &[
     "$dattorro",
     "$plate",
     "$hall",
-    "$spectralReverb.wash",
-    "$spectralReverb.echo",
+    "$spectralWash",
+    "$spectralEcho",
     "$reverb",
     "$mi.chorus",
 ];
@@ -24,8 +24,8 @@ const EFFECTS: &[&str] = &[
 /// The effects whose tank keeps each side of the input apart.
 const SIDED: &[&str] = &[
     "$hall",
-    "$spectralReverb.wash",
-    "$spectralReverb.echo",
+    "$spectralWash",
+    "$spectralEcho",
     "$reverb",
     "$mi.chorus",
 ];

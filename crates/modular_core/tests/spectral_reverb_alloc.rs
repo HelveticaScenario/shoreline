@@ -58,7 +58,7 @@ fn allocations(effect: &str, mut params: Value) -> usize {
 
 #[test]
 fn the_spectral_reverbs_render_without_allocating() {
-    for effect in ["$spectralReverb.wash", "$spectralReverb.echo"] {
+    for effect in ["$spectralWash", "$spectralEcho"] {
         let steady = json!({ "blur": 2.0, "shimmer": 1.0 });
         assert_eq!(allocations(effect, steady), 0, "{effect}");
         // A moving decay rebuilds the per-bin tables on every frame.

@@ -72,7 +72,7 @@ fn render(effect: &str, update: bool) -> Vec<f32> {
 
 #[test]
 fn patch_updates_leave_the_tail_untouched() {
-    for effect in ["$spectralReverb.wash", "$spectralReverb.echo"] {
+    for effect in ["$spectralWash", "$spectralEcho"] {
         let steady = render(effect, false);
         assert!(steady.iter().any(|&s| s != 0.0), "{effect} should sound");
         assert!(render(effect, true) == steady, "{effect}");

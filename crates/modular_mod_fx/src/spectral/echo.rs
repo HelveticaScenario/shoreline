@@ -1,4 +1,4 @@
-//! `$spectralReverb.echo`: every frequency bin feeds back through its own
+//! `$spectralEcho`: every frequency bin feeds back through its own
 //! delay of whole frames with its phase kept, so the tail is a cloud of
 //! echoes that repeat at a different time for each pitch.
 
@@ -285,7 +285,7 @@ const SPECTRAL_ECHO_DOCS: ModuleDocs = ModuleDocs {
                 const notes = $`c5 g4 eb5 ~`
                 melody: $sine(notes)
                   .amp($perc(notes, { decay: 0.15 }))
-                  .spectralReverb.echo({ decay: 4, size: 3.5 }).wet(3)
+                  .spectralEcho({ decay: 4, size: 3.5 }).wet(3)
             "#,
         },
         DocExample {
@@ -294,7 +294,7 @@ const SPECTRAL_ECHO_DOCS: ModuleDocs = ModuleDocs {
                 const notes = $`c4 ~ ~ eb4 ~ ~ g4 ~`
                 melody: $saw(notes)
                   .amp($perc(notes, { decay: 0.3 }))
-                  .spectralReverb.echo({
+                  .spectralEcho({
                     decay: 3.5,
                     blur: 2,
                     shimmer: 2,
@@ -305,7 +305,7 @@ const SPECTRAL_ECHO_DOCS: ModuleDocs = ModuleDocs {
 };
 
 #[module(
-    name = "$spectralReverb.echo", stereo = stereo,
+    name = "$spectralEcho", stereo = stereo,
     docs = SPECTRAL_ECHO_DOCS,
     lanes = 1,
     has_init,
