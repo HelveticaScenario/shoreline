@@ -89,9 +89,10 @@ interface BaseCollection extends ModuleChain {}`,
 
   /**
    * Draw the notes this signal plays as a piano roll under the call, with
-   * the chords it plays named. A pattern's roll scrolls with the playhead in
-   * the middle, the notes to come included; any other signal's scrolls
-   * through the last \`history\` bars.
+   * the chords it plays named. A pattern's roll scrolls \`history\` bars wide
+   * (default: one repeat up to 32 bars, else 8) with the playhead in the
+   * middle, the notes to come included; any other signal's scrolls through
+   * the last \`history\` bars (8 by default).
    *
    * Options:
 ${renderOptionsJsDocList(PIANOROLL_OPTIONS)}

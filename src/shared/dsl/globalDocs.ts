@@ -262,14 +262,11 @@ export const GLOBALS: FunctionDoc[] = [
         returns: { description: 'The pattern' },
     },
     {
-        declarations: [
-            '$arrange(...sections: [number, ScalePattern][]): ScalePattern',
-            '$arrange(...sections: [number, Pattern][]): Pattern',
-        ],
+        declarations: ['$arrange(...sections: [number, Pattern][]): Pattern'],
         docs: {
             categories: ['sequencer'],
             description:
-                'Plays patterns back to back, each `[cycles, pattern]` section for its number of cycles, looping over their total. Each scale section keeps its own scale, so an arrangement can change key, and `.trans` moves each section within its scale.',
+                'Plays patterns back to back, each `[cycles, pattern]` section for its number of cycles, looping over their total. Each scale section keeps its own scale, so an arrangement can change key; `.trans` moves each section within its scale when every section is scaled, or by semitones otherwise.',
             examples: [
                 {
                     code: "melody: $arrange(\n  [4, $`0 2 4 7`.scale('c(major)')],\n  [2, $`0 2 4`.scale('a(min)')],\n)\n  .trans('<0 1>')\n  .saw()",
@@ -291,8 +288,7 @@ export const GLOBALS: FunctionDoc[] = [
         },
         params: { sections: '`[cycles, pattern]` sections, in play order' },
         returns: {
-            description:
-                'The arrangement, a scale pattern when every section is one',
+            description: 'The arrangement',
         },
     },
     {

@@ -80,6 +80,7 @@ describe('before a run', () => {
         const hinted = [
             `$('0 2').scale('c(maj)')`,
             `$('0 2').scale('c(maj)').trans('1')`,
+            `$('c e').trans('7')`,
             `$arrange([2, $('c')], [1, $('e')])`,
             `$('c e').fast(2)`,
             `$('c e').slow(2)`,

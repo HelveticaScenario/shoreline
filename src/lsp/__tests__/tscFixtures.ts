@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { onTestFinished, vi } from 'vitest';
+import { onTestFinished, test, vi } from 'vitest';
 import type { TypeCheckerState } from '../../shared/languageTooling';
 import { SessionDirectory } from '../sessionDir';
 import { TscBridge, type TscBridgeOptions } from '../tscBridge';
@@ -62,6 +62,12 @@ export function openBridge(options?: Partial<TscBridgeOptions>): BridgeFixture {
     onTestFinished(() => fixture.dispose());
     return fixture;
 }
+
+/**
+ * A test that runs a stand-in tsc or freezes tsc. Neither works on Windows:
+ * the stand-in is a shell script, and Windows has no SIGSTOP.
+ */
+export const posixTest = test.skipIf(process.platform === 'win32');
 
 /** A program standing in for tsc: `body` runs with its helpers in scope. */
 export function fakeTsc(body: string): {

@@ -1,3 +1,0 @@
-kind: Improved
-body: The EQ and keyframe editors' keys (Delete to remove the selected point, Escape to deselect, and ? for the keyframe shortcuts), and Escape to close a panel or dialog, can be changed in `keybindings.json`, and the keyframe help shows your shortcuts.
-time: 2026-12-04T13:03:59.170519-05:00
