@@ -342,6 +342,7 @@ impl SharedWavetable {
     }
 }
 
+#[cfg(test)]
 impl From<PreparedWavetable> for SharedWavetable {
     fn from(table: PreparedWavetable) -> Self {
         Self(Arc::new(table))
