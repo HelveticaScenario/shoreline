@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`$scopeXY` holds a still drawing steady: its picture no longer smears or jumps every so often while a patch plays, because both sides of the signal now always draw the same moment.'
-time: 2026-11-28T05:45:42.197849-05:00

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.1 — December 6, 2026
+
+### New
+
+- New experimental `$svg` traces an SVG line drawing as a phase runs from 0 to 1, as a stereo signal with left–right on the left side and up–down on the right: `$scopeXY($svg('builtin/drawings/plover.svg', $ramp('20hz')))` draws it, fitting the SVG's `viewBox` (or drawn bounds without one) with the same `fit` rules as `$v.video` (`'cover'` by default on `$scopeXY`). A drawing with several top-level groups (an editor's layers) is an animation, one frame per group, played by `frame` in seconds at the file's `data-fps` (one frame a second without it), and a file may be up to 64 MB; `switch` picks whether a new frame waits for the pen to finish its pass (`'wrap'`, the default) or cuts in at once (`'now'`), and `blend: true` morphs smoothly between neighbouring frames. Try `$svg('builtin/drawings/shapes.svg', $ramp('50hz'), { frame: $ramp('0.25hz').range(0, 4), blend: true })`. SVG files in your workspace show up in the file explorer and path completion, and the bundled drawings are listed on the Built-ins page.
+- Right-click a picture or a video in the file explorer and choose **Trace to SVG...** to trace it into a line drawing: tune the tracing while you watch it as the scope will draw it, then save an SVG that `$svg` draws on `$scopeXY`. A video is sampled at the frame rate you choose, between the start and end you set, into one frame per sample, and the snippet the tool offers plays it at normal speed with `frame`. The strokes are saved in the order the pen draws them, so the jumps between them stay short, and each video frame keeps the pen route of the frame before, so the drawing holds steady on the scope while the picture does. The tool is experimental.
+
+### Improved
+
+- `$scopeXY` takes `fit`, matching `$v.video`: `'contain'` keeps the scope's shape inside the frame, `'cover'` fills the frame and crops the overflow, and `'stretch'` (the default) fills it whatever its shape, as `$scopeXY($stereo($sine('c3'), $sine('g3')), { fit: 'contain' })` shows.
+
+### Fixed
+
+- `$scopeXY` no longer scrambles its picture after a patch update changes only one side of its signal, such as adding `.gain()` to just the right side of `$stereo(x, y)`.
+- `$scopeXY` holds a still drawing steady: its picture no longer smears or jumps every so often while a patch plays, because both sides of the signal now always draw the same moment.
+
 ## v0.8.0 — December 6, 2026
 
 ### Breaking
