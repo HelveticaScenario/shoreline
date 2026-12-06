@@ -8,22 +8,17 @@ use rustfft::num_complex::Complex;
 use schemars::JsonSchema;
 
 use super::stft::Stft;
-use super::{damped_seconds, decay_gain, decay_seconds, shimmer_ratio_per_second};
+use super::{damped_seconds, decay_gain, decay_seconds, input_gain, shimmer_ratio_per_second};
 use modular_dsp_common::utils::rng::{LcgRng, seed_base};
 use modular_dsp_common::utils::{SchmittTrigger, sanitize, sin_turns};
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
 use modular_runtime::poly::{LaneSum, LaneSumExt, PairSignal, PolyOutput};
 use modular_runtime::reference_category::ReferenceCategory;
 
-/// Power gain on what each bin receives. Random phases add the overlapping
-/// frames in power and turn any input into noise whose peaks stand about
-/// twice as far above its level as a sine's, so this brings a held note's
-/// peaks back near its own at the default decay.
-const OUTPUT_POWER: f32 = 0.45;
-/// Share of a held note's build-up taken back, in decibels: enough that a
-/// long decay lifts a held note only a few decibels, while a short note
-/// still rings out in a long tail.
-const BUILD_UP_SHARE: f32 = 0.75;
+/// Power gain that brings a held sine back out at its input level when the
+/// build-up is fully compensated: random phases add the overlapping frames
+/// in power, not in amplitude.
+const OUTPUT_POWER: f32 = 4.0;
 /// Share of a bin's power that `blur` moves to its neighbours per frame at
 /// full setting.
 const MAX_BLUR_SHARE: f32 = 0.5;
@@ -158,7 +153,7 @@ impl WashTables {
             let freq = k.max(1) as f32 * bin_hz;
             let gain = decay_gain(hop_seconds, damped_seconds(seconds, freq, controls.damping));
             *kept = gain * gain;
-            *received = OUTPUT_POWER * (1.0 - *kept).max(0.0).powf(BUILD_UP_SHARE);
+            *received = OUTPUT_POWER * input_gain(*kept);
         }
     }
 }
@@ -418,15 +413,17 @@ mod tests {
     }
 
     #[test]
-    fn a_held_note_sounds_on_both_sides() {
+    fn a_held_note_comes_back_near_its_level_on_both_sides() {
         let mut module = wash(Knobs {
             decay: Some(1.0),
             ..Default::default()
         });
         let (left, right) = run(&mut module, 96_000, tone, None);
         let (l, r) = (rms(&left[48_000..]), rms(&right[48_000..]));
-        assert!(l > 0.1, "left rms {l}");
-        assert!(r > 0.1, "right rms {r}");
+        // A 1 V sine is 0.707 V rms, and decay 1 leaves about 2 dB of
+        // build-up.
+        assert!((0.6..1.2).contains(&l), "left rms {l}");
+        assert!((0.6..1.2).contains(&r), "right rms {r}");
         assert!(left[48_000..] != right[48_000..], "sides should differ");
     }
 
@@ -604,25 +601,6 @@ mod tests {
             assert!(
                 seconds.iter().all(|&level| level <= seconds[0] * 1.1),
                 "shimmer {shimmer}: {seconds:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_held_note_comes_back_near_its_own_peaks() {
-        let saw = |n: usize| (n as f32 * 110.0 / SAMPLE_RATE).fract() * 2.0 - 1.0;
-        for decay in [0.0, 2.5, 5.0] {
-            let mut module = wash(Knobs {
-                decay: Some(decay),
-                ..Default::default()
-            });
-            let (left, _) = run(&mut module, 480_000, saw, None);
-            let tail = &left[240_000..];
-            let swing = tail.iter().copied().fold(f32::MIN, f32::max)
-                - tail.iter().copied().fold(f32::MAX, f32::min);
-            assert!(
-                (1.2..=2.8).contains(&swing),
-                "decay {decay}: a 2 V swing came back as {swing}"
             );
         }
     }
