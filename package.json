@@ -94,7 +94,7 @@
         "knip": "6.1.1",
         "lint-staged": "^17.6.2",
         "oxlint": "1.58.0",
-        "oxlint-tsgolint": "0.19.0",
+        "oxlint-tsgolint": "7.0.2009",
         "peggy": "5.1.0",
         "remark-gfm": "^4.0.1",
         "tsx": "^4.23.15",
