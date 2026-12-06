@@ -109,6 +109,10 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$sampler" => {
             json!({ "wav": { "type": "wav_ref", "path": "test", "channels": 1 }, "gate": 0.0 })
         }
+        "$svg" => json!({
+            "file": { "type": "drawing_ref", "path": "test.svg" },
+            "phase": 0.0
+        }),
         "$wavetable" => {
             json!({ "wav": { "type": "wav_ref", "path": "test", "channels": 1 }, "pitch": 0.0 })
         }
