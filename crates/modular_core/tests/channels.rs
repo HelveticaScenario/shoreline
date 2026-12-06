@@ -581,6 +581,7 @@ const PER_SIDE: &[(&str, &[&str])] = &[
     ),
     ("$dattorro", &["input"]),
     ("$plate", &["input"]),
+    ("$convolve", &["input"]),
     ("$hall", &["input"]),
     ("$reverb", &["input"]),
     ("$mi.chorus", &["input"]),
