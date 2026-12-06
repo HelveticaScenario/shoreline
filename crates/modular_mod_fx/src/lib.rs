@@ -18,6 +18,7 @@ pub mod beads;
 pub mod cheby;
 pub mod convolve;
 pub mod dattorro;
+mod fft;
 pub mod filterdc;
 pub mod fold;
 pub mod hall;

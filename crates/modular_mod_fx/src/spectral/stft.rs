@@ -2,47 +2,12 @@
 //! call: every hop a side's last frame is windowed, transformed, handed to
 //! the caller as a spectrum to rewrite, and overlap-added back.
 
-use std::sync::{Arc, Mutex};
-
 use rustfft::num_complex::Complex;
-use rustfft::{Fft, FftPlanner};
+
+use crate::fft::{FftPair, fft_pair};
 
 /// Frames overlap by this factor: the hop is `size / OVERLAP`.
 const OVERLAP: usize = 4;
-
-/// Plans and window for one frame size.
-struct Shared {
-    size: usize,
-    forward: Arc<dyn Fft<f32>>,
-    inverse: Arc<dyn Fft<f32>>,
-    /// Square root of a periodic Hann window, applied before the forward
-    /// transform and again after the inverse.
-    window: Box<[f32]>,
-    /// Undoes the unnormalised inverse and the summed squared windows.
-    norm: f32,
-}
-
-/// The plans for `size`, built once and shared by every instance. The cache
-/// keeps a reference forever, so dropping an [`Stft`] never frees them.
-fn shared_for(size: usize) -> Arc<Shared> {
-    static CACHE: Mutex<Vec<Arc<Shared>>> = Mutex::new(Vec::new());
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(shared) = cache.iter().find(|s| s.size == size) {
-        return shared.clone();
-    }
-    let mut planner = FftPlanner::<f32>::new();
-    let shared = Arc::new(Shared {
-        size,
-        forward: planner.plan_fft_forward(size),
-        inverse: planner.plan_fft_inverse(size),
-        window: (0..size)
-            .map(|i| (std::f32::consts::PI * i as f32 / size as f32).sin())
-            .collect(),
-        norm: 1.0 / (size as f32 * (OVERLAP / 2) as f32),
-    });
-    cache.push(shared.clone());
-    shared
-}
 
 /// Frame size for an engine rate: about 85 ms, so the frequency resolution
 /// and the latency stay close across rates.
@@ -70,7 +35,12 @@ struct Side {
 /// Empty until [`Stft::allocate`]; an empty transform outputs silence.
 #[derive(Default)]
 pub(super) struct Stft {
-    shared: Option<Arc<Shared>>,
+    plans: Option<FftPair>,
+    /// Square root of a periodic Hann window, applied before the forward
+    /// transform and again after the inverse.
+    window: Box<[f32]>,
+    /// Undoes the unnormalised inverse and the summed squared windows.
+    norm: f32,
     sides: [Side; 2],
     frame: Vec<Complex<f32>>,
     scratch: Vec<Complex<f32>>,
@@ -80,14 +50,14 @@ impl Stft {
     /// Size every buffer for `sample_rate`. Main thread only.
     pub(super) fn allocate(&mut self, sample_rate: f32) {
         let size = frame_size(sample_rate);
-        let shared = shared_for(size);
+        let plans = fft_pair(size);
         let hop = size / OVERLAP;
-        let scratch = shared
-            .forward
-            .get_inplace_scratch_len()
-            .max(shared.inverse.get_inplace_scratch_len());
         self.frame = vec![Complex::default(); size];
-        self.scratch = vec![Complex::default(); scratch];
+        self.scratch = vec![Complex::default(); plans.scratch_len()];
+        self.window = (0..size)
+            .map(|i| (std::f32::consts::PI * i as f32 / size as f32).sin())
+            .collect();
+        self.norm = 1.0 / (size as f32 * (OVERLAP / 2) as f32);
         for (i, side) in self.sides.iter_mut().enumerate() {
             side.input = vec![0.0; size];
             side.output = vec![0.0; size];
@@ -96,7 +66,7 @@ impl Stft {
             // both.
             side.countdown = hop + i * hop / 2;
         }
-        self.shared = Some(shared);
+        self.plans = Some(plans);
     }
 
     /// Samples in a frame, which is also the latency in samples.
@@ -125,15 +95,17 @@ impl Stft {
         rewrite: impl FnOnce(&mut [Complex<f32>]),
     ) -> f32 {
         let Self {
-            shared,
+            plans,
+            window,
+            norm,
             sides,
             frame,
             scratch,
         } = self;
-        let Some(shared) = shared else {
+        let Some(plans) = plans else {
             return 0.0;
         };
-        let size = shared.size;
+        let size = frame.len();
         let side = &mut sides[side];
 
         side.input[side.pos] = x;
@@ -148,27 +120,27 @@ impl Stft {
             for ((bin, x), w) in frame
                 .iter_mut()
                 .zip(oldest.iter().chain(newest))
-                .zip(shared.window.iter())
+                .zip(window.iter())
             {
                 *bin = Complex::new(x * w, 0.0);
             }
-            shared.forward.process_with_scratch(frame, scratch);
+            plans.forward.process_with_scratch(frame, scratch);
 
             let half = size / 2;
             rewrite(&mut frame[..=half]);
             for k in 1..half {
                 frame[size - k] = frame[k].conj();
             }
-            shared.inverse.process_with_scratch(frame, scratch);
+            plans.inverse.process_with_scratch(frame, scratch);
 
             let (head, tail) = side.output.split_at_mut(side.pos);
             for ((out, bin), w) in tail
                 .iter_mut()
                 .chain(head)
                 .zip(frame.iter())
-                .zip(shared.window.iter())
+                .zip(window.iter())
             {
-                *out += bin.re * w * shared.norm;
+                *out += bin.re * w * *norm;
             }
         }
         out
