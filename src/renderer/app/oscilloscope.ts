@@ -1,45 +1,4 @@
-import type {
-    ScopeActiveMode,
-    ScopeBufferKey,
-    ScopeLane,
-    ScopeMode,
-} from '@modular/core';
-
-function formatTriggerSource(src?: ScopeLane): string {
-    return src
-        ? `:trigsrc=${src.moduleId}:${src.portName}:${src.lane}:${src.side ?? 0}`
-        : '';
-}
-
-export const scopeBufferKeyToString = (key: ScopeBufferKey): string => {
-    const trigger = key.triggerThreshold
-        ? `${key.triggerThreshold[0]}:${key.triggerThreshold[1]}`
-        : 'none';
-    const div = key.timebaseDivision ? `:div=${key.timebaseDivision}` : '';
-    const trigSrc = formatTriggerSource(key.triggerSource);
-    const headless = key.headless ? ':headless' : '';
-    return `:module:${key.moduleId}:${key.portName}:${key.lane}:${key.side ?? 0}:${key.msPerFrame}:${trigger}${div}${trigSrc}${headless}`;
-};
-
-export const scopeBufferKeyFromLane = (
-    lane: ScopeLane,
-    msPerFrame: number,
-    triggerThreshold?: [number, ScopeMode],
-    triggerSource?: ScopeLane,
-    timebaseDivision?: string,
-    headless?: boolean,
-): string =>
-    scopeBufferKeyToString({
-        headless: headless ? true : undefined,
-        lane: lane.lane,
-        moduleId: lane.moduleId,
-        msPerFrame,
-        portName: lane.portName,
-        side: lane.side,
-        timebaseDivision,
-        triggerSource,
-        triggerThreshold,
-    });
+import type { ScopeStats } from '@modular/core';
 
 export interface ScopeColors {
     bg: string;
@@ -51,10 +10,10 @@ export interface ScopeColors {
 export function readScopeColors(): ScopeColors {
     const styles = getComputedStyle(document.documentElement);
     return {
+        accent: styles.getPropertyValue('--accent-primary').trim() || '#4ec9b0',
         bg: styles.getPropertyValue('--bg-primary').trim() || '#0a0a0a',
         border: styles.getPropertyValue('--border-subtle').trim() || '#222222',
         muted: styles.getPropertyValue('--text-muted').trim() || '#555555',
-        accent: styles.getPropertyValue('--accent-primary').trim() || '#4ec9b0',
     };
 }
 
@@ -73,30 +32,28 @@ const TRIGGER_LINE_COLOR = '#e5b567';
 /** Vertical padding (CSS px) shared between the canvas plot and the left HTML voltage gutter. */
 export const SCOPE_PLOT_PAD_Y_CSS = 6;
 
+/** Map a voltage `v` to its Y coordinate within `[padY .. height - padY]`. */
+export function voltageToPlotY(
+    volts: number,
+    minV: number,
+    maxV: number,
+    height: number,
+    padY = SCOPE_PLOT_PAD_Y_CSS,
+): number {
+    const plotH = Math.max(1, height - 2 * padY);
+    const span = Math.max(1e-6, maxV - minV);
+    return padY + plotH * (1 - (volts - minV) / span);
+}
+
+export interface ScopeTraceLane {
+    data: Float32Array;
+    stats: ScopeStats;
+}
+
 export interface ScopeDrawOptions {
     range: [number, number];
     colors: ScopeColors;
-    stats: {
-        min: number;
-        max: number;
-        peakToPeak: number;
-        /** Per lane, in display columns: see `ScopeStats.triggerOffset`. */
-        triggerOffset: number[];
-        /** Per lane, how many display columns span the plot (up to 1024). */
-        displaySamples?: number[];
-        /** Per lane inclusive start column of populated samples (`0..=displaySamples`). */
-        validStart?: number[];
-        /** Per lane exclusive end column of populated samples (`validStart..=displaySamples`). */
-        validEnd?: number[];
-        /** Per lane active acquisition mode (`trig` | `roll` | `wait` | `arm` | `single`). */
-        activeMode?: ScopeActiveMode[];
-        /** Active trigger threshold in volts when triggered. */
-        triggerLevel?: number | null;
-        /** Per-lane decimated min envelope when `window_samples > display_samples`. */
-        envelopeMin?: (Float32Array | undefined)[];
-        /** Per-lane decimated max envelope when `window_samples > display_samples`. */
-        envelopeMax?: (Float32Array | undefined)[];
-    };
+    triggerLevel?: number | null;
 }
 
 function laneColor(laneIndex: number, accent: string): string {
@@ -107,7 +64,7 @@ function laneColor(laneIndex: number, accent: string): string {
 }
 
 export const drawOscilloscope = (
-    lanes: Float32Array[],
+    lanes: ReadonlyArray<ScopeTraceLane>,
     canvas: HTMLCanvasElement,
     options: ScopeDrawOptions,
 ) => {
@@ -116,7 +73,7 @@ export const drawOscilloscope = (
         return;
     }
 
-    const { range = [-5, 5], stats, colors } = options;
+    const { range = [-5, 5], colors, triggerLevel } = options;
     const [minVoltage, maxVoltage] = range;
     const w = canvas.width;
     const h = canvas.height;
@@ -124,14 +81,9 @@ export const drawOscilloscope = (
         return;
     }
 
-    const bgColor = colors.bg;
-    const borderColor = colors.border;
-    const mutedColor = colors.muted;
-    const accentColor = colors.accent;
-
     // Semi-transparent fill so the video backdrop reads through.
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = bgColor;
+    ctx.fillStyle = colors.bg;
     ctx.globalAlpha = 0.65;
     ctx.fillRect(0, 0, w, h);
     ctx.globalAlpha = 1;
@@ -140,18 +92,19 @@ export const drawOscilloscope = (
     const padY = SCOPE_PLOT_PAD_Y_CSS * dpr;
     const plotTop = padY;
     const plotBottom = h - padY;
-    const plotHeight = Math.max(1, plotBottom - plotTop);
 
-    const voltageRange = Math.max(1e-6, maxVoltage - minVoltage);
-    const pixelsPerVolt = plotHeight / voltageRange;
-    const voltageToY = (v: number): number => {
-        const clamped = Math.max(minVoltage, Math.min(maxVoltage, v));
-        return plotBottom - (clamped - minVoltage) * pixelsPerVolt;
-    };
+    const voltageToY = (v: number): number =>
+        voltageToPlotY(
+            Math.max(minVoltage, Math.min(maxVoltage, v)),
+            minVoltage,
+            maxVoltage,
+            h,
+            padY,
+        );
     const zeroY = voltageToY(0);
 
     // Draw reference lines
-    ctx.strokeStyle = borderColor;
+    ctx.strokeStyle = colors.border;
     ctx.lineWidth = Math.max(1, Math.round(dpr));
     ctx.setLineDash([]);
 
@@ -180,15 +133,14 @@ export const drawOscilloscope = (
     ctx.setLineDash([]);
 
     // Trigger level marker line
-    const trigLevel = stats.triggerLevel;
     if (
-        trigLevel !== undefined &&
-        trigLevel !== null &&
-        Number.isFinite(trigLevel) &&
-        trigLevel >= minVoltage &&
-        trigLevel <= maxVoltage
+        triggerLevel !== undefined &&
+        triggerLevel !== null &&
+        Number.isFinite(triggerLevel) &&
+        triggerLevel >= minVoltage &&
+        triggerLevel <= maxVoltage
     ) {
-        const trigY = voltageToY(trigLevel);
+        const trigY = voltageToY(triggerLevel);
         ctx.save();
         ctx.strokeStyle = TRIGGER_LINE_COLOR;
         ctx.globalAlpha = 0.45;
@@ -198,17 +150,12 @@ export const drawOscilloscope = (
         ctx.moveTo(0, trigY);
         ctx.lineTo(w, trigY);
         ctx.stroke();
-        ctx.setLineDash([]);
         ctx.restore();
     }
 
     // Handle empty data
-    if (
-        !lanes ||
-        lanes.length === 0 ||
-        lanes.every((lane) => lane.length === 0)
-    ) {
-        ctx.fillStyle = mutedColor;
+    if (lanes.length === 0 || lanes.every((lane) => lane.data.length === 0)) {
+        ctx.fillStyle = colors.muted;
         ctx.font = `${13 * dpr}px "Fira Code", monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -247,32 +194,35 @@ export const drawOscilloscope = (
         ctx.stroke();
     };
 
-    for (const [lane, data] of lanes.entries()) {
-        if (!data || data.length < 2) {
+    for (const [laneIndex, { data, stats }] of lanes.entries()) {
+        if (data.length < 2) {
             continue;
         }
 
-        const requestedCount = stats.displaySamples?.[lane] ?? 1024;
-        const sampleCount = Math.max(2, Math.min(requestedCount, data.length));
+        const sampleCount = Math.max(
+            2,
+            Math.min(stats.displaySamples || 1024, data.length),
+        );
         const validStart = Math.max(
             0,
-            Math.min(sampleCount, stats.validStart?.[lane] ?? 0),
+            Math.min(sampleCount, stats.validStart ?? 0),
         );
         const validEnd = Math.max(
             validStart,
-            Math.min(sampleCount, stats.validEnd?.[lane] ?? sampleCount),
+            Math.min(sampleCount, stats.validEnd ?? sampleCount),
         );
         if (validEnd - validStart < 2) {
             continue;
         }
-        const mode = stats.activeMode?.[lane] ?? 'roll';
         const stepX = w / (sampleCount - 1);
         const offsetX =
-            mode === 'roll' ? 0 : (stats.triggerOffset[lane] ?? 0) * stepX;
+            stats.activeMode === 'roll'
+                ? 0
+                : (stats.triggerOffset ?? 0) * stepX;
 
-        const color = laneColor(lane, accentColor);
-        const envMin = stats.envelopeMin?.[lane];
-        const envMax = stats.envelopeMax?.[lane];
+        const color = laneColor(laneIndex, colors.accent);
+        const envMin = stats.envelopeMin;
+        const envMax = stats.envelopeMax;
         const hasEnvelope =
             Boolean(envMin) &&
             Boolean(envMax) &&

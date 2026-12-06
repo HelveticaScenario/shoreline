@@ -2,20 +2,19 @@ import type { ScopeStereoCell, ScopeView } from '../../types/editor';
 import {
     SCOPE_GROUP_BAR_HEIGHT,
     SCOPE_SPLIT_GAP,
+    type ScopeTriggerSource,
     clampScopeHeight,
-    defaultScopeTotalHeight,
-    maxScopeTotalHeight,
-    minScopeTotalHeight,
+    scopeHeightLimits,
 } from '../../../shared/dsl/scopeConstants';
 import { PIANOROLL_HEIGHT } from '../../app/pianoroll/pianorollChrome';
-import type { ScopeTriggerOption } from '../../app/scopeChrome';
+import type { ScopeTriggerOption } from '../../app/scopeGroupBar';
 
 /** One canvas of a zone: the lanes it draws, and its place in the group. */
 export interface ScopePaneSpec {
     laneKeys: string[];
     key: string;
     sideLabel?: 'L' | 'R';
-    triggerSpec?: string;
+    triggerSpec?: ScopeTriggerSource;
 }
 
 /**
@@ -28,14 +27,16 @@ export interface ScopePaneSpec {
  */
 export function scopePaneRows(view: ScopeView): ScopePaneSpec[][] {
     const laneKeys = view.laneKeys ?? [];
-    const laneSpecs = view.laneSpecs ?? [];
+    const flatCells: ScopeStereoCell[] =
+        !view.pianoroll && view.laneRows && view.laneRows.length > 0
+            ? view.laneRows.flat()
+            : laneKeys.map((laneKey, i) => ({ laneKey, triggerSpec: i }));
+
     if (view.split === 'stereo' && laneKeys.length > 0) {
         const sourceRows: ScopeStereoCell[][] =
             view.laneRows && view.laneRows.length > 0
                 ? view.laneRows
-                : laneKeys.map((laneKey, i) => [
-                      { laneKey, triggerSpec: laneSpecs[i] },
-                  ]);
+                : flatCells.map((cell) => [cell]);
         let idx = 0;
         return sourceRows.map((row) =>
             row.map((cell) => ({
@@ -46,40 +47,32 @@ export function scopePaneRows(view: ScopeView): ScopePaneSpec[][] {
             })),
         );
     }
-    if (view.split === 'vertical' && laneKeys.length > 1) {
-        return laneKeys.map((laneKey, i) => [
-            {
-                key: `${view.key}#${i}`,
-                laneKeys: [laneKey],
-                triggerSpec: laneSpecs[i],
-            },
-        ]);
-    }
-    if (view.split === 'horizontal' && laneKeys.length > 1) {
-        return [
-            laneKeys.map((laneKey, i) => ({
-                key: `${view.key}#${i}`,
-                laneKeys: [laneKey],
-                triggerSpec: laneSpecs[i],
-            })),
-        ];
+    if (
+        (view.split === 'vertical' || view.split === 'horizontal') &&
+        laneKeys.length > 1
+    ) {
+        const specs: ScopePaneSpec[] = flatCells.map((cell, i) => ({
+            key: `${view.key}#${i}`,
+            laneKeys: [cell.laneKey],
+            triggerSpec: cell.triggerSpec,
+        }));
+        return view.split === 'vertical' ? specs.map((s) => [s]) : [specs];
     }
     return [[{ key: view.key, laneKeys }]];
 }
 
 function formatTriggerLabel(
-    specStr: string | undefined,
+    spec: ScopeTriggerSource | undefined,
     fallbackIdx: number,
 ): string {
-    if (specStr === "'L'" || specStr === "'R'") {
-        return specStr.slice(1, -1);
+    if (typeof spec === 'string') {
+        return spec;
     }
-    const tuple = specStr?.match(/^\[(\d+),\s*'([LR])'\]$/);
-    if (tuple) {
-        return `Lane ${tuple[1]} · ${tuple[2]}`;
+    if (Array.isArray(spec)) {
+        return `Lane ${spec[0]} · ${spec[1]}`;
     }
-    if (specStr && /^\d+$/.test(specStr)) {
-        return `Lane ${specStr}`;
+    if (typeof spec === 'number') {
+        return `Lane ${spec}`;
     }
     return `Lane ${fallbackIdx}`;
 }
@@ -97,7 +90,7 @@ export function scopeTriggerOptions(
                 options.push({
                     label: formatTriggerLabel(spec.triggerSpec, paneIdx),
                     laneKey,
-                    spec: spec.triggerSpec ?? String(paneIdx),
+                    spec: spec.triggerSpec ?? paneIdx,
                 });
             }
             paneIdx++;
@@ -133,9 +126,10 @@ export function scopeZoneHeights(
         };
     }
     const headerHeight = hasGroupBar ? SCOPE_GROUP_BAR_HEIGHT : 0;
-    const defaultHeight = defaultScopeTotalHeight(rowCount, hasGroupBar);
-    const minHeight = minScopeTotalHeight(rowCount, hasGroupBar);
-    const maxHeight = maxScopeTotalHeight(rowCount, hasGroupBar);
+    const { defaultHeight, maxHeight, minHeight } = scopeHeightLimits(
+        rowCount,
+        hasGroupBar,
+    );
     return {
         defaultHeight,
         initialHeight: clampScopeHeight(

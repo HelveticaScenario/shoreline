@@ -140,13 +140,19 @@ describe('ScopeCanvases', () => {
 
         canvases.setViews([patView]);
         const patChrome = createPianorollChrome(1);
-        canvases.register(patView.key, patChrome.canvas);
+        canvases.register(patView.key, {
+            canvas: patChrome.canvas,
+            kind: 'pianoroll',
+        });
         expect(canvases.hasMountedRecordedPianoroll()).toBe(false);
 
         canvases.setViews([sigView]);
         expect(canvases.hasMountedRecordedPianoroll()).toBe(false);
         const sigChrome = createPianorollChrome(1);
-        canvases.register(sigView.key, sigChrome.canvas);
+        canvases.register(sigView.key, {
+            canvas: sigChrome.canvas,
+            kind: 'pianoroll',
+        });
         expect(canvases.hasMountedRecordedPianoroll()).toBe(true);
 
         canvases.unregister(sigView.key);
@@ -159,7 +165,10 @@ describe('ScopeCanvases', () => {
         canvases.setViews([view]);
 
         const firstChrome = createPianorollChrome(1);
-        canvases.register(view.key, firstChrome.canvas);
+        canvases.register(view.key, {
+            canvas: firstChrome.canvas,
+            kind: 'pianoroll',
+        });
         canvases.drawPianorolls(TRANSPORT, null);
 
         // Simulate switching away (unmount) and changing theme while stopped.
@@ -182,7 +191,10 @@ describe('ScopeCanvases', () => {
             strokeStyle: '',
         };
         secondChrome.canvas.getContext = (() => ctx) as never;
-        canvases.register(view.key, secondChrome.canvas);
+        canvases.register(view.key, {
+            canvas: secondChrome.canvas,
+            kind: 'pianoroll',
+        });
         expect(fills).toEqual([]);
 
         await Promise.resolve();
@@ -202,7 +214,10 @@ describe('ScopeCanvases', () => {
         canvases.setViews([firstView]);
 
         const firstChrome = createPianorollChrome(1);
-        canvases.register(key, firstChrome.canvas);
+        canvases.register(key, {
+            canvas: firstChrome.canvas,
+            kind: 'pianoroll',
+        });
         canvases.drawPianorolls(TRANSPORT, null);
 
         // Child view-zone effect unregisters the old canvas and mounts the new
@@ -225,7 +240,10 @@ describe('ScopeCanvases', () => {
             strokeStyle: '',
         };
         secondChrome.canvas.getContext = (() => ctx) as never;
-        canvases.register(key, secondChrome.canvas);
+        canvases.register(key, {
+            canvas: secondChrome.canvas,
+            kind: 'pianoroll',
+        });
 
         const secondView = patternRoll(key);
         canvases.setViews([secondView]);
@@ -237,7 +255,10 @@ describe('ScopeCanvases', () => {
 
         // Overwriting a key with another canvas detaches the replaced chrome.
         const thirdChrome = createPianorollChrome(1);
-        canvases.register(key, thirdChrome.canvas);
+        canvases.register(key, {
+            canvas: thirdChrome.canvas,
+            kind: 'pianoroll',
+        });
         expect(secondChrome.onResize).toBeNull();
         expect(thirdChrome.onResize).not.toBeNull();
     });
@@ -262,7 +283,10 @@ describe('ScopeCanvases', () => {
             strokeStyle: '',
         };
         chrome.canvas.getContext = (() => ctx) as never;
-        canvases.register(view.key, chrome.canvas);
+        canvases.register(view.key, {
+            canvas: chrome.canvas,
+            kind: 'pianoroll',
+        });
         canvases.drawPianorolls(TRANSPORT, null);
 
         fillCount = 0;

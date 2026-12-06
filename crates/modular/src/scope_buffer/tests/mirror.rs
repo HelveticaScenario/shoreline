@@ -47,12 +47,11 @@ fn snapshots_rendered_from_a_synced_mirror_match_the_ring() {
         assert_same_snapshot(&scope, &mirrors);
     }
 
-    scope.set_trigger_mode("roll");
-
-    scope.settle_rescan();
+    let job = scope.set_trigger_mode("roll");
+    scope.settle_scan(job);
     scope.frozen = true;
-    scope.set_trigger_mode("trig");
-    scope.settle_rescan();
+    let job = scope.set_trigger_mode("trig");
+    scope.settle_scan(job);
     push_sine(&mut scope, 220.0, 2.0, 0.5, 0.3);
     mirrors.sync(&scope);
     assert_same_snapshot(&scope, &mirrors);

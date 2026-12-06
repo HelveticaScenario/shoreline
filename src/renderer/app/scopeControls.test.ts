@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ScopeBufferKey } from '@modular/core';
+import type { ScopeIpcUpdate } from '../../shared/ipcTypes';
 import type { OscilloscopeView, ScopeView } from '../types/editor';
-import { type ScopeChrome, createScopeChrome } from './scopeChrome';
+import { ScopeChrome } from './scopeChrome';
+import type { ScopeControlHandlers } from './scopeChromeDom';
 import { ScopeControls } from './scopeControls';
 import { ScopeViewRegistry } from './scopeViewRegistry';
-import { createViewState } from './scopeViewState';
 
 const synth = vi.hoisted(() => ({
     getScopes: vi.fn(() => Promise.resolve([])),
-    setScopeTimebase: vi.fn(() => Promise.resolve()),
-    setScopeTriggerThreshold: vi.fn(
-        (_keys: unknown, _volts: number): Promise<void> => Promise.resolve(),
+    updateScope: vi.fn(
+        (_keys: unknown, _update: ScopeIpcUpdate): Promise<void> =>
+            Promise.resolve(),
     ),
 }));
 
@@ -24,6 +25,7 @@ interface FakeElement {
 
 function makeElement(): FakeElement {
     const el = {
+        addEventListener: () => {},
         appendChild(child: FakeElement) {
             el.children.push(child);
             return child;
@@ -77,23 +79,25 @@ function scopeView(config: Partial<OscilloscopeView> = {}): ScopeView {
 function mountPane(
     views: ScopeViewRegistry,
     controls: ScopeControls,
-): ScopeChrome {
-    const chrome = createScopeChrome(128, false, undefined, [-5, 5], false);
-    chrome.onWriteConfig = () => {};
-    views.panes.set(VIEW_KEY, {
+): { chrome: ScopeChrome; handlers: ScopeControlHandlers } {
+    const chrome = new ScopeChrome({
+        flex: false,
+        heightPx: 128,
+        initialRange: [-5, 5],
+        onWriteConfig: () => {},
+        rangeExplicit: false,
+    });
+    const state = views.addPane({
         canvas: chrome.canvas,
+        chrome,
+        key: VIEW_KEY,
         laneKeys: [LANE_KEY],
         viewKey: VIEW_KEY,
     });
-    views.lastBufferKeys.set(VIEW_KEY, BUFFER_KEYS);
-    let state = views.viewStates.get(VIEW_KEY);
-    if (!state) {
-        state = createViewState(views.scopeViews.get(VIEW_KEY));
-        views.viewStates.set(VIEW_KEY, state);
-    }
-    controls.bindChrome(VIEW_KEY, chrome);
+    views.panes.get(VIEW_KEY)!.lastBufferKeys = BUFFER_KEYS;
+    const handlers = controls.bind(VIEW_KEY, chrome);
     views.syncViewChrome(VIEW_KEY, state);
-    return chrome;
+    return { chrome, handlers };
 }
 
 function rangeSelectValue(chrome: ScopeChrome): string | undefined {
@@ -107,7 +111,7 @@ describe('ScopeControls', () => {
     beforeEach(() => {
         vi.stubGlobal('document', { createElement: () => makeElement() });
         vi.stubGlobal('performance', { now: () => 0 });
-        synth.setScopeTriggerThreshold.mockClear();
+        synth.updateScope.mockClear();
     });
 
     afterEach(() => {
@@ -123,22 +127,22 @@ describe('ScopeControls', () => {
         views.setViews([scopeView()]);
         const first = mountPane(views, controls);
 
-        first.onSelectRange?.([-2, 2]);
-        first.onSelectTimebase?.(20);
-        expect(views.viewStates.get(VIEW_KEY)?.range).toEqual([-2, 2]);
+        first.handlers.onSelectRange([-2, 2]);
+        first.handlers.onSelectTimebase(20);
+        expect(views.getState(VIEW_KEY)?.range).toEqual([-2, 2]);
 
         // The source edit is undone and the patch re-runs: the new pane mounts
         // with the previous state before the run's views arrive.
-        views.panes.delete(VIEW_KEY);
+        views.removePane(VIEW_KEY);
         const second = mountPane(views, controls);
-        expect(rangeSelectValue(second)).toBe('v:2');
+        expect(rangeSelectValue(second.chrome)).toBe('v:2');
 
         views.setViews([scopeView()]);
-        const state = views.viewStates.get(VIEW_KEY)!;
+        const state = views.getState(VIEW_KEY)!;
         expect(state.range).toEqual([-5, 5]);
         expect(state.rangeSettled).toBe(false);
         expect(state.timebaseOverride).toBeNull();
-        expect(rangeSelectValue(second)).toBe('v:5');
+        expect(rangeSelectValue(second.chrome)).toBe('v:5');
     });
 
     test('a run that keeps the scope’s config keeps its live state', () => {
@@ -148,12 +152,12 @@ describe('ScopeControls', () => {
             redrawLast: () => {},
         });
         views.setViews([scopeView()]);
-        const chrome = mountPane(views, controls);
-        chrome.onSelectRange?.([-2, 2]);
-        const state = views.viewStates.get(VIEW_KEY)!;
+        const { handlers } = mountPane(views, controls);
+        handlers.onSelectRange([-2, 2]);
+        const state = views.getState(VIEW_KEY)!;
 
         views.setViews([scopeView({ range: [-2, 2], rangeExplicit: true })]);
-        expect(views.viewStates.get(VIEW_KEY)).toBe(state);
+        expect(views.getState(VIEW_KEY)).toBe(state);
     });
 
     test('cancelling a trigger drag restores the threshold after the drag request lands', async () => {
@@ -164,27 +168,27 @@ describe('ScopeControls', () => {
             redrawLast,
         });
         views.setViews([scopeView({ triggerMode: 'trig' })]);
-        const chrome = mountPane(views, controls);
-        const state = views.viewStates.get(VIEW_KEY)!;
+        const { handlers } = mountPane(views, controls);
+        const state = views.getState(VIEW_KEY)!;
 
         let landDrag = () => {};
         const order: number[] = [];
-        synth.setScopeTriggerThreshold.mockImplementationOnce(
-            (_keys, volts) =>
+        synth.updateScope.mockImplementationOnce(
+            (_keys, update) =>
                 new Promise<void>((resolve) => {
                     landDrag = () => {
-                        order.push(volts);
+                        order.push(update.triggerThreshold!);
                         resolve();
                     };
                 }),
         );
-        synth.setScopeTriggerThreshold.mockImplementation((_keys, volts) => {
-            order.push(volts);
+        synth.updateScope.mockImplementation((_keys, update) => {
+            order.push(update.triggerThreshold!);
             return Promise.resolve();
         });
 
-        chrome.onDragTriggerThreshold?.(2);
-        chrome.onCancelTriggerThreshold?.();
+        handlers.onDragTriggerThreshold(2);
+        handlers.onCancelTriggerThreshold();
         expect(state.triggerThreshold).toBe(0);
         expect(state.triggerThresholdOverride).toBe(0);
         expect(redrawLast).toHaveBeenCalled();

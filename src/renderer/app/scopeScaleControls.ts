@@ -1,39 +1,48 @@
-import type { ScopeTimebaseLiteral } from '@shoreline/lang';
-import { SCOPE_RANGE_STEPS, formatTimebase } from './scopeAutoRange';
-import { setData, setText, stopOnly, suppressBtn } from './scopeChromeDom';
+import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
+import { makeButton, makeSelect, setData, setText } from './scopeChromeDom';
+import { SCOPE_RANGE_STEPS, formatTimebase } from './scopeFormat';
 
 const DEFAULT_TIMEBASE_VALUE = 'ms:500';
 
-const TIMEBASE_PRESETS: ReadonlyArray<{
-    value: string;
-    label: string;
-}> = [
-    { label: '1 ms', value: 'ms:1' },
-    { label: '2 ms', value: 'ms:2' },
-    { label: '5 ms', value: 'ms:5' },
-    { label: '10 ms', value: 'ms:10' },
-    { label: '20 ms', value: 'ms:20' },
-    { label: '50 ms', value: 'ms:50' },
-    { label: '100 ms', value: 'ms:100' },
-    { label: '200 ms', value: 'ms:200' },
-    { label: '500 ms', value: 'ms:500' },
-    { label: '1 s', value: 'ms:1000' },
-    { label: '2 s', value: 'ms:2000' },
-    { label: '1 beat', value: 'div:beat' },
-    { label: '1 bar', value: 'div:bar' },
+const TIMEBASE_VALUES: readonly ScopeTimebase[] = [
+    1,
+    2,
+    5,
+    10,
+    20,
+    50,
+    100,
+    200,
+    500,
+    1000,
+    2000,
+    'beat',
+    'bar',
 ];
 
-const RANGE_PRESETS: ReadonlyArray<{
-    value: string;
-    label: string;
-    volts: number;
-}> = SCOPE_RANGE_STEPS.map((volts) => ({
-    label: `${volts}V`,
-    value: `v:${volts}`,
-    volts,
+function timebaseToValue(tb: ScopeTimebase): string {
+    return typeof tb === 'string'
+        ? `div:${tb}`
+        : `ms:${Math.max(1, Math.round(tb))}`;
+}
+
+function timebaseLabel(tb: ScopeTimebase): string {
+    return typeof tb === 'string'
+        ? `1 ${tb}`
+        : formatTimebase(Math.max(1, Math.round(tb)));
+}
+
+const TIMEBASE_PRESETS = TIMEBASE_VALUES.map((tb) => ({
+    label: timebaseLabel(tb),
+    value: timebaseToValue(tb),
 }));
 
-function parseTimebaseValue(value: string): ScopeTimebaseLiteral {
+const RANGE_PRESETS = SCOPE_RANGE_STEPS.map((volts) => ({
+    label: `${volts}V`,
+    value: `v:${volts}`,
+}));
+
+function parseTimebaseValue(value: string): ScopeTimebase {
     if (value === 'div:beat') {
         return 'beat';
     }
@@ -49,16 +58,20 @@ function parseTimebaseValue(value: string): ScopeTimebaseLiteral {
     return 500;
 }
 
-function timebaseToValue(tb: ScopeTimebaseLiteral): string {
-    if (tb === 'beat' || tb === 'bar') {
-        return `div:${tb}`;
+function statsToTimebase(
+    msPerFrame: number,
+    label: string | null,
+): ScopeTimebase | null {
+    if (label === '1 bar') {
+        return 'bar';
     }
-    return `ms:${Math.max(1, Math.round(tb))}`;
-}
-
-function formatCompactVolts(v: number): string {
-    const rounded = Math.round(v * 100) / 100;
-    return `${rounded}V`;
+    if (label === '1 beat') {
+        return 'beat';
+    }
+    if (Number.isFinite(msPerFrame) && msPerFrame > 0) {
+        return Math.max(1, Math.round(msPerFrame));
+    }
+    return null;
 }
 
 function ensureOption(
@@ -85,33 +98,6 @@ function ensureOption(
     select.appendChild(custom);
 }
 
-function ensureTimebaseOption(select: HTMLSelectElement, value: string): void {
-    if (!value.startsWith('ms:')) {
-        return;
-    }
-    const ms = Number(value.slice(3));
-    if (!Number.isFinite(ms) || ms <= 0) {
-        return;
-    }
-    ensureOption(select, value, formatTimebase(ms));
-}
-
-function statsToTimebaseValue(
-    msPerFrame: number,
-    timebaseLabel: string | null,
-): string | null {
-    if (timebaseLabel === '1 bar') {
-        return 'div:bar';
-    }
-    if (timebaseLabel === '1 beat') {
-        return 'div:beat';
-    }
-    if (Number.isFinite(msPerFrame) && msPerFrame > 0) {
-        return `ms:${Math.max(1, Math.round(msPerFrame))}`;
-    }
-    return null;
-}
-
 interface DecomposedRange {
     bipolar: boolean;
     magnitude: number;
@@ -121,20 +107,13 @@ interface DecomposedRange {
 
 function decomposeRange(range: [number, number]): DecomposedRange {
     const [lo, hi] = range;
-    if (Math.abs(lo) < 1e-6 && hi > 0) {
+    const isUnipolar = Math.abs(lo) < 1e-6 && hi > 0;
+    const isSymmetricBipolar = lo < 0 && Math.abs(lo + hi) < 1e-6;
+    if (isUnipolar || isSymmetricBipolar) {
         const mag = Math.round(hi * 100) / 100;
         return {
-            bipolar: false,
-            label: formatCompactVolts(mag),
-            magnitude: mag,
-            value: `v:${mag}`,
-        };
-    }
-    if (lo < 0 && Math.abs(lo + hi) < 1e-6) {
-        const mag = Math.round(hi * 100) / 100;
-        return {
-            bipolar: true,
-            label: formatCompactVolts(mag),
+            bipolar: isSymmetricBipolar,
+            label: `${mag}V`,
             magnitude: mag,
             value: `v:${mag}`,
         };
@@ -198,87 +177,63 @@ export class ScopeScaleControls {
     private rangeMagnitude = 5;
 
     constructor(
-        initialTimebase: ScopeTimebaseLiteral | undefined,
+        initialTimebase: ScopeTimebase | undefined,
         initialRange: [number, number],
         rangeExplicit: boolean,
         handlers: {
-            onSelectTimebase: (timebase: ScopeTimebaseLiteral) => void;
+            onSelectTimebase: (timebase: ScopeTimebase) => void;
             onSelectRange: (range: [number, number]) => void;
             onAutoScale: () => void;
         },
     ) {
-        const tbSelect = document.createElement('select');
-        tbSelect.className = 'scope-overlay-btn scope-overlay-timebase';
-        tbSelect.title = 'Scope timebase';
-        for (const preset of TIMEBASE_PRESETS) {
-            const opt = document.createElement('option');
-            opt.value = preset.value;
-            opt.textContent = preset.label;
-            tbSelect.appendChild(opt);
-        }
-        this.timebaseSelect = tbSelect;
+        this.timebaseSelect = makeSelect({
+            className:
+                'scope-overlay-btn scope-overlay-select scope-overlay-timebase',
+            onChange: (value) => {
+                const tb = parseTimebaseValue(value);
+                this.setTimebase(tb);
+                handlers.onSelectTimebase(tb);
+            },
+            options: TIMEBASE_PRESETS,
+            title: 'Scope timebase',
+        });
 
-        const rngSelect = document.createElement('select');
-        rngSelect.className = 'scope-overlay-btn scope-overlay-range';
-        rngSelect.title = 'Scope voltage range';
-        for (const preset of RANGE_PRESETS) {
-            const opt = document.createElement('option');
-            opt.value = preset.value;
-            opt.textContent = preset.label;
-            rngSelect.appendChild(opt);
-        }
-        this.rangeSelect = rngSelect;
+        this.rangeSelect = makeSelect({
+            className:
+                'scope-overlay-btn scope-overlay-select scope-overlay-range',
+            onChange: (value) => {
+                const nextRange = parseRangeSelectValue(
+                    value,
+                    this.rangeBipolar,
+                );
+                if (!nextRange) {
+                    return;
+                }
+                this.setRange(nextRange);
+                handlers.onSelectRange(nextRange);
+            },
+            options: RANGE_PRESETS,
+            title: 'Scope voltage range',
+        });
 
-        this.polarityBtn = document.createElement('button');
-        this.polarityBtn.type = 'button';
-        this.polarityBtn.className = 'scope-overlay-btn scope-overlay-polarity';
+        this.polarityBtn = makeButton({
+            className: 'scope-overlay-btn scope-overlay-polarity',
+            onClick: () => {
+                const nextBipolar = !this.rangeBipolar;
+                const nextRange: [number, number] = nextBipolar
+                    ? [-this.rangeMagnitude, this.rangeMagnitude]
+                    : [0, this.rangeMagnitude];
+                this.setRange(nextRange);
+                handlers.onSelectRange(nextRange);
+            },
+        });
         this.reset(initialTimebase, initialRange, rangeExplicit);
 
-        this.autoBtn = document.createElement('button');
-        this.autoBtn.type = 'button';
-        this.autoBtn.className = 'scope-overlay-btn scope-overlay-auto';
-        this.autoBtn.textContent = 'Auto';
-        this.autoBtn.title =
-            'Auto-scale timebase, voltage range, and trigger mode to the current signal';
-
-        // Never preventDefault on <select> mousedown, or the native menu won't open.
-        this.timebaseSelect.addEventListener?.('mousedown', stopOnly);
-        this.timebaseSelect.addEventListener?.('click', stopOnly);
-        this.timebaseSelect.addEventListener?.('change', () => {
-            const tb = parseTimebaseValue(this.timebaseSelect.value);
-            this.setTimebase(tb);
-            handlers.onSelectTimebase(tb);
-        });
-
-        this.rangeSelect.addEventListener?.('mousedown', stopOnly);
-        this.rangeSelect.addEventListener?.('click', stopOnly);
-        this.rangeSelect.addEventListener?.('change', () => {
-            const nextRange = parseRangeSelectValue(
-                this.rangeSelect.value,
-                this.rangeBipolar,
-            );
-            if (!nextRange) {
-                return;
-            }
-            this.setRange(nextRange);
-            handlers.onSelectRange(nextRange);
-        });
-
-        this.polarityBtn.addEventListener?.('mousedown', suppressBtn);
-        this.polarityBtn.addEventListener?.('click', (e) => {
-            e.stopPropagation();
-            const nextBipolar = !this.rangeBipolar;
-            const nextRange: [number, number] = nextBipolar
-                ? [-this.rangeMagnitude, this.rangeMagnitude]
-                : [0, this.rangeMagnitude];
-            this.setRange(nextRange);
-            handlers.onSelectRange(nextRange);
-        });
-
-        this.autoBtn.addEventListener?.('mousedown', suppressBtn);
-        this.autoBtn.addEventListener?.('click', (e) => {
-            e.stopPropagation();
-            handlers.onAutoScale();
+        this.autoBtn = makeButton({
+            className: 'scope-overlay-btn scope-overlay-auto',
+            onClick: () => handlers.onAutoScale(),
+            text: 'Auto',
+            title: 'Auto-scale timebase, voltage range, and trigger mode to the current signal',
         });
     }
 
@@ -287,7 +242,7 @@ export class ScopeScaleControls {
      * engine's stats and the default range until set.
      */
     reset(
-        timebase: ScopeTimebaseLiteral | undefined,
+        timebase: ScopeTimebase | undefined,
         range: [number, number],
         rangeExplicit: boolean,
     ): void {
@@ -301,27 +256,23 @@ export class ScopeScaleControls {
         this.rangeSynced = rangeExplicit;
     }
 
-    setTimebase(timebase: ScopeTimebaseLiteral): void {
+    setTimebase(timebase: ScopeTimebase): void {
         const value = timebaseToValue(timebase);
         this.timebaseSynced = true;
-        ensureTimebaseOption(this.timebaseSelect, value);
+        if (typeof timebase === 'number') {
+            ensureOption(this.timebaseSelect, value, timebaseLabel(timebase));
+        }
         this.timebaseSelect.value = value;
     }
 
-    syncTimebaseFromStats(
-        msPerFrame: number,
-        timebaseLabel: string | null,
-    ): void {
+    syncTimebaseFromStats(msPerFrame: number, label: string | null): void {
         if (this.timebaseSynced) {
             return;
         }
-        const value = statsToTimebaseValue(msPerFrame, timebaseLabel);
-        if (!value) {
-            return;
+        const tb = statsToTimebase(msPerFrame, label);
+        if (tb !== null) {
+            this.setTimebase(tb);
         }
-        this.timebaseSynced = true;
-        ensureTimebaseOption(this.timebaseSelect, value);
-        this.timebaseSelect.value = value;
     }
 
     setRange(range: [number, number]): void {
@@ -335,9 +286,8 @@ export class ScopeScaleControls {
     }
 
     syncRangeFromDefault(range: [number, number]): void {
-        if (this.rangeSynced) {
-            return;
+        if (!this.rangeSynced) {
+            this.setRange(range);
         }
-        this.setRange(range);
     }
 }

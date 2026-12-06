@@ -21,16 +21,12 @@ interface LastPianoroll {
 
 /** The piano rolls among the editor's scope canvases, drawn from each poll. */
 export class PianorollCanvases {
-    /** Every mounted scope canvas, by canvas key. */
-    private readonly canvases: ReadonlyMap<string, HTMLCanvasElement>;
+    /** Mounted pianoroll canvases, by canvas key. */
+    private readonly canvases = new Map<string, HTMLCanvasElement>();
     /** The piano rolls among the views, by canvas key. */
     private pianorolls = new Map<string, PianorollDef>();
     /** Each roll's last frame, so a roll redraws on resize, tab switch, or theme change while stopped. */
     private readonly lastPianorolls = new Map<string, LastPianoroll>();
-
-    constructor(canvases: ReadonlyMap<string, HTMLCanvasElement>) {
-        this.canvases = canvases;
-    }
 
     /** Take the running patch's piano rolls, dropping last frames of rolls that changed. */
     setViews(views: ScopeView[]): void {
@@ -49,10 +45,15 @@ export class PianorollCanvases {
     }
 
     /**
-     * Wire `canvas`'s roll chrome to redraw on resize. Returns whether the
-     * roll has a last frame to replay.
+     * Mount `canvas` for `key` and wire its roll chrome to redraw on resize.
+     * Returns whether the roll has a saved frame to replay.
      */
-    attach(key: string, canvas: HTMLCanvasElement): boolean {
+    register(key: string, canvas: HTMLCanvasElement): boolean {
+        const prev = this.canvases.get(key);
+        if (prev && prev !== canvas) {
+            this.detach(prev);
+        }
+        this.canvases.set(key, canvas);
         const chrome = chromeOf(canvas);
         if (!chrome) {
             return false;
@@ -61,10 +62,15 @@ export class PianorollCanvases {
         return this.lastPianorolls.has(key);
     }
 
-    detach(canvas: HTMLCanvasElement | undefined): void {
-        if (!canvas) {
-            return;
+    unregister(key: string): void {
+        const prev = this.canvases.get(key);
+        if (prev) {
+            this.detach(prev);
+            this.canvases.delete(key);
         }
+    }
+
+    private detach(canvas: HTMLCanvasElement): void {
         const chrome = chromeOf(canvas);
         if (chrome) {
             chrome.onResize = null;

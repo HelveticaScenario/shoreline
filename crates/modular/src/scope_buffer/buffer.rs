@@ -1,6 +1,8 @@
-//! Scope buffer construction, configuration, history transfer and the
-//! full-rate ring itself.
+//! Buffer construction, timebase and transport updates, history transfer and
+//! ring slice helpers.
 
+use super::analysis::SignalAnalysis;
+use super::trigger::ScanJob;
 use super::{
     DEFAULT_CV_TIMEBASE_MS, MusicalDivision, SCOPE_RING_CAPACITY, SCOPE_RING_MASK, ScopeBuffer,
 };
@@ -8,64 +10,78 @@ use modular_core::bounds::Bounds;
 use modular_core::types::{OutputType, ScopeMode};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A fresh ring identity. Lock-free, so `clear_ring` may call it on the
-/// audio thread.
 fn next_ring_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Full-rate samples spanned by an `ms` timebase, capped at the ring so every
-/// window can fill; the reported `ms_per_frame` follows the capped span.
 fn compute_window_samples(ms: f32, sample_rate: f32) -> usize {
     let raw = ((ms / 1000.0) * sample_rate).round() as usize;
     raw.clamp(16, SCOPE_RING_CAPACITY)
 }
 
 impl ScopeBuffer {
+    #[cfg(test)]
     pub(crate) fn new_with_options(
         ms_per_frame: u32,
-        trigger_threshold: Option<(i32, ScopeMode)>,
+        trigger: Option<(i32, ScopeMode)>,
         timebase_division: Option<&str>,
         output_type: OutputType,
         sample_rate: f32,
     ) -> Self {
-        let sr = sample_rate.max(1.0);
-        let (trigger_mode, trigger_level) = match trigger_threshold {
-            Some((mv, mode)) => (Some(mode), (mv as f32) / 1000.0),
-            None => (None, 0.0),
-        };
+        Self::new_with_ring(
+            ms_per_frame,
+            trigger,
+            timebase_division,
+            output_type,
+            sample_rate,
+            vec![0.0; SCOPE_RING_CAPACITY].into_boxed_slice(),
+        )
+    }
 
+    pub(crate) fn new_with_ring(
+        ms_per_frame: u32,
+        trigger: Option<(i32, ScopeMode)>,
+        timebase_division: Option<&str>,
+        output_type: OutputType,
+        sample_rate: f32,
+        ring: Box<[f32]>,
+    ) -> Self {
+        debug_assert_eq!(ring.len(), SCOPE_RING_CAPACITY);
+        let sr = if sample_rate.is_finite() && sample_rate > 0.0 {
+            sample_rate
+        } else {
+            48_000.0
+        };
+        let (trigger_level, trigger_mode) = match trigger {
+            Some((mv, mode)) => (mv as f32 / 1000.0, Some(mode)),
+            None => (0.0, None),
+        };
         let default_bpm = 120.0f32;
         let default_beats_per_bar = 4u32;
-
-        let (current_ms, musical_division) = match timebase_division {
-            Some("beat") => (
-                MusicalDivision::Beat.duration_ms(default_bpm, default_beats_per_bar),
-                Some(MusicalDivision::Beat),
-            ),
-            Some("bar") => (
-                MusicalDivision::Bar.duration_ms(default_bpm, default_beats_per_bar),
-                Some(MusicalDivision::Bar),
-            ),
-            _ if ms_per_frame == 0 => {
-                if matches!(output_type, OutputType::Gate | OutputType::Trig) {
-                    (
-                        MusicalDivision::Bar.duration_ms(default_bpm, default_beats_per_bar),
-                        Some(MusicalDivision::Bar),
-                    )
-                } else {
-                    (DEFAULT_CV_TIMEBASE_MS, None)
+        let (current_ms, musical_division) =
+            match timebase_division.and_then(MusicalDivision::parse) {
+                Some(div) => (
+                    div.duration_ms(default_bpm, default_beats_per_bar),
+                    Some(div),
+                ),
+                None if ms_per_frame == 0 => {
+                    if matches!(output_type, OutputType::Gate | OutputType::Trig) {
+                        (
+                            MusicalDivision::Bar.duration_ms(default_bpm, default_beats_per_bar),
+                            Some(MusicalDivision::Bar),
+                        )
+                    } else {
+                        (DEFAULT_CV_TIMEBASE_MS, None)
+                    }
                 }
-            }
-            _ => ((ms_per_frame as f32).clamp(0.5, 10_000.0), None),
-        };
+                None => ((ms_per_frame as f32).clamp(0.5, 10_000.0), None),
+            };
         let window_samples = compute_window_samples(current_ms, sr);
-        let env_release_coeff = 1.0 - (-1.0 / (0.5 * sr)).exp();
 
         Self {
             sample_rate: sr,
-            ring: vec![0.0; SCOPE_RING_CAPACITY].into_boxed_slice(),
+            ring,
             ring_id: next_ring_id(),
             total_written: 0,
             continuous_start: 0,
@@ -82,24 +98,14 @@ impl ScopeBuffer {
             bounds: None,
             bpm: default_bpm,
             beats_per_bar: default_beats_per_bar,
-            env_initialized: false,
-            env_min: 0.0,
-            env_max: 0.0,
-            env_release_coeff,
-            analysis_high: false,
-            samples_since_crossing: u32::MAX / 2,
-            recent_intervals: [0.0; 8],
-            interval_write: 0,
-            interval_count: 0,
-            audio_streak: 0,
+            analysis: SignalAnalysis::new(sr),
             single_armed: matches!(trigger_mode, Some(ScopeMode::Single)),
             samples_since_capture: u32::MAX / 2,
             is_trigger_follower: false,
             current_ms,
             musical_division,
             raw_full_rate: false,
-            push_mark: (0, 0),
-            rescan: None,
+            push_mark: 0,
         }
     }
 
@@ -109,23 +115,6 @@ impl ScopeBuffer {
 
     pub(crate) fn set_trigger_follower(&mut self, is_follower: bool) {
         self.is_trigger_follower = is_follower;
-    }
-
-    #[inline]
-    /// This buffer without its ring, for a key expected to take over a live
-    /// buffer's ring at install. Until it holds one, pushes skip it and it
-    /// records nothing; [`Self::install_ring`] gives it one on the main thread.
-    pub(crate) fn without_ring(mut self) -> Self {
-        self.ring = Box::default();
-        self
-    }
-
-    /// Give a ringless buffer the zeroed `ring` it records into. Main thread only.
-    pub(crate) fn install_ring(&mut self, ring: Box<[f32]>) {
-        debug_assert_eq!(ring.len(), SCOPE_RING_CAPACITY);
-        if self.ring.is_empty() {
-            self.ring = ring;
-        }
     }
 
     pub(super) fn clear_ring(&mut self) {
@@ -162,27 +151,33 @@ impl ScopeBuffer {
     }
 
     /// Pin the timebase to an explicit fixed `ms` or musical `division`
-    /// (`"beat"` or `"bar"`). Main thread only.
-    pub(crate) fn set_timebase_override(&mut self, ms: Option<f32>, division: Option<&str>) {
-        let allow_scan = !self.is_trigger_follower;
-        match division {
-            Some("beat") => {
-                let beat_ms = MusicalDivision::Beat.duration_ms(self.bpm, self.beats_per_bar);
-                self.apply_timebase(beat_ms, Some(MusicalDivision::Beat), allow_scan);
-            }
-            Some("bar") => {
-                let bar_ms = MusicalDivision::Bar.duration_ms(self.bpm, self.beats_per_bar);
-                self.apply_timebase(bar_ms, Some(MusicalDivision::Bar), allow_scan);
-            }
-            _ => {
-                if let Some(fixed_ms) = ms
-                    && fixed_ms.is_finite()
-                    && fixed_ms > 0.0
-                {
-                    let clamped = fixed_ms.clamp(0.5, 10_000.0);
-                    self.apply_timebase(clamped, None, allow_scan);
-                }
-            }
+    /// (`"beat"` or `"bar"`). Main thread only. Returns a trigger scan job if
+    /// zooming out in `TRIG` mode needs a wider crossing.
+    pub(crate) fn set_timebase_override(
+        &mut self,
+        ms: Option<f32>,
+        division: Option<&str>,
+    ) -> Option<ScanJob> {
+        let div = division.and_then(MusicalDivision::parse);
+        self.apply_timebase_choice(ms, div, !self.is_trigger_follower)
+    }
+
+    pub(super) fn apply_timebase_choice(
+        &mut self,
+        ms: Option<f32>,
+        div: Option<MusicalDivision>,
+        allow_scan: bool,
+    ) -> Option<ScanJob> {
+        if let Some(d) = div {
+            let target_ms = d.duration_ms(self.bpm, self.beats_per_bar);
+            self.apply_timebase(target_ms, Some(d), allow_scan)
+        } else if let Some(fixed_ms) = ms
+            && fixed_ms.is_finite()
+            && fixed_ms > 0.0
+        {
+            self.apply_timebase(fixed_ms.clamp(0.5, 10_000.0), None, allow_scan)
+        } else {
+            None
         }
     }
 
@@ -205,15 +200,7 @@ impl ScopeBuffer {
         self.continuous_start = prev.continuous_start;
         self.awaiting_seed = prev.awaiting_seed;
         self.prev_value = prev.prev_value;
-        self.env_initialized = prev.env_initialized;
-        self.env_min = prev.env_min;
-        self.env_max = prev.env_max;
-        self.analysis_high = prev.analysis_high;
-        self.samples_since_crossing = prev.samples_since_crossing;
-        self.recent_intervals = prev.recent_intervals;
-        self.interval_write = prev.interval_write;
-        self.interval_count = prev.interval_count;
-        self.audio_streak = prev.audio_streak;
+        self.analysis = prev.analysis;
         self.bounds = prev.bounds;
         self.set_transport(prev.bpm, prev.beats_per_bar);
 
@@ -265,7 +252,7 @@ impl ScopeBuffer {
         ms: f32,
         division: Option<MusicalDivision>,
         allow_ring_scan: bool,
-    ) {
+    ) -> Option<ScanJob> {
         self.window_samples = compute_window_samples(ms, self.sample_rate);
         self.current_ms = ms;
         self.musical_division = division;
@@ -284,9 +271,10 @@ impl ScopeBuffer {
                 .map(|c| self.capture_available_samples(c))
                 .unwrap_or(0);
             if cur_avail < target {
-                self.request_rescan(true);
+                return Some(self.scan_job(true));
             }
         }
+        None
     }
 
     #[inline]
@@ -295,15 +283,6 @@ impl ScopeBuffer {
         self.ring[(seq as usize) & SCOPE_RING_MASK] = value;
         self.total_written = seq + 1;
         seq
-    }
-
-    #[inline]
-    pub(super) fn ring_slices(&self, start_seq: u64, len: usize) -> (&[f32], &[f32]) {
-        ring_slices(&self.ring, start_seq, len)
-    }
-
-    pub(super) fn copy_ring_slice(&self, start_seq: u64, len: usize) -> Vec<f32> {
-        copy_ring_slice(&self.ring, start_seq, len)
     }
 }
 
@@ -317,11 +296,23 @@ pub(super) fn ring_slices(ring: &[f32], start_seq: u64, len: usize) -> (&[f32], 
     (&ring[start_idx..start_idx + first], &ring[..n - first])
 }
 
-/// Copy up to `len` contiguous full-rate samples from `ring` starting at `start_seq`.
-pub(super) fn copy_ring_slice(ring: &[f32], start_seq: u64, len: usize) -> Vec<f32> {
-    let (a, b) = ring_slices(ring, start_seq, len);
-    let mut out = Vec::with_capacity(a.len() + b.len());
-    out.extend_from_slice(a);
-    out.extend_from_slice(b);
-    out
+/// Copy `dst.len()` contiguous full-rate samples from `ring` starting at `start_seq`.
+#[inline]
+pub(super) fn copy_ring_into(ring: &[f32], start_seq: u64, dst: &mut [f32]) {
+    let (a, b) = ring_slices(ring, start_seq, dst.len());
+    dst[..a.len()].copy_from_slice(a);
+    dst[a.len()..a.len() + b.len()].copy_from_slice(b);
+}
+
+/// `(min, max)` of the finite samples in `samples`, or `None` when none are.
+pub(super) fn finite_range_opt(samples: &[f32]) -> Option<(f32, f32)> {
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    for &v in samples {
+        if v.is_finite() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    (lo <= hi).then_some((lo, hi))
 }

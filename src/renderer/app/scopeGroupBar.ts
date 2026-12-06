@@ -1,7 +1,15 @@
 import type { ScopeActiveMode } from '@modular/core';
-import { SCOPE_GROUP_BAR_HEIGHT } from '../../shared/dsl/scopeConstants';
-import type { ScopeConfigPatch, ScopeTimebaseLiteral } from '@shoreline/lang';
-import { setData, setText, stopOnly } from './scopeChromeDom';
+import {
+    SCOPE_GROUP_BAR_HEIGHT,
+    type ScopeTimebase,
+    type ScopeTriggerSource,
+} from '../../shared/dsl/scopeConstants';
+import {
+    type ScopeControlHandlers,
+    makeSelect,
+    setData,
+    setText,
+} from './scopeChromeDom';
 import { ScopeScaleControls } from './scopeScaleControls';
 import { ScopeChordStabilizer } from './scopeSignalStabilizer';
 import { ScopeSingleControls } from './scopeSingleControls';
@@ -9,7 +17,31 @@ import { ScopeSingleControls } from './scopeSingleControls';
 export interface ScopeTriggerOption {
     laneKey: string;
     label: string;
-    spec: string;
+    spec: ScopeTriggerSource;
+}
+
+export interface ScopeGroupBarOptions {
+    triggerOptions: ScopeTriggerOption[];
+    initialTimebase?: ScopeTimebase;
+    initialRange?: [number, number];
+    rangeExplicit?: boolean;
+    initialTriggerSourceKey?: string | null;
+}
+
+function makeGroup(
+    labelText: string,
+    ...children: HTMLElement[]
+): HTMLDivElement {
+    const group = document.createElement('div');
+    group.className = 'scope-group-bar-group';
+    const label = document.createElement('span');
+    label.className = 'scope-group-bar-label';
+    label.textContent = labelText;
+    group.appendChild(label);
+    for (const child of children) {
+        group.appendChild(child);
+    }
+    return group;
 }
 
 /**
@@ -25,23 +57,15 @@ export class ScopeGroupBar {
     private readonly triggerSelect: HTMLSelectElement | null;
     private readonly triggerOptions: ScopeTriggerOption[];
     private readonly chordStabilizer = new ScopeChordStabilizer();
+    private handlers: ScopeControlHandlers | null = null;
 
-    onAutoScale: (() => void) | null = null;
-    onSelectTimebase: ((timebase: ScopeTimebaseLiteral) => void) | null = null;
-    onSelectRange: ((range: [number, number]) => void) | null = null;
-    onToggleSingleMode: (() => void) | null = null;
-    onRearmSingle: (() => void) | null = null;
-    onSelectTriggerSource:
-        ((laneKey: string | null, spec: string | null) => void) | null = null;
-    onWriteConfig: ((patch: ScopeConfigPatch) => void) | null = null;
-
-    constructor(
-        triggerOptions: ScopeTriggerOption[],
-        initialTimebase?: ScopeTimebaseLiteral,
-        initialRange: [number, number] = [-5, 5],
+    constructor({
+        triggerOptions,
+        initialTimebase,
+        initialRange = [-5, 5],
         rangeExplicit = false,
-        initialTriggerSourceKey?: string | null,
-    ) {
+        initialTriggerSourceKey = null,
+    }: ScopeGroupBarOptions) {
         this.triggerOptions = triggerOptions;
 
         this.root = document.createElement('div');
@@ -58,96 +82,83 @@ export class ScopeGroupBar {
             initialRange,
             rangeExplicit,
             {
-                onAutoScale: () => this.onAutoScale?.(),
-                onSelectRange: (range) => this.onSelectRange?.(range),
-                onSelectTimebase: (tb) => this.onSelectTimebase?.(tb),
+                onAutoScale: () => this.handlers?.onAutoScale(),
+                onSelectRange: (range) => this.handlers?.onSelectRange(range),
+                onSelectTimebase: (tb) => this.handlers?.onSelectTimebase(tb),
             },
         );
 
-        // Timebase & Range controls + shared Auto button
-        const tbGroup = document.createElement('div');
-        tbGroup.className = 'scope-group-bar-group';
-        const tbLabel = document.createElement('span');
-        tbLabel.className = 'scope-group-bar-label';
-        tbLabel.textContent = 'Timebase';
-        tbGroup.appendChild(tbLabel);
-        tbGroup.appendChild(this.scaleControls.timebaseSelect);
-        this.root.appendChild(tbGroup);
+        this.root.appendChild(
+            makeGroup('Timebase', this.scaleControls.timebaseSelect),
+        );
+        this.root.appendChild(
+            makeGroup(
+                'Range',
+                this.scaleControls.rangeSelect,
+                this.scaleControls.polarityBtn,
+                this.scaleControls.autoBtn,
+            ),
+        );
 
-        const rangeGroup = document.createElement('div');
-        rangeGroup.className = 'scope-group-bar-group';
-        const rangeLabel = document.createElement('span');
-        rangeLabel.className = 'scope-group-bar-label';
-        rangeLabel.textContent = 'Range';
-        rangeGroup.appendChild(rangeLabel);
-        rangeGroup.appendChild(this.scaleControls.rangeSelect);
-        rangeGroup.appendChild(this.scaleControls.polarityBtn);
-        rangeGroup.appendChild(this.scaleControls.autoBtn);
-        this.root.appendChild(rangeGroup);
-
-        // Trigger source & single-shot group
         if (triggerOptions.length > 0) {
             const sep = document.createElement('span');
             sep.className = 'scope-group-bar-sep';
             this.root.appendChild(sep);
 
-            const trigGroup = document.createElement('div');
-            trigGroup.className = 'scope-group-bar-group';
-
-            const trigLabel = document.createElement('span');
-            trigLabel.className = 'scope-group-bar-label';
-            trigLabel.textContent = 'Trigger';
-
-            const trigSelect = document.createElement('select');
-            trigSelect.className = 'scope-overlay-btn scope-overlay-trigger';
-            trigSelect.title =
-                'Align all panes to one trigger source, or trigger each lane independently';
-            const perLaneOpt = document.createElement('option');
-            perLaneOpt.value = '';
-            perLaneOpt.textContent = 'Per lane';
-            trigSelect.appendChild(perLaneOpt);
-            for (const opt of triggerOptions) {
-                const el = document.createElement('option');
-                el.value = opt.laneKey;
-                el.textContent = opt.label;
-                trigSelect.appendChild(el);
-            }
-            this.triggerSelect = trigSelect;
-            this.setTriggerSource(initialTriggerSourceKey ?? null);
-
-            trigSelect.addEventListener?.('mousedown', stopOnly);
-            trigSelect.addEventListener?.('click', stopOnly);
-            trigSelect.addEventListener?.('change', () => {
-                const val = trigSelect.value;
-                if (!val) {
-                    this.setTriggerSource(null);
-                    this.onSelectTriggerSource?.(null, null);
-                    return;
-                }
-                const matched = this.triggerOptions.find(
-                    (o) => o.laneKey === val,
-                );
-                this.setTriggerSource(val);
-                this.onSelectTriggerSource?.(val, matched?.spec ?? null);
+            const trigSelect = makeSelect({
+                className:
+                    'scope-overlay-btn scope-overlay-select scope-overlay-trigger',
+                onChange: (val) => {
+                    if (!val) {
+                        this.setTriggerSource(null);
+                        this.handlers?.onSelectTriggerSource(null, null);
+                        return;
+                    }
+                    const matched = this.triggerOptions.find(
+                        (o) => o.laneKey === val,
+                    );
+                    this.setTriggerSource(val);
+                    this.handlers?.onSelectTriggerSource(
+                        val,
+                        matched?.spec ?? null,
+                    );
+                },
+                options: [
+                    { label: 'Per lane', value: '' },
+                    ...triggerOptions.map((o) => ({
+                        label: o.label,
+                        value: o.laneKey,
+                    })),
+                ],
+                title: 'Align all panes to one trigger source, or trigger each lane independently',
             });
+            this.triggerSelect = trigSelect;
+            this.setTriggerSource(initialTriggerSourceKey);
 
             this.singleControls = new ScopeSingleControls({
-                onRearmSingle: () => this.onRearmSingle?.(),
-                onToggleSingleMode: () => this.onToggleSingleMode?.(),
+                onRearmSingle: () => this.handlers?.onRearmSingle(),
+                onToggleSingleMode: () => this.handlers?.onToggleSingleMode(),
             });
 
-            trigGroup.appendChild(trigLabel);
-            trigGroup.appendChild(trigSelect);
-            trigGroup.appendChild(this.singleControls.singleBtn);
-            trigGroup.appendChild(this.singleControls.rearmBtn);
-            this.root.appendChild(trigGroup);
+            this.root.appendChild(
+                makeGroup(
+                    'Trigger',
+                    trigSelect,
+                    this.singleControls.singleBtn,
+                    this.singleControls.rearmBtn,
+                ),
+            );
         } else {
             this.triggerSelect = null;
             this.singleControls = null;
         }
     }
 
-    setTimebase(timebase: ScopeTimebaseLiteral): void {
+    bind(handlers: ScopeControlHandlers): void {
+        this.handlers = handlers;
+    }
+
+    setTimebase(timebase: ScopeTimebase): void {
         this.scaleControls.setTimebase(timebase);
     }
 
@@ -168,7 +179,7 @@ export class ScopeGroupBar {
 
     /** Show the scale a run configured, as a freshly built bar would. */
     resetScale(
-        timebase: ScopeTimebaseLiteral | undefined,
+        timebase: ScopeTimebase | undefined,
         range: [number, number],
         rangeExplicit: boolean,
     ): void {
@@ -200,35 +211,4 @@ export class ScopeGroupBar {
             ? `Detected chord across lanes: ${stable}`
             : '';
     }
-}
-
-const GROUP_BAR_BY_CANVAS = new WeakMap<HTMLCanvasElement, ScopeGroupBar>();
-
-export function createScopeGroupBar(
-    triggerOptions: ScopeTriggerOption[],
-    initialTimebase?: ScopeTimebaseLiteral,
-    initialRange: [number, number] = [-5, 5],
-    rangeExplicit = false,
-    initialTriggerSourceKey?: string | null,
-): ScopeGroupBar {
-    return new ScopeGroupBar(
-        triggerOptions,
-        initialTimebase,
-        initialRange,
-        rangeExplicit,
-        initialTriggerSourceKey,
-    );
-}
-
-export function linkScopeGroupBar(
-    canvas: HTMLCanvasElement,
-    bar: ScopeGroupBar,
-): void {
-    GROUP_BAR_BY_CANVAS.set(canvas, bar);
-}
-
-export function scopeGroupBarOf(
-    canvas: HTMLCanvasElement,
-): ScopeGroupBar | undefined {
-    return GROUP_BAR_BY_CANVAS.get(canvas);
 }

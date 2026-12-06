@@ -1,10 +1,12 @@
-import type { ScopeActiveMode } from '@modular/core';
+import type { ScopeActiveMode, ScopeBufferKey } from '@modular/core';
 import type {
-    ScopeTimebaseLiteral,
-    ScopeTriggerEditValue,
-} from '@shoreline/lang';
+    ScopeTimebase,
+    ScopeTriggerConfig,
+    ScopeTriggerMode,
+} from '../../shared/dsl/scopeConstants';
 import type { OscilloscopeView } from '../types/editor';
-import type { ScopeRangeFitInput } from './scopeAutoRange';
+import type { ScopeTraceLane } from './oscilloscope';
+import type { ScopeChrome } from './scopeChrome';
 import type { ScopeGroupBar } from './scopeGroupBar';
 
 const ACTIVE_MODE_PRIORITY: Record<ScopeActiveMode, number> = {
@@ -22,19 +24,7 @@ export function mergeActiveMode(
     return ACTIVE_MODE_PRIORITY[b] > ACTIVE_MODE_PRIORITY[a] ? b : a;
 }
 
-export function aggregateActiveModes(
-    modes: readonly ScopeActiveMode[],
-): ScopeActiveMode {
-    let best: ScopeActiveMode = 'roll';
-    for (const m of modes) {
-        best = mergeActiveMode(best, m);
-    }
-    return best;
-}
-
-export function optimisticActiveMode(
-    mode: 'roll' | 'trig' | 'single',
-): ScopeActiveMode {
+export function optimisticActiveMode(mode: ScopeTriggerMode): ScopeActiveMode {
     return mode === 'single' ? 'arm' : mode;
 }
 
@@ -50,9 +40,7 @@ export function stateFollowsView(
     view: OscilloscopeView,
 ): boolean {
     const range =
-        !view.rangeExplicit &&
-        state.rangeSettled &&
-        state.lastRangeInput?.isGateOrTrig
+        !view.rangeExplicit && state.rangeSettled && state.isGateOrTrig
             ? GATE_DEFAULT_RANGE
             : view.range;
     return (
@@ -66,10 +54,20 @@ export function stateFollowsView(
     );
 }
 
+export interface PaneLastDraw {
+    lanes: ReadonlyArray<ScopeTraceLane>;
+    range: [number, number];
+    triggerLevel: number | null;
+}
+
 export interface PaneRecord {
+    key: string;
     canvas: HTMLCanvasElement;
+    chrome: ScopeChrome;
     viewKey: string;
     laneKeys: string[];
+    lastBufferKeys: ScopeBufferKey[];
+    lastDraw: PaneLastDraw | null;
 }
 
 export interface ScopeViewState {
@@ -77,12 +75,12 @@ export interface ScopeViewState {
     range: [number, number];
     /** Whether the initial default range (e.g. [0, 5] for Gate/Trig) has settled. */
     rangeSettled: boolean;
+    /** Whether every lane of this scope is a Gate or Trig output. */
+    isGateOrTrig: boolean;
     /** Explicit UI timebase override preserved across tab switches. */
-    timebaseOverride: ScopeTimebaseLiteral | null;
-    /** Latest observed signal extremes for fallback Auto range fitting. */
-    lastRangeInput: ScopeRangeFitInput | null;
+    timebaseOverride: ScopeTimebase | null;
     /** Active trigger mode (`roll`, `trig`, or `single`). */
-    triggerMode: 'roll' | 'trig' | 'single';
+    triggerMode: ScopeTriggerMode;
     /** Active trigger threshold in volts. */
     triggerThreshold: number;
     /** Live dragged/pending threshold override so canvas line tracks with zero lag. */
@@ -118,8 +116,8 @@ export function createViewState(
         dragIpcQueuedVolts: null,
         dragStartThreshold: null,
         groupBar: prev?.groupBar ?? null,
+        isGateOrTrig: prev?.isGateOrTrig ?? false,
         lastGroupActiveMode: optimisticActiveMode(triggerMode),
-        lastRangeInput: prev?.lastRangeInput ?? null,
         pendingControlOps: 0,
         range,
         rangeSettled: Boolean(view?.rangeExplicit),
@@ -136,9 +134,9 @@ export function currentTriggerThreshold(state: ScopeViewState): number {
 }
 
 export function triggerEditValue(
-    mode: 'roll' | 'trig' | 'single',
+    mode: ScopeTriggerMode,
     thresh: number,
-): ScopeTriggerEditValue {
+): ScopeTriggerConfig {
     if (mode === 'roll') {
         return false;
     }

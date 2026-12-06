@@ -5,13 +5,13 @@
 
 use modular_core::patch::Patch;
 use modular_core::profiling::ModuleProfileAccum;
-use modular_core::types::{ModuleIdRemap, PreviousIds, Sampleable, ScopeBufferKey};
+use modular_core::types::{ModuleIdRemap, PreviousIds, Sampleable};
 use napi::Error;
 use napi_derive::napi;
 use rtrb::PushError;
 use std::collections::HashMap;
 
-use crate::audio::{CommandProducer, ScopeBuffer, ScopeGroup, ScopeStash, VuMeterState};
+use crate::audio::{CommandProducer, ScopeStash, ScopeState, VuMeterState};
 use crate::link::LinkResources;
 
 /// When a queued patch update should be applied.
@@ -62,22 +62,17 @@ pub(crate) struct PatchUpdate {
     /// ID remappings (applied before inserts/deletes)
     pub transfer_sources: HashMap<String, Option<String>>,
 
-    /// The complete next scope membership, built on the main thread with a
-    /// fresh buffer per key. At apply time the audio thread moves each
-    /// carried-over key's live buffer into this map in place (no allocation)
-    /// and swaps the whole map in — it never inserts into or removes from the
-    /// shared collection, and membership never depends on a snapshot taken
-    /// before other updates applied. The displaced map rides this update back
-    /// through the garbage queue.
-    pub scope_next: HashMap<ScopeBufferKey, ScopeBuffer>,
+    /// The complete next scope membership (buffers and multi-lane groups),
+    /// built on the main thread with a fresh or pooled buffer per key. At apply
+    /// time the audio thread moves each carried-over key's live buffer into
+    /// this state in place (no allocation) and swaps the whole state in — it
+    /// never inserts into or removes from the shared collection. The displaced
+    /// state rides this update back through the garbage queue.
+    pub scope_next: ScopeState,
 
     /// Stash storage sized for `scope_next`'s taps, swapped in alongside it;
     /// the displaced stash rides this update back through the garbage queue.
     pub scope_stash_next: ScopeStash,
-
-    /// Multi-lane scope groups for shared trigger alignment and chord naming;
-    /// swapped in wholesale.
-    pub scope_groups_next: Vec<ScopeGroup>,
 
     /// The complete next VU meter membership, built on the main thread with
     /// running levels carried over from matching current entries. The audio

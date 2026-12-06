@@ -1,4 +1,5 @@
 import { clampScopeHeight } from '../../../shared/dsl/scopeConstants';
+import { attachWindowDrag } from '../../app/scopeChromeDom';
 
 interface ScopeResizeHandleParams {
     /** The zone node, marked `data-resizing` while a drag is live. */
@@ -32,53 +33,21 @@ export function createScopeResizeHandle({
     element.className = 'scope-resize-handle';
     element.title = 'Drag to resize scope height (double-click to reset)';
 
-    let activeMove: ((e: MouseEvent) => void) | null = null;
-    let activeUp: (() => void) | null = null;
-    let activeBlur: (() => void) | null = null;
+    let startY = 0;
+    let startHeight = 0;
+    let moved = false;
 
-    const stopDrag = (flush: boolean) => {
-        if (!activeMove && !activeUp && !activeBlur) {
-            return;
-        }
-        if (activeMove && typeof window !== 'undefined') {
-            window.removeEventListener('mousemove', activeMove);
-            activeMove = null;
-        }
-        if (activeUp && typeof window !== 'undefined') {
-            window.removeEventListener('mouseup', activeUp);
-            activeUp = null;
-        }
-        if (activeBlur && typeof window !== 'undefined') {
-            window.removeEventListener('blur', activeBlur);
-            activeBlur = null;
-        }
-        container.dataset.resizing = 'false';
-        if (typeof document !== 'undefined' && document.body) {
-            document.body.style.cursor = '';
-        }
-        if (flush) {
-            commitHeight(currentHeight());
-        }
-    };
-
-    element.addEventListener?.('mousedown', (e: MouseEvent) => {
-        if (e.button !== 0) {
-            return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        stopDrag(false);
-
-        const startY = e.clientY;
-        const startHeight = currentHeight();
-        let moved = false;
-
-        container.dataset.resizing = 'true';
-        if (typeof document !== 'undefined' && document.body) {
-            document.body.style.cursor = 'ns-resize';
-        }
-
-        activeMove = (moveEvent: MouseEvent) => {
+    const cancel = attachWindowDrag(element, {
+        onEnd: (committed) => {
+            container.dataset.resizing = 'false';
+            if (typeof document !== 'undefined' && document.body) {
+                document.body.style.cursor = '';
+            }
+            if (committed && moved) {
+                commitHeight(currentHeight());
+            }
+        },
+        onMove: (moveEvent) => {
             const nextH = clampScopeHeight(
                 startHeight + moveEvent.clientY - startY,
                 minHeight,
@@ -88,19 +57,16 @@ export function createScopeResizeHandle({
                 moved = true;
                 applyHeight(nextH);
             }
-        };
-        activeUp = () => {
-            stopDrag(moved);
-        };
-        activeBlur = () => {
-            stopDrag(false);
-        };
-
-        if (typeof window !== 'undefined') {
-            window.addEventListener('mousemove', activeMove);
-            window.addEventListener('mouseup', activeUp);
-            window.addEventListener('blur', activeBlur);
-        }
+        },
+        onStart: (e) => {
+            startY = e.clientY;
+            startHeight = currentHeight();
+            moved = false;
+            container.dataset.resizing = 'true';
+            if (typeof document !== 'undefined' && document.body) {
+                document.body.style.cursor = 'ns-resize';
+            }
+        },
     });
 
     element.addEventListener?.('dblclick', (e: MouseEvent) => {
@@ -110,5 +76,5 @@ export function createScopeResizeHandle({
         commitHeight(defaultHeight);
     });
 
-    return { cancel: () => stopDrag(false), element };
+    return { cancel, element };
 }

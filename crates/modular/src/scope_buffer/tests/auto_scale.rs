@@ -30,9 +30,8 @@ fn default_timebase_stays_steady_and_one_shot_auto_snaps_to_signal() {
     push_sine(&mut unipolar, 440.0, 2.5, 2.5, 0.2);
     assert!((unipolar.compute_stats().trigger_level.unwrap() - 0.0).abs() < 1e-4);
 
-    unipolar.set_trigger_threshold(2.5);
-
-    unipolar.settle_rescan();
+    let job = unipolar.set_trigger_threshold(2.5);
+    unipolar.settle_scan(job);
     push_sine(&mut unipolar, 440.0, 2.5, 2.5, 0.5);
     let ustats = unipolar.compute_stats();
     assert_eq!(ustats.active_mode, ScopeActiveMode::Trig);
@@ -293,29 +292,63 @@ fn auto_scale_reports_full_bar_range_extrema_for_percussive_signal_even_during_q
     assert_eq!(res.ms, Some(10.0));
     assert_eq!(res.trigger_mode.as_deref(), Some("trig"));
     // The zoomed 10 ms frame sits in the quiet decay tail (< 1 V),
-    // while `range_min`/`range_max` preserves the full +/-9.5 V bar peak.
+    // while `range_min`/`range_max` preserves the full +/-9.5 V bar peak (snapped to +/-10 V).
     let tail_stats = map[&key].compute_stats();
     assert!(
         tail_stats.max < 1.0,
         "expected quiet tail, got {}",
         tail_stats.max
     );
-    assert!(
-        res.range_min.unwrap() < -9.0 && res.range_max.unwrap() > 9.0,
-        "expected full-bar +/-9.5 V extrema, got [{:?}, {:?}]",
-        res.range_min,
-        res.range_max
-    );
+    assert_eq!(res.range_min, Some(-10.0));
+    assert_eq!(res.range_max, Some(10.0));
 
-    // After 2.2 s of a quieter +/-1.5 V signal, the old 9.5 V peak leaves the 1-bar window.
+    // After 2.2 s of a quieter +/-1.5 V signal, the old 9.5 V peak leaves the 1-bar window
+    // and range snaps down to +/-2 V.
     push_sine(map.get_mut(&key).unwrap(), 261.63, 1.5, 0.0, 2.2);
     let quiet_res = auto_scale_group(std::slice::from_ref(&key), None, &mut map);
-    assert!(
-        quiet_res.range_min.unwrap() > -1.6 && quiet_res.range_max.unwrap() < 1.6,
-        "expected tightened +/-1.5 V extrema, got [{:?}, {:?}]",
-        quiet_res.range_min,
-        quiet_res.range_max
+    assert_eq!(quiet_res.range_min, Some(-2.0));
+    assert_eq!(quiet_res.range_max, Some(2.0));
+}
+
+#[test]
+fn compute_auto_range_snaps_observed_gate_and_silent_bounds() {
+    use crate::scope_buffer::auto_scale::compute_auto_range;
+
+    // Observed bipolar and unipolar signals
+    assert_eq!(
+        compute_auto_range(Some((-4.5, 4.5)), None, false),
+        (-5.0, 5.0)
     );
+    assert_eq!(
+        compute_auto_range(Some((-0.7, 0.8)), None, false),
+        (-1.0, 1.0)
+    );
+    assert_eq!(
+        compute_auto_range(Some((0.0, 4.8)), None, false),
+        (0.0, 5.0)
+    );
+    assert_eq!(
+        compute_auto_range(Some((-12.0, 14.0)), None, false),
+        (-20.0, 20.0)
+    );
+
+    // Gate/trigger outputs default to [0, 5] or larger snapped peak
+    assert_eq!(compute_auto_range(Some((0.0, 0.0)), None, true), (0.0, 5.0));
+    assert_eq!(
+        compute_auto_range(Some((0.0, 8.0)), None, true),
+        (0.0, 10.0)
+    );
+
+    // Silent signals fall back to settled bounds or [-5, 5]
+    assert_eq!(
+        compute_auto_range(Some((0.0, 0.0)), Some((0.0, 1.0)), false),
+        (0.0, 1.0)
+    );
+    assert_eq!(
+        compute_auto_range(Some((0.0, 0.0)), Some((-10.0, 10.0)), false),
+        (-10.0, 10.0)
+    );
+    assert_eq!(compute_auto_range(None, None, false), (-5.0, 5.0));
 }
 
 #[test]

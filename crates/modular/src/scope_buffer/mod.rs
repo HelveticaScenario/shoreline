@@ -4,33 +4,28 @@
 //! The audio thread only appends raw full-rate samples and tracks trigger edges;
 //! display downsampling (exact min/max envelopes), statistics, and full-rate
 //! YIN pitch estimation happen on demand on the main thread, from a copy of
-//! the ring kept in step outside the scope lock. Timebase changes and `SINGLE`/`HELD` zoom re-slice already-captured
-//! full-rate history immediately without clearing or reallocating.
+//! the ring kept in step outside the scope lock. Timebase changes and
+//! `SINGLE`/`HELD` zoom re-slice already-captured full-rate history immediately
+//! without clearing or reallocating.
 
 mod analysis;
-mod auto_plan;
 mod auto_scale;
 mod buffer;
 mod mirror;
 mod pitch;
 mod push;
-mod render;
-mod rescan;
 mod snapshot;
 #[cfg(test)]
 mod tests;
 mod trigger;
 
+use analysis::SignalAnalysis;
 #[cfg(test)]
 pub(crate) use auto_scale::auto_scale_group;
 pub(crate) use auto_scale::{apply_auto_scale_group, prepare_auto_scale_group};
 pub(crate) use mirror::ScopeMirrors;
-use rescan::Rescan;
-#[cfg(test)]
-pub(crate) use rescan::settle_rescans_in_place;
-pub(crate) use rescan::{ScanJob, scan_for_trigger};
 pub(crate) use snapshot::ScopeSnapshotPlan;
-pub(crate) use trigger::align_group_followers;
+pub(crate) use trigger::{ScanJob, align_group_followers, scan_for_trigger};
 
 use modular_core::types::{OutputType, ScopeMode};
 
@@ -53,7 +48,7 @@ const SCOPE_RAW_MAX_POINTS: usize = 8192;
 const YIN_SLICE_LEN: usize = 1536;
 
 /// Default fixed timebase (ms) for CV scopes when no `timebase` is specified.
-const DEFAULT_CV_TIMEBASE_MS: f32 = 500.0;
+pub(crate) const DEFAULT_CV_TIMEBASE_MS: f32 = 500.0;
 
 /// Fallback audio-rate timebase (ms) chosen by one-shot `AUTO` on aperiodic
 /// audio signals such as noise.
@@ -73,13 +68,21 @@ const TARGET_AUDIO_CYCLES: f32 = 3.0;
 /// `AUTO` scaling and fallback bass pitch tracking.
 const AUDIO_MAX_PERIOD_MS: f32 = 55.5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MusicalDivision {
     Beat,
     Bar,
 }
 
 impl MusicalDivision {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "beat" => Some(Self::Beat),
+            "bar" => Some(Self::Bar),
+            _ => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             MusicalDivision::Beat => "1 beat",
@@ -112,7 +115,7 @@ pub(crate) enum SharedTimebaseTarget {
     /// Aperiodic audio-rate signal (e.g. noise): use `ROLL` at the given window (ms).
     AudioAperiodic(f32),
     /// Slow CV, gate, trigger, or DC/silence: use `ROLL` at a musical division.
-    Slow(MusicalDivision, f32),
+    Slow(MusicalDivision),
 }
 
 /// Sample-exact trigger state emitted by a scope group's master lane so
@@ -131,16 +134,6 @@ pub(crate) enum MasterStep {
     Frozen,
 }
 
-/// How a follower or standalone buffer should sync its trigger role against a
-/// group's master lane on main-thread UI controls.
-#[derive(Clone, Copy)]
-pub(crate) enum TriggerRoleSync {
-    /// Independent per-lane triggering (no shared group master).
-    Standalone,
-    /// Phase-locked follower of a group master: `(age_from_end, trigger_offset, valid_span)`.
-    Follower(Option<(u64, f32, Option<u64>)>),
-}
-
 /// Location of a triggered capture inside the full-rate ring.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TriggerCapture {
@@ -157,9 +150,7 @@ pub(crate) struct TriggerCapture {
 pub(crate) struct ScopeBuffer {
     sample_rate: f32,
     /// Full-rate ring buffer (`SCOPE_RING_CAPACITY` samples = 1 MiB), heap-allocated
-    /// on the main thread and swapped O(1) across patch updates. Empty while a
-    /// buffer waits for one (see [`ScopeBuffer::without_ring`]), in which case
-    /// `total_written` stays 0.
+    /// on the main thread and swapped O(1) across patch updates.
     pub(crate) ring: Box<[f32]>,
     /// Identity of `ring`'s contents: travels with the ring across history
     /// transfers and changes whenever the ring restarts, so a main-thread copy
@@ -200,19 +191,8 @@ pub(crate) struct ScopeBuffer {
     /// Current transport tempo for musical timebases.
     bpm: f32,
     beats_per_bar: u32,
-    /// Live envelope follower for activity detection and waiting-state stats.
-    env_initialized: bool,
-    env_min: f32,
-    env_max: f32,
-    env_release_coeff: f32,
-    /// Analysis Schmitt trigger state for period tracking (runs independently of capture).
-    analysis_high: bool,
-    samples_since_crossing: u32,
-    recent_intervals: [f32; 8],
-    interval_write: usize,
-    interval_count: usize,
-    /// Consecutive audio-rate crossings (`<= AUDIO_MAX_PERIOD_MS`).
-    audio_streak: u32,
+    /// Envelope follower and crossing-interval tracker.
+    analysis: SignalAnalysis,
     /// True while a single-shot (`ScopeMode::Single`) capture is armed to fire.
     single_armed: bool,
     /// Samples elapsed since the last completed triggered capture.
@@ -226,9 +206,7 @@ pub(crate) struct ScopeBuffer {
     /// True for headless spectrum scopes (e.g. `$eq`) that must receive raw
     /// full-rate samples without display decimation even at 96/192 kHz.
     raw_full_rate: bool,
-    /// The push pass and scope group that last pushed this buffer, so a key
-    /// shared by overlapping groups is pushed once per pass.
-    pub(crate) push_mark: (u64, usize),
-    /// A ring scan a main-thread control asked for, not yet settled.
-    pub(crate) rescan: Option<Rescan>,
+    /// Push pass that last pushed this buffer, so a key shared by overlapping
+    /// groups is pushed once per chunk.
+    pub(crate) push_mark: u64,
 }

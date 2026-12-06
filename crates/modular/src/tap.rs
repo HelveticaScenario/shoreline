@@ -50,6 +50,21 @@ impl<'a> Tap<'a> {
         }
     }
 
+    fn resolve_lane(
+        sampleables: &'a SampleableMap,
+        module_id: &str,
+        port: &'a str,
+        lane: usize,
+        side: usize,
+    ) -> Option<(&'a dyn Sampleable, usize)> {
+        let module = sampleables.get(module_id)?.as_ref();
+        // `lane` counts lanes as the DSL does; a mono lane reads the same on
+        // either side.
+        let channels = module.port_channels(port);
+        let physical = lane * channels + side.min(channels - 1);
+        Some((module, physical))
+    }
+
     /// `None` when the module is not in the patch.
     ///
     /// The tap is only valid for reads below the slot every module has been
@@ -62,11 +77,7 @@ impl<'a> Tap<'a> {
         lane: usize,
         side: usize,
     ) -> Option<Self> {
-        let module = sampleables.get(module_id)?.as_ref();
-        // `lane` counts lanes as the DSL does; a mono lane reads the same on
-        // either side.
-        let channels = module.port_channels(port);
-        let physical = lane * channels + side.min(channels - 1);
+        let (module, physical) = Self::resolve_lane(sampleables, module_id, port, lane, side)?;
         Some(Self::from_module(module, module_id, port, physical))
     }
 
@@ -80,9 +91,7 @@ impl<'a> Tap<'a> {
         side: usize,
         bounds_slot: usize,
     ) -> Option<(Self, Bounds)> {
-        let module = sampleables.get(module_id)?.as_ref();
-        let channels = module.port_channels(port);
-        let physical = lane * channels + side.min(channels - 1);
+        let (module, physical) = Self::resolve_lane(sampleables, module_id, port, lane, side)?;
         let tap = Self::from_module(module, module_id, port, physical);
         let bounds = module.get_bounds_at(port, physical, bounds_slot);
         Some((tap, bounds))

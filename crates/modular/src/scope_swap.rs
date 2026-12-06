@@ -1,17 +1,16 @@
 //! Installing a patch update's scope membership on the audio thread.
 //!
-//! The main thread holds the scope locks for its copies and control changes,
-//! so the audio thread only ever `try_lock`s them. A patch swap
-//! that loses that race plays its new patch at once and leaves its scope
-//! membership pending, retried every block and every callback until it
-//! installs.
+//! The main thread holds the scope lock for its copies and control changes,
+//! so the audio thread only ever `try_lock`s it. A patch swap that loses that
+//! race plays its new patch at once and leaves its scope membership pending,
+//! retried every block and every callback until it installs.
 
-use crate::audio::{ScopeBuffer, ScopeGroup, ScopeStash};
+use crate::audio::{ScopeBuffer, ScopeGroup, ScopeStash, ScopeState};
 use crate::commands::{PatchUpdate, TransferSourceIds};
 use modular_core::types::{PreviousIds, ScopeBufferKey, ScopeLane};
 use std::collections::HashMap;
 
-/// A patch update whose scope membership waits for the scope locks. Its patch
+/// A patch update whose scope membership waits for the scope lock. Its patch
 /// is already playing, so its taps stash into `update.scope_stash_next`.
 pub(crate) struct PendingScopeSwap {
     pub update: Box<PatchUpdate>,
@@ -32,6 +31,13 @@ pub(crate) fn same_tap_as_prev(
         && live.port_name == next.port_name
         && live.lane == next.lane
         && live.side == next.side
+}
+
+fn same_scope_config(live: &ScopeBufferKey, next: &ScopeBufferKey) -> bool {
+    live.ms_per_frame == next.ms_per_frame
+        && live.trigger_threshold == next.trigger_threshold
+        && live.timebase_division == next.timebase_division
+        && live.headless == next.headless
 }
 
 fn trigger_source_matches_prev(
@@ -61,56 +67,51 @@ fn continues_live(
     previous_ids: &TransferSourceIds<'_>,
 ) -> bool {
     same_tap_as_prev(live, next, previous_ids.previous(&next.module_id))
-        && live.ms_per_frame == next.ms_per_frame
-        && live.trigger_threshold == next.trigger_threshold
-        && live.timebase_division == next.timebase_division
-        && live.headless == next.headless
+        && same_scope_config(live, next)
         && trigger_source_matches_prev(&live.trigger_source, &next.trigger_source, previous_ids)
 }
 
-/// Install `update`'s scope membership into `scopes` and `groups`, which the
-/// caller holds locked, and swap `update`'s stash into `stash`. Samples stashed
-/// against the outgoing membership land first. Displaced maps stay in
-/// `update` for a main-thread drop. Never allocates.
+/// Install `update`'s scope membership into `live`, which the caller holds
+/// locked, and swap `update`'s stash into `stash`. Samples stashed against the
+/// outgoing membership land first. Displaced state stays in `update` for a
+/// main-thread drop (where its rings are recycled). Never allocates.
 pub(crate) fn install_scope_membership(
     update: &mut PatchUpdate,
     carry_history: bool,
-    scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>,
-    groups: &mut Vec<ScopeGroup>,
+    live: &mut ScopeState,
     stash: &mut ScopeStash,
 ) {
-    stash.settle(scopes, groups);
+    stash.settle(&mut live.buffers, &live.groups);
     if carry_history {
-        carry_buffers(update, scopes);
-        carry_group_masters(update, groups);
+        carry_buffers(update, &mut live.buffers);
+        carry_group_masters(update, &live.groups);
     }
     // Reset follower flags across every buffer first so a scope shrunk to one
     // lane never keeps a stale follower role.
-    for buf in update.scope_next.values_mut() {
+    for buf in update.scope_next.buffers.values_mut() {
         buf.set_trigger_follower(false);
     }
-    for group in &update.scope_groups_next {
+    for group in &update.scope_next.groups {
         if let Some(mi) = group.master_idx {
             for (i, key) in group.keys.iter().enumerate() {
                 if i != mi
-                    && let Some(buf) = update.scope_next.get_mut(key)
+                    && let Some(buf) = update.scope_next.buffers.get_mut(key)
                 {
                     buf.set_trigger_follower(true);
                 }
             }
         }
     }
-    std::mem::swap(scopes, &mut update.scope_next);
-    std::mem::swap(groups, &mut update.scope_groups_next);
+    std::mem::swap(live, &mut update.scope_next);
     std::mem::swap(stash, &mut update.scope_stash_next);
 }
 
-/// Move each continuing live buffer into `update.scope_next` in place, then
-/// carry ring history across config-only edits (such as a changed timebase on
-/// a live or held `SINGLE` scope) to buffers on the same tap.
+/// Move each continuing live buffer into `update.scope_next.buffers` in place,
+/// then carry ring history across config-only edits (such as a changed
+/// timebase on a live or held `SINGLE` scope) to buffers on the same tap.
 fn carry_buffers(update: &mut PatchUpdate, scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>) {
     let previous_ids = TransferSourceIds(&update.transfer_sources);
-    for (key, buffer) in update.scope_next.iter_mut() {
+    for (key, buffer) in update.scope_next.buffers.iter_mut() {
         let keeps_ids = previous_ids.previous(&key.module_id) == Some(key.module_id.as_str())
             && key.trigger_source.as_ref().is_none_or(|ts| {
                 previous_ids.previous(&ts.module_id) == Some(ts.module_id.as_str())
@@ -127,7 +128,7 @@ fn carry_buffers(update: &mut PatchUpdate, scopes: &mut HashMap<ScopeBufferKey, 
             std::mem::swap(buffer, live);
         }
     }
-    for (key, buffer) in update.scope_next.iter_mut() {
+    for (key, buffer) in update.scope_next.buffers.iter_mut() {
         if buffer.total_written > 0 {
             continue;
         }
@@ -145,17 +146,13 @@ fn carry_buffers(update: &mut PatchUpdate, scopes: &mut HashMap<ScopeBufferKey, 
 /// unchanged and names no explicit `triggerSource`.
 fn carry_group_masters(update: &mut PatchUpdate, groups: &[ScopeGroup]) {
     let previous_ids = TransferSourceIds(&update.transfer_sources);
-    for next_group in update.scope_groups_next.iter_mut() {
+    for next_group in update.scope_next.groups.iter_mut() {
         if next_group.master_idx.is_none()
             && let Some(nk0) = next_group.keys.first()
             && let Some(live_group) = groups.iter().find(|g| {
                 g.keys.len() == next_group.keys.len()
                     && g.keys.first().is_some_and(|lk0| {
-                        lk0.trigger_source.is_none()
-                            && lk0.ms_per_frame == nk0.ms_per_frame
-                            && lk0.trigger_threshold == nk0.trigger_threshold
-                            && lk0.timebase_division == nk0.timebase_division
-                            && lk0.headless == nk0.headless
+                        lk0.trigger_source.is_none() && same_scope_config(lk0, nk0)
                     })
                     && next_group.keys.iter().all(|nk| {
                         let prev_mod = previous_ids.previous(&nk.module_id);
@@ -197,14 +194,8 @@ mod tests {
         ScopeBuffer::new_with_options(20, trigger, None, OutputType::Cv, SR)
     }
 
-    fn install(update: &mut PatchUpdate, scopes: &mut HashMap<ScopeBufferKey, ScopeBuffer>) {
-        install_scope_membership(
-            update,
-            true,
-            scopes,
-            &mut Vec::new(),
-            &mut ScopeStash::default(),
-        );
+    fn install(update: &mut PatchUpdate, live: &mut ScopeState) {
+        install_scope_membership(update, true, live, &mut ScopeStash::default());
     }
 
     #[test]
@@ -212,13 +203,13 @@ mod tests {
         // Inserting a module above two scoped ones shifts their ids: `sine-2`
         // now names the module that was `sine-1`, so it continues that
         // module's scope and never the live `sine-2` buffer.
-        let mut scopes = HashMap::new();
+        let mut live = ScopeState::default();
         for (id, level) in [("sine-1", 1.0), ("sine-2", 2.0)] {
-            let mut live = buffer(None);
+            let mut buf = buffer(None);
             for _ in 0..100 {
-                live.push(level);
+                buf.push(level);
             }
-            scopes.insert(key(id, None), live);
+            live.buffers.insert(key(id, None), buf);
         }
         let mut update = PatchUpdate::default();
         update.set_remaps(&[
@@ -232,105 +223,105 @@ mod tests {
             },
         ]);
         for id in ["sine-2", "sine-3"] {
-            update.scope_next.insert(key(id, None), buffer(None));
+            update
+                .scope_next
+                .buffers
+                .insert(key(id, None), buffer(None));
         }
-        install(&mut update, &mut scopes);
+        install(&mut update, &mut live);
 
         for (id, level) in [("sine-2", 1.0), ("sine-3", 2.0)] {
-            let (data, stats) = scopes[&key(id, None)].snapshot();
+            let (data, stats) = live.buffers[&key(id, None)].snapshot();
             assert_eq!(stats.written_samples, 100.0, "{id}");
             assert_eq!(data[data.len() - 1], level, "{id}");
         }
     }
 
     #[test]
-    fn a_ringless_buffer_takes_over_the_live_ring() {
-        let mut live = buffer(None);
+    fn a_config_edit_transfers_history_and_preserves_ring_capacity() {
+        let mut live_buf = buffer(None);
         for _ in 0..100 {
-            live.push(1.0);
+            live_buf.push(1.0);
         }
-        let mut scopes = HashMap::from([(key("osc", None), live)]);
-        // A config edit makes a new key on the same tap: history transfers.
+        let mut live = ScopeState {
+            buffers: HashMap::from([(key("osc", None), live_buf)]),
+            groups: Vec::new(),
+        };
         let mut next = key("osc", None);
         next.ms_per_frame = 40;
         let mut update = PatchUpdate::default();
-        update
-            .scope_next
-            .insert(next.clone(), buffer(None).without_ring());
-        install(&mut update, &mut scopes);
+        update.scope_next.buffers.insert(next.clone(), buffer(None));
+        install(&mut update, &mut live);
         assert_eq!(
-            scopes[&next].ring.len(),
+            live.buffers[&next].ring.len(),
             crate::scope_buffer::SCOPE_RING_CAPACITY
         );
-        assert_eq!(scopes[&next].total_written, 100);
-    }
-
-    #[test]
-    fn a_ringless_buffer_records_once_given_a_ring() {
-        let mut scope = buffer(Some((0, ScopeMode::Trig))).without_ring();
-        scope.push(1.0);
-        scope.push_block(0..8, |_| 2.0);
-        assert_eq!(scope.total_written, 0);
-        scope.install_ring(vec![0.0; crate::scope_buffer::SCOPE_RING_CAPACITY].into_boxed_slice());
-        scope.push(1.0);
-        assert_eq!(scope.total_written, 1);
+        assert_eq!(live.buffers[&next].total_written, 100);
     }
 
     #[test]
     fn a_fresh_module_at_a_live_id_starts_an_empty_scope() {
-        let mut scopes = HashMap::new();
-        let mut live = buffer(None);
-        live.push(1.0);
-        scopes.insert(key("sine-1", None), live);
+        let mut live = ScopeState::default();
+        let mut buf = buffer(None);
+        buf.push(1.0);
+        live.buffers.insert(key("sine-1", None), buf);
         let mut update = PatchUpdate::default();
         update.transfer_sources.insert("sine-1".into(), None);
-        update.scope_next.insert(key("sine-1", None), buffer(None));
-        install(&mut update, &mut scopes);
-        assert_eq!(scopes[&key("sine-1", None)].total_written, 0);
+        update
+            .scope_next
+            .buffers
+            .insert(key("sine-1", None), buffer(None));
+        install(&mut update, &mut live);
+        assert_eq!(live.buffers[&key("sine-1", None)].total_written, 0);
     }
 
     /// A live `SINGLE` scope holding a shot taken at 0 V, its trigger line
     /// then dragged to 1 V.
-    fn held_single_dragged_to_one_volt() -> HashMap<ScopeBufferKey, ScopeBuffer> {
-        let mut live = buffer(Some((0, ScopeMode::Single)));
+    fn held_single_dragged_to_one_volt() -> ScopeState {
+        let mut buf = buffer(Some((0, ScopeMode::Single)));
         for n in 0..4_800 {
             let t = n as f32 / SR;
-            live.push(4.0 * (std::f32::consts::TAU * 220.0 * t).sin());
+            buf.push(4.0 * (std::f32::consts::TAU * 220.0 * t).sin());
         }
-        assert_eq!(live.compute_stats().active_mode, ScopeActiveMode::Single);
-        live.set_trigger_threshold(1.0);
-        live.settle_rescan();
-        HashMap::from([(key("osc", Some((0, ScopeMode::Single))), live)])
+        assert_eq!(buf.compute_stats().active_mode, ScopeActiveMode::Single);
+        let job = buf.set_trigger_threshold(1.0);
+        buf.settle_scan(job);
+        ScopeState {
+            buffers: HashMap::from([(key("osc", Some((0, ScopeMode::Single))), buf)]),
+            groups: Vec::new(),
+        }
     }
 
     #[test]
     fn a_held_single_survives_its_live_threshold_written_back_to_source() {
-        let mut scopes = held_single_dragged_to_one_volt();
-        let held = scopes.values().next().unwrap().completed_capture;
+        let mut live = held_single_dragged_to_one_volt();
+        let held = live.buffers.values().next().unwrap().completed_capture;
         let next = key("osc", Some((1000, ScopeMode::Single)));
         let mut update = PatchUpdate::default();
         update
             .scope_next
+            .buffers
             .insert(next.clone(), buffer(Some((1000, ScopeMode::Single))));
-        install(&mut update, &mut scopes);
+        install(&mut update, &mut live);
 
-        let stats = scopes[&next].compute_stats();
+        let stats = live.buffers[&next].compute_stats();
         assert_eq!(stats.active_mode, ScopeActiveMode::Single);
-        assert_eq!(scopes[&next].completed_capture, held);
+        assert_eq!(live.buffers[&next].completed_capture, held);
         assert_eq!(stats.trigger_level, Some(1.0));
     }
 
     #[test]
     fn a_new_source_threshold_away_from_the_live_one_rearms_single() {
-        let mut scopes = held_single_dragged_to_one_volt();
+        let mut live = held_single_dragged_to_one_volt();
         let next = key("osc", Some((2000, ScopeMode::Single)));
         let mut update = PatchUpdate::default();
         update
             .scope_next
+            .buffers
             .insert(next.clone(), buffer(Some((2000, ScopeMode::Single))));
-        install(&mut update, &mut scopes);
+        install(&mut update, &mut live);
 
-        let stats = scopes[&next].compute_stats();
+        let stats = live.buffers[&next].compute_stats();
         assert_eq!(stats.active_mode, ScopeActiveMode::Arm);
         assert_eq!(stats.trigger_level, Some(2.0));
     }

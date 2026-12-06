@@ -372,7 +372,8 @@ impl Patch {
         settlement: &mut Settlement,
         taps: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) {
-        let mut stored = settlement.bounds.read.clone();
+        let outputs = &settlement.bounds.outputs;
+        let stored = &mut settlement.bounds.read;
         let mut queue: Vec<CableSource> = taps
             .into_iter()
             .map(|(module, port)| CableSource {
@@ -381,13 +382,8 @@ impl Patch {
             })
             .collect();
         let changed = self.propagate_stored_bounds(
-            |module, port, _| {
-                settlement
-                    .bounds
-                    .outputs
-                    .contains_key(&(module.to_string(), port.to_string()))
-            },
-            &mut stored,
+            |module, port, _| outputs.contains_key(&(module.to_string(), port.to_string())),
+            stored,
             &mut queue,
         );
         for id in changed {
@@ -395,7 +391,6 @@ impl Patch {
                 module.make_bounded(stored.get(&id).copied().unwrap_or(0));
             }
         }
-        settlement.bounds.read = stored;
     }
 
     /// Settle which outputs carry bounds and give them their storage.

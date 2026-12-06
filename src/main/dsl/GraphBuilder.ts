@@ -23,11 +23,14 @@ import type {
     VuSendDef,
 } from '../../shared/dsl/vuMeterTypes';
 import {
-    MAX_SCOPE_HEIGHT,
-    MIN_SCOPE_HEIGHT,
     clampScopeHeight,
-    maxScopeTotalHeight,
-    minScopeTotalHeight,
+    groupScopeLanes,
+    isValidScopeRange,
+    normalizeScopeTimebase,
+    scopeHeightLimits,
+    type ScopeTimebase,
+    type ScopeTriggerConfig,
+    type ScopeTriggerSource,
 } from '../../shared/dsl/scopeConstants';
 import {
     EQ_MODULE_TYPE,
@@ -106,15 +109,7 @@ export type ScopeWithLocation = Scope & {
     height?: number;
 };
 
-/** Fixed time window in milliseconds or a tempo-synced musical division. */
-export type ScopeTimebase = number | 'beat' | 'bar';
-
-/** Lane/channel selector for aligning all traces of a `.scope()` call to one trigger. */
-export type ScopeTriggerSource = number | 'L' | 'R' | [number, 'L' | 'R'];
-
-/** Trigger option accepted by `.scope({ trigger })`. */
-export type ScopeTriggerConfig =
-    number | boolean | 'single' | ['single', number];
+export type { ScopeTimebase, ScopeTriggerConfig, ScopeTriggerSource };
 
 /** Options accepted by `.scope()`. */
 export interface ScopeConfig {
@@ -231,6 +226,109 @@ function checkScopeOptions(config: ScopeConfig): void {
             : 'it takes timebase, range, trigger, triggerSource, split and height';
         throw new Error(`.scope has no \`${key}\` option: ${replacement}`);
     }
+}
+
+function parseScopeConfig(config: ScopeConfig): {
+    height: number | undefined;
+    msPerFrame: number;
+    range: [number, number];
+    rangeExplicit: true | undefined;
+    split: ScopeSplit | undefined;
+    timebaseDivision: string | undefined;
+    triggerSource: ScopeTriggerSource | undefined;
+    triggerThreshold: [number, ScopeMode] | undefined;
+} {
+    checkScopeOptions(config);
+    const { height, range, split, timebase, trigger, triggerSource } = config;
+    if (
+        split !== undefined &&
+        split !== 'vertical' &&
+        split !== 'horizontal' &&
+        split !== 'stereo'
+    ) {
+        throw new Error(
+            `scope split must be 'vertical', 'horizontal', or 'stereo', got ${JSON.stringify(split)}`,
+        );
+    }
+    let msPerFrame = 0;
+    let timebaseDivision: string | undefined;
+    if (timebase !== undefined) {
+        const normalized = normalizeScopeTimebase(timebase);
+        if (normalized === null) {
+            throw new Error(
+                `scope timebase must be a positive number (ms), 'beat', or 'bar', got ${JSON.stringify(timebase)}`,
+            );
+        }
+        if (typeof normalized === 'string') {
+            timebaseDivision = normalized;
+        } else {
+            msPerFrame = normalized;
+        }
+    }
+    if (range !== undefined && !isValidScopeRange(range)) {
+        throw new Error(
+            `scope range must be a [min, max] pair of finite numbers with min < max, got ${JSON.stringify(range)}`,
+        );
+    }
+    if (triggerSource !== undefined) {
+        const validSide = (s: unknown): s is 'L' | 'R' =>
+            s === 'L' || s === 'R';
+        const validIdx = (n: unknown): n is number =>
+            typeof n === 'number' && Number.isInteger(n) && n >= 0;
+        const ok =
+            validSide(triggerSource) ||
+            validIdx(triggerSource) ||
+            (Array.isArray(triggerSource) &&
+                triggerSource.length === 2 &&
+                validIdx(triggerSource[0]) &&
+                validSide(triggerSource[1]));
+        if (!ok) {
+            throw new Error(
+                `scope triggerSource must be a lane index, 'L', 'R', or [laneIndex, 'L' | 'R'], got ${JSON.stringify(triggerSource)}`,
+            );
+        }
+    }
+    if (
+        height !== undefined &&
+        (typeof height !== 'number' || !Number.isFinite(height) || height <= 0)
+    ) {
+        throw new Error(
+            `scope height must be a positive number, got ${JSON.stringify(height)}`,
+        );
+    }
+    let triggerThreshold: [number, ScopeMode] | undefined =
+        triggerSource !== undefined ? [0, 'Trig'] : undefined;
+    if (trigger !== undefined) {
+        if (trigger === 'single') {
+            triggerThreshold = [0, 'Single'];
+        } else if (
+            Array.isArray(trigger) &&
+            trigger.length === 2 &&
+            trigger[0] === 'single' &&
+            typeof trigger[1] === 'number' &&
+            Number.isFinite(trigger[1])
+        ) {
+            triggerThreshold = [Math.round(trigger[1] * 1000), 'Single'];
+        } else if (typeof trigger === 'boolean') {
+            triggerThreshold = trigger ? [0, 'Trig'] : undefined;
+        } else if (typeof trigger === 'number' && Number.isFinite(trigger)) {
+            triggerThreshold = [Math.round(trigger * 1000), 'Trig'];
+        } else {
+            throw new Error(
+                `scope trigger must be a boolean, finite threshold in volts, 'single', or ['single', threshold], got ${JSON.stringify(trigger)}`,
+            );
+        }
+    }
+    return {
+        height,
+        msPerFrame,
+        range: range ?? [-5, 5],
+        rangeExplicit: range !== undefined ? true : undefined,
+        split,
+        timebaseDivision,
+        triggerSource,
+        triggerThreshold,
+    };
 }
 
 /** A `.scope()` on a track, drawn from the track's mixdown. */
@@ -1979,39 +2077,28 @@ export class GraphBuilder implements ChainHost {
                                     lane.portName,
                                 ) !== 'mono',
                         );
+                    const grouped = groupScopeLanes(lanes);
                     const triggerSource = this.resolveScopeTriggerSource(
                         this.scopeTriggerSources.get(scope),
                         lanes,
+                        grouped,
                         scope.sourceLocation,
                     );
                     let height = scope.height;
                     if (height !== undefined) {
-                        const logicalRows = lanes.reduce(
-                            (count, lane, idx) =>
-                                lane.side === 1 &&
-                                idx > 0 &&
-                                lanes[idx - 1].moduleId === lane.moduleId &&
-                                lanes[idx - 1].portName === lane.portName &&
-                                lanes[idx - 1].lane === lane.lane
-                                    ? count
-                                    : count + 1,
-                            0,
-                        );
                         const splitRows =
                             scope.split === 'vertical'
                                 ? lanes.length
                                 : scope.split === 'stereo'
-                                  ? logicalRows
+                                  ? grouped.length
                                   : 1;
                         const isSplit =
                             scope.split !== undefined && lanes.length > 1;
-                        const minH = isSplit
-                            ? minScopeTotalHeight(splitRows, true)
-                            : MIN_SCOPE_HEIGHT;
-                        const maxH = isSplit
-                            ? maxScopeTotalHeight(splitRows, true)
-                            : MAX_SCOPE_HEIGHT;
-                        height = clampScopeHeight(height, minH, maxH);
+                        const { maxHeight, minHeight } = scopeHeightLimits(
+                            splitRows,
+                            isSplit,
+                        );
+                        height = clampScopeHeight(height, minHeight, maxHeight);
                     }
                     return {
                         ...scope,
@@ -2413,126 +2500,23 @@ export class GraphBuilder implements ChainHost {
         config: ScopeConfig = {},
         sourceLocation?: PatchLocation,
     ) {
-        checkScopeOptions(config);
-        const { timebase, range, trigger, triggerSource, split, height } =
-            config;
-        if (
-            split !== undefined &&
-            split !== 'vertical' &&
-            split !== 'horizontal' &&
-            split !== 'stereo'
-        ) {
-            throw new Error(
-                `scope split must be 'vertical', 'horizontal', or 'stereo', got ${JSON.stringify(split)}`,
-            );
-        }
-        let msPerFrame = 0;
-        let timebaseDivision: string | undefined = undefined;
-        if (timebase !== undefined) {
-            if (timebase === 'beat' || timebase === 'bar') {
-                timebaseDivision = timebase;
-            } else if (
-                typeof timebase === 'number' &&
-                Number.isFinite(timebase) &&
-                timebase > 0
-            ) {
-                msPerFrame = Math.min(
-                    10_000,
-                    Math.max(1, Math.round(timebase)),
-                );
-            } else {
-                throw new Error(
-                    `scope timebase must be a positive number (ms), 'beat', or 'bar', got ${JSON.stringify(timebase)}`,
-                );
-            }
-        }
-        if (range !== undefined) {
-            if (
-                !Array.isArray(range) ||
-                range.length !== 2 ||
-                typeof range[0] !== 'number' ||
-                typeof range[1] !== 'number' ||
-                !Number.isFinite(range[0]) ||
-                !Number.isFinite(range[1]) ||
-                range[0] >= range[1]
-            ) {
-                throw new Error(
-                    `scope range must be a [min, max] pair of finite numbers with min < max, got ${JSON.stringify(range)}`,
-                );
-            }
-        }
-        if (triggerSource !== undefined) {
-            const validSide = (s: unknown): s is 'L' | 'R' =>
-                s === 'L' || s === 'R';
-            const validIdx = (n: unknown): n is number =>
-                typeof n === 'number' && Number.isInteger(n) && n >= 0;
-            const ok =
-                validSide(triggerSource) ||
-                validIdx(triggerSource) ||
-                (Array.isArray(triggerSource) &&
-                    triggerSource.length === 2 &&
-                    validIdx(triggerSource[0]) &&
-                    validSide(triggerSource[1]));
-            if (!ok) {
-                throw new Error(
-                    `scope triggerSource must be a lane index, 'L', 'R', or [laneIndex, 'L' | 'R'], got ${JSON.stringify(triggerSource)}`,
-                );
-            }
-        }
+        const parsed = parseScopeConfig(config);
         const outputs = Array.isArray(value) ? value : [value];
         const lanes = this.scopeLanes(outputs);
-        if (
-            height !== undefined &&
-            (typeof height !== 'number' ||
-                !Number.isFinite(height) ||
-                height <= 0)
-        ) {
-            throw new Error(
-                `scope height must be a positive number, got ${JSON.stringify(height)}`,
-            );
-        }
-        const rangeExplicit = range !== undefined;
-        let thresh: [number, ScopeMode] | undefined =
-            triggerSource !== undefined ? [0, 'Trig'] : undefined;
-        if (trigger !== undefined) {
-            if (trigger === 'single') {
-                thresh = [0, 'Single'];
-            } else if (
-                Array.isArray(trigger) &&
-                trigger.length === 2 &&
-                trigger[0] === 'single' &&
-                typeof trigger[1] === 'number' &&
-                Number.isFinite(trigger[1])
-            ) {
-                thresh = [Math.round(trigger[1] * 1000), 'Single'];
-            } else if (typeof trigger === 'boolean') {
-                thresh = trigger ? [0, 'Trig'] : undefined;
-            } else if (
-                typeof trigger === 'number' &&
-                Number.isFinite(trigger)
-            ) {
-                thresh = [Math.round(trigger * 1000), 'Trig'];
-            } else {
-                throw new Error(
-                    `scope trigger must be a boolean, finite threshold in volts, 'single', or ['single', threshold], got ${JSON.stringify(trigger)}`,
-                );
-            }
-        }
-
         const scope: ScopeWithLocation = {
-            height,
+            height: parsed.height,
             lanes,
-            msPerFrame,
-            range: range ?? [-5, 5],
-            rangeExplicit: rangeExplicit || undefined,
+            msPerFrame: parsed.msPerFrame,
+            range: parsed.range,
+            rangeExplicit: parsed.rangeExplicit,
             sourceLocation,
-            split,
-            timebaseDivision,
-            triggerThreshold: thresh,
+            split: parsed.split,
+            timebaseDivision: parsed.timebaseDivision,
+            triggerThreshold: parsed.triggerThreshold,
         };
         this.scopes.push(scope);
-        if (triggerSource !== undefined) {
-            this.scopeTriggerSources.set(scope, triggerSource);
+        if (parsed.triggerSource !== undefined) {
+            this.scopeTriggerSources.set(scope, parsed.triggerSource);
         }
         return scope;
     }
@@ -2540,29 +2524,11 @@ export class GraphBuilder implements ChainHost {
     private resolveScopeTriggerSource(
         spec: ScopeTriggerSource | undefined,
         resolvedLanes: ScopeWithLocation['lanes'],
+        grouped: Array<{ left: number; right?: number }>,
         sourceLocation?: { line: number; column: number },
     ): ScopeWithLocation['triggerSource'] {
         if (spec === undefined || resolvedLanes.length === 0) {
             return undefined;
-        }
-        const logical: Array<{
-            left: ScopeWithLocation['lanes'][number];
-            right?: ScopeWithLocation['lanes'][number];
-        }> = [];
-        for (const lane of resolvedLanes) {
-            if (lane.side === 1 && logical.length > 0) {
-                const prev = logical[logical.length - 1];
-                if (
-                    prev.right === undefined &&
-                    prev.left.moduleId === lane.moduleId &&
-                    prev.left.portName === lane.portName &&
-                    prev.left.lane === lane.lane
-                ) {
-                    prev.right = lane;
-                    continue;
-                }
-            }
-            logical.push({ left: lane });
         }
         let laneIndex = 0;
         let side: 'L' | 'R' = 'L';
@@ -2573,21 +2539,21 @@ export class GraphBuilder implements ChainHost {
         } else {
             [laneIndex, side] = spec;
         }
-        if (laneIndex < 0 || laneIndex >= logical.length) {
+        if (laneIndex < 0 || laneIndex >= grouped.length) {
             throw new Error(
-                `scope triggerSource lane ${laneIndex} is out of range for ${logical.length} lane${logical.length === 1 ? '' : 's'}${lineSuffix(sourceLocation)}`,
+                `scope triggerSource lane ${laneIndex} is out of range for ${grouped.length} lane${grouped.length === 1 ? '' : 's'}${lineSuffix(sourceLocation)}`,
             );
         }
-        const entry = logical[laneIndex];
+        const entry = grouped[laneIndex];
         if (side === 'R') {
-            if (!entry.right) {
+            if (entry.right === undefined) {
                 throw new Error(
                     `scope triggerSource ${JSON.stringify(spec)} targets the right channel, but lane ${laneIndex} is mono${lineSuffix(sourceLocation)}`,
                 );
             }
-            return entry.right;
+            return resolvedLanes[entry.right];
         }
-        return entry.left;
+        return resolvedLanes[entry.left];
     }
 
     /**

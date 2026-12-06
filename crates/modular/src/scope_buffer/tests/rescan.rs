@@ -8,22 +8,20 @@ fn triggered_sine() -> ScopeBuffer {
 }
 
 #[test]
-fn a_control_asks_for_a_scan_instead_of_scanning() {
+fn a_control_returns_a_scan_job_instead_of_scanning_inline() {
     let mut scope = triggered_sine();
     let before = scope.completed_capture;
-    scope.set_trigger_threshold(1.0);
+    let job = scope.set_trigger_threshold(1.0).expect("a scan job");
     assert_eq!(
         scope.completed_capture, before,
         "the old capture shows until the scan lands"
     );
-    let job = scope.rescan_job().expect("a pending scan");
 
     let mut mirrors = ScopeMirrors::default();
     mirrors.sync(&scope);
     let from_mirror = scan_for_trigger(mirrors.ring(job.ring_id).unwrap(), &job);
     assert_eq!(from_mirror, scan_for_trigger(&scope.ring, &job));
-    scope.finish_rescan(&job, from_mirror);
-    assert!(scope.rescan_job().is_none());
+    scope.finish_scan(&job, from_mirror);
     assert_eq!(scope.completed_capture, from_mirror);
     assert!(from_mirror.is_some());
 }
@@ -31,34 +29,32 @@ fn a_control_asks_for_a_scan_instead_of_scanning() {
 #[test]
 fn a_capture_the_audio_thread_completes_meanwhile_wins() {
     let mut scope = triggered_sine();
-    scope.set_trigger_threshold(1.0);
-    let job = scope.rescan_job().unwrap();
+    let job = scope.set_trigger_threshold(1.0).unwrap();
     let found = scan_for_trigger(&scope.ring, &job);
     push_sine(&mut scope, 220.0, 4.0, 0.0, 0.05);
     let live = scope.completed_capture;
     assert_ne!(live, found, "the audio thread completed a newer capture");
-    scope.finish_rescan(&job, found);
+    scope.finish_scan(&job, found);
     assert_eq!(scope.completed_capture, live);
 }
 
 #[test]
-fn a_scan_across_a_gap_waits_for_the_next_round() {
+fn a_scan_across_a_gap_is_ignored() {
     let mut scope = triggered_sine();
-    scope.set_trigger_threshold(1.0);
-    let job = scope.rescan_job().unwrap();
+    let job = scope.set_trigger_threshold(1.0).unwrap();
     let found = scan_for_trigger(&scope.ring, &job);
     scope.resync();
-    scope.finish_rescan(&job, found);
-    assert!(
-        scope.rescan_job().is_some(),
-        "the request stays for a scan of the new ring"
-    );
+    let before = scope.completed_capture;
+    scope.finish_scan(&job, found);
+    assert_eq!(scope.completed_capture, before);
 }
 
 #[test]
-fn leaving_trig_drops_a_pending_scan() {
+fn leaving_trig_ignores_an_in_flight_scan() {
     let mut scope = triggered_sine();
-    scope.set_trigger_threshold(1.0);
-    scope.set_trigger_mode("roll");
-    assert!(scope.rescan_job().is_none());
+    let job = scope.set_trigger_threshold(1.0).unwrap();
+    let found = scan_for_trigger(&scope.ring, &job);
+    assert!(scope.set_trigger_mode("roll").is_none());
+    scope.finish_scan(&job, found);
+    assert!(scope.completed_capture.is_none());
 }

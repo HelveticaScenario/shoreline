@@ -1,6 +1,6 @@
-import { SCOPE_PLOT_PAD_Y_CSS } from './oscilloscope';
-import { formatVoltageTick } from './scopeAutoRange';
-import { setText } from './scopeChromeDom';
+import { voltageToPlotY } from './oscilloscope';
+import { setText, setVisible } from './scopeChromeDom';
+import { formatVoltageTick } from './scopeFormat';
 
 /** Left HTML voltage gutter: crisp `5.0v / 0v / -5.0v` ticks beside a scope canvas. */
 export class ScopeVoltageTicks {
@@ -35,14 +35,9 @@ export class ScopeVoltageTicks {
     }
 
     updateZeroTick(minV: number, maxV: number, h: number): void {
-        const plotH = Math.max(1, h - 2 * SCOPE_PLOT_PAD_Y_CSS);
-        const span = Math.max(1e-6, maxV - minV);
-        const zeroY = SCOPE_PLOT_PAD_Y_CSS + plotH * (1 - (0 - minV) / span);
+        const zeroY = voltageToPlotY(0, minV, maxV, h);
         const showZero = minV < 0 && maxV > 0 && zeroY >= 14 && h - zeroY >= 14;
-        const zeroDisplay = showZero ? '' : 'none';
-        if (this.tickZero.style.display !== zeroDisplay) {
-            this.tickZero.style.display = zeroDisplay;
-        }
+        setVisible(this.tickZero, showZero);
         if (showZero) {
             const topPx = `${Math.round(zeroY)}px`;
             if (this.tickZero.style.top !== topPx) {

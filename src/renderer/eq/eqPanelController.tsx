@@ -8,7 +8,7 @@
 import React from 'react';
 
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
-import { scopeBufferKeyFromLane } from '../app/oscilloscope';
+import { type ScopeFrames, scopeBufferKeyFromLane } from '../app/scopeFrames';
 import {
     InlinePanelHost,
     type InlinePanelHostDeps,
@@ -40,11 +40,6 @@ import {
 interface EqPanelControllerDeps extends InlinePanelHostDeps {
     getSampleRate: () => Promise<number>;
 }
-
-type ScopeFrames = Map<
-    string,
-    { data: Float32Array; stats: { writtenSamples: number } }
->;
 
 export class EqPanelController extends InlinePanelHost<PanelRuntime> {
     private sampleRate = 48000;

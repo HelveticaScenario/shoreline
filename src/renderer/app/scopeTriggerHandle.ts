@@ -1,12 +1,15 @@
-import { SCOPE_PLOT_PAD_Y_CSS } from './oscilloscope';
-import { setData, setText } from './scopeChromeDom';
+import { SCOPE_PLOT_PAD_Y_CSS, voltageToPlotY } from './oscilloscope';
+import {
+    attachWindowDrag,
+    setData,
+    setText,
+    setVisible,
+} from './scopeChromeDom';
 
 interface ScopeTriggerHandleHost {
     readonly plotArea: HTMLDivElement;
     heightPx(): number;
     range(): [number, number];
-    /** Re-render the handle after a drag or reset moves its level. */
-    refresh(): void;
     onDrag(volts: number): void;
     onCommit(volts: number): void;
     onCancel(): void;
@@ -17,10 +20,11 @@ export class ScopeTriggerHandle {
     readonly root: HTMLDivElement;
     private readonly tag: HTMLSpanElement;
     private readonly host: ScopeTriggerHandleHost;
+    private readonly cancelDrag: () => void;
     /** Threshold the handle shows, in volts. */
     level: number | null = null;
+    private visible = false;
     private dragging = false;
-    private activeDragCleanup: (() => void) | null = null;
 
     constructor(host: ScopeTriggerHandleHost) {
         this.host = host;
@@ -61,36 +65,21 @@ export class ScopeTriggerHandle {
             return Math.round(volts * 100) / 100;
         };
 
-        this.root.addEventListener?.('mousedown', (e: MouseEvent) => {
-            if (e.button !== 0) {
-                return;
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            this.activeDragCleanup?.();
+        let startY = 0;
+        let currentVolts = 0;
+        let moved = false;
 
-            this.dragging = true;
-            setData(this.root, 'dragging', 'true');
-            const startY = e.clientY;
-            let currentVolts = this.level ?? voltsFromClientY(e.clientY);
-            let moved = false;
-
-            const finish = (commit: boolean) => {
-                if (typeof window !== 'undefined') {
-                    window.removeEventListener('mousemove', onMove);
-                    window.removeEventListener('mouseup', onUp);
-                    window.removeEventListener('blur', onBlur);
-                }
-                this.activeDragCleanup = null;
+        this.cancelDrag = attachWindowDrag(this.root, {
+            onEnd: (committed) => {
                 this.dragging = false;
                 setData(this.root, 'dragging', 'false');
-                if (commit && moved) {
+                if (committed && moved) {
                     host.onCommit(currentVolts);
-                } else if (!commit && moved) {
+                } else if (!committed && moved) {
                     host.onCancel();
                 }
-            };
-            const onMove = (ev: MouseEvent) => {
+            },
+            onMove: (ev) => {
                 if (!moved && Math.abs(ev.clientY - startY) < 2) {
                     return;
                 }
@@ -101,18 +90,16 @@ export class ScopeTriggerHandle {
                 moved = true;
                 currentVolts = nextVolts;
                 this.level = nextVolts;
-                host.refresh();
+                this.render(this.visible);
                 host.onDrag(nextVolts);
-            };
-            const onUp = () => finish(true);
-            const onBlur = () => finish(false);
-
-            this.activeDragCleanup = () => finish(false);
-            if (typeof window !== 'undefined') {
-                window.addEventListener('mousemove', onMove);
-                window.addEventListener('mouseup', onUp);
-                window.addEventListener('blur', onBlur);
-            }
+            },
+            onStart: (e) => {
+                this.dragging = true;
+                setData(this.root, 'dragging', 'true');
+                startY = e.clientY;
+                currentVolts = this.level ?? voltsFromClientY(e.clientY);
+                moved = false;
+            },
         });
 
         this.root.addEventListener?.('dblclick', (e: MouseEvent) => {
@@ -124,14 +111,14 @@ export class ScopeTriggerHandle {
                     ? 0
                     : Math.round((minV + maxV) * 0.5 * 100) / 100;
             this.level = resetVolts;
-            host.refresh();
+            this.render(this.visible);
             host.onCommit(resetVolts);
         });
     }
 
     /** Clean up any active window listeners (e.g. if disposed mid-drag). */
     dispose(): void {
-        this.activeDragCleanup?.();
+        this.cancelDrag();
     }
 
     /** True while the user is actively dragging the handle. */
@@ -141,20 +128,15 @@ export class ScopeTriggerHandle {
 
     /** Show the handle at `level` when `visible`, clamped inside the plot's padding. */
     render(visible: boolean): void {
+        this.visible = visible;
         const show = this.level !== null && visible;
-        const display = show ? '' : 'none';
-        if (this.root.style.display !== display) {
-            this.root.style.display = display;
-        }
+        setVisible(this.root, show);
         if (!show || this.level === null) {
             return;
         }
         const [minV, maxV] = this.host.range();
         const h = this.host.heightPx();
-        const plotH = Math.max(1, h - 2 * SCOPE_PLOT_PAD_Y_CSS);
-        const span = Math.max(1e-6, maxV - minV);
-        const rawY =
-            SCOPE_PLOT_PAD_Y_CSS + plotH * (1 - (this.level - minV) / span);
+        const rawY = voltageToPlotY(this.level, minV, maxV, h);
         const minY = SCOPE_PLOT_PAD_Y_CSS;
         const maxY = Math.max(minY, h - SCOPE_PLOT_PAD_Y_CSS);
         const clampedY = Math.max(minY, Math.min(maxY, rawY));
@@ -164,7 +146,6 @@ export class ScopeTriggerHandle {
         }
         const level = Math.abs(this.level) < 0.005 ? 0 : this.level;
         const sign = level >= 0.005 ? '+' : '';
-        const text = `${sign}${level.toFixed(2)}v`;
-        setText(this.tag, text);
+        setText(this.tag, `${sign}${level.toFixed(2)}v`);
     }
 }

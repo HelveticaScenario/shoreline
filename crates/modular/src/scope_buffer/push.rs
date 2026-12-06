@@ -13,9 +13,6 @@ impl ScopeBuffer {
     /// phase-aligned follower lanes in the same scope group can mirror it.
     pub(crate) fn push_as_master(&mut self, value: f32) -> MasterStep {
         self.is_trigger_follower = false;
-        if self.ring.is_empty() {
-            return MasterStep::Waiting;
-        }
         if self.frozen {
             return MasterStep::Frozen;
         }
@@ -26,7 +23,7 @@ impl ScopeBuffer {
         }
 
         self.samples_since_capture = self.samples_since_capture.saturating_add(1);
-        self.update_analysis(value);
+        self.analysis.update(value);
         let seq = self.append_sample(value);
 
         let mut triggered_offset: Option<f32> = None;
@@ -39,7 +36,7 @@ impl ScopeBuffer {
                 }
                 Some(mode) => {
                     let seeding = std::mem::take(&mut self.awaiting_seed);
-                    let span = (self.env_max - self.env_min).max(0.0);
+                    let span = self.analysis.span();
                     let threshold = self.trigger_level;
                     let hyst = (span * 0.04).clamp(0.005, 0.05);
 
@@ -98,9 +95,6 @@ impl ScopeBuffer {
     /// master down to the sub-sample trigger offset.
     pub(crate) fn push_as_follower(&mut self, value: f32, step: MasterStep) {
         self.is_trigger_follower = true;
-        if self.ring.is_empty() {
-            return;
-        }
         if matches!(step, MasterStep::Frozen) || self.frozen {
             self.frozen = true;
             return;
@@ -110,7 +104,7 @@ impl ScopeBuffer {
         }
 
         self.samples_since_capture = self.samples_since_capture.saturating_add(1);
-        self.update_analysis(value);
+        self.analysis.update(value);
         let seq = self.append_sample(value);
 
         match step {
@@ -139,7 +133,7 @@ impl ScopeBuffer {
         range: std::ops::Range<usize>,
         sample: impl Fn(usize) -> f32,
     ) {
-        if self.frozen || self.ring.is_empty() {
+        if self.frozen {
             return;
         }
         if self.trigger_mode.is_some() {
@@ -148,20 +142,25 @@ impl ScopeBuffer {
             }
             return;
         }
-        if range.is_empty() {
+        let count = range.len();
+        if count == 0 {
             return;
         }
         self.is_trigger_follower = false;
         self.pending_trigger = None;
+        self.samples_since_capture = self.samples_since_capture.saturating_add(count as u32);
         let mut seq = self.total_written;
         let mut last = self.prev_value;
         for i in range {
             let v = sample(i);
-            self.samples_since_capture = self.samples_since_capture.saturating_add(1);
-            self.update_analysis(v);
+            self.analysis.update(v);
             self.ring[(seq as usize) & SCOPE_RING_MASK] = v;
             seq += 1;
-            last = v;
+            if v.is_finite() {
+                last = v;
+            } else {
+                self.awaiting_seed = true;
+            }
         }
         self.total_written = seq;
         self.prev_value = last;

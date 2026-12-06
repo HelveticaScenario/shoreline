@@ -3,30 +3,33 @@
  * `trigger`, `triggerSource`) in a `.scope(...)` call's config object from
  * interactive editor controls.
  */
-import { clampScopeHeight } from '../../shared/dsl/scopeConstants';
-import { isIdentifier, type ShorelineNode } from '../ast';
+import {
+    isValidScopeRange,
+    normalizeScopeTimebase,
+    type ScopeTimebase,
+    type ScopeTriggerConfig,
+    type ScopeTriggerSource,
+} from '../../shared/dsl/scopeConstants';
+import type { ShorelineNode } from '../ast';
 import {
     booleanLiteral,
-    callArguments,
     isRewritableLiteral,
     signedNumericLiteral,
     stringLiteral,
 } from '../astLiterals';
 import { parseShoreline, type ParseResult } from '../parser';
+import { quoteText } from '../quoteText';
+import { calledName } from '../runTable/callAnchor';
 import { applyEdit, diffEdit, type SourceEdit } from '../textEdit';
-import { walkAst } from '../walk';
-import {
-    appendObjectArgument,
-    appendObjectProperty,
-    type CodeStyle,
-} from './listEdits';
+import { nodesAround } from '../walk';
+import { addConfigProperty, configOf } from './callEdits';
+import type { CodeStyle } from './listEdits';
 import {
     argumentList,
     assignedValue,
     elementsOf,
     findProperty,
     objectList,
-    propertiesOf,
     removalSpan,
 } from './nodeLists';
 import { strictNode } from './strictParse';
@@ -38,6 +41,14 @@ interface ScopeCall {
     call: ShorelineNode;
 }
 
+export interface ScopeConfigPatch {
+    height?: number;
+    timebase?: ScopeTimebase;
+    range?: [number, number];
+    trigger?: ScopeTriggerConfig;
+    triggerSource?: ScopeTriggerSource | null;
+}
+
 /**
  * The `.scope(...)` call whose method name holds `anchor`, or starts one
  * character after it (V8 may report the column of the `.`), as the strict
@@ -45,36 +56,32 @@ interface ScopeCall {
  */
 function findScopeCall(source: string, anchor: number): ScopeCall | null {
     const parsed = parseShoreline(source);
-    let found = null as ShorelineNode | null;
-    walkAst(parsed.program, (node) => {
-        if (found || anchor < node.start - 1 || anchor > node.end) {
-            return false;
-        }
+    const around = nodesAround(
+        parsed.program,
+        { end: anchor, start: anchor },
+        { touching: true },
+    );
+    const found = around.find(({ node }) => {
         if (
-            node.type === 'CallExpression' &&
-            node.callee.type === 'MemberExpression' &&
-            !node.callee.computed &&
-            isIdentifier(node.callee.property) &&
-            node.callee.property.name === 'scope' &&
-            anchor >= node.callee.property.start - 1 &&
-            anchor <= node.callee.property.end
+            node.type !== 'CallExpression' ||
+            node.callee.type !== 'MemberExpression' ||
+            node.callee.computed
         ) {
-            found = node;
             return false;
         }
-        return true;
+        const called = calledName(node);
+        return (
+            called !== null &&
+            called.name === 'scope' &&
+            anchor >= called.start - 1 &&
+            anchor <= called.end
+        );
     });
     if (!found) {
         return null;
     }
-    const strict = strictNode(parsed, found);
+    const strict = strictNode(parsed, found.node);
     return strict && { call: strict.node, parsed: strict.parsed };
-}
-
-/** The call's config, when its first argument is an object literal. */
-function configOf(call: ShorelineNode): ShorelineNode | null {
-    const first = callArguments(call)[0];
-    return first?.type === 'ObjectExpression' ? first : null;
 }
 
 function isNumber(node: ShorelineNode | null): boolean {
@@ -91,19 +98,20 @@ function isNumberPair(node: ShorelineNode): boolean {
 }
 
 function isRewritableTriggerLiteral(node: ShorelineNode): boolean {
-    if (booleanLiteral(node) !== null || isNumber(node)) {
+    if (
+        booleanLiteral(node) !== null ||
+        isNumber(node) ||
+        stringLiteral(node) === 'single'
+    ) {
         return true;
     }
-    if (stringLiteral(node) === 'single') {
-        return true;
-    }
-    const [mode, volts] = elementsOf(node);
+    const elements = elementsOf(node);
     return (
         node.type === 'ArrayExpression' &&
-        elementsOf(node).length === 2 &&
-        mode !== null &&
-        stringLiteral(mode) === 'single' &&
-        isNumber(volts)
+        elements.length === 2 &&
+        elements[0] !== null &&
+        stringLiteral(elements[0]) === 'single' &&
+        isNumber(elements[1])
     );
 }
 
@@ -111,26 +119,16 @@ function isRewritableTriggerSourceLiteral(node: ShorelineNode): boolean {
     if (isRewritableLiteral(node)) {
         return true;
     }
-    const [lane, channel] = elementsOf(node);
+    const elements = elementsOf(node);
     return (
         node.type === 'ArrayExpression' &&
-        elementsOf(node).length === 2 &&
-        isNumber(lane) &&
-        channel !== null &&
-        stringLiteral(channel) !== null
+        elements.length === 2 &&
+        isNumber(elements[0]) &&
+        elements[1] !== null &&
+        stringLiteral(elements[1]) !== null
     );
 }
 
-function hasComment(text: string): boolean {
-    return text.includes('//') || text.includes('/*');
-}
-
-/**
- * Set `propName` to `literal` in the call's config: rewrite the value when it
- * passes `canRewrite`, append the property when absent, or write a config
- * when the call has none. Null when nothing changes or the code is not
- * literal enough to edit.
- */
 function setScopeProp(
     { call, parsed }: ScopeCall,
     propName: string,
@@ -138,17 +136,16 @@ function setScopeProp(
     layout: CodeStyle,
     canRewrite: LiteralCheck,
 ): SourceEdit | null {
-    const prop = `${propName}: ${literal}`;
-    if (callArguments(call).length === 0) {
-        return appendObjectArgument(parsed, call, prop, layout);
-    }
-    const config = configOf(call);
-    if (!config) {
-        return null;
-    }
-    const existing = findProperty(config, propName);
+    const config = configOf(call, 1);
+    const existing = config && findProperty(config, propName);
     if (!existing) {
-        return appendObjectProperty(parsed, config, prop, layout);
+        return addConfigProperty(
+            parsed,
+            call,
+            1,
+            `${propName}: ${literal}`,
+            layout,
+        );
     }
     const value = assignedValue(existing);
     if (!value || !canRewrite(value)) {
@@ -159,137 +156,47 @@ function setScopeProp(
         : { end: value.end, start: value.start, text: literal };
 }
 
-/**
- * Remove `propName` from the call's config when its value passes
- * `canRewrite`. A config left empty goes with it (`.scope()`), unless it
- * holds comments.
- */
 function removeScopeProp(
     { call, parsed }: ScopeCall,
     propName: string,
     canRewrite: LiteralCheck,
 ): SourceEdit | null {
     const { source } = parsed;
-    const config = configOf(call);
+    const config = configOf(call, 1);
+    const list = config && objectList(config, source);
     const prop = config && findProperty(config, propName);
     const value = prop && assignedValue(prop);
-    if (!config || !prop || !value || !canRewrite(value)) {
+    if (!list || !prop || !value || !canRewrite(value)) {
         return null;
     }
+    const index = list.elements.indexOf(prop);
+    if (index < 0) {
+        return null;
+    }
+    const span = removalSpan(source, list, index);
+    const leftover =
+        source.slice(list.open, span.start) +
+        source.slice(span.end, list.close);
     const args = argumentList(call, source);
-    const leftEmpty =
-        propertiesOf(config).length === 1 &&
-        args?.elements.length === 1 &&
-        !hasComment(
-            source.slice(config.start, prop.start) +
-                source.slice(prop.end, config.end),
-        );
-    if (args && leftEmpty) {
+    if (
+        list.elements.length === 1 &&
+        leftover.trim() === '' &&
+        args?.elements.length === 1
+    ) {
         return { end: args.close, start: args.open, text: '' };
     }
-    const list = objectList(config, source);
-    const index = list?.elements.indexOf(prop) ?? -1;
-    return list && index >= 0
-        ? { ...removalSpan(source, list, index), text: '' }
-        : null;
+    return { ...span, text: '' };
 }
 
 function formatScopeNumber(v: number): string {
-    if (v === 0) {
-        return '0';
-    }
     return String(Math.round(v * 100) / 100);
 }
 
-export type ScopeTimebaseLiteral = number | 'beat' | 'bar';
-
-export type ScopeTriggerEditValue =
-    boolean | number | 'single' | ['single', number];
-
-export interface ScopeConfigPatch {
-    timebase?: ScopeTimebaseLiteral;
-    range?: [number, number];
-    trigger?: ScopeTriggerEditValue;
-    triggerSource?: string | null;
-}
-
-function quoteString(text: string, layout: CodeStyle): string {
-    return `${layout.quote}${text}${layout.quote}`;
-}
-
-function editAt(
-    source: string,
-    anchor: number,
-    edit: (call: ScopeCall) => SourceEdit | null,
-): SourceEdit | null {
-    const found = findScopeCall(source, anchor);
-    return found && edit(found);
-}
-
-/**
- * The edit setting `height` on the `.scope(...)` call at `anchor`. Null when
- * the call cannot be found, already has that height, or writes its config or
- * height as anything but a literal.
- */
-export function editScopeHeight(
-    source: string,
-    anchor: number,
-    height: number,
-    layout: CodeStyle,
-    minHeight?: number,
-    maxHeight?: number,
-): SourceEdit | null {
-    const literal = String(clampScopeHeight(height, minHeight, maxHeight));
-    return editAt(source, anchor, (found) =>
-        setScopeProp(found, 'height', literal, layout, isNumber),
-    );
-}
-
-/**
- * The edit setting `timebase` on `.scope(...)` to a positive whole number of
- * milliseconds or `'beat'` / `'bar'`.
- */
-export function editScopeTimebase(
-    source: string,
-    anchor: number,
-    value: ScopeTimebaseLiteral,
-    layout: CodeStyle,
-): SourceEdit | null {
-    let literal: string;
-    if (value === 'beat' || value === 'bar') {
-        literal = quoteString(value, layout);
-    } else if (Number.isFinite(value) && value > 0) {
-        literal = String(Math.max(1, Math.round(value)));
-    } else {
-        return null;
-    }
-    return editAt(source, anchor, (found) =>
-        setScopeProp(found, 'timebase', literal, layout, isRewritableLiteral),
-    );
-}
-
-/** The edit setting `range` on `.scope(...)` to `[min, max]`. */
-export function editScopeRange(
-    source: string,
-    anchor: number,
-    range: [number, number],
-    layout: CodeStyle,
-): SourceEdit | null {
-    const [lo, hi] = range;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
-        return null;
-    }
-    const literal = `[${formatScopeNumber(lo)}, ${formatScopeNumber(hi)}]`;
-    return editAt(source, anchor, (found) =>
-        setScopeProp(found, 'range', literal, layout, isNumberPair),
-    );
-}
-
 function formatTriggerLiteral(
-    value: Exclude<ScopeTriggerEditValue, false>,
+    value: Exclude<ScopeTriggerConfig, false>,
     layout: CodeStyle,
 ): string | null {
-    const single = quoteString('single', layout);
+    const single = quoteText('single', layout.quote);
     if (value === 'single') {
         return single;
     }
@@ -308,85 +215,23 @@ function formatTriggerLiteral(
     return 'true';
 }
 
-/**
- * The edit setting `trigger` on `.scope(...)`:
- * - `true`: continuous trigger (`TRIG` at 0 V)
- * - `number`: continuous trigger at that voltage
- * - `'single'` / `['single', volts]`: single-shot trigger (`SINGLE`)
- * - `false`: `ROLL`, removing `trigger` unless `triggerSource` is present,
- *   in which case `trigger: false` overrides it.
- */
-export function editScopeTrigger(
-    source: string,
-    anchor: number,
-    value: ScopeTriggerEditValue,
+function formatTriggerSourceLiteral(
+    source: ScopeTriggerSource,
     layout: CodeStyle,
-): SourceEdit | null {
-    if (value !== false) {
-        const literal = formatTriggerLiteral(value, layout);
-        return literal === null
-            ? null
-            : editAt(source, anchor, (found) =>
-                  setScopeProp(
-                      found,
-                      'trigger',
-                      literal,
-                      layout,
-                      isRewritableTriggerLiteral,
-                  ),
-              );
+): string {
+    if (typeof source === 'string') {
+        return quoteText(source, layout.quote);
     }
-    return editAt(source, anchor, (found) => {
-        const config = configOf(found.call);
-        return config && findProperty(config, 'triggerSource')
-            ? setScopeProp(
-                  found,
-                  'trigger',
-                  'false',
-                  layout,
-                  isRewritableTriggerLiteral,
-              )
-            : removeScopeProp(found, 'trigger', isRewritableTriggerLiteral);
-    });
-}
-
-/**
- * The edit setting `triggerSource` on `.scope(...)` to `literal` (`'L'`,
- * `'R'`, `0`, `[1, 'R']`), or removing it when `literal` is null so each
- * trace triggers on its own.
- */
-export function editScopeTriggerSource(
-    source: string,
-    anchor: number,
-    literal: string | null,
-    layout: CodeStyle,
-): SourceEdit | null {
-    if (literal === null) {
-        return editAt(source, anchor, (found) =>
-            removeScopeProp(
-                found,
-                'triggerSource',
-                isRewritableTriggerSourceLiteral,
-            ),
-        );
+    if (typeof source === 'number') {
+        return String(source);
     }
-    const formatted =
-        layout.quote === "'" ? literal : literal.replace(/'/g, layout.quote);
-    return editAt(source, anchor, (found) =>
-        setScopeProp(
-            found,
-            'triggerSource',
-            formatted,
-            layout,
-            isRewritableTriggerSourceLiteral,
-        ),
-    );
+    return `[${source[0]}, ${quoteText(source[1], layout.quote)}]`;
 }
 
 /**
  * Apply a `ScopeConfigPatch` as one edit. Removals (`triggerSource: null`,
- * `trigger: false`) go first, so lines don't needlessly grow past
- * `printWidth` and `trigger: false` sees whether `triggerSource` remains.
+ * `trigger: false`) go first so lines don't needlessly grow past `printWidth`
+ * and `trigger: false` sees whether `triggerSource` remains.
  */
 export function editScopeConfig(
     source: string,
@@ -395,29 +240,95 @@ export function editScopeConfig(
     layout: CodeStyle,
 ): SourceEdit | null {
     let cur = source;
-    const step = (edit: SourceEdit | null): void => {
+    const step = (op: (found: ScopeCall) => SourceEdit | null): void => {
+        const found = findScopeCall(cur, anchor);
+        const edit = found && op(found);
         if (edit) {
             cur = applyEdit(cur, edit);
         }
     };
 
     if (patch.triggerSource === null) {
-        step(editScopeTriggerSource(cur, anchor, null, layout));
+        step((found) =>
+            removeScopeProp(
+                found,
+                'triggerSource',
+                isRewritableTriggerSourceLiteral,
+            ),
+        );
     }
     if (patch.trigger === false) {
-        step(editScopeTrigger(cur, anchor, false, layout));
+        step((found) => {
+            const config = configOf(found.call, 1);
+            return config && findProperty(config, 'triggerSource')
+                ? setScopeProp(
+                      found,
+                      'trigger',
+                      'false',
+                      layout,
+                      isRewritableTriggerLiteral,
+                  )
+                : removeScopeProp(found, 'trigger', isRewritableTriggerLiteral);
+        });
+    }
+    if (patch.height !== undefined) {
+        if (Number.isFinite(patch.height) && patch.height > 0) {
+            const literal = String(Math.round(patch.height));
+            step((found) =>
+                setScopeProp(found, 'height', literal, layout, isNumber),
+            );
+        }
     }
     if (patch.timebase !== undefined) {
-        step(editScopeTimebase(cur, anchor, patch.timebase, layout));
+        const normalized = normalizeScopeTimebase(patch.timebase);
+        if (normalized !== null) {
+            const literal =
+                typeof normalized === 'string'
+                    ? quoteText(normalized, layout.quote)
+                    : String(normalized);
+            step((found) =>
+                setScopeProp(
+                    found,
+                    'timebase',
+                    literal,
+                    layout,
+                    isRewritableLiteral,
+                ),
+            );
+        }
     }
-    if (patch.range !== undefined) {
-        step(editScopeRange(cur, anchor, patch.range, layout));
+    if (patch.range !== undefined && isValidScopeRange(patch.range)) {
+        const [lo, hi] = patch.range;
+        const literal = `[${formatScopeNumber(lo)}, ${formatScopeNumber(hi)}]`;
+        step((found) =>
+            setScopeProp(found, 'range', literal, layout, isNumberPair),
+        );
     }
     if (patch.trigger !== undefined && patch.trigger !== false) {
-        step(editScopeTrigger(cur, anchor, patch.trigger, layout));
+        const literal = formatTriggerLiteral(patch.trigger, layout);
+        if (literal !== null) {
+            step((found) =>
+                setScopeProp(
+                    found,
+                    'trigger',
+                    literal,
+                    layout,
+                    isRewritableTriggerLiteral,
+                ),
+            );
+        }
     }
     if (patch.triggerSource !== undefined && patch.triggerSource !== null) {
-        step(editScopeTriggerSource(cur, anchor, patch.triggerSource, layout));
+        const literal = formatTriggerSourceLiteral(patch.triggerSource, layout);
+        step((found) =>
+            setScopeProp(
+                found,
+                'triggerSource',
+                literal,
+                layout,
+                isRewritableTriggerSourceLiteral,
+            ),
+        );
     }
     return diffEdit(source, cur);
 }

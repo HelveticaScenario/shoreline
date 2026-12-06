@@ -35,11 +35,8 @@ export declare class Synthesizer {
    */
   panicLogDir(): string
   getScopes(): Array<[ScopeBufferKey, Float32Array, ScopeStats]>
-  setScopeTriggerMode(keys: Array<ScopeBufferKey>, mode: string): void
-  setScopeTriggerThreshold(keys: Array<ScopeBufferKey>, threshold: number): void
-  setScopeTimebase(keys: Array<ScopeBufferKey>, ms?: number | undefined | null, division?: string | undefined | null): void
+  updateScope(keys: Array<ScopeBufferKey>, update: ScopeControlUpdate): void
   autoScaleScope(keys: Array<ScopeBufferKey>): ScopeAutoScaleResult
-  setScopeTriggerSource(keys: Array<ScopeBufferKey>, master?: ScopeBufferKey | undefined | null): void
   /**
    * Snapshot every VU meter's current levels (per-channel RMS + windowed
    * peak, in volts). Each read resets the peak windows. Returns empty
@@ -533,6 +530,16 @@ export declare function referenceCategoriesJson(): string
  * `schemas.json`, which the renderer and the DSL types import.
  */
 export declare function schemasJson(): string
+
+/** Interactive scope control update applied atomically to a scope group. */
+export interface ScopeControlUpdate {
+  triggerMode?: string
+  triggerThreshold?: number
+  timebaseMs?: number
+  timebaseDivision?: string
+  triggerSource?: ScopeBufferKey
+  clearTriggerSource?: boolean
+}
 
 /** What replacing the streams did to the engine. */
 export interface StreamsChange {

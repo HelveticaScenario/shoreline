@@ -20,16 +20,15 @@ fn roll_trace_ends_with_newest_written_sample_and_reports_written_samples() {
 fn set_timebase_override_pins_fixed_ms_and_musical_divisions() {
     let mut scope =
         ScopeBuffer::new_with_options(0, Some((0, ScopeMode::Trig)), None, OutputType::Cv, SR);
-    scope.set_timebase_override(Some(50.0), None);
-    scope.settle_rescan();
+    let job = scope.set_timebase_override(Some(50.0), None);
+    scope.settle_scan(job);
     push_sine(&mut scope, 261.63, 5.0, 0.0, 0.4);
     let pinned = scope.compute_stats();
     assert!((pinned.ms_per_frame - 50.0).abs() < 0.1);
     assert_eq!(pinned.timebase_label, None);
 
-    scope.set_timebase_override(None, Some("beat"));
-
-    scope.settle_rescan();
+    let job = scope.set_timebase_override(None, Some("beat"));
+    scope.settle_scan(job);
     scope.set_transport(120.0, 4);
     let beat120 = scope.compute_stats();
     assert_eq!(beat120.timebase_label.as_deref(), Some("1 beat"));
@@ -52,8 +51,8 @@ fn retroactive_timebase_zoom_in_roll_mode_needs_no_refill() {
     assert!(bar_stats.envelope_max.is_some());
 
     // Immediately zoom to 10 ms without pushing a single extra sample!
-    scope.set_timebase_override(Some(10.0), None);
-    scope.settle_rescan();
+    let job = scope.set_timebase_override(Some(10.0), None);
+    scope.settle_scan(job);
     let (zoom_buf, zoom_stats) = scope.snapshot();
     assert!((zoom_stats.ms_per_frame - 10.0).abs() < 0.1);
     assert!(zoom_stats.envelope_max.is_none());
@@ -67,8 +66,8 @@ fn partial_buffer_reports_valid_column_span_without_stretching_or_zero_padding()
     // 1. ROLL decimated: 0.5 s of [2, 8] V sine viewed at 2000 ms -> right 1/4 only (768..1024).
     let mut roll = ScopeBuffer::new_with_options(500, None, None, OutputType::Cv, SR);
     push_sine(&mut roll, 261.63, 3.0, 5.0, 0.5);
-    roll.set_timebase_override(Some(2000.0), None);
-    roll.settle_rescan();
+    let job = roll.set_timebase_override(Some(2000.0), None);
+    roll.settle_scan(job);
     let roll_stats = roll.compute_stats();
     assert_eq!(roll_stats.active_mode, ScopeActiveMode::Roll);
     assert_eq!(roll_stats.display_samples, 1024);
@@ -85,8 +84,8 @@ fn partial_buffer_reports_valid_column_span_without_stretching_or_zero_padding()
     let mut trig =
         ScopeBuffer::new_with_options(10, Some((5000, ScopeMode::Trig)), None, OutputType::Cv, SR);
     push_sine(&mut trig, 261.63, 3.0, 5.0, 0.5);
-    trig.set_timebase_override(Some(2000.0), None);
-    trig.settle_rescan();
+    let job = trig.set_timebase_override(Some(2000.0), None);
+    trig.settle_scan(job);
     let trig_stats = trig.compute_stats();
     assert_eq!(trig_stats.active_mode, ScopeActiveMode::Trig);
     assert_eq!(trig_stats.display_samples, 1024);
@@ -108,8 +107,8 @@ fn partial_buffer_reports_valid_column_span_without_stretching_or_zero_padding()
     );
     push_sine(&mut single, 261.63, 3.0, 5.0, 0.51);
     assert_eq!(single.compute_stats().active_mode, ScopeActiveMode::Single);
-    single.set_timebase_override(Some(2000.0), None);
-    single.settle_rescan();
+    let job = single.set_timebase_override(Some(2000.0), None);
+    single.settle_scan(job);
     let single_stats = single.compute_stats();
     assert_eq!(single_stats.active_mode, ScopeActiveMode::Single);
     assert_eq!(single_stats.display_samples, 1024);

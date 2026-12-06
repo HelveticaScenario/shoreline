@@ -1,24 +1,41 @@
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 import type { ScopeView } from '../types/editor';
 import { PianorollCanvases } from './pianoroll/pianorollCanvases';
-import { scopeChromeOf } from './scopeChrome';
+import type { ScopeChrome } from './scopeChrome';
 import { ScopeControls } from './scopeControls';
 import { drawScopeFrames } from './scopeFrameRenderer';
 import type { ScopeFrames } from './scopeFrames';
-import { scopeGroupBarOf } from './scopeGroupBar';
+import type { ScopeGroupBar } from './scopeGroupBar';
 import { ScopeViewRegistry } from './scopeViewRegistry';
-import { createViewState } from './scopeViewState';
 
-export { type ScopeFrames, toScopeFrames } from './scopeFrames';
+export {
+    type ScopeFrames,
+    scopeBufferKeyFromLane,
+    scopeBufferKeyToString,
+    toScopeFrames,
+} from './scopeFrames';
+
+export type ScopeCanvasRegistration =
+    | {
+          kind: 'pianoroll';
+          canvas: HTMLCanvasElement;
+      }
+    | {
+          kind: 'oscilloscope';
+          canvas: HTMLCanvasElement;
+          viewKey: string;
+          laneKeys: string[];
+          chrome: ScopeChrome;
+          groupBar: ScopeGroupBar | null;
+      };
 
 /**
  * The editor's scope canvases, drawn outside React from each poll of the
  * engine.
  */
 export class ScopeCanvases {
-    private readonly canvases = new Map<string, HTMLCanvasElement>();
     private readonly views = new ScopeViewRegistry();
-    private readonly pianorolls = new PianorollCanvases(this.canvases);
+    private readonly pianorolls = new PianorollCanvases();
     private readonly controls = new ScopeControls(this.views, {
         draw: (frames) => this.draw(frames),
         redrawLast: () => {
@@ -79,44 +96,33 @@ export class ScopeCanvases {
         });
     }
 
-    readonly register = (key: string, canvas: HTMLCanvasElement): void => {
-        const prev = this.canvases.get(key);
-        if (prev && prev !== canvas) {
-            this.pianorolls.detach(prev);
-        }
-        this.canvases.set(key, canvas);
-        if (this.pianorolls.attach(key, canvas)) {
-            this.scheduleReplay();
-        }
-        const scopeChrome = scopeChromeOf(canvas);
-        if (!scopeChrome) {
+    readonly register = (
+        key: string,
+        registration: ScopeCanvasRegistration,
+    ): void => {
+        if (registration.kind === 'pianoroll') {
+            if (this.pianorolls.register(key, registration.canvas)) {
+                this.scheduleReplay();
+            }
             return;
         }
 
-        const viewKey = canvas.dataset.scopeViewKey || key;
-        const laneKeys = canvas.dataset.scopeLaneKeys
-            ? (JSON.parse(canvas.dataset.scopeLaneKeys) as string[])
-            : [];
-        this.views.panes.set(key, { canvas, laneKeys, viewKey });
-
-        let state = this.views.viewStates.get(viewKey);
-        if (!state) {
-            state = createViewState(this.views.scopeViews.get(viewKey));
-            this.views.viewStates.set(viewKey, state);
+        const { canvas, chrome, groupBar, laneKeys, viewKey } = registration;
+        const state = this.views.addPane({
+            canvas,
+            chrome,
+            key,
+            laneKeys,
+            viewKey,
+        });
+        const newGroupBar =
+            groupBar && state.groupBar !== groupBar ? groupBar : null;
+        if (newGroupBar) {
+            state.groupBar = newGroupBar;
         }
-
-        this.controls.bindChrome(viewKey, scopeChrome);
-        scopeChrome.onResize = () => {
-            this.views.lastDrawn.get(key)?.();
-        };
-
-        const groupBar = scopeGroupBarOf(canvas);
-        if (groupBar && state.groupBar !== groupBar) {
-            state.groupBar = groupBar;
-            this.controls.bindGroupBar(viewKey, groupBar);
-        }
-
+        this.controls.bind(viewKey, chrome, newGroupBar);
         this.views.syncViewChrome(viewKey, state);
+
         if (
             this.lastFrames &&
             laneKeys.some((lk) => this.lastFrames!.has(lk))
@@ -126,8 +132,7 @@ export class ScopeCanvases {
     };
 
     readonly unregister = (key: string): void => {
-        this.pianorolls.detach(this.canvases.get(key));
-        this.canvases.delete(key);
+        this.pianorolls.unregister(key);
         this.views.removePane(key);
     };
 

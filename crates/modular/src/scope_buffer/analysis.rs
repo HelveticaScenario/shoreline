@@ -1,7 +1,7 @@
 //! Live envelope following and crossing-interval period tracking on the
 //! audio thread.
 
-use super::{AUDIO_MAX_PERIOD_MS, MIN_ACTIVE_SPAN, ScopeBuffer};
+use super::{AUDIO_MAX_PERIOD_MS, MIN_ACTIVE_SPAN};
 
 fn median_of(slice: &[f32]) -> f32 {
     let mut tmp = [0.0f32; 8];
@@ -27,9 +27,47 @@ fn median_of(slice: &[f32]) -> f32 {
     }
 }
 
-impl ScopeBuffer {
+/// Envelope follower and crossing-interval tracker kept alongside a scope ring.
+#[derive(Clone, Copy)]
+pub(super) struct SignalAnalysis {
+    pub(super) env_initialized: bool,
+    pub(super) env_min: f32,
+    pub(super) env_max: f32,
+    env_release_coeff: f32,
+    /// Precomputed `((AUDIO_MAX_PERIOD_MS / 1000.0) * sample_rate) as u32`.
+    pub(super) audio_max_period_samples: u32,
+    analysis_high: bool,
+    pub(super) samples_since_crossing: u32,
+    recent_intervals: [f32; 8],
+    interval_write: usize,
+    interval_count: usize,
+    pub(super) audio_streak: u32,
+}
+
+impl SignalAnalysis {
+    pub(super) fn new(sample_rate: f32) -> Self {
+        Self {
+            env_initialized: false,
+            env_min: 0.0,
+            env_max: 0.0,
+            env_release_coeff: 1.0 - (-1.0 / (0.5 * sample_rate)).exp(),
+            audio_max_period_samples: ((AUDIO_MAX_PERIOD_MS / 1000.0) * sample_rate) as u32,
+            analysis_high: false,
+            samples_since_crossing: u32::MAX / 2,
+            recent_intervals: [0.0; 8],
+            interval_write: 0,
+            interval_count: 0,
+            audio_streak: 0,
+        }
+    }
+
     #[inline]
-    pub(super) fn update_analysis(&mut self, value: f32) {
+    pub(super) fn span(&self) -> f32 {
+        (self.env_max - self.env_min).max(0.0)
+    }
+
+    #[inline]
+    pub(super) fn update(&mut self, value: f32) {
         if !value.is_finite() {
             return;
         }
@@ -50,13 +88,12 @@ impl ScopeBuffer {
             }
         }
 
-        let span = (self.env_max - self.env_min).max(0.0);
+        let span = self.span();
         let mid = 0.5 * (self.env_min + self.env_max);
         let hyst = (span * 0.12).max(0.005);
 
         self.samples_since_crossing = self.samples_since_crossing.saturating_add(1);
-        let audio_gap_samples = ((AUDIO_MAX_PERIOD_MS / 1000.0) * self.sample_rate) as u32;
-        if self.samples_since_crossing > audio_gap_samples {
+        if self.samples_since_crossing > self.audio_max_period_samples {
             self.audio_streak = 0;
         }
         if !self.analysis_high && value > mid + hyst {
@@ -66,8 +103,8 @@ impl ScopeBuffer {
                 && self.samples_since_crossing < u32::MAX / 4
             {
                 let interval = self.samples_since_crossing as f32;
-                let interval_ms = (interval / self.sample_rate) * 1000.0;
-                if interval_ms <= AUDIO_MAX_PERIOD_MS {
+                let max_audio = self.audio_max_period_samples as f32;
+                if interval <= max_audio {
                     if self.audio_streak == 0 {
                         self.interval_count = 0;
                         self.interval_write = 0;
@@ -77,7 +114,7 @@ impl ScopeBuffer {
                     self.audio_streak = 0;
                     if self.interval_count > 0 {
                         let prev_med = median_of(&self.recent_intervals[..self.interval_count]);
-                        if (prev_med / self.sample_rate) * 1000.0 <= AUDIO_MAX_PERIOD_MS {
+                        if prev_med <= max_audio {
                             self.interval_count = 0;
                             self.interval_write = 0;
                         }
@@ -128,12 +165,12 @@ impl ScopeBuffer {
         (consistent + 1 >= n).then_some(med)
     }
 
-    pub(super) fn last_interval_ms(&self) -> Option<f32> {
+    pub(super) fn last_interval_ms(&self, sample_rate: f32) -> Option<f32> {
         if self.interval_count == 0 {
             return None;
         }
         let idx = self.interval_write.wrapping_sub(1) % self.recent_intervals.len();
         let samples = self.recent_intervals[idx];
-        (samples.is_finite() && samples >= 2.0).then_some((samples / self.sample_rate) * 1000.0)
+        (samples.is_finite() && samples >= 2.0).then_some((samples / sample_rate) * 1000.0)
     }
 }

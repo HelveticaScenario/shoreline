@@ -14,8 +14,8 @@ fn trigger_mode_never_auto_switches_and_toggles_cleanly() {
     assert_eq!(scope.compute_stats().active_mode, ScopeActiveMode::Trig);
 
     // Explicitly toggling trigger off enters ROLL mode and tracks DC live.
-    scope.set_trigger_mode("roll");
-    scope.settle_rescan();
+    let job = scope.set_trigger_mode("roll");
+    scope.settle_scan(job);
     for _ in 0..(0.1 * SR) as usize {
         scope.push(1.25);
     }
@@ -25,8 +25,8 @@ fn trigger_mode_never_auto_switches_and_toggles_cleanly() {
     assert!((roll_stats.max - 1.25).abs() < 0.01);
 
     // Explicitly toggling trigger back on re-locks on a periodic signal.
-    scope.set_trigger_mode("trig");
-    scope.settle_rescan();
+    let job = scope.set_trigger_mode("trig");
+    scope.settle_scan(job);
     push_sine(&mut scope, 261.63, 5.0, 0.0, 0.4);
     assert_eq!(scope.compute_stats().active_mode, ScopeActiveMode::Trig);
 }
@@ -89,19 +89,36 @@ fn master_follower_trigger_preserves_quadrature_phase_and_synced_roll_fallback()
         "quadrature follower sample 0 should be right at +5 V peak, got {f0}"
     );
 
-    // Follower with `TriggerRoleSync::Follower(None)` must stay a follower
-    // in `WAIT` (never fall back to locking on its own signal).
-    follower.sync_trigger_role_from_ring(TriggerRoleSync::Follower(None));
-    follower.settle_rescan();
-    let wait_follower = follower.compute_stats();
+    // When master has no crossing, follower stays a follower in `WAIT` (never
+    // falls back to locking on its own signal).
+    let mk = ScopeBufferKey {
+        module_id: "m".into(),
+        port_name: "output".into(),
+        lane: 0,
+        side: None,
+        ms_per_frame: 10,
+        trigger_threshold: Some((0, ScopeMode::Trig)),
+        timebase_division: None,
+        trigger_source: None,
+        headless: None,
+    };
+    let mut fk = mk.clone();
+    fk.module_id = "f".into();
+    let job = master.set_trigger_threshold(10.0);
+    master.settle_scan(job);
+    let mut group = HashMap::from([(mk.clone(), master), (fk.clone(), follower)]);
+    align_group_followers(&[mk.clone(), fk.clone()], Some(&mk), &mut group);
+    let wait_follower = group[&fk].compute_stats();
     assert_eq!(wait_follower.active_mode, ScopeActiveMode::Wait);
     assert!(wait_follower.trigger_level.is_none());
 
     // Explicitly toggling both to ROLL switches master & follower cleanly.
-    master.set_trigger_mode("roll");
-    master.settle_rescan();
-    follower.set_trigger_mode("roll");
-    follower.settle_rescan();
+    let mut master = group.remove(&mk).unwrap();
+    let mut follower = group.remove(&fk).unwrap();
+    let job = master.set_trigger_mode("roll");
+    master.settle_scan(job);
+    let job = follower.set_trigger_mode("roll");
+    follower.settle_scan(job);
     for _ in 0..512 {
         let step = master.push_as_master(0.0);
         follower.push_as_follower(0.0, step);
@@ -135,23 +152,21 @@ fn untriggered_wait_and_stalled_trig_report_live_envelope_stats() {
     assert!((hz - 261.63).abs() < 2.0, "expected ~261.63 Hz, got {hz}");
 
     // Move trigger into signal -> locks into TRIG; drag outside signal while paused -> enters WAIT!
-    scope.set_trigger_threshold(5.0);
-    scope.settle_rescan();
+    let job = scope.set_trigger_threshold(5.0);
+    scope.settle_scan(job);
     push_sine(&mut scope, 261.63, 3.0, 5.0, 0.2);
     assert_eq!(scope.compute_stats().active_mode, ScopeActiveMode::Trig);
 
-    scope.set_trigger_threshold(10.0);
-
-    scope.settle_rescan();
+    let job = scope.set_trigger_threshold(10.0);
+    scope.settle_scan(job);
     assert_eq!(
         scope.compute_stats().active_mode,
         ScopeActiveMode::Wait,
         "dragging threshold outside signal span must clear stale capture"
     );
 
-    scope.set_trigger_threshold(5.0);
-
-    scope.settle_rescan();
+    let job = scope.set_trigger_threshold(5.0);
+    scope.settle_scan(job);
     assert_eq!(scope.compute_stats().active_mode, ScopeActiveMode::Trig);
 
     push_sine(&mut scope, 261.63, 1.0, 12.0, 0.5);
@@ -195,8 +210,8 @@ fn single_mode_captures_freezes_zooms_and_rearms() {
 
     // Zoom INTO the frozen 500 ms shot down to 10 ms -> switches straight to
     // full-rate un-decimated samples with exact 261.63 Hz pitch!
-    scope.set_timebase_override(Some(10.0), None);
-    scope.settle_rescan();
+    let job = scope.set_timebase_override(Some(10.0), None);
+    scope.settle_scan(job);
     let zoomed = scope.compute_stats();
     assert_eq!(zoomed.active_mode, ScopeActiveMode::Single);
     assert!((zoomed.ms_per_frame - 10.0).abs() < 0.1);
@@ -209,16 +224,16 @@ fn single_mode_captures_freezes_zooms_and_rearms() {
     assert!((hz - 261.63).abs() < 1.5, "expected ~261.63 Hz, got {hz}");
 
     // Leaving frozen SINGLE into ROLL starts fresh (does not splice old frozen data).
-    scope.set_trigger_mode("roll");
-    scope.settle_rescan();
+    let job = scope.set_trigger_mode("roll");
+    scope.settle_scan(job);
     assert_eq!(scope.total_written, 0);
     let empty_roll = scope.compute_stats();
     assert_eq!(empty_roll.valid_start, 0);
     assert_eq!(empty_roll.valid_end, 0);
 
     // Re-arm -> waits until next crossing, then captures the new 9 V wave.
-    scope.set_trigger_mode("arm");
-    scope.settle_rescan();
+    let job = scope.set_trigger_mode("arm");
+    scope.settle_scan(job);
     assert_eq!(scope.compute_stats().active_mode, ScopeActiveMode::Arm);
     push_sine(&mut scope, 440.0, 9.0, 0.0, 0.2);
     let recaptured = scope.compute_stats();
@@ -233,15 +248,15 @@ fn paused_ring_supports_auto_timebase_zoom_trigger_toggle_and_threshold_scrub() 
 
     // Engine is now paused: push ZERO additional samples below.
     // 1. Toggle ROLL -> TRIG: immediately locks on a rising 0 V crossing in the ring.
-    scope.set_trigger_mode("trig");
-    scope.settle_rescan();
+    let job = scope.set_trigger_mode("trig");
+    scope.settle_scan(job);
     let (trig_buf, trig_stats) = scope.snapshot();
     assert_eq!(trig_stats.active_mode, ScopeActiveMode::Trig);
     assert!(trig_buf[0] >= 0.0 && trig_buf[0] < 0.5);
 
     // 2. Zoom timebase 500 ms -> 10 ms while paused.
-    scope.set_timebase_override(Some(10.0), None);
-    scope.settle_rescan();
+    let job = scope.set_timebase_override(Some(10.0), None);
+    scope.settle_scan(job);
     let (zoom_buf, zoom_stats) = scope.snapshot();
     assert_eq!(zoom_stats.active_mode, ScopeActiveMode::Trig);
     assert!((zoom_stats.ms_per_frame - 10.0).abs() < 0.1);
@@ -249,8 +264,8 @@ fn paused_ring_supports_auto_timebase_zoom_trigger_toggle_and_threshold_scrub() 
     assert!(zoom_buf[0] >= 0.0 && zoom_buf[0] < 0.3);
 
     // 3. Scrub trigger threshold to +2.5 V while paused: sample 0 moves to +2.5 V!
-    scope.set_trigger_threshold(2.5);
-    scope.settle_rescan();
+    let job = scope.set_trigger_threshold(2.5);
+    scope.settle_scan(job);
     let (scrub_buf, scrub_stats) = scope.snapshot();
     assert_eq!(scrub_stats.active_mode, ScopeActiveMode::Trig);
     assert!(
@@ -260,8 +275,8 @@ fn paused_ring_supports_auto_timebase_zoom_trigger_toggle_and_threshold_scrub() 
     );
 
     // 4. Zoom back OUT to 200 ms while paused: finds an earlier crossing spanning 200 ms.
-    scope.set_timebase_override(Some(200.0), None);
-    scope.settle_rescan();
+    let job = scope.set_timebase_override(Some(200.0), None);
+    scope.settle_scan(job);
     let (_, wide_stats) = scope.snapshot();
     assert_eq!(wide_stats.active_mode, ScopeActiveMode::Trig);
     assert!((wide_stats.ms_per_frame - 200.0).abs() < 0.5);

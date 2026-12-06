@@ -1,98 +1,55 @@
-import type { editor } from 'monaco-editor';
+/**
+ * Writes interactive scope option changes (height, timebase, range, trigger,
+ * triggerSource) back to the `.scope(...)` call in the active Monaco buffer
+ * using the tracked decoration range so edits stay anchored across typing.
+ */
 import {
     type CodeStyle,
     type ScopeConfigPatch,
-    type SourceEdit,
     codeStyleFromPrettier,
     editScopeConfig,
-    editScopeHeight,
 } from '@shoreline/lang';
+import type * as Monaco from 'monaco-editor';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
-import type { ModelRanges } from '../../app/modelAnchors';
+import { rangeOfSpan } from './positions';
 
-const DEFAULT_CODE_STYLE: CodeStyle = codeStyleFromPrettier(
-    resolvePrettierOptions(),
-);
+const DEFAULT_CODE_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
 
-/** Writes a scope zone's controls back into its `.scope(...)` call, each
- *  write one undo step. */
-export interface ScopeSourceWriter {
-    writeHeight(
-        decorationIndex: number | null,
-        height: number,
-        minHeight: number,
-        maxHeight: number,
-    ): void;
-    writeConfig(decorationIndex: number | null, patch: ScopeConfigPatch): void;
-}
+export type ScopeConfigWriter = (
+    decorationIndex: number | null,
+    patch: ScopeConfigPatch,
+) => void;
 
-export function createScopeSourceWriter(
-    editorInstance: editor.IStandaloneCodeEditor,
-    scopeDecorations: ModelRanges | null,
-    getCodeStyle: (() => CodeStyle | undefined) | undefined,
-): ScopeSourceWriter {
-    const apply = (
-        decorationIndex: number | null,
-        compute: (
-            source: string,
-            anchor: number,
-            layout: CodeStyle,
-        ) => SourceEdit | null,
-    ): void => {
-        if (!scopeDecorations || decorationIndex === null) {
+export function createScopeConfigWriter(
+    editorInstance: Monaco.editor.IStandaloneCodeEditor,
+    getScopeDecorationRange: (index: number) => Monaco.Range | null,
+    getCodeStyle?: () => CodeStyle | undefined,
+): ScopeConfigWriter {
+    return (decorationIndex, patch) => {
+        if (decorationIndex === null) {
             return;
         }
-        const model = editorInstance.getModel?.();
-        if (!model || model.isDisposed()) {
+        const model = editorInstance.getModel();
+        if (!model || typeof model.pushEditOperations !== 'function') {
             return;
         }
-        const range = scopeDecorations.getRange(decorationIndex);
+        const range = getScopeDecorationRange(decorationIndex);
         if (!range || range.isEmpty()) {
             return;
         }
         const anchor = model.getOffsetAt(range.getStartPosition());
         const layout = getCodeStyle?.() ?? DEFAULT_CODE_STYLE;
-        const edit = compute(model.getValue(), anchor, layout);
+        const edit = editScopeConfig(model.getValue(), anchor, patch, layout);
         if (!edit) {
             return;
         }
-        const start = model.getPositionAt(edit.start);
-        const end = model.getPositionAt(edit.end);
         const selections = editorInstance.getSelections?.() ?? [];
         model.pushStackElement();
         model.pushEditOperations(
             selections,
-            [
-                {
-                    range: {
-                        endColumn: end.column,
-                        endLineNumber: end.lineNumber,
-                        startColumn: start.column,
-                        startLineNumber: start.lineNumber,
-                    },
-                    text: edit.text,
-                },
-            ],
+            [{ range: rangeOfSpan(model, edit), text: edit.text }],
             () => null,
         );
         model.pushStackElement();
-    };
-
-    return {
-        writeConfig: (decorationIndex, patch) =>
-            apply(decorationIndex, (src, anchor, layout) =>
-                editScopeConfig(src, anchor, patch, layout),
-            ),
-        writeHeight: (decorationIndex, height, minHeight, maxHeight) =>
-            apply(decorationIndex, (src, anchor, layout) =>
-                editScopeHeight(
-                    src,
-                    anchor,
-                    height,
-                    layout,
-                    minHeight,
-                    maxHeight,
-                ),
-            ),
     };
 }

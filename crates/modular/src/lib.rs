@@ -55,7 +55,7 @@ use napi_derive::napi;
 
 use crate::audio::{
     ApplyPatchError, AudioBudgetSnapshot, AudioDeviceCache, AudioState, CurrentAudioState,
-    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, TransportSnapshot,
+    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, ScopeControlUpdate, TransportSnapshot,
 };
 use crate::commands::{GraphCommand, QueuedTrigger, TransportMeta};
 use crate::midi::MidiInputManager;
@@ -924,38 +924,13 @@ impl Synthesizer {
     }
 
     #[napi]
-    pub fn set_scope_trigger_mode(&self, keys: Vec<ScopeBufferKey>, mode: String) {
-        self.state.set_scope_trigger_mode(&keys, &mode);
-    }
-
-    #[napi]
-    pub fn set_scope_trigger_threshold(&self, keys: Vec<ScopeBufferKey>, threshold: f64) {
-        self.state.set_scope_trigger_threshold(&keys, threshold);
-    }
-
-    #[napi]
-    pub fn set_scope_timebase(
-        &self,
-        keys: Vec<ScopeBufferKey>,
-        ms: Option<f64>,
-        division: Option<String>,
-    ) {
-        self.state
-            .set_scope_timebase(&keys, ms, division.as_deref());
+    pub fn update_scope(&self, keys: Vec<ScopeBufferKey>, update: ScopeControlUpdate) {
+        self.state.update_scope(&keys, &update);
     }
 
     #[napi]
     pub fn auto_scale_scope(&self, keys: Vec<ScopeBufferKey>) -> ScopeAutoScaleResult {
         self.state.auto_scale_scope(&keys)
-    }
-
-    #[napi]
-    pub fn set_scope_trigger_source(
-        &self,
-        keys: Vec<ScopeBufferKey>,
-        master: Option<ScopeBufferKey>,
-    ) {
-        self.state.set_scope_trigger_source(&keys, master);
     }
 
     /// Snapshot every VU meter's current levels (per-channel RMS + windowed

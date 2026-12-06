@@ -5,36 +5,32 @@ import {
     clampScopeHeight,
 } from '../../../shared/dsl/scopeConstants';
 import { createPianorollChrome } from '../../app/pianoroll/pianorollChrome';
-import {
-    type ScopeChrome,
-    createScopeChrome,
-    createScopeGroupBar,
-    linkScopeGroupBar,
-    scopeChromeOf,
-} from '../../app/scopeChrome';
+import type { ScopeCanvasRegistration } from '../../app/scopeCanvases';
+import { ScopeChrome } from '../../app/scopeChrome';
+import { ScopeGroupBar } from '../../app/scopeGroupBar';
 import { createScopeResizeHandle } from './scopeResizeHandle';
 import {
     scopePaneRows,
     scopeTriggerOptions,
     scopeZoneHeights,
 } from './scopeZoneLayout';
-import type { ScopeSourceWriter } from './scopeZoneSourceEdits';
+import type { ScopeConfigWriter } from './scopeZoneSourceEdits';
 
 /** What every zone of one `createScopeViewZones` call shares. */
 export interface ScopeZoneContext {
-    writer: ScopeSourceWriter;
+    writer: ScopeConfigWriter;
     /** Visible content width (CSS px) when the zones are built. */
     initialWidth: number;
     dpr: number;
-    /** Lay out this zone's view zone again after its height changed. */
-    layoutZone: (zoneIndex: number) => void;
-    /** Run on dispose: chrome teardown and live drags. */
-    cleanups: (() => void)[];
-    registerCanvas: (key: string, canvas: HTMLCanvasElement) => void;
+    registerCanvas: (
+        key: string,
+        registration: ScopeCanvasRegistration,
+    ) => void;
 }
 
 export interface BuiltScopeZone {
     canvasKeys: string[];
+    cleanups: (() => void)[];
     delegate: editor.IViewZone;
     /** Kept at the visible content width as the editor lays out. */
     layout: HTMLElement;
@@ -42,15 +38,14 @@ export interface BuiltScopeZone {
 
 type RowGroup = {
     rowEl: HTMLElement | null;
-    canvases: HTMLCanvasElement[];
     chromes: ScopeChrome[];
 };
 
 /** Build the view zone for `view` below line `afterLineNumber`. */
 export function buildScopeZone(
     view: ScopeView,
-    zoneIndex: number,
     afterLineNumber: number,
+    layoutSelf: () => void,
     ctx: ScopeZoneContext,
 ): BuiltScopeZone {
     const { dpr, initialWidth, writer } = ctx;
@@ -92,18 +87,15 @@ export function buildScopeZone(
     container.appendChild(layout);
 
     const groupBar = hasGroupBar
-        ? createScopeGroupBar(
-              scopeTriggerOptions(rows),
-              view.timebase,
-              view.range,
-              Boolean(view.rangeExplicit),
-              view.triggerSourceKey ?? null,
-          )
+        ? new ScopeGroupBar({
+              initialRange: view.range,
+              initialTimebase: view.timebase,
+              initialTriggerSourceKey: view.triggerSourceKey ?? null,
+              rangeExplicit: Boolean(view.rangeExplicit),
+              triggerOptions: scopeTriggerOptions(rows),
+          })
         : null;
     if (groupBar) {
-        groupBar.onWriteConfig = (patch) => {
-            writer.writeConfig(view.decorationIndex, patch);
-        };
         layout.appendChild(groupBar.root);
     }
 
@@ -120,6 +112,11 @@ export function buildScopeZone(
 
     const rowGroups: RowGroup[] = [];
     const canvasKeys: string[] = [];
+    const cleanups: (() => void)[] = [];
+    const onWriteConfig = !view.pianoroll
+        ? (patch: Parameters<ScopeConfigWriter>[1]) =>
+              writer(view.decorationIndex, patch)
+        : undefined;
 
     rows.forEach((row, rowIdx) => {
         const colCount = row.length;
@@ -136,63 +133,53 @@ export function buildScopeZone(
             panesParent.appendChild(rowEl);
         }
         const rowParent = rowEl ?? panesParent;
-        const rowGroup: RowGroup = { canvases: [], chromes: [], rowEl };
+        const rowGroup: RowGroup = { chromes: [], rowEl };
         rowGroups.push(rowGroup);
 
         for (const spec of row) {
-            // A roll draws its notes on a canvas inside HTML gutters; every
-            // oscilloscope wraps its canvas with HTML gutters (and shared header bar when split).
-            const rollChrome = view.pianoroll
-                ? createPianorollChrome(view.pianoroll.lanes)
-                : null;
-            const scopeChrome = !view.pianoroll
-                ? createScopeChrome(
-                      rowHeight,
-                      colCount > 1,
-                      view.timebase,
-                      view.range,
-                      Boolean(view.rangeExplicit),
-                      spec.sideLabel,
-                      !hasGroupBar,
-                  )
-                : null;
-            if (scopeChrome) {
-                ctx.cleanups.push(() => scopeChrome.dispose());
-                if (!hasGroupBar) {
-                    scopeChrome.onWriteConfig = (patch) => {
-                        writer.writeConfig(view.decorationIndex, patch);
-                    };
-                }
-            }
-            const canvas = rollChrome ? rollChrome.canvas : scopeChrome!.canvas;
-            if (groupBar) {
-                linkScopeGroupBar(canvas, groupBar);
-            }
-            canvas.dataset.scopeKey = spec.key;
-            if (!view.pianoroll) {
-                canvas.dataset.scopeViewKey = view.key;
-                canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
+            if (view.pianoroll) {
+                const rollChrome = createPianorollChrome(view.pianoroll.lanes);
+                const canvas = rollChrome.canvas;
+                canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
+                canvas.height = Math.max(
+                    1,
+                    Math.floor(rollChrome.gridHeight * dpr),
+                );
+                rowParent.appendChild(rollChrome.root);
+                canvasKeys.push(spec.key);
+                ctx.registerCanvas(spec.key, { canvas, kind: 'pianoroll' });
+                continue;
             }
 
+            const scopeChrome = new ScopeChrome({
+                flex: colCount > 1,
+                groupBar,
+                heightPx: rowHeight,
+                initialRange: view.range,
+                initialTimebase: view.timebase,
+                onWriteConfig,
+                rangeExplicit: Boolean(view.rangeExplicit),
+                sideLabel: spec.sideLabel,
+            });
+            cleanups.push(() => scopeChrome.dispose());
+            const canvas = scopeChrome.canvas;
             // Seed the backing store from the editor content width; the canvas
             // is still detached here so its own clientWidth is 0. The caller
             // re-syncs it to the real display size once attached.
             canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
-            canvas.height = Math.max(
-                1,
-                Math.floor((rollChrome?.gridHeight ?? rowHeight) * dpr),
-            );
+            canvas.height = Math.max(1, Math.floor(rowHeight * dpr));
 
-            rowParent.appendChild(
-                rollChrome?.root ?? scopeChrome?.root ?? canvas,
-            );
-
-            rowGroup.canvases.push(canvas);
-            if (scopeChrome) {
-                rowGroup.chromes.push(scopeChrome);
-            }
+            rowParent.appendChild(scopeChrome.root);
+            rowGroup.chromes.push(scopeChrome);
             canvasKeys.push(spec.key);
-            ctx.registerCanvas(spec.key, canvas);
+            ctx.registerCanvas(spec.key, {
+                canvas,
+                chrome: scopeChrome,
+                groupBar,
+                kind: 'oscilloscope',
+                laneKeys: spec.laneKeys,
+                viewKey: view.key,
+            });
         }
     });
 
@@ -228,42 +215,33 @@ export function buildScopeZone(
                 if (group.rowEl) {
                     group.rowEl.style.height = `${rowH}px`;
                 }
+                const nextBackingH = Math.max(1, Math.floor(rowH * nextDpr));
                 for (const chrome of group.chromes) {
                     chrome.setHeight(rowH);
-                }
-                const nextBackingH = Math.max(1, Math.floor(rowH * nextDpr));
-                for (const canvas of group.canvases) {
-                    canvas.style.height = `${rowH}px`;
-                    if (canvas.height !== nextBackingH) {
-                        canvas.height = nextBackingH;
+                    if (chrome.canvas.height !== nextBackingH) {
+                        chrome.canvas.height = nextBackingH;
                         // Redraw synchronously before paint so resizing never
                         // flashes a blank canvas frame.
-                        scopeChromeOf(canvas)?.onResize?.();
+                        chrome.onResize?.();
                     }
                 }
             });
             delegate.heightInPx = clamped;
-            ctx.layoutZone(zoneIndex);
+            layoutSelf();
         };
 
         const handle = createScopeResizeHandle({
             applyHeight,
-            commitHeight: (height) =>
-                writer.writeHeight(
-                    view.decorationIndex,
-                    height,
-                    heights.minHeight,
-                    heights.maxHeight,
-                ),
+            commitHeight: (height) => writer(view.decorationIndex, { height }),
             container,
             currentHeight: () => currentTotalHeight,
             defaultHeight: heights.defaultHeight,
             maxHeight: heights.maxHeight,
             minHeight: heights.minHeight,
         });
-        ctx.cleanups.push(handle.cancel);
+        cleanups.push(handle.cancel);
         layout.appendChild(handle.element);
     }
 
-    return { canvasKeys, delegate, layout };
+    return { canvasKeys, cleanups, delegate, layout };
 }

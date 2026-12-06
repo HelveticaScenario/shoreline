@@ -1,4 +1,4 @@
-//! The audio thread never blocks on the scope locks at a patch swap: a scope
+//! The audio thread never blocks on the scope lock at a patch swap: a scope
 //! membership that loses the `try_lock` race waits, and installs in order.
 
 use super::tests::{create_test_processor_with_block_size, scope_key, test_scope};
@@ -34,6 +34,7 @@ fn sine_update() -> PatchUpdate {
     let key = scope_key("osc");
     update
         .scope_next
+        .buffers
         .insert(key.clone(), test_scope(100, None, SR));
     update.scope_stash_next = ScopeStash::new(vec![key], BLOCK);
     update
@@ -56,40 +57,27 @@ fn a_contended_swap_plays_its_patch_and_installs_its_scopes_later() {
     let mut next = sine_update();
     let added = scope_key("added");
     next.scope_next
+        .buffers
         .insert(added.clone(), test_scope(100, None, SR));
-    let held = Arc::clone(&processor.scope_collection);
+    let held = Arc::clone(&processor.scopes);
     let guard = held.lock();
     processor.apply_patch_update(Box::new(next), 0);
     assert!(processor.pending_scope_swap.is_some());
-    assert!(!guard.contains_key(&added), "membership waits for the lock");
+    assert!(
+        !guard.buffers.contains_key(&added),
+        "membership waits for the lock"
+    );
     // Blocks rendered meanwhile stash against the pending membership.
     run_block(&mut processor);
     drop(guard);
 
     run_block(&mut processor);
     assert!(processor.pending_scope_swap.is_none());
-    let scopes = processor.scope_collection.lock();
-    assert!(scopes.contains_key(&added));
-    let osc = &scopes[&scope_key("osc")];
+    let scopes = processor.scopes.lock();
+    assert!(scopes.buffers.contains_key(&added));
+    let osc = &scopes.buffers[&scope_key("osc")];
     assert_eq!(osc.total_written, 3 * BLOCK as u64, "no block lost");
     assert_eq!(osc.continuous_start, 0, "no gap in the history");
-}
-
-#[test]
-fn a_groups_lock_held_elsewhere_defers_the_swap_too() {
-    let (_cmd, mut processor) = create_test_processor_with_block_size(BLOCK);
-    let held = Arc::clone(&processor.scope_groups);
-    let guard = held.lock();
-    processor.apply_patch_update(Box::new(sine_update()), 0);
-    assert!(processor.pending_scope_swap.is_some());
-    drop(guard);
-    assert!(processor.try_install_pending_scope_swap());
-    assert!(
-        processor
-            .scope_collection
-            .lock()
-            .contains_key(&scope_key("osc"))
-    );
 }
 
 #[test]
@@ -102,16 +90,17 @@ fn a_superseding_update_installs_only_its_own_membership_fresh() {
     let mut first = sine_update();
     first
         .scope_next
+        .buffers
         .insert(first_only.clone(), test_scope(100, None, SR));
     let second = sine_update();
-    let held = Arc::clone(&processor.scope_collection);
+    let held = Arc::clone(&processor.scopes);
     let guard = held.lock();
     processor.apply_patch_update(Box::new(first), 0);
     processor.apply_patch_update(Box::new(second), 0);
     drop(guard);
 
     assert!(processor.try_install_pending_scope_swap());
-    let scopes = processor.scope_collection.lock();
-    assert!(!scopes.contains_key(&first_only));
-    assert_eq!(scopes[&scope_key("osc")].total_written, 0);
+    let scopes = processor.scopes.lock();
+    assert!(!scopes.buffers.contains_key(&first_only));
+    assert_eq!(scopes.buffers[&scope_key("osc")].total_written, 0);
 }

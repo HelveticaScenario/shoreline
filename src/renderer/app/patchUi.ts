@@ -2,6 +2,10 @@ import type { editor, IRange } from 'monaco-editor';
 import type { PatchLocation } from '@shoreline/lang';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
+import {
+    type ScopeTriggerMode,
+    groupScopeLanes,
+} from '../../shared/dsl/scopeConstants';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../eq/eqPanelController';
@@ -17,7 +21,7 @@ import {
     createModelAnchors,
     createModelRanges,
 } from './modelAnchors';
-import { scopeBufferKeyFromLane } from './oscilloscope';
+import { scopeBufferKeyFromLane } from './scopeFrames';
 import { resolveScopeCallRange } from './scopeCallRange';
 import {
     type VideoPreviewAnchors,
@@ -90,14 +94,11 @@ function buildScopes(
     };
     (result.appliedPatch?.scopes ?? []).forEach((scope, i) => {
         // Panel feeds (the EQ spectrum) have no view of their own.
-        if ((scope as { headless?: boolean }).headless) {
+        if (scope.headless) {
             return;
         }
-        const rangeExplicit = Boolean(
-            (scope as { rangeExplicit?: boolean }).rangeExplicit,
-        );
-        const height = (scope as { height?: number }).height;
-        const triggerMode: 'roll' | 'trig' | 'single' =
+        const rangeExplicit = Boolean(scope.rangeExplicit);
+        const triggerMode: ScopeTriggerMode =
             scope.triggerThreshold === undefined
                 ? 'roll'
                 : scope.triggerThreshold[1] === 'Single'
@@ -108,7 +109,7 @@ function buildScopes(
             : 0;
         const triggerSource = scope.triggerSource;
         const timebaseDivision = scope.timebaseDivision;
-        const laneKeys = scope.lanes.map((lane: any) =>
+        const laneKeys = scope.lanes.map((lane) =>
             scopeBufferKeyFromLane(
                 lane,
                 scope.msPerFrame,
@@ -126,52 +127,34 @@ function buildScopes(
                   timebaseDivision,
               )
             : undefined;
-        const laneRows: ScopeStereoCell[][] = [];
-        for (let idx = 0; idx < scope.lanes.length; idx++) {
-            const cur = scope.lanes[idx];
-            const next = scope.lanes[idx + 1];
-            if (
-                next &&
-                (cur.side ?? 0) === 0 &&
-                next.side === 1 &&
-                next.moduleId === cur.moduleId &&
-                next.portName === cur.portName &&
-                next.lane === cur.lane
-            ) {
-                laneRows.push([
-                    { laneKey: laneKeys[idx], sideLabel: 'L' },
-                    { laneKey: laneKeys[idx + 1], sideLabel: 'R' },
-                ]);
-                idx++;
-            } else {
-                laneRows.push([{ laneKey: laneKeys[idx] }]);
-            }
-        }
-        const singleRow = laneRows.length === 1;
-        const laneSpecs: string[] = [];
-        laneRows.forEach((row, rowIdx) => {
-            for (const cell of row) {
-                const spec = cell.sideLabel
-                    ? singleRow
-                        ? `'${cell.sideLabel}'`
-                        : `[${rowIdx}, '${cell.sideLabel}']`
-                    : String(rowIdx);
-                cell.triggerSpec = spec;
-                laneSpecs.push(spec);
-            }
-        });
-        const loc = (scope as any).sourceLocation as PatchLocation | undefined;
+        const grouped = groupScopeLanes(scope.lanes);
+        const singleRow = grouped.length === 1;
+        const laneRows: ScopeStereoCell[][] = grouped.map((pair, rowIdx) =>
+            pair.right !== undefined
+                ? [
+                      {
+                          laneKey: laneKeys[pair.left],
+                          sideLabel: 'L',
+                          triggerSpec: singleRow ? 'L' : [rowIdx, 'L'],
+                      },
+                      {
+                          laneKey: laneKeys[pair.right],
+                          sideLabel: 'R',
+                          triggerSpec: singleRow ? 'R' : [rowIdx, 'R'],
+                      },
+                  ]
+                : [{ laneKey: laneKeys[pair.left], triggerSpec: rowIdx }],
+        );
         scopeViews.push({
-            decorationIndex: decorationIndexAt(loc),
+            decorationIndex: decorationIndexAt(scope.sourceLocation),
             file,
-            height,
+            height: scope.height,
             key:
                 laneKeys.length > 0
                     ? `scope:${i}:${laneKeys.join('+')}`
                     : `scope:${i}:empty`,
             laneKeys,
             laneRows,
-            laneSpecs,
             range: scope.range ?? [-5, 5],
             rangeExplicit,
             split: scope.split ?? null,

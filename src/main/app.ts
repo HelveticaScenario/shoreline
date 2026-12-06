@@ -1274,24 +1274,20 @@ registerIPCHandler('SYNTH_GET_CHANNELS', () => synth.channels());
 
 registerIPCHandler('SYNTH_GET_SCOPES', () => synth.getScopes());
 
-registerIPCHandler('SYNTH_SET_SCOPE_TRIGGER_MODE', (keys, mode) =>
-    synth.setScopeTriggerMode(keys, mode),
-);
-
-registerIPCHandler('SYNTH_SET_SCOPE_TRIGGER_THRESHOLD', (keys, threshold) =>
-    synth.setScopeTriggerThreshold(keys, threshold),
-);
-
-registerIPCHandler('SYNTH_SET_SCOPE_TIMEBASE', (keys, ms, division) =>
-    synth.setScopeTimebase(keys, ms, division),
-);
+registerIPCHandler('SYNTH_UPDATE_SCOPE', (keys, update) => {
+    const timebase = update.timebase;
+    synth.updateScope(keys, {
+        clearTriggerSource: update.triggerSource === null ? true : undefined,
+        timebaseDivision: typeof timebase === 'string' ? timebase : undefined,
+        timebaseMs: typeof timebase === 'number' ? timebase : undefined,
+        triggerMode: update.triggerMode,
+        triggerSource: update.triggerSource ?? undefined,
+        triggerThreshold: update.triggerThreshold,
+    });
+});
 
 registerIPCHandler('SYNTH_AUTO_SCALE_SCOPE', (keys) =>
     synth.autoScaleScope(keys),
-);
-
-registerIPCHandler('SYNTH_SET_SCOPE_TRIGGER_SOURCE', (keys, master) =>
-    synth.setScopeTriggerSource(keys, master),
 );
 
 registerIPCHandler('SYNTH_GET_VU_METERS', () => synth.getVuMeters());

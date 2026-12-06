@@ -3,6 +3,7 @@ import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
 import type { CodeStyle } from '@shoreline/lang';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import type { ScopeCanvasRegistration } from '../../app/scopeCanvases';
 import type { ScopeView, VideoPreviewZone } from '../../types/editor';
 import {
     type ScopeViewZoneHandle,
@@ -22,7 +23,10 @@ interface EditorViewZonesParams {
     currentFile: string | undefined;
     scopeViews: ScopeView[];
     scopeDecorations: ModelRanges | null;
-    onRegisterScopeCanvas?: (key: string, canvas: HTMLCanvasElement) => void;
+    onRegisterScopeCanvas?: (
+        key: string,
+        registration: ScopeCanvasRegistration,
+    ) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
     videoPreviewZones: VideoPreviewZone[];
     videoPreviewDecorations: ModelRanges | null;
@@ -60,7 +64,6 @@ export function useEditorViewZones({
         const handle = createScopeViewZones({
             editor,
             getCodeStyle: () => codeStyleRef.current,
-            monaco,
             onRegisterScopeCanvas,
             onUnregisterScopeCanvas,
             scopeDecorations,

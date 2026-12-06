@@ -1,18 +1,19 @@
 import type { ScopeActiveMode } from '@modular/core';
 import './scopeChrome.css';
-import type { ScopeConfigPatch, ScopeTimebaseLiteral } from '@shoreline/lang';
-import { setData, setText, suppressBtn } from './scopeChromeDom';
+import type { ScopeConfigPatch } from '@shoreline/lang';
+import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
+import {
+    type ScopeControlHandlers,
+    makeButton,
+    setData,
+    setText,
+} from './scopeChromeDom';
+import type { ScopeGroupBar } from './scopeGroupBar';
 import { ScopeScaleControls } from './scopeScaleControls';
 import { ScopeSignalStabilizer } from './scopeSignalStabilizer';
 import { ScopeSingleControls } from './scopeSingleControls';
 import { ScopeTriggerHandle } from './scopeTriggerHandle';
 import { ScopeVoltageTicks } from './scopeVoltageTicks';
-
-export {
-    type ScopeTriggerOption,
-    createScopeGroupBar,
-    linkScopeGroupBar,
-} from './scopeGroupBar';
 
 export type ScopeTriggerRole = 'self' | 'source' | 'follower';
 
@@ -29,9 +30,16 @@ export interface ScopeChromeReadout {
     peakToPeak: number;
 }
 
-const MIN_WIDTH_FOR_STATS = 280;
-const MIN_WIDTH_FOR_STATS_COMPACT = 210;
-const MIN_WIDTH_FOR_LEGEND = 140;
+export interface ScopeChromeOptions {
+    heightPx: number;
+    flex: boolean;
+    initialTimebase?: ScopeTimebase;
+    initialRange?: [number, number];
+    rangeExplicit?: boolean;
+    sideLabel?: 'L' | 'R';
+    groupBar?: ScopeGroupBar | null;
+    onWriteConfig?: (patch: ScopeConfigPatch) => void;
+}
 
 /**
  * HTML chrome flanking an oscilloscope's waveform `<canvas>`:
@@ -42,6 +50,8 @@ const MIN_WIDTH_FOR_LEGEND = 140;
 export class ScopeChrome {
     readonly root: HTMLDivElement;
     readonly canvas: HTMLCanvasElement;
+    readonly groupBar: ScopeGroupBar | null;
+    readonly onWriteConfig: ((patch: ScopeConfigPatch) => void) | null;
     private readonly plotArea: HTMLDivElement;
     private readonly triggerHandle: ScopeTriggerHandle;
     private readonly ticks: ScopeVoltageTicks;
@@ -55,37 +65,29 @@ export class ScopeChrome {
     private readonly ppVal: HTMLSpanElement;
     private triggerRole: ScopeTriggerRole = 'self';
     private activeMode: ScopeActiveMode = 'roll';
-    private layoutMeasured = false;
-    private readonly showControls: boolean;
     private heightPx: number;
-    private lastRange: [number, number] = [-5, 5];
+    private lastRange: [number, number];
     private readonly signalStabilizer = new ScopeSignalStabilizer();
+    private handlers: ScopeControlHandlers | null = null;
 
-    onToggleTriggerMode: (() => void) | null = null;
-    onToggleSingleMode: (() => void) | null = null;
-    onRearmSingle: (() => void) | null = null;
-    onDragTriggerThreshold: ((volts: number) => void) | null = null;
-    onCommitTriggerThreshold: ((volts: number) => void) | null = null;
-    onCancelTriggerThreshold: (() => void) | null = null;
-    onAutoScale: (() => void) | null = null;
-    onSelectTimebase: ((timebase: ScopeTimebaseLiteral) => void) | null = null;
-    onSelectRange: ((range: [number, number]) => void) | null = null;
-    onWriteConfig: ((patch: ScopeConfigPatch) => void) | null = null;
     /** Called synchronously right after this canvas's backing store resizes to prevent blank-frame flicker. */
     onResize: (() => void) | null = null;
 
-    constructor(
-        heightPx: number,
-        flex: boolean,
-        initialTimebase?: ScopeTimebaseLiteral,
-        initialRange: [number, number] = [-5, 5],
+    constructor({
+        heightPx,
+        flex,
+        initialTimebase,
+        initialRange = [-5, 5],
         rangeExplicit = false,
-        sideLabel?: 'L' | 'R',
-        showControls = true,
-    ) {
+        sideLabel,
+        groupBar = null,
+        onWriteConfig,
+    }: ScopeChromeOptions) {
         this.heightPx = heightPx;
-        this.showControls = showControls;
+        this.groupBar = groupBar;
+        this.onWriteConfig = onWriteConfig ?? null;
         this.lastRange = [initialRange[0], initialRange[1]];
+        const showControls = !groupBar;
 
         this.root = document.createElement('div');
         this.root.className = 'scope-canvas-wrap';
@@ -112,12 +114,11 @@ export class ScopeChrome {
 
         this.triggerHandle = new ScopeTriggerHandle({
             heightPx: () => this.heightPx,
-            onCancel: () => this.onCancelTriggerThreshold?.(),
-            onCommit: (volts) => this.onCommitTriggerThreshold?.(volts),
-            onDrag: (volts) => this.onDragTriggerThreshold?.(volts),
+            onCancel: () => this.handlers?.onCancelTriggerThreshold(),
+            onCommit: (volts) => this.handlers?.onCommitTriggerThreshold(volts),
+            onDrag: (volts) => this.handlers?.onDragTriggerThreshold(volts),
             plotArea: this.plotArea,
             range: () => this.lastRange,
-            refresh: () => this.updateTriggerHandle(),
         });
 
         this.plotArea.appendChild(this.canvas);
@@ -130,9 +131,10 @@ export class ScopeChrome {
         const headerRow = document.createElement('div');
         headerRow.className = 'scope-header-row';
 
-        this.modeBadge = document.createElement('button');
-        this.modeBadge.type = 'button';
-        this.modeBadge.className = 'scope-mode-badge';
+        this.modeBadge = makeButton({
+            className: 'scope-mode-badge',
+            onClick: () => this.handlers?.onToggleTriggerMode(),
+        });
         setData(this.modeBadge, 'mode', 'roll');
         const dot = document.createElement('span');
         dot.className = 'scope-mode-dot';
@@ -149,9 +151,9 @@ export class ScopeChrome {
         this.signalLine.textContent = 'Freq unknown';
         setData(this.signalLine, 'state', 'unknown');
 
-        const makeStatRow = (labelText: string, cls: string) => {
+        const makeStatRow = (labelText: string) => {
             const row = document.createElement('div');
-            row.className = `scope-stat-line ${cls}`;
+            row.className = 'scope-stat-line';
             const lbl = document.createElement('span');
             lbl.className = 'scope-stat-label';
             lbl.textContent = labelText;
@@ -164,9 +166,9 @@ export class ScopeChrome {
 
         const statsGrid = document.createElement('div');
         statsGrid.className = 'scope-stats-grid';
-        const minStat = makeStatRow('min', 'scope-stat-min');
-        const maxStat = makeStatRow('max', 'scope-stat-max');
-        const ppStat = makeStatRow('p-p', 'scope-stat-pp');
+        const minStat = makeStatRow('min');
+        const maxStat = makeStatRow('max');
+        const ppStat = makeStatRow('p-p');
         this.minVal = minStat.val;
         this.maxVal = maxStat.val;
         this.ppVal = ppStat.val;
@@ -178,18 +180,12 @@ export class ScopeChrome {
         rightGutter.appendChild(this.signalLine);
         rightGutter.appendChild(statsGrid);
 
-        this.modeBadge.addEventListener?.('mousedown', suppressBtn);
-        this.modeBadge.addEventListener?.('click', (e) => {
-            e.stopPropagation();
-            this.onToggleTriggerMode?.();
-        });
-
         if (showControls) {
             const headerActions = document.createElement('div');
             headerActions.className = 'scope-header-actions';
             this.singleControls = new ScopeSingleControls({
-                onRearmSingle: () => this.onRearmSingle?.(),
-                onToggleSingleMode: () => this.onToggleSingleMode?.(),
+                onRearmSingle: () => this.handlers?.onRearmSingle(),
+                onToggleSingleMode: () => this.handlers?.onToggleSingleMode(),
             });
             headerActions.appendChild(this.singleControls.rearmBtn);
             headerActions.appendChild(this.singleControls.singleBtn);
@@ -202,9 +198,11 @@ export class ScopeChrome {
                 initialRange,
                 rangeExplicit,
                 {
-                    onAutoScale: () => this.onAutoScale?.(),
-                    onSelectRange: (range) => this.onSelectRange?.(range),
-                    onSelectTimebase: (tb) => this.onSelectTimebase?.(tb),
+                    onAutoScale: () => this.handlers?.onAutoScale(),
+                    onSelectRange: (range) =>
+                        this.handlers?.onSelectRange(range),
+                    onSelectTimebase: (tb) =>
+                        this.handlers?.onSelectTimebase(tb),
                 },
             );
             scaleGrid.appendChild(this.scaleControls.timebaseSelect);
@@ -219,7 +217,6 @@ export class ScopeChrome {
         this.refreshModeLabel();
 
         if (sideLabel) {
-            setData(this.root, 'hasSide', 'true');
             const sideBadge = document.createElement('div');
             sideBadge.className = 'scope-side-badge';
             setData(sideBadge, 'side', sideLabel);
@@ -233,6 +230,10 @@ export class ScopeChrome {
         CHROME_BY_CANVAS.set(this.canvas, this);
     }
 
+    bind(handlers: ScopeControlHandlers): void {
+        this.handlers = handlers;
+    }
+
     /** Clean up any active window listeners (e.g. if disposed mid-drag). */
     dispose(): void {
         this.triggerHandle.dispose();
@@ -241,25 +242,6 @@ export class ScopeChrome {
     /** True while the user is actively dragging the trigger threshold handle. */
     isDraggingTrigger(): boolean {
         return this.triggerHandle.isDragging();
-    }
-
-    /** Sync narrow-pane gutter hiding against the current displayed width. */
-    updateNarrowLayout(): void {
-        const totalWidth = this.root.clientWidth;
-        if (totalWidth <= 0) {
-            return;
-        }
-        this.layoutMeasured = true;
-        const statsThreshold = this.showControls
-            ? MIN_WIDTH_FOR_STATS
-            : MIN_WIDTH_FOR_STATS_COMPACT;
-        const narrow =
-            totalWidth < MIN_WIDTH_FOR_LEGEND
-                ? 'both'
-                : totalWidth < statsThreshold
-                  ? 'stats'
-                  : 'none';
-        setData(this.root, 'narrow', narrow);
     }
 
     setHeight(heightPx: number): void {
@@ -280,43 +262,41 @@ export class ScopeChrome {
         );
     }
 
-    setTimebase(timebase: ScopeTimebaseLiteral): void {
+    setTimebase(timebase: ScopeTimebase): void {
         this.scaleControls?.setTimebase(timebase);
     }
 
-    syncTimebaseFromStats(
-        msPerFrame: number,
-        timebaseLabel: string | null,
-    ): void {
-        this.scaleControls?.syncTimebaseFromStats(msPerFrame, timebaseLabel);
-    }
-
     private applyRangeTicks(range: [number, number]): void {
+        if (this.lastRange[0] === range[0] && this.lastRange[1] === range[1]) {
+            return;
+        }
         this.lastRange = [range[0], range[1]];
         this.ticks.setRange(range, this.heightPx);
     }
 
-    setRange(range: [number, number]): void {
-        this.scaleControls?.setRange(range);
+    private syncRange(range: [number, number]): void {
         this.applyRangeTicks(range);
         this.updateTriggerHandle();
+    }
+
+    setRange(range: [number, number]): void {
+        this.scaleControls?.setRange(range);
+        this.syncRange(range);
     }
 
     /** Show the scale a run configured, as a freshly built chrome would. */
     resetScale(
-        timebase: ScopeTimebaseLiteral | undefined,
+        timebase: ScopeTimebase | undefined,
         range: [number, number],
         rangeExplicit: boolean,
     ): void {
         this.scaleControls?.reset(timebase, range, rangeExplicit);
-        this.applyRangeTicks(range);
-        this.updateTriggerHandle();
+        this.syncRange(range);
     }
 
     syncRangeFromDefault(range: [number, number]): void {
         this.scaleControls?.syncRangeFromDefault(range);
-        this.applyRangeTicks(range);
-        this.updateTriggerHandle();
+        this.syncRange(range);
     }
 
     setTriggerRole(role: ScopeTriggerRole): void {
@@ -357,10 +337,6 @@ export class ScopeChrome {
 
     /** Update HTML gutters from the latest engine frame, touching DOM only on change. */
     update(readout: ScopeChromeReadout): void {
-        if (!this.layoutMeasured) {
-            this.updateNarrowLayout();
-        }
-
         this.applyRangeTicks(readout.range);
 
         const justFrozeSingle =
@@ -371,7 +347,10 @@ export class ScopeChrome {
             this.triggerHandle.level = readout.triggerLevel;
         }
         this.updateTriggerHandle();
-        this.syncTimebaseFromStats(readout.msPerFrame, readout.timebaseLabel);
+        this.scaleControls?.syncTimebaseFromStats(
+            readout.msPerFrame,
+            readout.timebaseLabel,
+        );
 
         const stableSignal = this.signalStabilizer.update(
             {
@@ -392,26 +371,6 @@ export class ScopeChrome {
 }
 
 const CHROME_BY_CANVAS = new WeakMap<HTMLCanvasElement, ScopeChrome>();
-
-export function createScopeChrome(
-    heightPx: number,
-    flex: boolean,
-    initialTimebase?: ScopeTimebaseLiteral,
-    initialRange: [number, number] = [-5, 5],
-    rangeExplicit = false,
-    sideLabel?: 'L' | 'R',
-    showControls = true,
-): ScopeChrome {
-    return new ScopeChrome(
-        heightPx,
-        flex,
-        initialTimebase,
-        initialRange,
-        rangeExplicit,
-        sideLabel,
-        showControls,
-    );
-}
 
 export function scopeChromeOf(
     canvas: HTMLCanvasElement,

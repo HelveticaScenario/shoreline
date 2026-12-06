@@ -1,4 +1,4 @@
-import { formatFrequencyWithNote } from './scopeAutoRange';
+import { formatFrequencyWithNote } from './scopeFormat';
 
 export interface SignalReadoutDisplay {
     text: string;
@@ -110,11 +110,11 @@ export class ScopeSignalStabilizer {
         text: 'Freq unknown',
         title: '',
     };
-    private initialized = false;
     private lastPublishMs = -Infinity;
     private lastDetectedMs = -Infinity;
 
     update(input: SignalReadoutInput, nowMs: number): SignalReadoutDisplay {
+        const isFirst = this.lastPublishMs === -Infinity;
         // 1. Chord readout (overlaid multi-lane scopes).
         if (input.chordName) {
             this.lastDetectedMs = nowMs;
@@ -123,19 +123,19 @@ export class ScopeSignalStabilizer {
             const stableChord = this.chord.update(
                 input.chordName,
                 nowMs,
-                Boolean(input.immediate || !this.initialized),
+                Boolean(input.immediate || isFirst),
             );
-            if (stableChord) {
+            if (stableChord && stableChord !== this.displayed.text) {
                 this.displayed = {
                     state: 'detected',
                     text: stableChord,
                     title: `Detected chord: ${stableChord}`,
                 };
-                this.initialized = true;
                 this.lastPublishMs = nowMs;
             }
             return this.displayed;
         }
+
         // 2. Single-pitch readout.
         if (
             input.detectedHz !== null &&
@@ -152,10 +152,9 @@ export class ScopeSignalStabilizer {
                 this.recentHz.shift();
             }
             const medHz = median(this.recentHz);
-            const firstDetection =
-                !this.initialized || this.displayed.state !== 'detected';
             const due =
-                firstDetection ||
+                isFirst ||
+                this.displayed.state !== 'detected' ||
                 input.immediate ||
                 nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS;
 
@@ -173,7 +172,6 @@ export class ScopeSignalStabilizer {
                     text: formatFrequencyWithNote(nextHz),
                     title: '',
                 };
-                this.initialized = true;
                 this.lastPublishMs = nowMs;
             }
             return this.displayed;
@@ -182,7 +180,7 @@ export class ScopeSignalStabilizer {
         // 3. No pitch this frame: hold previous pitch/chord briefly to ride out
         //    transient dropouts unless immediately switching on a fresh freeze.
         if (
-            this.initialized &&
+            !isFirst &&
             !input.immediate &&
             this.displayed.state === 'detected' &&
             nowMs - this.lastDetectedMs < DROPOUT_HOLD_MS
@@ -193,17 +191,16 @@ export class ScopeSignalStabilizer {
         this.chord.reset();
         this.recentHz.length = 0;
         this.displayedHz = null;
-        const due =
-            !this.initialized ||
+        if (
+            isFirst ||
             input.immediate ||
-            nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS;
-        if (due) {
+            nowMs - this.lastPublishMs >= DISPLAY_INTERVAL_MS
+        ) {
             this.displayed = {
                 state: 'unknown',
                 text: 'Freq unknown',
                 title: '',
             };
-            this.initialized = true;
             this.lastPublishMs = nowMs;
         }
         return this.displayed;

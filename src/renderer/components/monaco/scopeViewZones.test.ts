@@ -115,7 +115,6 @@ function zonesFor(
     };
     const handle = createScopeViewZones({
         editor: ed as never,
-        monaco: {} as never,
         views,
         scopeDecorations: scopeDecorations as never,
         onRegisterScopeCanvas: (key) => registered.push(key),

@@ -23,9 +23,12 @@ import type {
     MidiInputInfo,
     PatchGraph,
     QueuedTrigger,
+    Scope,
+    ScopeBufferKey,
     Synthesizer,
     TransportSnapshot,
 } from '@modular/core';
+import type { ScopeTimebase } from './dsl/scopeConstants';
 import type schemas from '@modular/core/schemas.json';
 import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
@@ -215,12 +218,33 @@ export interface DslExecuteRequest {
     version?: number;
 }
 
+/** Scope entry produced by the DSL with editor metadata attached. */
+export type AppliedScope = Scope & {
+    sourceLocation?: PatchLocation;
+    rangeExplicit?: boolean;
+    height?: number;
+};
+
+/** Patch graph returned from DSL execution with editor scope metadata. */
+export type AppliedPatchGraph = Omit<PatchGraph, 'scopes'> & {
+    scopes?: AppliedScope[];
+};
+
+/** Interactive scope update sent from renderer controls to the engine. */
+export interface ScopeIpcUpdate {
+    triggerMode?: string;
+    triggerThreshold?: number;
+    timebase?: ScopeTimebase;
+    /** Set a shared trigger master, or `null` to return to per-lane triggering. */
+    triggerSource?: ScopeBufferKey | null;
+}
+
 export interface DSLExecuteResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
     cancelled?: true;
     errors?: ApplyPatchError[];
-    appliedPatch?: PatchGraph;
+    appliedPatch?: AppliedPatchGraph;
     moduleIdRemap?: Record<string, string>;
     errorMessage?: string;
     /** Map from module ID to source location for error reporting */
@@ -361,12 +385,8 @@ export const IPC_CHANNELS = {
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
     SYNTH_GET_CHANNELS: 'modular:synth:get-channels',
     SYNTH_GET_SCOPES: 'modular:synth:get-scopes',
-    SYNTH_SET_SCOPE_TRIGGER_MODE: 'modular:synth:set-scope-trigger-mode',
-    SYNTH_SET_SCOPE_TRIGGER_THRESHOLD:
-        'modular:synth:set-scope-trigger-threshold',
-    SYNTH_SET_SCOPE_TIMEBASE: 'modular:synth:set-scope-timebase',
+    SYNTH_UPDATE_SCOPE: 'modular:synth:update-scope',
     SYNTH_AUTO_SCALE_SCOPE: 'modular:synth:auto-scale-scope',
-    SYNTH_SET_SCOPE_TRIGGER_SOURCE: 'modular:synth:set-scope-trigger-source',
     SYNTH_GET_VU_METERS: 'modular:synth:get-vu-meters',
     SYNTH_START_RECORDING: 'modular:synth:start-recording',
     SYNTH_STOP_RECORDING: 'modular:synth:stop-recording',
@@ -514,15 +534,12 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_GET_SCOPES]: typeof Synthesizer.prototype.getScopes;
 
-    [IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_MODE]: typeof Synthesizer.prototype.setScopeTriggerMode;
-
-    [IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_THRESHOLD]: typeof Synthesizer.prototype.setScopeTriggerThreshold;
-
-    [IPC_CHANNELS.SYNTH_SET_SCOPE_TIMEBASE]: typeof Synthesizer.prototype.setScopeTimebase;
+    [IPC_CHANNELS.SYNTH_UPDATE_SCOPE]: (
+        keys: ScopeBufferKey[],
+        update: ScopeIpcUpdate,
+    ) => void;
 
     [IPC_CHANNELS.SYNTH_AUTO_SCALE_SCOPE]: typeof Synthesizer.prototype.autoScaleScope;
-
-    [IPC_CHANNELS.SYNTH_SET_SCOPE_TRIGGER_SOURCE]: typeof Synthesizer.prototype.setScopeTriggerSource;
 
     [IPC_CHANNELS.SYNTH_GET_VU_METERS]: typeof Synthesizer.prototype.getVuMeters;
 
