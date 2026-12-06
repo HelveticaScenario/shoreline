@@ -174,6 +174,24 @@ fn triggered_grains_play_the_file_in_every_quality() {
 }
 
 #[test]
+fn hot_file_plays_past_full_scale_in_every_quality() {
+    let n = SR as usize;
+    let lane: Vec<f32> = (0..n)
+        .map(|i| (std::f32::consts::TAU * 220.0 * i as f32 / SR).sin() * 2.5)
+        .collect();
+    let wav = wav_data(vec![lane], SR);
+    for quality in ALL_QUALITIES {
+        let mut m = make(sampler_params(quality, 1), &wav);
+        let out = play(&mut m);
+        assert!(out[0].iter().all(|x| x.is_finite()), "{quality:?}");
+        let peak = out[0].iter().fold(0.0f32, |a, &x| a.max(x.abs()));
+        // Unclipped grains peak near 18.7 V; a buffer that saturates at full
+        // scale holds them under 8 V.
+        assert!(peak > 12.0, "{quality:?}: peak {peak}");
+    }
+}
+
+#[test]
 fn untriggered_voices_stay_silent() {
     let wav = sine_wav(1, SR);
     let mut m = make(sampler_params(GranularQuality::Digital, 1), &wav);

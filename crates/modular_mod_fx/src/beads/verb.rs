@@ -1,4 +1,4 @@
-//! `$reverb`: Beads' reverb and limiters at the engine rate.
+//! `$reverb`: Beads' reverb at the engine rate.
 
 use deserr::Deserr;
 use schemars::JsonSchema;
@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use modular_runtime::poly::{LaneSum, LaneSumExt, PairSignal, PolyOutput};
 
 use super::chain::{BlockClock, POT_LP};
-use super::primitives::{Frame, Limiter};
+use super::primitives::Frame;
 use super::reverb::{Reverb, ReverbSettings};
 use super::{FULL_SCALE_VOLTS, unit};
 use modular_dsp_common::utils::sanitize;
@@ -18,7 +18,7 @@ const HARDWARE_RATE: f32 = 48000.0;
 /// Delay stretch at `size` 5.
 const MAX_SIZE: f32 = 2.0;
 
-/// Beads' limiters and reverb, with the control-block clock.
+/// Beads' reverb, with the control-block clock.
 #[derive(Default)]
 pub(super) struct OutputStage {
     clock: BlockClock,
@@ -26,8 +26,6 @@ pub(super) struct OutputStage {
     scale: f32,
     reverb: Reverb,
     reverb_settings: ReverbSettings,
-    pre_reverb_limiter: Limiter,
-    output_limiter: Limiter,
 }
 
 impl OutputStage {
@@ -44,8 +42,6 @@ impl OutputStage {
         self.scale = scale;
         self.clock.configure(sample_rate);
         self.reverb.set_sample_rate(sample_rate, scale);
-        self.pre_reverb_limiter.init(1.0 / (sample_rate * 4.0));
-        self.output_limiter.init(1.0 / (sample_rate * 6.0));
     }
 
     /// Wipe the reverb tank, for a fresh module.
@@ -87,11 +83,9 @@ impl OutputStage {
         self.reverb_settings
     }
 
-    /// Run the mixed signal through the rest of the chain.
-    pub(super) fn finish(&mut self, mut out: Frame) -> Frame {
-        out = self.pre_reverb_limiter.process(out);
-        out = self.reverb.process(out, &self.reverb_settings);
-        self.output_limiter.process(out)
+    /// Run the mixed signal through the reverb.
+    pub(super) fn finish(&mut self, out: Frame) -> Frame {
+        self.reverb.process(out, &self.reverb_settings)
     }
 }
 
@@ -137,7 +131,7 @@ struct BeadsReverbParams {
 #[derive(Outputs, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct BeadsReverbOutputs {
-    #[output("output", "the input plus reverb, as one stereo lane", type = cv, default, range = (-5.0, 5.0))]
+    #[output("output", "the input plus reverb, as one stereo lane", type = cv, default)]
     sample: PolyOutput,
 }
 
@@ -406,6 +400,29 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn loud_signals_scale_the_whole_output_at_every_setting() {
+        // Far past full scale, the dry signal and the tail grow in proportion
+        // to the input.
+        for setting in SETTINGS {
+            let mut quiet = make(setting, 4.0);
+            let mut loud = make(setting, 4.0);
+            for n in 0..30_000 {
+                let x = if n < 4_800 {
+                    (std::f32::consts::TAU * 330.0 * n as f32 / SR).sin() * 5.0
+                } else {
+                    0.0
+                };
+                let (ql, qr) = step(&mut quiet, x);
+                let (ll, lr) = step(&mut loud, x * 4.0);
+                assert!(
+                    (ll - 4.0 * ql).abs() < 1e-3 && (lr - 4.0 * qr).abs() < 1e-3,
+                    "{setting:?} {n}: {ql}, {qr} → {ll}, {lr}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn quiet_signals_pass_uncoloured_at_every_setting() {
         // 1 mV is below one 12-bit step of the hardware's full scale.
         for setting in SETTINGS {
@@ -468,6 +485,28 @@ pub(super) mod tests {
             let x = (std::f32::consts::TAU * 330.0 * n as f32 / SR).sin() * 2.0;
             let (l, r) = step(&mut m, x);
             assert!(l.is_finite() && r.is_finite(), "{n}");
+        }
+    }
+
+    #[test]
+    fn extreme_and_non_finite_audio_inputs_stay_finite() {
+        let mut m = make(DIGITAL, 4.0);
+        for x in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+        ] {
+            for _ in 0..64 {
+                let (l, r) = step(&mut m, x);
+                assert!(l.is_finite() && r.is_finite(), "input {x}: {l}, {r}");
+            }
+        }
+        for n in 0..10_000 {
+            let x = (std::f32::consts::TAU * 330.0 * n as f32 / SR).sin() * 2.0;
+            let (l, r) = step(&mut m, x);
+            assert!(l.is_finite() && r.is_finite(), "recovery {n}: {l}, {r}");
         }
     }
 }

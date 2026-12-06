@@ -1,8 +1,10 @@
 import React from 'react';
 import {
     BUILTIN_DRAWINGS,
+    BUILTIN_IRS,
     BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
+    IRS_INTRO,
     MI_TABLES_INTRO,
 } from '../../shared/builtinAssets';
 import { BUILTIN_DX7_VOICES } from '../../shared/builtinDx7';
@@ -66,6 +68,20 @@ export const BuiltinDocs: React.FC = () => {
                         <code>{drawing.path}</code>
                     </h4>
                     <p>{drawing.description}</p>
+                </div>
+            ))}
+            <h3>Impulse Responses</h3>
+            <p className="types-intro">{IRS_INTRO}</p>
+            <CodeExample
+                code={quote(`$saw('c3').convolve('${BUILTIN_IRS[0].path}')`)}
+            />
+            {BUILTIN_IRS.map((ir) => (
+                <div key={ir.path} className="module-card">
+                    <h4>
+                        <code>{ir.path}</code>
+                    </h4>
+                    <p>{ir.description}</p>
+                    <p className="types-intro">Credit: {ir.credit}</p>
                 </div>
             ))}
             <h3>DX7 Voices</h3>

@@ -59,6 +59,11 @@ describe('hover on a := name', () => {
             'notes: Pattern',
         ],
         ['function f() {\n  return $saw(x := 2).amp(x|)\n}', 'x: 2'],
+        ['const v = $hzToV(f|req := 220)', 'freq: 220'],
+        [
+            'a: $keyframes([0, 5], r|ise := { playhead: 1 }).amp($keyframes([0, 1], rise))',
+            'rise: { playhead: number; }',
+        ],
     ])('%s shows %s', async (marked, text) => {
         expect((await hover(marked))?.trim()).toBe(code(text));
     });

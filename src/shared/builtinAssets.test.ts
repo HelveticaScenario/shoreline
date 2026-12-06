@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
     BUILTIN_DRAWINGS,
+    BUILTIN_IRS,
     BUILTIN_PREFIX,
     BUILTIN_SAMPLES,
     BUILTIN_WAVETABLES,
@@ -41,6 +42,12 @@ describe('built-in assets', () => {
     it('lists exactly the bundled drawings', () => {
         expect(BUILTIN_DRAWINGS.map((a) => a.path).sort()).toEqual(
             bundled(join(builtinDir, 'drawings'), '.svg').sort(),
+        );
+    });
+
+    it('lists exactly the bundled impulse responses', () => {
+        expect(BUILTIN_IRS.map((a) => a.path).sort()).toEqual(
+            bundled(join(builtinDir, 'irs'), '.wav').sort(),
         );
     });
 

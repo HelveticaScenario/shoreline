@@ -1,8 +1,7 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import {
     BUILTIN_DRAWINGS,
-    BUILTIN_SAMPLES,
-    BUILTIN_WAVETABLES,
+    BUILTIN_WAV_PATHS,
 } from '../../shared/builtinAssets';
 import { BUILTIN_DX7_VOICES } from '../../shared/builtinDx7';
 import type { WorkspaceAssetEntry } from '../protocol';
@@ -36,9 +35,7 @@ const SYX = [
 
 const EVERY_PATH = [...WAVS, '/pictures/photo.png', '/clips/loop.mp4', ...SYX];
 
-const BUILTIN_WAVS = [...BUILTIN_WAVETABLES, ...BUILTIN_SAMPLES].map(
-    ({ path }) => path,
-);
+const BUILTIN_WAVS = BUILTIN_WAV_PATHS;
 const BUILTIN_SVGS = BUILTIN_DRAWINGS.map(({ path }) => path);
 const BUILTIN_VOICES = BUILTIN_DX7_VOICES.map(({ path }) => path);
 

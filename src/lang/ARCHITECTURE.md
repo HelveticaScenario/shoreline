@@ -249,7 +249,17 @@ declare const lead: __SlTrackTap;
   executor, the language server's track reader and `trackCallSpans` all
   depend on that order.
 - **`:=`** becomes an assignment, with the `let` hoisted to the target
-  `hoistAnalysis` chose. In check mode `__sl_bind` keeps a literal's type.
+  `hoistAnalysis` chose. In check mode `__sl_bind` keeps a literal's type,
+  and a list, object, function or string value given an expected type
+  (`lowerShoreline`'s `expectedTypes`) is written `value satisfies
+__SlExpectedN`: it is checked as its place expects while its name keeps the
+  value's own type. Each distinct type is declared once per scope, so tsc
+  compares a value with it once. The language server reads those types from a
+  check of the patch (`src/lsp/expectedTypeReader.ts`), carries them across
+  edits, and lowers the patch again only when they change. A type that may
+  name one the patch declares is kept only once a check finds that, declared
+  there, it is still the type it was read from; a value asserted with `as`
+  gets none, as an assertion never checks it.
 - **A group suffix** (`bass$sc`) adds `void sc;` in check mode, so the checker
   sees the group as used.
 - **Broken text** is closed off (`brokenText.ts`) so the rest of the patch

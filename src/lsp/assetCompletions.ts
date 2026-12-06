@@ -12,8 +12,7 @@ import type { AssetKind } from '../shared/assetFiles';
 import {
     BUILTIN_DRAWINGS,
     BUILTIN_PREFIX,
-    BUILTIN_SAMPLES,
-    BUILTIN_WAVETABLES,
+    BUILTIN_WAV_PATHS,
 } from '../shared/builtinAssets';
 import { BUILTIN_DX7_VOICES } from '../shared/builtinDx7';
 import { voiceFragments } from '../shared/dx7Voice';
@@ -73,7 +72,7 @@ function workspaceSuggestions(
 }
 
 const BUILTIN_SUGGESTIONS: readonly PathSuggestion[] = [
-    ...[...BUILTIN_WAVETABLES, ...BUILTIN_SAMPLES].map(({ path }) => ({
+    ...BUILTIN_WAV_PATHS.map((path) => ({
         detail: ASSET_DETAILS.wav,
         kind: 'wav' as const,
         path,
