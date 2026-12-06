@@ -18,9 +18,26 @@ import {
 import { REFACTOR_TIMEOUT_MS, type CheckerContext } from './checker';
 import type { OpenDocumentState } from './documentStore';
 import { currentTypeErrors, errorKind, typeErrorsWith } from './editCheck';
-import { carriedTypes } from './expectedTypes';
+import { renamedTypes } from './expectedTypes';
 import type { RequestContext } from './serverServices';
 import { isLibraryName } from './tscQuery';
+
+/**
+ * Writes an expected type with the patch's own type renamed, as the rename
+ * writes the patch.
+ */
+function typeRenamer(
+    doc: OpenDocumentState,
+    rename: PatchRename,
+): (type: string) => string {
+    const [edit] = rename.edited.edits;
+    if (!edit || !renamesType(doc, rename)) {
+        return (type) => type;
+    }
+    const old = doc.text.slice(edit.start, edit.end).replaceAll('$', '\\$');
+    const name = new RegExp(`(?<![\\w$.])${old}(?![\\w$])`, 'g');
+    return (type) => type.replace(name, () => rename.newName);
+}
 
 /** The first error that the type checker finds in `renamed` alone. */
 async function newTypeError(
@@ -34,7 +51,7 @@ async function newTypeError(
         renamed,
         'check',
         validation,
-        carriedTypes(doc, validation),
+        renamedTypes(doc, validation, typeRenamer(doc, rename)),
     );
     const [known, errors] = await Promise.all([
         currentTypeErrors(context),

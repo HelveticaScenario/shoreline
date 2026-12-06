@@ -11,7 +11,7 @@ import {
 } from '@shoreline/lang';
 import type { CheckerContext } from './checker';
 import type { OpenDocumentState } from './documentStore';
-import { carriedTypes } from './expectedTypes';
+import { expectedTypesOf } from './expectedTypes';
 import { tscText } from './tscOverlays';
 
 /** Says that a name has no written type, which a patch need not give. */
@@ -117,7 +117,7 @@ export class EditChecker {
             parsed,
             'check',
             validation,
-            carriedTypes(this.doc, validation),
+            expectedTypesOf(validation, this.doc.expected),
         );
         const controls = readControls(parsed, this.schemas);
         const isWrong =

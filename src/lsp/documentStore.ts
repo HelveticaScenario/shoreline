@@ -29,10 +29,12 @@ import {
 import {
     expectedTypesOf,
     NO_KEYED_TYPES,
+    keptTypes,
     sameKeyedTypes,
     untypedBindings,
     type KeyedTypes,
 } from './expectedTypes';
+import type { ReadExpectedTypes } from './expectedTypeReader';
 import { offsetRangeFromLspRange, rangeFromOffsets } from './lspHelpers';
 import type { SessionDirectory } from './sessionDir';
 import type { TscBridge } from './tscBridge';
@@ -59,6 +61,8 @@ export interface OpenDocumentState {
     validation: ValidationResult;
     /** The expected types `lowered` gives `:=` names. */
     expected: KeyedTypes;
+    /** Expected types that `lowered` leaves out, as they would mean others. */
+    refused: KeyedTypes;
     readonly scopes: ScopeIndex;
 }
 
@@ -66,7 +70,7 @@ export interface OpenDocumentState {
 export type ExpectedTypeReader = (
     doc: OpenDocumentState,
     signal: AbortSignal,
-) => Promise<KeyedTypes | null>;
+) => Promise<ReadExpectedTypes | null>;
 
 /**
  * What `text` reads as. One the parser fails on, such as text nested too
@@ -173,11 +177,15 @@ export class DocumentStore {
         version: number,
         text: string,
         prev?: OpenDocumentState,
-        expected: KeyedTypes = prev?.expected ?? NO_KEYED_TYPES,
+        {
+            refused = prev?.refused ?? NO_KEYED_TYPES,
+            types: expected = prev?.expected ?? NO_KEYED_TYPES,
+        }: Partial<ReadExpectedTypes> = {},
     ): OpenDocumentState {
         const { lowered, parsed } = readPatch(text, expected);
         return {
             expected,
+            refused,
             lines: new LineIndex(text),
             lowered,
             opening: prev?.opening ?? Symbol(uri),
@@ -232,9 +240,9 @@ export class DocumentStore {
     private settle(doc: OpenDocumentState): void {
         this.settling.get(doc.uri)?.stop.abort();
         this.settling.delete(doc.uri);
-        const read = this.readExpectedTypes;
+        const readTypes = this.readExpectedTypes;
         if (
-            !read ||
+            !readTypes ||
             !this.bridge.isReady ||
             ![...untypedBindings(doc.validation).values()].some(({ node }) =>
                 takesExpectedType(node),
@@ -246,14 +254,19 @@ export class DocumentStore {
         const run = async () => {
             let current = doc;
             for (let pass = 0; pass < MAX_TYPE_PASSES; pass++) {
-                const types = await read(current, stop.signal).catch(
+                const read = await readTypes(current, stop.signal).catch(
                     () => null,
                 );
+                // A type is kept only once a read has checked it.
+                const types =
+                    read && pass === MAX_TYPE_PASSES - 1
+                        ? { ...read, types: keptTypes(read) }
+                        : read;
                 if (
                     !types ||
                     stop.signal.aborted ||
                     this.docs.get(current.uri) !== current ||
-                    sameKeyedTypes(types, current.expected)
+                    sameKeyedTypes(types.types, current.expected)
                 ) {
                     return;
                 }
@@ -270,6 +283,9 @@ export class DocumentStore {
                     current.virtualVersion,
                     current.lowered.code,
                 );
+                if (types.isSettled) {
+                    return;
+                }
             }
         };
         const done = run().finally(() => {

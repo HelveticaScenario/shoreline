@@ -51,25 +51,36 @@ export function sameKeyedTypes(a: KeyedTypes, b: KeyedTypes): boolean {
     );
 }
 
+/** The types of `read` that a read has checked. */
+export function keptTypes({
+    types,
+    unchecked,
+}: {
+    types: KeyedTypes;
+    unchecked: ReadonlySet<string>;
+}): KeyedTypes {
+    return new Map([...types].filter(([key]) => !unchecked.has(key)));
+}
+
 /**
- * The expected types of `from`'s `:=` names given to those of `to`, an edited
- * copy of it: in order where it has as many, which a rename keeps, or else
- * by key.
+ * The expected types of `from`'s `:=` names given to those of `to`, which
+ * renames a name of it: in order where it has as many, as a rename keeps them,
+ * or else by key. Each type is written as `rewrite` gives it.
  */
-export function carriedTypes(
+export function renamedTypes(
     from: { validation: ValidationResult; expected: KeyedTypes },
     to: ValidationResult,
+    rewrite: (type: string) => string,
 ): ExpectedTypes {
     const before = [...untypedBindings(from.validation).keys()];
     const after = [...untypedBindings(to)];
-    if (before.length !== after.length) {
-        return expectedTypesOf(to, from.expected);
-    }
     const byNode = new Map<InlineBindingExpression, string>();
-    after.forEach(([, { node }], i) => {
-        const type = from.expected.get(before[i]);
+    after.forEach(([key, { node }], i) => {
+        const type = from.expected.get(
+            before.length === after.length ? before[i] : key,
+        );
         if (type !== undefined) {
-            byNode.set(node, type);
+            byNode.set(node, rewrite(type));
         }
     });
     return byNode;

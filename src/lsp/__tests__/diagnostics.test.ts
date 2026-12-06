@@ -435,6 +435,45 @@ describe('a := value in a place that expects a type', () => {
         ]);
     });
 
+    test('is checked against a type declared where it is', async () => {
+        expect(
+            await errorsIn(
+                'type K = { a: number }\nconst g = (k: K) => k\nlead: $saw(g(x := { a: 1, b: 2 }).a)',
+            ),
+        ).toEqual([[2353, 'b', expect.stringContaining("in type 'K'")]]);
+    });
+
+    test.each([
+        [
+            'a type of the same name as one in the library',
+            'type Signal = string\na: $keyframes([0, 5], k := { playhead: 1 })',
+        ],
+        [
+            'a type of the same name where it is',
+            'type K = { a: number }\nconst g = (k: K) => 1\nfunction h() {\n  type K = { b: string }\n  return g(x := { a: 1 })\n}\nlead: $saw(h())',
+        ],
+    ])('is not checked against %s', async (_, patch) => {
+        expect(await errorsIn(patch)).toEqual([]);
+    });
+
+    test('is checked as before where its type cannot be written', async () => {
+        expect(
+            await errorsIn(
+                'function mk() {\n  type K = { a?: number }\n  return (k: K) => k\n}\nconst g = mk()\nlead: $saw(g(x := { a: "s" }).a ?? 1)',
+            ),
+        ).toEqual([
+            [expect.any(Number), expect.any(String), expect.any(String)],
+        ]);
+    });
+
+    test('that is asserted to a type is not checked against it', async () => {
+        expect(
+            await errorsIn(
+                'type C = { a: number }\nconst c = (k := { a: 1, b: 2 }) as C\nlead: $saw(c.a)',
+            ),
+        ).toEqual([]);
+    });
+
     test('leaves its name its own type', async () => {
         expect(
             await errorsIn(

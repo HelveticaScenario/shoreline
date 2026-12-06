@@ -58,6 +58,7 @@ import {
 } from './rename';
 import { compilePatchForRuntime } from './runtimeCompiler';
 import type { RequestContext, ServerServices } from './serverServices';
+import { untilAborted } from './responseError';
 import { SessionDirectory } from './sessionDir';
 import { TscBridge } from './tscBridge';
 
@@ -93,6 +94,15 @@ const REQUEST_HANDLERS: Readonly<Record<string, RequestHandler>> = {
     'textDocument/signatureHelp': handleSignatureHelp,
     'textDocument/typeDefinition': handleTypeDefinition,
 };
+
+/** Methods that read only a patch's text, never the code tsc checks. */
+const TEXT_METHODS: ReadonlySet<string> = new Set([
+    FORMAT_STATEMENT_REQUEST,
+    'textDocument/documentSymbol',
+    'textDocument/foldingRange',
+    'textDocument/formatting',
+    'textDocument/selectionRange',
+]);
 
 /** Longer than reading them takes; an edit cancels it, so nothing waits long. */
 const EXPECTED_TYPES_TIMEOUT_MS = 10_000;
@@ -143,7 +153,9 @@ export class ShorelineLspServer {
         this.bridge = new TscBridge({
             beforeSpawn: () => this.sessionDir.restore(),
             executablePath: options.tscExecutablePath,
-            onRecovered: () => this.refreshClient(),
+            onRecovered: () => {
+                void this.docs.settleAll().then(() => this.refreshClient());
+            },
             onStatus: (state, message) => {
                 options.onStatus?.(state, message);
                 if (state === 'ready') {
@@ -162,7 +174,7 @@ export class ShorelineLspServer {
             this.services.checker.withChecker(
                 doc,
                 { signal, timeoutMs: EXPECTED_TYPES_TIMEOUT_MS },
-                (context) => readExpectedTypes(context, doc.lowered),
+                (context) => readExpectedTypes(context, doc),
             );
         this.services = {
             bridge: this.bridge,
@@ -320,19 +332,26 @@ export class ShorelineLspServer {
         if (uri === undefined) {
             return run();
         }
-        return this.runOnOneText(uri, run);
+        return this.runOnOneText(uri, run, signal, !TEXT_METHODS.has(method));
     }
 
     /**
      * What `run` answers about `uri`. The answer's positions are in the text
      * `run` began with, so it rejects with ContentModified when that changed.
-     * It answers about the text once its `:=` names have their expected types,
-     * so it runs again when they settle while it runs.
+     * Where it reads checked code, it answers about the text once its `:=`
+     * names have their expected types, so it runs again when they settle
+     * while it runs.
      */
     private async runOnOneText(
         uri: string,
         run: () => Promise<unknown>,
+        signal: AbortSignal,
+        isChecked: boolean,
     ): Promise<unknown> {
+        const settled = () =>
+            isChecked
+                ? untilAborted(this.docs.settled(uri), signal)
+                : Promise.resolve();
         const asked = this.docs.get(uri);
         const isAsked = () => {
             const now = this.docs.get(uri);
@@ -344,17 +363,17 @@ export class ShorelineLspServer {
         const changed = () =>
             new ResponseError(LSPErrorCodes.ContentModified, `${uri} changed`);
         while (true) {
-            await this.docs.settled(uri);
+            await settled();
             const doc = this.docs.get(uri);
             if (!isAsked()) {
                 throw changed();
             }
             const [answer] = await Promise.allSettled([run()]);
-            await this.docs.settled(uri);
+            await settled();
             if (!isAsked()) {
                 throw changed();
             }
-            if (this.docs.get(uri) !== doc) {
+            if (isChecked && this.docs.get(uri) !== doc) {
                 continue;
             }
             if (answer.status === 'rejected') {
