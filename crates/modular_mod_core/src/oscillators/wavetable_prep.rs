@@ -10,23 +10,40 @@
 //!
 //! Construction is main-thread only and allocates freely. [`read`] and
 //! [`mipmap_for_freq`] are allocation-free and suitable for the audio thread.
+//! [`SharedWavetable::of`] reuses a table some module already holds, so a
+//! patch update rebuilds nothing for a table that has not changed.
 //!
 //! [`read`]: PreparedWavetable::read
 //! [`mipmap_for_freq`]: PreparedWavetable::mipmap_for_freq
 
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
-use modular_runtime::types::WavData;
+use modular_runtime::patch::Patch;
+use modular_runtime::types::{CableSource, Connect, LaneExpansion, PreviousIds, WavData};
 
 /// Fallback frame size used when the WAV has no detected frame size or one
 /// too short to hold a harmonic (under 4 samples).
 const DEFAULT_FRAME_SIZE: usize = 2048;
 
-/// Oversampling factor for mipmap tables. The IFFT output is computed at
+/// Oversampling factor for mipmap tables. Level 0's IFFT output is computed at
 /// `frame_size * OVERSAMPLE` samples per frame, giving the linear interpolation
 /// in `read_sample` much more accuracy without needing higher-order filters.
 const OVERSAMPLE: usize = 8;
+
+/// Levels stored at level 0's size. The last of them reads its top harmonic
+/// `8 * OVERSAMPLE` samples per cycle, and each level after halves its table
+/// as it halves its harmonics, keeping that resolution: the aliasing of linear
+/// interpolation stays as low as with full-size tables, while the darker
+/// levels store a fraction of them.
+const FULL_SIZE_LEVELS: usize = 3;
+
+/// Fewest samples per frame a level stores, keeping the fundamental smooth on
+/// the darkest levels.
+const MIN_LEVEL_TABLE: usize = 2048;
 
 /// Width of each level's fade below its limit: a whole tone.
 const FADE_OCTAVES: f32 = 1.0 / 6.0;
@@ -40,10 +57,12 @@ pub struct MipmapRead {
 }
 
 /// One band-limited copy of every frame.
-#[derive(Debug, Clone, Connect)]
+#[derive(Debug, Clone)]
 struct MipmapLevel {
     /// `frame_count * table_size` samples, frames stored back-to-back.
     samples: Vec<f32>,
+    /// Samples per frame in this level.
+    table_size: usize,
     /// `log2` of the playback frequency in Hz below which all of this level's
     /// harmonics stay below Nyquist.
     limit: f32,
@@ -53,14 +72,13 @@ struct MipmapLevel {
 ///
 /// Stores a mipmap pyramid of time-domain samples, one level per spectral
 /// halving, from full bandwidth at level 0 to the fundamental alone. All
-/// levels share the same frame count and table size.
-#[derive(Debug, Clone, Connect)]
+/// levels share the same frame count; each stores frames of
+/// `level_table_size` samples.
+#[derive(Debug, Clone)]
 pub struct PreparedWavetable {
     levels: Vec<MipmapLevel>,
     /// Original samples per frame from the WAV metadata.
     pub frame_size: usize,
-    /// Samples per frame in the stored tables (`frame_size * OVERSAMPLE`).
-    pub table_size: usize,
     /// Number of frames in the table.
     pub frame_count: usize,
 }
@@ -82,7 +100,6 @@ impl PreparedWavetable {
 
         let total_samples = wav.frame_count();
         let frame_count = total_samples / frame_size;
-        let table_size = frame_size * OVERSAMPLE;
 
         // Levels down to the last one that keeps the fundamental: level `l`
         // keeps `frame_size / 2^(l+1)` bins, at least 2 while `l <= log2 - 2`.
@@ -93,7 +110,8 @@ impl PreparedWavetable {
         let nyquist = sample_rate / 2.0;
         let mut levels: Vec<MipmapLevel> = (0..mipmap_count)
             .map(|level| MipmapLevel {
-                samples: vec![0.0f32; frame_count * table_size],
+                samples: vec![0.0f32; frame_count * level_table_size(frame_size, level)],
+                table_size: level_table_size(frame_size, level),
                 limit: (nyquist / (level_cutoff(frame_size, level) - 1) as f32).log2(),
             })
             .collect();
@@ -102,20 +120,23 @@ impl PreparedWavetable {
             return Self {
                 levels,
                 frame_size,
-                table_size,
                 frame_count,
             };
         }
 
         let mut planner = FftPlanner::<f32>::new();
         let fft_forward = planner.plan_fft_forward(frame_size);
-        let fft_inverse = planner.plan_fft_inverse(table_size);
+        let fft_inverses: Vec<_> = levels
+            .iter()
+            .map(|level| planner.plan_fft_inverse(level.table_size))
+            .collect();
 
         // Scratch buffers reused across frames.
         let mut spectrum: Vec<Complex<f32>> = vec![Complex::new(0.0, 0.0); frame_size];
-        let mut padded: Vec<Complex<f32>> = vec![Complex::new(0.0, 0.0); table_size];
+        let mut padded: Vec<Complex<f32>> =
+            vec![Complex::new(0.0, 0.0); level_table_size(frame_size, 0)];
         // The forward FFT (size frame_size) leaves bins scaled by frame_size.
-        // The inverse FFT (size table_size) is unnormalized in rustfft.
+        // The inverse FFT (any size) is unnormalized in rustfft.
         // To recover the original amplitude we divide by frame_size.
         let inv_n = 1.0 / frame_size as f32;
 
@@ -133,15 +154,16 @@ impl PreparedWavetable {
             // frequency half so the IFFT produces real output.
             //
             // The forward FFT produces `frame_size` bins. We zero-pad the
-            // spectrum to `table_size` bins for the inverse FFT, placing the
+            // spectrum to the level's table size for the inverse FFT, placing the
             // positive-frequency half at the start and the negative-frequency
             // half at the end, with zeros in the middle. This is the standard
             // zero-padded IFFT oversampling approach.
-            for (level, level_table) in levels.iter_mut().enumerate() {
-                // Clear the padded buffer.
-                for c in padded.iter_mut() {
-                    *c = Complex::new(0.0, 0.0);
-                }
+            for (level, (level_table, fft_inverse)) in
+                levels.iter_mut().zip(&fft_inverses).enumerate()
+            {
+                let table_size = level_table.table_size;
+                let padded = &mut padded[..table_size];
+                padded.fill(Complex::new(0.0, 0.0));
 
                 let cutoff = level_cutoff(frame_size, level);
 
@@ -159,7 +181,7 @@ impl PreparedWavetable {
                 // DC bin (index 0) is already copied. Nyquist bin (index half)
                 // is excluded for all levels since cutoff <= half.
 
-                fft_inverse.process(&mut padded);
+                fft_inverse.process(padded);
 
                 let dest_base = frame_idx * table_size;
                 let dest = &mut level_table.samples[dest_base..dest_base + table_size];
@@ -172,7 +194,6 @@ impl PreparedWavetable {
         Self {
             levels,
             frame_size,
-            table_size,
             frame_count,
         }
     }
@@ -195,7 +216,12 @@ impl PreparedWavetable {
             return 0.0;
         }
 
-        let buf = &self.levels[level].samples;
+        let MipmapLevel {
+            samples: buf,
+            table_size,
+            ..
+        } = &self.levels[level];
+        let table_size = *table_size;
 
         // Frame selection — clamp to [0, frame_count - 1].
         let max_frame_f = (self.frame_count - 1) as f32;
@@ -207,14 +233,14 @@ impl PreparedWavetable {
 
         // Phase wrap to [0, 1).
         let phase = phase - phase.floor();
-        let idx = phase * self.table_size as f32;
+        let idx = phase * table_size as f32;
         let i0 = idx as usize;
-        let i0 = if i0 >= self.table_size { 0 } else { i0 };
-        let i1 = if i0 + 1 >= self.table_size { 0 } else { i0 + 1 };
+        let i0 = if i0 >= table_size { 0 } else { i0 };
+        let i1 = if i0 + 1 >= table_size { 0 } else { i0 + 1 };
         let phase_frac = idx - (i0 as f32);
 
-        let base0 = f0_idx * self.table_size;
-        let base1 = f1_idx * self.table_size;
+        let base0 = f0_idx * table_size;
+        let base1 = f1_idx * table_size;
 
         let s0a = buf[base0 + i0];
         let s0b = buf[base0 + i1];
@@ -270,11 +296,93 @@ impl PreparedWavetable {
     }
 }
 
+/// A [`PreparedWavetable`] shared between every module that plays the same
+/// table, and between a module and the one that replaces it in a patch update.
+/// Its last holder is a module dropped off the audio thread, so the table is
+/// freed there too.
+#[derive(Debug, Clone)]
+pub struct SharedWavetable(Arc<PreparedWavetable>);
+
+/// Tables [`SharedWavetable::of`] can hand out again. Weak on both sides: an
+/// entry never keeps a table alive, and is reusable only while some module
+/// still holds its table.
+static SHARED: Mutex<Vec<SharedEntry>> = Mutex::new(Vec::new());
+
+struct SharedEntry {
+    wav: Weak<WavData>,
+    sample_rate: f32,
+    table: Weak<PreparedWavetable>,
+}
+
+impl SharedWavetable {
+    /// `wav` prepared for an engine at `sample_rate`, reusing the table a
+    /// module already holds for the same file data and rate. Every patch
+    /// update prepares every module afresh, and preparing a large table takes
+    /// hundreds of milliseconds. Main thread only.
+    pub fn of(wav: &Arc<WavData>, sample_rate: f32) -> Self {
+        let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.retain(|e| e.wav.strong_count() > 0 && e.table.strong_count() > 0);
+        // A live entry's allocation cannot be reused, so equal pointers mean
+        // the same file data.
+        let found = shared.iter().find_map(|e| {
+            (std::ptr::eq(e.wav.as_ptr(), Arc::as_ptr(wav)) && e.sample_rate == sample_rate)
+                .then(|| e.table.upgrade())
+                .flatten()
+        });
+        if let Some(table) = found {
+            return Self(table);
+        }
+        let table = Arc::new(PreparedWavetable::from_wav_data(wav, sample_rate));
+        shared.push(SharedEntry {
+            wav: Arc::downgrade(wav),
+            sample_rate,
+            table: Arc::downgrade(&table),
+        });
+        Self(table)
+    }
+}
+
+impl From<PreparedWavetable> for SharedWavetable {
+    fn from(table: PreparedWavetable) -> Self {
+        Self(Arc::new(table))
+    }
+}
+
+impl Deref for SharedWavetable {
+    type Target = PreparedWavetable;
+
+    fn deref(&self) -> &PreparedWavetable {
+        &self.0
+    }
+}
+
+/// Holds no cables. Every walk is a no-op, so a patch update costs the audio
+/// thread nothing however large the table is.
+impl Connect for SharedWavetable {
+    fn apply_default_connections(&mut self) {}
+    fn connect(&mut self, _patch: &Patch) {}
+    fn collect_cables(&self, _sink: &mut Vec<CableSource>) {}
+    fn collect_lane_cables(&self, _sink: &mut Vec<CableSource>) {}
+    fn inject_index_ptr(&mut self, _ptr: *const std::cell::Cell<usize>) {}
+    fn expand_lanes(&mut self, _expansion: &LaneExpansion) {}
+    fn mark_glides(&mut self, _old: Option<&Self>, _generation: u64, _ids: &dyn PreviousIds) {}
+}
+
 /// How many spectrum bins level `level` keeps: half the frame at level 0,
 /// halving at each level after. The kept bins are harmonics `0..cutoff`.
 #[inline]
 fn level_cutoff(frame_size: usize, level: usize) -> usize {
     frame_size / (2usize << level)
+}
+
+/// Samples per frame level `level` stores: `frame_size * OVERSAMPLE` for the
+/// first [`FULL_SIZE_LEVELS`], halving with each level after down to
+/// [`MIN_LEVEL_TABLE`], and never more than level 0's.
+#[inline]
+fn level_table_size(frame_size: usize, level: usize) -> usize {
+    let full = frame_size * OVERSAMPLE;
+    let halvings = level.saturating_sub(FULL_SIZE_LEVELS - 1);
+    (full >> halvings).max(MIN_LEVEL_TABLE).min(full)
 }
 
 /// Floor(log2(n)) for n >= 1. Returns 0 for n == 0.
@@ -336,6 +444,44 @@ mod tests {
             (s_quarter_l1 - 1.0).abs() < 1e-3,
             "level1 phase 0.25: {s_quarter_l1}"
         );
+    }
+
+    /// Every level past the full-size ones reads its top harmonic at least
+    /// `8 * OVERSAMPLE` samples per cycle, whatever the frame size, and the
+    /// darker levels store less than level 0.
+    #[test]
+    fn levels_shrink_and_read_their_top_harmonic_finely() {
+        for size in [4096, 2048, 600, 256, 4] {
+            let levels = integer_log2(size) - 1;
+            let full = level_table_size(size, 0);
+            assert_eq!(full, size * OVERSAMPLE);
+            for level in FULL_SIZE_LEVELS - 1..levels {
+                let table = level_table_size(size, level);
+                let top = level_cutoff(size, level) - 1;
+                assert!(
+                    table >= 8 * OVERSAMPLE * top,
+                    "{size}-sample frame, level {level}: {table} samples for harmonic {top}"
+                );
+                assert!(table <= full);
+            }
+        }
+        let stored: usize = (0..10).map(|level| level_table_size(2048, level)).sum();
+        assert!(stored * 2 < 10 * level_table_size(2048, 0));
+    }
+
+    /// The darkest level, the fundamental alone in the smallest table, reads
+    /// a sine as cleanly as level 0.
+    #[test]
+    fn darkest_level_reads_a_clean_sine() {
+        let prep = prepared(2048, 48000.0);
+        let last = prep.levels.len() - 1;
+        assert_eq!(prep.levels[last].table_size, MIN_LEVEL_TABLE);
+        for i in 0..256 {
+            let phase = i as f32 / 256.0 + 0.001;
+            let want = (TAU * phase).sin();
+            let got = prep.read_sample(last, 0.0, phase);
+            assert!((got - want).abs() < 1e-5, "phase {phase}: {got} vs {want}");
+        }
     }
 
     #[test]
@@ -509,6 +655,36 @@ mod tests {
             );
         }
         assert!(prep.mipmap_for_freq(-5000.0).level > 0);
+    }
+
+    fn sine_wav() -> Arc<WavData> {
+        Arc::new(WavData::new(
+            SampleBuffer::from_samples(vec![make_sine_frame(256, 0.0)], 48000.0),
+            Some(256),
+        ))
+    }
+
+    /// A patch update prepares every module afresh; one that plays the same
+    /// file data at the same rate gets the table already built.
+    #[test]
+    fn shared_table_is_reused_for_the_same_file_and_rate() {
+        let wav = sine_wav();
+        let held = SharedWavetable::of(&wav, 48000.0);
+        assert!(Arc::ptr_eq(&held.0, &SharedWavetable::of(&wav, 48000.0).0));
+        assert!(!Arc::ptr_eq(&held.0, &SharedWavetable::of(&wav, 44100.0).0));
+        // A reloaded file is new file data, whatever its contents.
+        assert!(!Arc::ptr_eq(
+            &held.0,
+            &SharedWavetable::of(&sine_wav(), 48000.0).0
+        ));
+    }
+
+    /// The cache never keeps a table alive: one no module holds is built again.
+    #[test]
+    fn shared_table_is_freed_with_its_last_holder() {
+        let wav = sine_wav();
+        let table = Arc::downgrade(&SharedWavetable::of(&wav, 48000.0).0);
+        assert_eq!(table.strong_count(), 0);
     }
 
     #[test]
