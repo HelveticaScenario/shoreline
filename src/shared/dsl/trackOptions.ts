@@ -37,7 +37,7 @@ export const PIANOROLL_OPTIONS: readonly OptionField[] = [
     {
         doc: "High while a note sounds. A sequencer's own gate by default; without one, a note starts whenever the pitch moves to another semitone. Setting it on a pattern draws what plays rather than the pattern",
         name: 'gate',
-        type: 'Poly<Signal>',
+        type: 'Signal | Signal[]',
     },
     {
         doc: "'single' draws every voice in the accent colour, 'rainbow' gives each voice its own hue (default 'single')",
@@ -50,7 +50,7 @@ export const PIANOROLL_OPTIONS: readonly OptionField[] = [
         type: '[Note | number, Note | number]',
     },
     {
-        doc: "Bars a signal's roll looks back, and how wide a pattern's roll is when its pattern takes too long to repeat to show whole (default 8)",
+        doc: "Bars the roll spans: how far back a signal's roll looks (default 8), or how wide a pattern's roll is (default: one repeat up to 32 bars, else 8)",
         name: 'history',
         type: 'number',
     },

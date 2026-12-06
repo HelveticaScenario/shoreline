@@ -9,7 +9,6 @@ export const VALUE_TYPE_NAMES = [
     'RangedSignal',
     'SignalGroup',
     'DeferredCollection',
-    'ScalePattern',
     'ScaleSpec',
     'GlideCurve',
     'GrooveTemplate',
@@ -200,15 +199,6 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
             name: 'RangedSignal',
             seeAlso: ['ConstantSignal', 'CollectionWithRange', 'Signal'],
         },
-        ScalePattern: {
-            definition: 'Pattern & { trans: Transpose }',
-            description:
-                'A scale-degree pattern, from `.scale(...)`: a `Pattern` whose `.trans` transposes it by scale degrees. Bare `.trans(x)` aligns as `.trans.in(x)`; `.trans.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` align the other ways, as in Strudel. ' +
-                'It stays a scale pattern through every pattern method.',
-            examples: ["melody: $`0 1 2`.scale('c(maj)').trans('0 2').saw()"],
-            name: 'ScalePattern',
-            seeAlso: ['Pattern', 'ScaleSpec'],
-        },
         ScaleSpec: {
             definition: '`root(scale)` | `root[chord]` | "chromatic"',
             description:
@@ -219,7 +209,7 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
                 "pad: $`0 1 2 3`.scale('c[maj7 inv1]').saw()",
             ],
             name: 'ScaleSpec',
-            seeAlso: ['ScalePattern', 'Scale', 'Chord'],
+            seeAlso: ['Pattern', 'Scale', 'Chord'],
         },
         ScopeConfig: {
             definition:
