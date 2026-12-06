@@ -185,7 +185,9 @@ fn hot_file_plays_past_full_scale_in_every_quality() {
         let out = play(&mut m);
         assert!(out[0].iter().all(|x| x.is_finite()), "{quality:?}");
         let peak = out[0].iter().fold(0.0f32, |a, &x| a.max(x.abs()));
-        assert!(peak > 5.0, "{quality:?}: peak {peak}");
+        // Unclipped grains peak near 18.7 V; a buffer that saturates at full
+        // scale holds them under 8 V.
+        assert!(peak > 12.0, "{quality:?}: peak {peak}");
     }
 }
 

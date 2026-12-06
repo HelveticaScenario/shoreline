@@ -17,6 +17,8 @@ const MIN_CEILING: f32 = 1e-3;
 /// Largest input magnitude, in volts, so the level the limiter tracks stays
 /// finite.
 const MAX_INPUT: f32 = 1e15;
+/// Sides of a stereo lane.
+const MAX_SIDES: usize = 2;
 
 #[params]
 #[derive(Clone, Deserr, JsonSchema, Connect, LaneCount)]
@@ -63,7 +65,7 @@ const LIMITER_DOCS: ModuleDocs = ModuleDocs {
     summary: "Peak limiter",
     description: "Turns the signal down the instant it would pass the ceiling, so no peak gets \
                   through, then lets it back up over the release. Each lane is limited on its \
-                  own.",
+                  own, with both sides of a stereo lane turned down together.",
     categories: &[ReferenceCategory::Dynamics],
     sections: &[],
     examples: &[
@@ -92,23 +94,34 @@ fn decay(release: f32, sample_rate: f32) -> f32 {
 }
 
 impl Limiter {
+    /// Both sides of a stereo lane share one gain, from the side furthest
+    /// past its ceiling, so limiting never shifts the stereo image.
     fn update(&mut self, sample_rate: f32) {
         let p = &self.params;
-        for lane in 0..self.lane_count() {
-            let state = &mut self.lane_state[lane];
-            state.ceiling.update(
-                p.ceiling.value_or(lane, LimiterParams::CEILING_DEFAULT),
-                p.ceiling.glide_mark(lane),
-                sample_rate,
-            );
-            let release = p.release.value_or(lane, LimiterParams::RELEASE_DEFAULT);
+        let channels = self.channels().clamp(1, MAX_SIDES);
+        for first in (0..self.lane_count()).step_by(channels) {
+            let mut x = [0.0; MAX_SIDES];
+            let mut level = 0.0f32;
+            for (side, x) in x.iter_mut().enumerate().take(channels) {
+                let lane = first + side;
+                let state = &mut self.lane_state[lane];
+                state.ceiling.update(
+                    p.ceiling.value_or(lane, LimiterParams::CEILING_DEFAULT),
+                    p.ceiling.glide_mark(lane),
+                    sample_rate,
+                );
+                let ceiling = (*state.ceiling).max(MIN_CEILING);
+                *x = sanitize(p.input.get_value(lane)).clamp(-MAX_INPUT, MAX_INPUT);
+                level = level.max(x.abs() / ceiling);
+            }
+            let state = &mut self.lane_state[first];
+            let release = p.release.value_or(first, LimiterParams::RELEASE_DEFAULT);
             let decay = state.decay.get(release, |r| decay(r, sample_rate));
             state.limiter.set_decay(decay);
-            let ceiling = (*state.ceiling).max(MIN_CEILING);
-            let x = sanitize(p.input.get_value(lane)).clamp(-MAX_INPUT, MAX_INPUT);
-            let level = x.abs() / ceiling;
-            let y = x * state.limiter.gain(level);
-            self.outputs.sample.set(lane, y);
+            let gain = state.limiter.gain(level);
+            for (side, x) in x.iter().enumerate().take(channels) {
+                self.outputs.sample.set(first + side, x * gain);
+            }
         }
     }
 }
@@ -124,8 +137,12 @@ mod tests {
     const SR: f32 = 48000.0;
 
     fn make(ceiling: f32, release: f32) -> Limiter {
+        make_lanes(ceiling, release, 1, 1)
+    }
+
+    fn make_lanes(ceiling: f32, release: f32, lanes: usize, channels: usize) -> Limiter {
         let mut outputs = LimiterOutputs::default();
-        outputs.set_all_lanes(1);
+        outputs.set_all_lanes(lanes);
         Limiter {
             params: LimiterParams {
                 input: PolySignal::mono(Signal::Volts(0.0)),
@@ -133,11 +150,11 @@ mod tests {
                 release: Some(PolySignal::mono(Signal::Volts(release))),
             },
             outputs,
-            _lane_count: 1,
-            _channels: 1,
+            _lane_count: lanes,
+            _channels: channels,
             _block_index: Default::default(),
             _connected: Default::default(),
-            lane_state: vec![LaneState::default(); 1].into_boxed_slice(),
+            lane_state: vec![LaneState::default(); lanes].into_boxed_slice(),
         }
     }
 
@@ -210,6 +227,38 @@ mod tests {
         };
         assert!(held(0.05) > held(0.5));
         assert!(held(0.5) > held(4.0));
+    }
+
+    /// Output gain of each lane after a loud burst on lane 0 alone, with lane
+    /// 1 held at 1 V.
+    fn gains_after_burst(channels: usize) -> [f32; 2] {
+        let mut limiter = make_lanes(5.0, 1.0, 2, channels);
+        let mut out = [0.0; 2];
+        for n in 0..480 {
+            limiter.params.input =
+                PolySignal::poly(&[Signal::Volts(sine(20.0, n)), Signal::Volts(1.0)]);
+            limiter.update(SR);
+        }
+        limiter.params.input = PolySignal::poly(&[Signal::Volts(1.0), Signal::Volts(1.0)]);
+        limiter.update(SR);
+        for (lane, y) in out.iter_mut().enumerate() {
+            *y = limiter.outputs.sample.get(lane);
+        }
+        out
+    }
+
+    #[test]
+    fn both_sides_of_a_stereo_lane_share_one_gain() {
+        let [left, right] = gains_after_burst(2);
+        assert!(left < 0.5, "{left}");
+        assert_eq!(left, right);
+    }
+
+    #[test]
+    fn separate_lanes_limit_on_their_own() {
+        let [loud, quiet] = gains_after_burst(1);
+        assert!(loud < 0.5, "{loud}");
+        assert_eq!(quiet, 1.0);
     }
 
     #[test]
