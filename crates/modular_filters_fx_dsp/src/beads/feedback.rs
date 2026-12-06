@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn hot_feedback_stays_within_full_scale_and_settles() {
         for mut path in paths() {
-            for n in 0..9600 {
+            for n in 0..14400 {
                 if n % 12 == 0 {
                     path.start_block(1.0, 12);
                 }
@@ -183,8 +183,8 @@ mod tests {
                     fed.abs() <= 1.0 + 1e-5,
                     "feedback {fed} exceeded full scale at {n}"
                 );
-                if n >= 4800 {
-                    assert!(y.abs() <= 1.0 + 1e-5, "tail {y} exceeded full scale at {n}");
+                if n >= 9600 {
+                    assert!(y.abs() < 1e-6, "tail {y} still ringing at {n}");
                 }
                 path.feed_back(y);
             }
