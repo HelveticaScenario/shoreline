@@ -5,7 +5,7 @@ import { getErrorMessage } from '../../utils/errorUtils';
 import { picturePixels } from './picture';
 import { traceOptions, type TraceSettings } from './traceSettings';
 
-export interface LiveTrace {
+interface LiveTrace {
     /** Latest traced result for the current `image` (kept across slider edits to avoid flicker). */
     result: TraceResult | null;
     /** True when `result` was produced from the current `(image, settings)`. */

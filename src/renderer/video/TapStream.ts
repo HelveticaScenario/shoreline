@@ -61,13 +61,6 @@ export class TapClock {
         return this.at;
     }
 
-    /** How many samples the cursor trails the newest one by; undefined before it starts. */
-    get backlog(): number | undefined {
-        return this.at === undefined || this.end === undefined
-            ? undefined
-            : this.end - this.at;
-    }
-
     /**
      * The position an engine `head` (one past a batch's newest sample, a
      * wrapping 32-bit count) stands for, unwrapped near the last head seen so
@@ -119,7 +112,7 @@ export class TapClock {
     }
 
     /** How far the cursor should trail the newest sample, in seconds. */
-    latency(nowMs: number): number {
+    private latency(nowMs: number): number {
         const cutoff = nowMs - GAP_WINDOW_MS;
         while (this.gaps.length > 0 && this.gaps[0].at < cutoff) {
             this.gaps.shift();
@@ -144,11 +137,9 @@ export class TapClock {
         const target = Math.min(MAX_TRAIL, this.latency(nowMs) * this.rate);
         const seconds = (nowMs - this.lastMs) / 1000;
         this.lastMs = nowMs;
-        const restart = () => {
-            this.at = Math.max(this.first, this.end! - target);
-        };
+        const resync = Math.max(this.first, this.end - target);
         if (this.at === undefined || seconds > STALL_SECONDS || seconds < 0) {
-            restart();
+            this.at = resync;
             return;
         }
 
@@ -161,7 +152,7 @@ export class TapClock {
                 Math.max(-MAX_RATE_ADJUST, error * MAX_RATE_ADJUST),
             );
         this.at += seconds * this.rate * speed;
-        if (this.end - this.at > 4 * target) restart();
+        if (this.end - this.at > 4 * target) this.at = resync;
         this.at = Math.min(
             this.end - 1,
             Math.max(this.end - MAX_TRAIL, this.first, this.at),
@@ -204,11 +195,6 @@ export class TapStream {
 
     constructor(private readonly clock = new TapClock()) {}
 
-    /** Whether any samples have arrived. */
-    get hasData(): boolean {
-        return this.end !== undefined;
-    }
-
     /** One past the newest engine position this stream holds, if any. */
     get latestEnd(): number | undefined {
         return this.end;
@@ -216,12 +202,17 @@ export class TapStream {
 
     /** Whether the cursor has reached this signal's samples. */
     get playing(): boolean {
+        return this.cursor !== undefined;
+    }
+
+    /** The clock's cursor once it has reached this signal's samples, else undefined. */
+    private get cursor(): number | undefined {
         const cursor = this.clock.cursor;
-        return (
-            cursor !== undefined &&
+        return cursor !== undefined &&
             this.start !== undefined &&
             Math.floor(cursor) >= this.start
-        );
+            ? cursor
+            : undefined;
     }
 
     /**
@@ -261,8 +252,8 @@ export class TapStream {
 
     /** The signal at the cursor, interpolated between samples; 0 before it plays. */
     value(): number {
-        const cursor = this.clock.cursor;
-        if (!this.playing || cursor === undefined) return 0;
+        const cursor = this.cursor;
+        if (cursor === undefined) return 0;
         const i = Math.floor(cursor);
         const fraction = cursor - i;
         const a = this.at(i);
@@ -271,8 +262,8 @@ export class TapStream {
 
     /** How many samples lead up to the cursor, counting the one at it. */
     get available(): number {
-        const cursor = this.clock.cursor;
-        if (!this.playing || cursor === undefined) return 0;
+        const cursor = this.cursor;
+        if (cursor === undefined) return 0;
         return Math.min(Math.floor(cursor), this.end! - 1) - this.start! + 1;
     }
 
@@ -281,8 +272,8 @@ export class TapStream {
      * anything before the first sample reads as silence.
      */
     recent(into: Float32Array): void {
-        const cursor = this.clock.cursor;
-        if (!this.playing || cursor === undefined) {
+        const cursor = this.cursor;
+        if (cursor === undefined) {
             into.fill(0);
             return;
         }

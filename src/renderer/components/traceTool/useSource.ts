@@ -4,7 +4,7 @@ import { getErrorMessage } from '../../utils/errorUtils';
 import { loadImage, loadVideo, unloadVideo, videoFrame } from './picture';
 
 /** What the tool traces: a picture, or one frame of a video. */
-export interface Source {
+interface Source {
     /** The picture, or the video's frame at `time`. */
     still: ImageBitmap | null;
     /** The video's length in seconds; null for a picture. */

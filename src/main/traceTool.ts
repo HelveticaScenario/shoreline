@@ -1,5 +1,4 @@
 import {
-    traceFrame,
     TraceSession,
     type TraceOptions,
     type TraceResult,
@@ -54,14 +53,4 @@ export function closeAllTraceSessions(): void {
         session.cancel();
     }
     sessions.clear();
-}
-
-/** Traces one picture once, such as one frame of a video. */
-export function traceOnce(
-    width: number,
-    height: number,
-    rgba: Uint8Array,
-    options: TraceOptions,
-): Promise<TraceResult> {
-    return traceFrame(width, height, rgba, options);
 }

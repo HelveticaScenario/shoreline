@@ -60,7 +60,8 @@ impl Stroke {
         }
     }
 
-    /// Appends this stroke as a polyline (curves flattened) into `points`.
+    /// Writes this stroke into `points` as a polyline, curves flattened,
+    /// replacing what `points` held.
     fn flatten_into(&self, points: &mut Vec<[f32; 2]>) {
         points.clear();
         points.push(self.start);

@@ -1,7 +1,7 @@
 import { mediaUrl } from '../../../shared/video/mediaUrl';
 
 /** A picture's pixels, four RGBA bytes each, row by row. */
-export interface Picture {
+interface Picture {
     width: number;
     height: number;
     rgba: Uint8Array;

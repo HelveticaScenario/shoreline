@@ -17,7 +17,7 @@ import type {
     PatchGraph,
     QueuedTrigger,
 } from '@modular/core';
-import { Synthesizer } from '@modular/core';
+import { Synthesizer, traceFrame } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import type {
@@ -96,7 +96,6 @@ import {
     closeTraceSession,
     openTraceSession,
     renderTrace,
-    traceOnce,
 } from './traceTool';
 import { SyphonBridge, type SyphonStatus } from './syphon/SyphonBridge';
 import { syphonAction, type SyphonTarget } from './syphon/syphonTarget';
@@ -1847,7 +1846,7 @@ registerIPCHandler('FS_RENAME_FILE', (oldPath, newPath) => {
 registerIPCHandler('TRACE_OPEN', openTraceSession);
 registerIPCHandler('TRACE_RENDER', renderTrace);
 registerIPCHandler('TRACE_CLOSE', closeTraceSession);
-registerIPCHandler('TRACE_FRAME', traceOnce);
+registerIPCHandler('TRACE_FRAME', traceFrame);
 
 registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
     const absolutePath = validatePathInWorkspace(filePath);

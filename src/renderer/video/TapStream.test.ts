@@ -331,11 +331,11 @@ describe('TapStream', () => {
 
     it('reports whether any samples have arrived', () => {
         const stream = new TapStream();
-        expect(stream.hasData).toBe(false);
+        expect(stream.latestEnd).toBeUndefined();
         stream.push([], 0, 48000, 0);
-        expect(stream.hasData).toBe(false);
+        expect(stream.latestEnd).toBeUndefined();
         stream.push([0.5], 1, 48000, 0);
-        expect(stream.hasData).toBe(true);
+        expect(stream.latestEnd).toBe(1);
     });
 
     it('reads every signal on one clock at the same engine position', () => {

@@ -175,7 +175,7 @@ export function deriveLaneCountChecked(
 }
 
 /** Resolved SVG drawing: the wire `drawing_ref` plus optional viewBox aspect. */
-export interface ResolvedDrawing {
+interface ResolvedDrawing {
     ref: { type: 'drawing_ref'; path: string; mtime: number };
     aspect?: number;
 }

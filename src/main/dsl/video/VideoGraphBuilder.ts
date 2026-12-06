@@ -363,9 +363,7 @@ export class VideoGraphBuilder implements VideoCore {
             }
             return value;
         };
-        const laneBounds = lanes.map((lane) =>
-            this.host.drawingBoundsOf?.(lane),
-        );
+        const laneBounds = lanes.map((lane) => this.host.drawingBoundsOf(lane));
         const allDrawings = laneBounds.every((b) => b !== undefined);
         let halfX = 0;
         let halfY = 0;

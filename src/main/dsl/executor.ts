@@ -1145,12 +1145,13 @@ ${jsCode}
             const totalAssetMs = totalWavMs + totalDrawingMs;
             let message: string;
             if (totalAssetMs >= executionTimeoutMs / 2) {
-                const what =
-                    totalWavMs > 0 && totalDrawingMs > 0
-                        ? 'loading WAV files and SVG drawings'
-                        : totalDrawingMs > 0
-                          ? 'loading SVG drawings'
-                          : 'loading WAV files';
+                let what = 'loading WAV files';
+                if (totalDrawingMs > 0) {
+                    what =
+                        totalWavMs > 0
+                            ? 'loading WAV files and SVG drawings'
+                            : 'loading SVG drawings';
+                }
                 message = `DSL execution error: Patch script timed out after ${seconds}s, ${(totalAssetMs / 1000).toFixed(1)}s of it ${what} — loaded files stay cached, so run again to continue`;
             } else {
                 message = `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;

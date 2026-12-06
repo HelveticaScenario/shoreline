@@ -2,8 +2,8 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import electronAPI from '../../electronAPI';
 import { tracedClipSnippet } from './clip';
 import { ClipControls } from './ClipControls';
-import { drawTrace, playFrames, prepareCanvas } from './drawPreview';
 import { TraceControls } from './TraceControls';
+import { TracePreviews } from './TracePreviews';
 import {
     DEFAULT_TRACE_SETTINGS,
     tracedSvgPath,
@@ -14,9 +14,6 @@ import { useClipTrace } from './useClipTrace';
 import { useSource } from './useSource';
 import { useTraceSession } from './useTraceSession';
 import './TraceTool.css';
-
-const OVERLAY_COLOUR = '#ff5ab4';
-const BEAM_COLOUR = '#5aff8c';
 
 /** The most `$svg` reads from one file, in bytes. */
 const DRAWING_LIMIT_BYTES = 64 * 1024 * 1024;
@@ -61,7 +58,6 @@ export function TraceTool() {
 function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
     const [settings, setSettings] = useState(DEFAULT_TRACE_SETTINGS);
     const source = useSource(path);
-    const image = source.still;
     const [clipChoice, setClipChoice] = useState({
         end: null as number | null,
         fps: 12,
@@ -74,7 +70,7 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
     };
     const clipTrace = useClipTrace(path, settings, clip);
     const traced = clipTrace.traced;
-    const liveTrace = useTraceSession(image, settings);
+    const liveTrace = useTraceSession(source.still, settings);
     const result = liveTrace.result;
     const [saveError, setSaveError] = useState<string | null>(null);
     const [outputPath, setOutputPath] = useState(() => tracedSvgPath(path));
@@ -87,79 +83,12 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
     // flight cannot report on a drawing no longer on screen.
     const edits = useRef(0);
     const [copied, setCopied] = useState(false);
-    const [layoutTick, setLayoutTick] = useState(0);
-    const viewsRef = useRef<HTMLDivElement>(null);
-    const pictureCanvas = useRef<HTMLCanvasElement>(null);
-    const scopeCanvas = useRef<HTMLCanvasElement>(null);
-
-    useEffect(() => {
-        const el = viewsRef.current;
-        if (!el || typeof ResizeObserver === 'undefined') return;
-        const observer = new ResizeObserver(() => setLayoutTick((n) => n + 1));
-        observer.observe(el);
-        return () => observer.disconnect();
-    }, []);
 
     useEffect(() => {
         if (!copied) return;
         const timer = setTimeout(() => setCopied(false), 1500);
         return () => clearTimeout(timer);
     }, [copied]);
-
-    useEffect(() => {
-        const canvas = pictureCanvas.current;
-        if (!canvas || !image) return;
-        const prepared = prepareCanvas(canvas);
-        if (!prepared) return;
-        const { context, width, height } = prepared;
-        const scale = Math.min(width / image.width, height / image.height);
-        const drawnW = image.width * scale;
-        const drawnH = image.height * scale;
-        const left = (width - drawnW) / 2;
-        const top = (height - drawnH) / 2;
-        context.globalAlpha = 0.45;
-        context.drawImage(image, left, top, drawnW, drawnH);
-        context.globalAlpha = 1;
-        if (!result) return;
-        // `$svg` fits the traced `viewBox="0 0 W H"` uniformly to ±1.
-        const half = Math.max(drawnW, drawnH) / 2;
-        const cx = width / 2;
-        const cy = height / 2;
-        drawTrace(
-            context,
-            result.points,
-            (x, y) => [cx + x * half, cy - y * half],
-            OVERLAY_COLOUR,
-        );
-    }, [image, result, layoutTick]);
-
-    // Only redraw the single-frame scope preview when no traced clip is playing,
-    // so scrubbing "Tune on" does not restart clip playback from frame 0.
-    const stillPoints = traced ? null : (result?.points ?? null);
-    useEffect(() => {
-        const canvas = scopeCanvas.current;
-        if (!canvas) return;
-        const prepared = prepareCanvas(canvas);
-        if (!prepared) return;
-        const { context, width, height } = prepared;
-        const half = (Math.min(width, height) / 2) * 0.92;
-        const draw = (points: Float32Array) =>
-            drawTrace(
-                context,
-                points,
-                (x, y) => [width / 2 + x * half, height / 2 - y * half],
-                BEAM_COLOUR,
-            );
-        if (!traced) {
-            if (stillPoints) draw(stillPoints);
-            return;
-        }
-        // A traced clip plays at the rate it was sampled.
-        return playFrames(traced.frames.length, traced.fps, (frame) => {
-            context.clearRect(0, 0, width, height);
-            draw(traced.frames[frame]);
-        });
-    }, [stillPoints, traced, layoutTick]);
 
     const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
         if (e.key === 'Escape') onClose();
@@ -224,7 +153,6 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
         setSettings((current) => ({ ...current, ...next }));
     };
 
-    const tracing = liveTrace.tracing;
     const jumpShare =
         result && result.drawnLength > 0
             ? result.jumpLength / result.drawnLength
@@ -252,18 +180,11 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
                 </header>
 
                 <div className="trace-body">
-                    <div ref={viewsRef} className="trace-views">
-                        <canvas
-                            ref={pictureCanvas}
-                            className="trace-picture"
-                            aria-label="Picture with the traced drawing"
-                        />
-                        <canvas
-                            ref={scopeCanvas}
-                            className="trace-scope"
-                            aria-label="The drawing as a scope draws it"
-                        />
-                    </div>
+                    <TracePreviews
+                        image={source.still}
+                        result={result}
+                        traced={traced}
+                    />
                     <TraceControls
                         settings={settings}
                         onChange={change}
@@ -290,7 +211,7 @@ function TraceDialog({ path, onClose }: { path: string; onClose: () => void }) {
 
                 <footer className="trace-footer">
                     <div className="trace-readout" aria-live="polite">
-                        {tracing && <span>Tracing…</span>}
+                        {liveTrace.tracing && <span>Tracing…</span>}
                         {result && liveTrace.isCurrent && (
                             <span>
                                 {result.strokes}{' '}

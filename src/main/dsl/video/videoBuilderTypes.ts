@@ -48,7 +48,7 @@ export interface VideoGraphHost {
     /** Whether `lane` is mono or stereo, as far as the DSL can tell. */
     channelsOf(lane: ModuleOutput): Channels;
     /** Natural voltage half-extents `[halfX, halfY]` of upstream `$svg` drawing(s), if any. */
-    drawingBoundsOf?(lane: ModuleOutput): [number, number] | undefined;
+    drawingBoundsOf(lane: ModuleOutput): [number, number] | undefined;
     /**
      * A `$signal` module with id `id` carrying 0..1, which the renderer
      * overwrites with a region average of a video signal.

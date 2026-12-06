@@ -859,6 +859,25 @@ export type FactoryFunction = (
     ...args: unknown[]
 ) => Collection | CollectionWithRange;
 
+/** The params through which a drawing's stereo signal passes unchanged. */
+const STEREO_SIGNAL_PARAMS = new Set([
+    'input',
+    'inputs',
+    'value',
+    'a',
+    'b',
+    'buffer',
+]);
+
+/** The larger of each half-extent, or `next` alone when there is no `acc`. */
+function widenBounds(
+    acc: [number, number] | undefined,
+    next: [number, number],
+): [number, number] {
+    if (acc === undefined) return next;
+    return [Math.max(acc[0], next[0]), Math.max(acc[1], next[1])];
+}
+
 /**
  * GraphBuilder manages the construction of a PatchGraph from DSL code.
  * It tracks modules, generates deterministic IDs, and builds the final graph.
@@ -1074,11 +1093,9 @@ export class GraphBuilder implements ChainHost {
         this.moduleChannels.set(id, channels);
     }
 
-    /** Record the aspect ratio (width / height) of a drawing module (`$svg`). */
+    /** Record the finite, positive aspect ratio (width / height) of a drawing module (`$svg`). */
     setDrawingAspect(id: string, aspect: number): void {
-        if (Number.isFinite(aspect) && aspect > 0) {
-            this.moduleDrawingAspect.set(id, aspect);
-        }
+        this.moduleDrawingAspect.set(id, aspect);
     }
 
     /**
@@ -1092,23 +1109,7 @@ export class GraphBuilder implements ChainHost {
         if (this.moduleDrawingAspect.size === 0) return undefined;
         if (this.channelsOf(lane) === 'mono') return undefined;
 
-        const STEREO_SIGNAL_PARAMS = new Set([
-            'input',
-            'inputs',
-            'value',
-            'a',
-            'b',
-            'buffer',
-        ]);
         const visiting = new Set<string>();
-
-        const unionBounds = (
-            a: [number, number] | undefined,
-            b: [number, number] | undefined,
-        ): [number, number] | undefined => {
-            if (a === undefined || b === undefined) return undefined;
-            return [Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-        };
 
         const resolveValue = (
             value: unknown,
@@ -1122,7 +1123,7 @@ export class GraphBuilder implements ChainHost {
                     for (const item of value) {
                         const b = resolveValue(item, laneIndex, false);
                         if (b === undefined) return undefined;
-                        acc = acc === undefined ? b : unionBounds(acc, b);
+                        acc = widenBounds(acc, b);
                     }
                     return acc;
                 }
@@ -1205,7 +1206,7 @@ export class GraphBuilder implements ChainHost {
                             spec.moduleType === '$setLanes',
                     );
                     if (b === undefined) return undefined;
-                    acc = acc === undefined ? b : unionBounds(acc, b);
+                    acc = widenBounds(acc, b);
                 }
                 return acc;
             } finally {

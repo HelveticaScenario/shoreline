@@ -39,6 +39,13 @@ fn unpack_state(state: u64) -> (u32, u32) {
     ((state >> 32) as u32, state as u32)
 }
 
+/// `valid` after `written` more contiguous samples.
+fn grow_valid(valid: u32, written: usize) -> u32 {
+    valid
+        .saturating_add(written as u32)
+        .min(VIDEO_HISTORY_LEN as u32)
+}
+
 /// Engine position of slot 0 of the internal block being rendered, wrapping.
 /// Written and read only on the audio thread.
 static VIDEO_BLOCK_START: AtomicU32 = AtomicU32::new(0);
@@ -189,9 +196,8 @@ impl VideoTap {
         let valid = publish_skip(slot, position);
         VIDEO_HISTORY[slot][position as usize & (VIDEO_HISTORY_LEN - 1)]
             .store(value.to_bits(), Ordering::Release);
-        let next_valid = valid.saturating_add(1).min(VIDEO_HISTORY_LEN as u32);
         VIDEO_HEADS[slot].store(
-            pack_state(position.wrapping_add(1), next_valid),
+            pack_state(position.wrapping_add(1), grow_valid(valid, 1)),
             Ordering::Release,
         );
     }
@@ -223,9 +229,7 @@ impl VideoTap {
                     .store(value.to_bits(), Ordering::Relaxed);
                 head = head.wrapping_add(1);
             }
-            valid = valid
-                .saturating_add((chunk_end - start) as u32)
-                .min(VIDEO_HISTORY_LEN as u32);
+            valid = grow_valid(valid, chunk_end - start);
             VIDEO_HEADS[slot].store(pack_state(head, valid), Ordering::Release);
         }
         Some(())

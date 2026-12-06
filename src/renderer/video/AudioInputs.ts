@@ -52,22 +52,17 @@ export class AudioInputs {
                 forgotten.push(tap);
             }
         }
+        const active = new Set<number>();
         stamps.forEach((stamp, tap) => {
-            if (
-                stamp !== 0 &&
-                !this.streams.has(tap) &&
-                !forgotten.includes(tap)
-            ) {
+            if (stamp === 0) return;
+            active.add(tap);
+            if (!this.streams.has(tap) && !forgotten.includes(tap)) {
                 forgotten.push(tap);
             }
         });
         if (this.streams.size === 0) {
             this.clock.restart();
         }
-        const active = new Set<number>();
-        stamps.forEach((stamp, tap) => {
-            if (stamp !== 0) active.add(tap);
-        });
         for (const { tap } of histories) active.add(tap);
         for (const tap of tapSlots) active.add(tap);
         this.activeTaps = active;
@@ -94,44 +89,42 @@ export class AudioInputs {
         this.clock.restart();
     }
 
-    /** Adds audio samples that have just arrived. */
+    /**
+     * Adds audio samples that have just arrived. Every signal plays at the
+     * rate of the newest batch; batches at any other rate are dropped.
+     */
     push(chunks: VideoTapSamples[]): void {
         const now = performance.now();
-        const active = chunks.filter(
-            ({ tap, samples, sampleRate }) =>
-                this.activeTaps.has(tap) &&
-                sampleRate > 0 &&
-                samples.length > 0,
-        );
-        if (active.length === 0) return;
-        const nextRate = active[active.length - 1].sampleRate;
+        let nextRate = 0;
+        for (const chunk of chunks) {
+            if (this.accepts(chunk)) nextRate = chunk.sampleRate;
+        }
+        if (nextRate === 0) return;
         if (nextRate !== this.rate) {
             this.rate = nextRate;
             this.streams.clear();
             this.clock.setRate(nextRate);
         }
-        let pushed = false;
-        for (const { tap, samples, head, sampleRate } of active) {
-            if (sampleRate !== this.rate) continue;
+        for (const chunk of chunks) {
+            const { tap, samples, head, sampleRate } = chunk;
+            if (!this.accepts(chunk) || sampleRate !== this.rate) continue;
             let stream = this.streams.get(tap);
             if (stream === undefined) {
                 stream = new TapStream(this.clock);
                 this.streams.set(tap, stream);
             }
             stream.push(samples, head, sampleRate, now);
-            pushed = true;
         }
-        if (pushed) {
-            let minEnd = Infinity;
-            for (const stream of this.streams.values()) {
-                if (stream.latestEnd !== undefined) {
-                    minEnd = Math.min(minEnd, stream.latestEnd);
-                }
-            }
-            if (Number.isFinite(minEnd)) {
-                this.clock.capEnd(minEnd);
-            }
+        let minEnd = Infinity;
+        for (const stream of this.streams.values()) {
+            minEnd = Math.min(minEnd, stream.latestEnd ?? Infinity);
         }
+        this.clock.capEnd(minEnd);
+    }
+
+    /** Whether `chunk` holds samples of a signal the live shader reads. */
+    private accepts({ tap, samples, sampleRate }: VideoTapSamples): boolean {
+        return this.activeTaps.has(tap) && sampleRate > 0 && samples.length > 0;
     }
 
     /** Whether every signal `program` reads is playing. */
