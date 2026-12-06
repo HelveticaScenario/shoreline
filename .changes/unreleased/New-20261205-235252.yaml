@@ -1,3 +1,0 @@
-kind: New
-body: '`$limiter` catches peaks at a `ceiling` (5 V by default) the instant they would pass it, then lets go over its `release`: short releases distort, long ones pump.'
-time: 2026-12-05T23:52:52.487654-05:00

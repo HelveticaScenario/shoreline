@@ -1,3 +1,0 @@
-kind: New
-body: 'New experimental `$spectralWash` reverb: it holds the level of every frequency and lets each fade on its own, for a seamless, echo-free smear. It takes `decay`, `damping`, `blur`, `shimmer` and a `freeze` gate that holds the tail.'
-time: 2026-12-06T07:35:11.251659-05:00
