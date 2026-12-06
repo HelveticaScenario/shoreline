@@ -130,12 +130,14 @@ describe('script execution environment', () => {
         };
         expect(() =>
             runPatch("$wavMeta('/wavs/kick.wav')", {
-                loadWav: (path: string) => {
-                    spinFor(10_000);
-                    return loadWav(path);
+                loaders: {
+                    wav: (path: string) => {
+                        spinFor(10_000);
+                        return loadWav(path);
+                    },
                 },
             }),
-        ).toThrow(/loading WAV files — loaded files stay cached/);
+        ).toThrow(/loading files — loaded files stay cached/);
     }, 15_000);
 
     test('top-level return is rejected in a patch script', () => {

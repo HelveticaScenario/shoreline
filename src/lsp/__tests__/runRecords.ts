@@ -6,7 +6,7 @@ export function runRecords(
     source: string,
     { uri = 'file:///run.sl', version = 1 } = {},
 ): RunRecords {
-    const run = runPatch(source, { loadWav });
+    const run = runPatch(source, { loaders: { wav: loadWav } });
     return {
         mono: run.moduleChannels,
         outputs: run.outputResolutions,
