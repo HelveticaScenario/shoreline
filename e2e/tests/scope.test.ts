@@ -89,8 +89,8 @@ test.describe('scope controls', () => {
         );
         await expect(wrap.locator('.scope-overlay-rearm')).toBeVisible();
 
-        // Click polarity toggle (+ / ±) and re-run patch: controls must remain responsive
-        // (regression check for setViews vs register React effect ordering).
+        // Controls stay wired after a re-run, whichever order the view zones
+        // register their canvases and the new patch's views arrive in.
         await wrap.locator('.scope-overlay-polarity').click();
         await expect
             .poll(() => getCode(window), { timeout: 5_000 })

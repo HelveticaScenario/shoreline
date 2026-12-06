@@ -166,8 +166,6 @@ export class ScopeCanvases {
     private readonly lastDrawn = new Map<string, () => void>();
     /** Each roll's last frame, so a roll redraws on resize, tab switch, or theme change while stopped. */
     private readonly lastPianorolls = new Map<string, LastPianoroll>();
-    /** Pending animation-frame redraws for resized rolls, keyed by canvas key. */
-    private readonly pendingRedraw = new Map<string, number>();
     /** Latest engine buffer keys seen for each pane, used for IPC actions. */
     private readonly lastBufferKeys = new Map<string, ScopeBufferKey[]>();
     /** Most recent scope frame snapshot, replayed once after batched pane registration. */
@@ -271,7 +269,6 @@ export class ScopeCanvases {
         for (const key of this.lastPianorolls.keys()) {
             if (prev.get(key) !== next.get(key)) {
                 this.lastPianorolls.delete(key);
-                this.cancelPendingRedraw(key);
             }
         }
     }
@@ -338,7 +335,6 @@ export class ScopeCanvases {
                 frame = signalFrame(def, live);
             }
             const beatsPerBar = transport.timeSigNumerator;
-            this.cancelPendingRedraw(key);
             this.lastPianorolls.set(key, {
                 beatsPerBar,
                 color: def.color,
@@ -435,8 +431,14 @@ export class ScopeCanvases {
         return false;
     }
 
+    /**
+     * Redraw remounted canvases from their last frames once the current React
+     * commit settles: a re-run mounts a reused key's canvas before `setViews`
+     * evicts the previous patch's frames, so drawing at `register` would show
+     * them.
+     */
     private scheduleReplay(): void {
-        if (this.replayScheduled || !this.lastFrames) {
+        if (this.replayScheduled) {
             return;
         }
         this.replayScheduled = true;
@@ -445,15 +447,8 @@ export class ScopeCanvases {
             if (this.lastFrames && this.panes.size > 0) {
                 this.draw(this.lastFrames);
             }
+            this.redrawPianorolls();
         });
-    }
-
-    private cancelPendingRedraw(key: string): void {
-        const pending = this.pendingRedraw.get(key);
-        if (pending !== undefined) {
-            cancelAnimationFrame(pending);
-            this.pendingRedraw.delete(key);
-        }
     }
 
     private detachChrome(canvas: HTMLCanvasElement | undefined): void {
@@ -467,7 +462,6 @@ export class ScopeCanvases {
     }
 
     private drawLast(key: string, colors?: RollColors): void {
-        this.cancelPendingRedraw(key);
         const canvas = this.canvases.get(key);
         const last = this.lastPianorolls.get(key);
         if (!canvas || !last) {
@@ -481,17 +475,6 @@ export class ScopeCanvases {
         });
     }
 
-    private scheduleRedraw(key: string): void {
-        if (this.pendingRedraw.has(key)) {
-            return;
-        }
-        const id = requestAnimationFrame(() => {
-            this.pendingRedraw.delete(key);
-            this.drawLast(key);
-        });
-        this.pendingRedraw.set(key, id);
-    }
-
     readonly register = (key: string, canvas: HTMLCanvasElement): void => {
         const prev = this.canvases.get(key);
         if (prev && prev !== canvas) {
@@ -500,12 +483,10 @@ export class ScopeCanvases {
         this.canvases.set(key, canvas);
         const chrome = chromeOf(canvas);
         if (chrome) {
-            chrome.onResize = () => this.scheduleRedraw(key);
+            chrome.onResize = () => this.drawLast(key);
             if (this.lastPianorolls.has(key)) {
-                this.scheduleRedraw(key);
+                this.scheduleReplay();
             }
-        } else {
-            this.cancelPendingRedraw(key);
         }
         const scopeChrome = scopeChromeOf(canvas);
         if (!scopeChrome) {
@@ -567,7 +548,6 @@ export class ScopeCanvases {
     readonly unregister = (key: string): void => {
         const rec = this.panes.get(key);
         const viewKey = rec?.viewKey ?? key;
-        this.cancelPendingRedraw(key);
         this.detachChrome(this.canvases.get(key));
         this.canvases.delete(key);
         this.panes.delete(key);

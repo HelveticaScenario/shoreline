@@ -2194,7 +2194,7 @@ mod tests {
     }
 
     #[test]
-    fn round2_edge_cases_high_sr_empty_auto_freeze_and_inf_guard() {
+    fn high_sr_empty_auto_freeze_and_inf_inputs_stay_finite() {
         // 1. 384 kHz sample rate (> SCOPE_RING_CAPACITY) must not panic in auto_range_extrema.
         let mut high_sr = ScopeBuffer::new_with_options(10, None, None, OutputType::Cv, 384_000.0);
         for i in 0..256 {
