@@ -103,12 +103,7 @@ impl Convolver {
                         vec![Complex::default(); bins],
                     ],
                     work: vec![Complex::default(); 2 * block],
-                    scratch: vec![
-                        Complex::default();
-                        s.fft
-                            .get_inplace_scratch_len()
-                            .max(s.ifft.get_inplace_scratch_len())
-                    ],
+                    scratch: vec![Complex::default(); s.plans.scratch_len()],
                 }
             })
             .collect();
@@ -220,7 +215,8 @@ impl Stage {
                     self.work[size - k] = l.conj() + Complex::<f32>::i() * r.conj();
                 }
             }
-            ir.ifft
+            ir.plans
+                .inverse
                 .process_with_scratch(&mut self.work, &mut self.scratch);
             // The block just transformed entered at the start of this period,
             // `ticks - 1` ticks ago, and covers the `block` samples before it.
@@ -248,7 +244,8 @@ impl Stage {
             let at = from.wrapping_add(i) & mask;
             *w = Complex::new(history[0][at], history[1][at]);
         }
-        ir.fft
+        ir.plans
+            .forward
             .process_with_scratch(&mut self.work, &mut self.scratch);
 
         self.newest = (self.newest + 1) % self.layout.partitions;

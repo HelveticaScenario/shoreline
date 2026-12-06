@@ -6,8 +6,10 @@ use std::f64::consts::PI;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
-use rustfft::{Fft, FftPlanner};
+
+use crate::fft::{FftPair, fft_pair};
 
 use super::engine::{HEAD, STAGES, StageLayout};
 use modular_runtime::types::WavData;
@@ -91,8 +93,7 @@ pub(super) fn shaped(wav: &Arc<WavData>, sample_rate: f32, shape: &IrShape) -> A
 #[derive(Clone)]
 pub(super) struct StageIr {
     pub layout: StageLayout,
-    pub fft: Arc<dyn Fft<f32>>,
-    pub ifft: Arc<dyn Fft<f32>>,
+    pub plans: FftPair,
     /// Per side, `partitions × (block + 1)` bins: each partition's
     /// non-negative frequencies, zero-padded to `2 × block` before the FFT.
     pub spectra: [Vec<Complex<f32>>; 2],
@@ -175,7 +176,6 @@ impl PreparedIr {
             }
         }
 
-        let mut planner = FftPlanner::<f32>::new();
         let mut stages = Vec::new();
         for (index, &(block, start)) in STAGES.iter().enumerate() {
             if len <= start {
@@ -186,8 +186,7 @@ impl PreparedIr {
                 .map_or(len, |&(_, next)| next.min(len));
             let partitions = (end - start).div_ceil(block);
             let size = 2 * block;
-            let fft = planner.plan_fft_forward(size);
-            let ifft = planner.plan_fft_inverse(size);
+            let plans = fft_pair(size);
             let bins = block + 1;
             let mut spectra = [
                 vec![Complex::default(); partitions * bins],
@@ -203,7 +202,7 @@ impl PreparedIr {
                         active[p] |= t != 0.0;
                         b.re = t;
                     }
-                    fft.process(&mut buf);
+                    plans.forward.process(&mut buf);
                     spectrum[p * bins..(p + 1) * bins].copy_from_slice(&buf[..bins]);
                 }
             }
@@ -213,8 +212,7 @@ impl PreparedIr {
                     start,
                     partitions,
                 },
-                fft,
-                ifft,
+                plans,
                 spectra,
                 active,
             });
