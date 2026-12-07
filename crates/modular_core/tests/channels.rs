@@ -568,6 +568,7 @@ fn quantizer_snaps_each_side() {
 const PER_SIDE: &[(&str, &[&str])] = &[
     ("$pan", &["input"]),
     ("$stereoFold", &["input"]),
+    ("$rotate", &["input", "origin"]),
     (
         "$granular",
         &[
@@ -1286,4 +1287,61 @@ fn stereo_fold_reads_a_stereo_width_at_its_sides_average() {
         &step(&patch, "f"),
         &[(near + 2.0 * far) * g, (far + 2.0 * near) * g],
     );
+}
+
+#[test]
+fn rotate_turns_left_onto_right_in_a_quarter_turn() {
+    let patch = build(&[
+        ("l", "$signal", signal(json!(1.0))),
+        ("r", "$signal", signal(json!(0.0))),
+        (
+            "st",
+            "$stereo",
+            json!({ "left": cable("l", 0), "right": cable("r", 0) }),
+        ),
+        (
+            "rot",
+            "$rotate",
+            json!({ "input": cable("st", 0), "angle": 1.25 }),
+        ),
+    ])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[0.0, 1.0]);
+}
+
+#[test]
+fn rotate_turns_a_mono_input_once_per_angle_lane() {
+    // A mono 1 sits at (1, 1); half a turn takes it to (-1, -1).
+    let patch = build(&[(
+        "rot",
+        "$rotate",
+        json!({ "input": 1.0, "angle": [0.0, 2.5] }),
+    )])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[1.0, 1.0, -1.0, -1.0]);
+}
+
+#[test]
+fn rotate_turns_around_a_stereo_origin() {
+    let patch = build(&[
+        ("in", "$signal", signal(json!([2.0, 1.0]))),
+        ("o", "$signal", signal(json!(1.0))),
+        (
+            "st",
+            "$stereo",
+            json!({ "left": cable("in", 0), "right": cable("in", 1) }),
+        ),
+        (
+            "origin",
+            "$stereo",
+            json!({ "left": cable("o", 0), "right": cable("o", 0) }),
+        ),
+        (
+            "rot",
+            "$rotate",
+            json!({ "input": cable("st", 0), "angle": 2.5, "origin": cable("origin", 0) }),
+        ),
+    ])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[0.0, 1.0]);
 }
