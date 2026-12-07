@@ -1,53 +1,58 @@
 import { LSPErrorCodes } from 'vscode-languageserver-protocol';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import {
-    MISSPELLED,
-    NO_SUCH_NAME,
     errorsOf,
     freezeTsc,
     killTsc,
+    MISSPELLED,
+    NO_SUCH_NAME,
     openBridge,
     openFake,
     outcome,
+    posixTest,
     recordNotifications,
 } from './tscFixtures';
 
-test('a request running when tsc is killed answers ContentModified, and the open files come back once', async () => {
-    const fixture = openBridge();
-    const { bridge, session } = fixture;
-    const uri = session.virtualUri('a');
-    bridge.syncOverlay(uri, 1, MISSPELLED);
-    expect(await errorsOf(fixture, uri)).toEqual(NO_SUCH_NAME);
-    const firstPid = bridge.pid;
+posixTest(
+    'a request running when tsc is killed answers ContentModified, and the open files come back once',
+    async () => {
+        const fixture = openBridge();
+        const { bridge, session } = fixture;
+        const uri = session.virtualUri('a');
+        bridge.syncOverlay(uri, 1, MISSPELLED);
+        expect(await errorsOf(fixture, uri)).toEqual(NO_SUCH_NAME);
+        const firstPid = bridge.pid;
 
-    const recovered = fixture.nextRecovery();
-    const sent = await recordNotifications(async () => {
-        freezeTsc(bridge);
-        const inFlight = outcome(
-            bridge.request('textDocument/diagnostic', {
-                textDocument: { uri },
-            }),
-        );
-        // The request is sent once its microtasks have run.
-        await new Promise(setImmediate);
-        killTsc(bridge);
-        expect((await inFlight).code).toBe(LSPErrorCodes.ContentModified);
-        expect(fixture.recoveryCount()).toBe(0);
-        await recovered;
-    });
-    expect(bridge.pid).not.toBe(firstPid);
-    expect(
-        sent.filter(({ method }) => method === 'textDocument/didOpen'),
-    ).toEqual([{ method: 'textDocument/didOpen', pid: bridge.pid, uri }]);
-    expect(await errorsOf(fixture, uri)).toEqual(NO_SUCH_NAME);
-    expect(fixture.statuses.map(({ state }) => state)).toEqual([
-        'starting',
-        'ready',
-        'restarting',
-        'restarting',
-        'ready',
-    ]);
-}, 20_000);
+        const recovered = fixture.nextRecovery();
+        const sent = await recordNotifications(async () => {
+            freezeTsc(bridge);
+            const inFlight = outcome(
+                bridge.request('textDocument/diagnostic', {
+                    textDocument: { uri },
+                }),
+            );
+            // The request is sent once its microtasks have run.
+            await new Promise(setImmediate);
+            killTsc(bridge);
+            expect((await inFlight).code).toBe(LSPErrorCodes.ContentModified);
+            expect(fixture.recoveryCount()).toBe(0);
+            await recovered;
+        });
+        expect(bridge.pid).not.toBe(firstPid);
+        expect(
+            sent.filter(({ method }) => method === 'textDocument/didOpen'),
+        ).toEqual([{ method: 'textDocument/didOpen', pid: bridge.pid, uri }]);
+        expect(await errorsOf(fixture, uri)).toEqual(NO_SUCH_NAME);
+        expect(fixture.statuses.map(({ state }) => state)).toEqual([
+            'starting',
+            'ready',
+            'restarting',
+            'restarting',
+            'ready',
+        ]);
+    },
+    20_000,
+);
 
 test('an edit sent right after tsc is killed is not lost', async () => {
     const fixture = openBridge();
@@ -64,8 +69,10 @@ test('an edit sent right after tsc is killed is not lost', async () => {
     expect(await errorsOf(fixture, uri)).toEqual(NO_SUCH_NAME);
 }, 20_000);
 
-test('a cancelled request rejects at once and is cancelled in tsc', async () => {
-    const program = openFake(`
+posixTest(
+    'a cancelled request rejects at once and is cancelled in tsc',
+    async () => {
+        const program = openFake(`
         onMessage(({ id, method, params }) => {
             if (method === '$/cancelRequest') log('cancel ' + params.id);
             else if (method === 'initialize' || method === 'custom/initializeAPISession')
@@ -73,19 +80,22 @@ test('a cancelled request rejects at once and is cancelled in tsc', async () => 
             else if (id !== undefined) log(method + ' ' + id);
         });
     `);
-    const { bridge } = openBridge({ executablePath: program.executable });
-    await bridge.start();
-    const controller = new AbortController();
-    const running = outcome(bridge.request('slow', {}, controller.signal));
-    await vi.waitFor(() => expect(program.log().at(-1)).toMatch(/^slow/));
-    const id = program.log().at(-1)!.split(' ')[1];
-    controller.abort();
-    expect((await running).code).toBe(LSPErrorCodes.RequestCancelled);
-    await vi.waitFor(() => expect(program.log().at(-1)).toBe(`cancel ${id}`));
-    expect(
-        (await outcome(bridge.request('slow', {}, controller.signal))).code,
-    ).toBe(LSPErrorCodes.RequestCancelled);
-});
+        const { bridge } = openBridge({ executablePath: program.executable });
+        await bridge.start();
+        const controller = new AbortController();
+        const running = outcome(bridge.request('slow', {}, controller.signal));
+        await vi.waitFor(() => expect(program.log().at(-1)).toMatch(/^slow/));
+        const id = program.log().at(-1)!.split(' ')[1];
+        controller.abort();
+        expect((await running).code).toBe(LSPErrorCodes.RequestCancelled);
+        await vi.waitFor(() =>
+            expect(program.log().at(-1)).toBe(`cancel ${id}`),
+        );
+        expect(
+            (await outcome(bridge.request('slow', {}, controller.signal))).code,
+        ).toBe(LSPErrorCodes.RequestCancelled);
+    },
+);
 
 test('tsc is told of a file once, in order, whenever the edits come', async () => {
     const fixture = openBridge();
@@ -155,7 +165,7 @@ test('disposing stops tsc and rejects whatever waits for it', async () => {
     );
 });
 
-test('disposing cancels a restart', async () => {
+posixTest('disposing cancels a restart', async () => {
     const program = openFake('process.exit(1);');
     const { bridge, statuses } = openBridge({
         executablePath: program.executable,
@@ -169,7 +179,7 @@ test('disposing cancels a restart', async () => {
     expect(vi.getTimerCount()).toBe(0);
 });
 
-test('crashes more than a minute old do not count', async () => {
+posixTest('crashes more than a minute old do not count', async () => {
     const program = openFake('process.exit(1);');
     const { bridge, statuses } = openBridge({
         executablePath: program.executable,
@@ -227,7 +237,7 @@ test('a request cancelled before it starts waiting leaves nothing unhandled', as
     expect(unhandled).not.toHaveBeenCalled();
 });
 
-test('a request can be cancelled while tsc starts', async () => {
+posixTest('a request can be cancelled while tsc starts', async () => {
     const program = openFake(
         'onMessage(() => {}); setInterval(() => {}, 1e3);',
     );
@@ -242,7 +252,7 @@ test('a request can be cancelled while tsc starts', async () => {
     expect(statuses.map(({ state }) => state)).toEqual(['starting']);
 });
 
-test.each([
+posixTest.each([
     ...['{', 'null', '1', '[]'].map((body) => [
         `sends ${body}`,
         `process.stdout.write('Content-Length: ${body.length}\\r\\n\\r\\n${body}');`,

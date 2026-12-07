@@ -17,7 +17,7 @@ import type {
     PatchGraph,
     QueuedTrigger,
 } from '@modular/core';
-import { Synthesizer } from '@modular/core';
+import { Synthesizer, traceFrame } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import type {
@@ -91,6 +91,12 @@ import { serializeForIPC } from './serializeForIPC';
 import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
 import { builtinAssetsDir } from './builtinAssetsDir';
+import {
+    closeAllTraceSessions,
+    closeTraceSession,
+    openTraceSession,
+    renderTrace,
+} from './traceTool';
 import { SyphonBridge, type SyphonStatus } from './syphon/SyphonBridge';
 import { syphonAction, type SyphonTarget } from './syphon/syphonTarget';
 import { requestCameraAccess, screenSource } from './liveSources';
@@ -1084,7 +1090,7 @@ function submitPatchUpdate(
         const placedVideo = videoTapSlots.assign(
             patch,
             video,
-            baseline.patchGraph,
+            shouldReconcile ? baseline.patchGraph : null,
             moduleIdRemap,
         );
         const { errors, updateId } = synth.updatePatch(
@@ -1112,10 +1118,12 @@ function submitPatchUpdate(
 
 // DSL execution in main process with direct N-API access
 /** Wraps an engine load so it resolves paths against the current workspace. */
-function inWavWorkspace<T>(load: (path: string) => T): (path: string) => T {
-    return (relative) => {
+function inWavWorkspace<Args extends unknown[], T>(
+    load: (path: string, ...args: Args) => T,
+): (path: string, ...args: Args) => T {
+    return (relative, ...args) => {
         if (currentWorkspaceRoot) synth.setWavWorkspace(currentWorkspaceRoot);
-        return load(relative);
+        return load(relative, ...args);
     };
 }
 
@@ -1152,6 +1160,9 @@ function runPatch(
             synth.loadMediaAudio(mediaPath),
         ),
         loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
+        loadDrawing: inWavWorkspace((drawingPath, blend?: boolean) =>
+            synth.loadDrawing(drawingPath, blend),
+        ),
         loadSyx,
     });
     const { patch } = run;
@@ -1273,6 +1284,22 @@ registerIPCHandler('SYNTH_GET_SAMPLE_RATE', () => synth.sampleRate());
 registerIPCHandler('SYNTH_GET_CHANNELS', () => synth.channels());
 
 registerIPCHandler('SYNTH_GET_SCOPES', () => synth.getScopes());
+
+registerIPCHandler('SYNTH_UPDATE_SCOPE', (keys, update) => {
+    const timebase = update.timebase;
+    synth.updateScope(keys, {
+        clearTriggerSource: update.triggerSource === null ? true : undefined,
+        timebaseDivision: typeof timebase === 'string' ? timebase : undefined,
+        timebaseMs: typeof timebase === 'number' ? timebase : undefined,
+        triggerMode: update.triggerMode,
+        triggerSource: update.triggerSource ?? undefined,
+        triggerThreshold: update.triggerThreshold,
+    });
+});
+
+registerIPCHandler('SYNTH_AUTO_SCALE_SCOPE', (keys) =>
+    synth.autoScaleScope(keys),
+);
 
 registerIPCHandler('SYNTH_GET_VU_METERS', () => synth.getVuMeters());
 
@@ -1468,6 +1495,23 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
                 );
                 menu.append(new MenuItem({ type: 'separator' }));
             }
+        }
+
+        if (
+            options.type === 'file' &&
+            (options.assetKind === 'image' || options.assetKind === 'video')
+        ) {
+            menu.append(
+                new MenuItem({
+                    click: () =>
+                        webContents.send(IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND, {
+                            command: 'trace',
+                            path: options.path,
+                        }),
+                    label: 'Trace to SVG...',
+                }),
+            );
+            menu.append(new MenuItem({ type: 'separator' }));
         }
 
         menu.append(
@@ -1814,6 +1858,11 @@ registerIPCHandler('FS_RENAME_FILE', (oldPath, newPath) => {
         return { error: `Failed to rename file: ${oldPath}`, success: false };
     }
 });
+
+registerIPCHandler('TRACE_OPEN', openTraceSession);
+registerIPCHandler('TRACE_RENDER', renderTrace);
+registerIPCHandler('TRACE_CLOSE', closeTraceSession);
+registerIPCHandler('TRACE_FRAME', traceFrame);
 
 registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
     const absolutePath = validatePathInWorkspace(filePath);
@@ -2189,6 +2238,16 @@ const createWindow = (): void => {
 
     // Keep the app name as the title rather than index.html's static <title>.
     mainWindow.on('page-title-updated', (event) => event.preventDefault());
+
+    // Drop any open trace sessions if the renderer reloads or crashes.
+    mainWindow.webContents.on('did-start-navigation', (details) => {
+        if (details.isMainFrame && !details.isSameDocument) {
+            closeAllTraceSessions();
+        }
+    });
+    mainWindow.webContents.on('render-process-gone', () => {
+        closeAllTraceSessions();
+    });
 
     // Quit app when window is closed (on all platforms, including macOS)
     mainWindow.on('close', () => {
@@ -2717,6 +2776,7 @@ app.on('will-quit', () => {
     lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();
+    closeAllTraceSessions();
     syphonBridge?.dispose();
 });
 

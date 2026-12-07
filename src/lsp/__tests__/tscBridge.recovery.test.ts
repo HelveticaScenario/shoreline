@@ -7,6 +7,7 @@ import {
     openBridge,
     openFake,
     outcome,
+    posixTest,
     useFakeClock,
     WAITS_MS,
 } from './tscFixtures';
@@ -87,105 +88,121 @@ async function exited(pid: number): Promise<void> {
     }
 }
 
-test('tsc starts again only once each wait is over, however often it is asked for', async () => {
-    const program = openFake('process.exit(1);');
-    const { bridge, statuses } = openBridge({
-        executablePath: program.executable,
-    });
-    useFakeClock();
-    await outcome(bridge.start());
-    for (const [i, wait] of WAITS_MS.entries()) {
-        const asked = outcome(bridge.request('anything', {}));
-        await vi.advanceTimersByTimeAsync(wait - 1);
+posixTest(
+    'tsc starts again only once each wait is over, however often it is asked for',
+    async () => {
+        const program = openFake('process.exit(1);');
+        const { bridge, statuses } = openBridge({
+            executablePath: program.executable,
+        });
+        useFakeClock();
+        await outcome(bridge.start());
+        for (const [i, wait] of WAITS_MS.entries()) {
+            const asked = outcome(bridge.request('anything', {}));
+            await vi.advanceTimersByTimeAsync(wait - 1);
+            expect(bridge.pid).toBeUndefined();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(bridge.pid).toBeDefined();
+            expect((await asked).code).toBe(LSPErrorCodes.ServerCancelled);
+            expect(program.log()).toHaveLength(i + 2);
+        }
+        expect(statuses.at(-1)?.state).toBe('paused');
+        expect((await outcome(bridge.request('anything', {}))).code).toBe(
+            LSPErrorCodes.ServerCancelled,
+        );
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(program.log()).toHaveLength(6);
+    },
+);
+
+posixTest(
+    'after five restarts in a minute the next crash pauses, and Retry resumes',
+    async () => {
+        const program = crashingFake();
+        const { bridge, statuses } = openBridge({
+            executablePath: program.executable,
+        });
+        useFakeClock();
+        await outcome(bridge.start());
+        for (const wait of WAITS_MS) {
+            const asked = outcome(bridge.request('anything', {}));
+            await vi.advanceTimersByTimeAsync(wait);
+            await asked;
+        }
+        expect(statuses.at(-1)?.state).toBe('paused');
+        expect((await outcome(bridge.request('anything', {}))).code).toBe(
+            LSPErrorCodes.ServerCancelled,
+        );
+        expect((await outcome(bridge.transpileModule('1'))).code).toBe(
+            LSPErrorCodes.ServerCancelled,
+        );
         expect(bridge.pid).toBeUndefined();
-        await vi.advanceTimersByTimeAsync(1);
-        expect(bridge.pid).toBeDefined();
-        expect((await asked).code).toBe(LSPErrorCodes.ServerCancelled);
-        expect(program.log()).toHaveLength(i + 2);
-    }
-    expect(statuses.at(-1)?.state).toBe('paused');
-    expect((await outcome(bridge.request('anything', {}))).code).toBe(
-        LSPErrorCodes.ServerCancelled,
-    );
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(program.log()).toHaveLength(6);
-});
 
-test('after five restarts in a minute the next crash pauses, and Retry resumes', async () => {
-    const program = crashingFake();
-    const { bridge, statuses } = openBridge({
-        executablePath: program.executable,
-    });
-    useFakeClock();
-    await outcome(bridge.start());
-    for (const wait of WAITS_MS) {
-        const asked = outcome(bridge.request('anything', {}));
-        await vi.advanceTimersByTimeAsync(wait);
-        await asked;
-    }
-    expect(statuses.at(-1)?.state).toBe('paused');
-    expect((await outcome(bridge.request('anything', {}))).code).toBe(
-        LSPErrorCodes.ServerCancelled,
-    );
-    expect((await outcome(bridge.transpileModule('1'))).code).toBe(
-        LSPErrorCodes.ServerCancelled,
-    );
-    expect(bridge.pid).toBeUndefined();
+        program.stopCrashing();
+        await bridge.retry();
+        expect(statuses.at(-1)?.state).toBe('ready');
+        expect(await bridge.request('anything', {})).toBe('anything');
 
-    program.stopCrashing();
-    await bridge.retry();
-    expect(statuses.at(-1)?.state).toBe('ready');
-    expect(await bridge.request('anything', {})).toBe('anything');
+        // Retry starts the count of crashes over.
+        program.write('crash');
+        killTsc(bridge);
+        await vi.waitFor(() =>
+            expect(statuses.at(-1)?.state).toBe('restarting'),
+        );
+    },
+);
 
-    // Retry starts the count of crashes over.
-    program.write('crash');
-    killTsc(bridge);
-    await vi.waitFor(() => expect(statuses.at(-1)?.state).toBe('restarting'));
-});
+posixTest(
+    'Retry while tsc waits to start again starts it at once',
+    async () => {
+        const program = crashingFake();
+        const { bridge, statuses } = openBridge({
+            executablePath: program.executable,
+        });
+        useFakeClock();
+        await outcome(bridge.start());
+        expect(statuses.at(-1)?.state).toBe('restarting');
+        program.stopCrashing();
+        await bridge.retry();
+        expect(statuses.at(-1)?.state).toBe('ready');
+        await vi.advanceTimersByTimeAsync(WAITS_MS[0]);
+        expect(program.log()).toHaveLength(2);
+    },
+);
 
-test('Retry while tsc waits to start again starts it at once', async () => {
-    const program = crashingFake();
-    const { bridge, statuses } = openBridge({
-        executablePath: program.executable,
-    });
-    useFakeClock();
-    await outcome(bridge.start());
-    expect(statuses.at(-1)?.state).toBe('restarting');
-    program.stopCrashing();
-    await bridge.retry();
-    expect(statuses.at(-1)?.state).toBe('ready');
-    await vi.advanceTimersByTimeAsync(WAITS_MS[0]);
-    expect(program.log()).toHaveLength(2);
-});
-
-test('a missing tsc fails every request at once, and Retry finds it later', async () => {
-    const program = openFake(`
+posixTest(
+    'a missing tsc fails every request at once, and Retry finds it later',
+    async () => {
+        const program = openFake(`
         onMessage(({ id, method }) => {
             if (id !== undefined) send({ id, result: method });
         });
     `);
-    const moved = `${program.executable}-moved`;
-    fs.renameSync(program.executable, moved);
-    const { bridge, statuses } = openBridge({
-        executablePath: program.executable,
-    });
-    // Under a clock that stands still, an answer that waited would never come.
-    useFakeClock();
-    for (const run of [
-        () => bridge.request('anything', {}),
-        () => bridge.transpileModule('1'),
-        () => bridge.getApi(),
-    ]) {
-        expect((await outcome(run())).code).toBe(LSPErrorCodes.ServerCancelled);
-    }
-    expect(statuses).toHaveLength(2);
-    expect(statuses[1].state).toBe('missing');
-    expect(statuses[1].message).toContain('ENOENT');
+        const moved = `${program.executable}-moved`;
+        fs.renameSync(program.executable, moved);
+        const { bridge, statuses } = openBridge({
+            executablePath: program.executable,
+        });
+        // Under a clock that stands still, an answer that waited would never come.
+        useFakeClock();
+        for (const run of [
+            () => bridge.request('anything', {}),
+            () => bridge.transpileModule('1'),
+            () => bridge.getApi(),
+        ]) {
+            expect((await outcome(run())).code).toBe(
+                LSPErrorCodes.ServerCancelled,
+            );
+        }
+        expect(statuses).toHaveLength(2);
+        expect(statuses[1].state).toBe('missing');
+        expect(statuses[1].message).toContain('ENOENT');
 
-    fs.renameSync(moved, program.executable);
-    await bridge.retry();
-    expect(await bridge.request('anything', {})).toBe('anything');
-});
+        fs.renameSync(moved, program.executable);
+        await bridge.retry();
+        expect(await bridge.request('anything', {})).toBe('anything');
+    },
+);
 
 test('a start that fails before tsc runs fails at once', async () => {
     const { bridge, statuses } = openBridge({
@@ -218,7 +235,7 @@ test.skipIf(process.platform === 'win32')(
     },
 );
 
-test('a tsc that never answers is killed and restarted', async () => {
+posixTest('a tsc that never answers is killed and restarted', async () => {
     const program = openFake(
         'onMessage(() => {}); setInterval(() => {}, 1000);',
     );

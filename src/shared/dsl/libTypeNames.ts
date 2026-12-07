@@ -8,7 +8,7 @@ export const CLOCK_MODULE = '_clock';
 export const CLOCK_GLOBAL = '$clock';
 
 /** The lib types of a pattern, each a root of `$cycle`'s outputs. */
-export const PATTERN_TYPES: readonly string[] = ['Pattern', 'ScalePattern'];
+export const PATTERN_TYPES: readonly string[] = ['Pattern'];
 
 /** The interface naming a multi-output module's outputs: `$lpf` is `LpfOutputs`. */
 export function multiOutputInterfaceName(moduleSchema: {

@@ -1,3 +1,4 @@
+import type { DSLExecutionOptions } from '../../executor';
 import { runPatch } from '../../__tests__/runPatch';
 
 /** Media audio the tests stand in for: every file has stereo sound but `silent.mp4`. */
@@ -21,7 +22,8 @@ export const loadMediaAudio = (path: string) => {
 };
 
 /** Runs a patch as the app does, with a workspace and media audio stubbed. */
-export const exec = (source: string) =>
+export const exec = (source: string, extra?: DSLExecutionOptions) =>
     runPatch(source, {
         loadMediaAudio,
+        ...extra,
     });

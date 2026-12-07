@@ -35,6 +35,8 @@ export declare class Synthesizer {
    */
   panicLogDir(): string
   getScopes(): Array<[ScopeBufferKey, Float32Array, ScopeStats]>
+  updateScope(keys: Array<ScopeBufferKey>, update: ScopeControlUpdate): void
+  autoScaleScope(keys: Array<ScopeBufferKey>): ScopeAutoScaleResult
   /**
    * Snapshot every VU meter's current levels (per-channel RMS + windowed
    * peak, in volts). Each read resets the peak windows. Returns empty
@@ -76,11 +78,18 @@ export declare class Synthesizer {
    */
   loadMediaAudio(path: string): WavLoadInfo | null
   /**
+   * Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
+   * (`builtin/...`) path, into the cache unless it is there unchanged.
+   * Pairwise morph tables are only built when `blend` is `true` (defaulting
+   * to `true` when omitted). The returned reference names it in a patch.
+   */
+  loadDrawing(path: string, blend?: boolean | undefined | null): DrawingLoadInfo
+  /**
    * The DX7 voices of a `.syx` file, in file order. `path` is a workspace
    * (`/...`) or bundled (`builtin/...`) path.
    */
   loadSyx(path: string): Array<SyxVoiceInfo>
-  /** Set the workspace root directory for WAV file loading. */
+  /** Set the workspace root directory that WAV files and drawings load from. */
   setWavWorkspace(workspacePath: string): void
   /**
    * Set the folder holding the assets bundled with the app, which
@@ -171,6 +180,21 @@ export declare class Synthesizer {
    * patch updates arrive. Idempotent.
    */
   pruneDisconnectedMidi(): void
+}
+
+/**
+ * One picture being traced. Renders run one at a time; starting one cancels
+ * the render before it.
+ */
+export declare class TraceSession {
+  /** `rgba` holds `width × height` pixels, four bytes each. */
+  constructor(width: number, height: number, rgba: Uint8Array)
+  /**
+   * Traces the picture with `options`. Rejects with `"cancelled"` when a
+   * later render or `cancel` supersedes it.
+   */
+  render(options: TraceOptions): Promise<TraceResult>
+  cancel(): void
 }
 
 export interface ApplyPatchError {
@@ -373,6 +397,18 @@ export interface DeviceReport {
   outputLost: boolean
 }
 
+/** A traced drawing's reference for the patch. */
+export interface DrawingLoadInfo {
+  path: string
+  /** File modification time, epoch milliseconds. */
+  mtime: number
+  /**
+   * Width divided by height of the drawing's fitted bounds (`viewBox`, or
+   * stroke bounds when no `viewBox` is declared).
+   */
+  aspect: number
+}
+
 /**
  * The member names of collections and patterns, which the first segment of a
  * module's name cannot take.
@@ -529,6 +565,16 @@ export declare function referenceCategoriesJson(): string
  */
 export declare function schemasJson(): string
 
+/** Interactive scope control update applied atomically to a scope group. */
+export interface ScopeControlUpdate {
+  triggerMode?: string
+  triggerThreshold?: number
+  timebaseMs?: number
+  timebaseDivision?: string
+  triggerSource?: ScopeBufferKey
+  clearTriggerSource?: boolean
+}
+
 /** What replacing the streams did to the engine. */
 export interface StreamsChange {
   /** A fresh engine, stopped and empty, replaced the one holding the patch. */
@@ -541,6 +587,84 @@ export interface StreamsChange {
 export interface SyxVoiceInfo {
   name: string
   data: string
+}
+
+/** How each outline is fitted. */
+export type TraceCurves =  'pixel'|
+'polygon'|
+'spline';
+
+/**
+ * Traces one picture once, such as one frame of a video, with no session
+ * kept for later renders.
+ */
+export declare function traceFrame(width: number, height: number, rgba: Uint8Array, options: TraceOptions): Promise<TraceResult>
+
+export interface TraceOptions {
+  regions: TraceRegions
+  /** Lines: pixels darker than this (0–255) are drawn. */
+  threshold: number
+  /** Lines: compare each pixel with its neighbourhood instead of `threshold`. */
+  adaptive: boolean
+  /** Lines, adaptive: the neighbourhood's side in pixels; 0 picks one. */
+  adaptiveWindow: number
+  /** Lines, adaptive: how far below the neighbourhood's mean, in percent. */
+  adaptiveSensitivity: number
+  /** Regions: higher keeps more regions. */
+  detail: number
+  /** Colours: significant bits per channel, 1–8. */
+  colourPrecision: number
+  /** Colours: the colour step between gradient layers. */
+  layerDifference: number
+  /** Regions smaller than this side, in pixels, are dropped. */
+  speckle: number
+  curves: TraceCurves
+  /** Spline: bends sharper than this, in degrees, stay corners. */
+  cornerThreshold: number
+  /** Spline: the shortest segment, in pixels. */
+  lengthThreshold: number
+  /** Spline: turns past this, in degrees, split a curve. */
+  spliceThreshold: number
+  /** Spline: refits runs of curves within this many pixels; off when unset. */
+  simplify?: number
+  /** Strokes shorter than this, in pixels, are dropped. */
+  minStrokeLength: number
+  /** Keeps only this many of the longest strokes; all when unset. */
+  maxStrokes?: number
+  /**
+   * The route a video frame's pen follows: the `entries` of the frame
+   * before, so the pen keeps its path from frame to frame. Unset, the pen
+   * starts at the top left and visits the nearest stroke each time.
+   */
+  follow?: Array<number>
+}
+
+/** How the picture is split into the regions whose outlines are drawn. */
+export type TraceRegions = /** Dark against light at a brightness threshold. */
+'lines'|
+/** Areas of similar brightness grown by watershed. */
+'regions'|
+/** Areas of similar colour. */
+'colours';
+
+export interface TraceResult {
+  /** The drawing as an SVG, its strokes in the order the pen draws them. */
+  svg: string
+  /** The drawing's SVG path data alone, for a frame of a many-frame SVG. */
+  pathData: string
+  /**
+   * Where the pen enters each stroke, in pen order, x then y in picture
+   * pixels.
+   */
+  entries: Array<number>
+  /** The drawing as `$svg` traces it, x then y fitted to ±1 with y up. */
+  points: Float32Array
+  strokes: number
+  /** Length of the drawn lines, in picture pixels. */
+  drawnLength: number
+  /** Length of the jumps between strokes, in picture pixels. */
+  jumpLength: number
+  elapsedMs: number
 }
 
 export interface TransportSnapshot {
@@ -895,6 +1019,49 @@ export interface Scope {
   range: [number, number]
   /** Draw each lane in its own scope instead of overlaying them. */
   split?: ScopeSplit
+  /** Pinned tempo-synced musical division (`"beat"` or `"bar"`), when configured. */
+  timebaseDivision?: string
+  /** Optional lane/side whose trigger aligns all traces of this scope. */
+  triggerSource?: ScopeLane
+  /**
+   * Internal non-visual tap (e.g. `$eq` live spectrum) that reads full-rate
+   * samples without display decimation.
+   */
+  headless?: boolean
+}
+
+/** Live acquisition state reported by a scope buffer. */
+export type ScopeActiveMode =  'trig'|
+'roll'|
+'wait'|
+/** Single-shot trigger armed and waiting for a rising crossing. */
+'arm'|
+/** Single-shot trigger captured and frozen until re-armed. */
+'single';
+
+/** Acquisition parameters chosen by a one-shot `auto_scale_scope` request. */
+export interface ScopeAutoScaleResult {
+  /** Fixed timebase in milliseconds when an audio-rate window was chosen. */
+  ms?: number
+  /** Musical division (`"beat"` or `"bar"`) when a tempo-synced window was chosen. */
+  division?: string
+  /**
+   * Trigger mode chosen by `AUTO`: `"trig"` for periodic audio, `"roll"` for
+   * slow/gate/aperiodic signals, or `None` when keeping a `SINGLE` capture.
+   */
+  triggerMode?: string
+  /** Trigger threshold in volts chosen when `trigger_mode` is `"trig"`. */
+  triggerThreshold?: number
+  /**
+   * Observed minimum voltage across the group's recent ring history (or held
+   * `SINGLE` capture) for accurate one-shot auto-range fitting.
+   */
+  rangeMin?: number
+  /**
+   * Observed maximum voltage across the group's recent ring history (or held
+   * `SINGLE` capture) for accurate one-shot auto-range fitting.
+   */
+  rangeMax?: number
 }
 
 export interface ScopeBufferKey {
@@ -905,6 +1072,15 @@ export interface ScopeBufferKey {
   side?: number
   msPerFrame: number
   triggerThreshold?: [number, ScopeMode]
+  /** Pinned tempo-synced musical division (`"beat"` or `"bar"`), when configured. */
+  timebaseDivision?: string
+  /** Optional lane/side whose trigger aligns all traces of this scope. */
+  triggerSource?: ScopeLane
+  /**
+   * True for internal non-visual taps (e.g. `$eq` live spectrum) so they
+   * never collide with a visible `.scope()` on the same output.
+   */
+  headless?: boolean
 }
 
 export interface ScopeLane {
@@ -918,27 +1094,61 @@ export interface ScopeLane {
   side?: number
 }
 
-export type ScopeMode =  'Wait'|
-'Roll';
+export type ScopeMode = /** Continuous rising-edge trigger at the configured threshold. */
+'Trig'|
+/** Single-shot trigger: captures one frame on the next rising crossing| then holds. */
+'Single';
 
 /** How a split scope arranges its per-lane views. */
 export type ScopeSplit = /** Stacked top to bottom at full width. */
 'vertical'|
 /** Side by side in equal shares of the width. */
-'horizontal';
+'horizontal'|
+/** Stereo sides placed side by side (`L` / `R`)| with poly lanes stacked vertically. */
+'stereo';
 
-/** Statistics computed from scope buffer data */
+/** Statistics and live metadata computed from scope buffer data. */
 export interface ScopeStats {
   min: number
   max: number
   peakToPeak: number
-  readOffset: number
+  /** Monotonic count of full-rate samples written to this scope's ring buffer. */
+  writtenSamples: number
   /**
-   * How far, in buffer samples, the trigger crossing lies before the first
-   * sample (0 to 1); 0 for an untriggered scope. Drawing each sample this
-   * much later pins the crossing to the same spot every frame.
+   * How far, in display columns, the trigger crossing lies before sample 0
+   * (in `[0, 1)`); 0 for rolling scopes. Drawing each sample this much later
+   * pins the crossing to the same spot every frame.
    */
   triggerOffset: number
+  /** Effective displayed duration of this frame, in milliseconds. */
+  msPerFrame: number
+  /** Number of display columns (up to 1024) spanning the displayed window. */
+  displaySamples: number
+  /** First display column (`0..=display_samples`) holding real recorded samples. */
+  validStart: number
+  /** Exclusive end display column (`valid_start..=display_samples`) holding real recorded samples. */
+  validEnd: number
+  /** Whether the scope is currently phase-locked, rolling, waiting, armed, or held. */
+  activeMode: ScopeActiveMode
+  /** Active trigger threshold in volts when triggered. */
+  triggerLevel?: number
+  /** Estimated fundamental frequency in Hz when periodic and active. */
+  detectedHz?: number
+  /**
+   * Named chord across lanes of a multi-lane `.scope()` (in mini-notation,
+   * e.g. `"c3:M7"` or `"c3,d3,f#3"`), when 2+ distinct notes sound together.
+   */
+  chordName?: string
+  /** Settled port bounds `[lo, hi]` from the patch graph when finite and swinging. */
+  bounds?: [number, number]
+  /** Port output kind from the module schema. */
+  outputType: OutputType
+  /** Musical division label when the timebase is tempo-synced (e.g. `"1 bar"`). */
+  timebaseLabel?: string
+  /** Per-column minimum values when decimated (`window_samples > display_samples`). */
+  envelopeMin?: Float32Array
+  /** Per-column maximum values when decimated (`window_samples > display_samples`). */
+  envelopeMax?: Float32Array
 }
 
 export interface SignalParamSchema {

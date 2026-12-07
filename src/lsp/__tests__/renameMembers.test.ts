@@ -16,6 +16,12 @@ renames('a type', [
         'U',
         'const f = <U>(x: U) => x\nconst g = <U>(x: U) => x',
     ],
+    [
+        'that a := value expects',
+        'type K| = { a: number }\nconst g = (c: K) => 1\nlead: $saw(g(x := { a: 1 }))',
+        'Shape',
+        'type Shape = { a: number }\nconst g = (c: Shape) => 1\nlead: $saw(g(x := { a: 1 }))',
+    ],
 ]);
 
 renames('a member', [

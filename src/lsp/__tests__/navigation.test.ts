@@ -310,53 +310,56 @@ describe('highlights', () => {
     });
 });
 
-describe.each(['sp ace', 'o(b)', 'C:/o', 'u~1', "it's", 'a+b@c%41', 'é'])(
-    'with the session in a folder named %s',
-    (name) => {
-        let root: string;
-        let from: LspTestClient;
+// Windows cannot name a folder `C:`.
+const FOLDER_NAMES = ['sp ace', 'o(b)', 'C:/o', 'u~1', "it's", 'a+b@c%41', 'é'];
+describe.each(
+    process.platform === 'win32'
+        ? FOLDER_NAMES.filter((name) => !name.includes(':'))
+        : FOLDER_NAMES,
+)('with the session in a folder named %s', (name) => {
+    let root: string;
+    let from: LspTestClient;
 
-        beforeAll(async () => {
-            root = fs.mkdtempSync(path.join(os.tmpdir(), 'navigation-'));
-            const sessionDir = path.join(root, name);
-            fs.mkdirSync(sessionDir, { recursive: true });
-            from = await createLspTestClient({ sessionDir });
-        });
+    beforeAll(async () => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'navigation-'));
+        const sessionDir = path.join(root, name);
+        fs.mkdirSync(sessionDir, { recursive: true });
+        from = await createLspTestClient({ sessionDir });
+    });
 
-        afterAll(async () => {
-            await from.dispose();
-            fs.rmSync(root, { force: true, recursive: true });
-        });
+    afterAll(async () => {
+        await from.dispose();
+        fs.rmSync(root, { force: true, recursive: true });
+    });
 
-        test('every feature finds its names', async () => {
-            const marked = cursorAt(TRACKS, SC_OFFSETS.use);
-            expect(await targets('definition', marked, from)).toEqual([
-                SC_STATEMENT,
-            ]);
-            expect(await targets('definition', 'k: $s|aw(1)', from)).toEqual([
-                'module $saw',
-            ]);
-            expect(await targets('typeDefinition', marked, from)).toEqual([
-                'type GroupTap',
-            ]);
-            const context = { includeDeclaration: true };
-            for (const method of ['references', 'documentHighlight']) {
-                const { answer } = await ask<unknown[]>(
-                    method,
-                    marked,
-                    { context },
-                    from,
-                );
-                expect(answer, method).toHaveLength(3);
-            }
-            const { answer } = await ask<WorkspaceEdit>(
-                'rename',
+    test('every feature finds its names', async () => {
+        const marked = cursorAt(TRACKS, SC_OFFSETS.use);
+        expect(await targets('definition', marked, from)).toEqual([
+            SC_STATEMENT,
+        ]);
+        expect(await targets('definition', 'k: $s|aw(1)', from)).toEqual([
+            'module $saw',
+        ]);
+        expect(await targets('typeDefinition', marked, from)).toEqual([
+            'type GroupTap',
+        ]);
+        const context = { includeDeclaration: true };
+        for (const method of ['references', 'documentHighlight']) {
+            const { answer } = await ask<unknown[]>(
+                method,
                 marked,
-                { newName: 'other' },
+                { context },
                 from,
             );
-            const [change] = answer.documentChanges!;
-            expect('edits' in change && change.edits).toHaveLength(3);
-        });
-    },
-);
+            expect(answer, method).toHaveLength(3);
+        }
+        const { answer } = await ask<WorkspaceEdit>(
+            'rename',
+            marked,
+            { newName: 'other' },
+            from,
+        );
+        const [change] = answer.documentChanges!;
+        expect('edits' in change && change.edits).toHaveLength(3);
+    });
+});
