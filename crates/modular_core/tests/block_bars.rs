@@ -112,6 +112,9 @@ fn clamps_non_positive_and_extreme_durations() {
         assert_eq!(freq[1], expected_voct(0.0));
         assert!(freq[2].is_finite());
         assert_eq!(freq[2], expected_voct(1e9 * 2.0));
+        let (sec, freq) = render_with_clock(120.0, 4, 4, json!({ "bars": 3e38 }), mode);
+        assert_eq!(sec[0], f32::MAX, "{mode:?}");
+        assert_eq!(freq[0], expected_voct(f32::MAX), "{mode:?}");
     }
 }
 

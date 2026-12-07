@@ -3,17 +3,15 @@ use schemars::JsonSchema;
 
 use std::ops::Range;
 
-use modular_dsp_common::utils::{hz_to_voct, sanitize};
+use modular_dsp_common::utils::{
+    DEFAULT_BAR_LENGTH, DEFAULT_BPM, bar_seconds, hz_to_voct, sanitize,
+};
 use modular_runtime::block_input::{InputScratch, OptionBlockInput};
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
 use modular_runtime::poly::{PolyOutput, PolySignal, PolySignalExt};
 use modular_runtime::reference_category::ReferenceCategory;
 use modular_runtime::types::Signal;
 
-/// Tempo and meter when `bpm` and `barLength` are unconnected: the clock's
-/// defaults.
-const DEFAULT_BPM: f32 = 120.0;
-const DEFAULT_BAR_LENGTH: f32 = 4.0;
 /// Shortest period converted to V/Oct, keeping `1 / seconds` finite at 0.
 const MIN_SECONDS: f32 = 1e-4;
 /// Lowest frequency converted to V/Oct, keeping `hz_to_voct` away from log2(≤0).
@@ -63,16 +61,11 @@ struct BarsOutputs {
     freq: PolyOutput,
 }
 
-/// Seconds per bar from transport BPM and quarter notes per bar.
-#[inline(always)]
-fn bar_seconds(bpm: f32, bar_length: f32) -> f32 {
-    sanitize(bar_length).max(0.01) * 60.0 / sanitize(bpm).max(1.0)
-}
-
-/// Duration in seconds for `bars` at `bar_secs` seconds per bar, clamped at 0.
+/// Duration in seconds for `bars` at `bar_secs` seconds per bar, clamped to
+/// `0..=f32::MAX` so both render paths write the same finite value.
 #[inline(always)]
 fn to_seconds(bars: f32, bar_secs: f32) -> f32 {
-    sanitize(bars).max(0.0) * bar_secs
+    (sanitize(bars).max(0.0) * bar_secs).min(f32::MAX)
 }
 
 /// V/Oct pitch whose period is `seconds`, floored so zero and very long
@@ -115,19 +108,14 @@ pub struct Bars {
 
 impl Bars {
     fn update(&mut self, _sample_rate: f32) {
-        let connected = self.connected();
-        if !connected.seconds && !connected.freq {
-            return;
-        }
+        let freq = self.connected().freq;
         let bpm = self.params.bpm.value_or(0, DEFAULT_BPM);
         let bar_length = self.params.bar_length.value_or(0, DEFAULT_BAR_LENGTH);
         let bar_secs = bar_seconds(bpm, bar_length);
         for i in 0..self.lane_count() {
             let seconds = to_seconds(self.params.bars.get_value(i), bar_secs);
-            if connected.seconds {
-                self.outputs.seconds.set(i, seconds);
-            }
-            if connected.freq {
+            self.outputs.seconds.set(i, seconds);
+            if freq {
                 self.outputs.freq.set(i, to_freq(seconds));
             }
         }
@@ -140,10 +128,7 @@ impl Bars {
         _sample_rate: f32,
     ) -> Option<()> {
         let lanes = self.lane_count();
-        let connected = self.connected();
-        if lanes == 0 || (!connected.seconds && !connected.freq) {
-            return Some(());
-        }
+        let freq = self.connected().freq;
         let mut bars_scratch = InputScratch::new();
         let mut bpm_scratch = InputScratch::new();
         let mut bar_length_scratch = InputScratch::new();
@@ -161,43 +146,15 @@ impl Bars {
             DEFAULT_BAR_LENGTH,
             &mut bar_length_scratch,
         )?;
-
-        if connected.seconds && connected.freq {
-            let sec_slots = outputs.seconds.slots_mut(range.clone());
-            let freq_slots = outputs.freq.slots_mut(range.clone());
-            for ((i, sec_row), freq_row) in range
-                .zip(sec_slots.chunks_exact_mut(lanes))
-                .zip(freq_slots.chunks_exact_mut(lanes))
-            {
-                let bar_secs = bar_seconds(bpm.row(i)[0], bar_length.row(i)[0]);
-                let src = bars.row(i);
-                for lane in 0..lanes {
-                    let seconds = to_seconds(src[lane], bar_secs);
-                    sec_row[lane] = seconds;
-                    freq_row[lane] = to_freq(seconds);
-                }
+        for i in range {
+            let bar_secs = bar_seconds(bpm.row(i)[0], bar_length.row(i)[0]);
+            let src = bars.row(i);
+            for (out, &b) in outputs.seconds.slot_mut(i).iter_mut().zip(src) {
+                *out = to_seconds(b, bar_secs);
             }
-        } else if connected.seconds {
-            for (i, sec_row) in range
-                .clone()
-                .zip(outputs.seconds.slots_mut(range).chunks_exact_mut(lanes))
-            {
-                let bar_secs = bar_seconds(bpm.row(i)[0], bar_length.row(i)[0]);
-                let src = bars.row(i);
-                for lane in 0..lanes {
-                    sec_row[lane] = to_seconds(src[lane], bar_secs);
-                }
-            }
-        } else {
-            for (i, freq_row) in range
-                .clone()
-                .zip(outputs.freq.slots_mut(range).chunks_exact_mut(lanes))
-            {
-                let bar_secs = bar_seconds(bpm.row(i)[0], bar_length.row(i)[0]);
-                let src = bars.row(i);
-                for lane in 0..lanes {
-                    let seconds = to_seconds(src[lane], bar_secs);
-                    freq_row[lane] = to_freq(seconds);
+            if freq {
+                for (out, &b) in outputs.freq.slot_mut(i).iter_mut().zip(src) {
+                    *out = to_freq(to_seconds(b, bar_secs));
                 }
             }
         }

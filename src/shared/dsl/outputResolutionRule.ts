@@ -50,20 +50,14 @@ export function chooseOutput(
     inputClass: OutputClass,
 ): string {
     const fallback = outputs.find((o) => o.default) ?? outputs[0];
-    if (fallback.outputType === inputClass) {
-        return fallback.name;
-    }
-    const sameClass = outputs.find((o) => o.outputType === inputClass);
-    if (sameClass) {
-        return sameClass.name;
-    }
-    const neighbour = NEIGHBOUR[inputClass];
-    if (fallback.outputType === neighbour) {
-        return fallback.name;
-    }
-    const near = outputs.find((o) => o.outputType === neighbour);
-    if (near) {
-        return near.name;
+    for (const outputClass of [inputClass, NEIGHBOUR[inputClass]]) {
+        if (fallback.outputType === outputClass) {
+            return fallback.name;
+        }
+        const match = outputs.find((o) => o.outputType === outputClass);
+        if (match) {
+            return match.name;
+        }
     }
     return fallback.name;
 }
