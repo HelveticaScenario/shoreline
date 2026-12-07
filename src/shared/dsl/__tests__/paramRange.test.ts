@@ -146,6 +146,7 @@ test('formatOutputMeta and withMeta', () => {
     expect(out('gate', 0, 5)).toBe('gate');
     expect(out('trig', 0, 5)).toBe('trigger');
     expect(out('pitch')).toBe('V/Oct');
+    expect(out('pitch', -4, 4)).toBe('V/Oct, ±4');
     expect(withMeta('level', '0–5')).toBe('level (0–5)');
     expect(withMeta('level', undefined)).toBe('level');
 });

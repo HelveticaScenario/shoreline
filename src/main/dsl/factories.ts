@@ -383,8 +383,16 @@ export class DSLContext {
             }
             for (const { mapper, name } of signalParams.nested) {
                 if (params[name] !== undefined) {
-                    params[name] = mapper(params[name], name, (value, path) =>
-                        this.signalParam(value, 'cv', path, sourceLocation),
+                    params[name] = mapper(
+                        params[name],
+                        name,
+                        (value, path, inputClass) =>
+                            this.signalParam(
+                                value,
+                                inputClass,
+                                path,
+                                sourceLocation,
+                            ),
                     );
                 }
             }

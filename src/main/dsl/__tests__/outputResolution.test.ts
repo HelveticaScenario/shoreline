@@ -93,6 +93,16 @@ describe('resolution by input type', () => {
         ).toEqual(['freq']);
     });
 
+    test('a signal nested in an object resolves by its own input type', () => {
+        const eq = runPatch(
+            `out: $saw('c2').eq({ sections: [{ type: 'peak', freq: $bars(1 / 4), gain: $bars(1 / 4) }] })`,
+        ).patch.modules.find((m) => m.moduleType === '$eq');
+        const [band] = (eq!.params as { sections: Record<string, Cable>[] })
+            .sections;
+        expect(band.freq.port).toBe('freq');
+        expect(band.gain.port).toBe('seconds');
+    });
+
     test('$bars chains off a signal and defaults to 1 bar when called bare', () => {
         expect(
             ports(`out: $sine($('0.25 0.5').bars())`, '$sine', 'freq'),

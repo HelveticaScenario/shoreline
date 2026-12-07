@@ -155,16 +155,23 @@ export function formatPlainMeta(schema: PlainParamSchema): string | undefined {
     return parts.length > 0 ? parts.join(', ') : undefined;
 }
 
-/** An output's type, or a cv output's value range: `gate`, `trigger`,
- *  `V/Oct`, `0–5`, `±5`. */
+/** An output's type, its value range, or both: `gate`, `trigger`, `V/Oct`,
+ *  `0–5`, `±5`. */
 export function formatOutputMeta(output: OutputMeta): string | undefined {
     switch (output.outputType) {
         case 'gate':
             return 'gate';
         case 'trig':
             return 'trigger';
-        case 'pitch':
-            return 'V/Oct';
+        case 'pitch': {
+            const range = formatBounds(
+                output.minValue,
+                output.maxValue,
+                num,
+                true,
+            );
+            return range ? `V/Oct, ${range}` : 'V/Oct';
+        }
         default:
             return formatBounds(output.minValue, output.maxValue, num, true);
     }

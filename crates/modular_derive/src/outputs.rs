@@ -31,7 +31,6 @@ pub(crate) fn module_name_error(name: &str) -> Option<String> {
     })
 }
 
-/// What an output emits: a continuous voltage, or a gate or trigger on the
 /// What an output emits: continuous voltage, V/Oct pitch, or a gate/trigger on
 /// the 0–5 V convention.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

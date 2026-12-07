@@ -261,6 +261,27 @@ pub(crate) fn check_paths_agree(module_type: &str, params: Value) {
     }
 }
 
+/// Every sample of `dut`'s output `port`, with only that output read, matches
+/// the per-sample `update` path under each step pattern.
+pub(crate) fn check_port_paths_agree(module_type: &str, params: Value, port: &str) {
+    let render = |mode, steps: &[usize]| {
+        let patch = build_reading(mode, module_type, &params, &[port]);
+        render_ports(&patch, steps, &[port]).remove(0)
+    };
+    let expected = render(ProcessingMode::Sample, &[BLOCK_SIZE]);
+    assert!(
+        expected.iter().any(|&v| v != 0.0),
+        "{module_type} {params} {port} renders silence"
+    );
+    for steps in STEP_PATTERNS {
+        assert_eq!(
+            render(ProcessingMode::Block, steps),
+            expected,
+            "{module_type} {params} {port}: steps {steps:?}"
+        );
+    }
+}
+
 /// `dut`'s bounds over `BLOCKS` blocks rendered through `steps`, slot major
 /// then lane, read as [`render`] reads values.
 pub(crate) fn render_bounds(patch: &Patch, steps: &[usize]) -> Vec<Bounds> {

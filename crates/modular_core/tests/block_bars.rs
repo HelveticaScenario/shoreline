@@ -118,7 +118,9 @@ fn clamps_non_positive_and_extreme_durations() {
 #[test]
 fn paths_agree() {
     for params in cases() {
-        check_paths_agree("$bars", params);
+        for port in ["seconds", "freq"] {
+            check_port_paths_agree("$bars", params.clone(), port);
+        }
     }
 }
 
