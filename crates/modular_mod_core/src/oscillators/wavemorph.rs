@@ -37,14 +37,6 @@ pub(crate) struct WavemorphParams {
     #[input("wavetable WAV heard at `crossfade` 5; only its harmonics' levels are kept")]
     pub(crate) wav_b: Wav,
     #[input(
-        "morphs the harmonics of `wavA` into those of `wavB`",
-        type = control,
-        default = 0.0,
-        range = (0.0, 5.0),
-    )]
-    #[deserr(default)]
-    pub(crate) crossfade: Option<PolySignal>,
-    #[input(
         "which frame of each table plays: 0 the first, 5 the last, blending between neighbours",
         type = control,
         default = 0.0,
@@ -52,6 +44,14 @@ pub(crate) struct WavemorphParams {
     )]
     #[deserr(default)]
     pub(crate) position: Option<PolySignal>,
+    #[input(
+        "morphs the harmonics of `wavA` into those of `wavB`",
+        type = control,
+        default = 0.0,
+        range = (0.0, 5.0),
+    )]
+    #[deserr(default)]
+    pub(crate) crossfade: Option<PolySignal>,
     #[serde(skip)]
     #[deserr(skip)]
     #[schemars(skip)]
@@ -95,6 +95,7 @@ const WAVEMORPH_DOCS: ModuleDocs = ModuleDocs {
               'c3:m7',
               'builtin/tables/mi/organ.wav',
               'builtin/tables/mi/formants.wav',
+              2,
               $sine('0.1hz').range(0, 5),
             )
         "#,
@@ -104,7 +105,7 @@ const WAVEMORPH_DOCS: ModuleDocs = ModuleDocs {
 #[module(
     name = "$wavemorph", docs = WAVEMORPH_DOCS,
     lanes_derive = wavemorph_derive_lane_count,
-    args(pitch, wavA, wavB, crossfade),
+    args(pitch, wavA, wavB, position, crossfade),
     has_prepare_resources,
     patch_update,
     block,

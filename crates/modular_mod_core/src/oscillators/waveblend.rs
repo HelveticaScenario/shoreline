@@ -34,14 +34,6 @@ pub(crate) struct WaveblendParams {
     #[input("wavetable WAV heard at `crossfade` 5")]
     pub(crate) wav_b: Wav,
     #[input(
-        "mixes the wave of `wavA` into that of `wavB`",
-        type = control,
-        default = 0.0,
-        range = (0.0, 5.0),
-    )]
-    #[deserr(default)]
-    pub(crate) crossfade: Option<PolySignal>,
-    #[input(
         "which frame of each table plays: 0 the first, 5 the last, blending between neighbours",
         type = control,
         default = 0.0,
@@ -49,6 +41,14 @@ pub(crate) struct WaveblendParams {
     )]
     #[deserr(default)]
     pub(crate) position: Option<PolySignal>,
+    #[input(
+        "mixes the wave of `wavA` into that of `wavB`",
+        type = control,
+        default = 0.0,
+        range = (0.0, 5.0),
+    )]
+    #[deserr(default)]
+    pub(crate) crossfade: Option<PolySignal>,
     #[serde(skip)]
     #[deserr(skip)]
     #[schemars(skip)]
@@ -93,6 +93,7 @@ const WAVEBLEND_DOCS: ModuleDocs = ModuleDocs {
               seq,
               'builtin/tables/mi/pulse.wav',
               'builtin/tables/mi/triangles.wav',
+              1,
               $perc(seq, { decay: 0.3 }),
             )
         "#,
@@ -102,7 +103,7 @@ const WAVEBLEND_DOCS: ModuleDocs = ModuleDocs {
 #[module(
     name = "$waveblend", docs = WAVEBLEND_DOCS,
     lanes_derive = waveblend_derive_lane_count,
-    args(pitch, wavA, wavB, crossfade),
+    args(pitch, wavA, wavB, position, crossfade),
     has_prepare_resources,
     patch_update,
     block,
