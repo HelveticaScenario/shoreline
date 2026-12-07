@@ -25,7 +25,7 @@ posixTest(
 
         const recovered = fixture.nextRecovery();
         const sent = await recordNotifications(async () => {
-            freezeTsc(bridge);
+            await freezeTsc(bridge);
             const inFlight = outcome(
                 bridge.request('textDocument/diagnostic', {
                     textDocument: { uri },

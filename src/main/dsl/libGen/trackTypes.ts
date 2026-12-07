@@ -83,16 +83,18 @@ ${renderOptionMembers(BUS_TRACK_OPTIONS)}
         'ScopeConfig',
         `/** Options of a scope, from \`.scope()\`. */
 interface ScopeConfig {
-  /** Time window in milliseconds (default 500) */
-  msPerFrame?: number;
-  /** Trigger threshold in volts */
-  triggerThreshold?: number;
-  /** Whether the scope waits to render until the buffer fills (default true). Only applies with a triggerThreshold */
-  triggerWaitToRender?: boolean;
-  /** Voltage range for display as [min, max] (default [-5, 5]) */
+  /** Time window in milliseconds, or tempo-synced 'beat' / 'bar' (defaults to 500 ms, or 'bar' for gates/triggers) */
+  timebase?: number | 'beat' | 'bar';
+  /** Voltage range for display as [min, max] (defaults to [-5, 5], or [0, 5] for gates/triggers) */
   range?: [number, number];
-  /** Draw each lane in its own scope instead of overlaying them: 'vertical' stacks them top to bottom, 'horizontal' fits them side by side */
-  split?: 'vertical' | 'horizontal';
+  /** Triggering: omitted/false for free-running roll, true for 0 V rising trigger, a threshold in volts (draggable on the scope), or 'single' / ['single', volts] for single-shot capture */
+  trigger?: number | boolean | 'single' | ['single', number];
+  /** Align every trace's trigger to one lane or stereo side (e.g. 'L', 'R', 0, or [1, 'R']). By default each trace triggers independently */
+  triggerSource?: number | 'L' | 'R' | [number, 'L' | 'R'];
+  /** Draw each lane in its own scope instead of overlaying them: 'vertical' stacks them top to bottom, 'horizontal' fits them side by side, and 'stereo' puts L/R side by side while stacking lanes vertically */
+  split?: 'vertical' | 'horizontal' | 'stereo';
+  /** Total height of the scope in pixels (default 128; single-pane 128–400, scales with rows when split). Dragging the bottom edge updates this in code */
+  height?: number;
 }`,
     ),
     declared(

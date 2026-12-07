@@ -9,6 +9,7 @@ mod denormals;
 #[cfg(all(test, target_os = "macos"))]
 mod device_loss_tests;
 mod device_poll;
+mod drawing_cache;
 #[cfg(all(test, target_os = "macos"))]
 mod pinned_output_tests;
 use device_poll::DeviceReport;
@@ -22,10 +23,13 @@ mod output_choice;
 mod panic_log;
 mod params_cache;
 mod recording;
+mod scope_buffer;
+mod scope_swap;
 mod stream_health;
 mod stream_resolve;
 mod streams;
 mod tap;
+mod trace;
 mod validation;
 #[cfg(target_os = "windows")]
 mod wasapi_devices;
@@ -46,14 +50,14 @@ use std::{collections::HashMap, sync::Arc};
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ROOT_CLOCK_ID, ScopeBufferKey, ScopeStats},
+    types::{ROOT_CLOCK_ID, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
 
 use crate::audio::{
     ApplyPatchError, AudioBudgetSnapshot, AudioDeviceCache, AudioState, CurrentAudioState,
-    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, TransportSnapshot,
+    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, ScopeControlUpdate, TransportSnapshot,
 };
 use crate::commands::{GraphCommand, QueuedTrigger, TransportMeta};
 use crate::midi::MidiInputManager;
@@ -799,6 +803,7 @@ pub struct Synthesizer {
     fallback_warning: Option<String>,
     next_update_id: u64,
     wav_cache: WavCache,
+    drawing_cache: drawing_cache::DrawingCache,
 }
 
 #[napi]
@@ -859,6 +864,7 @@ impl Synthesizer {
             fallback_warning,
             next_update_id: 0,
             wav_cache: WavCache::new(PathBuf::new()),
+            drawing_cache: drawing_cache::DrawingCache::default(),
         })
     }
 
@@ -919,6 +925,16 @@ impl Synthesizer {
     #[napi]
     pub fn get_scopes(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
         self.state.get_audio_buffers()
+    }
+
+    #[napi]
+    pub fn update_scope(&self, keys: Vec<ScopeBufferKey>, update: ScopeControlUpdate) {
+        self.state.update_scope(&keys, &update);
+    }
+
+    #[napi]
+    pub fn auto_scale_scope(&self, keys: Vec<ScopeBufferKey>) -> ScopeAutoScaleResult {
+        self.state.auto_scale_scope(&keys)
     }
 
     /// Snapshot every VU meter's current levels (per-channel RMS + windowed
@@ -1068,6 +1084,7 @@ impl Synthesizer {
             trigger,
             update_id,
             wav_data: wav_data_snapshot,
+            drawing_data: self.drawing_cache.snapshot(),
             transport_meta,
             reset_clock,
         });
@@ -1093,6 +1110,20 @@ impl Synthesizer {
         self.wav_cache.load_media_audio(&path)
     }
 
+    /// Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
+    /// (`builtin/...`) path, into the cache unless it is there unchanged.
+    /// Pairwise morph tables are only built when `blend` is `true` (defaulting
+    /// to `true` when omitted). The returned reference names it in a patch.
+    #[napi]
+    pub fn load_drawing(
+        &mut self,
+        path: String,
+        blend: Option<bool>,
+    ) -> Result<drawing_cache::DrawingLoadInfo> {
+        let file = self.wav_cache.asset_file(&path)?;
+        self.drawing_cache.load(&path, &file, blend.unwrap_or(true))
+    }
+
     /// The DX7 voices of a `.syx` file, in file order. `path` is a workspace
     /// (`/...`) or bundled (`builtin/...`) path.
     #[napi]
@@ -1103,11 +1134,14 @@ impl Synthesizer {
         syx_voices(&bytes).map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))
     }
 
-    /// Set the workspace root directory for WAV file loading.
+    /// Set the workspace root directory that WAV files and drawings load from.
     #[napi]
     pub fn set_wav_workspace(&mut self, workspace_path: String) {
-        self.wav_cache
-            .set_workspace_path(PathBuf::from(workspace_path));
+        let workspace_path = PathBuf::from(workspace_path);
+        if self.wav_cache.workspace_path != workspace_path {
+            self.drawing_cache.forget_workspace();
+        }
+        self.wav_cache.set_workspace_path(workspace_path);
     }
 
     /// Set the folder holding the assets bundled with the app, which

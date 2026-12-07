@@ -67,7 +67,7 @@ posixTest(
         const { bridge, statuses } = openBridge({ compileTimeoutMs: 300 });
         await bridge.transpileModule('1');
         const pid = bridge.pid;
-        freezeTsc(bridge);
+        await freezeTsc(bridge);
         expect((await bridge.transpileModule('1')).outputText).toContain('1');
         expect(bridge.pid).not.toBe(pid);
         expect(statuses.map(({ message }) => message)).toContain(
@@ -250,7 +250,7 @@ posixTest(
         const pid = bridge.pid;
         const { socket } = (api as unknown as { client: { socket: Socket } })
             .client;
-        freezeTsc(bridge);
+        await freezeTsc(bridge);
         const running = outcome(bridge.transpileModule('1'));
         await new Promise(setImmediate);
         socket.destroy();

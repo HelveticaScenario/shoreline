@@ -1,5 +1,52 @@
 # Changelog
 
+## v0.8.1 — December 6, 2026
+
+### New
+
+- New experimental `$svg` traces an SVG line drawing as a phase runs from 0 to 1, as a stereo signal with left–right on the left side and up–down on the right: `$scopeXY($svg('builtin/drawings/plover.svg', $ramp('20hz')))` draws it, fitting the SVG's `viewBox` (or drawn bounds without one) with the same `fit` rules as `$v.video` (`'cover'` by default on `$scopeXY`). A drawing with several top-level groups (an editor's layers) is an animation, one frame per group, played by `frame` in seconds at the file's `data-fps` (one frame a second without it), and a file may be up to 64 MB; `switch` picks whether a new frame waits for the pen to finish its pass (`'wrap'`, the default) or cuts in at once (`'now'`), and `blend: true` morphs smoothly between neighbouring frames. Try `$svg('builtin/drawings/shapes.svg', $ramp('50hz'), { frame: $ramp('0.25hz').range(0, 4), blend: true })`. SVG files in your workspace show up in the file explorer and path completion, and the bundled drawings are listed on the Built-ins page.
+- Right-click a picture or a video in the file explorer and choose **Trace to SVG...** to trace it into a line drawing: tune the tracing while you watch it as the scope will draw it, then save an SVG that `$svg` draws on `$scopeXY`. A video is sampled at the frame rate you choose, between the start and end you set, into one frame per sample, and the snippet the tool offers plays it at normal speed with `frame`. The strokes are saved in the order the pen draws them, so the jumps between them stay short, and each video frame keeps the pen route of the frame before, so the drawing holds steady on the scope while the picture does. The tool is experimental.
+
+### Improved
+
+- `$scopeXY` takes `fit`, matching `$v.video`: `'contain'` keeps the scope's shape inside the frame, `'cover'` fills the frame and crops the overflow, and `'stretch'` (the default) fills it whatever its shape, as `$scopeXY($stereo($sine('c3'), $sine('g3')), { fit: 'contain' })` shows.
+
+### Fixed
+
+- `$scopeXY` no longer scrambles its picture after a patch update changes only one side of its signal, such as adding `.gain()` to just the right side of `$stereo(x, y)`.
+- `$scopeXY` holds a still drawing steady: its picture no longer smears or jumps every so often while a patch plays, because both sides of the signal now always draw the same moment.
+
+## v0.8.0 — December 6, 2026
+
+### Breaking
+
+- `$reverb`, `$granular`, `$granularSampler` and `$clockedDelay` no longer limit, clip or saturate what they record or play: the input records clean at any level and any `feedback`, and a loud reverb no longer pumps or saturates. Only the feedback is still held in check, and each `quality` keeps its bit-depth grit. With `feedback` up, the `vintage`, `cleanTape` and `dirtyTape` qualities record the input cleaner and up to about 5 dB quieter than before. None of those four or `$wowFlutter` declare a fixed `-5` to `5` output range anymore, so pass explicit input bounds to `.range(…)` on their outputs. Add `$limiter` after them to catch peaks again, and `.softClip(5, 5)._tanh` before them for some of the old tape drive.
+  
+  ```js
+  // before
+  pad: $saw('c3:m7').reverb(4)
+  mod: $wowFlutter(lfo).range(0, 5)
+  // after
+  pad: $saw('c3:m7').reverb(4).limiter(5, 6)
+  mod: $wowFlutter(lfo).range(0, 5, -5, 5)
+  ```
+
+### New
+
+- New `$convolve` convolution reverb plays any sound through an impulse response WAV, loaded like `$sampler` files, with seventeen built in, from York Minster to a tiled bathroom, a vintage plate and two springs: `sig.convolve('builtin/irs/york-minster.wav')`. `predelay` takes a signal, `length` and `reverse` reshape the response, and changing the response lets the old tail ring out under the new one.
+- `.trans` works on any pattern: without `.scale(...)` it transposes by semitones, so `` $`c4 e4 g4`.trans("<0 7>") `` plays a fifth up every other cycle. A `$arrange` mixing plain and scaled sections takes `.trans` too.
+- `$limiter` catches peaks at a `ceiling` (5 V by default) the instant they would pass it, then lets go over its `release`: short releases distort, long ones pump.
+- New experimental `$spectralWash` reverb: it holds the level of every frequency and lets each fade on its own, for a seamless, echo-free smear. It takes `decay`, `damping`, `blur`, `shimmer` and a `freeze` gate that holds the tail.
+- New experimental `$spectralEcho` reverb: it repeats every frequency at its own pace, for a scatter of echoes that thickens into a resonant tail. It takes `decay`, `size` (how far apart the echoes fall), `damping`, `blur`, `shimmer` and a `freeze` gate that holds the tail.
+
+### Improved
+
+- A `:=` value is now checked as the call it sits in expects: in `$keyframes([0, 5], rise := { playhead: 1, })`, autocomplete offers the other config keys such as `wrap`, and a misspelt key is flagged where it is written. The name keeps its value's type, so ``seq := $`c e` `` passed to `$saw` is still a pattern.
+
+### Fixed
+
+- Re-running a patch with `$wavetable` no longer cuts the audio out or freezes the editor for a moment, even with a large table such as a 256-frame Serum table. A new or changed table also loads about three times faster and takes less than half the memory.
+
 ## v0.7.0 — December 5, 2026
 
 ### Breaking

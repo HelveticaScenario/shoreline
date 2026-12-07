@@ -184,14 +184,19 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'A stereo audio signal, or an array of them: left is horizontal, right is vertical, and each lane is a trace',
             },
             {
+                name: 'config.fit',
+                description:
+                    "How the scope's voltage box fills the frame, matching `$v.video`: `'cover'` fills it and crops the overflow, `'contain'` fits the whole box inside the frame, `'stretch'` ignores the aspect ratio (default `'cover'` for `$svg`, `'stretch'` otherwise)",
+            },
+            {
                 name: 'config.xRange',
                 description:
-                    'Volts at the left and right edges, `[min, max]` (default [-5, 5])',
+                    "Volts at the left and right edges, `[min, max]` (default [-5, 5], or the drawing's fitted X span for `$svg`)",
             },
             {
                 name: 'config.yRange',
                 description:
-                    'Volts at the bottom and top edges, `[min, max]` (default [-5, 5])',
+                    "Volts at the bottom and top edges, `[min, max]` (default [-5, 5], or the drawing's fitted Y span for `$svg`)",
             },
             {
                 name: 'config.samples',
@@ -226,7 +231,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             "$scopeXY($stereo($sine('c3'), $sine('g3')), { intensity: $slider('Beam', 0.6, 0, 1), lineWidth: $sine('0.25hz').range(0.5, 3) })",
         ],
         declarations: [
-            'scopeXY(signal: ScopeSignal, config?: { xRange?: [number, number]; yRange?: [number, number]; samples?: number; intensity?: number | Collection | CollectionWithRange; persistence?: number | Collection | CollectionWithRange; lineWidth?: number | Collection | CollectionWithRange; upsample?: boolean }): VideoSignal;',
+            "scopeXY(signal: ScopeSignal, config?: { fit?: 'cover' | 'contain' | 'stretch'; xRange?: [number, number]; yRange?: [number, number]; samples?: number; intensity?: number | Collection | CollectionWithRange; persistence?: number | Collection | CollectionWithRange; lineWidth?: number | Collection | CollectionWithRange; upsample?: boolean }): VideoSignal;",
         ],
     },
     {

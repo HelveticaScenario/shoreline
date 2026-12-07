@@ -18,14 +18,17 @@ pub mod beads;
 pub mod cheby;
 pub mod convolve;
 pub mod dattorro;
+mod fft;
 pub mod filterdc;
 pub mod fold;
 pub mod hall;
+pub mod limiter;
 pub mod overdrive;
 pub mod plate;
 pub mod quant_noise;
 pub mod segment;
 pub mod soft_clip;
+pub mod spectral;
 
 pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     fold::Fold::install_constructor(map);
@@ -37,8 +40,11 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     plate::Plate::install_constructor(map);
     quant_noise::QuantNoise::install_constructor(map);
     hall::Hall::install_constructor(map);
+    limiter::Limiter::install_constructor(map);
     segment::Segment::install_constructor(map);
     soft_clip::SoftClip::install_constructor(map);
+    spectral::SpectralWash::install_constructor(map);
+    spectral::SpectralEcho::install_constructor(map);
     beads::BeadsReverb::install_constructor(map);
     beads::Granular::install_constructor(map);
     beads::GranularSampler::install_constructor(map);
@@ -56,8 +62,11 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     plate::Plate::install_params_deserializer(map);
     quant_noise::QuantNoise::install_params_deserializer(map);
     hall::Hall::install_params_deserializer(map);
+    limiter::Limiter::install_params_deserializer(map);
     segment::Segment::install_params_deserializer(map);
     soft_clip::SoftClip::install_params_deserializer(map);
+    spectral::SpectralWash::install_params_deserializer(map);
+    spectral::SpectralEcho::install_params_deserializer(map);
     beads::BeadsReverb::install_params_deserializer(map);
     beads::Granular::install_params_deserializer(map);
     beads::GranularSampler::install_params_deserializer(map);
@@ -76,8 +85,11 @@ pub fn schemas() -> Vec<ModuleSchema> {
         plate::Plate::get_schema(),
         quant_noise::QuantNoise::get_schema(),
         hall::Hall::get_schema(),
+        limiter::Limiter::get_schema(),
         segment::Segment::get_schema(),
         soft_clip::SoftClip::get_schema(),
+        spectral::SpectralWash::get_schema(),
+        spectral::SpectralEcho::get_schema(),
         beads::BeadsReverb::get_schema(),
         beads::Granular::get_schema(),
         beads::GranularSampler::get_schema(),

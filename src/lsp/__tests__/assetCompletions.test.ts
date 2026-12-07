@@ -1,5 +1,8 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { BUILTIN_WAV_PATHS } from '../../shared/builtinAssets';
+import {
+    BUILTIN_DRAWINGS,
+    BUILTIN_WAV_PATHS,
+} from '../../shared/builtinAssets';
 import { BUILTIN_DX7_VOICES } from '../../shared/builtinDx7';
 import type { WorkspaceAssetEntry } from '../protocol';
 import { completeAt, typed } from './completionHarness';
@@ -33,6 +36,7 @@ const SYX = [
 const EVERY_PATH = [...WAVS, '/pictures/photo.png', '/clips/loop.mp4', ...SYX];
 
 const BUILTIN_WAVS = BUILTIN_WAV_PATHS;
+const BUILTIN_SVGS = BUILTIN_DRAWINGS.map(({ path }) => path);
 const BUILTIN_VOICES = BUILTIN_DX7_VOICES.map(({ path }) => path);
 
 startClient();
@@ -75,6 +79,12 @@ describe('asset paths', () => {
         const { items } = await complete("$mi.sixOp('c3', 'builtin/dx7|')");
         expect(items.map(({ label }) => label)).toEqual(BUILTIN_VOICES);
         expect(items[0].detail).toBe(`DX7 voice ${BUILTIN_DX7_VOICES[0].name}`);
+    });
+
+    test('the bundled drawings are offered to $svg', async () => {
+        const { items } = await complete("$svg('builtin/|', $ramp('20hz'))");
+        expect(items.map(({ label }) => label)).toEqual(BUILTIN_SVGS);
+        expect(items[0].detail).toBe('SVG drawing');
     });
 
     test('every asset is offered after a /, in place of the whole string', async () => {
@@ -140,6 +150,7 @@ describe('asset paths', () => {
         for (const start of ['b', 'builtin', 'builtin/', 'builtin/tables/be']) {
             expect(await pathsAt(`f('${start}|')`)).toEqual([
                 ...BUILTIN_WAVS,
+                ...BUILTIN_SVGS,
                 ...BUILTIN_VOICES,
             ]);
         }

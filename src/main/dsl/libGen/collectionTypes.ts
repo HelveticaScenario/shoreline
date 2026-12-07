@@ -77,13 +77,15 @@ interface BaseCollection extends ModuleChain {}`,
 
   /**
    * Add scope visualization for all lanes, overlaid on one scope unless \`split\` is set.
-   * The scope appears as an overlay in the editor.
+   * Uses steady defaults (500 ms rolling, ±5 V; or 1 bar, 0–5 V for gates/triggers)
+   * with interactive controls to toggle Roll/Trig or auto-scale timebase, range, and trigger on demand.
    * @param config Scope configuration options
-   * @param config.msPerFrame Time window in milliseconds (default 500)
-   * @param config.triggerThreshold Trigger threshold in volts (optional)
-   * @param config.triggerWaitToRender Whether the scope should wait to render until the buffer fills (default true). Only applicable if triggerThreshold is set.
-   * @param config.range Voltage range for display as [min, max] tuple (default [-5, 5])
-   * @param config.split Draw each lane in its own scope instead of overlaying them: 'vertical' stacks them top to bottom, 'horizontal' fits them side by side
+   * @param config.timebase Time window in milliseconds, or 'beat' / 'bar' (defaults to 500 ms, or 'bar' for gates/triggers)
+   * @param config.range Voltage range for display as [min, max] tuple (defaults to [-5, 5], or [0, 5] for gates/triggers)
+   * @param config.trigger Free-running roll (default/false), true for 0 V rising trigger, a rising-edge threshold in volts (draggable on the scope), or 'single' / ['single', volts] for single-shot capture
+   * @param config.triggerSource Align every trace's trigger to a specific lane or stereo side ('L', 'R', lane index, or [laneIndex, 'L' | 'R']). By default each trace triggers independently.
+   * @param config.split Draw each lane in its own scope instead of overlaying them: 'vertical' stacks them top to bottom, 'horizontal' fits them side by side, 'stereo' places L/R side by side and stacks lanes vertically
+   * @param config.height Total height of the scope in pixels (default 128; single-pane 128–400, scales with rows when split)
    */
   scope(config?: ScopeConfig): this;
 

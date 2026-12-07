@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
 import { codeStyleFromPrettier } from '@shoreline/lang';
@@ -20,6 +20,7 @@ import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
 import { AppUpdates } from './components/AppUpdates';
+import { TraceTool } from './components/traceTool/TraceTool';
 import { AudioControls } from './components/AudioControls';
 import { AudioDeviceBanner } from './components/AudioDeviceBanner';
 import { AudioPanicDialog } from './components/AudioPanicDialog';
@@ -145,7 +146,7 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
-    useEffect(() => {
+    useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
     useEffect(() => {
@@ -397,6 +398,9 @@ function App() {
             />
             <SaveConflicts files={files} showError={errors.show} />
             <AppUpdates />
+            {/* Keyed by the workspace: a switch closes the dialog, whose save
+                path is relative to the workspace. */}
+            <TraceTool key={workspace.root} />
         </div>
     );
 }
