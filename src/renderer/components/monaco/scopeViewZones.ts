@@ -1,20 +1,25 @@
 import type { ScopeView } from '../../types/editor';
 import type { editor } from 'monaco-editor';
+import type { CodeStyle } from '@shoreline/lang';
+import { DEFAULT_SCOPE_HEIGHT } from '../../../shared/dsl/scopeConstants';
 import type { ModelRanges } from '../../app/modelAnchors';
-import type { Monaco } from '../../hooks/useCustomMonaco';
-import {
-    PIANOROLL_HEIGHT,
-    chromeOf,
-    createPianorollChrome,
-} from '../../app/pianoroll/pianorollChrome';
+import { chromeOf } from '../../app/pianoroll/pianorollChrome';
+import type { ScopeCanvasRegistration } from '../../app/scopeCanvases';
+import { scopeChromeOf } from '../../app/scopeChrome';
+import { buildScopeZone } from './scopeZone';
+import { createScopeConfigWriter } from './scopeZoneSourceEdits';
 
 interface ScopeViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
-    monaco: Monaco;
     views: ScopeView[];
     /** Tracked decoration collection addressed by each view's `decorationIndex`. */
     scopeDecorations: ModelRanges | null;
-    onRegisterScopeCanvas?: (key: string, canvas: HTMLCanvasElement) => void;
+    /** Prettier code style for writing interactive scope edits back to source. */
+    getCodeStyle?: () => CodeStyle | undefined;
+    onRegisterScopeCanvas?: (
+        key: string,
+        registration: ScopeCanvasRegistration,
+    ) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
 }
 
@@ -24,6 +29,15 @@ export interface ScopeViewZoneHandle {
     /** Re-read positions from the tracked decoration collection and call
      *  layoutZone for any view zone whose end-line has shifted. */
     repositionZones: () => void;
+}
+
+interface ZoneEntry {
+    id: string;
+    delegate: editor.IViewZone;
+    canvasKeys: string[];
+    decorationIndex: number | null;
+    layout: HTMLElement;
+    cleanups: (() => void)[];
 }
 
 /**
@@ -47,32 +61,41 @@ function resolveLineNumber(
 
 export function createScopeViewZones({
     editor,
-    monaco: _monaco,
     views,
     scopeDecorations,
+    getCodeStyle,
     onRegisterScopeCanvas,
     onUnregisterScopeCanvas,
 }: ScopeViewZoneParams): ScopeViewZoneHandle {
-    const viewZoneIds: (string | null)[] = [];
-    /** Retained delegate objects so we can mutate afterLineNumber + layoutZone */
-    const viewZoneDelegates: (editor.IViewZone | null)[] = [];
-    /** Each zone's canvas keys, 1:1 with viewZoneIds, for canvas unregistration */
-    const viewCanvasKeys: string[][] = [];
-    /** Each zone's decoration index, for re-resolving positions on reposition */
-    const viewDecorationIndexes: (number | null)[] = [];
+    let zones: ZoneEntry[] = [];
     const scopeCanvasMap = new Map<string, HTMLCanvasElement>();
     let resizeObserver: ResizeObserver | null = null;
     let dprQuery: MediaQueryList | null = null;
-    /** Each zone's layout element, 1:1 with viewZoneIds, kept at the visible content width. */
-    const zoneLayouts: (HTMLElement | null)[] = [];
     let layoutListener: { dispose: () => void } | null = null;
-    const visibleContentWidth = (info: editor.EditorLayoutInfo): number =>
-        Math.max(0, info.contentWidth - (info.verticalScrollbarWidth ?? 0));
+
+    const teardownZone = (entry: ZoneEntry) => {
+        for (const cleanup of entry.cleanups) {
+            cleanup();
+        }
+        entry.cleanups.length = 0;
+        for (const key of entry.canvasKeys) {
+            const canvas = scopeCanvasMap.get(key);
+            if (canvas) {
+                resizeObserver?.unobserve(canvas);
+                chromeOf(canvas)?.dispose();
+                onUnregisterScopeCanvas?.(key);
+                scopeCanvasMap.delete(key);
+            }
+        }
+    };
 
     const dispose = () => {
-        const idsToRemove = viewZoneIds.filter(
-            (id): id is string => id !== null,
-        );
+        const idsToRemove = zones.map((z) => z.id);
+        for (const entry of zones) {
+            teardownZone(entry);
+        }
+        zones = [];
+
         if (idsToRemove.length > 0) {
             editor.changeViewZones((accessor) => {
                 for (const id of idsToRemove) {
@@ -80,18 +103,7 @@ export function createScopeViewZones({
                 }
             });
         }
-        viewZoneIds.length = 0;
-        viewZoneDelegates.length = 0;
-        viewCanvasKeys.length = 0;
-        viewDecorationIndexes.length = 0;
 
-        scopeCanvasMap.forEach((canvas, key) => {
-            chromeOf(canvas)?.dispose();
-            onUnregisterScopeCanvas?.(key);
-        });
-        scopeCanvasMap.clear();
-
-        zoneLayouts.length = 0;
         layoutListener?.dispose();
         layoutListener = null;
 
@@ -105,24 +117,38 @@ export function createScopeViewZones({
         }
     };
 
-    dispose();
-
-    const noopHandle: ScopeViewZoneHandle = {
-        dispose,
-        repositionZones: () => {},
-    };
-
     if (views.length === 0) {
-        return noopHandle;
+        return { dispose, repositionZones: () => {} };
     }
 
     const dpr =
         typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const layoutInfo = editor.getLayoutInfo();
-    const scopeHeight = 80; // Increased height for legend and stats
-    const splitGap = 4;
+    const visibleContentWidth = (info: editor.EditorLayoutInfo): number =>
+        Math.max(0, info.contentWidth - (info.verticalScrollbarWidth ?? 0));
+    const initialWidth = visibleContentWidth(editor.getLayoutInfo());
+    const writer = createScopeConfigWriter(
+        editor,
+        (index) => scopeDecorations?.getRange(index) ?? null,
+        getCodeStyle,
+    );
+    const zoneContext = {
+        dpr,
+        initialWidth,
+        registerCanvas: (
+            key: string,
+            registration: ScopeCanvasRegistration,
+        ) => {
+            scopeCanvasMap.set(key, registration.canvas);
+            onRegisterScopeCanvas?.(key, registration);
+        },
+        writer,
+    };
 
-    const zones = views.map((view) => {
+    const built: Array<{
+        entry: Omit<ZoneEntry, 'id'>;
+        setId: (id: string) => void;
+    }> = [];
+    for (const view of views) {
         // A view without a resolvable anchor (null decorationIndex, or a
         // decoration range that has collapsed) has no anchor line in the
         // document, so it gets no zone and no canvas — mirroring the removal
@@ -132,183 +158,76 @@ export function createScopeViewZones({
             view.decorationIndex,
         );
         if (resolvedLine === null) {
-            return {
-                canvasKeys: [],
-                decorationIndex: view.decorationIndex,
-                delegate: null,
-                layout: null,
-            };
+            continue;
         }
-
-        // A split view draws one canvas per lane, each registered under its
-        // own key so the render loop treats it as an independent scope.
-        const laneKeys = view.laneKeys ?? [];
-        const canvasSpecs =
-            view.split && laneKeys.length > 1
-                ? laneKeys.map((laneKey, i) => ({
-                      laneKeys: [laneKey],
-                      key: `${view.key}#${i}`,
-                  }))
-                : [{ laneKeys, key: view.key }];
-        const stacked = view.split === 'vertical';
-        const count = canvasSpecs.length;
-        const canvasHeight = view.pianoroll ? PIANOROLL_HEIGHT : scopeHeight;
-        const zoneHeight = stacked
-            ? count * canvasHeight + (count - 1) * splitGap
-            : canvasHeight;
-        const zoneWidth = visibleContentWidth(layoutInfo);
-        const seedWidth = stacked
-            ? zoneWidth
-            : (zoneWidth - (count - 1) * splitGap) / count;
-
-        const container = document.createElement('div');
-        container.className = 'scope-view-zone';
-        container.style.height = `${zoneHeight}px`;
-        container.style.width = '100%';
-        if (view.pianoroll) {
-            // Above Monaco's .view-lines layer so hover reaches chord tooltips
-            // without clicks moving the editor cursor.
-            container.style.position = 'relative';
-            container.style.zIndex = '10';
-            container.style.pointerEvents = 'auto';
-            for (const type of ['mousedown', 'pointerdown']) {
-                container.addEventListener(type, (e) => e.stopPropagation());
-            }
-        }
-
-        // Monaco owns the zone node's `display` and `width`, so layout lives on
-        // an inner element. The zone spans the editor's scroll width, which a
-        // long line widens past the visible area; the layout is pinned to the
-        // visible content width (minus the vertical scrollbar) instead.
-        const layout = document.createElement('div');
-        layout.style.width = `${zoneWidth}px`;
-        layout.style.height = '100%';
-        layout.style.display = 'flex';
-        layout.style.flexDirection = stacked ? 'column' : 'row';
-        layout.style.gap = `${splitGap}px`;
-        container.appendChild(layout);
-
-        for (const spec of canvasSpecs) {
-            // A roll draws its notes on a canvas inside HTML gutters.
-            const chrome = view.pianoroll
-                ? createPianorollChrome(view.pianoroll.lanes)
-                : null;
-            const canvas = chrome?.canvas ?? document.createElement('canvas');
-            // A roll's gutters size its canvas.
-            if (!chrome) {
-                if (stacked || count === 1) {
-                    canvas.style.width = '100%';
-                } else {
-                    canvas.style.flex = '1 1 0';
-                    canvas.style.minWidth = '0';
+        let zoneId: string | null = null;
+        const zone = buildScopeZone(
+            view,
+            resolvedLine,
+            () => {
+                if (zoneId !== null) {
+                    const id = zoneId;
+                    editor.changeViewZones((accessor) => {
+                        accessor.layoutZone(id);
+                    });
                 }
-                canvas.style.height = `${canvasHeight}px`;
-            }
-            canvas.dataset.scopeKey = spec.key;
-            if (!view.pianoroll) {
-                canvas.dataset.scopeRangeMin = String(view.range[0]);
-                canvas.dataset.scopeRangeMax = String(view.range[1]);
-                canvas.dataset.scopeLaneKeys = JSON.stringify(spec.laneKeys);
-            }
-
-            // Seed the backing store from the editor content width; the canvas
-            // is still detached here so its own clientWidth is 0.
-            // resizeCanvases() below re-syncs it to the real display size once
-            // attached.
-            canvas.width = Math.max(1, Math.floor(seedWidth * dpr));
-            canvas.height = Math.max(
-                1,
-                Math.floor((chrome?.gridHeight ?? canvasHeight) * dpr),
-            );
-
-            layout.appendChild(chrome?.root ?? canvas);
-
-            scopeCanvasMap.set(spec.key, canvas);
-            onRegisterScopeCanvas?.(spec.key, canvas);
-        }
-
-        const delegate: editor.IViewZone = {
-            afterLineNumber: resolvedLine,
-            domNode: container,
-            heightInPx: zoneHeight,
-            marginDomNode: undefined,
-            suppressMouseDown: false,
-        };
-
-        return {
-            canvasKeys: canvasSpecs.map((spec) => spec.key),
-            decorationIndex: view.decorationIndex,
-            delegate,
-            layout,
-        };
-    });
+            },
+            zoneContext,
+        );
+        built.push({
+            entry: {
+                ...zone,
+                decorationIndex: view.decorationIndex,
+            },
+            setId: (id) => {
+                zoneId = id;
+            },
+        });
+    }
 
     editor.changeViewZones((accessor) => {
-        for (const { canvasKeys, decorationIndex, delegate, layout } of zones) {
-            viewZoneDelegates.push(delegate);
-            viewZoneIds.push(delegate ? accessor.addZone(delegate) : null);
-            viewCanvasKeys.push(canvasKeys);
-            viewDecorationIndexes.push(decorationIndex);
-            zoneLayouts.push(layout);
+        for (const item of built) {
+            const id = accessor.addZone(item.entry.delegate);
+            item.setId(id);
+            zones.push({ ...item.entry, id });
         }
     });
 
     const repositionZones = () => {
-        if (!scopeDecorations || viewZoneIds.length === 0) {
+        if (!scopeDecorations || zones.length === 0) {
             return;
         }
 
         let needsLayout = false;
         const idsToRemove: string[] = [];
+        const kept: ZoneEntry[] = [];
 
-        for (let i = 0; i < viewZoneDelegates.length; i++) {
-            if (viewZoneIds[i] === null) {
-                continue;
-            } // Already removed
-
+        for (const entry of zones) {
             const resolvedLine = resolveLineNumber(
                 scopeDecorations,
-                viewDecorationIndexes[i],
+                entry.decorationIndex,
             );
-
             if (resolvedLine === null) {
-                // Decoration was deleted — remove the view zone entirely and
-                // Unregister the canvas so the renderer stops painting it.
-                idsToRemove.push(viewZoneIds[i]!);
-                viewZoneIds[i] = null;
-                viewZoneDelegates[i] = null;
-                zoneLayouts[i] = null;
-
-                for (const key of viewCanvasKeys[i]) {
-                    const canvas = scopeCanvasMap.get(key);
-                    if (canvas) {
-                        resizeObserver?.unobserve(canvas);
-                        chromeOf(canvas)?.dispose();
-                        onUnregisterScopeCanvas?.(key);
-                        scopeCanvasMap.delete(key);
-                    }
-                }
-
+                idsToRemove.push(entry.id);
+                teardownZone(entry);
                 needsLayout = true;
                 continue;
             }
-
-            const delegate = viewZoneDelegates[i]!;
-            if (delegate.afterLineNumber !== resolvedLine) {
-                delegate.afterLineNumber = resolvedLine;
+            if (entry.delegate.afterLineNumber !== resolvedLine) {
+                entry.delegate.afterLineNumber = resolvedLine;
                 needsLayout = true;
             }
+            kept.push(entry);
         }
+        zones = kept;
 
         if (needsLayout) {
             editor.changeViewZones((accessor) => {
                 for (const id of idsToRemove) {
                     accessor.removeZone(id);
                 }
-                for (let i = 0; i < viewZoneIds.length; i++) {
-                    if (viewZoneIds[i] !== null) {
-                        accessor.layoutZone(viewZoneIds[i]!);
-                    }
+                for (const entry of zones) {
+                    accessor.layoutZone(entry.id);
                 }
             });
         }
@@ -325,7 +244,7 @@ export function createScopeViewZones({
             const displayWidth = canvas.clientWidth || canvas.width / nextDpr;
             const nextWidth = Math.max(1, Math.floor(displayWidth * nextDpr));
             const displayHeight =
-                parseFloat(canvas.style.height) || scopeHeight;
+                parseFloat(canvas.style.height) || DEFAULT_SCOPE_HEIGHT;
             const nextHeight = Math.max(1, Math.floor(displayHeight * nextDpr));
             let resized = false;
             if (canvas.width !== nextWidth) {
@@ -337,6 +256,7 @@ export function createScopeViewZones({
                 resized = true;
             }
             if (resized) {
+                scopeChromeOf(canvas)?.onResize?.();
                 chromeOf(canvas)?.onResize?.();
             }
         });
@@ -344,10 +264,8 @@ export function createScopeViewZones({
 
     layoutListener = editor.onDidLayoutChange((info) => {
         const width = visibleContentWidth(info);
-        for (const layout of zoneLayouts) {
-            if (layout) {
-                layout.style.width = `${width}px`;
-            }
+        for (const entry of zones) {
+            entry.layout.style.width = `${width}px`;
         }
     });
 
@@ -357,7 +275,7 @@ export function createScopeViewZones({
     // Track every display-size change of the canvases themselves (editor
     // layout, window resize, panels squeezing the editor). Observation also
     // fires once on attach, covering zones that mount after this call.
-    resizeObserver = new ResizeObserver(resizeCanvases);
+    resizeObserver = new ResizeObserver(() => resizeCanvases());
     scopeCanvasMap.forEach((canvas) => {
         resizeObserver!.observe(canvas);
     });

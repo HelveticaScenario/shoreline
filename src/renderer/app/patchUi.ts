@@ -2,6 +2,10 @@ import type { editor, IRange } from 'monaco-editor';
 import type { PatchLocation } from '@shoreline/lang';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
+import {
+    type ScopeTriggerMode,
+    groupScopeLanes,
+} from '../../shared/dsl/scopeConstants';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../eq/eqPanelController';
@@ -9,7 +13,7 @@ import type { PanelRuntime } from '../eq/eqPanelRuntime';
 import { disposeAnchors, type PanelSetup } from '../inlinePanel/panelSetup';
 import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
 import type { KeyframesPanel } from '../keyframes/keyframesPanelRuntime';
-import type { ScopeView } from '../types/editor';
+import type { ScopeStereoCell, ScopeView } from '../types/editor';
 import { type ControlAnchors, createControlAnchors } from './controlAnchors';
 import {
     type ModelAnchors,
@@ -17,7 +21,7 @@ import {
     createModelAnchors,
     createModelRanges,
 } from './modelAnchors';
-import { scopeBufferKeyFromLane } from './oscilloscope';
+import { scopeBufferKeyFromLane } from './scopeFrames';
 import { resolveScopeCallRange } from './scopeCallRange';
 import {
     type VideoPreviewAnchors,
@@ -90,27 +94,79 @@ function buildScopes(
     };
     (result.appliedPatch?.scopes ?? []).forEach((scope, i) => {
         // Panel feeds (the EQ spectrum) have no view of their own.
-        if ((scope as { headless?: boolean }).headless) {
+        if (scope.headless) {
             return;
         }
-        const laneKeys = scope.lanes.map((lane: any) =>
+        const rangeExplicit = Boolean(scope.rangeExplicit);
+        const triggerMode: ScopeTriggerMode =
+            scope.triggerThreshold === undefined
+                ? 'roll'
+                : scope.triggerThreshold[1] === 'Single'
+                  ? 'single'
+                  : 'trig';
+        const triggerThresholdVolts = scope.triggerThreshold
+            ? scope.triggerThreshold[0] / 1000
+            : 0;
+        const triggerSource = scope.triggerSource;
+        const timebaseDivision = scope.timebaseDivision;
+        const laneKeys = scope.lanes.map((lane) =>
             scopeBufferKeyFromLane(
                 lane,
                 scope.msPerFrame,
                 scope.triggerThreshold,
+                triggerSource,
+                timebaseDivision,
             ),
         );
-        const loc = (scope as any).sourceLocation as PatchLocation | undefined;
+        const triggerSourceKey = triggerSource
+            ? scopeBufferKeyFromLane(
+                  triggerSource,
+                  scope.msPerFrame,
+                  scope.triggerThreshold,
+                  triggerSource,
+                  timebaseDivision,
+              )
+            : undefined;
+        const grouped = groupScopeLanes(scope.lanes);
+        const singleRow = grouped.length === 1;
+        const laneRows: ScopeStereoCell[][] = grouped.map((pair, rowIdx) =>
+            pair.right !== undefined
+                ? [
+                      {
+                          laneKey: laneKeys[pair.left],
+                          sideLabel: 'L',
+                          triggerSpec: singleRow ? 'L' : [rowIdx, 'L'],
+                      },
+                      {
+                          laneKey: laneKeys[pair.right],
+                          sideLabel: 'R',
+                          triggerSpec: singleRow ? 'R' : [rowIdx, 'R'],
+                      },
+                  ]
+                : [{ laneKey: laneKeys[pair.left], triggerSpec: rowIdx }],
+        );
         scopeViews.push({
-            decorationIndex: decorationIndexAt(loc),
+            decorationIndex: decorationIndexAt(scope.sourceLocation),
             file,
+            height: scope.height,
             key:
                 laneKeys.length > 0
                     ? `scope:${i}:${laneKeys.join('+')}`
                     : `scope:${i}:empty`,
             laneKeys,
+            laneRows,
             range: scope.range ?? [-5, 5],
+            rangeExplicit,
             split: scope.split ?? null,
+            timebase:
+                timebaseDivision === 'beat' || timebaseDivision === 'bar'
+                    ? timebaseDivision
+                    : scope.msPerFrame > 0
+                      ? scope.msPerFrame
+                      : undefined,
+            triggerMode,
+            triggerSourceKey,
+            triggerThresholdVolts,
         });
     });
     (result.pianorolls ?? []).forEach((pianoroll, i) => {

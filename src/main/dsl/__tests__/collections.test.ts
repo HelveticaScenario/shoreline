@@ -82,22 +82,123 @@ describe('chaining methods', () => {
         expect(pow.params).toMatchObject({ exponent: 2 });
     });
 
-    test('.scope() adds a scope entry', () => {
+    test('.scope() adds a scope entry with steady defaults (500 ms roll, [-5, 5])', () => {
         const patch = execPatch('out: $sine("C4").scope()');
         expect(findModules(patch, '$sine').length).toBe(1);
         expect(patch.scopes.length).toBeGreaterThan(0);
-        expect(patch.scopes[0].lanes).toBeDefined();
-        expect(patch.scopes[0].lanes.length).toBe(1);
-        expect(patch.scopes[0].lanes[0].lane).toBe(0);
+        const scope = patch.scopes[0] as (typeof patch.scopes)[number] & {
+            rangeExplicit?: boolean;
+        };
+        expect(scope.lanes).toBeDefined();
+        expect(scope.lanes.length).toBe(1);
+        expect(scope.lanes[0].lane).toBe(0);
+        expect(scope.msPerFrame).toBe(0);
+        expect(scope.timebaseDivision).toBeUndefined();
+        expect(scope.range).toEqual([-5, 5]);
+        expect(scope.rangeExplicit).toBeUndefined();
+        expect(scope.triggerThreshold).toBeUndefined();
+    });
+
+    test('.scope() explicit options pin individual axes cleanly', () => {
+        const firstScope = (code: string) =>
+            execPatch(code).scopes[0] as (typeof patchScopes)[number] & {
+                rangeExplicit?: boolean;
+            };
+        const patchScopes = execPatch('out: $sine("C4").scope()').scopes;
+
+        const pinnedRange = firstScope(
+            'out: $sine("C4").scope({ range: [-10, 10] })',
+        );
+        expect(pinnedRange.range).toEqual([-10, 10]);
+        expect(pinnedRange.rangeExplicit).toBe(true);
+        expect(pinnedRange.msPerFrame).toBe(0);
+        expect(pinnedRange.triggerThreshold).toBeUndefined();
+
+        const autoTrig = firstScope(
+            'out: $sine("C4").scope({ trigger: true })',
+        );
+        expect(autoTrig.triggerThreshold).toEqual([0, 'Trig']);
+
+        const pinnedTrig = firstScope(
+            'out: $sine("C4").scope({ trigger: 0.5 })',
+        );
+        expect(pinnedTrig.triggerThreshold).toEqual([500, 'Trig']);
+        expect(pinnedTrig.msPerFrame).toBe(0);
+        expect(pinnedTrig.rangeExplicit).toBeUndefined();
+
+        const singleTrig = firstScope(
+            'out: $sine("C4").scope({ trigger: "single" })',
+        );
+        expect(singleTrig.triggerThreshold).toEqual([0, 'Single']);
+
+        const singleThresh = firstScope(
+            'out: $sine("C4").scope({ trigger: ["single", 1.25] })',
+        );
+        expect(singleThresh.triggerThreshold).toEqual([1250, 'Single']);
+
+        const freeRun = firstScope(
+            'out: $sine("C4").scope({ trigger: false })',
+        );
+        expect(freeRun.triggerThreshold).toBeUndefined();
+        expect(freeRun.msPerFrame).toBe(0);
+        expect(freeRun.rangeExplicit).toBeUndefined();
+
+        const musical = firstScope(
+            'out: $sine("C4").scope({ timebase: "bar" })',
+        );
+        expect(musical.timebaseDivision).toBe('bar');
+        expect(musical.rangeExplicit).toBeUndefined();
+
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ timebase: "century" })'),
+        ).toThrow(/timebase/);
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ timebase: 0 })'),
+        ).toThrow(/timebase/);
+
+        const tall = execPatch('out: $sine("C4").scope({ height: 180 })')
+            .scopes[0] as { height?: number };
+        expect(tall.height).toBe(180);
+
+        const clamped = execPatch('out: $sine("C4").scope({ height: 12 })')
+            .scopes[0] as { height?: number };
+        expect(clamped.height).toBe(128);
+
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ height: -10 })'),
+        ).toThrow(/height/);
+    });
+
+    test('.scope() rejects options it does not take, naming the replacement', () => {
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ msPerFrame: 20 })'),
+        ).toThrow(/no `msPerFrame` option: use `timebase`/);
+        expect(() =>
+            execPatch('out: $sine("C4").scope({ triggerThreshold: 0 })'),
+        ).toThrow(/no `triggerThreshold` option: use `trigger`/);
+        expect(() =>
+            execPatch(
+                'out: $sine("C4").scope({ trigger: true, triggerWaitToRender: false })',
+            ),
+        ).toThrow(/no `triggerWaitToRender` option: a triggered scope/);
+        expect(() => execPatch('out: $sine("C4").scope({ zoom: 2 })')).toThrow(
+            /no `zoom` option: it takes timebase, range, trigger/,
+        );
+        expect(() =>
+            execPatch(
+                'out: $sine("C4").track({ gain: 1 }).scope({ msPerFrame: 20 })',
+            ),
+        ).toThrow(/no `msPerFrame` option/);
     });
 
     test('.scope() with config', () => {
         const patch = execPatch(
-            'out: $sine("C4").scope({ msPerFrame: 100, range: [-10, 10] })',
+            'out: $sine("C4").scope({ timebase: 100, range: [-10, 10] })',
         );
         expect(patch.scopes.length).toBeGreaterThan(0);
         const scope = patch.scopes[0];
         expect(scope.msPerFrame).toBe(100);
+        expect(scope.timebaseDivision).toBeUndefined();
         expect(scope.range).toEqual([-10, 10]);
         expect(scope.lanes.length).toBe(1);
     });
@@ -120,9 +221,47 @@ describe('chaining methods', () => {
         expect(execPatch('out: $sine("C4").scope()').scopes[0].split).toBe(
             undefined,
         );
+        expect(
+            execPatch(
+                'out: $stereo($sine("C4"), $sine("G4")).scope({ split: "stereo" })',
+            ).scopes[0].split,
+        ).toBe('stereo');
         expect(() =>
             execPatch('out: $sine("C4").scope({ split: "diagonal" })'),
         ).toThrow(/split/);
+    });
+
+    test('.scope() triggerSource resolves lane and stereo side specs and validates errors', () => {
+        const stereoL = execPatch(
+            'out: $stereo($sine("C3"), $sine("G3")).scope({ triggerSource: "L" })',
+        ).scopes[0];
+        expect(stereoL.triggerSource).toEqual(stereoL.lanes[0]);
+
+        const stereoR = execPatch(
+            'out: $stereo($sine("C3"), $sine("G3")).scope({ triggerSource: "R" })',
+        ).scopes[0];
+        expect(stereoR.triggerSource).toEqual(stereoR.lanes[1]);
+
+        const polyMono = execPatch(
+            'out: $sine(["C3", "E3", "G3"]).scope({ triggerSource: 2 })',
+        ).scopes[0];
+        expect(polyMono.triggerSource).toEqual(polyMono.lanes[2]);
+
+        const polyStereo = execPatch(
+            'out: $stereo($saw(["C3", "E3"]), $sine(["G3", "B3"])).scope({ split: "stereo", triggerSource: [1, "R"] })',
+        ).scopes[0];
+        expect(polyStereo.lanes).toHaveLength(4);
+        expect(polyStereo.triggerSource).toEqual(polyStereo.lanes[3]);
+
+        expect(() =>
+            execPatch('out: $sine("C3").scope({ triggerSource: "R" })'),
+        ).toThrow(/right channel|mono/i);
+        expect(() =>
+            execPatch('out: $sine(["C3", "E3"]).scope({ triggerSource: 3 })'),
+        ).toThrow(/out of range/);
+        expect(() =>
+            execPatch('out: $sine("C3").scope({ triggerSource: "X" })'),
+        ).toThrow(/triggerSource/);
     });
 
     test('.scope() on indexed output captures single lane', () => {

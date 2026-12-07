@@ -3,8 +3,7 @@ import type { VuMeterFrame } from '@modular/core';
 import type { TransportSnapshot } from '../../../shared/ipcTypes';
 import electronAPI from '../../electronAPI';
 import { fetchModuleStates } from '../moduleStates';
-import { scopeBufferKeyToString } from '../oscilloscope';
-import type { ScopeFrames } from '../scopeCanvases';
+import { type ScopeFrames, toScopeFrames } from '../scopeCanvases';
 import { setTransport, useTransportLinkEnabled } from '../transportStore';
 
 export interface EngineFrame {
@@ -87,10 +86,7 @@ export function useEngineFrames({
             if (!isLive()) {
                 return;
             }
-            const scopes: ScopeFrames = new Map();
-            for (const [bufferKey, data, stats] of scopeData) {
-                scopes.set(scopeBufferKeyToString(bufferKey), { data, stats });
-            }
+            const scopes = toScopeFrames(scopeData);
             setTransport(transport);
             deliver({
                 meters,

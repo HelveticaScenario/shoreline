@@ -1285,6 +1285,22 @@ registerIPCHandler('SYNTH_GET_CHANNELS', () => synth.channels());
 
 registerIPCHandler('SYNTH_GET_SCOPES', () => synth.getScopes());
 
+registerIPCHandler('SYNTH_UPDATE_SCOPE', (keys, update) => {
+    const timebase = update.timebase;
+    synth.updateScope(keys, {
+        clearTriggerSource: update.triggerSource === null ? true : undefined,
+        timebaseDivision: typeof timebase === 'string' ? timebase : undefined,
+        timebaseMs: typeof timebase === 'number' ? timebase : undefined,
+        triggerMode: update.triggerMode,
+        triggerSource: update.triggerSource ?? undefined,
+        triggerThreshold: update.triggerThreshold,
+    });
+});
+
+registerIPCHandler('SYNTH_AUTO_SCALE_SCOPE', (keys) =>
+    synth.autoScaleScope(keys),
+);
+
 registerIPCHandler('SYNTH_GET_VU_METERS', () => synth.getVuMeters());
 
 registerIPCHandler('SYNTH_GET_MODULE_STATES', () => synth.getModuleStates());

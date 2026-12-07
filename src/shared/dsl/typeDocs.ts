@@ -83,10 +83,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         methods: [
             {
                 name: 'scope',
-                signature:
-                    "scope(config?: { msPerFrame?: number; triggerThreshold?: number; triggerWaitToRender?: boolean; range?: [number, number]; split?: 'vertical' | 'horizontal' }): this",
+                signature: 'scope(config?: ScopeConfig): this',
                 description:
-                    "Add scope visualization for all outputs in the collection, overlaid on one scope. `split: 'vertical'` stacks one scope per lane; `split: 'horizontal'` fits them side by side.",
+                    "Add scope visualization for all outputs in the collection, overlaid on one scope. Timebase (500 ms by default, or `'bar'` for gates/triggers), voltage range (`[-5, 5]`, or `[0, 5]` for gates/triggers), and Roll/Trig mode stay steady until you change them or click Auto. Click `ROLL` / `TRIG` to toggle triggering (or pass `trigger: true`, a volt threshold, `'single'`, or `['single', volts]`); set `triggerSource` (e.g. `'L'`, `0`, or `[1, 'R']`) to align all traces to one trigger. `split: 'vertical'` stacks one scope per lane; `split: 'horizontal'` fits them side by side; `split: 'stereo'` places L/R sides side by side while stacking poly lanes vertically.",
                 example:
                     "mix: $c($saw('c3'), $sine('g3')).scope({ split: 'vertical' })",
             },

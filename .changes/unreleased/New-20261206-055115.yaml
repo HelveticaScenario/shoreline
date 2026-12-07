@@ -1,0 +1,3 @@
+kind: New
+body: 'Every scope has controls beside it: switch between ROLL and TRIG, drag the trigger level, pick the timebase and voltage range, or press Auto to fit them all to the signal. Each change is written into the `.scope(...)` call, so the patch keeps it the next time it runs.'
+time: 2026-12-06T05:51:15.846123-05:00

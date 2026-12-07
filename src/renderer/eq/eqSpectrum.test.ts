@@ -5,19 +5,25 @@ import { SpectrumAnalyzer, fft } from './eqSpectrum';
 const SR = 48000;
 const CAP = 1024;
 
-/** Simulates the engine scope ring: writes advance, newest at readOffset. */
+/** Simulates the engine scope snapshot: pre-ordered frame ending at newest sample. */
 class FakeScope {
-    ring = new Float32Array(CAP);
-    write = 0;
-    t = 0;
+    private ring = new Float32Array(CAP);
+    writtenSamples = 0;
     feed(n: number, f: (t: number) => number) {
         for (let i = 0; i < n; i++) {
-            this.ring[this.write] = f(this.t++);
-            this.write = (this.write + 1) % CAP;
+            this.ring[this.writtenSamples % CAP] = f(this.writtenSamples);
+            this.writtenSamples++;
         }
     }
-    get readOffset() {
-        return (this.write - 1 + CAP) % CAP;
+    snapshot(): Float32Array {
+        const out = new Float32Array(CAP);
+        const avail = Math.min(CAP, this.writtenSamples);
+        const start = this.writtenSamples - avail;
+        const pad = CAP - avail;
+        for (let i = 0; i < avail; i++) {
+            out[pad + i] = this.ring[(start + i) % CAP];
+        }
+        return out;
     }
 }
 
@@ -25,7 +31,8 @@ const tone = (t: number) => 5 * Math.sin((2 * Math.PI * 100 * t) / SR);
 
 /**
  * Pushes `polls` polls of the 100 Hz tone 16 ms apart, starting after `now`,
- * and returns the time of the last. 768 samples a poll never overrun the ring.
+ * and returns the time of the last. 768 samples a poll never overrun the
+ * 1024-sample window.
  */
 function feedPolls(
     an: SpectrumAnalyzer,
@@ -36,7 +43,7 @@ function feedPolls(
     for (let i = 0; i < polls; i++) {
         scope.feed(768, tone);
         now += 16;
-        an.push(scope.ring, scope.readOffset, now);
+        an.push(scope.snapshot(), scope.writtenSamples);
     }
     return now;
 }
@@ -74,17 +81,17 @@ describe('SpectrumAnalyzer', () => {
         expect(out[0]).toBeLessThan(out[1] - 20);
     });
 
-    it('restarts after a poll gap overruns the ring, never splicing across it', () => {
+    it('restarts after a poll gap overruns the frame, never splicing across it', () => {
         const an = new SpectrumAnalyzer();
         an.sampleRate = SR;
         const scope = new FakeScope();
         let now = feedPolls(an, scope, 12, 1000);
         an.compute(now);
         const before = Float64Array.from(an.binsDb);
-        // A stall: the scope keeps writing, phase-jumped, past the ring size.
+        // A stall: the scope keeps writing, phase-jumped, past the frame size.
         scope.feed(5000, (t) => 5 * Math.sin((2 * Math.PI * 100 * t) / SR + 2));
         now += 200;
-        an.push(scope.ring, scope.readOffset, now);
+        an.push(scope.snapshot(), scope.writtenSamples);
         an.compute(now);
         expect(Array.from(an.binsDb)).toEqual(Array.from(before));
         // Once a full continuous window arrives, it computes again.
@@ -99,7 +106,27 @@ describe('SpectrumAnalyzer', () => {
         const an = new SpectrumAnalyzer();
         const scope = new FakeScope();
         scope.feed(100, () => 1);
-        expect(an.push(scope.ring, scope.readOffset, 10)).toBe(true);
-        expect(an.push(scope.ring, scope.readOffset, 11)).toBe(false);
+        expect(an.push(scope.snapshot(), scope.writtenSamples)).toBe(true);
+        expect(an.push(scope.snapshot(), scope.writtenSamples)).toBe(false);
+    });
+
+    it('sanitizes NaN/Infinity samples without permanently poisoning binsDb', () => {
+        const an = new SpectrumAnalyzer();
+        const bad = new Float32Array(1024);
+        bad.fill(Number.NaN);
+        an.push(bad, 1024);
+        const good = new Float32Array(1024);
+        for (let step = 1; step <= 6; step++) {
+            for (let i = 0; i < good.length; i++) {
+                good[i] =
+                    5 * Math.sin((2 * Math.PI * 1000 * (step * 1024 + i)) / SR);
+            }
+            an.push(good, (step + 1) * 1024);
+            an.compute(step * 16);
+        }
+        const out = new Float64Array(1);
+        an.sample([1000], out);
+        expect(Number.isFinite(out[0])).toBe(true);
+        expect(out[0]).toBeGreaterThan(-5);
     });
 });
