@@ -1,3 +1,0 @@
-kind: New
-body: "New `$bars` turns a length in bars into a time that follows the tempo and time signature. Give it to a time such as a delay or an envelope's decay for tempo-synced lengths, or to a pitch or frequency input for one cycle every that many bars: `$sine($bars(1 / 2))` is an LFO that repeats every half bar. Its `_seconds` and `_freq` outputs are there by name too."
-time: 2026-12-06T06:01:05.626623-05:00

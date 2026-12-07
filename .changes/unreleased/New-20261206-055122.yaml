@@ -1,3 +1,0 @@
-kind: New
-body: '`.scope({ trigger: ''single'' })` captures one sweep at the next trigger and holds it until you re-arm it, and `trigger: [''single'', 1]` sets its level. `triggerSource` lines every lane of a scope up on one lane''s trigger: `.scope({ triggerSource: 0 })`, `''L''` or `''R''` for a side of a stereo signal, or `[1, ''R'']` for both.'
-time: 2026-12-06T05:51:22.335612-05:00
