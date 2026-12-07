@@ -193,6 +193,7 @@ export class ScopeControls {
                         result.rangeMin,
                         result.rangeMax,
                     ];
+                    state.autoRange = null;
                     this.views.setViewRange(viewKey, nextRange);
                     patch.range = nextRange;
                 }
@@ -239,7 +240,11 @@ export class ScopeControls {
         if (!state) {
             return;
         }
-        state.dragStartThreshold ??= state.triggerThreshold;
+        if (state.dragStartThreshold === null) {
+            // A drag supersedes every control still in flight, such as Auto.
+            state.controlGen++;
+            state.dragStartThreshold = state.triggerThreshold;
+        }
         state.triggerThreshold = volts;
         state.triggerThresholdOverride = volts;
         state.dragIpcQueuedVolts = volts;
@@ -257,13 +262,17 @@ export class ScopeControls {
         const bufferKeys = this.views.groupBufferKeys(viewKey);
         if (bufferKeys.length > 0) {
             const inFlight = state.dragIpc ?? Promise.resolve();
-            this.runControlIpc(viewKey, state, () =>
-                inFlight.then(() =>
-                    electronAPI.synthesizer.updateScope(bufferKeys, {
-                        triggerThreshold: volts,
-                    }),
-                ),
-            );
+            this.runControlIpc(viewKey, state, () => {
+                // A control issued while the drag request lands wins.
+                const gen = state.controlGen;
+                return inFlight.then(() =>
+                    state.controlGen === gen
+                        ? electronAPI.synthesizer.updateScope(bufferKeys, {
+                              triggerThreshold: volts,
+                          })
+                        : undefined,
+                );
+            });
         } else {
             state.triggerThresholdOverride = null;
         }
@@ -369,6 +378,7 @@ export class ScopeControls {
             return;
         }
         state.controlGen++;
+        state.autoRange = null;
         this.views.setViewRange(viewKey, range);
         this.target.redrawLast();
         this.views.writeConfig(viewKey, { range });

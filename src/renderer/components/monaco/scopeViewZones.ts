@@ -233,7 +233,7 @@ export function createScopeViewZones({
         }
     };
 
-    const resizeCanvases = (forcePianorollRedraw = false) => {
+    const resizeCanvases = () => {
         const nextDpr =
             typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
         scopeCanvasMap.forEach((canvas) => {
@@ -257,11 +257,7 @@ export function createScopeViewZones({
             }
             if (resized) {
                 scopeChromeOf(canvas)?.onResize?.();
-                // PianorollChrome observes its own grid for width changes; only
-                // force its redraw here on DPR transitions.
-                if (forcePianorollRedraw) {
-                    chromeOf(canvas)?.onResize?.();
-                }
+                chromeOf(canvas)?.onResize?.();
             }
         });
     };
@@ -289,7 +285,7 @@ export function createScopeViewZones({
     // ResizeObserver never fires. Watch the ratio directly; each media query
     // matches a single dpr, so re-arm a fresh one after every change.
     function onDprChange() {
-        resizeCanvases(true);
+        resizeCanvases();
         watchDpr();
     }
     function watchDpr() {

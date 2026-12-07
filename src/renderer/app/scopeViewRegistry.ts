@@ -5,8 +5,10 @@ import type { OscilloscopeView, ScopeView } from '../types/editor';
 import { drawOscilloscope, readScopeColors } from './oscilloscope';
 import type { ScopeChrome } from './scopeChrome';
 import {
+    GATE_DEFAULT_RANGE,
     type PaneRecord,
     type ScopeViewState,
+    type ScopeZoneHeight,
     createViewState,
     optimisticActiveMode,
     stateFollowsView,
@@ -57,10 +59,12 @@ export class ScopeViewRegistry {
         chrome: ScopeChrome;
         viewKey: string;
         laneKeys: string[];
+        zoneHeight?: ScopeZoneHeight;
     }): ScopeViewState {
         const entry = this.ensureEntry(pane.viewKey);
+        const { zoneHeight, ...paneFields } = pane;
         const record: PaneRecord = {
-            ...pane,
+            ...paneFields,
             lastBufferKeys: [],
             lastDraw: null,
         };
@@ -70,6 +74,17 @@ export class ScopeViewRegistry {
             entry.state = createViewState(entry.config);
         }
         pane.chrome.onResize = () => this.redrawPane(pane.key);
+        if (zoneHeight) {
+            zoneHeight.onCommit = (height) => {
+                const state = this.getState(pane.viewKey);
+                if (state) {
+                    state.height = height;
+                }
+            };
+            if (entry.state.height !== null) {
+                zoneHeight.apply(entry.state.height);
+            }
+        }
         return entry.state;
     }
 
@@ -181,6 +196,28 @@ export class ScopeViewRegistry {
             for (const rec of this.panesOf(viewKey)) {
                 rec.chrome.setRange(range);
             }
+        }
+    }
+
+    /**
+     * Settle `viewKey`'s unset range on the `gate` or `signal` default. A range
+     * already settled on the other default is replaced on every chrome.
+     */
+    settleDefaultRange(viewKey: string, autoRange: 'gate' | 'signal'): void {
+        const entry = this.entries.get(viewKey);
+        const state = entry?.state;
+        if (!state) {
+            return;
+        }
+        const resettle = state.autoRange !== null;
+        state.autoRange = autoRange;
+        if (autoRange === 'gate') {
+            this.setViewRange(viewKey, GATE_DEFAULT_RANGE, !resettle);
+        } else if (resettle) {
+            const range = entry.config?.range ?? [-5, 5];
+            this.setViewRange(viewKey, [range[0], range[1]]);
+        } else {
+            state.rangeSettled = true;
         }
     }
 

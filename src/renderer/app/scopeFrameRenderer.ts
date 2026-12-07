@@ -8,7 +8,6 @@ import {
 import type { ScopeFrames } from './scopeFrames';
 import type { ScopeViewRegistry } from './scopeViewRegistry';
 import {
-    GATE_DEFAULT_RANGE,
     type PaneRecord,
     mergeActiveMode,
     optimisticActiveMode,
@@ -158,8 +157,6 @@ export function drawScopeFrames(
         if (!state) {
             continue;
         }
-        state.isGateOrTrig = agg.allGateOrTrig;
-
         if (state.pendingControlOps === 0) {
             const observedMode: ScopeTriggerMode =
                 agg.activeMode === 'roll'
@@ -177,12 +174,14 @@ export function drawScopeFrames(
             }
         }
 
-        if (!state.rangeSettled) {
-            if (agg.allGateOrTrig) {
-                views.setViewRange(viewKey, GATE_DEFAULT_RANGE, true);
-            } else {
-                state.rangeSettled = true;
-            }
+        // An unset range follows whether the scope shows only gates and
+        // triggers, also when the lanes behind a reused id change kind.
+        const autoRange = agg.allGateOrTrig ? 'gate' : 'signal';
+        if (
+            !state.rangeSettled ||
+            (state.autoRange !== null && state.autoRange !== autoRange)
+        ) {
+            views.settleDefaultRange(viewKey, autoRange);
         }
     }
 

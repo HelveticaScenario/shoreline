@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { editor } from 'monaco-editor';
+import { chromeOf } from '../../app/pianoroll/pianorollChrome';
 import { createScopeViewZones } from './scopeViewZones';
 import type { ScopeSplit } from '@modular/core';
 import {
@@ -324,6 +325,57 @@ describe('createScopeViewZones', () => {
 
         emitLayout({ contentWidth: 500, verticalScrollbarWidth: 8 });
         expect(layout.style.width).toBe('592px');
+
+        handle.dispose();
+    });
+    test('a pianoroll redraws whenever its canvas backing store resizes', () => {
+        const observers: { callback: () => void; targets: unknown[] }[] = [];
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                targets: unknown[] = [];
+                constructor(callback: () => void) {
+                    observers.push({ callback, targets: this.targets });
+                }
+                observe(target: unknown) {
+                    this.targets.push(target);
+                }
+                unobserve() {}
+                disconnect() {}
+            },
+        );
+        const pianorollView: ScopeView = {
+            decorationIndex: 0,
+            file: 'buf',
+            key: 'pianoroll:0:$cycle-1',
+            pianoroll: {
+                color: 'single',
+                history: 4,
+                kind: 'pattern',
+                lanes: 2,
+                moduleId: '$cycle-1',
+                pattern: null,
+                range: null,
+                trace: false,
+            },
+        };
+        const { handle } = zonesFor(
+            [pianorollView],
+            [new FakeRange(2, 1, 2, 12)],
+        );
+        const zonesObserver = observers.at(-1)!;
+        const canvas = zonesObserver.targets[0] as HTMLCanvasElement & {
+            clientWidth: number;
+        };
+        const roll = chromeOf(canvas)!;
+        roll.onResize = vi.fn();
+
+        canvas.clientWidth = 400;
+        zonesObserver.callback();
+        expect(roll.onResize).toHaveBeenCalledOnce();
+
+        zonesObserver.callback();
+        expect(roll.onResize).toHaveBeenCalledOnce();
 
         handle.dispose();
     });

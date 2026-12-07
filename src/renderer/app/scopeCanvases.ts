@@ -7,6 +7,7 @@ import { drawScopeFrames } from './scopeFrameRenderer';
 import type { ScopeFrames } from './scopeFrames';
 import type { ScopeGroupBar } from './scopeGroupBar';
 import { ScopeViewRegistry } from './scopeViewRegistry';
+import type { ScopeZoneHeight } from './scopeViewState';
 
 export {
     type ScopeFrames,
@@ -27,6 +28,7 @@ export type ScopeCanvasRegistration =
           laneKeys: string[];
           chrome: ScopeChrome;
           groupBar: ScopeGroupBar | null;
+          zoneHeight: ScopeZoneHeight;
       };
 
 /**
@@ -107,13 +109,15 @@ export class ScopeCanvases {
             return;
         }
 
-        const { canvas, chrome, groupBar, laneKeys, viewKey } = registration;
+        const { canvas, chrome, groupBar, laneKeys, viewKey, zoneHeight } =
+            registration;
         const state = this.views.addPane({
             canvas,
             chrome,
             key,
             laneKeys,
             viewKey,
+            zoneHeight,
         });
         const newGroupBar =
             groupBar && state.groupBar !== groupBar ? groupBar : null;

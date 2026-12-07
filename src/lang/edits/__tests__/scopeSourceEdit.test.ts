@@ -401,6 +401,23 @@ describe('editScopeConfig: trigger', () => {
             "out: $sine('c4').scope()",
         );
 
+        // Comments around the config object survive removing its last prop
+        for (const src of [
+            "out: $sine('c4').scope(/* keep */ { trigger: true })",
+            "out: $sine('c4').scope({ trigger: true } /* keep */)",
+            "out: $sine('c4').scope({ trigger: true }, // keep\n)",
+        ]) {
+            const removed = editScopeConfig(
+                src,
+                offsetOf(src, 'scope'),
+                { trigger: false },
+                layout,
+            );
+            const after = applyEdit(src, removed!);
+            expect(after).toContain('keep');
+            expect(after).not.toContain('trigger');
+        }
+
         // Non-literal and shorthand properties are never silently deleted
         const dynamicTrig =
             "const t = true\nout: $sine('c4').scope({ trigger: t })";

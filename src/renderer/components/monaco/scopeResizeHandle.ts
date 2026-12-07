@@ -45,6 +45,8 @@ export function createScopeResizeHandle({
             }
             if (committed && moved) {
                 commitHeight(currentHeight());
+            } else if (!committed && moved) {
+                applyHeight(startHeight);
             }
         },
         onMove: (moveEvent) => {

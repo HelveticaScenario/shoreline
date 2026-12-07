@@ -10,7 +10,7 @@ import {
     type ScopeTriggerConfig,
     type ScopeTriggerSource,
 } from '../../shared/dsl/scopeConstants';
-import type { ShorelineNode } from '../ast';
+import { outerRange, type ShorelineNode } from '../ast';
 import {
     booleanLiteral,
     isRewritableLiteral,
@@ -183,7 +183,14 @@ function removeScopeProp(
         leftover.trim() === '' &&
         args?.elements.length === 1
     ) {
-        return { end: args.close, start: args.open, text: '' };
+        // Collapsing to `.scope()` drops everything between the parentheses,
+        // so it only happens when nothing but the config object is there.
+        const { end, start } = outerRange(config);
+        const outside =
+            source.slice(args.open, start) + source.slice(end, args.close);
+        if (/^[\s,]*$/.test(outside)) {
+            return { end: args.close, start: args.open, text: '' };
+        }
     }
     return { ...span, text: '' };
 }

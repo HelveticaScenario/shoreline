@@ -8,6 +8,7 @@ import { createPianorollChrome } from '../../app/pianoroll/pianorollChrome';
 import type { ScopeCanvasRegistration } from '../../app/scopeCanvases';
 import { ScopeChrome } from '../../app/scopeChrome';
 import { ScopeGroupBar } from '../../app/scopeGroupBar';
+import type { ScopeZoneHeight } from '../../app/scopeViewState';
 import { createScopeResizeHandle } from './scopeResizeHandle';
 import {
     scopePaneRows,
@@ -113,6 +114,10 @@ export function buildScopeZone(
     const rowGroups: RowGroup[] = [];
     const canvasKeys: string[] = [];
     const cleanups: (() => void)[] = [];
+    // Registered once the zone can resize, so a registration may apply the
+    // height its view keeps.
+    const registrations: [string, ScopeCanvasRegistration][] = [];
+    const zoneHeight: ScopeZoneHeight = { apply: () => {}, onCommit: null };
     const onWriteConfig = !view.pianoroll
         ? (patch: Parameters<ScopeConfigWriter>[1]) =>
               writer(view.decorationIndex, patch)
@@ -147,7 +152,7 @@ export function buildScopeZone(
                 );
                 rowParent.appendChild(rollChrome.root);
                 canvasKeys.push(spec.key);
-                ctx.registerCanvas(spec.key, { canvas, kind: 'pianoroll' });
+                registrations.push([spec.key, { canvas, kind: 'pianoroll' }]);
                 continue;
             }
 
@@ -172,14 +177,18 @@ export function buildScopeZone(
             rowParent.appendChild(scopeChrome.root);
             rowGroup.chromes.push(scopeChrome);
             canvasKeys.push(spec.key);
-            ctx.registerCanvas(spec.key, {
-                canvas,
-                chrome: scopeChrome,
-                groupBar,
-                kind: 'oscilloscope',
-                laneKeys: spec.laneKeys,
-                viewKey: view.key,
-            });
+            registrations.push([
+                spec.key,
+                {
+                    canvas,
+                    chrome: scopeChrome,
+                    groupBar,
+                    kind: 'oscilloscope',
+                    laneKeys: spec.laneKeys,
+                    viewKey: view.key,
+                    zoneHeight,
+                },
+            ]);
         }
     });
 
@@ -229,10 +238,14 @@ export function buildScopeZone(
             delegate.heightInPx = clamped;
             layoutSelf();
         };
+        zoneHeight.apply = applyHeight;
 
         const handle = createScopeResizeHandle({
             applyHeight,
-            commitHeight: (height) => writer(view.decorationIndex, { height }),
+            commitHeight: (height) => {
+                writer(view.decorationIndex, { height });
+                zoneHeight.onCommit?.(height);
+            },
             container,
             currentHeight: () => currentTotalHeight,
             defaultHeight: heights.defaultHeight,
@@ -241,6 +254,10 @@ export function buildScopeZone(
         });
         cleanups.push(handle.cancel);
         layout.appendChild(handle.element);
+    }
+
+    for (const [key, registration] of registrations) {
+        ctx.registerCanvas(key, registration);
     }
 
     return { canvasKeys, cleanups, delegate, layout };

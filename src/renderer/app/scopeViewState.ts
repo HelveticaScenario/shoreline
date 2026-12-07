@@ -40,7 +40,7 @@ export function stateFollowsView(
     view: OscilloscopeView,
 ): boolean {
     const range =
-        !view.rangeExplicit && state.rangeSettled && state.isGateOrTrig
+        !view.rangeExplicit && state.autoRange === 'gate'
             ? GATE_DEFAULT_RANGE
             : view.range;
     return (
@@ -50,8 +50,17 @@ export function stateFollowsView(
         state.timebaseOverride === (view.timebase ?? null) &&
         state.triggerMode === (view.triggerMode ?? 'roll') &&
         state.triggerThreshold === (view.triggerThresholdVolts ?? 0) &&
-        state.triggerSource === (view.triggerSourceKey ?? null)
+        state.triggerSource === (view.triggerSourceKey ?? null) &&
+        (state.height === null || state.height === view.height)
     );
+}
+
+/** A scope zone's height, shared by every pane of the zone. */
+export interface ScopeZoneHeight {
+    /** Resize the zone live, without touching the code. */
+    apply: (height: number) => void;
+    /** Called with each height the zone writes back to the code. */
+    onCommit: ((height: number) => void) | null;
 }
 
 export interface PaneLastDraw {
@@ -75,8 +84,14 @@ export interface ScopeViewState {
     range: [number, number];
     /** Whether the initial default range (e.g. [0, 5] for Gate/Trig) has settled. */
     rangeSettled: boolean;
-    /** Whether every lane of this scope is a Gate or Trig output. */
-    isGateOrTrig: boolean;
+    /**
+     * The default an unset range settled on: `gate` when every lane is a Gate
+     * or Trig output, `signal` otherwise. Null while unsettled and once the
+     * range is explicit or picked on the scope.
+     */
+    autoRange: 'gate' | 'signal' | null;
+    /** Zone height written back from the scope, preserved across tab switches. */
+    height: number | null;
     /** Explicit UI timebase override preserved across tab switches. */
     timebaseOverride: ScopeTimebase | null;
     /** Active trigger mode (`roll`, `trig`, or `single`). */
@@ -111,12 +126,13 @@ export function createViewState(
         ? [view.range[0], view.range[1]]
         : [-5, 5];
     return {
+        autoRange: null,
         controlGen: (prev?.controlGen ?? 0) + 1,
         dragIpc: null,
         dragIpcQueuedVolts: null,
         dragStartThreshold: null,
         groupBar: prev?.groupBar ?? null,
-        isGateOrTrig: prev?.isGateOrTrig ?? false,
+        height: null,
         lastGroupActiveMode: optimisticActiveMode(triggerMode),
         pendingControlOps: 0,
         range,
