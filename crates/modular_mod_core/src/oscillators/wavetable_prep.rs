@@ -23,7 +23,9 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
 use modular_runtime::patch::Patch;
-use modular_runtime::types::{CableSource, Connect, LaneExpansion, PreviousIds, WavData};
+use modular_runtime::types::{
+    CableSource, Connect, LaneExpansion, PreviousIds, SampleBuffer, WavData,
+};
 
 /// Fallback frame size used when the WAV has no detected frame size or one
 /// too short to hold a harmonic (under 4 samples).
@@ -47,6 +49,12 @@ const MIN_LEVEL_TABLE: usize = 2048;
 
 /// Width of each level's fade below its limit: a whole tone.
 const FADE_OCTAVES: f32 = 1.0 / 6.0;
+
+/// Harmonic `k` of a magnitude table starts at phase `MAGNITUDE_PHASE · k²`.
+/// Golden-ratio quadratic phases keep the peak low for saws, pulses and flat
+/// spectra alike, and depend on nothing but `k`, so every magnitude table puts
+/// each harmonic at the same phase.
+const MAGNITUDE_PHASE: f64 = std::f64::consts::PI * 1.236_067_977_499_79;
 
 /// The mipmap levels to read at a playback frequency: `level`, blended toward
 /// `level + 1` (silence past the last level) by `next_weight` in `[0, 1]`.
@@ -198,6 +206,60 @@ impl PreparedWavetable {
         }
     }
 
+    /// Prepare `wav` keeping only how loud each harmonic is in each frame:
+    /// every harmonic restarts at a fixed phase that depends only on its
+    /// number, so two magnitude tables blend their harmonics' levels, never
+    /// cancelling each other. The levels are kept exactly unless the new
+    /// phases would peak past ±1, when the whole table is scaled to fit.
+    ///
+    /// Main thread only — allocates and runs FFTs.
+    pub fn from_magnitudes(wav: &WavData, sample_rate: f32) -> Self {
+        let mut frame_size = wav.detected_frame_size.unwrap_or(DEFAULT_FRAME_SIZE);
+        if frame_size < 4 {
+            frame_size = DEFAULT_FRAME_SIZE;
+        }
+        let frame_count = wav.frame_count() / frame_size;
+        let mut channel = vec![0.0f32; frame_count * frame_size];
+        if wav.channel_count() > 0 && frame_count > 0 {
+            let mut planner = FftPlanner::<f32>::new();
+            let forward = planner.plan_fft_forward(frame_size);
+            let inverse = planner.plan_fft_inverse(frame_size);
+            let mut spectrum = vec![Complex::new(0.0, 0.0); frame_size];
+            let half = frame_size / 2;
+            let inv_n = 1.0 / frame_size as f32;
+            for (frame_idx, dest) in channel.chunks_exact_mut(frame_size).enumerate() {
+                let base = frame_idx * frame_size;
+                for (i, bin) in spectrum.iter_mut().enumerate() {
+                    *bin = Complex::new(wav.read(0, base + i), 0.0);
+                }
+                forward.process(&mut spectrum);
+                // DC keeps its sign; the Nyquist bin is dropped, as every
+                // mipmap level drops it.
+                spectrum[0] = Complex::new(spectrum[0].re, 0.0);
+                spectrum[half] = Complex::new(0.0, 0.0);
+                for k in 1..half {
+                    let phase = (MAGNITUDE_PHASE * (k * k) as f64) % std::f64::consts::TAU;
+                    let bin = Complex::from_polar(spectrum[k].norm(), phase as f32);
+                    spectrum[k] = bin;
+                    spectrum[frame_size - k] = bin.conj();
+                }
+                inverse.process(&mut spectrum);
+                for (out, bin) in dest.iter_mut().zip(&spectrum) {
+                    *out = bin.re * inv_n;
+                }
+            }
+            let peak = channel.iter().map(|s| s.abs()).fold(0.0, f32::max);
+            if peak > 1.0 {
+                channel.iter_mut().for_each(|s| *s /= peak);
+            }
+        }
+        let rephased = WavData::new(
+            SampleBuffer::from_samples(vec![channel], wav.sample_rate()),
+            Some(frame_size),
+        );
+        Self::from_wav_data(&rephased, sample_rate)
+    }
+
     /// Whether there is anything to read: at least one frame of nonzero size.
     pub fn is_playable(&self) -> bool {
         self.frame_count > 0 && self.frame_size > 0
@@ -251,6 +313,14 @@ impl PreparedWavetable {
         let s1 = s1a + (s1b - s1a) * phase_frac;
 
         s0 + (s1 - s0) * frame_frac
+    }
+
+    /// The frame `position` (0–5 V across the table) reads, blending between
+    /// neighbours.
+    #[inline]
+    pub fn frame_at(&self, position: f32) -> f32 {
+        let last = self.frame_count.saturating_sub(1) as f32;
+        position.clamp(0.0, 5.0) / 5.0 * last
     }
 
     /// Read at `mip`: level `mip.level`, blended toward the next level, or
@@ -311,7 +381,17 @@ static SHARED: Mutex<Vec<SharedEntry>> = Mutex::new(Vec::new());
 struct SharedEntry {
     wav: Weak<WavData>,
     sample_rate: f32,
+    kind: TableKind,
     table: Weak<PreparedWavetable>,
+}
+
+/// What a [`SharedWavetable`] keeps of its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableKind {
+    /// The waveforms as written ([`PreparedWavetable::from_wav_data`]).
+    Waveform,
+    /// Each harmonic's level alone ([`PreparedWavetable::from_magnitudes`]).
+    Magnitudes,
 }
 
 impl SharedWavetable {
@@ -320,22 +400,33 @@ impl SharedWavetable {
     /// update prepares every module afresh, and preparing a large table takes
     /// hundreds of milliseconds. Main thread only.
     pub fn of(wav: &Arc<WavData>, sample_rate: f32) -> Self {
+        Self::of_kind(wav, sample_rate, TableKind::Waveform)
+    }
+
+    /// [`SharedWavetable::of`], keeping what `kind` names of the file.
+    pub fn of_kind(wav: &Arc<WavData>, sample_rate: f32, kind: TableKind) -> Self {
         let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
         shared.retain(|e| e.wav.strong_count() > 0 && e.table.strong_count() > 0);
         // A live entry's allocation cannot be reused, so equal pointers mean
         // the same file data.
         let found = shared.iter().find_map(|e| {
-            (std::ptr::eq(e.wav.as_ptr(), Arc::as_ptr(wav)) && e.sample_rate == sample_rate)
+            (std::ptr::eq(e.wav.as_ptr(), Arc::as_ptr(wav))
+                && e.sample_rate == sample_rate
+                && e.kind == kind)
                 .then(|| e.table.upgrade())
                 .flatten()
         });
         if let Some(table) = found {
             return Self(table);
         }
-        let table = Arc::new(PreparedWavetable::from_wav_data(wav, sample_rate));
+        let table = Arc::new(match kind {
+            TableKind::Waveform => PreparedWavetable::from_wav_data(wav, sample_rate),
+            TableKind::Magnitudes => PreparedWavetable::from_magnitudes(wav, sample_rate),
+        });
         shared.push(SharedEntry {
             wav: Arc::downgrade(wav),
             sample_rate,
+            kind,
             table: Arc::downgrade(&table),
         });
         Self(table)
@@ -398,7 +489,6 @@ fn integer_log2(n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use modular_runtime::types::SampleBuffer;
     use std::f32::consts::TAU;
 
     fn make_sine_frame(size: usize, phase_offset: f32) -> Vec<f32> {

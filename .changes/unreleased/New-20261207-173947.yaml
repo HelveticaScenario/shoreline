@@ -1,0 +1,3 @@
+kind: New
+body: 'New experimental `$wavemorph` and `$waveblend` oscillators play two wavetable WAVs at once and `crossfade` between them: `$waveblend` mixes their waves, while `$wavemorph` morphs one table''s harmonic levels into the other''s without the hollow dip a plain mix can have midway.'
+time: 2026-12-07T17:39:47.346776559Z

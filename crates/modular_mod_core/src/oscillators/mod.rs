@@ -339,6 +339,9 @@ pub mod pulse;
 pub mod saw;
 pub mod sine;
 pub mod supersaw;
+mod wave_pair;
+pub mod waveblend;
+pub mod wavemorph;
 pub mod wavetable;
 pub mod wavetable_prep;
 
@@ -353,6 +356,8 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     supersaw::Supersaw::install_constructor(map);
     enosc::Enosc::install_constructor(map);
     wavetable::WavetableOsc::install_constructor(map);
+    wavemorph::Wavemorph::install_constructor(map);
+    waveblend::Waveblend::install_constructor(map);
 }
 
 pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer>) {
@@ -366,6 +371,8 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     supersaw::Supersaw::install_params_deserializer(map);
     enosc::Enosc::install_params_deserializer(map);
     wavetable::WavetableOsc::install_params_deserializer(map);
+    wavemorph::Wavemorph::install_params_deserializer(map);
+    waveblend::Waveblend::install_params_deserializer(map);
 }
 
 pub fn schemas() -> Vec<ModuleSchema> {
@@ -380,6 +387,8 @@ pub fn schemas() -> Vec<ModuleSchema> {
         supersaw::Supersaw::get_schema(),
         enosc::Enosc::get_schema(),
         wavetable::WavetableOsc::get_schema(),
+        wavemorph::Wavemorph::get_schema(),
+        waveblend::Waveblend::get_schema(),
     ]
 }
 

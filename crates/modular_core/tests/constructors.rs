@@ -116,6 +116,11 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$wavetable" => {
             json!({ "wav": { "type": "wav_ref", "path": "test", "channels": 1 }, "pitch": 0.0 })
         }
+        "$wavemorph" | "$waveblend" => json!({
+            "pitch": 0.0,
+            "wavA": { "type": "wav_ref", "path": "test", "channels": 1 },
+            "wavB": { "type": "wav_ref", "path": "test", "channels": 1 }
+        }),
         "$convolve" => {
             json!({ "input": 0.0, "ir": { "type": "wav_ref", "path": "test", "channels": 1 } })
         }
