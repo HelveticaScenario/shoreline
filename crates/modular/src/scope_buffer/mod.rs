@@ -209,4 +209,7 @@ pub(crate) struct ScopeBuffer {
     /// Push pass that last pushed this buffer, so a key shared by overlapping
     /// groups is pushed once per chunk.
     pub(crate) push_mark: u64,
+    /// Set while a membership install moves this buffer between memberships,
+    /// marking both the moved buffer and the empty one left in its place.
+    pub(crate) carried: bool,
 }

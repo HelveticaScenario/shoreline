@@ -73,7 +73,8 @@ fn continues_live(
 
 /// Install `update`'s scope membership into `live`, which the caller holds
 /// locked, and swap `update`'s stash into `stash`. Samples stashed against the
-/// outgoing membership land first. Displaced state stays in `update` for a
+/// outgoing membership land first, then those `update` stashed while it was
+/// pending, so `stash` is left empty. Displaced state stays in `update` for a
 /// main-thread drop (where its rings are recycled). Never allocates.
 pub(crate) fn install_scope_membership(
     update: &mut PatchUpdate,
@@ -104,6 +105,7 @@ pub(crate) fn install_scope_membership(
     }
     std::mem::swap(live, &mut update.scope_next);
     std::mem::swap(stash, &mut update.scope_stash_next);
+    stash.settle(&mut live.buffers, &live.groups);
 }
 
 /// Move each continuing live buffer into `update.scope_next.buffers` in place,
@@ -121,15 +123,19 @@ fn carry_buffers(update: &mut PatchUpdate, scopes: &mut HashMap<ScopeBufferKey, 
         } else {
             scopes
                 .iter_mut()
-                .find(|(k, b)| b.total_written > 0 && continues_live(k, key, &previous_ids))
+                .find(|(k, b)| !b.carried && continues_live(k, key, &previous_ids))
                 .map(|(_, b)| b)
         };
-        if let Some(live) = live {
+        if let Some(live) = live
+            && !live.carried
+        {
             std::mem::swap(buffer, live);
+            buffer.carried = true;
+            live.carried = true;
         }
     }
     for (key, buffer) in update.scope_next.buffers.iter_mut() {
-        if buffer.total_written > 0 {
+        if std::mem::take(&mut buffer.carried) {
             continue;
         }
         let prev_mod = previous_ids.previous(&key.module_id);
@@ -273,6 +279,65 @@ mod tests {
             .insert(key("sine-1", None), buffer(None));
         install(&mut update, &mut live);
         assert_eq!(live.buffers[&key("sine-1", None)].total_written, 0);
+    }
+
+    #[test]
+    fn an_install_lands_the_samples_stashed_while_it_was_pending() {
+        let mut live = ScopeState::default();
+        let mut update = PatchUpdate::default();
+        update
+            .scope_next
+            .buffers
+            .insert(key("osc", None), buffer(None));
+        update.scope_stash_next = ScopeStash::new(vec![key("osc", None)], 64);
+        let fill = |_: &ScopeBufferKey, dst: &mut [f32]| {
+            dst.fill(1.0);
+            true
+        };
+        update.scope_stash_next.stash(64, fill);
+
+        let mut stash = ScopeStash::default();
+        install_scope_membership(&mut update, true, &mut live, &mut stash);
+        assert_eq!(live.buffers[&key("osc", None)].total_written, 64);
+
+        // The stash is empty, so the next missed block stashes cleanly.
+        stash.stash(64, fill);
+        stash.settle(&mut live.buffers, &live.groups);
+        let buf = &live.buffers[&key("osc", None)];
+        assert_eq!(buf.total_written, 128);
+        assert_eq!(buf.continuous_start, 0);
+    }
+
+    #[test]
+    fn shifted_ids_carry_a_scope_s_controls_across_a_cleared_ring() {
+        // A frozen `SINGLE` shot switched to `ROLL` restarts its ring empty.
+        let single = Some((0, ScopeMode::Single));
+        let mut buf = buffer(single);
+        for n in 0..crate::scope_buffer::SCOPE_RING_CAPACITY + 4_800 {
+            let t = n as f32 / SR;
+            buf.push(4.0 * (std::f32::consts::TAU * 220.0 * t).sin());
+        }
+        assert!(buf.frozen);
+        let _ = buf.set_trigger_mode("roll");
+        let _ = buf.set_timebase_override(Some(40.0), None);
+        assert_eq!(buf.total_written, 0);
+        let mut live = ScopeState::default();
+        live.buffers.insert(key("sine-1", single), buf);
+
+        let mut update = PatchUpdate::default();
+        update.set_remaps(&[ModuleIdRemap {
+            from: "sine-1".into(),
+            to: "sine-2".into(),
+        }]);
+        update
+            .scope_next
+            .buffers
+            .insert(key("sine-2", single), buffer(single));
+        install(&mut update, &mut live);
+
+        let stats = live.buffers[&key("sine-2", single)].compute_stats();
+        assert_eq!(stats.active_mode, ScopeActiveMode::Roll);
+        assert!((stats.ms_per_frame - 40.0).abs() < 0.1);
     }
 
     /// A live `SINGLE` scope holding a shot taken at 0 V, its trigger line

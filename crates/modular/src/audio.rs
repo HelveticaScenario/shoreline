@@ -1839,6 +1839,8 @@ impl AudioState {
                 None => return Vec::new(),
             };
             if scopes.buffers.is_empty() {
+                drop(scopes);
+                mirrors.prune();
                 return Vec::new();
             }
             let plans = scopes
@@ -1885,6 +1887,29 @@ impl AudioState {
             )
     }
 
+    /// Align `keys`' followers to `master`, read under an earlier hold of the
+    /// scope lock, unless the audio thread has since installed a membership
+    /// that changed the group; that install sets the follower roles itself.
+    fn align_unless_regrouped(
+        scopes: &mut ScopeState,
+        keys: &[ScopeBufferKey],
+        master: Option<&ScopeBufferKey>,
+    ) {
+        let unchanged = match master {
+            Some(_) => scopes
+                .groups
+                .iter()
+                .any(|g| g.keys == keys && g.master_key() == master),
+            None => !scopes
+                .groups
+                .iter()
+                .any(|g| g.shares_key(keys) && g.master_key().is_some()),
+        };
+        if unchanged {
+            align_group_followers(keys, master, &mut scopes.buffers);
+        }
+    }
+
     /// Scan ring mirrors off-lock for every job, then apply the results and
     /// align followers under one brief lock.
     fn finish_trigger_scans(
@@ -1909,7 +1934,7 @@ impl AudioState {
                 buffer.finish_scan(job, found);
             }
         }
-        align_group_followers(keys, master, &mut scopes.buffers);
+        Self::align_unless_regrouped(&mut scopes, keys, master);
     }
 
     pub(crate) fn update_scope(&self, keys: &[ScopeBufferKey], update: &ScopeControlUpdate) {
@@ -1936,19 +1961,13 @@ impl AudioState {
                 Self::resolve_group_in_state(&scopes, keys)
             };
 
-            if source_changed {
-                for key in &group_keys {
-                    if let Some(buf) = scopes.buffers.get_mut(key) {
-                        buf.set_trigger_follower(master.as_ref().is_some_and(|mk| mk != key));
-                    }
-                }
-            }
-
             let mut jobs: Vec<(ScopeBufferKey, ScanJob)> = Vec::new();
             for key in &group_keys {
                 let Some(buf) = scopes.buffers.get_mut(key) else {
                     continue;
                 };
+                let promoted = source_changed
+                    && buf.set_trigger_follower(master.as_ref().is_some_and(|mk| mk != key));
                 let mut job: Option<ScanJob> = None;
                 let mut record = |next: Option<ScanJob>| {
                     if let Some(mut n) = next {
@@ -1973,7 +1992,7 @@ impl AudioState {
                     job = buf.set_trigger_mode(mode);
                 }
                 if source_changed && job.is_none() {
-                    job = buf.scan_job_for_role_change(master.is_none());
+                    job = buf.scan_job_for_role_change(master.is_none(), promoted);
                 }
                 if let Some(j) = job {
                     mirrors.sync(buf);
@@ -2014,7 +2033,7 @@ impl AudioState {
                 &mut mirrors,
             );
             if jobs.is_empty() {
-                align_group_followers(&group_keys, master.as_ref(), &mut scopes.buffers);
+                Self::align_unless_regrouped(&mut scopes, &group_keys, master.as_ref());
                 return result;
             }
             (result, jobs)
@@ -6269,6 +6288,60 @@ mod tests {
                 .buffers
                 .values()
                 .all(|s| s.completed_capture.is_none())
+        );
+    }
+
+    #[test]
+    fn a_follower_chosen_as_trigger_source_locks_on_its_own_crossing() {
+        let state = create_test_audio_state();
+        let [a, b] = [scope_key("osc"), scope_key("osc2")];
+        {
+            let mut scopes = state.scopes.lock();
+            for (key, phase) in [(&a, 0.0), (&b, std::f32::consts::FRAC_PI_2)] {
+                let mut buffer = ScopeBuffer::new_with_options(
+                    100,
+                    Some((0, ScopeMode::Trig)),
+                    None,
+                    OutputType::Cv,
+                    44_100.0,
+                );
+                for n in 0..20_000 {
+                    buffer.push(3.0 * (n as f32 * 0.03 + phase).sin());
+                }
+                scopes.buffers.insert(key.clone(), buffer);
+            }
+            scopes.groups.push(ScopeGroup {
+                keys: vec![a.clone(), b.clone()],
+                master_idx: None,
+            });
+        }
+        let lead = |source: &ScopeBufferKey| {
+            state.update_scope(
+                std::slice::from_ref(source),
+                &ScopeControlUpdate {
+                    trigger_source: Some(source.clone()),
+                    ..Default::default()
+                },
+            );
+        };
+
+        lead(&a);
+        lead(&b);
+        let scopes = state.scopes.lock();
+        let master = &scopes.buffers[&b];
+        let start = master
+            .completed_capture
+            .expect("the new master holds a capture")
+            .start_seq;
+        let at = |s: u64| master.ring[s as usize & (crate::scope_buffer::SCOPE_RING_CAPACITY - 1)];
+        assert!(
+            at(start - 1) <= 0.0 && at(start) > 0.0,
+            "the capture starts on the new master's own rising crossing"
+        );
+        assert_eq!(
+            scopes.buffers[&a].completed_capture.map(|c| c.start_seq),
+            Some(start),
+            "the former master follows the new one"
         );
     }
 

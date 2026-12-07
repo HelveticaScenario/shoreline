@@ -106,6 +106,7 @@ impl ScopeBuffer {
             musical_division,
             raw_full_rate: false,
             push_mark: 0,
+            carried: false,
         }
     }
 
@@ -113,8 +114,16 @@ impl ScopeBuffer {
         self.raw_full_rate = raw;
     }
 
-    pub(crate) fn set_trigger_follower(&mut self, is_follower: bool) {
+    /// Set whether this lane follows a group master. Returns whether a
+    /// follower became a lead lane, whose trigger then re-arms from high so it
+    /// fires only after the signal falls below the hysteresis band.
+    pub(crate) fn set_trigger_follower(&mut self, is_follower: bool) -> bool {
+        let promoted = self.is_trigger_follower && !is_follower;
         self.is_trigger_follower = is_follower;
+        if promoted {
+            self.trigger_high = true;
+        }
+        promoted
     }
 
     pub(super) fn clear_ring(&mut self) {

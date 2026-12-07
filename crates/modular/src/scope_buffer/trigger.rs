@@ -5,12 +5,24 @@ use super::{MIN_ACTIVE_SPAN, SCOPE_RING_CAPACITY, SCOPE_RING_MASK, ScopeBuffer, 
 use modular_core::types::{ScopeBufferKey, ScopeMode};
 use std::collections::HashMap;
 
-/// Active capture metadata read from a group's master lane to align followers.
+/// A capture located by its distance from the end of the ring it sits in, so
+/// a follower can place it at the same moment on its own ring.
 #[derive(Clone, Copy)]
-struct MasterCapture {
+struct CaptureAge {
     age_from_end: u64,
     offset: f32,
     valid_span: Option<u64>,
+}
+
+/// A group master's trigger state, read to align its followers.
+#[derive(Clone, Copy)]
+struct MasterCapture {
+    /// The held shot in `SINGLE`, or the latest valid capture in `TRIG`.
+    completed: Option<CaptureAge>,
+    /// The shot the master is still recording.
+    pending: Option<CaptureAge>,
+    /// The master's ring stopped when its held `SINGLE` shot filled it.
+    frozen: bool,
 }
 
 /// A trigger scan requested by a main-thread control: snapshot of the trigger
@@ -243,13 +255,19 @@ impl ScopeBuffer {
     }
 
     /// Return a scan job after a trigger-source change: a newly standalone
-    /// `TRIG` lane scans for its own crossing, while a newly chosen master only
-    /// scans if it does not already hold a valid capture.
-    pub(crate) fn scan_job_for_role_change(&mut self, is_standalone: bool) -> Option<ScanJob> {
+    /// `TRIG` lane, or one `promoted` from follower (whose capture was placed
+    /// from its former master's), scans for its own crossing, while a lane that
+    /// already led only scans if it does not hold a valid capture.
+    pub(crate) fn scan_job_for_role_change(
+        &mut self,
+        is_standalone: bool,
+        promoted: bool,
+    ) -> Option<ScanJob> {
         if self.trigger_mode != Some(ScopeMode::Trig) || self.is_trigger_follower {
             return None;
         }
         if is_standalone
+            || promoted
             || !self
                 .completed_capture
                 .is_some_and(|c| self.capture_valid(c))
@@ -260,61 +278,93 @@ impl ScopeBuffer {
         None
     }
 
-    /// Align this follower lane to a master's capture (or clear it when the
-    /// master has none).
+    /// Place a master's capture at the same moment on this lane's ring, if
+    /// this ring still holds that moment.
+    fn project(&self, c: CaptureAge) -> Option<TriggerCapture> {
+        (self.total_written >= c.age_from_end && c.age_from_end <= SCOPE_RING_CAPACITY as u64).then(
+            || {
+                let start_seq = self.total_written - c.age_from_end;
+                TriggerCapture {
+                    start_seq,
+                    offset: c.offset,
+                    valid_end: c
+                        .valid_span
+                        .map(|span| (start_seq + span).min(self.total_written)),
+                }
+            },
+        )
+    }
+
+    /// Align this follower lane to its master's captures, held and pending.
+    /// A stopped ring only shares the shot it froze on in lockstep with the
+    /// master; otherwise a follower beside a held or frozen master stays held
+    /// empty, since its samples are not from the master's moment.
     fn sync_follower_from_master(&mut self, master_info: Option<MasterCapture>) {
         self.is_trigger_follower = true;
         let Some(mode) = self.trigger_mode else {
             return;
         };
-        self.pending_trigger = None;
         let is_single = mode == ScopeMode::Single;
-        let projected = master_info.filter(|m| {
-            (!is_single || !self.frozen)
-                && self.total_written >= m.age_from_end
-                && m.age_from_end <= SCOPE_RING_CAPACITY as u64
-        });
-        if let Some(m) = projected {
-            if is_single {
-                self.single_armed = false;
-            }
-            let start_seq = self.total_written - m.age_from_end;
-            let valid_end = m
-                .valid_span
-                .map(|span| (start_seq + span).min(self.total_written));
-            self.completed_capture = Some(TriggerCapture {
-                start_seq,
-                offset: m.offset,
-                valid_end,
-            });
-            self.samples_since_capture = 0;
-        } else {
+        let Some(m) = master_info else {
+            // A rolling master shares no capture: re-arm and unfreeze.
+            self.pending_trigger = None;
             self.completed_capture = None;
             if is_single {
-                // Master is held while this follower was frozen on an unrelated
-                // capture -> stay held empty; master is armed -> re-arm & unfreeze.
-                self.single_armed = master_info.is_none();
-                if master_info.is_none() && self.frozen {
+                self.single_armed = true;
+                if self.frozen {
                     self.frozen = false;
                     self.clear_ring();
                 }
             }
+            return;
+        };
+        if self.frozen && m.frozen {
+            let lockstep = m.completed.and_then(|c| self.project(c)).is_some_and(|p| {
+                self.completed_capture
+                    .is_some_and(|own| own.start_seq == p.start_seq && own.offset == p.offset)
+            });
+            if lockstep {
+                return;
+            }
+        }
+        if self.frozen && !m.frozen && m.completed.is_none() {
+            // The master re-armed: start a clean ring beside it.
+            self.frozen = false;
+            self.clear_ring();
+        }
+        if self.frozen || m.frozen {
+            self.pending_trigger = None;
+            self.completed_capture = None;
+            if is_single {
+                self.single_armed = false;
+            }
+            return;
+        }
+        self.completed_capture = m.completed.and_then(|c| self.project(c));
+        self.pending_trigger = m.pending.and_then(|c| self.project(c));
+        if self.completed_capture.is_some() {
+            self.samples_since_capture = 0;
+        }
+        if is_single {
+            self.single_armed = m.completed.is_none();
         }
     }
 
-    /// Read this master lane's active capture for follower alignment.
+    /// Read this master lane's trigger state for follower alignment.
     fn latest_trigger_info(&self) -> Option<MasterCapture> {
-        let cap = match self.trigger_mode {
-            None => return None,
-            Some(ScopeMode::Single) => self.valid_held_single()?,
-            Some(ScopeMode::Trig) => self.completed_capture.filter(|&c| self.capture_valid(c))?,
+        let completed = match self.trigger_mode? {
+            ScopeMode::Single => self.valid_held_single(),
+            ScopeMode::Trig => self.completed_capture.filter(|&c| self.capture_valid(c)),
         };
-        let age_from_end = self.total_written.saturating_sub(cap.start_seq);
-        let valid_span = cap.valid_end.map(|end| end.saturating_sub(cap.start_seq));
-        Some(MasterCapture {
-            age_from_end,
+        let age = |cap: TriggerCapture| CaptureAge {
+            age_from_end: self.total_written.saturating_sub(cap.start_seq),
             offset: cap.offset,
-            valid_span,
+            valid_span: cap.valid_end.map(|end| end.saturating_sub(cap.start_seq)),
+        };
+        Some(MasterCapture {
+            completed: completed.map(age),
+            pending: self.pending_trigger.filter(|_| !self.frozen).map(age),
+            frozen: self.frozen,
         })
     }
 
