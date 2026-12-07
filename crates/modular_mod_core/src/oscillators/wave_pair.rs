@@ -13,7 +13,7 @@ use modular_runtime::types::{Wav, WavData};
 use crate::oscillators::wavetable_prep::{
     MipmapRead, PreparedWavetable, SharedWavetable, TableKind,
 };
-use crate::utils::voct_to_hz;
+use crate::utils::{sanitize, voct_to_hz};
 
 /// `wav` prepared as `kind` for an engine at `sample_rate`, or `None` when the
 /// file is not loaded. Main thread only.
@@ -107,6 +107,27 @@ impl PairLane {
             0.0
         };
         (from + (to - from) * mix) * 5.0
+    }
+}
+
+/// One block slot: each lane of `lanes` steps once into `out`, reading its
+/// lane of `pitch`, `crossfade` and `position`. Shared by the block paths so
+/// they render as `update` does, sample for sample.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_slot(
+    lanes: &mut [PairLane],
+    out: &mut [f32],
+    a: Option<&PreparedWavetable>,
+    b: Option<&PreparedWavetable>,
+    pitch: &[f32],
+    crossfade: &[f32],
+    position: &[f32],
+    inv_sr: f64,
+) {
+    for (lane, (out, state)) in out.iter_mut().zip(lanes.iter_mut()).enumerate() {
+        let sample = state.step(a, b, pitch[lane], crossfade[lane], position[lane], inv_sr);
+        *out = sanitize(sample);
     }
 }
 

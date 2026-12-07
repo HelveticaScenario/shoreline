@@ -46,7 +46,7 @@ pub(crate) fn poly_cable(module: &str, lanes: usize) -> Value {
 /// `src` (a `LANES`-wide saw) and `lfo` (a `LANES`-wide sine) feed
 /// `dut`, a `module_type` with `params`, and `reader` maps `dut` from its own
 /// range, so `dut` stores its bounds when it has any. The wav `table` holds
-/// [`wavetable`].
+/// [`wavetable`] and `table2` holds [`wavetable_b`].
 pub(crate) fn build(
     src_mode: ProcessingMode,
     dut_mode: ProcessingMode,
@@ -72,7 +72,7 @@ pub(crate) fn build(
                 ProcessingMode::Block,
             ),
         ],
-        [("table", wavetable())],
+        [("table", wavetable()), ("table2", wavetable_b())],
     )
 }
 
@@ -136,6 +136,24 @@ pub(crate) fn wavetable() -> Arc<WavData> {
             (0..SIZE).map(move |i| {
                 let phase = std::f32::consts::TAU * i as f32 / SIZE as f32;
                 (phase.sin() + (phase * (2 + frame) as f32).sin() * 0.3) * 0.7
+            })
+        })
+        .collect();
+    Arc::new(WavData::new(
+        SampleBuffer::from_samples(vec![samples], 48_000.0),
+        Some(SIZE),
+    ))
+}
+
+/// A 3-frame wavetable of 512-sample cycles, unlike [`wavetable`] in frame
+/// size, frame count and phase, for modules that pair two tables.
+pub(crate) fn wavetable_b() -> Arc<WavData> {
+    const SIZE: usize = 512;
+    let samples = (0..3)
+        .flat_map(|frame| {
+            (0..SIZE).map(move |i| {
+                let phase = std::f32::consts::TAU * i as f32 / SIZE as f32;
+                (phase.cos() * 0.5 + (phase * (3 + 2 * frame) as f32).cos() * 0.4) * 0.8
             })
         })
         .collect();

@@ -10,10 +10,11 @@
 use deserr::Deserr;
 use schemars::JsonSchema;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::oscillators::{
-    wave_pair::{PairLane, playable, prepare},
+    wave_pair::{PairLane, playable, prepare, render_slot},
     wavetable_prep::{SharedWavetable, TableKind},
 };
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
@@ -24,7 +25,7 @@ use modular_runtime::{
 };
 
 #[params]
-#[derive(Clone, Deserr, JsonSchema, Connect, LaneCount)]
+#[derive(Clone, Deserr, JsonSchema, Connect, LaneCount, BlockInputs)]
 #[serde(rename_all = "camelCase")]
 #[deserr(rename_all = camelCase)]
 #[deserr(deny_unknown_fields)]
@@ -106,6 +107,7 @@ const WAVEMORPH_DOCS: ModuleDocs = ModuleDocs {
     args(pitch, wavA, wavB, crossfade),
     has_prepare_resources,
     patch_update,
+    block,
     experimental,
 )]
 pub struct Wavemorph {
@@ -131,6 +133,37 @@ impl Wavemorph {
             );
             self.outputs.sample.set(lane, sample);
         }
+    }
+
+    fn process_block(
+        &mut self,
+        outputs: &mut WavemorphBlockOutputs,
+        range: Range<usize>,
+        sample_rate: f32,
+    ) -> Option<()> {
+        let p = &self.params;
+        let (a, b) = (playable(&p.prepared_a), playable(&p.prepared_b));
+        let lanes = self.lane_count();
+        let mut scratch = Default::default();
+        let WavemorphParamsBlockInputs {
+            pitch,
+            crossfade,
+            position,
+        } = p.block_inputs(range.clone(), lanes, &mut scratch)?;
+        let inv_sr = 1.0 / sample_rate as f64;
+        for i in range {
+            render_slot(
+                &mut self.lane_state,
+                outputs.sample.slot_mut(i),
+                a,
+                b,
+                pitch.row(i),
+                crossfade.row(i),
+                position.row(i),
+                inv_sr,
+            );
+        }
+        Some(())
     }
 
     fn prepare_resources_impl(

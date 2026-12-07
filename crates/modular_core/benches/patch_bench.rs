@@ -90,6 +90,7 @@ impl BenchPatch {
         patch.settle_connections(&mut settlement, sinks);
         patch.wav_data.insert("noise".into(), noise_wav());
         patch.wav_data.insert("table".into(), table_wav());
+        patch.wav_data.insert("table2".into(), table_wav_b());
         for module in patch.sampleables.values() {
             module.prepare_resources(&patch.wav_data);
         }
@@ -403,6 +404,24 @@ fn table_wav() -> Arc<WavData> {
     ))
 }
 
+/// A 16-frame wavetable of 1024-sample cycles, paired with [`table_wav`] by
+/// `$wavemorph`.
+fn table_wav_b() -> Arc<WavData> {
+    const SIZE: usize = 1024;
+    let samples = (0..16)
+        .flat_map(|frame| {
+            (0..SIZE).map(move |i| {
+                let phase = std::f32::consts::TAU * i as f32 / SIZE as f32;
+                (phase.cos() + (phase * (2 + frame) as f32).cos() * 0.5) * 0.5
+            })
+        })
+        .collect();
+    Arc::new(WavData::new(
+        SampleBuffer::from_samples(vec![samples], 48_000.0),
+        Some(SIZE),
+    ))
+}
+
 /// 4 `$grains` clouds (≈ 2.5, 10, 30 and 60 active grains per lane), each
 /// gated by its own slow pulse.
 fn grains(lanes: usize) -> BenchPatch {
@@ -506,6 +525,43 @@ fn wavetables(lanes: usize) -> BenchPatch {
         ));
     }
     BenchPatch::new(modules)
+}
+
+/// 8 `$wavemorph` oscillators between two tables: half at a fixed crossfade
+/// and position, half swept by an LFO.
+fn wavemorph_modules(lanes: usize) -> Vec<(String, &'static str, Value)> {
+    let mut modules = vec![(
+        "lfo".to_string(),
+        "$sine",
+        json!({ "freq": poly(-5.0, lanes) }),
+    )];
+    for i in 0..8 {
+        let swept = if i % 2 == 0 {
+            json!(2.0)
+        } else {
+            poly_cable("lfo", "output", lanes)
+        };
+        modules.push((
+            format!("wm{i}"),
+            "$wavemorph",
+            json!({
+                "wavA": { "type": "wav_ref", "path": "table", "channels": 1 },
+                "wavB": { "type": "wav_ref", "path": "table2", "channels": 1 },
+                "pitch": poly(i as f32 * 0.3 - 1.0, lanes),
+                "crossfade": swept,
+                "position": swept,
+            }),
+        ));
+    }
+    modules
+}
+
+fn wavemorphs(lanes: usize) -> BenchPatch {
+    BenchPatch::new(wavemorph_modules(lanes))
+}
+
+fn wavemorphs_sample(lanes: usize) -> BenchPatch {
+    BenchPatch::with_mode(wavemorph_modules(lanes), ProcessingMode::Sample)
 }
 
 /// 8 `$eq`s in series, 4 sections each: four at fixed settings, four with an
@@ -633,6 +689,8 @@ fn bench_patches(c: &mut Criterion) {
         ("granular_4", granular),
         ("clocked_delay_4", clocked_delays),
         ("wavetable_8", wavetables),
+        ("wavemorph_8", wavemorphs),
+        ("wavemorph_sample_8", wavemorphs_sample),
         ("eq_8", eqs),
         ("video_tap_16", video_taps),
         ("erratic_constant_32", erratic_constant),
