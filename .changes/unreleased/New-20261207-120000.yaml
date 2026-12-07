@@ -1,4 +1,4 @@
 kind: New
 body: |-
-    New experimental `$rotate` treats a stereo signal as a point, left as x and right as y, and turns it around `origin` (0, 0 unless set) by `angle`, where 5 is a full turn: `$rotate($stereo($saw('c3'), $saw('g3')), $saw('0.1hz').range(0, 5))` spins the stereo image.
+    New experimental `$rotate` treats a stereo signal as a point, left as x and right as y, and turns it around `origin` (0, 0 unless set) by `angle`, where 5 is a full clockwise turn: `$rotate($stereo($saw('c3'), $saw('g3')), $saw('0.1hz').range(0, 5))` spins the stereo image.
 time: 2026-12-07T12:00:00.000000+00:00

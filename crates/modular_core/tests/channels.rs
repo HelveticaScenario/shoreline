@@ -1290,7 +1290,7 @@ fn stereo_fold_reads_a_stereo_width_at_its_sides_average() {
 }
 
 #[test]
-fn rotate_turns_left_onto_right_in_a_quarter_turn() {
+fn rotate_turns_right_onto_left_in_a_quarter_turn() {
     let patch = build(&[
         ("l", "$signal", signal(json!(1.0))),
         ("r", "$signal", signal(json!(0.0))),
@@ -1306,7 +1306,7 @@ fn rotate_turns_left_onto_right_in_a_quarter_turn() {
         ),
     ])
     .unwrap();
-    assert_close(&step(&patch, "rot"), &[0.0, 1.0]);
+    assert_close(&step(&patch, "rot"), &[0.0, -1.0]);
 }
 
 #[test]

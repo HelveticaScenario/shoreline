@@ -19,7 +19,7 @@ struct RotateParams {
     #[input("the point to turn: left is x, right is y", type = audio)]
     input: PairSignal,
     #[input(
-        "how far to turn, counterclockwise: 0 not at all, 5 a full turn",
+        "how far to turn, clockwise: 0 not at all, 5 a full turn",
         type = control,
         control_range = (0.0, 5.0),
         fold,
@@ -86,12 +86,12 @@ struct RotateLane {
 }
 
 /// `point` turned around `origin` by `turns` of a full circle,
-/// counterclockwise with x to the right and y up.
+/// clockwise with x to the right and y up.
 #[inline]
 fn rotate([x, y]: [f32; 2], [ox, oy]: [f32; 2], turns: f32) -> [f32; 2] {
     let (sin, cos) = (turns * TAU).sin_cos();
     let (dx, dy) = (x - ox, y - oy);
-    [ox + dx * cos - dy * sin, oy + dx * sin + dy * cos]
+    [ox + dx * cos + dy * sin, oy - dx * sin + dy * cos]
 }
 
 impl Rotate {
@@ -136,9 +136,9 @@ mod tests {
     }
 
     #[test]
-    fn a_quarter_turn_moves_x_onto_y() {
-        assert!(close(rotate([1.0, 0.0], [0.0, 0.0], 0.25), [0.0, 1.0]));
-        assert!(close(rotate([0.0, 1.0], [0.0, 0.0], 0.25), [-1.0, 0.0]));
+    fn a_quarter_turn_moves_y_onto_x() {
+        assert!(close(rotate([1.0, 0.0], [0.0, 0.0], 0.25), [0.0, -1.0]));
+        assert!(close(rotate([0.0, 1.0], [0.0, 0.0], 0.25), [1.0, 0.0]));
     }
 
     #[test]
