@@ -82,6 +82,12 @@ export interface ElectronAPI {
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_CHANNELS]
         >;
         getScopes: Promisify<IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_SCOPES]>;
+        updateScope: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_UPDATE_SCOPE]
+        >;
+        autoScaleScope: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_AUTO_SCALE_SCOPE]
+        >;
         getVuMeters: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_VU_METERS]
         >;
@@ -363,6 +369,11 @@ const electronAPI: ElectronAPI = {
         getSampleRate: (...args) => invokeIPC('SYNTH_GET_SAMPLE_RATE', ...args),
 
         getScopes: (...args) => invokeIPC('SYNTH_GET_SCOPES', ...args),
+
+        updateScope: (...args) => invokeIPC('SYNTH_UPDATE_SCOPE', ...args),
+
+        autoScaleScope: (...args) =>
+            invokeIPC('SYNTH_AUTO_SCALE_SCOPE', ...args),
 
         getVuMeters: (...args) => invokeIPC('SYNTH_GET_VU_METERS', ...args),
 

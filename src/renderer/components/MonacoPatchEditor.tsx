@@ -5,6 +5,7 @@ import { codeStyleFromPrettier } from '@shoreline/lang';
 import { useTheme } from '../themes/ThemeContext';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
+import type { ScopeCanvasRegistration } from '../app/scopeCanvases';
 import type { ScopeView, VideoPreviewZone } from '../types/editor';
 import electronAPI from '../electronAPI';
 import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
@@ -38,7 +39,10 @@ export interface PatchEditorProps {
     scopeViews?: ScopeView[];
     /** Tracked decoration collection whose ranges correspond 1:1 with scopeViews. */
     scopeDecorations?: ModelRanges | null;
-    onRegisterScopeCanvas?: (key: string, canvas: HTMLCanvasElement) => void;
+    onRegisterScopeCanvas?: (
+        key: string,
+        registration: ScopeCanvasRegistration,
+    ) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
     runningBufferId?: string | null;
     /** `$v.preview` panels, anchored by `videoPreviewDecorations`. */
@@ -94,6 +98,7 @@ export function MonacoPatchEditor({
     // Before useBufferModels: a buffer's view zones are in place when its
     // view state is restored, so the restored scroll position counts them.
     useEditorViewZones({
+        codeStyle,
         currentFile,
         editor,
         monaco,

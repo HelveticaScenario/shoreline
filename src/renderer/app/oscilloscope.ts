@@ -1,22 +1,4 @@
-import type { ScopeBufferKey, ScopeLane, ScopeMode } from '@modular/core';
-
-export const scopeBufferKeyToString = (key: ScopeBufferKey): string => {
-    const trigger = key.triggerThreshold
-        ? `${key.triggerThreshold[0]}:${key.triggerThreshold[1]}`
-        : 'none';
-    return `:module:${key.moduleId}:${key.portName}:${key.lane}:${key.side ?? 0}:${key.msPerFrame}:${trigger}`;
-};
-
-export const scopeBufferKeyFromLane = (
-    lane: ScopeLane,
-    msPerFrame: number,
-    triggerThreshold?: [number, ScopeMode],
-): string => {
-    const trigger = triggerThreshold
-        ? `${triggerThreshold[0]}:${triggerThreshold[1]}`
-        : 'none';
-    return `:module:${lane.moduleId}:${lane.portName}:${lane.lane}:${lane.side ?? 0}:${msPerFrame}:${trigger}`;
-};
+import type { ScopeStats } from '@modular/core';
 
 export interface ScopeColors {
     bg: string;
@@ -28,32 +10,61 @@ export interface ScopeColors {
 export function readScopeColors(): ScopeColors {
     const styles = getComputedStyle(document.documentElement);
     return {
+        accent: styles.getPropertyValue('--accent-primary').trim() || '#4ec9b0',
         bg: styles.getPropertyValue('--bg-primary').trim() || '#0a0a0a',
         border: styles.getPropertyValue('--border-subtle').trim() || '#222222',
         muted: styles.getPropertyValue('--text-muted').trim() || '#555555',
-        accent: styles.getPropertyValue('--accent-primary').trim() || '#4ec9b0',
     };
+}
+
+/** Complementary tints for additional overlaid lanes (stereo R or poly voices). */
+const EXTRA_LANE_COLORS = [
+    '#f0a45d',
+    '#b48ead',
+    '#6cb6ff',
+    '#e06c75',
+    '#8fbcbb',
+    '#e5c07b',
+];
+
+const TRIGGER_LINE_COLOR = '#e5b567';
+
+/** Vertical padding (CSS px) shared between the canvas plot and the left HTML voltage gutter. */
+export const SCOPE_PLOT_PAD_Y_CSS = 6;
+
+/** Map a voltage `v` to its Y coordinate within `[padY .. height - padY]`. */
+export function voltageToPlotY(
+    volts: number,
+    minV: number,
+    maxV: number,
+    height: number,
+    padY = SCOPE_PLOT_PAD_Y_CSS,
+): number {
+    const plotH = Math.max(1, height - 2 * padY);
+    const span = Math.max(1e-6, maxV - minV);
+    return padY + plotH * (1 - (volts - minV) / span);
+}
+
+export interface ScopeTraceLane {
+    data: Float32Array;
+    stats: ScopeStats;
 }
 
 export interface ScopeDrawOptions {
     range: [number, number];
     colors: ScopeColors;
-    stats: {
-        min: number;
-        max: number;
-        peakToPeak: number;
-        readOffset: number[];
-        /** Per lane, in samples: see `ScopeStats.triggerOffset`. */
-        triggerOffset: number[];
-    };
+    triggerLevel?: number | null;
 }
 
-/** Narrower canvases (CSS px) drop the stats column, then the voltage legend, to keep room for the waveform. */
-const MIN_WIDTH_FOR_STATS = 360;
-const MIN_WIDTH_FOR_LEGEND = 160;
+function laneColor(laneIndex: number, accent: string): string {
+    if (laneIndex === 0) {
+        return accent;
+    }
+    return EXTRA_LANE_COLORS[(laneIndex - 1) % EXTRA_LANE_COLORS.length];
+}
 
 export const drawOscilloscope = (
-    lanes: Float32Array[],
+    lanes: ReadonlyArray<ScopeTraceLane>,
     canvas: HTMLCanvasElement,
     options: ScopeDrawOptions,
 ) => {
@@ -62,168 +73,212 @@ export const drawOscilloscope = (
         return;
     }
 
-    const { range = [-5, 5], stats, colors } = options;
+    const { range = [-5, 5], colors, triggerLevel } = options;
     const [minVoltage, maxVoltage] = range;
     const w = canvas.width;
     const h = canvas.height;
-
-    const bgColor = colors.bg;
-    const borderColor = colors.border;
-    const mutedColor = colors.muted;
-    const accentColor = colors.accent;
+    if (w <= 0 || h <= 0) {
+        return;
+    }
 
     // Semi-transparent fill so the video backdrop reads through.
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = bgColor;
+    ctx.fillStyle = colors.bg;
     ctx.globalAlpha = 0.65;
     ctx.fillRect(0, 0, w, h);
     ctx.globalAlpha = 1;
 
     const dpr = window.devicePixelRatio || 1;
-    const showLegend = w / dpr >= MIN_WIDTH_FOR_LEGEND;
-    const legendWidth = showLegend ? 40 * dpr : 0; // Reserve space for legend on left
-    const showStats = Boolean(stats) && w / dpr >= MIN_WIDTH_FOR_STATS;
-    const statsWidth = showStats ? 140 * dpr : 0; // Reserve space for stats on right
-    const waveformLeft = legendWidth;
-    const waveformWidth = w - legendWidth - statsWidth;
-    const waveformRight = waveformLeft + waveformWidth;
-    if (waveformWidth <= 0) {
-        return;
-    }
+    const padY = SCOPE_PLOT_PAD_Y_CSS * dpr;
+    const plotTop = padY;
+    const plotBottom = h - padY;
 
-    const voltageRange = maxVoltage - minVoltage;
-    const pixelsPerVolt = h / voltageRange;
-    const zeroY = h - (0 - minVoltage) * pixelsPerVolt;
+    const voltageToY = (v: number): number =>
+        voltageToPlotY(
+            Math.max(minVoltage, Math.min(maxVoltage, v)),
+            minVoltage,
+            maxVoltage,
+            h,
+            padY,
+        );
+    const zeroY = voltageToY(0);
 
     // Draw reference lines
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = colors.border;
+    ctx.lineWidth = Math.max(1, Math.round(dpr));
     ctx.setLineDash([]);
 
-    // Center line (0V) - solid (if 0V is within the range)
+    // 0V baseline (solid if within range)
     if (minVoltage <= 0 && maxVoltage >= 0) {
+        const y0 = Math.round(zeroY) + 0.5;
         ctx.beginPath();
-        ctx.moveTo(waveformLeft, zeroY);
-        ctx.lineTo(waveformRight, zeroY);
+        ctx.moveTo(0, y0);
+        ctx.lineTo(w, y0);
         ctx.stroke();
     }
 
     // +maxVoltage and minVoltage lines - dashed
     ctx.setLineDash([4 * dpr, 4 * dpr]);
-    const topY = 0;
-    const bottomY = h;
-
+    const yTop = Math.round(plotTop) + 0.5;
+    const yBot = Math.round(plotBottom) - 0.5;
     ctx.beginPath();
-    ctx.moveTo(waveformLeft, topY);
-    ctx.lineTo(waveformRight, topY);
+    ctx.moveTo(0, yTop);
+    ctx.lineTo(w, yTop);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(waveformLeft, bottomY);
-    ctx.lineTo(waveformRight, bottomY);
+    ctx.moveTo(0, yBot);
+    ctx.lineTo(w, yBot);
     ctx.stroke();
-
     ctx.setLineDash([]);
 
-    // Draw legend on left
-    ctx.fillStyle = mutedColor;
-    ctx.font = `${10 * dpr}px "Fira Code", monospace`;
-    ctx.textBaseline = 'middle';
-
-    if (showLegend) {
-        ctx.textAlign = 'right';
-        const legendX = legendWidth - 4 * dpr;
-        const textVerticalOffset = 10 * dpr;
-        ctx.fillText(
-            `${maxVoltage.toFixed(1)}v`,
-            legendX,
-            topY + textVerticalOffset,
-        );
-        if (minVoltage <= 0 && maxVoltage >= 0) {
-            ctx.fillText('0v', legendX, zeroY);
-        }
-        ctx.fillText(
-            `${minVoltage.toFixed(1)}v`,
-            legendX,
-            bottomY - textVerticalOffset,
-        );
-    }
-
-    // Draw stats on right
-    if (showStats) {
-        ctx.textAlign = 'left';
-        const statsX = waveformRight + 8 * dpr;
-        const lineHeight = 14 * dpr;
-
-        ctx.fillText(
-            `min: ${stats.min.toFixed(2)}v`,
-            statsX,
-            h / 2 - lineHeight,
-        );
-        ctx.fillText(`max: ${stats.max.toFixed(2)}v`, statsX, h / 2);
-        ctx.fillText(
-            `p-p: ${stats.peakToPeak.toFixed(2)}v`,
-            statsX,
-            h / 2 + lineHeight,
-        );
+    // Trigger level marker line
+    if (
+        triggerLevel !== undefined &&
+        triggerLevel !== null &&
+        Number.isFinite(triggerLevel) &&
+        triggerLevel >= minVoltage &&
+        triggerLevel <= maxVoltage
+    ) {
+        const trigY = voltageToY(triggerLevel);
+        ctx.save();
+        ctx.strokeStyle = TRIGGER_LINE_COLOR;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1 * dpr;
+        ctx.setLineDash([2 * dpr, 3 * dpr]);
+        ctx.beginPath();
+        ctx.moveTo(0, trigY);
+        ctx.lineTo(w, trigY);
+        ctx.stroke();
+        ctx.restore();
     }
 
     // Handle empty data
-    if (
-        !lanes ||
-        lanes.length === 0 ||
-        lanes.every((lane) => lane.length === 0)
-    ) {
-        ctx.fillStyle = mutedColor;
+    if (lanes.length === 0 || lanes.every((lane) => lane.data.length === 0)) {
+        ctx.fillStyle = colors.muted;
         ctx.font = `${13 * dpr}px "Fira Code", monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('~', waveformLeft + waveformWidth / 2, zeroY);
+        ctx.fillText('~', w / 2, zeroY);
         return;
     }
 
-    const windowSize = 1024;
-
-    // Draw all lanes (same color, overlaid)
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 1.5 * dpr;
-
-    // A trigger offset shifts the trace right by under one sample; clip so the
-    // last point never draws into the stats column.
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(waveformLeft, 0, waveformWidth, h);
-    ctx.clip();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
 
-    for (const [lane, data] of lanes.entries()) {
-        if (!data || data.length < 2) {
-            continue;
-        }
-
-        const sampleCount = Math.min(windowSize, data.length);
-        const stepX = waveformWidth / (windowSize - 1);
-        const offsetX = (stats.triggerOffset[lane] ?? 0) * stepX;
-
+    const strokeSeries = (
+        series: Float32Array,
+        start: number,
+        end: number,
+        offsetX: number,
+        stepX: number,
+    ) => {
         ctx.beginPath();
-
-        for (let i = 0; i < sampleCount; i++) {
-            const dataIndex = (i + stats.readOffset[lane]) % data.length;
-            const x = waveformLeft + offsetX + stepX * i;
-            const rawSample = data[dataIndex];
-            const clampedSample = Math.max(
-                minVoltage,
-                Math.min(maxVoltage, rawSample),
-            );
-            const y = h - (clampedSample - minVoltage) * pixelsPerVolt;
-
-            if (i === 0) {
+        let penDown = false;
+        for (let i = start; i < end; i++) {
+            const v = series[i];
+            if (!Number.isFinite(v)) {
+                penDown = false;
+                continue;
+            }
+            const x = offsetX + stepX * i;
+            const y = voltageToY(v);
+            if (!penDown) {
                 ctx.moveTo(x, y);
+                penDown = true;
             } else {
                 ctx.lineTo(x, y);
             }
         }
-
         ctx.stroke();
+    };
+
+    for (const [laneIndex, { data, stats }] of lanes.entries()) {
+        if (data.length < 2) {
+            continue;
+        }
+
+        const sampleCount = Math.max(
+            2,
+            Math.min(stats.displaySamples || 1024, data.length),
+        );
+        const validStart = Math.max(
+            0,
+            Math.min(sampleCount, stats.validStart ?? 0),
+        );
+        const validEnd = Math.max(
+            validStart,
+            Math.min(sampleCount, stats.validEnd ?? sampleCount),
+        );
+        if (validEnd - validStart < 2) {
+            continue;
+        }
+        const stepX = w / (sampleCount - 1);
+        const offsetX =
+            stats.activeMode === 'roll'
+                ? 0
+                : (stats.triggerOffset ?? 0) * stepX;
+
+        const color = laneColor(laneIndex, colors.accent);
+        const envMin = stats.envelopeMin;
+        const envMax = stats.envelopeMax;
+        const hasEnvelope =
+            Boolean(envMin) &&
+            Boolean(envMax) &&
+            envMin!.length === data.length &&
+            envMax!.length === data.length;
+
+        if (hasEnvelope) {
+            // Smooth min/max envelope band: fill the true peak-to-trough region
+            // and stroke the upper and lower contours cleanly.
+            ctx.save();
+            ctx.fillStyle = color;
+            ctx.globalAlpha = lanes.length > 1 ? 0.28 : 0.38;
+            ctx.beginPath();
+            let started = false;
+            for (let i = validStart; i < validEnd; i++) {
+                const v = envMax![i];
+                if (!Number.isFinite(v)) {
+                    continue;
+                }
+                const x = offsetX + stepX * i;
+                const y = voltageToY(v);
+                if (!started) {
+                    ctx.moveTo(x, y);
+                    started = true;
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            if (started) {
+                for (let i = validEnd - 1; i >= validStart; i--) {
+                    const v = envMin![i];
+                    if (!Number.isFinite(v)) {
+                        continue;
+                    }
+                    ctx.lineTo(offsetX + stepX * i, voltageToY(v));
+                }
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.restore();
+
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = lanes.length > 1 ? 0.85 : 0.95;
+            ctx.lineWidth = 1.25 * dpr;
+            strokeSeries(envMax!, validStart, validEnd, offsetX, stepX);
+            strokeSeries(envMin!, validStart, validEnd, offsetX, stepX);
+            ctx.restore();
+        } else {
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = lanes.length > 1 ? 0.88 : 1.0;
+            ctx.lineWidth = 1.5 * dpr;
+            strokeSeries(data, validStart, validEnd, offsetX, stepX);
+            ctx.restore();
+        }
     }
 
     ctx.restore();
