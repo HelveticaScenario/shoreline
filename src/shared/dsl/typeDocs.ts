@@ -228,7 +228,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     'Multi-output modules': {
         description:
             'A module with several outputs, such as a sequencer with a pitch, a gate and a trigger, can be used without naming one. ' +
-            'Each input takes the output that suits it: a trigger input takes the trigger, a gate input the gate, and everything else the main output. ' +
+            'Each input takes the output that suits it: a trigger input takes the trigger, a gate input the gate, a pitch or frequency input a V/Oct pitch output, and everything else the main output. ' +
+            'When a module has no output of the kind an input wants, a gate stands in for a trigger and a pitch for a plain voltage, and the other way round; failing that, the input takes the main output. ' +
             'The editor shows the output it picked beside the value; double-click that hint to write it into the code. ' +
             'Each output is also there by name behind an underscore, as in `seq._gate`; naming one yourself always uses that output, whatever the input. ' +
             'A pattern from `$` is such a module too: it is the sequencer that plays it.',
@@ -236,6 +237,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // pitch for the saw, triggers for the envelope',
             'const seq = $`c3 ~ g3 ~`\nmelody: $sine(seq).amp(seq.adsr())   // the gate opens the envelope',
             'const seq = $`c e g a`\nmelody: $sine(seq).amp($adsr(seq._gate)).amp(seq._velocity)   // named outputs are used as they are',
+            "pad: $saw('c3').lpf($sine($bars(1)).range('400hz', '2000hz'))   // the sine's frequency input takes `_freq`: one sweep a bar",
         ],
         name: 'Multi-output modules',
         seeAlso: ['Pattern', 'Collection', 'Signal'],

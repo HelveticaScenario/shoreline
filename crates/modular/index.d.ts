@@ -942,9 +942,10 @@ export interface OutputSchema {
 
 /**
  * What an output emits, named in `#[output(type = …)]`: a continuous
- * voltage, or a gate or trigger on the 0–5 V convention.
+ * voltage, a V/Oct pitch, or a gate or trigger on the 0–5 V convention.
  */
 export type OutputType =  'cv'|
+'pitch'|
 'gate'|
 'trig';
 
