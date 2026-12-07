@@ -5,7 +5,6 @@ use std::f32::consts::TAU;
 use deserr::Deserr;
 use schemars::JsonSchema;
 
-use modular_dsp_common::utils::sanitize;
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
 use modular_runtime::poly::{PairSignal, PolyOutput, PolySignal, PolySignalExt};
 use modular_runtime::reference_category::ReferenceCategory;
@@ -101,21 +100,22 @@ impl Rotate {
         let lanes = self.lane_count() / 2;
         for (lane, glides) in self.lane_state.iter_mut().enumerate().take(lanes) {
             // A stereo angle turns each lane by its sides' average.
-            let angle = 0.5 * (p.angle.get_value(lane * 2) + p.angle.get_value(lane * 2 + 1));
-            let angle = glides
-                .angle
-                .follow(angle, p.angle.glide_mark(lane * 2), sample_rate);
+            glides.angle.update_cyclic(
+                p.angle.folded(lane) / 5.0,
+                p.angle.glide_mark(lane * 2),
+                sample_rate,
+            );
             let origin = std::array::from_fn(|side| {
                 let at = lane * 2 + side;
                 glides.origin[side].follow(
-                    p.origin.value_or(at, 0.0),
+                    p.origin.value_or(at, RotateParams::ORIGIN_DEFAULT),
                     p.origin.glide_mark(at),
                     sample_rate,
                 )
             });
-            let [x, y] = rotate(p.input.get_pair(lane), origin, angle / 5.0);
-            self.outputs.sample.set(lane * 2, sanitize(x));
-            self.outputs.sample.set(lane * 2 + 1, sanitize(y));
+            let [x, y] = rotate(p.input.get_pair(lane), origin, *glides.angle);
+            self.outputs.sample.set(lane * 2, x);
+            self.outputs.sample.set(lane * 2 + 1, y);
         }
     }
 }

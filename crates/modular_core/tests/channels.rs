@@ -1290,23 +1290,23 @@ fn stereo_fold_reads_a_stereo_width_at_its_sides_average() {
 }
 
 #[test]
-fn rotate_turns_right_onto_left_in_a_quarter_turn() {
+fn rotate_turns_a_quarter_turn_clockwise() {
     let patch = build(&[
-        ("l", "$signal", signal(json!(1.0))),
-        ("r", "$signal", signal(json!(0.0))),
+        ("l", "$signal", signal(json!([1.0, 0.0]))),
+        ("r", "$signal", signal(json!([0.0, 1.0]))),
         (
             "st",
             "$stereo",
-            json!({ "left": cable("l", 0), "right": cable("r", 0) }),
+            json!({ "left": cables("l", 2), "right": cables("r", 2) }),
         ),
         (
             "rot",
             "$rotate",
-            json!({ "input": cable("st", 0), "angle": 1.25 }),
+            json!({ "input": cables("st", 2), "angle": 1.25 }),
         ),
     ])
     .unwrap();
-    assert_close(&step(&patch, "rot"), &[0.0, -1.0]);
+    assert_close(&step(&patch, "rot"), &[0.0, -1.0, 1.0, 0.0]);
 }
 
 #[test]
@@ -1323,9 +1323,10 @@ fn rotate_turns_a_mono_input_once_per_angle_lane() {
 
 #[test]
 fn rotate_turns_around_a_stereo_origin() {
+    // (2, 1) half-turned around an asymmetric origin (1, 3) lands at (0, 5).
     let patch = build(&[
         ("in", "$signal", signal(json!([2.0, 1.0]))),
-        ("o", "$signal", signal(json!(1.0))),
+        ("o", "$signal", signal(json!([1.0, 3.0]))),
         (
             "st",
             "$stereo",
@@ -1334,7 +1335,7 @@ fn rotate_turns_around_a_stereo_origin() {
         (
             "origin",
             "$stereo",
-            json!({ "left": cable("o", 0), "right": cable("o", 0) }),
+            json!({ "left": cable("o", 0), "right": cable("o", 1) }),
         ),
         (
             "rot",
@@ -1343,5 +1344,73 @@ fn rotate_turns_around_a_stereo_origin() {
         ),
     ])
     .unwrap();
-    assert_close(&step(&patch, "rot"), &[0.0, 1.0]);
+    assert_close(&step(&patch, "rot"), &[0.0, 5.0]);
+}
+
+#[test]
+fn rotate_reads_a_stereo_angle_at_its_sides_average() {
+    // Angles 0 on the left and 2.5 on the right average to 1.25 (quarter turn).
+    let patch = build(&[
+        ("l", "$signal", signal(json!(1.0))),
+        ("r", "$signal", signal(json!(0.0))),
+        (
+            "st",
+            "$stereo",
+            json!({ "left": cable("l", 0), "right": cable("r", 0) }),
+        ),
+        ("al", "$signal", signal(json!(0.0))),
+        ("ar", "$signal", signal(json!(2.5))),
+        (
+            "ang",
+            "$stereo",
+            json!({ "left": cable("al", 0), "right": cable("ar", 0) }),
+        ),
+        (
+            "rot",
+            "$rotate",
+            json!({ "input": cable("st", 0), "angle": cable("ang", 0) }),
+        ),
+    ])
+    .unwrap();
+    assert_close(&step(&patch, "rot"), &[0.0, -1.0]);
+}
+
+#[test]
+fn rotate_glides_an_edited_angle_the_short_way_round() {
+    let at_angle = |angle: f32| {
+        insert(&[
+            ("l", "$signal", signal(json!(1.0))),
+            ("r", "$signal", signal(json!(0.0))),
+            (
+                "st",
+                "$stereo",
+                json!({ "left": cable("l", 0), "right": cable("r", 0) }),
+            ),
+            (
+                "rot",
+                "$rotate",
+                json!({ "input": cable("st", 0), "angle": angle }),
+            ),
+        ])
+        .unwrap()
+        .0
+    };
+    let before = at_angle(4.9);
+    before.connect_all();
+    step(&before, "rot");
+
+    let after = at_angle(0.1);
+    swap(&before, &after);
+    // Crossing 4.9 -> 0.1 moves through 0, so x stays near +1 instead of swinging through -1.
+    let mut last = Vec::new();
+    for frame in 0..4800 {
+        last = step(&after, "rot");
+        assert!(
+            last[0] > 0.99,
+            "frame {frame}: x = {} swung the long way round",
+            last[0]
+        );
+    }
+    let (sin, cos) = (0.02 * std::f32::consts::TAU).sin_cos();
+    assert_close(&last, &[cos, -sin]);
 }
