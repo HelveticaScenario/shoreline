@@ -26,6 +26,8 @@ import type {
     Scope,
     ScopeBufferKey,
     Synthesizer,
+    TraceOptions,
+    TraceResult,
     TransportSnapshot,
 } from '@modular/core';
 import type { ScopeTimebase } from './dsl/scopeConstants';
@@ -300,6 +302,8 @@ export interface WorkspaceFolder {
 export interface FileContextMenuOptions {
     type: 'file' | 'directory' | 'untitled';
     path?: string;
+    /** Set for a workspace asset: which kind of media the file holds. */
+    assetKind?: AssetKind;
     bufferId?: string;
     isWorkspaceFile?: boolean;
     isOpenBuffer?: boolean;
@@ -345,7 +349,7 @@ export type ContextMenuOptions =
     FileContextMenuOptions | EditorContextMenuOptions;
 
 export type ContextMenuCommand =
-    'save' | 'rename' | 'delete' | 'editor' | 'docsExample';
+    'save' | 'rename' | 'delete' | 'editor' | 'docsExample' | 'trace';
 
 export interface ContextMenuAction {
     command: ContextMenuCommand;
@@ -440,6 +444,12 @@ export const IPC_CHANNELS = {
     FS_SHOW_INPUT_DIALOG: 'modular:fs:show-input-dialog',
     FS_WATCH_OPEN_FILES: 'modular:fs:watch-open-files',
     FS_ON_FILE_CHANGED: 'modular:fs:on-file-changed',
+
+    // Trace tool
+    TRACE_OPEN: 'modular:trace:open',
+    TRACE_RENDER: 'modular:trace:render',
+    TRACE_CLOSE: 'modular:trace:close',
+    TRACE_FRAME: 'modular:trace:frame',
 
     // UI operations
     SHOW_CONTEXT_MENU: 'ui:show-context-menu',
@@ -631,6 +641,27 @@ export interface IPCHandlers {
         title: string,
         defaultValue?: string,
     ) => string | null;
+
+    // Trace tool
+    /** Opens a picture of `width × height` RGBA pixels; returns its session id. */
+    [IPC_CHANNELS.TRACE_OPEN]: (
+        width: number,
+        height: number,
+        rgba: Uint8Array,
+    ) => number;
+    /** Resolves to null when a later render of the session starts. */
+    [IPC_CHANNELS.TRACE_RENDER]: (
+        id: number,
+        options: TraceOptions,
+    ) => Promise<TraceResult | null>;
+    [IPC_CHANNELS.TRACE_CLOSE]: (id: number) => void;
+    /** Traces one picture once, such as one frame of a video. */
+    [IPC_CHANNELS.TRACE_FRAME]: (
+        width: number,
+        height: number,
+        rgba: Uint8Array,
+        options: TraceOptions,
+    ) => Promise<TraceResult>;
 
     // UI operations
     [IPC_CHANNELS.SHOW_CONTEXT_MENU]: (options: ContextMenuOptions) => void;

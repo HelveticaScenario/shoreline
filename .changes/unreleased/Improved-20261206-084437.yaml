@@ -1,0 +1,3 @@
+kind: Improved
+body: '`$scopeXY` takes `fit`, matching `$v.video`: `''contain''` keeps the scope''s shape inside the frame, `''cover''` fills the frame and crops the overflow, and `''stretch''` (the default) fills it whatever its shape, as `$scopeXY($stereo($sine(''c3''), $sine(''g3'')), { fit: ''contain'' })` shows.'
+time: 2026-12-06T08:44:37.253919-05:00

@@ -583,6 +583,8 @@ const PER_SIDE: &[(&str, &[&str])] = &[
     ("$plate", &["input"]),
     ("$convolve", &["input"]),
     ("$hall", &["input"]),
+    ("$spectralWash", &["input"]),
+    ("$spectralEcho", &["input"]),
     ("$reverb", &["input"]),
     ("$mi.chorus", &["input"]),
     ("$supersaw", &["freq", "detune", "fm", "sync", "restart"]),

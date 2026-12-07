@@ -8,6 +8,7 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use modular_core::PORT_MAX_LANES;
 use modular_core::PatchGraph;
 use modular_core::dsp::schema;
+use modular_core::dsp::utilities::video_tap;
 use modular_core::dsp::utils::OUTPUT_FULL_SCALE_VOLTS;
 use modular_core::profiling::{ModuleProfileAccum, ModuleProfileCollection};
 
@@ -659,6 +660,7 @@ pub(crate) struct PatchSubmission {
     pub trigger: QueuedTrigger,
     pub update_id: u64,
     pub wav_data: HashMap<String, Arc<modular_core::types::WavData>>,
+    pub drawing_data: HashMap<String, Arc<modular_core::drawing::DrawingTable>>,
     pub transport_meta: Option<TransportMeta>,
     pub reset_clock: bool,
 }
@@ -2111,6 +2113,7 @@ impl AudioState {
             trigger,
             update_id,
             wav_data,
+            drawing_data,
             transport_meta,
             reset_clock,
         } = submission;
@@ -2434,6 +2437,7 @@ impl AudioState {
 
         // Populate wav_data from the cache snapshot
         update.new_patch.wav_data = wav_data;
+        update.new_patch.drawing_data = drawing_data;
 
         // Carry tempo/time-sig to apply time: the meter write and (when $setTempo
         // was called) the Link tempo push happen in apply_patch_update, atomically
@@ -3504,6 +3508,7 @@ where
                     // Either way, eager-fill ROOT_CLOCK under THIS callback's
                     // host-time anchor for the samples we will emit.
                     if audio_processor.block_pos >= block_size {
+                        video_tap::finish_video_block(block_size);
                         for module in audio_processor.patch.sampleables.values() {
                             module.start_block();
                         }
@@ -3529,6 +3534,7 @@ where
                         while written < num_frames {
                             // Cross internal block boundary mid-callback.
                             if audio_processor.block_pos >= block_size {
+                                video_tap::finish_video_block(block_size);
                                 for module in audio_processor.patch.sampleables.values() {
                                     module.start_block();
                                 }
@@ -6300,6 +6306,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6357,6 +6364,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6439,6 +6447,7 @@ mod tests {
             trigger,
             update_id,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6522,6 +6531,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6575,6 +6585,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6609,6 +6620,7 @@ mod tests {
                 trigger,
                 update_id,
                 wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
                 transport_meta: None,
                 reset_clock: false,
             });
@@ -6680,6 +6692,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 1,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6741,6 +6754,7 @@ mod tests {
             trigger: QueuedTrigger::NextBar,
             update_id: 2,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });
@@ -6775,6 +6789,7 @@ mod tests {
             trigger: QueuedTrigger::Immediate,
             update_id: 3,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             transport_meta: None,
             reset_clock: false,
         });

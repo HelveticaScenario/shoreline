@@ -6,6 +6,7 @@
 
 use crate::audio_in::AudioIn;
 use crate::bounds::Settled;
+use crate::drawing::DrawingTable;
 use crate::types::{
     CableSource, Message, MessageTag, ProcessingMode, ROOT_ID, ROOT_OUTPUT_PORT, Sampleable,
     SampleableMap, WavData,
@@ -18,6 +19,8 @@ use std::sync::Arc;
 pub struct Patch {
     pub sampleables: SampleableMap,
     pub wav_data: HashMap<String, Arc<WavData>>,
+    /// Traced drawings by path, which `Drawing` params connect to.
+    pub drawing_data: HashMap<String, Arc<DrawingTable>>,
     message_listeners: HashMap<MessageTag, Vec<String>>,
 }
 
@@ -199,6 +202,7 @@ impl Patch {
         let mut patch = Patch {
             sampleables,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             message_listeners: HashMap::new(),
         };
         patch.rebuild_message_listeners();

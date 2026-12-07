@@ -11,6 +11,8 @@ export const SL_TRACK_FN = '__sl_track';
 export const SL_MIXER_FN = '__sl_mixer';
 /** Names the type of an inline binding's value, keeping literal types. */
 export const SL_BIND_FN = '__sl_bind';
+/** Starts the name of each type lowered code expects a `:=` value to have. */
+export const SL_EXPECTED_TYPE = '__SlExpected';
 /** The type of the name of each kind of track, whatever a patch declares. */
 export const SL_TAP_TYPES = {
     bus: '__SlBusTap',
