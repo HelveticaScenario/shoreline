@@ -1,3 +1,0 @@
-kind: New
-body: '`.scope({ split: ''stereo'' })` draws the left and right of each lane side by side, one lane per row, and a split scope gathers its controls in one header above its panes. `height` sets a scope''s height in pixels, and dragging a scope''s bottom edge resizes it and writes the new `height` into the code.'
-time: 2026-12-06T05:51:16.424331-05:00
