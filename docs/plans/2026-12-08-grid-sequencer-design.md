@@ -86,6 +86,7 @@ $grid(steps?: string, options?: GridOptions): Collection
 interface GridOptions {
     lanes?: number;          // most notes sounding at once (1–16); default 1. Changes only by evaluating
     stepsPerCycle?: number;  // default 16: 16 steps make one cycle, 32 play over two, 8 loop twice per cycle
+    group?: string;          // $grids with the same group show as lanes of one page (§5.3)
 }
 ```
 
@@ -199,7 +200,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 ### 5.3 Other views
 
 - **Roll [R]** (Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` change the octave.
-- **Lanes [L]** (Circuit drums): the selected `$grid` and the ones after it in tab order, one per row (up to 6), 16 steps each, each with its own length. Write a kit's `$grid`s one after another to see them together.
+- **Lanes [L]** (Circuit drums): the selected `$grid` and every other `$grid` with the same `group` string, in call order, one per row (up to 6), 16 steps each, each with its own length. A `$grid` with no `group` shows alone. `group` is only a name the grid matches on: it has no tie to `$cGroup` and doesn't change the sound.
 - **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5. Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
 
     | Page | Bar rows (bottom → top) | Default |
@@ -252,7 +253,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ## 8. Experimental
 
-`$grid` ships experimental. Its param shape (`lanes`, `stepsPerCycle`), step notation and grid layout aren't settled, and scale mode is still to come. It's a module the DSL builds, so its docs entry in `src/shared/dsl/dslModuleDocs.ts` carries the flag: `FunctionDoc` gains `experimental`, passed through to the `ReferenceEntry` field the hover, completion and Docs panel already read. Changes to its API or sound after release are changelog kind `Breaking`, per the experimental rules, and it shows in `pnpm experimental:report`.
+`$grid` ships experimental. Its param shape (`lanes`, `stepsPerCycle`, `group`), step notation and grid layout aren't settled, and scale mode is still to come. It's a module the DSL builds, so its docs entry in `src/shared/dsl/dslModuleDocs.ts` carries the flag: `FunctionDoc` gains `experimental`, passed through to the `ReferenceEntry` field the hover, completion and Docs panel already read. Changes to its API or sound after release are changelog kind `Breaking`, per the experimental rules, and it shows in `pnpm experimental:report`.
 
 ## 9. Phases
 
