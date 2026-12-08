@@ -28,7 +28,7 @@ A control has no such gap:
 
 A grid has no text to show, so a `$grid` needs no label. Its module ID is enough, the same as a `$cycle`'s:
 
-- **Identity.** A `$grid`'s ID comes from its call order, the n-th `$grid` the patch calls. Evaluating carries state across with the similarity remap, as for any `$cycle`. The ID is what the grid attaches to and what `setModuleParam` targets.
+- **Identity.** A `$grid`'s ID comes from its call order, the n-th `$grid` the patch calls. Evaluating carries state across with the similarity remap, as for any `$cycle`. The ID is what a tab selects and what `setModuleParam` targets.
 - **Finding its literal.** Like `$cycle`, the factory records the steps argument's span (`__argument_spans`). The editor's highlighting already turns that span into a tracked range on the model (`moduleStateTracking.ts`), so the range follows edits made around it since the last evaluation. Write-back uses that same range, with no separate anchor.
 
 Because the steps are a plain literal argument, nothing in JavaScript sits between what the grid writes and what the engine plays.
@@ -95,59 +95,78 @@ Left out, since a grid has no honest way to draw them: `[a b]` subdivisions (use
 
 1. The main process (`src/main/grid/session.ts`) updates its step model and calls `synth.setModuleParam(moduleId, '$cycle', params)` at once. The sound changes without a round trip to the renderer.
 2. It sends `GRID_STEPS {moduleId, steps, options}` to the renderer.
-3. The renderer finds the steps literal through the module's tracked argument range (§1) in the **current** document, the way highlighting does. If the range no longer holds the module's last known steps (the literal was deleted or retyped since evaluation), it writes nothing and the grid shows the edit as engine-only until the next evaluation. It rewrites only the steps literal (and `options`, if a param page changed them) as one undo step per gesture, through the panel `EditGesture` path. Nothing else in the document changes or runs.
+3. The renderer finds the steps literal through the module's tracked argument range (§1) in the **current** document, the way highlighting does. It rewrites only the steps literal (and `options`, if a param page changed them) as one undo step per gesture, through the panel `EditGesture` path. Nothing else in the document changes or runs.
+4. If the range no longer holds the module's last known steps (the literal was deleted or retyped since evaluation), the renderer writes nothing. The edit stays engine-only until the next evaluation, and the grid flashes the tab (§5.1) to say so.
 
 A held gesture (hold a step and choose a pitch, set a length) is one undo step. Undo from the editor reverts the literal. The renderer then pushes the reverted steps through the same `setModuleParam` path, and the grid redraws from them, just as a slider jumps back after an undo.
 
 ### 4.2 Editing the literal by hand
 
-While a grid is attached to a `$grid`, its steps literal is read-only. A tracked decoration marks it, and the editor switches to read-only whenever a selection touches the literal (with `readOnlyMessage` "Played from the grid"). Format Document and other programmatic edits skip it. Without the lock, text typed but not yet evaluated would be silently overwritten by the next press.
+The steps literal of the `$grid` selected on the grid's tab row (§5.1) is read-only. The lock moves with the selection. A tracked decoration marks it, and the editor switches to read-only whenever a selection touches the literal (with `readOnlyMessage` "Played from the grid"). Format Document and other programmatic edits skip it. Without the lock, text typed but not yet evaluated would be silently overwritten by the next press.
 
-Detaching the grid (from its control row or the editor) unlocks the literal. Text edited by hand applies on the next evaluation like any other literal, and the grid re-reads the param on attach.
+Other `$grid` literals stay editable. If you edit one by hand and then select its tab before evaluating, step 4 of §4.1 keeps your typing: the grid plays the module but leaves the text alone until you evaluate. Releasing the grid (✕) unlocks every literal.
 
 ### 4.3 Patch evaluation
 
-The grid stays attached to the same ID, and the similarity remap hands the `$cycle` state over, so the sequencer keeps its position and voices. After the run the grid re-reads its steps from the patch. They match, since the literal is what the grid last wrote. If the patch no longer has that ID, the grid falls back to its picker.
+The same tab stays selected, and the similarity remap hands the `$cycle` state over, so the sequencer keeps its position and voices. After the run the grid re-reads its steps from the patch. They match, since the literal is what the grid last wrote. If the patch no longer has that ID, the selection moves to the nearest remaining tab. Tabs are added and removed as evaluation adds and removes `$grid` calls.
 
 ### 4.4 Lights
 
-The `$cycle` live state gains `step: u32` and `cycle: u32`: the step index and cycle count of the last query, written on the audio thread into the existing `Copy` highlight slot with no allocation. A narrow N-API getter, `getGridState(moduleIds) → Uint32Array`, gives main the playing step of every attached grid once per LED frame (≤ 60 fps). The cursor moves over rests and follows groove and swing exactly, because it comes from the engine rather than from a clock estimate.
+The `$cycle` live state gains `step: u32` and `cycle: u32`: the step index and cycle count of the last query, written on the audio thread into the existing `Copy` highlight slot with no allocation. A narrow N-API getter, `getGridState(moduleIds) → Uint32Array`, gives main the playing step of every `$grid` once per LED frame (≤ 60 fps): the selected one for its cursor, the others for their tab flashes. The cursor moves over rests and follows groove and swing exactly, because it comes from the engine rather than from a clock estimate.
 
 ---
 
 ## 5. On the grid (monome 128, 16×8)
 
-Row 7 holds the controls on every view:
+The bottom two rows are the same on every view: tabs on row 7 and controls on row 6. Like Circuit's and Push's track rows, they never change while you play.
 
 ```
-row 7:  [S][R][L][P] [◀][▶][−][+]  [c1][c2][c3][c4]  [⇧][↶][⌂][✕]
-         views         page  octave  cycle lens       shift undo picker detach
+rows 0–3  view area (steps, roll, lanes, params)
+rows 4–5  keyboard (Steps view) / more view area (other views)
+row 6:  [S][R][L][P] [◀][▶][−][+]  [c1][c2][c3][c4]  [⇧][↶][◎][✕]
+         views         page  octave  cycle lens       shift undo follow release
+row 7:  [$grid-0][$grid-1][$grid-2] …                  tabs, one per $grid in call order
 ```
 
-### 5.1 Picker (`⌂`)
+### 5.1 Tabs (row 7)
 
-One cell per `$grid` in the running patch, in call order. Cells of playing grids pulse; press one to attach to it. The attached call's line in the editor shows a "▦" badge, so you can see which code the grid is playing.
+One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. Tap a tab to control that `$grid`. The view area, keyboard and cycle lens switch to it at once, and the step being held, the current note and the recall memory are kept per tab, so switching back finds it as you left it.
+
+| Tab state | Varibright | Mono-bright |
+| --- | --- | --- |
+| Selected | 15 | on |
+| Not selected | 4 | off |
+| Not selected, flashes on each of its triggers | 4 → 9 | blink on trigger |
+| Write-back held off (§4.1 step 4) | selected tab blinks fast | blink fast |
+| No `$grid` at this position | 0 | off |
+
+The trigger flash shows which sequences are playing without leaving the one you're editing.
+
+- **More than 16 `$grid`s:** hold ⇧ and the tab row shows tabs 17–32 (and so on).
+- **Follow editor (◎):** while on, putting the editor cursor inside a `$grid(...)` call selects its tab. This is the only way the editor drives the grid; selecting a tab on the grid never moves the editor's cursor or scroll.
+- **Editor:** the selected `$grid`'s call shows a "▦" badge in the gutter, so you can see which code the grid is playing.
+- **Release (✕, hold 0.5 s):** no tab selected. Every literal unlocks and the grid shows only the tab row, still flashing on triggers.
 
 ### 5.2 Steps + Keys (default; Circuit / Push)
 
 - **Rows 0–3:** 64 steps, 16 per row.
-- **Rows 4–6:** keyboard, chromatic one octave per row, or degrees in key when `scale` is set.
-- **Tap a step:** toggle it. A new step takes the *current note*: the last key pressed, otherwise what this step held before it was turned off (remembered while attached), otherwise the nearest note to its left.
+- **Rows 4–5:** keyboard, chromatic one octave per row (two octaves, moved with `−`/`+`), or degrees in key when `scale` is set.
+- **Tap a step:** toggle it. A new step takes the *current note*: the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
 - **Hold step(s) + key(s):** set the pitch. Several keys make `[c3,e3,g3]`.
 - **Hold step + tap a later step:** set the length with `_` ties.
-- **Hold first step + tap the new last step:** set the sequence length. Steps dropped from the end are remembered while attached, and lengthening brings them back.
+- **Hold first step + tap the new last step:** set the sequence length. Steps dropped from the end are remembered for the session, and lengthening brings them back.
 
 ### 5.3 Other views
 
-- **Roll [R]** (Launchpad / Push melodic): rows 0–6 are pitches and columns are steps. Notes show with their ties. `−`/`+` change the octave.
-- **Lanes [L]** (Circuit drums): every `$grid` in a `group`, one per row, 16 steps each, each lane with its own length.
+- **Roll [R]** (Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` change the octave.
+- **Lanes [L]** (Circuit drums): the selected `$grid` and the others in its `group`, one per row (up to 6), 16 steps each, each lane with its own length. Tapping a lane's tab selects that lane for the keyboard and params.
 - **Params [P]** (kria-style pages): each column becomes a bar for one step parameter: ratchet (1–4), probability (8 levels), per-cycle count (`<…>` length).
 - **Cycle lens [c1–c4]:** shows and edits the steps of one cycle of `<…>` steps. It follows the playing cycle by default. Tap a cycle to pin it; Shift + a press on a plain step turns it into a per-cycle step.
 
 ### 5.4 Other sizes and devices
 
-- **16×16:** 128 steps on rows 0–7, keyboard on rows 8–14.
-- **8×8:** pages of 8 steps.
+- **16×16:** 128 steps on rows 0–7, keyboard on rows 8–13, controls on row 14, tabs on row 15.
+- **8×8:** 32 steps on rows 0–3 in pages, keyboard on rows 4–5, row 6 holds the controls in two layers behind ⇧, and row 7 holds 8 tabs (⇧ pages them).
 - Rendering produces cell *states* (playing, onset, tail, held, dim, hint). Each device maps them to its own palette: varibright levels 15/11/7/5/2, mono-bright blink patterns, and later RGB on Launchpad and Push over MIDI through the same `GridSurface` interface.
 
 ---
@@ -157,9 +176,9 @@ One cell per `$grid` in the running patch, in call order. Cells of playing grids
 - **`osc.ts`:** a minimal OSC 1.0 encoder and decoder, hand-written with no dependency.
 - **`serialosc.ts`:** discovery on UDP `127.0.0.1:12002` (`/serialosc/list`, `/serialosc/notify`), `/sys/prefix /shoreline`, `/sys/size`, keys from `/shoreline/grid/key`. LEDs go out as `/grid/led/level/map` per changed 8×8 quad.
 - **`surface.ts`:** the `GridSurface` interface (size, palette, control layout, keys in, states out).
-- **`session.ts`:** attachment, the step model, gestures → steps, the LED frame loop.
+- **`session.ts`:** the tabs and the selected `$grid`, a step model per tab, gestures → steps, the LED frame loop.
 - **Settings:** "Grid controllers" shows the serialosc state.
-- **IPC:** `GRID_DEVICES`, `GRID_ATTACH`/`GRID_DETACH {moduleId}`, `GRID_STEPS` (main → renderer). Main already knows every `$grid` from the applied patch graph, so the picker needs nothing from the renderer.
+- **IPC:** `GRID_DEVICES`, `GRID_SELECTED {moduleId | null}` (main → renderer: moves the lock and the badge), `GRID_STEPS` (main → renderer), `GRID_FOLLOW_CURSOR {moduleId}` (renderer → main, while ◎ is on). Main already knows every `$grid` from the applied patch graph, so the tabs need nothing from the renderer.
 
 ---
 
@@ -186,8 +205,8 @@ It's offered only when the result is the same pattern: same haps over the patter
 - **Session (TS, pure):** every gesture's output passes the subset check. Toggling on and off returns the same string, and the user's line breaks, rest style and accidentals survive.
 - **Live write path (TS):** with an edit elsewhere in the document not yet evaluated, a press changes only the steps literal and `setModuleParam`, and the patch isn't run. Undo reverts the literal and the engine.
 - **Convert:** every literal in docs, examples and fixtures either converts to identical haps or is refused with a reason. The number converted is reported (`pnpm grid:coverage`).
-- **e2e:** a fake serialosc (UDP in the test) drives presses against the app with `MODULAR_BACKGROUND_LAUNCH=1` and checks the literal, the lock, the picker and the LED frames.
-- **Rust live state:** `step`/`cycle` lock-step tests, and the alloc audit (`pnpm build-native-alloc`) with a grid attached.
+- **e2e:** a fake serialosc (UDP in the test) drives presses against the app with `MODULAR_BACKGROUND_LAUNCH=1` and checks the literal, the lock, tab switching and the LED frames.
+- **Rust live state:** `step`/`cycle` lock-step tests, and the alloc audit (`pnpm build-native-alloc`) with a grid connected.
 
 ---
 
@@ -203,7 +222,7 @@ It's offered only when the result is the same pattern: same haps over the patter
 ## 10. Phases
 
 1. Step notation in Rust (`Steps` pattern source, subset check), the `$grid` factory, and the live write path driven from a test surface.
-2. Literal lock, the serialosc driver, Steps + Keys view, picker, `step`/`cycle` live state.
+2. Literal lock, the serialosc driver, Steps + Keys view, tab row, `step`/`cycle` live state.
 3. Roll, Lanes, Params, cycle lens, 8×8 and 16×16 layouts.
 4. "Convert to $grid".
 5. Launchpad and Push over MIDI.
