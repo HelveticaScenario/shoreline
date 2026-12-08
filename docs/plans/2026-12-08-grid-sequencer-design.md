@@ -82,7 +82,6 @@ A `` $`…` `` literal becomes a JavaScript pattern object, which `const`s, `.tr
 
 ```ts
 $grid(steps?: string, options?: GridOptions): Collection
-$grid(options: GridOptions): Collection
 
 interface GridOptions {
     lanes?: number;          // most notes sounding at once (1–16); default 1. Changes only by evaluating
@@ -92,7 +91,7 @@ interface GridOptions {
 ```
 
 - **Returns signals, not a pattern:** `$grid` returns the `$cycle`'s outputs (pitch, `_gate`, `_trig`, `_velocity`, …), so signal chaining works as normal. Pattern methods (`.trans`, `.fast`, `.struct`) aren't available. Each would rebuild the pattern in JavaScript and cut the live link.
-- **Empty:** `$grid()`, `` $grid(``) `` and `$grid({ lanes: 2 })` are all valid and play nothing. The grid shows them as one empty page of `stepsPerCycle` steps.
+- **Empty:** `$grid()` and `` $grid(``) `` are valid and play nothing; options with no steps yet take an empty string, `` $grid(``, { lanes: 2 }) ``. The grid shows them as one empty page of `stepsPerCycle` steps.
 - **Literals only:** `steps`, if present, is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
 - **`lanes`:** defaults to 1 and sets the `$cycle`'s `lanes` param explicitly, so it isn't worked out from the pattern. It decides how many voices, and so output lanes, the sequencer has. Lane count is patch structure, so it changes only when the patch is evaluated, never from the grid.
 - **A string needing more lanes than set is an error.** At evaluation, Rust's `$cycle` param validator checks a `Steps` payload's polyphony from its baked haps, the same sweep `seq_derive_lane_count` does. That covers every cycle of `<…>` steps, and counts a chord symbol's tones (`c3:M7` needs 4). If any step sounds more notes than `lanes`, the patch is refused with an error on that step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". Ties and ratchets never overlap a step's notes with another step's, so the count is per step. The grid never writes such a string (§5.2), so the error only ever comes from text typed by hand or a lowered `lanes`.
@@ -142,7 +141,7 @@ The steps are written in a strict subset of mini-notation: one space-separated s
 
 1. **Engine:** the grid session (`src/main/grid/session.ts`, main process) updates its step model, parses the new string, and calls `synth.setModuleParam(moduleId, '$cycle', params)`. That rebuilds the module and swaps it in with `transfer_state_from`, the same path a module takes in an immediate patch update. So a step change is heard exactly as an immediate update changing that pattern would be: notes, voices and position carry over, and new steps play from the next query. A test (§7) holds the two paths to the same output.
 2. **Text:** it sends `GRID_STEPS {moduleId, text}` to the renderer.
-3. **Renderer:** it overwrites the steps argument's tracked range with `text`, whatever the range holds now. If there's no steps argument, it inserts one at the start of the call's argument list: `$grid()` → ``$grid(`c3 ~ …`)``, and `$grid({ lanes: 2 })` → ``$grid(`c3 ~ …`, { lanes: 2 })``. One gesture (a tap, or a held step with its keys) is one undo step, through the panel `EditGesture` path. Nothing else in the document changes or runs.
+3. **Renderer:** it overwrites the steps argument's tracked range with `text`, whatever the range holds now. If the call has no arguments, it inserts the string: `$grid()` → ``$grid(`c3 ~ …`)``. One gesture (a tap, or a held step with its keys) is one undo step, through the panel `EditGesture` path. Nothing else in the document changes or runs.
 4. **Range gone:** if the call has been deleted since evaluation, there's nothing to write into. The press still changes the engine until the next evaluation.
 
 Text typed by hand in a `$grid` string applies on the next evaluation, like any literal. The next press overwrites it.
@@ -247,7 +246,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **Write path (TS):**
     - With an edit elsewhere in the document not yet evaluated, a press changes only the steps string and the engine, and the patch isn't run.
     - A string edited by hand is overwritten.
-    - `$grid()` and `$grid({ … })` gain a string.
+    - `$grid()` gains a string, and an empty string is filled.
     - Undo reverts both the string and the engine.
 - **e2e:** a fake serialosc (UDP in the test) drives presses against the app with `MODULAR_BACKGROUND_LAUNCH=1`, and checks the string, tab switching and the LED frames.
 - **Rust live state:** `step`/`cycle` lock-step tests, and the alloc audit (`pnpm build-native-alloc`) with a grid connected.
