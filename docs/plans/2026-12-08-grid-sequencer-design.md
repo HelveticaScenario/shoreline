@@ -89,6 +89,8 @@ hats:  $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity)
 - **Simultaneous hits:** hits on different lanes overlap freely (`[bd,ch]`). A hit on a lane that's still sounding retriggers that lane.
 - **Everything else stays mini-notation:** velocity (`sd'70`), ratchets (`ch*2`), probability (`ch?`), alternation (`<bd sd>`), euclid (`bd(3,8)`), `{…}` and `!` all work as in any pattern.
 
+**`.kit()` with no arguments** uses the default kit, the same list `$grid` plays in kit mode (`GRID_KIT`, §C.2): `bd sd ch oh cp rs lt ht`, in that lane order. So `` $`bd ~ sd ~`.kit() `` and a kit `$grid` agree on what `bd` is and which lane it's on.
+
 **`symbols`** is an array of string literals (`['bd', 'sd', 'ch']`). An array, rather than a comma-separated string, is what lets TypeScript read the names cheaply for `.k` (B.4). Each symbol is a letter followed by letters or digits (so `.k.<symbol>` is a valid member name), the symbols are unique, and there are 1–16 of them. Anything else is an error on the argument.
 
 ## B.2 Parsing and resolving symbols
@@ -129,8 +131,12 @@ hats:  $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity)
 type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };
 type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };
 
+/** Generated from GRID_KIT, so runtime and declarations share one list. */
+type DefaultKit = 'bd' | 'sd' | 'ch' | 'oh' | 'cp' | 'rs' | 'lt' | 'ht';
+
 interface Pattern {
-  kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;
+  kit(): KitPattern<DefaultKit>;
+  kit<const S extends readonly (DefaultKit | (string & {}))[]>(symbols: S): KitPattern<S[number]>;
 }
 interface KitPattern<K extends string> extends PatternModule {
   readonly k: KitLanes<K>;
@@ -147,6 +153,7 @@ interface KitPattern<K extends string> extends PatternModule {
 ```
 
 - **Literal names for free:** the `const` type parameter infers `['bd', 'sd']` as a readonly tuple of literals, so `S[number]` is `'bd' | 'sd'`, with no template-literal parsing of strings.
+- **The default kit:** `.kit()` returns `KitPattern<DefaultKit>`, a fixed union, so `.k.` completes the eight default names exactly as it completes an explicit list's. The element type `DefaultKit | (string & {})` also makes typing `.kit(['` suggest the default names while accepting any other symbol.
 - **`.k` only on kits:** it's declared only on `KitPattern` and `KitOutputs`, so `.k` doesn't autocomplete on a plain pattern, and `.scale` doesn't autocomplete on a kit.
 - **Each lane is an ordinary `CycleOutputs`:** member completion, hover, signature help and the contextual-default hints (`‹._gate›`, which come from runtime resolution records, not types) all work on `.k.bd` unchanged.
 - **Cost:** one small mapped type over a union of at most 16 literals, so checking and lowering stay effectively as fast as today. A test (B.5) holds that.
@@ -159,7 +166,8 @@ interface KitPattern<K extends string> extends PatternModule {
 - **Runtime outputs:** `seq.k.bd`, `seq[0]` and `seq.slice(0, 1)` all keep every output and resolve `$perc(...)` to the gate, recorded as contextual-default hints.
 - **Types (`chainTypes.test.ts`, LSP harness):**
     - `.k.bd._trig` type-checks, an unknown symbol is an error, and `.k` is absent on non-kits.
-    - Completion on `.k.` lists the symbols.
+    - Completion on `.k.` lists the symbols, and lists the default kit after `.kit()`.
+    - Completion inside `.kit(['` suggests the default names.
     - `.fast(2).k` keeps the symbols, and `$cycle(kit)` has `.k`.
     - Checking a patch with a 16-symbol kit adds no measurable time over the same patch without it.
 - **Changelog (`New`):** "Drum patterns: `` $`bd ~ sd ~`.kit(['bd', 'sd']) `` plays each named hit on its own lane, read by position (`drums[0]`) or by name (`drums.k.bd._trig`)."
@@ -185,7 +193,7 @@ $grid(steps?: string, options?: {
 }): Collection
 ```
 
-- **The result:** the `$cycle`'s outputs. In kit mode the declarations type it `KitOutputs<GridKit>`, through an overload on `mode: 'kit'`, so `kit.k.ch._trig` and `kit[2]` work as in Part B.
+- **The result:** the `$cycle`'s outputs. In kit mode the declarations type it `KitOutputs<DefaultKit>` (Part B), through an overload on `mode: 'kit'`, so `kit.k.ch._trig` and `kit[2]` work as in Part B.
 - **Modes:** `mode` decides what the steps mean and how the grid's step editor looks (§5.2, §5.3). It changes the lane count, so, like `lanes`, it changes only by evaluating, never from the grid.
 - **Kit mode** plays the standard grid kit, in this lane order:
 
@@ -194,7 +202,7 @@ $grid(steps?: string, options?: {
     | Symbol | `bd` | `sd` | `ch` | `oh` | `cp` | `rs` | `lt` | `ht` |
     | Hit | bass drum | snare | closed hat | open hat | clap | rim shot | low tom | high tom |
 
-    These match `$tr808` and `$tr909` voices. The kit is `GRID_KIT` in `src/shared/grid/kit.ts`, so the factory, the session and the type declarations share one list. `lanes` is an error in kit mode, because the kit fixes the count at 8.
+    These match `$tr808` and `$tr909` voices. The kit is `GRID_KIT` in `src/shared/grid/kit.ts`, so the factory, the session, the type declarations and `.kit()` with no arguments (Part B) share one list. It lands in PR 2, with `.kit()`. `lanes` is an error in kit mode, because the kit fixes the count at 8.
 - **Empty:** `$grid()` and `` $grid(``) `` are valid and play nothing. Options with no steps yet take an empty string: `` $grid(``, { mode: 'kit' }) ``.
 - **Literals only:** `steps` is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
 - **Too many notes:** in note mode, a string that sounds more notes at once than `lanes` is refused at evaluation by Rust's `$cycle` param validator. It sweeps the baked haps as `seq_derive_lane_count` does, across every cycle of `<…>` steps, counting a chord symbol's tones (`c3:M7` needs 4). The error is on the step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". The grid never writes such a string, so it only comes from text typed by hand or a lowered `lanes`.
