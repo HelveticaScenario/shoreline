@@ -205,7 +205,7 @@ $grid(steps?: string, options?: {
     These match `$tr808` and `$tr909` voices. The kit is `GRID_KIT` in `src/shared/grid/kit.ts`, so the factory, the session, the type declarations and `.kit()` with no arguments (Part B) share one list. It lands in PR 2, with `.kit()`. `lanes` is an error in kit mode, because the kit fixes the count at 8.
 - **Empty:** `$grid()` and `` $grid(``) `` are valid and play nothing. Options with no steps yet take an empty string: `` $grid(``, { mode: 'kit' }) ``.
 - **Literals only:** `steps` is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
-- **Too many notes:** in note mode, a string that sounds more notes at once than `lanes` is refused at evaluation by Rust's `$cycle` param validator. It sweeps the baked haps as `seq_derive_lane_count` does, across every cycle of `<…>` steps, counting a chord symbol's tones (`c3:M7` needs 4). The error is on the step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". The grid never writes such a string, so it only comes from text typed by hand or a lowered `lanes`.
+- **Too many notes:** in note mode, a string that sounds more notes at once than `lanes` is refused at evaluation by Rust's `$cycle` param validator. It sweeps the baked haps as `seq_derive_lane_count` does, across every pass of `<…>` steps, counting a chord symbol's tones (`c3:M7` needs 4). The error is on the step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". The grid never writes such a string, so it only comes from text typed by hand or a lowered `lanes`.
 
 **Engine.** `$grid` is a `$cycle` whose pattern is a `Steps` payload:
 
@@ -222,11 +222,13 @@ pub struct StepPatternPayload {
 }
 ```
 
-Parsing stays TS-side (`src/main/dsl/miniNotation`): at evaluation in the factory, and live in the grid session in main. Rust lowers the steps as `{…}%steps_per_cycle` (below), with the kit routing of Part B in kit mode. Because the payload carries `source` and `all_spans`, the editor's playing-step highlight works on `$grid` strings with no extra code.
+Parsing stays TS-side (`src/main/dsl/miniNotation`): at evaluation in the factory, and live in the grid session in main. Rust lowers the steps as `<…>*steps_per_cycle` (below), with the kit routing of Part B in kit mode. Because the payload carries `source` and `all_spans`, the editor's playing-step highlight works on `$grid` strings with no extra code.
 
 ## 3. Step notation
 
-The steps are written in a strict subset of mini-notation. **A step string at `stepsPerCycle` N plays exactly as the mini-notation `{steps}%N`:** a polymeter stepping N steps per cycle. Each voice loops at its own length, the way kria and Circuit give each lane its own length.
+The steps are written in a strict subset of mini-notation. **A step string at `stepsPerCycle` N plays exactly as the mini-notation `<steps>*N`:** each step lasts 1/N of a cycle, and each comma voice (a kit lane) loops at its own length, the way kria and Circuit give each lane its own length. (`{steps}%N` gives the same haps for everything step notation allows, but `<…>*N` doesn't depend on `{…}` staying in the language.)
+
+**A `<…>` step advances once per pass of its lane, not once per cycle.** In `<c3 <e3 g3> ~>*16`, the 3-step loop plays `e3` on its first pass, `g3` on its second, and so on, five times a cycle. That's how Elektron's trig conditions count too (per loop of the pattern), and it matches per-cycle alternation only when the lane is exactly `stepsPerCycle` long.
 
 ### 3.1 Note mode
 
@@ -242,7 +244,7 @@ One voice: one space-separated step per grid column.
 | `s'80` | velocity (Part A) | onset brightness; Params page |
 | `s*2`, `s*3`, `s*4` | ratchet | Params page |
 | `s?`, `s?0.25` | probability | dim / flicker; Params page |
-| `<s s …>` | the step per cycle: `<c3 ~>` plays every other cycle | per-cycle step; cycle lens |
+| `<s s …>` | the step per pass: `<c3 ~>` plays every other pass of the lane | per-pass step; pass lens |
 
 Numbers typed by hand (`0`, `60`) play as `$cycle` plays them, and the grid shows them at that pitch. The grid itself writes notes.
 
@@ -297,8 +299,8 @@ The bottom two rows are the same on every view: controls on row 6 and tabs on ro
 
 ```
 rows 0–5  step editor (note: steps + keyboard; kit: lanes) or Roll / Params
-row 6:  [E][R][P][ ] [◀][▶][−][+]  [c1][c2][c3][c4]  [⇧][↶][ ][ ]
-         views          page  oct/lanes  cycle lens    shift undo
+row 6:  [E][R][P][ ] [◀][▶][−][+]  [p1][p2][p3][p4]  [⇧][↶][ ][ ]
+         views          page  oct/lanes  pass lens     shift undo
 row 7:  [$grid-0][$grid-1][$grid-2] …                  tabs, one per $grid in call order
 ```
 
@@ -348,9 +350,9 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
     | Velocity | 25 · 40 · 55 · 70 · 85 · 100 | 100 |
     | Ratchet | 1 · 2 · 3 · 4 | 1 |
     | Probability | 1/6 … 6/6 | 6/6 |
-    | Per-cycle count | 1–6 (`<…>` length) | 1 |
+    | Per-pass count | 1–6 (`<…>` length) | 1 |
 
-- **Cycle lens [c1–c4]:** shows and edits one cycle of `<…>` steps. It follows the playing cycle by default; tap a cycle to pin it. ⇧ + a press on a plain step makes it per-cycle.
+- **Pass lens [p1–p4]:** shows and edits one pass of `<…>` steps: what the lane plays on its first, second, third… time through. It follows the playing pass by default; tap a pass to pin it. ⇧ + a press on a plain step makes it per-pass. In kit mode each lane counts its own passes, so the lens follows the selected lane.
 
 ### 5.5 Other sizes and devices
 
@@ -377,10 +379,10 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 - **Step notation (TS):**
     - The subset check accepts exactly §3 in each mode.
-    - Every accepted string plays the same haps as `{steps}%N` as plain mini-notation (with `.kit(GRID_KIT)` in kit mode).
+    - Every accepted string plays the same haps as `<steps>*N` as plain mini-notation (with `.kit(GRID_KIT)` in kit mode).
     - Empty and absent strings play nothing.
     - `lanes` in kit mode is an error.
-- **Lane check (Rust):** a note-mode string needing more lanes than set is refused with the step's span: plain chords, chord symbols, and a chord in one cycle of a `<…>` step. A string that fits passes, and the default is 1.
+- **Lane check (Rust):** a note-mode string needing more lanes than set is refused with the step's span: plain chords, chord symbols, and a chord in one pass of a `<…>` step. A string that fits passes, and the default is 1.
 - **Same as a patch update (Rust):** a `$cycle` changed through `setModuleParam` and one changed by an immediate patch update render the same samples across the change.
 - **Session (TS, pure):**
     - Every gesture's output passes the subset and lane checks.
@@ -406,7 +408,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 2. **PR 2:** kit mode (Part B). `.k` and its types can follow as **PR 2b** if they turn out larger than the rest.
 3. **`$grid` core:** the `Steps` pattern source in both modes, the factory, `GRID_KIT`, and the live write path driven from a test surface.
 4. **monome:** the serialosc driver, both step editors, the tab row, `step`/`cycle` live state.
-5. **Depth:** Roll, Params, cycle lens, 8×8 and 16×16 layouts.
+5. **Depth:** Roll, Params, pass lens, 8×8 and 16×16 layouts.
 
 Later updates: scale mode (degrees and an in-key keyboard), "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
 
