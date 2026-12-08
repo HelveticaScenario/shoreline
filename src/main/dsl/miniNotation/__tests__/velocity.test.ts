@@ -47,7 +47,7 @@ describe("velocity '", () => {
     });
 
     test('takes decimals and the ends of the range', () => {
-        for (const source of ["c'0", "c'100", "c'62.5"]) {
+        for (const source of ["c'0", "c'37", "c'100", "c'62.5", "c'.5"]) {
             expect(() => parseMini(source)).not.toThrow();
         }
     });

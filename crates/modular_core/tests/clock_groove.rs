@@ -502,7 +502,7 @@ fn note_velocity_scales_the_groove_velocity() {
         (
             "mixed",
             "$cycle",
-            json!({ "pattern": mini_payload("[c4'80 c4 c4 c4'20]*4"), "lanes": 1 }),
+            json!({ "pattern": mini_payload("[c4'37 c4 c4 c4'62.5]*4"), "lanes": 1 }),
         ),
     ]);
     let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
@@ -529,7 +529,7 @@ fn note_velocity_scales_the_groove_velocity() {
     assert_eq!(marked.len(), 16, "marked onsets: {marked:?}");
     assert_eq!(mixed.len(), 16, "mixed onsets: {mixed:?}");
     for k in 0..16 {
-        let note = [0.8, 1.0, 1.0, 0.2][k % 4];
+        let note = [0.37, 1.0, 1.0, 0.625][k % 4];
         for (what, actual, expected) in [
             ("marked", marked[k], groove(k) * 0.5),
             ("mixed", mixed[k], groove(k) * note),

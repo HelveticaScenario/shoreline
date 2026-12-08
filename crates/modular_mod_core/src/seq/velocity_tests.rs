@@ -138,3 +138,18 @@ fn velocity_is_rejected_where_nothing_plays_it() {
     });
     assert!(param(structure).is_err());
 }
+
+#[test]
+fn any_value_in_range_is_exact_including_decimals() {
+    let got = onsets(mini(
+        "[c4'37 c4'62.5 c4'0 c4'1 c4'99.9 c4'100 c4'.5 c4'33.333]",
+    ));
+    let expected = [0.37, 0.625, 0.0, 0.01, 0.999, 1.0, 0.005, 0.33333];
+    assert_eq!(got.len(), expected.len());
+    for ((_, actual), expected) in got.iter().zip(expected) {
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "velocity {actual}, expected {expected}"
+        );
+    }
+}
