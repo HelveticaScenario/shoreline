@@ -89,6 +89,8 @@ export type MiniAST =
     | { Slow: [MiniAST, MiniASTF64] }
     | { Replicate: [MiniAST, number] }
     | { Degrade: [MiniAST, number | null, number] }
+    /** `'n`: velocity 0–100 for every note inside not marked nearer. */
+    | { Velocity: [MiniAST, number] }
     | {
           Euclidean: {
               pattern: MiniAST;

@@ -64,6 +64,17 @@ pub trait FromMiniAtom: Clone + Send + Sync + 'static {
     fn supports_rest() -> bool {
         false
     }
+
+    /// Whether values of this type carry a velocity, so `'` may mark them.
+    fn supports_velocity() -> bool {
+        false
+    }
+
+    /// This value at `velocity` (0–1), unless a nearer mark already gave it
+    /// one. Called only when `supports_velocity` is true.
+    fn with_velocity(&self, _velocity: f32) -> Self {
+        self.clone()
+    }
 }
 
 /// Error type for conversion failures.
@@ -269,9 +280,10 @@ fn max_u32_leaf(ast: &MiniASTU32) -> u32 {
 /// expansions down each path; a node whose expansion pushes that running
 /// product past `MAX_EXPANSION` is rejected, as are polymeter `%` steps that
 /// are not a single number (`eval_f64` reads exactly one constant, so any
-/// other shape would be silently collapsed).
+/// other shape would be silently collapsed). `wrappers` names the
+/// `Variant(pattern, value)` nodes only that enum has.
 macro_rules! define_validate_limits {
-    ($name:ident, $ast:ident) => {
+    ($name:ident, $ast:ident $(, $wrapper:ident)*) => {
         fn $name(ast: &$ast, budget: u32) -> Result<(), ConvertError> {
             match ast {
                 $ast::Pure(_) | $ast::Rest(_) => Ok(()),
@@ -302,6 +314,7 @@ macro_rules! define_validate_limits {
                     $name(pattern, expansion)
                 }
                 $ast::Degrade(pattern, _, _) => $name(pattern, budget),
+                $($ast::$wrapper(pattern, _) => $name(pattern, budget),)*
                 $ast::Euclidean {
                     pattern,
                     pulses,
@@ -345,7 +358,7 @@ macro_rules! define_validate_limits {
     };
 }
 
-define_validate_limits!(validate_limits_main, MiniAST);
+define_validate_limits!(validate_limits_main, MiniAST, Velocity);
 define_validate_limits!(validate_limits_f64, MiniASTF64);
 define_validate_limits!(validate_limits_u32, MiniASTU32);
 define_validate_limits!(validate_limits_i32, MiniASTI32);
@@ -1100,6 +1113,16 @@ fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertEr
             let rest =
                 T::rest_value().expect("supports_rest() returned true but rest_value() is None");
             Ok(pat.degrade_by_with_rest_seeded(1.0 - drop_probability, rest, *seed))
+        }
+
+        MiniAST::Velocity(pattern, velocity) => {
+            if !T::supports_velocity() {
+                return Err(ConvertError::OperatorError(
+                    "velocity (') only marks notes a $cycle plays".to_string(),
+                ));
+            }
+            let velocity = (*velocity / 100.0) as f32;
+            Ok(convert_inner::<T>(pattern)?.fmap(move |value: &T| value.with_velocity(velocity)))
         }
 
         MiniAST::Euclidean {

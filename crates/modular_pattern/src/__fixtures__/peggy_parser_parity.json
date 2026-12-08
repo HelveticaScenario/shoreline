@@ -2285,5 +2285,230 @@
         }
       ]
     }
+  },
+  {
+    "label": "velocity on a note",
+    "input": "c3'80 e3",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Velocity": [
+              {
+                "Pure": {
+                  "node": {
+                    "Note": {
+                      "letter": "c",
+                      "accidental": null,
+                      "octave": 3
+                    }
+                  },
+                  "span": {
+                    "start": 0,
+                    "end": 2
+                  }
+                }
+              },
+              80
+            ]
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Note": {
+                  "letter": "e",
+                  "accidental": null,
+                  "octave": 3
+                }
+              },
+              "span": {
+                "start": 6,
+                "end": 8
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "velocity on a group, inner mark nested",
+    "input": "[c3'90 e3]'50",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "FastCat": [
+            [
+              {
+                "Velocity": [
+                  {
+                    "Pure": {
+                      "node": {
+                        "Note": {
+                          "letter": "c",
+                          "accidental": null,
+                          "octave": 3
+                        }
+                      },
+                      "span": {
+                        "start": 1,
+                        "end": 3
+                      }
+                    }
+                  },
+                  90
+                ]
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Note": {
+                      "letter": "e",
+                      "accidental": null,
+                      "octave": 3
+                    }
+                  },
+                  "span": {
+                    "start": 7,
+                    "end": 9
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        },
+        50
+      ]
+    }
+  },
+  {
+    "label": "velocity then fast",
+    "input": "c'80*2",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": {
+                  "Note": {
+                    "letter": "c",
+                    "accidental": null,
+                    "octave": null
+                  }
+                },
+                "span": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            },
+            80
+          ]
+        },
+        {
+          "Pure": {
+            "node": 2,
+            "span": {
+              "start": 5,
+              "end": 6
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "fast then velocity",
+    "input": "c*2'80",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "Fast": [
+            {
+              "Pure": {
+                "node": {
+                  "Note": {
+                    "letter": "c",
+                    "accidental": null,
+                    "octave": null
+                  }
+                },
+                "span": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            },
+            {
+              "Pure": {
+                "node": 2,
+                "span": {
+                  "start": 2,
+                  "end": 3
+                }
+              }
+            }
+          ]
+        },
+        80
+      ]
+    }
+  },
+  {
+    "label": "velocity then degrade",
+    "input": "x'50?",
+    "peggy_ast": {
+      "Degrade": [
+        {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": "Truthy",
+                "span": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            },
+            50
+          ]
+        },
+        null,
+        0
+      ]
+    }
+  },
+  {
+    "label": "decimal velocity",
+    "input": "c'62.5",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "Pure": {
+            "node": {
+              "Note": {
+                "letter": "c",
+                "accidental": null,
+                "octave": null
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        62.5
+      ]
+    }
   }
 ]

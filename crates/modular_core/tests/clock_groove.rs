@@ -478,3 +478,66 @@ fn late_first_step_waits_after_transport_start() {
         "$drumMap first hit at {drums_first}"
     );
 }
+
+#[test]
+fn note_velocity_scales_the_groove_velocity() {
+    // Sixteenths under a groove whose off-beats are at 0.4: marked notes at 50
+    // play at half of each groove step, and unmarked notes at the groove's own.
+    let graph = make_graph(vec![
+        (
+            "ROOT_CLOCK",
+            "_clock",
+            json!({
+                "tempo": 2400.0,
+                "numerator": 4,
+                "denominator": 4,
+                "groove": { "timing": [0.0, 0.0], "velocity": [1.0, 0.4] },
+            }),
+        ),
+        (
+            "marked",
+            "$cycle",
+            json!({ "pattern": mini_payload("c4'50*16"), "lanes": 1 }),
+        ),
+        (
+            "mixed",
+            "$cycle",
+            json!({ "pattern": mini_payload("[c4'80 c4 c4 c4'20]*4"), "lanes": 1 }),
+        ),
+    ]);
+    let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
+        .expect("from_graph failed");
+    let mut marked: Vec<f32> = Vec::new();
+    let mut mixed: Vec<f32> = Vec::new();
+    let mut prev = [false; 2];
+    for _ in 0..4790 {
+        process_frame(&patch);
+        for (slot, (id, out)) in [("marked", &mut marked), ("mixed", &mut mixed)]
+            .into_iter()
+            .enumerate()
+        {
+            let m = patch.sampleables.get(id).unwrap();
+            let hi = m.get_value_at("trig", 0, 0) > 2.5;
+            if hi && !prev[slot] {
+                out.push(m.get_value_at("velocity", 0, 0));
+            }
+            prev[slot] = hi;
+        }
+    }
+
+    let groove = |k: usize| if k % 2 == 1 { 2.0 } else { 5.0 };
+    assert_eq!(marked.len(), 16, "marked onsets: {marked:?}");
+    assert_eq!(mixed.len(), 16, "mixed onsets: {mixed:?}");
+    for k in 0..16 {
+        let note = [0.8, 1.0, 1.0, 0.2][k % 4];
+        for (what, actual, expected) in [
+            ("marked", marked[k], groove(k) * 0.5),
+            ("mixed", mixed[k], groove(k) * note),
+        ] {
+            assert!(
+                (actual - expected).abs() < 1e-4,
+                "{what} step {k} velocity {actual}, expected {expected}"
+            );
+        }
+    }
+}

@@ -153,6 +153,8 @@ ElementWithWeight
         if (part.kind === 'weight') {
           // Last-wins if duplicated (matches Rust's single-slot behaviour).
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          ast = { Velocity: [ast, part.value] };
         } else {
           ast = part.apply(ast, ctx);
         }
@@ -168,6 +170,7 @@ ElementWithWeight
 ElementPart
   = _ w:Weight { return { kind: 'weight', value: w }; }
   / _ m:Modifier { return { kind: 'mod', apply: m }; }
+  / v:Velocity { return { kind: 'velocity', value: v, location: location() }; }
 
 ElementBase
   = FastSub
@@ -349,6 +352,18 @@ Modifier
 Weight
   = "@" _ n:Number? { return n === null ? 2 : n; }
 
+// Velocity `'n` (0–100) scales the notes it follows; the innermost mark wins.
+// Both sides of the `'` are adjacent: `c'80`, never `c '80` or `c' 80`. It is
+// not a `Modifier`, because only values `$cycle` plays carry a velocity.
+Velocity
+  = "'" v:VelocityValue { return v; }
+
+VelocityValue
+  = n:Number {
+      if (n < 0 || n > 100) error("velocity must be between 0 and 100");
+      return n;
+    }
+
 FastMod
   = "*" _ op:ModOperandF64 {
       return (ast, _c) => ({ Fast: [ast, op] });
@@ -450,6 +465,8 @@ OperandElementF64
       for (const part of parts) {
         if (part.kind === 'weight') {
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          error("velocity isn't allowed in a number operand", part.location);
         } else {
           ast = part.apply(ast, ctx);
         }
@@ -501,6 +518,8 @@ OperandElementU32
       for (const part of parts) {
         if (part.kind === 'weight') {
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          error("velocity isn't allowed in a number operand", part.location);
         } else {
           ast = part.apply(ast, ctx);
         }
@@ -558,6 +577,8 @@ OperandElementI32
       for (const part of parts) {
         if (part.kind === 'weight') {
           weight = part.value;
+        } else if (part.kind === 'velocity') {
+          error("velocity isn't allowed in a number operand", part.location);
         } else {
           ast = part.apply(ast, ctx);
         }

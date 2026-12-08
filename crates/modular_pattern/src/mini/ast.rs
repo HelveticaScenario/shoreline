@@ -246,6 +246,10 @@ pub enum MiniAST {
     /// Degrade: pattern ? prob (randomly drop with probability).
     Degrade(Box<MiniAST>, Option<f64>, u64),
 
+    /// Velocity: pattern ' v, with `v` in 0–100. A note keeps the velocity of
+    /// its innermost mark.
+    Velocity(Box<MiniAST>, f64),
+
     /// Euclidean rhythm: pattern(pulses, steps, rotation?).
     Euclidean {
         pattern: Box<MiniAST>,
@@ -460,7 +464,7 @@ fn collect_leaf_spans_recursive(ast: &MiniAST, spans: &mut Vec<(usize, usize)>) 
         MiniAST::Replicate(pattern, _count) => {
             collect_leaf_spans_recursive(pattern, spans);
         }
-        MiniAST::Degrade(pattern, _prob, _) => {
+        MiniAST::Degrade(pattern, _, _) | MiniAST::Velocity(pattern, _) => {
             collect_leaf_spans_recursive(pattern, spans);
         }
         MiniAST::Euclidean {
@@ -832,7 +836,7 @@ pub(crate) fn assign_seeds(ast: &mut MiniAST, counter: &mut u64) {
         MiniAST::Slow(pattern, _factor) => {
             assign_seeds(pattern, counter);
         }
-        MiniAST::Replicate(pattern, _) => {
+        MiniAST::Replicate(pattern, _) | MiniAST::Velocity(pattern, _) => {
             assign_seeds(pattern, counter);
         }
         MiniAST::Degrade(pattern, _, seed) => {

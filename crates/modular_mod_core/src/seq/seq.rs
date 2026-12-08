@@ -285,7 +285,7 @@ struct SeqOutputs {
     gate: PolyOutput,
     #[output("trig", "fires at the start of each note", type = trig)]
     trig: PolyOutput,
-    #[output("velocity", "groove velocity of the current or last note", type = cv, range = (0.0, 5.0))]
+    #[output("velocity", "velocity of the current or last note: the groove's, scaled by its `'` mark", type = cv, range = (0.0, 5.0))]
     velocity: PolyOutput,
 }
 
@@ -491,8 +491,8 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
         DocSection {
             title: "Modifiers",
             body: "Modifiers attach to an element with no space between and chain in any \
-                   order. Their numbers can be patterns too: `c4*<2 3>` alternates doubling \
-                   and tripling.",
+                   order. Their numbers can be patterns too, except a velocity's: `c4*<2 3>` \
+                   alternates doubling and tripling.",
             table: Some(DocTable {
                 columns: &["Modifier", "Does", "Example"],
                 rows: &[
@@ -527,16 +527,30 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                         "k evenly spread hits over n steps, rotated by r",
                         "`c2(3,8)`",
                     ],
+                    &[
+                        "`'n`",
+                        "plays the element at velocity n out of 100, scaling the groove's on the `velocity` output; the nearest mark wins. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
+                        "`c4'80 [e4 g4]'40`",
+                    ],
                 ],
             }),
-            examples: &[DocExample {
-                title: "Euclidean rhythm",
-                code: r#"
-                    melody: $pulse(seq := $`c2(3,8) [g2 c3](5,8,2)`)
-                      .lpf('c5', 2)
-                      .amp($adsr(seq))
-                "#,
-            }],
+            examples: &[
+                DocExample {
+                    title: "Euclidean rhythm",
+                    code: r#"
+                        melody: $pulse(seq := $`c2(3,8) [g2 c3](5,8,2)`)
+                          .lpf('c5', 2)
+                          .amp($adsr(seq))
+                    "#,
+                },
+                DocExample {
+                    title: "Accented arpeggio",
+                    code: r#"
+                        const mel = $`c3'100 e3'40 g3'70 e3'40`
+                        melody: $saw(mel).amp(mel._velocity)
+                    "#,
+                },
+            ],
         },
     ],
     examples: &[DocExample {
@@ -1022,7 +1036,7 @@ impl Seq {
                     continue;
                 };
                 let event = self.state.events_to_process[ei];
-                self.lane_state[voice_idx].velocity = velocity;
+                self.lane_state[voice_idx].velocity = velocity * event.value.velocity();
                 if let Some(ramp) = self.lane_state[voice_idx].glide.take()
                     && !ramp.targets(current_cycle, event.hap_index)
                 {

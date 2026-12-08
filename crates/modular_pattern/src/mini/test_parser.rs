@@ -231,6 +231,14 @@ impl<'a> Parser<'a> {
                     }
                     ast = MiniAST::Replicate(Box::new(ast), total as u32);
                 }
+                Some(b'\'') => {
+                    self.pos += 1;
+                    let velocity = self.number()?;
+                    if !(0.0..=100.0).contains(&velocity) {
+                        return Err(ParseError("velocity must be between 0 and 100".into()));
+                    }
+                    ast = MiniAST::Velocity(Box::new(ast), velocity);
+                }
                 Some(b'?') => {
                     self.pos += 1;
                     let prob = self.maybe_number()?;
