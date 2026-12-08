@@ -25,7 +25,7 @@
  *     both matching Tidal/krill (and `@` is then consistent with `_`).
  *   - Separator model matches Tidal/krill: top-level `,` and `|` are mutually
  *     exclusive (commit to one, never mix), feet (`.`) live inside each
- *     operand, and `<...>` / `{...}` are comma-only voices (no `|`).
+ *     operand, and `<...>` takes comma-only voices (no `|`).
  *
  * Seed assignment for RandomChoice / Degrade nodes is left-to-right,
  * depth-first: matches Rust's `assign_seeds` pass so equivalent pattern
@@ -172,20 +172,7 @@ ElementPart
 ElementBase
   = FastSub
   / SlowSub
-  / Polymeter
   / Atom
-
-// Polymeter: `{a b, c d e}` with optional `%n` steps-per-cycle override.
-// Each comma-separated child sequence gets stacked, scaled so its step
-// count maps to `steps_per_cycle`. Matches strudel's `polymeter`.
-Polymeter
-  = "{" _ head:FeetSeq tail:(_ "," _ @FeetSeq)* _ "}" steps:PolymeterSteps? {
-      const children = [head, ...tail];
-      return { Polymeter: { children, steps_per_cycle: steps } };
-    }
-
-PolymeterSteps
-  = "%" op:ModOperandF64 { return op; }
 
 FastSub
   = "[" _ s:Group _ "]" {

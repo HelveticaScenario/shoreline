@@ -217,7 +217,7 @@ describe('pattern highlight spans', () => {
         // must get a real span, not the {0,0} fallback.
         const source =
             "const p1 = $('0 1 2 3').scale('c(maj)')\n" +
-            "const seq = $cycle(p1.trans('7').trans.squeeze('{0 1 2 3}%2'))\n" +
+            "const seq = $cycle(p1.trans('7').trans.squeeze('<0 1 2 3>*2'))\n" +
             'out: seq';
         const patch = execPatch(source);
         const cycles = findModules(patch, '$cycle');
@@ -242,7 +242,7 @@ describe('pattern highlight spans', () => {
         expect(
             source
                 .slice(squeezeSpan.start, squeezeSpan.end)
-                .includes('{0 1 2 3}%2'),
+                .includes('<0 1 2 3>*2'),
         ).toBe(true);
     });
 
@@ -279,7 +279,7 @@ describe('pattern highlight spans', () => {
         // brackets the right literal.
         const source =
             "const p1 = $('0 1 2 3').scale('c(maj)')\n" +
-            "const seq = $cycle(p1.trans('7').trans.squeeze('{0 1 2 3}%2'))\n" +
+            "const seq = $cycle(p1.trans('7').trans.squeeze('<0 1 2 3>*2'))\n" +
             'out: seq';
         const patch = execPatch(source);
         const cycle = findModules(patch, '$cycle')[0];
@@ -296,7 +296,7 @@ describe('pattern highlight spans', () => {
         const expected: Record<string, string> = {
             'pattern.0': '0 1 2 3',
             'pattern.1': '7',
-            'pattern.2': '{0 1 2 3}%2',
+            'pattern.2': '<0 1 2 3>*2',
         };
         for (const [key, literal] of Object.entries(expected)) {
             const span = argSpans?.[key];

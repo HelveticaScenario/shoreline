@@ -258,18 +258,13 @@ fn max_u32_leaf(ast: &MiniASTU32) -> u32 {
         | MiniASTU32::Replicate(pattern, _)
         | MiniASTU32::Degrade(pattern, _, _) => max_u32_leaf(pattern),
         MiniASTU32::Euclidean { pattern, .. } => max_u32_leaf(pattern),
-        MiniASTU32::Polymeter { children, .. } => {
-            children.iter().map(max_u32_leaf).max().unwrap_or(0)
-        }
     }
 }
 
 /// Generates a limit validator for one of the four structurally identical
 /// AST enums. `budget` carries the product of the enclosing `!n`/euclidean-step
 /// expansions down each path; a node whose expansion pushes that running
-/// product past `MAX_EXPANSION` is rejected, as are polymeter `%` steps that
-/// are not a single number (`eval_f64` reads exactly one constant, so any
-/// other shape would be silently collapsed).
+/// product past `MAX_EXPANSION` is rejected.
 macro_rules! define_validate_limits {
     ($name:ident, $ast:ident) => {
         fn $name(ast: &$ast, budget: u32) -> Result<(), ConvertError> {
@@ -327,19 +322,6 @@ macro_rules! define_validate_limits {
                     }
                     $name(pattern, expansion)
                 }
-                $ast::Polymeter {
-                    children,
-                    steps_per_cycle,
-                } => {
-                    if let Some(spc) = steps_per_cycle.as_deref() {
-                        if !matches!(spc, MiniASTF64::Pure(_)) {
-                            return Err(ConvertError::OperatorError(
-                                "polymeter steps must be a single number".to_string(),
-                            ));
-                        }
-                    }
-                    children.iter().try_for_each(|a| $name(a, budget))
-                }
             }
         }
     };
@@ -349,101 +331,6 @@ define_validate_limits!(validate_limits_main, MiniAST);
 define_validate_limits!(validate_limits_f64, MiniASTF64);
 define_validate_limits!(validate_limits_u32, MiniASTU32);
 define_validate_limits!(validate_limits_i32, MiniASTI32);
-
-/// Evaluate a MiniASTF64 to get a single f64 value.
-///
-/// Used by the polymeter converter for `%n` step-count overrides and by
-/// step-count helpers as a scalar readout. The limit validators guarantee
-/// `%` operands are single `Pure` numbers before conversion runs; the
-/// remaining arms keep the function total by reading the first leaf.
-fn eval_f64(ast: &MiniASTF64) -> f64 {
-    match ast {
-        MiniASTF64::Pure(Located { node, .. }) => *node,
-        MiniASTF64::Rest(_) => 0.0, // Rest evaluates to 0
-        MiniASTF64::List(Located { node, .. }) => {
-            // Return first element or 0
-            node.first().map(eval_f64).unwrap_or(0.0)
-        }
-        MiniASTF64::Sequence(elements) | MiniASTF64::FastCat(elements) => {
-            // Return first element or 0
-            elements.first().map(|(e, _)| eval_f64(e)).unwrap_or(0.0)
-        }
-        MiniASTF64::SlowCat(elements) => elements.first().map(|(e, _)| eval_f64(e)).unwrap_or(0.0),
-        MiniASTF64::RandomChoice(elements, _) | MiniASTF64::Stack(elements) => {
-            // For deterministic evaluation, just take first
-            elements.first().map(eval_f64).unwrap_or(0.0)
-        }
-        MiniASTF64::Fast(pattern, _) => eval_f64(pattern),
-        MiniASTF64::Slow(pattern, _) => eval_f64(pattern),
-        MiniASTF64::Replicate(pattern, _) => eval_f64(pattern),
-        MiniASTF64::Degrade(pattern, _, _) => eval_f64(pattern),
-        MiniASTF64::Euclidean { pattern, .. } => eval_f64(pattern),
-        MiniASTF64::Polymeter { children, .. } => children.first().map(eval_f64).unwrap_or(0.0),
-    }
-}
-
-/// Structural step count of a `MiniAST`, used as the per-child weight and
-/// default `steps_per_cycle` in `Polymeter` lowering. Sequences (and explicit
-/// `FastCat`/`SlowCat`) sum their entry weights; a `Replicate` multiplies its
-/// inner count by the replication factor. Everything else counts as a single
-/// step. A nested `Polymeter` is one step in its parent's grid (matching
-/// strudel, where a polymeter result carries no `__weight`) unless it has an
-/// explicit `%n` override, which is used verbatim.
-fn step_count_main(ast: &MiniAST) -> f64 {
-    match ast {
-        MiniAST::Sequence(items) | MiniAST::FastCat(items) | MiniAST::SlowCat(items) => {
-            let total: f64 = items.iter().map(|(_, w)| w.unwrap_or(1.0)).sum();
-            if total == 0.0 { 1.0 } else { total }
-        }
-        MiniAST::Replicate(inner, count) => step_count_main(inner) * (*count as f64),
-        MiniAST::Polymeter {
-            steps_per_cycle, ..
-        } => steps_per_cycle.as_deref().map(eval_f64).unwrap_or(1.0),
-        _ => 1.0,
-    }
-}
-
-fn step_count_f64(ast: &MiniASTF64) -> f64 {
-    match ast {
-        MiniASTF64::Sequence(items) | MiniASTF64::FastCat(items) | MiniASTF64::SlowCat(items) => {
-            let total: f64 = items.iter().map(|(_, w)| w.unwrap_or(1.0)).sum();
-            if total == 0.0 { 1.0 } else { total }
-        }
-        MiniASTF64::Replicate(inner, count) => step_count_f64(inner) * (*count as f64),
-        MiniASTF64::Polymeter {
-            steps_per_cycle, ..
-        } => steps_per_cycle.as_deref().map(eval_f64).unwrap_or(1.0),
-        _ => 1.0,
-    }
-}
-
-fn step_count_u32(ast: &MiniASTU32) -> f64 {
-    match ast {
-        MiniASTU32::Sequence(items) | MiniASTU32::FastCat(items) | MiniASTU32::SlowCat(items) => {
-            let total: f64 = items.iter().map(|(_, w)| w.unwrap_or(1.0)).sum();
-            if total == 0.0 { 1.0 } else { total }
-        }
-        MiniASTU32::Replicate(inner, count) => step_count_u32(inner) * (*count as f64),
-        MiniASTU32::Polymeter {
-            steps_per_cycle, ..
-        } => steps_per_cycle.as_deref().map(eval_f64).unwrap_or(1.0),
-        _ => 1.0,
-    }
-}
-
-fn step_count_i32(ast: &MiniASTI32) -> f64 {
-    match ast {
-        MiniASTI32::Sequence(items) | MiniASTI32::FastCat(items) | MiniASTI32::SlowCat(items) => {
-            let total: f64 = items.iter().map(|(_, w)| w.unwrap_or(1.0)).sum();
-            if total == 0.0 { 1.0 } else { total }
-        }
-        MiniASTI32::Replicate(inner, count) => step_count_i32(inner) * (*count as f64),
-        MiniASTI32::Polymeter {
-            steps_per_cycle, ..
-        } => steps_per_cycle.as_deref().map(eval_f64).unwrap_or(1.0),
-        _ => 1.0,
-    }
-}
 
 /// Convert a MiniASTF64 to a Pattern<Fraction>.
 ///
@@ -460,7 +347,7 @@ fn convert_f64_pattern(ast: &MiniASTF64) -> Pattern<Fraction> {
         MiniASTF64::Rest(span) => pure_with_span(Fraction::from_integer(0), span.clone()),
 
         MiniASTF64::List(Located { node, .. }) => {
-            // Take first element for list (same as eval_f64 behavior)
+            // A list operand reads its first element.
             node.first()
                 .map(convert_f64_pattern)
                 .unwrap_or_else(|| constructors::pure(Fraction::from_integer(0)))
@@ -574,27 +461,6 @@ fn convert_f64_pattern(ast: &MiniASTF64) -> Pattern<Fraction> {
             // For Fraction patterns, euclidean doesn't make much sense
             // Just return the pattern
             convert_f64_pattern(pattern)
-        }
-
-        MiniASTF64::Polymeter {
-            children,
-            steps_per_cycle,
-        } => {
-            let spc = steps_per_cycle
-                .as_deref()
-                .map(eval_f64)
-                .unwrap_or_else(|| children.first().map(step_count_f64).unwrap_or(1.0));
-            let scaled: Vec<Pattern<Fraction>> = children
-                .iter()
-                .map(|c| {
-                    let w = step_count_f64(c).max(1.0);
-                    // Divide as Fractions: quantizing the f64 quotient would
-                    // corrupt exact ratios like 4/3 and the pattern's period.
-                    convert_f64_pattern(c)
-                        .fast(constructors::pure(Fraction::from(spc) / Fraction::from(w)))
-                })
-                .collect();
-            stack(scaled)
         }
     }
 }
@@ -717,26 +583,6 @@ fn convert_u32_pattern(ast: &MiniASTU32) -> Pattern<u32> {
         }
 
         MiniASTU32::Euclidean { pattern, .. } => convert_u32_pattern(pattern),
-
-        MiniASTU32::Polymeter {
-            children,
-            steps_per_cycle,
-        } => {
-            let spc = steps_per_cycle
-                .as_deref()
-                .map(eval_f64)
-                .unwrap_or_else(|| children.first().map(step_count_u32).unwrap_or(1.0));
-            let scaled: Vec<Pattern<u32>> = children
-                .iter()
-                .map(|c| {
-                    let w = step_count_u32(c).max(1.0);
-                    // Divide as Fractions (see the MiniASTF64::Polymeter arm).
-                    convert_u32_pattern(c)
-                        .fast(constructors::pure(Fraction::from(spc) / Fraction::from(w)))
-                })
-                .collect();
-            stack(scaled)
-        }
     }
 }
 
@@ -855,26 +701,6 @@ fn convert_i32_pattern(ast: &MiniASTI32) -> Pattern<i32> {
         MiniASTI32::Degrade(pattern, _prob, _seed) => convert_i32_pattern(pattern),
 
         MiniASTI32::Euclidean { pattern, .. } => convert_i32_pattern(pattern),
-
-        MiniASTI32::Polymeter {
-            children,
-            steps_per_cycle,
-        } => {
-            let spc = steps_per_cycle
-                .as_deref()
-                .map(eval_f64)
-                .unwrap_or_else(|| children.first().map(step_count_i32).unwrap_or(1.0));
-            let scaled: Vec<Pattern<i32>> = children
-                .iter()
-                .map(|c| {
-                    let w = step_count_i32(c).max(1.0);
-                    // Divide as Fractions (see the MiniASTF64::Polymeter arm).
-                    convert_i32_pattern(c)
-                        .fast(constructors::pure(Fraction::from(spc) / Fraction::from(w)))
-                })
-                .collect();
-            stack(scaled)
-        }
     }
 }
 
@@ -1128,29 +954,6 @@ fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertEr
             let rest =
                 T::rest_value().expect("supports_rest() returned true but rest_value() is None");
             Ok(pat.euclid_pat_with_rest(pulses_pat, steps_pat, rotation_pat, rest))
-        }
-
-        MiniAST::Polymeter {
-            children,
-            steps_per_cycle,
-        } => {
-            // Polymeter: stack each child scaled so its step count maps to
-            // `steps_per_cycle`. Default stepsPerCycle is the first child's
-            // own step count — matches strudel's fallback in mini.mjs.
-            let spc = steps_per_cycle
-                .as_deref()
-                .map(eval_f64)
-                .unwrap_or_else(|| children.first().map(step_count_main).unwrap_or(1.0));
-            let scaled: Vec<Pattern<T>> = children
-                .iter()
-                .map(|c| {
-                    let w = step_count_main(c).max(1.0);
-                    let pat = convert_inner(c)?;
-                    // Divide as Fractions (see the MiniASTF64::Polymeter arm).
-                    Ok(pat.fast(constructors::pure(Fraction::from(spc) / Fraction::from(w))))
-                })
-                .collect::<Result<_, ConvertError>>()?;
-            Ok(stack(scaled))
         }
     }
 }
@@ -1643,14 +1446,6 @@ mod tests {
         ));
     }
 
-    // ============ eval_f64 tests ============
-
-    #[test]
-    fn test_eval_f64_pure() {
-        let ast = MiniASTF64::Pure(Located::new(42.5, 0, 4));
-        assert!((eval_f64(&ast) - 42.5).abs() < 0.001);
-    }
-
     // ============ Pattern Behavior Tests with Rest Support ============
     //
     // These tests use Option<f64> which supports rests to verify
@@ -1848,11 +1643,10 @@ mod tests {
         );
     }
 
-    // --- Polymeter Lowering / Operand Limit Tests ---
+    // --- Operand Limit Tests ---
     //
-    // Polymeter `{...}` and pattern-shaped operands only reach Rust as ASTs
-    // built by the TS peggy parser, so these tests construct the ASTs
-    // directly.
+    // Pattern-shaped operands only reach Rust as ASTs built by the TS peggy
+    // parser, so these tests construct the ASTs directly.
 
     fn num_atom(v: f64) -> MiniAST {
         MiniAST::Pure(Located {
@@ -1873,69 +1667,6 @@ mod tests {
             node: v,
             span: SourceSpan::new(0, 1),
         })
-    }
-
-    fn polymeter_012(steps_per_cycle: Option<MiniASTF64>) -> MiniAST {
-        let child = MiniAST::Sequence(vec![
-            (num_atom(0.0), None),
-            (num_atom(1.0), None),
-            (num_atom(2.0), None),
-        ]);
-        MiniAST::Polymeter {
-            children: vec![child],
-            steps_per_cycle: steps_per_cycle.map(Box::new),
-        }
-    }
-
-    #[test]
-    fn test_polymeter_steps_ratio_is_exact() {
-        // {0 1 2}%4 runs the 3-step child at exactly 4/3 speed: onsets land
-        // exactly on the 1/4 grid, and the pattern's period is exactly 3
-        // cycles, so cycle 3000 is identical to cycle 0.
-        let ast = polymeter_012(Some(f64_pure(4.0)));
-        let pat: Pattern<f64> = convert(&ast).unwrap();
-
-        let onsets = |cycle: i64| -> Vec<(Fraction, f64)> {
-            let mut v: Vec<(Fraction, f64)> = pat
-                .query_arc(
-                    Fraction::from_integer(cycle),
-                    Fraction::from_integer(cycle + 1),
-                )
-                .into_iter()
-                .filter(|h| h.has_onset())
-                .map(|h| {
-                    (
-                        h.whole.as_ref().unwrap().begin.clone() - Fraction::from_integer(cycle),
-                        h.value,
-                    )
-                })
-                .collect();
-            v.sort_by(|a, b| a.0.cmp(&b.0));
-            v
-        };
-
-        let expected = vec![
-            (Fraction::new(0, 1), 0.0),
-            (Fraction::new(1, 4), 1.0),
-            (Fraction::new(1, 2), 2.0),
-            (Fraction::new(3, 4), 0.0),
-        ];
-        assert_eq!(onsets(0), expected);
-        assert_eq!(onsets(3000), expected);
-    }
-
-    #[test]
-    fn test_polymeter_pattern_steps_operand_errors() {
-        // A `%` steps operand carries exactly one constant; a pattern
-        // operand like `%<2 4>` is rejected with a clear error.
-        let spc = MiniASTF64::SlowCat(vec![(f64_pure(2.0), None), (f64_pure(4.0), None)]);
-        let ast = polymeter_012(Some(spc));
-        let err = convert::<f64>(&ast).unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("polymeter steps must be a single number"),
-            "unexpected error: {err}"
-        );
     }
 
     #[test]
