@@ -1,18 +1,20 @@
-# `$grid` — a live step sequencer for monome grid (and friends)
+# Velocity, drum kits, and `$grid` — a live step sequencer for monome grid
 
-`$grid` is a control, like `$slider`: a sequencer whose steps live in a string in the patch, and which a monome grid plays live. A press on the grid changes the running sequencer at once and overwrites that one string. It never evaluates the patch, so other edits that haven't been applied stay unapplied.
+Three PRs, each useful on its own, and each needed by the next:
+
+1. **Velocity in mini-notation:** `c3'80` (Part A).
+2. **Kit mode for patterns:** `` $`bd ~ sd ~`.kit(['bd', 'sd']) `` maps named hits to fixed lanes, with typed per-hit outputs (`seq.k.bd._trig`) (Part B).
+3. **`$grid`:** a sequencer a monome grid plays live, in note or kit mode (Part C).
 
 ```js
+const drums = $`bd ~ [bd,ch] ~ sd'70 ~ ch*2 ~`.kit(['bd', 'sd', 'ch'])
+kick:  $tr808.kick(drums.k.bd)
+snare: $tr808.snare(drums.k.sd)
+
 bass:  $saw($grid(`c2 ~ eb2'60 _ g1 ~ c2 c2'40`))
-chord: $saw($grid(`[c3,eb3,g3] ~ ~ [bb2,d3,f3]'70`, { lanes: 3 }))
-hat:   $noise().amp($perc($grid(`x ~ x'50? x ~ x x*2 ~`)))
-empty: $sine($grid())
+kit:   $grid(`bd ~ ~ ~ bd ~ ~ ~, ~ ~ ~ ~ sd ~ ~ ~`, { mode: 'kit' })
+hats:  $tr808.hiHat(kit.k.ch)
 ```
-
-The work comes in two PRs:
-
-- **PR 1, velocity in mini-notation:** a `'` suffix that sets a note's velocity from 0 to 100, played on `$cycle`'s `velocity` output. It's useful on its own, and `$grid` needs it.
-- **PR 2 onward, `$grid`** and the monome driver.
 
 ---
 
@@ -30,28 +32,26 @@ c3'80 e3 g3'40          c3 at 80, e3 at 100, g3 at 40
 x'50?                   a trigger at 50, played half the time
 ```
 
-- **A modifier like any other:** `'` goes in an element's modifier chain beside `*`, `/`, `!`, `?` and `@`, and applies to any element: an atom, `[…]`, `<…>` or `{…}`. Modifiers keep applying in the order they're written, so `c'80*2` and `c*2'80` sound the same.
-- **The operand:** a plain number (`'80`, `'62.5`). Values outside 0–100 are a parse error with the span of the number. Pattern operands (`'<40 80>`) aren't supported; per-cycle velocity is written per note (`<c'40 c'80>`).
+- **A modifier like any other:** `'` goes in an element's modifier chain beside `*`, `/`, `!`, `?` and `@`, and applies to any element: an atom, `[…]`, `<…>` or `{…}`. Modifiers apply in the order written, so `c'80*2` and `c*2'80` sound the same.
+- **The operand:** a plain number (`'80`, `'62.5`). Values outside 0–100 are a parse error at the number. Pattern operands (`'<40 80>`) aren't supported; write per-cycle velocity per note (`<c'40 c'80>`).
 - **A note without a mark is at 100**, so every existing pattern sounds the same.
-- **Only on patterns that `$cycle` plays.** In modifier operands (`*<2 3>`, euclid arguments, `.fast` factors) a `'` is a parse error, "velocity isn't allowed in a number operand".
+- **Only on values `$cycle` plays.** In number operands (`*<2 3>`, euclid arguments, `.fast` factors) a `'` is a parse error: "velocity isn't allowed in a number operand".
 
-**Quotes.** A `'` can't go unescaped in a single-quoted JS string, so `$('c'80')` is a syntax error. Use a template (`` $`c'80` ``) or double quotes (`$("c'80")`). The DSL docs say so next to the syntax. The existing quick fix that turns `$'…'` into a template keeps working.
+**Quotes.** A `'` can't go unescaped in a single-quoted JS string, so `$('c'80')` is a syntax error. Use a template (`` $`c'80` ``) or double quotes (`$("c'80")`). The docs say so next to the syntax, and the existing quick fix that turns `$'…'` into a template keeps working.
 
 ## A.2 Engine
 
 | Piece | Change |
 | --- | --- |
 | `grammar.peggy` | `Velocity = "'" n:Number` as a `Modifier`, with the 0–100 check |
-| `MiniAST` (`ast.ts`, `crates/modular_pattern/src/mini/ast.rs`) | new variant `Velocity: [MiniAST, number]` / `Velocity(Box<MiniAST>, f64)`. The `MiniASTF64`/`U32`/`I32` operand trees don't get it |
+| `MiniAST` (`ast.ts`, `crates/modular_pattern/src/mini/ast.rs`) | new variant `Velocity: [MiniAST, number]` / `Velocity(Box<MiniAST>, f64)`. The operand trees (`MiniASTF64`/`U32`/`I32`) don't get it |
 | `convert.rs` | lowers `Velocity` by mapping the subtree's values with `FromMiniAtom::with_velocity(v / 100)`. The trait's default rejects it, so only `SeqValue` accepts velocity |
 | `SeqValue::Voltage` | gains `velocity: f32` (0–1, default 1) |
 | Pattern methods | velocity travels with the value, like pitch: `.trans`, `.scale`, `.glide`, `.fast`/`.slow`, `.struct` and `.beat` keep the velocity of the value side |
-| `$cycle` | at each note start, a voice's velocity is the `velocity` input (the groove velocity, 0–5 V) × the note's velocity. Unmarked notes give the same output as today |
+| `$cycle` | at each note start, a voice's velocity is the `velocity` input (the groove velocity, 0–5 V) × the note's velocity. Unmarked notes give exactly today's output |
 | `test_parser.rs` | mirrors `'` for the parity fixture (`peggy_parser_parity.json`) |
 
-Multiplying keeps groove accents working on marked notes: `c'50` under a groove accent is half the accented level. The `velocity` output's range stays 0–5.
-
-Highlighting doesn't change. The leaf's span is still the atom (`c3`), so the playing-note highlight doesn't cover the suffix.
+Multiplying keeps groove accents working on marked notes. The `velocity` output's range stays 0–5. Highlighting doesn't change: a leaf's span stays the atom, so the playing-note highlight doesn't cover the suffix.
 
 ## A.3 Docs, tests, release note
 
@@ -61,60 +61,168 @@ Highlighting doesn't change. The leaf's span is still the atom (`c3`), so the pl
     const mel = $`c3'100 e3'40 g3'70 e3'40`
     out: $saw(mel).amp(mel._velocity)
     ```
+
 - **Tests:**
-  - TS parser: the accepted forms, the 0–100 errors, the error in an operand, parity with Rust.
-  - `convert.rs`: velocity lands on the right haps, the innermost mark wins, rests carry none.
-  - `$cycle`: velocity output with and without marks, under a groove, through `.trans`/`.scale`/`.struct`; the block and sample paths agree.
+    - TS parser: the accepted forms, the 0–100 errors, the error in an operand, parity with Rust.
+    - `convert.rs`: velocity lands on the right haps, the innermost mark wins, rests carry none.
+    - `$cycle`: the velocity output with and without marks, under a groove, and through `.trans`/`.scale`/`.struct`; the block and sample paths agree.
 - **Changelog (`New`):** "Give notes a velocity in mini-notation with `'`: `` $`c3'80 e3'40` `` plays `c3` at 80 and `e3` at 40 out of 100, on `$cycle`'s `velocity` output."
 
 ---
 
-# Part B — `$grid`
+# Part B — Kit mode for patterns (PR 2)
+
+## B.1 What it does
+
+`.kit(symbols)` turns a pattern into a drum pattern. Each symbol names a hit, and a hit always plays on the lane at its position in the list.
+
+```js
+const drums = $`bd ~ [bd,ch] ~ sd ch ch*2 ~`.kit(['bd', 'sd', 'ch'])
+// lane 0: bd   lane 1: sd   lane 2: ch
+kick:  $tr808.kick(drums[0])       // by index
+snare: $tr808.snare(drums.k.sd)    // by name (B.4)
+hats:  $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity)
+```
+
+- **Lanes:** the `$cycle` has exactly as many lanes as the kit has symbols. Lane i carries symbol i's gate, trigger and velocity.
+- **Pitch:** the CV output is 0 V on every lane.
+- **Simultaneous hits:** hits on different lanes overlap freely (`[bd,ch]`). A hit on a lane that's still sounding retriggers that lane.
+- **Everything else stays mini-notation:** velocity (`sd'70`), ratchets (`ch*2`), probability (`ch?`), alternation (`<bd sd>`), euclid (`bd(3,8)`), `{…}` and `!` all work as in any pattern.
+
+**`symbols`** is an array of string literals (`['bd', 'sd', 'ch']`). An array, rather than a comma-separated string, is what lets TypeScript read the names cheaply for `.k` (B.4). Each symbol is a letter followed by letters or digits (so `.k.<symbol>` is a valid member name), the symbols are unique, and there are 1–16 of them. Anything else is an error on the argument.
+
+## B.2 Parsing and resolving symbols
+
+- **Grammar:** mini-notation gains a **word** atom: a run of letters and digits starting with a letter that isn't already another atom (`bd`, `sd`, `rim`, `tom1`). It's tried after the other values, so `c3`, `x` and chords parse as they do today.
+- **Resolving:** `.kit` walks the AST of every value source in the pattern and resolves each atom by its **source text** (`source.slice(span)`): an atom whose text is a symbol becomes `{ Kit: index }`.
+    - Matching on text means a symbol that also reads as a note or trigger still works. `cb` (c-flat, or a cowbell), `a` and `x` are all fine as symbols.
+    - Any other non-rest atom is an error at its span: "`c3` isn't in the kit (bd, sd, ch)".
+- **A word without a kit:** when the pattern is played, a word atom in a pattern with no kit is an error at its span: "`bd` isn't a note: name it in a kit with `.kit(['bd', …])`". Patterns that parse today never contain one, so nothing breaks.
+- **Wire payload:** `{ __kind: 'KitPattern', pattern, symbols }`, a wrapper like `.fast`'s. Rust lowers a `Kit` atom to `SeqValue::Hit { lane, velocity }`. A `Kit` atom outside a kit is rejected, as velocity is in operands.
+
+## B.3 Engine (`$cycle`)
+
+- **Lane count:** a kit payload fixes the lane count at `symbols.len()`. `seq_derive_lane_count` returns it, and a `lanes` param that disagrees is an error.
+- **Routing:** a `Hit` bypasses voice leading. It goes straight to its lane, retriggering that lane the same way a voice is retriggered today. Lanes never steal from each other.
+- **Outputs:** pitch is 0 V. Gate, trigger and velocity behave as for notes; velocity is the groove velocity × the hit's `'`.
+- **Highlighting:** works unchanged, because the atoms keep their spans.
+
+**Pattern methods on a kit:**
+- **Kept:** `.fast`, `.slow`, `.struct` (hits from the value side), `.beat`, `.playhead`, `.ribbon` and `.cycle` all return kit patterns.
+- **Errors:** `.scale`, `.trans` and `.glide` ("a kit has no pitch"), and `.kit` on a kit.
+- **`$arrange`:** sections must all be kits with the same symbols, or `.kit` is applied to the whole arrangement.
+- **`concat`:** joining kits gives a plain multi-lane signal without `.k`.
+
+`kit` and `k` join `PATTERN_METHODS` and `RESERVED_MEMBER_NAMES` (`crates/reserved_member_names.rs`), which also stops modules being named `$kit…` or `$k…`.
+
+## B.4 Per-hit outputs: `.k` (stretch goal)
+
+`seq.k.bd` is the `bd` lane of the kit's `$cycle`, with every output (`.k.bd._trig`, `.k.bd._velocity`, …) and the contextual default intact (`$perc(seq.k.bd)` takes `bd`'s gate).
+
+**Runtime.** `seq.k.bd` is exactly `seq[0]`. Indexing already goes through `slice`, and `sliceRoot` (`GraphBuilder.ts`) keeps every output of the root and its contextual default, so there's nothing new to make work. `.k` is a frozen object of lazy getters, one per symbol, so a patch pays only for the lanes it reads.
+- **Where it exists:** on a kit pattern's handle (`isCycleMember` admits `k` when the payload is a kit), on a `$cycle(kitPattern)` / `.cycle()` result, and on a kit `$grid`'s result.
+- **Where it doesn't:** on slices and lanes of those (`seq.slice(0, 2)` and `seq[0]` have no `.k`), and on anything that isn't a kit.
+
+**Types** (`src/main/dsl/libGen/patternTypes.ts`):
+
+```ts
+type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };
+type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };
+
+interface Pattern {
+  kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;
+}
+interface KitPattern<K extends string> extends PatternModule {
+  readonly k: KitLanes<K>;
+  fast(factor: number | string): KitPattern<K>;
+  slow(factor: number | string): KitPattern<K>;
+  struct(boolPattern: string): KitPattern<K>;
+  beat(t: number | string, div: number | string): KitPattern<K>;
+  playhead(playhead: LaneSum<Signal>): KitPattern<K>;
+  ribbon(offset: number, length: number): KitPattern<K>;
+  cycle(...rest: DropFirst<Parameters<typeof $cycle>>): KitOutputs<K>;
+  concat(other: Pattern | CycleOutputs): CycleOutputs;
+}
+// and a $cycle overload: $cycle<K extends string>(pattern: KitPattern<K>, …): KitOutputs<K>
+```
+
+- **Literal names for free:** the `const` type parameter infers `['bd', 'sd']` as a readonly tuple of literals, so `S[number]` is `'bd' | 'sd'`, with no template-literal parsing of strings.
+- **`.k` only on kits:** it's declared only on `KitPattern` and `KitOutputs`, so `.k` doesn't autocomplete on a plain pattern, and `.scale` doesn't autocomplete on a kit.
+- **Each lane is an ordinary `CycleOutputs`:** member completion, hover, signature help and the contextual-default hints (`‹._gate›`, which come from runtime resolution records, not types) all work on `.k.bd` unchanged.
+- **Cost:** one small mapped type over a union of at most 16 literals, so checking and lowering stay effectively as fast as today. A test (B.5) holds that.
+
+## B.5 Tests and release note
+
+- **Parser:** word atoms. A word next to every existing atom parses as before, as do `cb` and `x`. Word atoms take modifiers (`bd'80*2?`, `bd(3,8)`).
+- **`.kit` resolution:** text matching (including `cb`), the unknown-atom error with its span, the word-without-kit error, and the symbol-list errors (format, duplicates, count).
+- **Engine:** hits route to fixed lanes, retrigger, and leave CV at 0. Velocity works per hit. The lane count matches the symbols, and a `lanes` param that disagrees is refused. The block and sample paths agree.
+- **Runtime outputs:** `seq.k.bd`, `seq[0]` and `seq.slice(0, 1)` all keep every output and resolve `$perc(...)` to the gate, recorded as contextual-default hints.
+- **Types (`chainTypes.test.ts`, LSP harness):**
+    - `.k.bd._trig` type-checks, an unknown symbol is an error, and `.k` is absent on non-kits.
+    - Completion on `.k.` lists the symbols.
+    - `.fast(2).k` keeps the symbols, and `$cycle(kit)` has `.k`.
+    - Checking a patch with a 16-symbol kit adds no measurable time over the same patch without it.
+- **Changelog (`New`):** "Drum patterns: `` $`bd ~ sd ~`.kit(['bd', 'sd']) `` plays each named hit on its own lane, read by position (`drums[0]`) or by name (`drums.k.bd._trig`)."
+
+---
+
+# Part C — `$grid` (PR 3 onward)
 
 ## 1. Why a control, not a pattern
 
-A `` $`…` `` literal becomes a JavaScript pattern object, which `const`s, `.trans`, interpolation and functions can reshape before any `$cycle` sees it. Its link to the engine only exists when the patch is evaluated. A control has no such gap. The grid writes the string and the engine plays exactly that string.
+A `` $`…` `` literal becomes a JavaScript pattern object, which `const`s, pattern methods, interpolation and functions can reshape before any `$cycle` sees it. Its link to the engine only exists when the patch is evaluated. `$grid` is a control, like `$slider`: the grid writes the string, and the engine plays exactly that string, without evaluating the patch, so other edits that haven't been applied stay unapplied.
 
-- **Identity:** call order, like `$cycle`. The n-th `$grid` the patch calls is `$grid-n`. Evaluating carries state across with the similarity remap, as for any module. The ID is what a tab selects (§5.1) and what `setModuleParam` targets.
-- **Finding the string in the document:** the factory records the steps argument's span (`__argument_spans`), as `$cycle` does, plus the span of the call's argument list, for a `$grid` with no string yet. The editor's highlighting already keeps such spans as tracked ranges on the model (`moduleStateTracking.ts`), so they follow edits made around them since the last evaluation. Write-back uses those ranges.
+- **Identity:** call order, like `$cycle`. The n-th `$grid` the patch calls is `$grid-n`. Evaluating carries state across with the similarity remap. The ID is what a tab selects (§5.1) and what `setModuleParam` targets.
+- **Finding the string:** the factory records the steps argument's span (`__argument_spans`), as `$cycle` does, plus the span of the call's argument list for a `$grid()` with no string. The editor's highlighting already keeps these as tracked ranges (`moduleStateTracking.ts`), so they follow edits made around them since the last evaluation. Write-back uses them.
 
 ## 2. The DSL
 
 ```ts
-$grid(steps?: string, options?: GridOptions): Collection
-
-interface GridOptions {
-    lanes?: number;          // most notes sounding at once (1–16); default 1. Changes only by evaluating
+$grid(steps?: string, options?: {
+    mode?: 'note' | 'kit';   // default 'note'; changes only by evaluating
+    lanes?: number;          // note mode: most notes sounding at once (1–16), default 1. Changes only by evaluating
     stepsPerCycle?: number;  // default 16: 16 steps make one cycle, 32 play over two, 8 loop twice per cycle
-    group?: string;          // $grids with the same group show as lanes of one page (§5.3)
-}
+}): Collection
 ```
 
-- **Returns signals, not a pattern:** `$grid` returns the `$cycle`'s outputs (pitch, `_gate`, `_trig`, `_velocity`, …), so signal chaining works as normal. Pattern methods (`.trans`, `.fast`, `.struct`) aren't available. Each would rebuild the pattern in JavaScript and cut the live link.
-- **Empty:** `$grid()` and `` $grid(``) `` are valid and play nothing; options with no steps yet take an empty string, `` $grid(``, { lanes: 2 }) ``. The grid shows them as one empty page of `stepsPerCycle` steps.
-- **Literals only:** `steps`, if present, is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
-- **`lanes`:** defaults to 1 and sets the `$cycle`'s `lanes` param explicitly, so it isn't worked out from the pattern. It decides how many voices, and so output lanes, the sequencer has. Lane count is patch structure, so it changes only when the patch is evaluated, never from the grid.
-- **A string needing more lanes than set is an error.** At evaluation, Rust's `$cycle` param validator checks a `Steps` payload's polyphony from its baked haps, the same sweep `seq_derive_lane_count` does. That covers every cycle of `<…>` steps, and counts a chord symbol's tones (`c3:M7` needs 4). If any step sounds more notes than `lanes`, the patch is refused with an error on that step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". Ties and ratchets never overlap a step's notes with another step's, so the count is per step. The grid never writes such a string (§5.2), so the error only ever comes from text typed by hand or a lowered `lanes`.
+- **The result:** the `$cycle`'s outputs. In kit mode the declarations type it `KitOutputs<GridKit>`, through an overload on `mode: 'kit'`, so `kit.k.ch._trig` and `kit[2]` work as in Part B.
+- **Modes:** `mode` decides what the steps mean and how the grid's step editor looks (§5.2, §5.3). It changes the lane count, so, like `lanes`, it changes only by evaluating, never from the grid.
+- **Kit mode** plays the standard grid kit, in this lane order:
 
-**Engine.** `$grid` is a `$cycle` with a new pattern source kind:
+    | Lane | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | Symbol | `bd` | `sd` | `ch` | `oh` | `cp` | `rs` | `lt` | `ht` |
+    | Hit | bass drum | snare | closed hat | open hat | clap | rim shot | low tom | high tom |
+
+    These match `$tr808` and `$tr909` voices. The kit is `GRID_KIT` in `src/shared/grid/kit.ts`, so the factory, the session and the type declarations share one list. `lanes` is an error in kit mode, because the kit fixes the count at 8.
+- **Empty:** `$grid()` and `` $grid(``) `` are valid and play nothing. Options with no steps yet take an empty string: `` $grid(``, { mode: 'kit' }) ``.
+- **Literals only:** `steps` is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
+- **Too many notes:** in note mode, a string that sounds more notes at once than `lanes` is refused at evaluation by Rust's `$cycle` param validator. It sweeps the baked haps as `seq_derive_lane_count` does, across every cycle of `<…>` steps, counting a chord symbol's tones (`c3:M7` needs 4). The error is on the step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". The grid never writes such a string, so it only comes from text typed by hand or a lowered `lanes`.
+
+**Engine.** `$grid` is a `$cycle` whose pattern is a `Steps` payload:
 
 ```rust
 // crates/modular_mod_core/src/seq/seq_value.rs
 pub enum SeqPatternSource { …, Steps(StepPatternPayload) }
 
 pub struct StepPatternPayload {
-    pub ast: MiniAST,          // the steps, parsed TS-side like every pattern
+    pub ast: MiniAST,          // parsed TS-side like every pattern; kit symbols already resolved (Part B)
     pub source: String,
     pub all_spans: Vec<(usize, usize)>,
     pub steps_per_cycle: u32,
+    pub kit_size: Option<u32>, // Some(8) in kit mode
 }
 ```
 
-Parsing stays where all mini-notation parsing is, on the TS side (`src/main/dsl/miniNotation`), at evaluation in the factory and live in the grid session in main. Rust lowers a `Steps` payload of n steps to `[s₀ … sₙ₋₁]` stretched to `n / steps_per_cycle` cycles, and lowers an empty one to silence. Because the payload carries `source` and `all_spans` like any pattern, the editor's playing-step highlight works on `$grid` strings with no extra code.
+Parsing stays TS-side (`src/main/dsl/miniNotation`): at evaluation in the factory, and live in the grid session in main. Rust lowers the steps as `{…}%steps_per_cycle` (below), with the kit routing of Part B in kit mode. Because the payload carries `source` and `all_spans`, the editor's playing-step highlight works on `$grid` strings with no extra code.
 
 ## 3. Step notation
 
-The steps are written in a strict subset of mini-notation: one space-separated step per grid column. Every step string is valid mini-notation, and plays as `$cycle` would play it stretched to `stepsPerCycle`.
+The steps are written in a strict subset of mini-notation. **A step string at `stepsPerCycle` N plays exactly as the mini-notation `{steps}%N`:** a polymeter stepping N steps per cycle. Each voice loops at its own length, the way kria and Circuit give each lane its own length.
+
+### 3.1 Note mode
+
+One voice: one space-separated step per grid column.
 
 | Step | Meaning | Grid |
 | --- | --- | --- |
@@ -123,60 +231,78 @@ The steps are written in a strict subset of mini-notation: one space-separated s
 | `[c3,e3,g3]` | notes together; more than `lanes` is an error | several pitches in one column |
 | `~` | rest | empty |
 | `_` | tie: the previous step holds through this one | tail cell |
-| `s'80` | velocity (Part A) | brightness of the onset; Params page |
+| `s'80` | velocity (Part A) | onset brightness; Params page |
 | `s*2`, `s*3`, `s*4` | ratchet | Params page |
 | `s?`, `s?0.25` | probability | dim / flicker; Params page |
 | `<s s …>` | the step per cycle: `<c3 ~>` plays every other cycle | per-cycle step; cycle lens |
 
-- **Canonical order** when the grid writes a step: `<…>`, then `'`, then `*`, then `?` (`<c3 eb3>'70*2?0.5`). By hand, any order mini-notation accepts is fine.
-- **Ties:** a tie can't follow a rest.
-- **Numbers:** `0`, `60` and other numbers typed by hand play as `$cycle` plays them, and the grid shows them at that pitch. The grid itself writes notes.
-- **Left out:** `[a b]` subdivisions (use more steps per cycle), `@`, `!`, `|`, euclid, `{…}`, `/`, `.` feet and top-level `,`. The factory reports each one as an error that names the step-notation way to write it, e.g. "`c(3,8)` isn't step notation: write it out as `c ~ ~ c ~ ~ c ~`".
+Numbers typed by hand (`0`, `60`) play as `$cycle` plays them, and the grid shows them at that pitch. The grid itself writes notes.
 
-**Writing back.** The grid prints the whole steps string. It keeps the layout the string had, where it can: the same steps per line, the rest spelling (`~` or `-`), the accidental spelling, and octaves left out if every note left them out. A string the grid creates is a template literal (`` `…` ``), so a `'` never needs escaping. If an existing `'…'` string would gain a `'`, the grid turns it into a template.
+### 3.2 Kit mode
+
+One voice per kit symbol, separated by top-level `,`. Each voice holds one symbol and rests, and voices can have different lengths:
+
+```js
+$grid(`
+  bd ~  ~  ~  bd ~  ~  ~ ,
+  ~  ~  ~  ~  sd ~  ~  ~ ,
+  ch ch ch'60 ch ch ch ch'60 ch*2
+`, { mode: 'kit' })
+```
+
+- **Steps:** a step is the voice's symbol, with `'`, `*`, `?` and `<…>` (`<sd ~>`), or `~`. Ties (`_`) and stacks (`[bd,sd]`) aren't kit steps: each hit is one lane's step.
+- **Errors:** a voice mixing symbols, two voices for one symbol, and symbols outside `GRID_KIT` are all errors at the span.
+- **Lane order:** the voices may come in any order, and lanes follow the kit, not the text.
+- **Empty lanes:** a lane with no voice is silent. The grid writes a voice only for lanes with at least one hit, in kit order, one per line.
+
+### 3.3 Both modes
+
+- **Canonical order** when the grid writes a step: `<…>`, then `'`, then `*`, then `?` (`<c3 eb3>'70*2?0.5`). Any order mini-notation accepts is fine by hand.
+- **Left out:** `[a b]` subdivisions (use more steps per cycle), `@`, `!`, `|`, euclid, `{…}`, `/` and `.` feet. Top-level `,` is also out except between kit voices. The factory reports each as an error that names the step-notation way to write it, e.g. "`bd(3,8)` isn't step notation: write it out as `bd ~ ~ bd ~ ~ bd ~`".
+- **Writing back:** the grid prints the whole string. It keeps the layout where it can: steps per line, rest spelling (`~` or `-`), accidental spelling, octaves left out if every note left them out, and the column alignment of kit voices.
+- **Quotes:** a string the grid creates is a template literal, so a `'` never needs escaping. If an existing `'…'` string would gain a `'`, the grid turns it into a template.
 
 ## 4. Live behaviour
 
 ### 4.1 A press
 
 1. **Engine:** the grid session (`src/main/grid/session.ts`, main process) updates its step model, parses the new string, and calls `synth.setModuleParam(moduleId, '$cycle', params)`. That rebuilds the module and swaps it in with `transfer_state_from`, the same path a module takes in an immediate patch update. So a step change is heard exactly as an immediate update changing that pattern would be: notes, voices and position carry over, and new steps play from the next query. A test (§7) holds the two paths to the same output.
-2. **Text:** it sends `GRID_STEPS {moduleId, text}` to the renderer.
+2. **Text:** the session sends `GRID_STEPS {moduleId, text}` to the renderer.
 3. **Renderer:** it overwrites the steps argument's tracked range with `text`, whatever the range holds now. If the call has no arguments, it inserts the string: `$grid()` → ``$grid(`c3 ~ …`)``. One gesture (a tap, or a held step with its keys) is one undo step, through the panel `EditGesture` path. Nothing else in the document changes or runs.
-4. **Range gone:** if the call has been deleted since evaluation, there's nothing to write into. The press still changes the engine until the next evaluation.
+4. **Call deleted:** if the call is gone since evaluation, there's nothing to write into. The press still changes the engine until the next evaluation.
 
-Text typed by hand in a `$grid` string applies on the next evaluation, like any literal. The next press overwrites it.
-
-**Undo** from the editor reverts the string. The renderer then pushes the reverted text through the same `setModuleParam` path, and the grid redraws from it, as a slider jumps back after an undo.
+Text typed by hand in a `$grid` string applies on the next evaluation, like any literal; the next press overwrites it. **Undo** from the editor reverts the string, and the renderer pushes the reverted text through the same `setModuleParam` path, so the grid redraws, as a slider jumps back after an undo.
 
 ### 4.2 Patch evaluation
 
-After a run, every tab re-reads its steps from the patch: what the grid last wrote, unless the string was edited by hand. `lanes` and `stepsPerCycle` changes take effect here. The selected tab stays selected; if the patch no longer has its ID, the selection moves to the nearest remaining tab. Tabs appear and disappear as evaluation adds and removes `$grid` calls.
+After a run, every tab re-reads its steps from the patch: what the grid last wrote, unless the string was edited by hand. Changes to `mode`, `lanes` and `stepsPerCycle` take effect here, and a tab whose mode changed switches its step editor. The selected tab stays selected; if the patch no longer has its ID, the selection moves to the nearest remaining tab. Tabs appear and disappear as evaluation adds and removes `$grid` calls.
 
 ### 4.3 Lights
 
-- **Live state:** the `$cycle` live state gains `step: u32` and `cycle: u32`, the step index and cycle count of the last query. They're written on the audio thread into the existing `Copy` highlight slot, with no allocation.
-- **Polling:** a narrow N-API getter, `getGridState(moduleIds) → Uint32Array`, gives main the playing step of every `$grid` once per LED frame (≤ 60 fps): the selected one for its cursor, the others for their tab flashes.
-- **Accuracy:** because the cursor comes from the engine, it moves over rests and follows groove and swing exactly.
+- **Live state:** the `$cycle` live state gains `step: u32` and `cycle: u32`, the step index and cycle count of the last query, per voice in kit mode. They're written on the audio thread into the existing `Copy` highlight slot with no allocation.
+- **Polling:** a narrow N-API getter, `getGridState(moduleIds) → Uint32Array`, gives main the playing steps of every `$grid` once per LED frame (≤ 60 fps): the selected one for its cursors, the others for their tab flashes.
+- **Accuracy:** because the cursors come from the engine, they move over rests and follow groove and swing exactly.
 
 ## 5. On the grid (monome 128, 16×8)
 
 The bottom two rows are the same on every view: controls on row 6 and tabs on row 7.
 
 ```
-rows 0–3  view area (steps, roll, lanes, params)
-rows 4–5  keyboard (Steps view) / more view area (other views)
-row 6:  [S][R][L][P] [◀][▶][−][+]  [c1][c2][c3][c4]  [⇧][↶][ ][ ]
-         views         page  octave  cycle lens       shift undo
+rows 0–5  step editor (note: steps + keyboard; kit: lanes) or Roll / Params
+row 6:  [E][R][P][ ] [◀][▶][−][+]  [c1][c2][c3][c4]  [⇧][↶][ ][ ]
+         views          page  oct/lanes  cycle lens    shift undo
 row 7:  [$grid-0][$grid-1][$grid-2] …                  tabs, one per $grid in call order
 ```
+
+E is the step editor, whose look depends on the tab's `mode`. R (Roll) is note mode only, and P is Params.
 
 ### 5.1 Tabs (row 7)
 
 One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. One tab is always selected while the patch has a `$grid`.
 
-- **Selecting:** tap a tab to control that `$grid`. The view area, keyboard and cycle lens switch to it at once. The held step, current note, current velocity and recall memory are kept per tab, so switching back finds it as you left it.
+- **Selecting:** tap a tab to control that `$grid`. The view switches to it at once. The held step, current note, current velocity, selected lane and recall memory are kept per tab.
 - **More than 16 `$grid`s:** hold ⇧ and the tab row shows tabs 17–32 (and so on).
-- **Editor:** the selected `$grid`'s call shows a "▦" badge in the gutter, so you can see which code the grid is playing.
+- **Editor:** the selected `$grid`'s call shows a "▦" badge in the gutter.
 
 | Tab state | Varibright | Mono-bright |
 | --- | --- | --- |
@@ -185,23 +311,29 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 | Not selected, on each of its triggers | flashes 4 → 9 | blinks |
 | No `$grid` at this position | 0 | off |
 
-### 5.2 Steps + Keys (default; Circuit / Push)
+### 5.2 Note mode step editor (Circuit / Push)
 
 - **Layout:** rows 0–3 hold 64 steps, 16 per row. Rows 4–5 are a chromatic keyboard, one octave per row, moved with `−`/`+`.
 - **Tap a step:** toggle it. A new step gets the *current note* at the *current velocity*.
     - The current note is the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
     - The current velocity is the last one set on the Params page, otherwise 100.
-- **Hold step(s) + key(s):** set the notes. Several keys make `[c3,e3,g3]`, up to `lanes`; past that, each new key replaces the oldest key held. With `lanes: 1`, the default, the keys pick one note. A chord symbol step with more tones than `lanes` can't be entered from the grid.
+- **Hold step(s) + key(s):** set the notes. Several keys make `[c3,e3,g3]`, up to `lanes`; past that, each new key replaces the oldest key held. With `lanes: 1`, the default, the keys pick one note. A chord symbol with more tones than `lanes` can't be entered from the grid.
 - **Hold step + tap a later step:** set the length with `_` ties.
 - **Hold first step + tap the new last step:** set the sequence length. Steps dropped from the end are remembered for the session, and lengthening brings them back.
 - **Empty `$grid`:** shows `stepsPerCycle` empty steps. The first press writes the whole page (`~` for the other steps), so the length is in the text.
-- **Onset brightness** follows the step's velocity (varibright 6–11). Chord tones of `c3:M7` show mid-level on the keyboard while the step is held.
+- **Lights:** onset brightness follows velocity (varibright 6–11). Chord tones of `c3:M7` light mid-level on the keyboard while the step is held.
 
-### 5.3 Other views
+### 5.3 Kit mode step editor (TR / Launchpad drum sequencer)
 
-- **Roll [R]** (Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` change the octave.
-- **Lanes [L]** (Circuit drums): the selected `$grid` and every other `$grid` with the same `group` string, in call order, one per row (up to 6), 16 steps each, each with its own length. A `$grid` with no `group` shows alone. `group` is only a name the grid matches on: it has no tie to `$cGroup` and doesn't change the sound.
-- **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5. Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
+- **Layout:** rows 0–5 are six lanes of `GRID_KIT`, 16 steps each, lane 0 (`bd`) at the top. `−`/`+` scroll through the eight lanes; 16×16 shows all eight with room for 32 steps.
+- **Tap a step:** toggle a hit on that lane at the current velocity. The lane you touched last is the *selected lane*, which Params pages edit.
+- **Hold a lane's first step + tap a step:** set that lane's length (its own loop, §3). A lane's first hit gives it `stepsPerCycle` steps.
+- **Lights:** each lane has its own cursor, since lane lengths differ. Hit brightness follows velocity. A lane flashes its leftmost cell when it triggers, so you can follow a lane scrolled out of view.
+
+### 5.4 Other views
+
+- **Roll [R]** (note mode; Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` change the octave.
+- **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5, for the selected `$grid` (note mode) or the selected lane (kit mode). Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
 
     | Page | Bar rows (bottom → top) | Default |
     | --- | --- | --- |
@@ -210,20 +342,20 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
     | Probability | 1/6 … 6/6 | 6/6 |
     | Per-cycle count | 1–6 (`<…>` length) | 1 |
 
-- **Cycle lens [c1–c4]:** shows and edits the steps of one cycle of `<…>` steps. It follows the playing cycle by default; tap a cycle to pin it. ⇧ + a press on a plain step makes it a per-cycle step.
+- **Cycle lens [c1–c4]:** shows and edits one cycle of `<…>` steps. It follows the playing cycle by default; tap a cycle to pin it. ⇧ + a press on a plain step makes it per-cycle.
 
-### 5.4 Other sizes and devices
+### 5.5 Other sizes and devices
 
-- **16×16:** 128 steps on rows 0–7, keyboard on rows 8–13, controls on row 14, tabs on row 15.
-- **8×8:** 32 steps on rows 0–3 in pages, keyboard on rows 4–5, controls in two layers behind ⇧ on row 6, and 8 tabs on row 7 (⇧ pages them).
-- **Rendering:** views produce cell *states* (playing, onset, tail, held, dim, hint). Each device maps them to its palette: varibright levels, mono-bright blink patterns, and later RGB on Launchpad and Push over MIDI through the same `GridSurface` interface.
+- **16×16:** note mode puts 128 steps on rows 0–7 and the keyboard on rows 8–13; kit mode puts 8 lanes × 32 steps on rows 0–7 and 8–13. Controls are on row 14 and tabs on row 15.
+- **8×8:** 32 steps (note mode) or 6 lanes × 8 steps (kit mode) per page, controls in two layers behind ⇧ on row 6, and 8 tabs on row 7 (⇧ pages them).
+- **Rendering:** views produce cell *states* (playing, onset, tail, held, dim, hint). Each device maps them to its palette: varibright levels, mono-bright blinks, and later RGB on Launchpad and Push over MIDI through the same `GridSurface` interface.
 
 ## 6. Device layer (`src/main/grid/`)
 
 - **`osc.ts`:** a minimal OSC 1.0 encoder and decoder, hand-written with no dependency.
 - **`serialosc.ts`:** discovery on UDP `127.0.0.1:12002` (`/serialosc/list`, `/serialosc/notify`), `/sys/prefix /shoreline`, `/sys/size`, keys from `/shoreline/grid/key`. LEDs go out as `/grid/led/level/map` per changed 8×8 quad.
 - **`surface.ts`:** the `GridSurface` interface (size, palette, control layout, keys in, states out).
-- **`session.ts`:** the tabs and the selected `$grid`, a step model per tab, gestures → steps, the LED frame loop.
+- **`session.ts`:** the tabs and the selected `$grid`, a step model per tab (note or kit), gestures → steps, the LED frame loop.
 - **Settings:** "Grid controllers" shows the serialosc state.
 - **IPC:**
     - `GRID_DEVICES` (main → renderer).
@@ -231,37 +363,43 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
     - `GRID_STEPS {moduleId, text}` (main → renderer).
     - `GRID_REVERTED {moduleId, text}` (renderer → main, after an editor undo).
 
-    Main knows every `$grid` from the applied patch graph, so the tabs need nothing else from the renderer.
+    Main knows every `$grid` and its mode from the applied patch graph.
 
 ## 7. Tests
 
-- **Step notation (TS):** the subset check accepts exactly §3. For every accepted string, the `Steps` payload's haps equal `$cycle`'s haps for the same text stretched to `stepsPerCycle`, so the subset really is mini-notation. Empty and absent strings play nothing.
-- **Lane check (Rust):** a string needing more lanes than set is refused with the offending step's span: plain chords, chord symbols, and a chord in one cycle of a `<…>` step. A string that fits exactly passes, and the default is 1 lane.
-- **Same as a patch update (Rust):** a `$cycle` changed through `setModuleParam` and the same `$cycle` changed by an immediate patch update render the same samples across the change.
+- **Step notation (TS):**
+    - The subset check accepts exactly §3 in each mode.
+    - Every accepted string plays the same haps as `{steps}%N` as plain mini-notation (with `.kit(GRID_KIT)` in kit mode).
+    - Empty and absent strings play nothing.
+    - `lanes` in kit mode is an error.
+- **Lane check (Rust):** a note-mode string needing more lanes than set is refused with the step's span: plain chords, chord symbols, and a chord in one cycle of a `<…>` step. A string that fits passes, and the default is 1.
+- **Same as a patch update (Rust):** a `$cycle` changed through `setModuleParam` and one changed by an immediate patch update render the same samples across the change.
 - **Session (TS, pure):**
-    - Every gesture's output passes the subset check and the lane check.
+    - Every gesture's output passes the subset and lane checks.
     - Toggling on and off returns the same string.
-    - Line breaks, rest style and accidentals survive.
+    - Line breaks, alignment, rest style and accidentals survive.
     - A string that gains a `'` is never left single-quoted.
 - **Write path (TS):**
-    - With an edit elsewhere in the document not yet evaluated, a press changes only the steps string and the engine, and the patch isn't run.
+    - With an edit elsewhere not yet evaluated, a press changes only the steps string and the engine, and the patch isn't run.
     - A string edited by hand is overwritten.
     - `$grid()` gains a string, and an empty string is filled.
-    - Undo reverts both the string and the engine.
-- **e2e:** a fake serialosc (UDP in the test) drives presses against the app with `MODULAR_BACKGROUND_LAUNCH=1`, and checks the string, tab switching and the LED frames.
+    - Undo reverts both string and engine.
+- **Types:** `$grid(…, { mode: 'kit' }).k.ch._trig` type-checks. A note-mode `$grid` has no `.k`.
+- **e2e:** a fake serialosc (UDP in the test) drives presses against the app with `MODULAR_BACKGROUND_LAUNCH=1`, in both modes, and checks the string, tab switching and the LED frames.
 - **Rust live state:** `step`/`cycle` lock-step tests, and the alloc audit (`pnpm build-native-alloc`) with a grid connected.
 
 ## 8. Experimental
 
-`$grid` ships experimental. Its param shape (`lanes`, `stepsPerCycle`, `group`), step notation and grid layout aren't settled, and scale mode is still to come. It's a module the DSL builds, so its docs entry in `src/shared/dsl/dslModuleDocs.ts` carries the flag: `FunctionDoc` gains `experimental`, passed through to the `ReferenceEntry` field the hover, completion and Docs panel already read. Changes to its API or sound after release are changelog kind `Breaking`, per the experimental rules, and it shows in `pnpm experimental:report`.
+`$grid` ships experimental: its options, step notation, standard kit and grid layout aren't settled, and scale mode is still to come. It's a module the DSL builds, so the flag goes on its docs entry in `src/shared/dsl/dslModuleDocs.ts`: `FunctionDoc` gains `experimental`, passed through to the `ReferenceEntry` field that the hover, completion and Docs panel already read. Changes to its API or sound after release are changelog kind `Breaking`, and it shows in `pnpm experimental:report`.
 
 ## 9. Phases
 
-1. **PR 1:** velocity `'` in mini-notation (Part A).
-2. **`$grid` core:** the `Steps` pattern source, the factory with `lanes` and `stepsPerCycle`, and the live write path, all driven from a test surface.
-3. **monome:** the serialosc driver, Steps + Keys view, tab row, `step`/`cycle` live state.
-4. **Depth:** Roll, Lanes, Params, cycle lens, 8×8 and 16×16 layouts.
+1. **PR 1:** velocity `'` (Part A).
+2. **PR 2:** kit mode (Part B). `.k` and its types can follow as **PR 2b** if they turn out larger than the rest.
+3. **`$grid` core:** the `Steps` pattern source in both modes, the factory, `GRID_KIT`, and the live write path driven from a test surface.
+4. **monome:** the serialosc driver, both step editors, the tab row, `step`/`cycle` live state.
+5. **Depth:** Roll, Params, cycle lens, 8×8 and 16×16 layouts.
 
 Later updates: scale mode (degrees and an in-key keyboard), "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
 
-Release note when phase 3 ships (kind `New`): "`` $grid(`c2 ~ eb2 _`) `` (experimental): a step sequencer you play live from a monome grid. Presses are heard at once and written into the patch, without re-running it."
+Release note when phase 4 ships (kind `New`): "`` $grid(`c2 ~ eb2 _`) `` (experimental): a step sequencer you play live from a monome grid, for notes or, with `{ mode: 'kit' }`, drums. Presses are heard at once and written into the patch, without re-running it."
