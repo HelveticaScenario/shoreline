@@ -11,8 +11,8 @@ const drums = $`bd ~ [bd,ch] ~ sd'70 ~ ch*2 ~`.kit(['bd', 'sd', 'ch']);
 kick: $tr808.kick(drums.k.bd);
 snare: $tr808.snare(drums.k.sd);
 
-bass: $saw($grid(`c2 ~ eb2'60 _ g1 ~ c2 c2'40`));
-kit: $grid(`bd ~ ~ ~ bd ~ ~ ~, ~ ~ ~ ~ sd ~ ~ ~`, { mode: 'kit' });
+bass: $saw($grid(`c2 - eb2'60 _ g1 - c2 c2'40`));
+kit: $grid(`bd - - - bd - - -, - - - - sd - - -`, { mode: 'kit' });
 hats: $tr808.hiHat(kit.k.ch);
 ```
 
@@ -244,12 +244,12 @@ One voice: one space-separated step per grid column.
 | `c3`, `eb`, `x`     | a note, or a bare trigger                                      | onset at that pitch           |
 | `c3:M7`             | a chord symbol; its tones count against `lanes`                | root + chord tones            |
 | `[c3,e3,g3]`        | notes together; more than `lanes` is an error                  | several pitches in one column |
-| `~`                 | rest                                                           | empty                         |
+| `-`, `~`            | rest                                                           | empty                         |
 | `_`                 | tie: the previous step holds through this one                  | tail cell                     |
 | `s'80`              | velocity (Part A)                                              | onset brightness; Params page |
 | `s*2`, `s*3`, `s*4` | ratchet                                                        | Params page                   |
 | `s?`, `s?0.25`      | probability                                                    | dim / flicker; Params page    |
-| `<s s …>`           | the step per loop: `<c3 ~>` plays every other loop of the lane | per-loop step; loop lens      |
+| `<s s …>`           | the step per loop: `<c3 ->` plays every other loop of the lane | per-loop step; loop lens      |
 
 Numbers typed by hand (`0`, `60`) play as `$cycle` plays them, and the grid shows them at that pitch. The grid itself writes notes.
 
@@ -260,15 +260,15 @@ One voice per kit symbol, separated by top-level `,`. Each voice holds one symbo
 ```js
 $grid(
     `
-  bd ~  ~  ~  bd ~  ~  ~ ,
-  ~  ~  ~  ~  sd ~  ~  ~ ,
+  bd -  -  -  bd -  -  - ,
+  -  -  -  -  sd -  -  - ,
   ch ch ch'60 ch ch ch ch'60 ch*2
 `,
     { mode: 'kit' },
 );
 ```
 
-- **Steps:** a step is the voice's symbol, with `'`, `*`, `?` and `<…>` (`<sd ~>`), or `~`. Ties (`_`) and stacks (`[bd,sd]`) aren't kit steps: each hit is one lane's step.
+- **Steps:** a step is the voice's symbol, with `'`, `*`, `?` and `<…>` (`<sd ->`), or a rest. Ties (`_`) and stacks (`[bd,sd]`) aren't kit steps: each hit is one lane's step.
 - **Errors:** a voice mixing symbols, two voices for one symbol, and symbols outside `GRID_KIT` are all errors at the span.
 - **Lane order:** the voices may come in any order, and lanes follow the kit, not the text.
 - **Empty lanes:** a lane with no voice is silent. The grid writes a voice only for lanes with at least one hit, in kit order, one per line.
@@ -276,8 +276,9 @@ $grid(
 ### 3.3 Both modes
 
 - **Canonical order** when the grid writes a step: `<…>`, then `'`, then `*`, then `?` (`<c3 eb3>'70*2?0.5`). Any order mini-notation accepts is fine by hand.
-- **Left out:** `[a b]` subdivisions (use more steps per cycle), `@`, `!`, `|`, euclid, `{…}`, `/` and `.` feet. Top-level `,` is also out except between kit voices. The factory reports each as an error that names the step-notation way to write it, e.g. "`bd(3,8)` isn't step notation: write it out as `bd ~ ~ bd ~ ~ bd ~`".
-- **Writing back:** the grid prints the whole string. It keeps the layout where it can: steps per line, rest spelling (`~` or `-`), accidental spelling, octaves left out if every note left them out, and the column alignment of kit voices.
+- **Left out:** `[a b]` subdivisions (use more steps per cycle), `@`, `!`, `|`, euclid, `{…}`, `/` and `.` feet. Top-level `,` is also out except between kit voices. The factory reports each as an error that names the step-notation way to write it, e.g. "`bd(3,8)` isn't step notation: write it out as `bd - - bd - - bd -`".
+- **Writing back:** the grid prints the whole string. It keeps the layout where it can: steps per line, rest spelling, accidental spelling, octaves left out if every note left them out, and the column alignment of kit voices.
+- **Rests:** the grid writes a rest as `-`, the way most step sequencers draw an empty step. It writes `~` only into a string that already spells its rests `~` (more `~` than `-`), so a hand-written string keeps its spelling.
 - **Quotes:** a string the grid creates is a template literal, so a `'` never needs escaping. If an existing `'…'` string would gain a `'`, the grid turns it into a template.
 
 ## 4. Live behaviour
@@ -286,7 +287,7 @@ $grid(
 
 1. **Engine:** the grid session (`src/main/grid/session.ts`, main process) updates its step model, parses the new string, and calls `synth.setModuleParam(moduleId, '$cycle', params)`. That rebuilds the module and swaps it in with `transfer_state_from`, the same path a module takes in an immediate patch update. So a step change is heard exactly as an immediate update changing that pattern would be: notes, voices and position carry over, and new steps play from the next query. A test (§7) holds the two paths to the same output.
 2. **Text:** the session sends `GRID_STEPS {moduleId, text}` to the renderer.
-3. **Renderer:** it overwrites the steps argument's tracked range with `text`, whatever the range holds now. If the call has no arguments, it inserts the string: `$grid()` → ``$grid(`c3 ~ …`)``. One gesture (a tap, or a held step with its keys) is one undo step, through the panel `EditGesture` path. Nothing else in the document changes or runs.
+3. **Renderer:** it overwrites the steps argument's tracked range with `text`, whatever the range holds now. If the call has no arguments, it inserts the string: `$grid()` → ``$grid(`c3 - …`)``. One gesture (a tap, or a held step with its keys) is one undo step, through the panel `EditGesture` path. Nothing else in the document changes or runs.
 4. **Call deleted:** if the call is gone since evaluation, there's nothing to write into. The press still changes the engine until the next evaluation.
 
 Text typed by hand in a `$grid` string applies on the next evaluation, like any literal; the next press overwrites it. **Undo** from the editor reverts the string, and the renderer pushes the reverted text through the same `setModuleParam` path, so the grid redraws, as a slider jumps back after an undo.
@@ -338,7 +339,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **Hold step(s) + key(s):** set the notes. Several keys make `[c3,e3,g3]`, up to `lanes`; past that, each new key replaces the oldest key held. With `lanes: 1`, the default, the keys pick one note. A chord symbol with more tones than `lanes` can't be entered from the grid.
 - **Hold step + tap a later step:** set the length with `_` ties.
 - **Hold first step + tap the new last step:** set the sequence length. Steps dropped from the end are remembered for the session, and lengthening brings them back.
-- **Empty `$grid`:** shows `stepsPerCycle` empty steps. The first press writes the whole page (`~` for the other steps), so the length is in the text.
+- **Empty `$grid`:** shows `stepsPerCycle` empty steps. The first press writes the whole page (`-` for the other steps), so the length is in the text.
 - **Lights:** onset brightness follows velocity (varibright 6–11). Chord tones of `c3:M7` light mid-level on the keyboard while the step is held.
 
 ### 5.3 Kit mode step editor (TR / Launchpad drum sequencer)
@@ -420,4 +421,4 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 Later updates: scale mode (degrees and an in-key keyboard), "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
 
-Release note when phase 4 ships (kind `New`): "``$grid(`c2 ~ eb2 _`)`` (experimental): a step sequencer you play live from a monome grid, for notes or, with `{ mode: 'kit' }`, drums. Presses are heard at once and written into the patch, without re-running it."
+Release note when phase 4 ships (kind `New`): "``$grid(`c2 - eb2 _`)`` (experimental): a step sequencer you play live from a monome grid, for notes or, with `{ mode: 'kit' }`, drums. Presses are heard at once and written into the patch, without re-running it."
