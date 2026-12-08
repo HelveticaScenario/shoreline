@@ -94,7 +94,8 @@ interface GridOptions {
 - **Returns signals, not a pattern:** `$grid` returns the `$cycle`'s outputs (pitch, `_gate`, `_trig`, `_velocity`, …), so signal chaining works as normal. Pattern methods (`.trans`, `.fast`, `.struct`) aren't available. Each would rebuild the pattern in JavaScript and cut the live link.
 - **Empty:** `$grid()`, `` $grid(``) `` and `$grid({ lanes: 2 })` are all valid and play nothing. The grid shows them as one empty page of `stepsPerCycle` steps.
 - **Literals only:** `steps`, if present, is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
-- **`lanes`:** sets the `$cycle`'s `lanes` param explicitly, so it isn't worked out from the pattern. It decides how many voices, and so output lanes, the sequencer has. Lane count is patch structure, so it changes only when the patch is evaluated, never from the grid. The grid keeps every step to at most `lanes` notes (§5.2).
+- **`lanes`:** defaults to 1 and sets the `$cycle`'s `lanes` param explicitly, so it isn't worked out from the pattern. It decides how many voices, and so output lanes, the sequencer has. Lane count is patch structure, so it changes only when the patch is evaluated, never from the grid.
+- **A string needing more lanes than set is an error.** At evaluation, Rust's `$cycle` param validator checks a `Steps` payload's polyphony from its baked haps, the same sweep `seq_derive_lane_count` does. That covers every cycle of `<…>` steps, and counts a chord symbol's tones (`c3:M7` needs 4). If any step sounds more notes than `lanes`, the patch is refused with an error on that step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". Ties and ratchets never overlap a step's notes with another step's, so the count is per step. The grid never writes such a string (§5.2), so the error only ever comes from text typed by hand or a lowered `lanes`.
 
 **Engine.** `$grid` is a `$cycle` with a new pattern source kind:
 
@@ -119,8 +120,8 @@ The steps are written in a strict subset of mini-notation: one space-separated s
 | Step | Meaning | Grid |
 | --- | --- | --- |
 | `c3`, `eb`, `x` | a note, or a bare trigger | onset at that pitch |
-| `c3:M7` | a chord symbol | root + chord tones |
-| `[c3,e3,g3]` | notes together (at most `lanes`) | several pitches in one column |
+| `c3:M7` | a chord symbol; its tones count against `lanes` | root + chord tones |
+| `[c3,e3,g3]` | notes together; more than `lanes` is an error | several pitches in one column |
 | `~` | rest | empty |
 | `_` | tie: the previous step holds through this one | tail cell |
 | `s'80` | velocity (Part A) | brightness of the onset; Params page |
@@ -191,7 +192,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **Tap a step:** toggle it. A new step gets the *current note* at the *current velocity*.
     - The current note is the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
     - The current velocity is the last one set on the Params page, otherwise 100.
-- **Hold step(s) + key(s):** set the notes. Several keys make `[c3,e3,g3]`, up to `lanes`; past that, each new key replaces the oldest key held. With `lanes: 1` the keys pick one note.
+- **Hold step(s) + key(s):** set the notes. Several keys make `[c3,e3,g3]`, up to `lanes`; past that, each new key replaces the oldest key held. With `lanes: 1`, the default, the keys pick one note. A chord symbol step with more tones than `lanes` can't be entered from the grid.
 - **Hold step + tap a later step:** set the length with `_` ties.
 - **Hold first step + tap the new last step:** set the sequence length. Steps dropped from the end are remembered for the session, and lengthening brings them back.
 - **Empty `$grid`:** shows `stepsPerCycle` empty steps. The first press writes the whole page (`~` for the other steps), so the length is in the text.
@@ -236,9 +237,10 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 ## 7. Tests
 
 - **Step notation (TS):** the subset check accepts exactly §3. For every accepted string, the `Steps` payload's haps equal `$cycle`'s haps for the same text stretched to `stepsPerCycle`, so the subset really is mini-notation. Empty and absent strings play nothing.
+- **Lane check (Rust):** a string needing more lanes than set is refused with the offending step's span: plain chords, chord symbols, and a chord in one cycle of a `<…>` step. A string that fits exactly passes, and the default is 1 lane.
 - **Same as a patch update (Rust):** a `$cycle` changed through `setModuleParam` and the same `$cycle` changed by an immediate patch update render the same samples across the change.
 - **Session (TS, pure):**
-    - Every gesture's output passes the subset check and never puts more than `lanes` notes in a step.
+    - Every gesture's output passes the subset check and the lane check.
     - Toggling on and off returns the same string.
     - Line breaks, rest style and accidentals survive.
     - A string that gains a `'` is never left single-quoted.
@@ -250,10 +252,9 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **e2e:** a fake serialosc (UDP in the test) drives presses against the app with `MODULAR_BACKGROUND_LAUNCH=1`, and checks the string, tab switching and the LED frames.
 - **Rust live state:** `step`/`cycle` lock-step tests, and the alloc audit (`pnpm build-native-alloc`) with a grid connected.
 
-## 8. Open questions
+## 8. Experimental
 
-1. **Default `lanes`:** 1 (a monophonic step sequencer, as most hardware defaults to) is proposed. Alternatively it could be required whenever a step holds a chord.
-2. **Experimental:** ship `$grid` marked experimental until its param shape settles.
+`$grid` ships experimental. Its param shape (`lanes`, `stepsPerCycle`, `group`), step notation and grid layout aren't settled, and scale mode is still to come. It's a module the DSL builds, so its docs entry in `src/shared/dsl/dslModuleDocs.ts` carries the flag: `FunctionDoc` gains `experimental`, passed through to the `ReferenceEntry` field the hover, completion and Docs panel already read. Changes to its API or sound after release are changelog kind `Breaking`, per the experimental rules, and it shows in `pnpm experimental:report`.
 
 ## 9. Phases
 
@@ -264,4 +265,4 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 Later updates: scale mode (degrees and an in-key keyboard), "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
 
-Release note when phase 3 ships (kind `New`): "`` $grid(`c2 ~ eb2 _`) ``: a step sequencer you play live from a monome grid. Presses are heard at once and written into the patch, without re-running it."
+Release note when phase 3 ships (kind `New`): "`` $grid(`c2 ~ eb2 _`) `` (experimental): a step sequencer you play live from a monome grid. Presses are heard at once and written into the patch, without re-running it."
