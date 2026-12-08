@@ -21,16 +21,15 @@ A control has no such gap:
 | | `$slider` | `$grid` |
 | --- | --- | --- |
 | Live value | a number | a step string |
-| Bound to its running module by | its call site, anchored in the document (`createControlAnchors`, `src/renderer/app/controlAnchors.ts`) | the same |
-| Found in the live document by | `extractControls` (`src/lang/controls/extractControls.ts`) | the same, extended to `$grid` |
+| Identity | its label (`__slider_<label>`) | its call order, the way `$cycle`s are identified (`$grid-0`, `$grid-1`, …) |
+| Found in the live document by | `extractControls` (`src/lang/controls/extractControls.ts`) | its tracked argument range, as `$cycle` highlighting does |
 | A gesture | `setModuleParam` + rewrites the value literal, one undo step | the same, with the steps literal |
 | Patch evaluation | the literal is the value | the literal is the steps |
 
-A grid has no text to show, so a `$grid` needs no label. Its identity is its call site:
+A grid has no text to show, so a `$grid` needs no label. Its module ID is enough, the same as a `$cycle`'s:
 
-- **Binding.** Evaluating records each `$grid`'s module ID with its call's source location. The renderer anchors the callee name `$grid` with a tracked decoration, as it does for sliders, so the call stays bound to its running module however the code around it changes.
-- **Index.** A `$grid`'s index is its position among the `$grid` calls in the live document. This is the order the grid's picker shows them in (§5.1). The index is only for display and choosing; edits are routed through the anchor, so adding a `$grid` above an attached one doesn't move the attachment.
-- **Evaluation.** The module keeps an ordinary implicit ID. Evaluating rebuilds the anchors from the new source locations, the attached call resolves to its new module ID through its anchor, and the similarity remap hands the `$cycle` state over, as it does for every module.
+- **Identity.** A `$grid`'s ID comes from its call order, the n-th `$grid` the patch calls. Evaluating carries state across with the similarity remap, as for any `$cycle`. The ID is what the grid attaches to and what `setModuleParam` targets.
+- **Finding its literal.** Like `$cycle`, the factory records the steps argument's span (`__argument_spans`). The editor's highlighting already turns that span into a tracked range on the model (`moduleStateTracking.ts`), so the range follows edits made around it since the last evaluation. Write-back uses that same range, with no separate anchor.
 
 Because the steps are a plain literal argument, nothing in JavaScript sits between what the grid writes and what the engine plays.
 
@@ -46,7 +45,7 @@ $grid(steps: string, options?: {
 }): Collection             // the $cycle outputs: pitch (main), gate, trig, …
 ```
 
-- **Literal arguments.** `steps` must be a string literal (or a template with no interpolation) and `options` an object literal of literals, so the grid can always write them back. `extractControls` rejects anything else with a diagnostic on the argument.
+- **Literal arguments.** `steps` must be a string literal (or a template with no interpolation) and `options` an object literal of literals, so the grid can always write them back. The factory rejects anything else with an error on the argument.
 - **Signals, not a pattern.** `$grid` returns the sequencer's signals, not a pattern, so pattern methods (`.trans`, `.fast`, `.struct`) aren't available on it. Each would rebuild the pattern in JavaScript and cut the live link. What they would do lives in `options`, which are module params the grid can change live too. Signal-level chaining works as normal (`.add`, `.cycle` outputs, `$perc(...)`).
 - **Engine.** `$grid` is a `$cycle` with a new pattern source kind, so it gets the voices, glide, groove and outputs `$cycle` already has:
 
@@ -96,7 +95,7 @@ Left out, since a grid has no honest way to draw them: `[a b]` subdivisions (use
 
 1. The main process (`src/main/grid/session.ts`) updates its step model and calls `synth.setModuleParam(moduleId, '$cycle', params)` at once. The sound changes without a round trip to the renderer.
 2. It sends `GRID_STEPS {moduleId, steps, options}` to the renderer.
-3. The renderer finds the `$grid` call at the module's anchor offset in the **current** document, the way a slider drag does. It rewrites only the steps literal (and `options`, if a param page changed them) as one undo step per gesture, through the panel `EditGesture` path. Nothing else in the document changes or runs.
+3. The renderer finds the steps literal through the module's tracked argument range (§1) in the **current** document, the way highlighting does. If the range no longer holds the module's last known steps (the literal was deleted or retyped since evaluation), it writes nothing and the grid shows the edit as engine-only until the next evaluation. It rewrites only the steps literal (and `options`, if a param page changed them) as one undo step per gesture, through the panel `EditGesture` path. Nothing else in the document changes or runs.
 
 A held gesture (hold a step and choose a pitch, set a length) is one undo step. Undo from the editor reverts the literal. The renderer then pushes the reverted steps through the same `setModuleParam` path, and the grid redraws from them, just as a slider jumps back after an undo.
 
@@ -108,7 +107,7 @@ Detaching the grid (from its control row or the editor) unlocks the literal. Tex
 
 ### 4.3 Patch evaluation
 
-Evaluating rebuilds the anchors, and the attached call resolves to its new module ID. The similarity remap hands the `$cycle` state to the new module, so the sequencer keeps its position and voices. After the run the grid re-reads its steps from the patch. They match, since the literal is what the grid last wrote. If the call is deleted (its anchor is gone), the grid falls back to its picker.
+The grid stays attached to the same ID, and the similarity remap hands the `$cycle` state over, so the sequencer keeps its position and voices. After the run the grid re-reads its steps from the patch. They match, since the literal is what the grid last wrote. If the patch no longer has that ID, the grid falls back to its picker.
 
 ### 4.4 Lights
 
@@ -127,7 +126,7 @@ row 7:  [S][R][L][P] [◀][▶][−][+]  [c1][c2][c3][c4]  [⇧][↶][⌂][✕]
 
 ### 5.1 Picker (`⌂`)
 
-One cell per `$grid` in the open patch, at its index (document order). Cells of playing grids pulse; press one to attach to it. The attached call's line in the editor shows a "▦" badge, so you can see which code the grid is playing. A `$grid` that's in the document but hasn't been evaluated yet shows dim, because it has no module to drive yet.
+One cell per `$grid` in the running patch, in call order. Cells of playing grids pulse; press one to attach to it. The attached call's line in the editor shows a "▦" badge, so you can see which code the grid is playing.
 
 ### 5.2 Steps + Keys (default; Circuit / Push)
 
@@ -160,7 +159,7 @@ One cell per `$grid` in the open patch, at its index (document order). Cells of 
 - **`surface.ts`:** the `GridSurface` interface (size, palette, control layout, keys in, states out).
 - **`session.ts`:** attachment, the step model, gestures → steps, the LED frame loop.
 - **Settings:** "Grid controllers" shows the serialosc state.
-- **IPC:** `GRID_DEVICES`, `GRID_ATTACH`/`GRID_DETACH {moduleId}`, `GRID_STEPS` (main → renderer), `GRID_CONTROLS` (renderer → main: the `$grid` calls in the live document in index order, each with its running module ID if its anchor has one, so the picker sees grids that haven't been evaluated yet).
+- **IPC:** `GRID_DEVICES`, `GRID_ATTACH`/`GRID_DETACH {moduleId}`, `GRID_STEPS` (main → renderer). Main already knows every `$grid` from the applied patch graph, so the picker needs nothing from the renderer.
 
 ---
 
@@ -203,7 +202,7 @@ It's offered only when the result is the same pattern: same haps over the patter
 
 ## 10. Phases
 
-1. Step notation in Rust (`Steps` pattern source, subset check), the `$grid` factory, `extractControls` and call-site anchor support, and the live write path driven from a test surface.
+1. Step notation in Rust (`Steps` pattern source, subset check), the `$grid` factory, and the live write path driven from a test surface.
 2. Literal lock, the serialosc driver, Steps + Keys view, picker, `step`/`cycle` live state.
 3. Roll, Lanes, Params, cycle lens, 8×8 and 16×16 layouts.
 4. "Convert to $grid".
