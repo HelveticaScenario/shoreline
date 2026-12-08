@@ -22,6 +22,10 @@ use std::sync::Arc;
 /// pushes past this bound, so neither ever grows.
 pub(crate) const MIDI_BUFFER_SIZE: usize = 1024;
 
+/// The device the computer keyboard plays as. It has no port: the main thread
+/// pushes its messages, so a patch naming it never opens or closes anything.
+pub(crate) const KEYBOARD_DEVICE: &str = "Computer Keyboard";
+
 /// A MIDI message with its timestamp (microseconds from midir)
 #[derive(Debug, Clone)]
 pub(crate) struct TimestampedMessage {
@@ -175,12 +179,7 @@ impl MidiInputManager {
         if held.is_empty() {
             return;
         }
-        let timestamp_us = state
-            .messages
-            .iter()
-            .map(|m| m.timestamp_us)
-            .max()
-            .unwrap_or(0);
+        let timestamp_us = state.newest_timestamp();
         let device_name = DeviceName::intern(device);
         for (channel, note) in held {
             // The held-notes entry is already consumed, so these offs get no
@@ -288,6 +287,20 @@ impl MidiInputManager {
         for name in &to_close {
             self.push_note_offs_for_device(name);
         }
+    }
+
+    /// Queue raw MIDI bytes played on the computer keyboard. They take the
+    /// newest pending timestamp, so they sort after anything already queued.
+    pub(crate) fn push_keyboard(&self, data: &[u8]) {
+        let device = DeviceName::intern(KEYBOARD_DEVICE);
+        let mut state = self.parse_state.lock();
+        let timestamp_us = state.newest_timestamp();
+        parse_midi_message(data, &device, timestamp_us, &mut state);
+    }
+
+    /// Release every note the computer keyboard holds.
+    pub(crate) fn release_keyboard(&self) {
+        self.push_note_offs_for_device(KEYBOARD_DEVICE);
     }
 
     /// Attempt to reconnect to any desired devices that aren't currently connected.

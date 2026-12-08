@@ -167,6 +167,12 @@ export interface ElectronAPI {
         tryReconnect: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.MIDI_TRY_RECONNECT]
         >;
+        keyboardSend: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.MIDI_KEYBOARD_SEND]
+        >;
+        keyboardRelease: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.MIDI_KEYBOARD_RELEASE]
+        >;
     };
     trace: {
         open: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_OPEN]>;
@@ -439,6 +445,11 @@ const electronAPI: ElectronAPI = {
         setInput: (...args) => invokeIPC('MIDI_SET_INPUT', ...args),
 
         tryReconnect: (...args) => invokeIPC('MIDI_TRY_RECONNECT', ...args),
+
+        keyboardSend: (...args) => invokeIPC('MIDI_KEYBOARD_SEND', ...args),
+
+        keyboardRelease: (...args) =>
+            invokeIPC('MIDI_KEYBOARD_RELEASE', ...args),
     },
 
     // Filesystem operations

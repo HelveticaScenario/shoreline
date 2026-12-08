@@ -280,3 +280,65 @@ fn prune_synthesizes_note_offs_for_held_notes() {
     assert!(offs.contains(&(12, 1, 64)));
     assert!(!state.held_notes.contains_key("Keystep"));
 }
+
+#[test]
+fn keyboard_messages_sort_after_queued_traffic() {
+    let manager = MidiInputManager::new();
+    {
+        let mut state = manager.parse_state.lock();
+        parse_midi_message(
+            &[0x90, 48, 100],
+            &DeviceName::intern("Keystep"),
+            40,
+            &mut state,
+        );
+    }
+    manager.push_keyboard(&[0x90, 60, 100]);
+
+    let state = manager.parse_state.lock();
+    let last = state.messages.last().unwrap();
+    assert_eq!(last.timestamp_us, 40);
+    assert!(last.seq > state.messages[0].seq);
+    match &last.message {
+        Message::MidiNoteOn(on) => {
+            assert_eq!(on.note, 60);
+            assert_eq!(on.device.as_ref().unwrap().as_str(), super::KEYBOARD_DEVICE);
+        }
+        other => panic!("expected a note on, got {other:?}"),
+    }
+}
+
+#[test]
+fn releasing_the_keyboard_ends_its_held_notes_only() {
+    let manager = MidiInputManager::new();
+    {
+        let mut state = manager.parse_state.lock();
+        parse_midi_message(
+            &[0x90, 48, 100],
+            &DeviceName::intern("Keystep"),
+            0,
+            &mut state,
+        );
+    }
+    manager.push_keyboard(&[0x90, 60, 100]);
+    manager.push_keyboard(&[0x90, 64, 100]);
+    manager.push_keyboard(&[0x80, 60, 0]);
+    manager.release_keyboard();
+
+    let state = manager.parse_state.lock();
+    let keyboard_offs: Vec<u8> = state
+        .messages
+        .iter()
+        .filter_map(|tm| match &tm.message {
+            Message::MidiNoteOff(off)
+                if off.device.as_ref().map(|d| d.as_str()) == Some(super::KEYBOARD_DEVICE) =>
+            {
+                Some(off.note)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keyboard_offs, vec![60, 64]);
+    assert!(!state.held_notes.contains_key(super::KEYBOARD_DEVICE));
+    assert!(state.held_notes["Keystep"].contains(&(0, 48)));
+}

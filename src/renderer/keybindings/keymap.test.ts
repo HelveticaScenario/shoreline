@@ -9,7 +9,12 @@ import { registerCommand, unregisterCommand } from './commands';
 import { setActiveEditor } from './dispatch';
 import type { editor } from 'monaco-editor';
 import type { DefaultKeybinding } from './defaultKeymap';
-import { installKeymap, mergeKeymap, setWhenEvaluator } from './keymap';
+import {
+    installKeymap,
+    mergeKeymap,
+    setKeyClaim,
+    setWhenEvaluator,
+} from './keymap';
 
 const SAMPLE_DEFAULTS: DefaultKeybinding[] = [
     { key: '$mod+Enter', command: 'shoreline.updatePatch' },
@@ -256,6 +261,31 @@ describe('installKeymap', () => {
             trigger,
         } as unknown as editor.IStandaloneCodeEditor;
     }
+
+    test('a claimed keystroke reaches no binding', () => {
+        const handler = vi.fn();
+        registerCommand(cmdId, handler);
+        const { dispose } = installKeymap(
+            [{ key: 'q', command: cmdId }],
+            target,
+        );
+        setKeyClaim((event) => event.key === 'q');
+
+        const event = new KeyboardEvent('keydown', {
+            key: 'q',
+            bubbles: true,
+            cancelable: true,
+        });
+        target.dispatchEvent(event);
+        setKeyClaim(null);
+        target.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'q', bubbles: true }),
+        );
+
+        expect(event.defaultPrevented).toBe(false);
+        expect(handler).toHaveBeenCalledTimes(1);
+        dispose();
+    });
 
     test('editor command is not dispatched (event not consumed) when the editor lacks focus', () => {
         const trigger = vi.fn();

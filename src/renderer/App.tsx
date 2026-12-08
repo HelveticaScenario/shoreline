@@ -38,6 +38,7 @@ import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
+import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import electronAPI from './electronAPI';
@@ -252,6 +253,7 @@ function App() {
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
     });
+    useKeyboardMidi();
     useKeymap(keybindingsFile.revision);
     useReservedCtrlEnter();
     useTestApi({

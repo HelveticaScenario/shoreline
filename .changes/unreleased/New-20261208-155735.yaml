@@ -1,0 +1,3 @@
+kind: New
+body: 'A keyboard button next to Link in the top bar (also "Toggle Computer Keyboard MIDI" in the command palette) turns your computer keyboard into a MIDI keyboard that `$midiCV` hears as the `Computer Keyboard` device: Z–/ and Q–] play two octaves, ← → shift the octave, Space sustains and Esc stops. Shortcuts that use Ctrl, Alt, Cmd or Shift keep working while it is on.'
+time: 2026-12-08T15:57:35.835158905Z

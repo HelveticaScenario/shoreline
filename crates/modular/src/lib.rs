@@ -146,6 +146,10 @@ pub fn cpu_supports_build() -> bool {
     }
 }
 
+/// The MIDI device name notes played on the computer keyboard arrive from.
+#[napi]
+pub const KEYBOARD_MIDI_DEVICE: &str = midi::KEYBOARD_DEVICE;
+
 /// Number of video tap slots the engine publishes.
 #[napi]
 pub const MAX_VIDEO_TAPS: u32 = video_tap::MAX_VIDEO_TAPS as u32;
@@ -1210,6 +1214,8 @@ impl Synthesizer {
                 "$midiCV" | "$midiCC" => {
                     // Extract device param from params JSON
                     match module.params.get("device").and_then(|v| v.as_str()) {
+                        // The computer keyboard has no port to open.
+                        Some(midi::KEYBOARD_DEVICE) => {}
                         Some(device) if !device.is_empty() => {
                             devices.insert(device.to_string());
                         }
@@ -1554,6 +1560,28 @@ impl Synthesizer {
     #[napi]
     pub fn try_reconnect_midi(&self) {
         self.midi_manager.try_reconnect();
+    }
+
+    /// Play a MIDI message on the computer keyboard device: a status byte
+    /// (note on/off, control change, ...) and its two data bytes.
+    #[napi]
+    pub fn send_keyboard_midi(&self, status: u32, data1: u32, data2: u32) -> Result<()> {
+        let byte = |value: u32, max: u32| u8::try_from(value).ok().filter(|&b| u32::from(b) <= max);
+        match (byte(status, 0xEF), byte(data1, 0x7F), byte(data2, 0x7F)) {
+            (Some(status), Some(data1), Some(data2)) if status >= 0x80 => {
+                self.midi_manager.push_keyboard(&[status, data1, data2]);
+                Ok(())
+            }
+            _ => Err(napi::Error::from_reason(format!(
+                "Invalid keyboard MIDI message: {status:#x} {data1} {data2}"
+            ))),
+        }
+    }
+
+    /// Release every note the computer keyboard device holds.
+    #[napi]
+    pub fn release_keyboard_midi(&self) {
+        self.midi_manager.release_keyboard();
     }
 
     /// Close any MIDI devices whose deferred disconnect is now safe (their patch

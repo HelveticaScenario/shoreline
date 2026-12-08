@@ -174,6 +174,13 @@ export declare class Synthesizer {
    */
   tryReconnectMidi(): void
   /**
+   * Play a MIDI message on the computer keyboard device: a status byte
+   * (note on/off, control change, ...) and its two data bytes.
+   */
+  sendKeyboardMidi(status: number, data1: number, data2: number): void
+  /** Release every note the computer keyboard device holds. */
+  releaseKeyboardMidi(): void
+  /**
    * Close any MIDI devices whose deferred disconnect is now safe (their patch
    * update has been applied on the audio thread). Called periodically from the
    * main process so a device a patch dropped still closes even if no further
@@ -430,6 +437,9 @@ export interface HostInfo {
   /** Human-readable host name */
   name: string
 }
+
+/** The MIDI device name notes played on the computer keyboard arrive from. */
+export const KEYBOARD_MIDI_DEVICE: string
 
 /** Voices a piano roll records. */
 export const MAX_PIANOROLL_LANES: number
