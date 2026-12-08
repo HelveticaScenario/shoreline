@@ -1,0 +1,13 @@
+kind: Breaking
+body: |-
+    Mini-notation no longer accepts `{…}` or `{…}%n`; write `<…>*n` instead, which plays the same notes and also takes a patterned rate like `*<8 16>`. For `{…}` without `%n`, the rate is the first part's step count:
+
+    ```js
+    // before
+    $`{c3 e3 g3}%8`
+    $`{a b, c d e}`
+    // after
+    $`<c3 e3 g3>*8`
+    $`<a b, c d e>*2`
+    ```
+time: 2026-12-08T18:41:12.505584704Z

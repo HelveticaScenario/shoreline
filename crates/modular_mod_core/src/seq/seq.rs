@@ -359,11 +359,6 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                         "one element per cycle, taking turns",
                         "`<c3 f3 g3> e4`",
                     ],
-                    &[
-                        "`{a b, c d e}`",
-                        "the parts step together at the first part's rate, so they drift against each other; `%n` sets the steps per cycle",
-                        "`{c3 e3, g3 b3 d4}%8`",
-                    ],
                 ],
             }),
             examples: &[DocExample {

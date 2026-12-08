@@ -792,31 +792,9 @@ describe('elongation `_`', () => {
     });
 });
 
-describe('polymeter `{...}`', () => {
-    test('basic polymeter wraps children in Polymeter node', () => {
-        const r = patternPayload($('{c4 e4, g4 b4 d5}'));
-        expect('Polymeter' in r.ast).toBe(true);
-        if ('Polymeter' in r.ast) {
-            expect(r.ast.Polymeter.children.length).toBe(2);
-            expect(r.ast.Polymeter.steps_per_cycle).toBe(null);
-        }
-    });
-
-    test('polymeter with explicit step count `%n`', () => {
-        const r = patternPayload($('{c4 e4 g4}%4'));
-        expect('Polymeter' in r.ast).toBe(true);
-        if ('Polymeter' in r.ast) {
-            expect(r.ast.Polymeter.steps_per_cycle).not.toBe(null);
-        }
-    });
-});
-
 describe('feet `.`', () => {
-    test('feet split sequence elements at `.` boundaries', () => {
-        // `.` alignment is mainly meaningful inside polymeter children, but
-        // parser should accept it without error.
-        const r = patternPayload($('{c4 . e4 g4, f4 a4 . b4}'));
-        expect('Polymeter' in r.ast).toBe(true);
+    test('feet split each `<...>` voice at `.` boundaries', () => {
+        expect(() => $('<c4 . e4 g4, f4 a4 . b4>')).not.toThrow();
     });
 
     test('bare feet wrap dot-separated sub-sequences in a Sequence node', () => {
@@ -837,7 +815,7 @@ describe('feet `.`', () => {
 
 // Top-level `,` (stack) and `|` (choice) are mutually exclusive, with feet
 // (`.`) living inside each operand — matching Tidal stackTail/chooseTail and
-// krill. `<...>`/`{...}` are comma-only voices.
+// krill. `<...>` takes comma-only voices.
 describe('separator model (Tidal/krill parity)', () => {
     test('`|` binds looser than feet: `0 | 1 . 2` is choose(0, feet(1,2))', () => {
         const r = patternPayload($('0 | 1 . 2'));
@@ -857,5 +835,10 @@ describe('separator model (Tidal/krill parity)', () => {
 
     test('`|` inside `<...>` is a parse error (comma-only voices)', () => {
         expect(() => $('<0 | 1>')).toThrow(MiniParseError);
+    });
+
+    test('`{` is a parse error', () => {
+        expect(() => $('{0 1, 2 3 4}')).toThrow(MiniParseError);
+        expect(() => $('{0 1 2}%4')).toThrow(MiniParseError);
     });
 });
