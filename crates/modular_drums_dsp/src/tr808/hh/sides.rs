@@ -6,6 +6,7 @@ use super::*;
 use crate::group::{Drum, LaneInputs, QUAD};
 use crate::input::{Cached, Input};
 use crate::simd::Elementwise;
+use crate::tr808::levels;
 use crate::tr808::metal::{MetalBank, MetalFilters};
 use crate::voice::{Voices, knob};
 
@@ -19,6 +20,10 @@ pub struct Lane {
     closed: Voices<Closed>,
     open: Voices<Open>,
     bank: MetalBank,
+    /// The oscillators' tuning against stock, and the output gain levelling
+    /// it, for the lane's `freq`; and this sample's tuning.
+    tuning: Cached<f32, (f32, f32)>,
+    ratio: f32,
     cut: Cached<f32, (f32, f32)>,
     /// This sample's upper band, Q23's base current, and the resistance Q23
     /// drains the open hat through, which the closed hat hands the open.
@@ -33,6 +38,8 @@ impl modular_dsp_common::SeedSide for Lane {
             closed,
             open,
             bank,
+            tuning,
+            ratio,
             cut,
             band,
             q23,
@@ -41,6 +48,8 @@ impl modular_dsp_common::SeedSide for Lane {
         *closed = left.closed;
         *open = left.open;
         *bank = left.bank;
+        *tuning = left.tuning;
+        *ratio = left.ratio;
         *cut = left.cut;
         *band = left.band;
         *q23 = left.q23;
@@ -52,7 +61,28 @@ impl Lane {
     pub fn seed(&mut self, base: u64, lane: usize) {
         self.bank.seed(base, lane);
     }
+
+    /// Tunes the lane's oscillators for this sample to `freq`, the lowest
+    /// one's pitch in V/Oct, returning the output gain that levels it. Every
+    /// sample calls this before the hats run.
+    #[inline(always)]
+    pub fn tune(&mut self, freq: f32) -> f32 {
+        let (ratio, level) = self.tuning.get(freq, |freq| {
+            // A NaN `freq` plays at stock rather than stalling the bank.
+            let octaves = if freq.is_nan() {
+                0.0
+            } else {
+                (freq - STOCK_FREQ).clamp(-4.0, 3.0)
+            };
+            (octaves.exp2(), levels::HI_HAT.gain(STOCK_FREQ + octaves))
+        });
+        self.ratio = ratio;
+        level
+    }
 }
+
+/// The lowest oscillator's stock pitch, V/Oct.
+pub const STOCK_FREQ: f32 = -0.349_77;
 
 /// The closed hat at every width, with its oscillator bank.
 pub struct ClosedHat;
@@ -105,7 +135,7 @@ impl<I: Input> LaneInputs<ClosedHat> for ClosedSide<'_, I> {
 
     #[inline(always)]
     fn inputs(&self, lane: usize, cs: &mut Lane) -> (f32, ClosedControls) {
-        let (band, _) = cs.bank.step(self.filters);
+        let (band, _) = cs.bank.step_tuned(self.filters, cs.ratio);
         cs.band = band;
         let q23 = self.cut(lane, cs);
         (self.trigger.at(lane), ClosedControls { band, q23 })
@@ -119,7 +149,11 @@ impl<I: Input> LaneInputs<ClosedHat> for ClosedSide<'_, I> {
         bank: &mut MetalBank<L>,
         triggers: &mut [f32; QUAD],
     ) -> ClosedControls<L> {
-        let (band, _) = bank.step(self.filters);
+        let mut ratio = c::<L::S>(1.0);
+        for (element, cs) in members.iter().enumerate() {
+            ratio.set_element(element, &cs.ratio);
+        }
+        let (band, _) = bank.step_tuned(self.filters, ratio);
         let mut q23 = c::<L::S>(0.0);
         for (element, cs) in members.iter_mut().enumerate() {
             let lane = first + element;
@@ -179,5 +213,19 @@ impl<I: Input> LaneInputs<OpenHat> for OpenSide<I> {
             drain: cs.drain,
         };
         (self.trigger.at(lane), controls)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stock_tuning_is_unity() {
+        let mut lane = Lane::default();
+        assert_eq!(lane.tune(STOCK_FREQ), 1.0);
+        assert_eq!(lane.ratio, 1.0);
+        assert_eq!(lane.tune(f32::NAN), 1.0);
+        assert_eq!(lane.ratio, 1.0);
     }
 }

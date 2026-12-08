@@ -1,0 +1,4 @@
+kind: New
+body: |-
+    `$tr808.hiHat` takes a `freq` to tune its six metallic tones together, up to 3 octaves above stock and 4 below. The 808's filters stay where they are, so tuning makes the hats darker or brighter and clangier rather than plainly pitched: `$tr808.hiHat($`c*8`, { freq: 'c3' })`.
+time: 2026-12-08T12:00:00.000000+00:00

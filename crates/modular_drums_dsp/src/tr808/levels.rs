@@ -111,3 +111,16 @@ pub const COWBELL: PitchLevel = PitchLevel {
         -0.104, -0.294, -0.263, -0.247, -0.133, -0.342, -0.197, 0.109, 0.436, 0.617, 0.769, 0.979,
     ],
 };
+
+/// Both hats, whose levels track within a few percent; spans the four
+/// octaves below stock and three above that the hats tune across, with
+/// stock on the 17th point.
+pub(super) const HI_HAT: PitchLevel = PitchLevel {
+    lo: -4.349_77,
+    hi: 2.650_23,
+    octaves: &[
+        0.726, 0.739, 0.747, 0.684, 0.579, 0.591, 0.525, 0.496, 0.463, 0.357, 0.324, 0.245, 0.248,
+        0.175, 0.109, 0.033, 0.0, -0.022, -0.154, -0.187, -0.154, -0.265, -0.349, -0.353, -0.444,
+        -0.409, -0.501, -0.598, -0.775,
+    ],
+};

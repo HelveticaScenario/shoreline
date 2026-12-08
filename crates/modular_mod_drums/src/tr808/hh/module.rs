@@ -56,6 +56,13 @@ struct Hh808Params {
     #[deserr(default)]
     cut: Option<PolySignal>,
     #[input(
+        "pitch of the lowest of the six tones, the rest following, from 4 octaves below stock to 3 above; stock is ≈205 Hz; the filters stay put, so tuning shades the hats darker or brighter more than it pitches them",
+        type = pitch,
+        default = -0.34977,
+    )]
+    #[deserr(default)]
+    freq: Option<PolySignal>,
+    #[input(
         "start every hit from rest, fading out one still sounding on the same hat over 2 ms; off, each hit builds on the last, as on the 808"
     )]
     #[serde(default)]
@@ -114,7 +121,7 @@ pub(crate) struct Hh808 {
 
 #[derive(Default)]
 struct HhState {
-    hold: Hold<2, 2>,
+    hold: Hold<2, 3>,
     shared: HatShared,
     filters: MetalFilters,
     closed: Groups<ClosedHat>,
@@ -139,6 +146,7 @@ impl Hh808 {
             Live::or(&p.accent, Hh808Params::ACCENT_DEFAULT),
             Live::or(&p.decay, Hh808Params::DECAY_DEFAULT),
             Live::or(&p.cut, Hh808Params::CUT_DEFAULT),
+            Live::or(&p.freq, Hh808Params::FREQ_DEFAULT),
         ];
         let o = &mut self.outputs;
         self.state.tick(
@@ -170,12 +178,13 @@ impl Hh808 {
             accent,
             decay,
             cut,
+            freq,
         } = p.block_inputs(range.clone(), lanes, &mut scratch)?;
         let lane_state = &mut self.lane_state[..lanes];
         each_slot_of(
             [&mut outputs.sample, &mut outputs.closed, &mut outputs.open],
             range,
-            [closed, open, accent, decay, cut],
+            [closed, open, accent, decay, cut, freq],
             |inputs, [mut both, mut closed, mut open]| {
                 self.state
                     .tick(lane_state, p.restart, p.hold, inputs, |lane, c, o| {
@@ -191,19 +200,23 @@ impl Hh808 {
 
 impl HhState {
     /// Runs one sample of every lane on its `[closed, open, accent,
-    /// decay, cut]`, handing `out` each one's closed and open hats.
+    /// decay, cut, freq]`, handing `out` each one's closed and open hats.
     #[inline(always)]
     fn tick<I: Input>(
         &mut self,
         lanes: &mut [Lane],
         restart: bool,
         hold: bool,
-        [closed, open, accent, decay, cut]: [I; 5],
+        [closed, open, accent, decay, cut, freq]: [I; 6],
         mut out: impl FnMut(usize, f32, f32),
     ) {
-        let [decay, cut] = self
-            .hold
-            .apply(hold, lanes.len(), [closed, open], [decay, cut]);
+        let [decay, cut, freq] =
+            self.hold
+                .apply(hold, lanes.len(), [closed, open], [decay, cut, freq]);
+        let mut level = [0.0; PORT_MAX_LANES];
+        for (lane, cs) in lanes.iter_mut().enumerate() {
+            level[lane] = cs.tune(freq.at(lane));
+        }
         let (closed, open) = (Held::Live(closed), Held::Live(open));
         let mut closed_out = [0.0; PORT_MAX_LANES];
         let side = ClosedSide {
@@ -218,7 +231,7 @@ impl HhState {
             shared: &self.shared,
         };
         self.closed.run(&side, lanes, &run, |lane, v| {
-            closed_out[lane] = v * CLOSED_GAIN
+            closed_out[lane] = v * CLOSED_GAIN * level[lane]
         });
         let side = OpenSide {
             trigger: open,
@@ -231,7 +244,7 @@ impl HhState {
             shared: &self.shared,
         };
         self.open.run(&side, lanes, &run, |lane, v| {
-            out(lane, closed_out[lane], v * OPEN_GAIN)
+            out(lane, closed_out[lane], v * OPEN_GAIN * level[lane])
         });
     }
 }

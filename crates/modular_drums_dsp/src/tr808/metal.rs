@@ -130,13 +130,22 @@ impl MetalBank {
 }
 
 impl<L: Simd> MetalBank<L> {
-    /// Advances one sample, returning the upper and lower bands. Each
-    /// oscillator drives the sum with its mean voltage over the sample,
-    /// which keeps its edges' timing between samples.
+    /// Advances one sample at the oscillators' stock tuning, returning the
+    /// upper and lower bands.
     #[inline]
     pub fn step(&mut self, filters: &MetalFilters) -> (L::S, L::S) {
+        self.step_tuned(filters, c(1.0))
+    }
+
+    /// Advances one sample with every oscillator's frequency multiplied by
+    /// `ratio`, which must be positive, returning the upper and lower bands.
+    /// Each oscillator drives the sum with its mean voltage over the sample,
+    /// which keeps its edges' timing between samples.
+    #[inline]
+    pub fn step_tuned(&mut self, filters: &MetalFilters, ratio: L::S) -> (L::S, L::S) {
         let mut current = c::<L::S>(0.0);
         for (phase, &inc) in self.phases.iter_mut().zip(filters.inc.iter()) {
+            let inc = ratio * inc;
             let high = (high_time(*phase + inc) - high_time(*phase)) / inc;
             current += high * OSC_VOLTS / R_MIX;
             *phase = (*phase + inc).fract();

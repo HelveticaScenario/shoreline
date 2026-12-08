@@ -930,3 +930,30 @@ fn bd_decay_matches_across_sample_rates() {
         );
     }
 }
+
+/// The hats' stock `freq`: the lowest oscillator at 205.3 Hz.
+const HH_STOCK: f32 = -0.34977;
+
+#[test]
+fn hats_freq_moves_the_oscillators() {
+    // 6795 Hz is the 522.7 Hz oscillator's 13th harmonic; an octave up it
+    // falls between harmonics, and the 7th, at 7318 Hz, takes its place.
+    let open = |freq: f32| {
+        let params = json!({ "decay": 5.0, "freq": freq });
+        render_hat(one_hat("open", params), "open", 0.5)
+    };
+    let (stock, up) = (open(HH_STOCK), open(HH_STOCK + 1.0));
+    let between = power_at(&up, 7056.0, SR);
+    assert!(power_at(&stock, 6795.1, SR) > 100.0 * power_at(&up, 6795.1, SR));
+    assert!(power_at(&up, 7317.8, SR) > 50.0 * between);
+}
+
+#[test]
+fn hats_hold_their_level_as_they_tune() {
+    for (hat, _) in HATS {
+        for octaves in [-4.0, -2.0, 1.5, 3.0] {
+            let p = median_hat_peak(hat, json!({ "freq": HH_STOCK + octaves }));
+            assert!((p - 5.0).abs() < 0.75, "{hat} {octaves}: {p}");
+        }
+    }
+}

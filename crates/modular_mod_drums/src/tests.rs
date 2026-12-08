@@ -44,7 +44,8 @@ enum Wiring {
 
 /// A drum of `lanes` lanes struck by a clock per lane, fast enough
 /// that hits run into each other, with the accent varying across lanes;
-/// the hi-hat's open hat is struck by a second clock.
+/// the hi-hat's open hat is struck by a second clock, and its tuning varies
+/// across lanes.
 fn patch(voice: &str, lanes: usize, restart: bool) -> Patch {
     wired(voice, lanes, restart, Wiring::Poly, ProcessingMode::Block)
 }
@@ -80,6 +81,7 @@ fn wired(voice: &str, lanes: usize, restart: bool, wiring: Wiring, mode: Process
     }
     if voice == "$tr808.hiHat" {
         params["open"] = cable("close");
+        params["freq"] = per_lane(&|lane| json!([-0.35, 0.4, -1.2, 1.1, -0.35][lane % 5]));
     }
     let mut deserializers = std::collections::HashMap::new();
     crate::install_params_deserializers(&mut deserializers);
