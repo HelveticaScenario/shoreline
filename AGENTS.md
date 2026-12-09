@@ -52,8 +52,8 @@ Always set `MODULAR_BACKGROUND_LAUNCH=1` when launching the app (`pnpm start`, P
 ### Data Flow
 
 1. **DSL execution** — A patch is Shoreline: TypeScript plus track labels (`bass$2: $saw('c2')`, which declare mixer tracks) and inline bindings (`$sine(seq := $`c e`)`). `@shoreline/lang` (`src/lang/`) is the single pure-ESM parser, validator, and lowering engine (`parseShoreline`, `lowerShoreline`) producing a TypeScript 7 `SpanMap` back to the patch; new syntax goes there. `shoreline-lsp` is the only compiler (`src/lsp/runtimeCompiler.ts`, TS 7 `transpileModule`): a run waits for a server that starts or restarts, for up to 30 s, and is retried once when the server stops under it (`src/main/languageService/compileRequests.ts`). Tests compile with the same code through `runPatch` (`src/main/dsl/__tests__/runPatch.ts`). `src/main/dsl/executor.ts` runs the compiled JavaScript in a `node:vm` context with an execution timeout, producing a `PatchGraph` JSON structure, and maps every position back to `.sl` via `PatchPositions` (`src/lang/sourceMap.ts`). The Live UI panels (`extractControls.ts`, `trackSourceEdit.ts`, `eqSourceEdit.ts`, `keyframesSourceEdit.ts`) parse directly with `@shoreline/lang`.
-2. **IPC transport** — PatchGraph sent from renderer to main process over Electron IPC (channels defined in `src/shared/ipcTypes.ts`), which calls `synthesizer.updatePatch(graph)`.
-3. **Validation** — Rust validates the graph on the main thread (`crates/modular/src/validation.rs`).
+2. **IPC transport** — The renderer sends the patch source to the main process over Electron IPC (`DSL_EXECUTE`; channels defined in `src/shared/ipcTypes.ts`), which compiles and runs it and calls `synthesizer.updatePatch(graph, trigger, sourceId)`.
+3. **Preparation & validation** — On the main thread, Rust prepares the graph against the patch it replaces (`crates/modular/src/patch_submit/`): it pairs modules by similarity so their state carries over, keeps video taps on their slots, and restarts the transport when the `sourceId` changes. It then validates the graph (`crates/modular/src/validation.rs`). The engine needs nothing but complete graphs, so any host can drive it through `updatePatch`.
 4. **Audio thread** — Applied via lock-free command queue (rtrb SPSC) to the audio thread (`crates/modular/src/audio.rs`). Modules instantiated and processed here.
 5. **Scope data** — Audio thread writes to ring buffer; renderer polls via `get_scopes()` N-API call; Monaco editor draws oscilloscope overlays.
 
@@ -203,7 +203,7 @@ Within that invariant, comment well:
 - **Don't over-comment.** Match the surrounding file's density. Spend comments on safety/thread-safety/real-time rules and boundary semantics (IPC, DSL, Electron quirks).
 - **Leave nothing dead.** No commented-out code; no unowned `TODO`/`FIXME`.
 
-Models to emulate: `crates/modular_runtime/src/types.rs` (safety invariants), `src/main/bufferSwitch.ts` (boundary semantics).
+Models to emulate: `crates/modular_runtime/src/types.rs` (safety invariants), `crates/modular/src/patch_submit/mod.rs` (boundary semantics).
 
 ### Changelog
 

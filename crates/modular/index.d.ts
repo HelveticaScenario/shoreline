@@ -65,7 +65,19 @@ export declare class Synthesizer {
    * of statistical smoothing in the UI.
    */
   setModuleProfilingSampleRate(rate: number): void
-  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null): PatchUpdateResult
+  /**
+   * Play `patch`, a complete patch graph, in place of the patch playing.
+   *
+   * `source_id` names the buffer (song) the patch came from. An update from
+   * the same source carries over the state of each module it clearly
+   * keeps, matched by type, params and connections even when its id
+   * changed, and the patch's `moduleIdRemaps` are replaced by those pairs.
+   * A patch from a different source starts every module fresh and restarts
+   * the transport. Without a source id nothing carries over. `trigger`
+   * holds the update until the next bar or beat; a newer update replaces a
+   * queued one.
+   */
+  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, sourceId?: string | undefined | null): PatchUpdateResult
   /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.
@@ -496,6 +508,15 @@ export interface PatchUpdateResult {
   errors: Array<ApplyPatchError>
   /** Unique ID for this update (as f64 since napi(object) doesn't support u64). */
   updateId: number
+  /**
+   * Each module of the replaced patch whose state carries over under a new
+   * id: its old id to its id in this patch.
+   */
+  moduleIdRemap: Record<string, string>
+  /** Where each `_videoTap` of the patch plays, in module order. */
+  videoTaps: Array<TapPlacement>
+  /** The update this one replaces when its modules and taps carry over. */
+  replacesUpdateId?: number
 }
 
 /**
@@ -593,6 +614,19 @@ export interface StreamsChange {
 export interface SyxVoiceInfo {
   name: string
   data: string
+}
+
+/** Where one tap of a submitted patch was placed. */
+export interface TapPlacement {
+  /** The slot the submitted patch gave the tap. */
+  requestedSlot: number
+  /** The slot it plays on. */
+  slot: number
+  /**
+   * True when the slot carries on the same signal from the patch it
+   * replaces, whose samples stay valid; false for a slot newly given to it.
+   */
+  carried: boolean
 }
 
 /** How each outline is fitted. */

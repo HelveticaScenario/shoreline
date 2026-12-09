@@ -49,11 +49,8 @@ import {
     PATCH_EXTENSION,
     PATCH_FILE_FILTER,
 } from '../shared/patchFiles';
-import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
 import { VideoTapSlots } from './videoTapSlots';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
-import { AppliedPatchState } from './appliedPatchState';
-import { isBufferSwitch } from './bufferSwitch';
 import { createConfigStore, type AppConfig } from './appConfig';
 import { createFallbackWarningChannel } from './fallbackWarning';
 import {
@@ -723,7 +720,7 @@ function sendDeviceNotice(notice: AudioDeviceNotice, disconnected = false) {
 // The saved config is left alone: it holds the settings asked for, which the
 // next launch opens and a move falls back to where its device allows them.
 setInterval(() => {
-    const polled = pollAudioDevices(synth, appliedPatch, patchRuns);
+    const polled = pollAudioDevices(synth, patchRuns);
     if (!polled) {
         return;
     }
@@ -758,22 +755,6 @@ function startConfigWatcher() {
         }
     });
 }
-
-// Patch reconciliation state (reset when a different file/buffer is evaluated)
-const appliedPatch = new AppliedPatchState();
-
-const DEBUG_LOG =
-    process.env.MODULAR_DEBUG_LOG === '1' ||
-    process.env.MODULAR_DEBUG_LOG === 'true';
-
-const PATCH_REMAP_THRESHOLD = process.env.MODULAR_PATCH_REMAP_THRESHOLD
-    ? Number(process.env.MODULAR_PATCH_REMAP_THRESHOLD)
-    : undefined;
-const PATCH_REMAP_MARGIN = process.env.MODULAR_PATCH_REMAP_MARGIN
-    ? Number(process.env.MODULAR_PATCH_REMAP_MARGIN)
-    : undefined;
-
-console.log('Patch remap debug mode:', DEBUG_LOG);
 
 /**
  * Resolve a renderer-supplied path to an absolute path the filesystem IPC
@@ -996,16 +977,13 @@ const pollMidiInputs = () => {
 pollMidiInputs();
 setInterval(pollMidiInputs, MIDI_INPUT_POLL_MS);
 
-/** Rebuilds of a patch update whose baseline went stale while it was prepared. */
-const MAX_BASELINE_RETRIES = 2;
-
-/** Keeps each signal read into video on one tap slot across patch updates. */
+/** Follows the engine's video tap slots across patch updates. */
 const videoTapSlots = new VideoTapSlots();
 
 /**
- * Reconcile `patch` against the patch the engine is playing and submit it. An
- * update the engine applies while this one is prepared or in flight changes
- * what is playing, so the reconciliation is redone against it.
+ * Submit `patch` to the engine, which carries over the state of the modules
+ * it keeps from the playing patch of the same `sourceId`, and renumber the
+ * video shader onto the tap slots the engine placed.
  */
 function submitPatchUpdate(
     patch: PatchGraph,
@@ -1013,110 +991,22 @@ function submitPatchUpdate(
     trigger: QueuedTrigger | undefined,
     video: CompiledVideoShader | null = null,
 ) {
-    // The DSL's tap slots, which every attempt places afresh.
-    const dslSlots = patch.modules
-        .filter((m) => m.moduleType === '_videoTap')
-        .map((m) => [m, (m.params as { slot: number }).slot] as const);
-    for (let attempt = 0; ; attempt++) {
-        const transport = synth.getTransportState();
-        appliedPatch.resolve(transport.lastCancelledUpdateId);
-        const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-        const lastAppliedSourceId = baseline.sourceId;
-
-        // Requirement: assume a full change when a different file/buffer is evaluated.
-        const shouldReconcile =
-            Boolean(sourceId) && lastAppliedSourceId === sourceId;
-
-        // Switching playback to a different buffer (song) restarts the
-        // transport from the top, applied atomically with the patch swap.
-        const resetClock = isBufferSwitch(lastAppliedSourceId, sourceId);
-
-        if (DEBUG_LOG) {
-            if (!sourceId) {
-                console.log(
-                    '[patch-remap] no sourceId; reconciliation disabled',
-                );
-            } else if (!shouldReconcile) {
-                console.log(
-                    `[patch-remap] source changed (${lastAppliedSourceId ?? 'none'} -> ${sourceId}); reconciliation disabled`,
-                );
-            } else {
-                console.log(
-                    `[patch-remap] reconciling for sourceId=${sourceId}`,
-                );
-            }
-        }
-
-        const { moduleIdRemap } = reconcilePatchBySimilarity(
-            patch,
-            shouldReconcile ? baseline.patchGraph : null,
-            {
-                ambiguityMargin: PATCH_REMAP_MARGIN,
-                debugLog: DEBUG_LOG
-                    ? (message) => console.log(message)
-                    : undefined,
-                matchThreshold: PATCH_REMAP_THRESHOLD,
-            },
-        );
-
-        if (DEBUG_LOG) {
-            const remapCount = Object.keys(moduleIdRemap).length;
-            const thresholdInfo =
-                PATCH_REMAP_THRESHOLD !== undefined
-                    ? PATCH_REMAP_THRESHOLD.toFixed(4)
-                    : 'default';
-            const marginInfo =
-                PATCH_REMAP_MARGIN !== undefined
-                    ? PATCH_REMAP_MARGIN.toFixed(4)
-                    : 'default';
-            console.log(
-                `[patch-remap] summary shouldReconcile=${shouldReconcile} remaps=${remapCount} threshold=${thresholdInfo} margin=${marginInfo}`,
-            );
-        }
-
-        // Send remap hints along with the desired patch; Rust will use them
-        // to preserve module instances while keeping the desired ids.
-        patch.moduleIdRemaps = Object.entries(moduleIdRemap).map(
-            ([from, to]) => ({ from, to }),
-        );
-
-        const staleBeforeSend =
-            synth.getTransportState().lastAppliedUpdateId !==
-            transport.lastAppliedUpdateId;
-        if (staleBeforeSend && attempt < MAX_BASELINE_RETRIES) {
-            continue;
-        }
-
-        for (const [tap, slot] of dslSlots) {
-            tap.params = { ...(tap.params as object), slot };
-        }
-        const placedVideo = videoTapSlots.assign(
-            patch,
-            video,
-            shouldReconcile ? baseline.patchGraph : null,
-            moduleIdRemap,
-        );
-        const { errors, updateId } = synth.updatePatch(
-            patch,
-            trigger,
-            resetClock,
-        );
-        if (errors.length > 0) {
-            return { errors, moduleIdRemap, updateId, video: placedVideo };
-        }
-        appliedPatch.record(patch, sourceId ?? null, updateId);
-
-        // Another update applied while this one was sent: it, not the
-        // baseline used above, is what this update replaces. This update's
-        // own application does not count.
-        const applied = synth.getTransportState().lastAppliedUpdateId;
-        const staleAfterSend =
-            applied !== transport.lastAppliedUpdateId && applied !== updateId;
-        if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
-            continue;
-        }
-        return { errors, moduleIdRemap, updateId, video: placedVideo };
-    }
+    const result = synth.updatePatch(patch, trigger, sourceId);
+    const placedVideo =
+        result.errors.length > 0
+            ? video
+            : videoTapSlots.place(
+                  result.videoTaps,
+                  video,
+                  result.updateId,
+                  result.replacesUpdateId,
+              );
+    return {
+        errors: result.errors,
+        moduleIdRemap: result.moduleIdRemap,
+        updateId: result.updateId,
+        video: placedVideo,
+    };
 }
 
 // DSL execution in main process with direct N-API access
@@ -1346,7 +1236,6 @@ registerIPCHandler('SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE', (rate: number) => {
 registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
     synth.stop();
-    appliedPatch.clear();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1428,7 +1317,6 @@ registerIPCHandler(
         // A new sample rate or buffer size starts an empty engine; otherwise
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
-            appliedPatch.clear();
             cvSent.values.clear();
         }
         const state = synth.getCurrentAudioState();

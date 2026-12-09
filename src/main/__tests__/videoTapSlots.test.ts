@@ -1,24 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { PatchGraph } from '@modular/core';
+import type { TapPlacement } from '@modular/core';
 import type { CompiledVideoShader } from '../../shared/video/videoGraph';
 import { VideoTapSlots } from '../videoTapSlots';
 
-/** A patch whose taps read `sources` (module ids) on DSL slots 0, 1, ... */
-const patchOf = (...sources: string[]): PatchGraph =>
-    ({
-        modules: sources.map((module, slot) => ({
-            id: `_videoTap-${slot}`,
-            moduleType: '_videoTap',
-            params: {
-                input: { lane: 0, module, port: 'output', type: 'cable' },
-                slot,
-            },
-        })),
-        scopes: [],
-        vuMeters: [],
-    }) as unknown as PatchGraph;
-
-/** A shader reading every DSL slot of `count` as history row and uniform. */
+/** A shader reading every requested slot of `count` as history row and uniform. */
 const shaderOf = (count: number): CompiledVideoShader =>
     ({
         histories: Array.from({ length: count }, (_, tap) => ({
@@ -34,82 +19,80 @@ const shaderOf = (count: number): CompiledVideoShader =>
         })),
     }) as unknown as CompiledVideoShader;
 
-const slotsOf = (patch: PatchGraph) =>
-    patch.modules.map((m) => (m.params as { slot: number }).slot);
+/** Taps requested on slots 0, 1, ... placed on `slots`, carried where marked. */
+const placed = (...slots: [number, boolean][]): TapPlacement[] =>
+    slots.map(([slot, carried], requestedSlot) => ({
+        carried,
+        requestedSlot,
+        slot,
+    }));
 
 describe('VideoTapSlots', () => {
-    it('keeps a signal on its slot when the DSL numbers it differently', () => {
+    it('renumbers the shader onto the slots the engine placed', () => {
         const slots = new VideoTapSlots();
-        const first = patchOf('a', 'b');
-        slots.assign(first, shaderOf(2), null, {});
-        const second = patchOf('b', 'a');
-        const shader = slots.assign(second, shaderOf(2), first, {})!;
-        expect(slotsOf(second)).toEqual(slotsOf(first).reverse());
-        expect(shader.histories.map((h) => h.tap)).toEqual(slotsOf(second));
+        const shader = slots.place(
+            placed([1, true], [0, true]),
+            shaderOf(2),
+            2,
+            1,
+        )!;
+        expect(shader.histories.map((h) => h.tap)).toEqual([1, 0]);
         expect(
             shader.uniforms.map((u) => (u.kind === 'tap' ? u.tap : -1)),
-        ).toEqual(slotsOf(second));
+        ).toEqual([1, 0]);
     });
 
     it('stamps a carried slot the same and a new signal afresh', () => {
         const slots = new VideoTapSlots();
-        const first = patchOf('a', 'b');
-        const before = slots.assign(first, shaderOf(2), null, {})!;
-        const second = patchOf('a', 'c');
-        const after = slots.assign(second, shaderOf(2), first, {})!;
-        const [a, c] = slotsOf(second);
-        expect(after.tapStamps![a]).toBe(before.tapStamps![a]);
-        expect(after.tapStamps![c]).not.toBe(0);
-        expect(before.tapStamps).not.toContain(after.tapStamps![c]);
-    });
-
-    it('puts a new signal on a slot no signal of the playing patch has', () => {
-        const slots = new VideoTapSlots();
-        const first = patchOf('a', 'b');
-        slots.assign(first, shaderOf(2), null, {});
-        const second = patchOf('a', 'c');
-        slots.assign(second, shaderOf(2), first, {});
-        expect(slotsOf(second)[1]).toBe(2);
-    });
-
-    it('follows a module the engine carries over under a new id', () => {
-        const slots = new VideoTapSlots();
-        const first = patchOf('sine-1');
-        const before = slots.assign(first, shaderOf(1), null, {})!;
-        const second = patchOf('sine-2');
-        const after = slots.assign(second, shaderOf(1), first, {
-            'sine-1': 'sine-2',
-        })!;
-        expect(slotsOf(second)).toEqual([0]);
+        const before = slots.place(
+            placed([0, false], [1, false]),
+            shaderOf(2),
+            1,
+            null,
+        )!;
+        const after = slots.place(
+            placed([0, true], [2, false]),
+            shaderOf(2),
+            2,
+            1,
+        )!;
         expect(after.tapStamps![0]).toBe(before.tapStamps![0]);
+        expect(after.tapStamps![2]).not.toBe(0);
+        expect(before.tapStamps).not.toContain(after.tapStamps![2]);
     });
 
-    it('marks the slots a shader does not use with stamp 0', () => {
+    it('takes stamps from the update replaced, whatever was placed since', () => {
         const slots = new VideoTapSlots();
-        const shader = slots.assign(patchOf('a'), shaderOf(1), null, {})!;
-        expect(shader.tapStamps![0]).not.toBe(0);
-        expect(shader.tapStamps!.slice(1).every((s) => s === 0)).toBe(true);
-    });
-
-    it('matches against the playing patch, whatever was placed since', () => {
-        const slots = new VideoTapSlots();
-        const playing = patchOf('a', 'b');
-        const before = slots.assign(playing, shaderOf(2), null, {})!;
-        // A patch the engine rejects is placed but never plays.
-        slots.assign(patchOf('c', 'd'), shaderOf(2), playing, {});
-        const next = patchOf('b', 'a');
-        const after = slots.assign(next, shaderOf(2), playing, {})!;
-        expect(slotsOf(next)).toEqual([1, 0]);
+        const before = slots.place(
+            placed([0, false], [1, false]),
+            shaderOf(2),
+            1,
+            null,
+        )!;
+        // Update 2 was discarded while queued; update 3 replaces update 1.
+        slots.place(placed([2, false], [3, false]), shaderOf(2), 2, 1);
+        const after = slots.place(
+            placed([1, true], [0, true]),
+            shaderOf(2),
+            3,
+            1,
+        )!;
         expect(after.tapStamps!.slice(0, 2)).toEqual(
             before.tapStamps!.slice(0, 2),
         );
     });
 
-    it('gives every slot a new stamp when nothing is playing', () => {
+    it('marks the slots a shader does not use with stamp 0', () => {
         const slots = new VideoTapSlots();
-        const first = patchOf('a');
-        const before = slots.assign(first, shaderOf(1), null, {})!;
-        const after = slots.assign(patchOf('a'), shaderOf(1), null, {})!;
+        const shader = slots.place(placed([0, false]), shaderOf(1), 1, null)!;
+        expect(shader.tapStamps![0]).not.toBe(0);
+        expect(shader.tapStamps!.slice(1).every((s) => s === 0)).toBe(true);
+    });
+
+    it('gives every slot a new stamp when nothing carries over', () => {
+        const slots = new VideoTapSlots();
+        const before = slots.place(placed([0, false]), shaderOf(1), 1, null)!;
+        const after = slots.place(placed([0, false]), shaderOf(1), 2, null)!;
         expect(after.tapStamps![0]).not.toBe(before.tapStamps![0]);
     });
 });

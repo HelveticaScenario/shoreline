@@ -12,7 +12,7 @@ import type {
     PianorollDef,
     PianorollPatternData,
 } from '../../shared/dsl/pianorollTypes';
-import { isCableRef } from '../patchSimilarityRemap';
+import { isCableRef } from './cableRef';
 import { lineSuffix } from './captureSourceLocation';
 import type { PianorollSettings } from './pianorollSettings';
 import {

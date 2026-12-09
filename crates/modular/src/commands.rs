@@ -16,6 +16,7 @@ use crate::link::LinkResources;
 
 /// When a queued patch update should be applied.
 #[napi(string_enum)]
+#[derive(Clone, Copy)]
 pub enum QueuedTrigger {
     /// Apply immediately (no waiting).
     Immediate,

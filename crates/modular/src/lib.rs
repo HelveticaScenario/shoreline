@@ -22,6 +22,7 @@ mod midi;
 mod output_choice;
 mod panic_log;
 mod params_cache;
+mod patch_submit;
 mod recording;
 mod scope_buffer;
 mod scope_swap;
@@ -62,6 +63,7 @@ use crate::audio::{
 use crate::commands::{GraphCommand, QueuedTrigger, TransportMeta};
 use crate::midi::MidiInputManager;
 use crate::output_choice::OutputChoice;
+use crate::patch_submit::{Submission, TapPlacement};
 use crate::stream_resolve::{
     Fit, OpenRequest, OutputTarget, append_warning, chosen_input, host_for_id,
     missing_output_warning, system_default_output_id,
@@ -310,6 +312,10 @@ struct WavCache {
 /// The prefix of a path naming an asset bundled with the app. A workspace path
 /// starts with `/`, so the two never collide.
 const BUILTIN_PREFIX: &str = "builtin/";
+
+/// How many times `update_patch` prepares an update afresh when another
+/// update applies while it is prepared or sent.
+const MAX_BASELINE_RETRIES: u32 = 2;
 
 /// Why `file_inside` found no file.
 enum FileInsideError {
@@ -752,6 +758,13 @@ pub struct PatchUpdateResult {
     pub errors: Vec<ApplyPatchError>,
     /// Unique ID for this update (as f64 since napi(object) doesn't support u64).
     pub update_id: f64,
+    /// Each module of the replaced patch whose state carries over under a new
+    /// id: its old id to its id in this patch.
+    pub module_id_remap: HashMap<String, String>,
+    /// Where each `_videoTap` of the patch plays, in module order.
+    pub video_taps: Vec<TapPlacement>,
+    /// The update this one replaces when its modules and taps carry over.
+    pub replaces_update_id: Option<f64>,
 }
 
 /// Per-module audio-thread profile sample. `self_ns` excludes time spent
@@ -1006,18 +1019,82 @@ impl Synthesizer {
         self.state.set_module_profiling_sample_rate(rate);
     }
 
+    /// Play `patch`, a complete patch graph, in place of the patch playing.
+    ///
+    /// `source_id` names the buffer (song) the patch came from. An update from
+    /// the same source carries over the state of each module it clearly
+    /// keeps, matched by type, params and connections even when its id
+    /// changed, and the patch's `moduleIdRemaps` are replaced by those pairs.
+    /// A patch from a different source starts every module fresh and restarts
+    /// the transport. Without a source id nothing carries over. `trigger`
+    /// holds the update until the next bar or beat; a newer update replaces a
+    /// queued one.
     #[napi]
     pub fn update_patch(
         &mut self,
-        mut patch: PatchGraph,
+        patch: PatchGraph,
         trigger: Option<QueuedTrigger>,
-        reset_clock: Option<bool>,
+        source_id: Option<String>,
     ) -> PatchUpdateResult {
+        let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
+        let meter = Arc::clone(&self.state.transport_meter);
+        let mut attempt = 0;
+        loop {
+            let applied = meter.read_applied_update_id();
+            let plan = {
+                let mut submitted = self.state.submitted_patches.lock();
+                submitted.resolve(meter.read_cancelled_update_id());
+                patch_submit::plan(
+                    patch.clone(),
+                    source_id.as_deref(),
+                    submitted.baseline(applied),
+                )
+            };
+            // An update the engine applied meanwhile is what this one replaces.
+            let retry = attempt < MAX_BASELINE_RETRIES;
+            attempt += 1;
+            if retry && meter.read_applied_update_id() != applied {
+                continue;
+            }
+
+            let graph = plan.graph.clone();
+            let (errors, update_id) = self.submit_patch(plan.graph, trigger, plan.reset_clock);
+            let result = PatchUpdateResult {
+                errors,
+                update_id: update_id as f64,
+                module_id_remap: plan.module_id_remap,
+                video_taps: plan.taps,
+                replaces_update_id: plan.replaces_update_id.map(|id| id as f64),
+            };
+            if !result.errors.is_empty() {
+                return result;
+            }
+            self.state.submitted_patches.lock().record(Submission {
+                graph,
+                source_id: source_id.clone(),
+                update_id,
+            });
+
+            // Another update applied while this one was sent: it, not the
+            // baseline used above, is what this one replaces. This update's
+            // own application does not count.
+            let now = meter.read_applied_update_id();
+            if retry && now != applied && now != update_id {
+                continue;
+            }
+            return result;
+        }
+    }
+
+    /// Validate `patch` and send it to the audio thread as a new update.
+    fn submit_patch(
+        &mut self,
+        mut patch: PatchGraph,
+        trigger: QueuedTrigger,
+        reset_clock: bool,
+    ) -> (Vec<ApplyPatchError>, u64) {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
-
-        let reset_clock = reset_clock.unwrap_or(false);
-        let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
 
         // Under Ableton Link, a buffer switch (reset_clock) must land on a Link bar
         // boundary so the incoming song aligns to the shared timeline. Force the
@@ -1093,10 +1170,7 @@ impl Synthesizer {
             reset_clock,
         });
 
-        PatchUpdateResult {
-            errors,
-            update_id: update_id as f64,
-        }
+        (errors, update_id)
     }
 
     /// Load a WAV file into the cache, returning metadata about the loaded

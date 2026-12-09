@@ -102,6 +102,7 @@ use crate::commands::{
     TransferSourceIds, TransportMeta,
 };
 use crate::midi::MidiInputManager;
+use crate::patch_submit::SubmittedPatches;
 use crate::recording::{RecordingFeed, RecordingSession};
 use crate::tap::Tap;
 
@@ -1490,6 +1491,9 @@ pub(crate) struct AudioState {
     /// `Arc` so both retaining and serving it are pointer swaps, never deep
     /// clones of the map.
     module_states_snapshot: Mutex<Arc<HashMap<String, serde_json::Value>>>,
+    /// The patches submitted to this engine, which the next update is
+    /// prepared against. A new engine starts with none.
+    pub(crate) submitted_patches: Mutex<SubmittedPatches>,
     /// MIDI input manager - shared with audio thread for polling
     midi_manager: Arc<MidiInputManager>,
     /// Transport state meter - written by audio thread, read by main thread
@@ -1547,6 +1551,7 @@ impl AudioState {
             module_state_meta: Mutex::new(ModuleStateMetaCache::default()),
             patch_settlements: Mutex::new(Vec::new()),
             module_states_snapshot: Mutex::new(Arc::new(HashMap::new())),
+            submitted_patches: Mutex::new(SubmittedPatches::default()),
             midi_manager,
             transport_meter: Arc::new(TransportMeter::default()),
             audio_thread_panicked: Arc::new(AtomicBool::new(false)),
@@ -1695,6 +1700,8 @@ impl AudioState {
     /// design — no quantize) and notifies the audio thread so it can tear down
     /// pending_start and propagate to Link.
     pub(crate) fn request_stop(&self) {
+        // A stopped engine starts the next patch empty, so nothing carries over.
+        self.submitted_patches.lock().clear();
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.send_command(GraphCommand::Stop);
     }
@@ -4188,6 +4195,12 @@ impl TransportMeter {
     pub(crate) fn write_cancelled_update_id(&self, update_id: u64) {
         self.last_cancelled_update_id
             .store(update_id, Ordering::Relaxed);
+    }
+
+    /// Read the ID of the most recently discarded queued patch update.
+    #[inline]
+    pub(crate) fn read_cancelled_update_id(&self) -> u64 {
+        self.last_cancelled_update_id.load(Ordering::Relaxed)
     }
 
     /// Read the ID of the most recently applied patch update (used by the main

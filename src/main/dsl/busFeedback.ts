@@ -5,7 +5,7 @@
  * passed through a helper or an array, or driving the track's gain or pan.
  */
 import type { PatchLocation } from '@shoreline/lang';
-import { isCableRef } from '../patchSimilarityRemap';
+import { isCableRef } from './cableRef';
 
 interface BuiltModule {
     id: string;
