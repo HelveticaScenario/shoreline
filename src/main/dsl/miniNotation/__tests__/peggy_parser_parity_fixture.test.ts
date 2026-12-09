@@ -114,6 +114,13 @@ const PARITY_CASES: Array<{ label: string; input: string }> = [
     { label: 'truthy with euclidean', input: 'x(3,8)' },
     { label: 'truthy in slow subsequence', input: '<x ~>' },
     { label: 'truthy with fast modifier', input: 'x*2' },
+    { label: 'velocity on a note', input: "c3'4 e3" },
+    { label: 'velocity on a chord', input: "c3:M7'3" },
+    { label: 'velocity then degrade', input: "x'2.5?" },
+    { label: 'velocity then euclidean', input: "c'4(3,8)" },
+    { label: 'decimal velocity', input: "c'3.125" },
+    { label: 'velocity on a slow group, then fast', input: "<c e>'2.5*2" },
+    { label: 'marked atom in a marked group', input: "[c'4.5 e]'2.5" },
 ];
 
 /**

@@ -478,3 +478,42 @@ fn late_first_step_waits_after_transport_start() {
         "$drumMap first hit at {drums_first}"
     );
 }
+
+#[test]
+fn note_velocity_scales_the_groove_velocity() {
+    // Sixteenths under a groove whose off-beats are at 0.4. Each note's velocity
+    // scales its groove step: its own mark, else its group's, else full.
+    let graph = make_graph(vec![
+        (
+            "ROOT_CLOCK",
+            "_clock",
+            json!({
+                "tempo": 2400.0,
+                "numerator": 4,
+                "denominator": 4,
+                "groove": { "timing": [0.0, 0.0], "velocity": [1.0, 0.4] },
+            }),
+        ),
+        (
+            "seq",
+            "$cycle",
+            json!({
+                "pattern": mini_payload("[[c4'1.5 c4]'2.5 [c4 c4'3.25]]*4"),
+                "lanes": 1,
+            }),
+        ),
+    ]);
+    let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
+        .expect("from_graph failed");
+    let onsets = groove_onsets(&patch, "seq", 4790);
+
+    assert_eq!(onsets.len(), 16, "onsets: {onsets:?}");
+    for (k, &(_, velocity)) in onsets.iter().enumerate() {
+        let groove = if k % 2 == 1 { 2.0 } else { 5.0 };
+        let expected = groove * [0.3, 0.5, 1.0, 0.65][k % 4];
+        assert!(
+            (velocity - expected).abs() < 1e-4,
+            "step {k} velocity {velocity}, expected {expected}"
+        );
+    }
+}

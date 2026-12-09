@@ -39,6 +39,15 @@ describe('sliders for missing params', () => {
         );
     });
 
+    test("$arp's octaves is added at its default", async () => {
+        const { fixes } = await fixesAt(
+            `out: $saw($arp('c3:M7', 0|)).track();`,
+        );
+        expect(await sliderBeforeCursor(addFix(fixes, 'octaves'))).toBe(
+            `$slider('octaves', 10, 1, 10)`,
+        );
+    });
+
     test('creates the config object when absent', async () => {
         const { fixes } = await fixesAt(`out: $pulse('a3'|).track();`);
         const width = fixes.find((f) => f.title === `Add slider for 'width'`)!;

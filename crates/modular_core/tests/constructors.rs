@@ -79,6 +79,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
             json!({ "input": 0.0 })
         }
         "$stereo" => json!({ "left": 0.0, "right": 0.0 }),
+        "$rotate" => json!({ "input": 0.0, "angle": 0.0 }),
         "$fromMidSide" => json!({ "mid": 0.0, "side": 0.0 }),
         "$pWarp" => json!({ "input": 0.0, "phase": { "type": "identity" } }),
         "$enosc" | "_pianoroll" => json!({ "pitch": 0.0 }),
@@ -152,6 +153,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$quantNoise" => json!({ "input": 0.0, "amount": 1.0 }),
         "$groove" => json!({ "template": { "timing": [0.0, 0.2] } }),
         "$step" => json!({ "steps": [0.0], "next": 0.0 }),
+        "$arp" => json!({ "input": 0.0, "index": 0.0 }),
         "$midiCC" => json!({ "cc": 1 }),
         "_clock" => json!({ "tempo": 120.0, "numerator": 4, "denominator": 4 }),
         "_videoPlayhead" => json!({ "value": 0.0 }),

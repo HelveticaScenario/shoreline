@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -181,9 +182,31 @@ export function killTsc(bridge: TscBridge): void {
     process.kill(bridge.pid!, 'SIGKILL');
 }
 
-/** Stops tsc where it is, so that whatever is asked next stays unanswered. */
-export function freezeTsc(bridge: TscBridge): void {
-    process.kill(bridge.pid!, 'SIGSTOP');
+/**
+ * Stops tsc where it is, so that whatever is asked next stays unanswered.
+ * Resolves once every thread has stopped: a signal only asks for the stop,
+ * and a thread still running may yet answer.
+ */
+export async function freezeTsc(bridge: TscBridge): Promise<void> {
+    const pid = bridge.pid!;
+    process.kill(pid, 'SIGSTOP');
+    await vi.waitFor(
+        () => {
+            const stat = execFileSync(
+                'ps',
+                ['-o', 'stat=', '-p', String(pid)],
+                {
+                    encoding: 'utf8',
+                },
+            );
+            if (!stat.trim().startsWith('T')) {
+                throw new Error(
+                    `tsc ${pid} is not stopped yet (${stat.trim()})`,
+                );
+            }
+        },
+        { interval: 5, timeout: 5_000 },
+    );
 }
 
 export async function errorsOf(

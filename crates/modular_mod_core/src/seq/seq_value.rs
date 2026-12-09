@@ -103,6 +103,9 @@ pub enum SeqValue {
         glide: f64,
         /// Shape of that ramp.
         ease: GlideEase,
+        /// The note's `'` velocity (0–1); unmarked notes have none and play at
+        /// full velocity.
+        velocity: Option<f32>,
     },
 
     /// Rest - no value output, gate goes low
@@ -116,6 +119,15 @@ impl SeqValue {
             volts,
             glide: 0.0,
             ease: GlideEase::default(),
+            velocity: None,
+        }
+    }
+
+    /// The note's velocity, 0–1, scaling the groove velocity at its onset.
+    pub fn velocity(&self) -> f32 {
+        match self {
+            SeqValue::Voltage { velocity, .. } => velocity.unwrap_or(1.0),
+            SeqValue::Rest => 1.0,
         }
     }
 
@@ -280,6 +292,21 @@ impl FromMiniAtom for SeqValue {
 
     fn supports_rest() -> bool {
         true
+    }
+
+    fn supports_velocity() -> bool {
+        true
+    }
+
+    fn with_velocity(&self, velocity: f32) -> Self {
+        let mut value = *self;
+        if let SeqValue::Voltage {
+            velocity: v @ None, ..
+        } = &mut value
+        {
+            *v = Some(velocity);
+        }
+        value
     }
 }
 

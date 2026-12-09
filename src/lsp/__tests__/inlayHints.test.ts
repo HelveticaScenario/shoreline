@@ -28,6 +28,10 @@ describe('before a run', () => {
             'a module',
             `const seq = $cycle($('c e g'))\nout: $adsr(seq‹._gate›, { attack: 1 })\nout2: $perc($clock‹._barTrigger›)`,
         ],
+        [
+            '$bars shows _freq into pitch/frequency inputs and _seconds into time inputs',
+            `out: $saw($bars(1 / 4)‹._freq›).delay($bars(3 / 16)‹._seconds›)`,
+        ],
         ['a live input', 'out: $adsr($midiCV()‹._gate›)'],
         [
             'a named output shows no hint',

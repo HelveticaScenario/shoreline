@@ -1,5 +1,42 @@
 # Changelog
 
+## v0.9.0 — December 7, 2026
+
+### Breaking
+
+- `.scope()` takes `timebase` in place of `msPerFrame` and `trigger` in place of `triggerThreshold`, and drops `triggerWaitToRender`, since a triggered scope always draws whole sweeps; an old option name, or a `range` with its larger value first, now stops the patch with an error. A scope of only gates and triggers shows one bar from 0 to 5 V unless you set `timebase` or `range`:
+  
+  ```js
+  // before
+  lead: $saw('c3').scope({ msPerFrame: 20, triggerThreshold: 0, range: [5, -5] })
+  // after
+  lead: $saw('c3').scope({ timebase: 20, trigger: 0, range: [-5, 5] })
+  ```
+
+### New
+
+- Every scope has controls beside it: switch between ROLL and TRIG, drag the trigger level, pick the timebase and voltage range, or press Auto to fit them all to the signal. Each change is written into the `.scope(...)` call, so the patch keeps it the next time it runs.
+- `.scope({ split: 'stereo' })` draws the left and right of each lane side by side, one lane per row, and a split scope gathers its controls in one header above its panes. `height` sets a scope's height in pixels, and dragging a scope's bottom edge resizes it and writes the new `height` into the code.
+- `.scope({ trigger: 'single' })` captures one sweep at the next trigger and holds it until you re-arm it, and `trigger: ['single', 1]` sets its level. `triggerSource` lines every lane of a scope up on one lane's trigger: `.scope({ triggerSource: 0 })`, `'L'` or `'R'` for a side of a stereo signal, or `[1, 'R']` for both.
+- New `$bars` turns a length in bars into a time that follows the tempo and time signature. Give it to a time such as a delay or an envelope's decay for tempo-synced lengths, or to a pitch or frequency input for one cycle every that many bars: `$sine($bars(1 / 2))` is an LFO that repeats every half bar. Its `_seconds` and `_freq` outputs are there by name too.
+- New experimental `$rotate` treats a stereo signal as a point, left as x and right as y, and turns it around `origin` (0, 0 unless set) by `angle`, where 5 is a full clockwise turn: `$rotate($stereo($saw('c3'), $saw('g3')), $saw('0.1hz').range(0, 5))` spins the stereo image.
+
+## v0.8.1 — December 6, 2026
+
+### New
+
+- New experimental `$svg` traces an SVG line drawing as a phase runs from 0 to 1, as a stereo signal with left–right on the left side and up–down on the right: `$scopeXY($svg('builtin/drawings/plover.svg', $ramp('20hz')))` draws it, fitting the SVG's `viewBox` (or drawn bounds without one) with the same `fit` rules as `$v.video` (`'cover'` by default on `$scopeXY`). A drawing with several top-level groups (an editor's layers) is an animation, one frame per group, played by `frame` in seconds at the file's `data-fps` (one frame a second without it), and a file may be up to 64 MB; `switch` picks whether a new frame waits for the pen to finish its pass (`'wrap'`, the default) or cuts in at once (`'now'`), and `blend: true` morphs smoothly between neighbouring frames. Try `$svg('builtin/drawings/shapes.svg', $ramp('50hz'), { frame: $ramp('0.25hz').range(0, 4), blend: true })`. SVG files in your workspace show up in the file explorer and path completion, and the bundled drawings are listed on the Built-ins page.
+- Right-click a picture or a video in the file explorer and choose **Trace to SVG...** to trace it into a line drawing: tune the tracing while you watch it as the scope will draw it, then save an SVG that `$svg` draws on `$scopeXY`. A video is sampled at the frame rate you choose, between the start and end you set, into one frame per sample, and the snippet the tool offers plays it at normal speed with `frame`. The strokes are saved in the order the pen draws them, so the jumps between them stay short, and each video frame keeps the pen route of the frame before, so the drawing holds steady on the scope while the picture does. The tool is experimental.
+
+### Improved
+
+- `$scopeXY` takes `fit`, matching `$v.video`: `'contain'` keeps the scope's shape inside the frame, `'cover'` fills the frame and crops the overflow, and `'stretch'` (the default) fills it whatever its shape, as `$scopeXY($stereo($sine('c3'), $sine('g3')), { fit: 'contain' })` shows.
+
+### Fixed
+
+- `$scopeXY` no longer scrambles its picture after a patch update changes only one side of its signal, such as adding `.gain()` to just the right side of `$stereo(x, y)`.
+- `$scopeXY` holds a still drawing steady: its picture no longer smears or jumps every so often while a patch plays, because both sides of the signal now always draw the same moment.
+
 ## v0.8.0 — December 6, 2026
 
 ### Breaking

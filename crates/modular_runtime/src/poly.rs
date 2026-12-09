@@ -472,6 +472,12 @@ impl PolySignal {
         self.lanes[lane % self.lanes.len()].get_value()
     }
 
+    /// Lane `lane` of a stereo module's `fold` input, its two sides averaged.
+    #[inline]
+    pub fn folded(&self, lane: usize) -> f32 {
+        0.5 * (self.get_value(lane * 2) + self.get_value(lane * 2 + 1))
+    }
+
     /// Like [`get_value`](Self::get_value), at full precision from an f64 output.
     #[inline]
     pub fn get_value_f64(&self, lane: usize) -> f64 {
@@ -1044,10 +1050,7 @@ pub trait PolySignalExt {
 
     /// Lane `lane` of a stereo module's `fold` input, its two sides averaged,
     /// or `default` if disconnected.
-    #[inline]
-    fn folded_or(&self, lane: usize, default: f32) -> f32 {
-        0.5 * (self.value_or(lane * 2, default) + self.value_or(lane * 2 + 1, default))
-    }
+    fn folded_or(&self, lane: usize, default: f32) -> f32;
 }
 
 impl PolySignalExt for Option<PolySignal> {
@@ -1082,6 +1085,14 @@ impl PolySignalExt for Option<PolySignal> {
         match self {
             Some(ps) => ps.glide_mark(lane),
             None => GlideMark::ABSENT,
+        }
+    }
+
+    #[inline]
+    fn folded_or(&self, lane: usize, default: f32) -> f32 {
+        match self {
+            Some(ps) => ps.folded(lane),
+            None => default,
         }
     }
 }
@@ -1311,6 +1322,7 @@ mod tests {
         assert_eq!(opt.lane_count(), 0);
         assert_eq!(opt.value_or(0, 5.0), 5.0);
         assert_eq!(opt.value_or_zero(0), 0.0);
+        assert_eq!(opt.folded_or(0, 5.0), 5.0);
     }
 
     #[test]
@@ -1320,6 +1332,17 @@ mod tests {
         assert_eq!(opt.lane_count(), 1);
         assert_eq!(opt.value_or(0, 5.0), 3.0);
         assert_eq!(opt.value_or_zero(0), 3.0);
+        assert_eq!(opt.folded_or(0, 5.0), 3.0);
+
+        let stereo = PolySignal::poly(&[
+            Signal::Volts(1.0),
+            Signal::Volts(3.0),
+            Signal::Volts(2.0),
+            Signal::Volts(6.0),
+        ]);
+        assert_eq!(stereo.folded(0), 2.0);
+        assert_eq!(stereo.folded(1), 4.0);
+        assert_eq!(Some(stereo).folded_or(1, 0.0), 4.0);
     }
 
     #[test]
