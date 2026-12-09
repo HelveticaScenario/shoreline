@@ -44,10 +44,17 @@ fn held_notes(
 }
 
 /// The pitch of `index` in `notes` repeated in every octave: past the last
-/// note it climbs an octave, below 0 it falls one.
-fn expanded(notes: &[f32], index: i64) -> f32 {
+/// note it climbs an octave, below 0 it falls one. With `octaves`, it climbs
+/// through octaves `0..octaves` and falls through `-octaves..0`, each looping.
+fn expanded(notes: &[f32], index: i64, octaves: Option<i64>) -> f32 {
     let count = notes.len() as i64;
-    notes[index.rem_euclid(count) as usize] + index.div_euclid(count) as f32
+    let octave = index.div_euclid(count);
+    let octave = match octaves {
+        Some(span) if octave >= 0 => octave % span,
+        Some(span) => -1 - (-1 - octave) % span,
+        None => octave,
+    };
+    notes[index.rem_euclid(count) as usize] + octave as f32
 }
 
 #[params]
@@ -64,6 +71,13 @@ struct ArpParams {
     )]
     index: PolySignal,
     #[input(
+        "how many octaves `index` climbs, and falls below 0, before looping back, rounded down; unset, it keeps going",
+        type = control,
+        range = (1, 10),
+    )]
+    #[deserr(default)]
+    octaves: Option<PolySignal>,
+    #[input(
         "turns notes on and off: input lane N can be picked only while gate lane N is high. Unset, it takes the `_gate` of the module playing `input`, such as `$midiCV`; `undefined` leaves it unpatched",
         type = gate,
         gate_from = input,
@@ -71,7 +85,7 @@ struct ArpParams {
     #[deserr(default)]
     gate: Option<PolySignal>,
     #[input(
-        "samples and holds `input`, `index` and `gate` together: each rising edge reads all three, and the picked notes hold until the next",
+        "samples and holds every other input together: each rising edge reads them all, and the picked notes hold until the next",
         type = trig,
     )]
     #[deserr(default)]
@@ -202,7 +216,14 @@ impl Arp {
             let index = self.params.index.get_value(lane);
             if held > 0 && index.is_finite() {
                 let index = index.floor().clamp(-reach, reach) as i64;
-                self.state.pitches[lane] = expanded(notes, index);
+                let octaves = self
+                    .params
+                    .octaves
+                    .as_ref()
+                    .map(|o| o.get_value(lane))
+                    .filter(|o| o.is_finite())
+                    .map(|o| o.floor().clamp(1.0, MAX_INDEX_OCTAVES) as i64);
+                self.state.pitches[lane] = expanded(notes, index, octaves);
             }
         }
     }
@@ -228,6 +249,7 @@ mod tests {
         let params = ArpParams {
             input: poly(&[G, C, E]),
             index: poly(index),
+            octaves: None,
             gate: None,
             trigger: None,
             sort: true,
@@ -360,6 +382,42 @@ mod tests {
             pick(&mut arp, 0.0),
             C,
             "a released lane drops out of the order"
+        );
+    }
+
+    #[test]
+    fn octaves_loop_the_index_up_and_down() {
+        let mut arp = make_arp(&[0.0]);
+        arp.params.octaves = Some(poly(&[2.0]));
+        let up: Vec<f32> = (0..7).map(|i| pick(&mut arp, i as f32)).collect();
+        assert_eq!(up, vec![C, E, G, C + 1.0, E + 1.0, G + 1.0, C]);
+        let down: Vec<f32> = (1..8).map(|i| pick(&mut arp, -(i as f32))).collect();
+        assert_eq!(
+            down,
+            vec![
+                G - 1.0,
+                E - 1.0,
+                C - 1.0,
+                G - 2.0,
+                E - 2.0,
+                C - 2.0,
+                G - 1.0
+            ]
+        );
+    }
+
+    #[test]
+    fn octaves_round_down_and_stay_in_range() {
+        let mut arp = make_arp(&[0.0]);
+        arp.params.octaves = Some(poly(&[1.9]));
+        assert_eq!(pick(&mut arp, 3.0), C, "1.9 loops after one octave");
+        arp.params.octaves = Some(poly(&[0.0]));
+        assert_eq!(pick(&mut arp, 4.0), E, "below 1 reads as 1");
+        arp.params.octaves = Some(poly(&[f32::NAN]));
+        assert_eq!(
+            pick(&mut arp, 4.0),
+            E + 1.0,
+            "a non-finite span keeps going"
         );
     }
 }
