@@ -1,4 +1,4 @@
 kind: New
 body: |-
-  Set note velocity in mini-notation, e.g. `` $`c3'4 e3` ``, read from `$cycle`'s `_velocity` output.
+  Set note velocity from 0 to 5 in mini-notation, e.g. `` $`c3'4 e3` ``, read from `$cycle`'s `_velocity` output.
 time: 2026-12-08T19:16:29.428730325Z
