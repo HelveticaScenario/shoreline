@@ -5,7 +5,7 @@ use modular_dsp_common::utils::{
     GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE, SchmittState, SchmittTrigger,
 };
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
-use modular_runtime::poly::{LaneSum, PORT_MAX_LANES, PolyOutput, PolySignal};
+use modular_runtime::poly::{LaneSum, PORT_MAX_LANES, PolyOutput, PolySignal, PolySignalExt};
 use modular_runtime::reference_category::ReferenceCategory;
 
 /// The furthest `index` reaches from the lowest note, in octaves either way.
@@ -44,15 +44,15 @@ fn held_notes(
 }
 
 /// The pitch of `index` in `notes` repeated in every octave: past the last
-/// note it climbs an octave, below 0 it falls one. With `octaves`, it climbs
-/// through octaves `0..octaves` and falls through `-octaves..0`, each looping.
-fn expanded(notes: &[f32], index: i64, octaves: Option<i64>) -> f32 {
+/// note it climbs an octave, below 0 it falls one, through octaves
+/// `0..octaves` up and `-octaves..0` down, each looping.
+fn expanded(notes: &[f32], index: i64, octaves: i64) -> f32 {
     let count = notes.len() as i64;
     let octave = index.div_euclid(count);
-    let octave = match octaves {
-        Some(span) if octave >= 0 => octave % span,
-        Some(span) => -1 - (-1 - octave) % span,
-        None => octave,
+    let octave = if octave >= 0 {
+        octave % octaves
+    } else {
+        -1 - (-1 - octave) % octaves
     };
     notes[index.rem_euclid(count) as usize] + octave as f32
 }
@@ -71,8 +71,9 @@ struct ArpParams {
     )]
     index: PolySignal,
     #[input(
-        "how many octaves `index` climbs, and falls below 0, before looping back, rounded down; unset, it keeps going",
+        "how many octaves `index` climbs, and falls below 0, before looping back, rounded down",
         type = control,
+        default = 10.0,
         range = (1, 10),
     )]
     #[deserr(default)]
@@ -219,10 +220,12 @@ impl Arp {
                 let octaves = self
                     .params
                     .octaves
-                    .as_ref()
-                    .map(|o| o.get_value(lane))
-                    .filter(|o| o.is_finite())
-                    .map(|o| o.floor().clamp(1.0, MAX_INDEX_OCTAVES) as i64);
+                    .value_or(lane, ArpParams::OCTAVES_DEFAULT);
+                let octaves = if octaves.is_finite() {
+                    octaves.floor().clamp(1.0, MAX_INDEX_OCTAVES)
+                } else {
+                    MAX_INDEX_OCTAVES
+                } as i64;
                 self.state.pitches[lane] = expanded(notes, index, octaves);
             }
         }
@@ -417,7 +420,10 @@ mod tests {
         assert_eq!(
             pick(&mut arp, 4.0),
             E + 1.0,
-            "a non-finite span keeps going"
+            "a non-finite span reads as the most"
         );
+        arp.params.octaves = None;
+        assert_eq!(pick(&mut arp, 29.0), G + 9.0, "unset climbs ten octaves");
+        assert_eq!(pick(&mut arp, 30.0), C, "then loops");
     }
 }
