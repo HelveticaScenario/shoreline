@@ -164,8 +164,8 @@ export interface ElectronAPI {
     midi: {
         getInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_GET_INPUT]>;
         setInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_SET_INPUT]>;
-        tryReconnect: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.MIDI_TRY_RECONNECT]
+        keyboardNote: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.MIDI_KEYBOARD_NOTE]
         >;
     };
     trace: {
@@ -438,7 +438,7 @@ const electronAPI: ElectronAPI = {
 
         setInput: (...args) => invokeIPC('MIDI_SET_INPUT', ...args),
 
-        tryReconnect: (...args) => invokeIPC('MIDI_TRY_RECONNECT', ...args),
+        keyboardNote: (...args) => invokeIPC('MIDI_KEYBOARD_NOTE', ...args),
     },
 
     // Filesystem operations
