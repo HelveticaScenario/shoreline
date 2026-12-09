@@ -351,7 +351,41 @@ describe('gate chain compilation', () => {
                 m.moduleType === '_trackGate' &&
                 JSON.stringify(m.params.gate).includes('__vuMute_drums'),
         );
-        expect(reading).toHaveLength(2);
+        expect(reading.map((m) => m.id).sort()).toEqual([
+            '__vuGate_drums',
+            '__vuSendGate_kick_drums',
+        ]);
+    });
+
+    test('a gate keeps its id when a track is added before it', () => {
+        // A gate's fade and queued close carry over by id, so a gate must
+        // never take over another track's.
+        const gateIds = (source: string) =>
+            execPatch(source)
+                .modules.filter((m) => m.moduleType === '_trackGate')
+                .map((m) => m.id)
+                .sort();
+        expect(gateIds(`b: $saw('c3')`)).toEqual(['__vuGate_b']);
+        expect(gateIds(`a: $sine('c4')\nb: $saw('c3')`)).toEqual([
+            '__vuGate_a',
+            '__vuGate_b',
+        ]);
+    });
+
+    test('send gates whose track and group names run together stay apart', () => {
+        const ids = execPatch(
+            [
+                'fx: $bus()',
+                'b_c: $group()',
+                'c: $group()',
+                "a$b_c: $sine('c1').track({ sends: fx })",
+                "a_b$c: $sine('c2').track({ sends: fx })",
+            ].join('\n'),
+        )
+            .modules.filter((m) => m.id.startsWith('__vuSendGate_'))
+            .map((m) => m.id)
+            .sort();
+        expect(ids).toEqual(['__vuSendGate_a_b_c', '__vuSendGate_a_b_c_2']);
     });
 
     test('mute composes with a user gain (both stages present)', () => {

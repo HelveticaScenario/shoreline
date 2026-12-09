@@ -3989,9 +3989,10 @@ pub enum Message {
     /// MIDI panic - all notes off
     MidiPanic,
     /// A queued patch update closes this track gate after this many more
-    /// samples of the playing patch, so it fades out to land shut on the swap.
-    /// Sent by the engine to that gate alone, never broadcast.
-    CloseGate(u32),
+    /// samples of the playing patch, so it fades out to land shut on the
+    /// swap; `None` when that update no longer closes it. Sent by the engine
+    /// to that gate alone, never broadcast.
+    CloseGate(Option<u32>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -2795,6 +2795,12 @@ impl AudioProcessor {
                 }
                 GraphCommand::CancelQueuedUpdate => {
                     if let Some((update, _)) = self.queued_update.take() {
+                        message_closing_gates(
+                            &self.patch,
+                            &update,
+                            |_| true,
+                            &Message::CloseGate(None),
+                        );
                         self.transport_meter
                             .write_cancelled_update_id(update.update_id);
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(update));
@@ -2812,6 +2818,21 @@ impl AudioProcessor {
                         .as_mut()
                         .filter(|(queued, _)| queued.update_id == update_id)
                     {
+                        // A mixer mute or solo toggle lands in both patches, so
+                        // a gate whose mute `$signal` it rebuilt no longer
+                        // waits on this update to close.
+                        let rebuilt = |gate: &crate::track_gates::ClosingGate| {
+                            gate.held_by.as_deref() == Some(module_id.as_str())
+                        };
+                        message_closing_gates(
+                            &self.patch,
+                            queued,
+                            rebuilt,
+                            &Message::CloseGate(None),
+                        );
+                        for gate in queued.closing_gates.iter_mut().filter(|gate| rebuilt(gate)) {
+                            gate.released = true;
+                        }
                         let replaced = match queued.new_patch.sampleables.remove_entry(&module_id) {
                             Some((key, old_module)) => {
                                 queued.new_patch.sampleables.insert(key, new_module);
@@ -3329,7 +3350,7 @@ impl AudioProcessor {
     /// ROOT_CLOCK predicts from slot `scanned_to - 1`. Resent each range from
     /// [`CLOSING_GATE_NOTICE_SECONDS`] before the swap, so the count stays exact.
     fn announce_closing_gates(&self, from: usize, trigger: Option<usize>, scanned_to: usize) {
-        use modular_core::types::Message;
+        debug_assert!(scanned_to > from);
         let Some((update, trigger_kind)) = self.queued_update.as_ref() else {
             return;
         };
@@ -3346,9 +3367,7 @@ impl AudioProcessor {
         let samples = match trigger {
             Some(slot) => slot - from,
             None => {
-                let Some(last) = scanned_to.checked_sub(1).filter(|&last| last >= from) else {
-                    return;
-                };
+                let last = scanned_to - 1;
                 let Some(ahead) = self.slots_to_next_boundary(period, last) else {
                     return;
                 };
@@ -3358,16 +3377,12 @@ impl AudioProcessor {
         if samples == 0 || samples as f32 > CLOSING_GATE_NOTICE_SECONDS * self.sample_rate {
             return;
         }
-        let message = Message::CloseGate(samples as u32);
-        let previous_ids = TransferSourceIds(&update.transfer_sources);
-        for id in &update.closing_gates {
-            if let Some(gate) = previous_ids
-                .previous(id)
-                .and_then(|live| self.patch.sampleables.get(live))
-            {
-                let _ = gate.handle_message(&message);
-            }
-        }
+        message_closing_gates(
+            &self.patch,
+            update,
+            |gate| !gate.released,
+            &Message::CloseGate(Some(samples as u32)),
+        );
     }
 
     /// Slots after `slot` until ROOT_CLOCK next crosses a multiple of
@@ -3445,6 +3460,25 @@ impl Engine {
 
 /// Where an output stream's callback finds its [`Engine`], and where the
 /// engine goes back when the stream is dropped.
+/// Sends `message` to the playing patch's gate for each of `update`'s
+/// closing gates that `pick` selects, found through the update's remaps.
+fn message_closing_gates(
+    patch: &Patch,
+    update: &PatchUpdate,
+    pick: impl Fn(&crate::track_gates::ClosingGate) -> bool,
+    message: &Message,
+) {
+    let previous_ids = TransferSourceIds(&update.transfer_sources);
+    for closing in update.closing_gates.iter().filter(|gate| pick(gate)) {
+        if let Some(gate) = previous_ids
+            .previous(&closing.gate)
+            .and_then(|live| patch.sampleables.get(live))
+        {
+            let _ = gate.handle_message(message);
+        }
+    }
+}
+
 pub(crate) type EngineSlot = Arc<Mutex<Option<Box<Engine>>>>;
 
 /// The callback's hold on its [`Engine`]. The callback takes the engine from
@@ -3664,7 +3698,7 @@ where
 
                             audio_processor.announce_closing_gates(
                                 audio_processor.block_pos,
-                                trigger_sample.filter(|&slot| slot < scan_end),
+                                trigger_sample,
                                 scan_end,
                             );
 
@@ -4445,14 +4479,17 @@ mod tests {
         }
     }
 
-    struct CountingMessageModule {
+    pub(super) struct CountingMessageModule {
         current_id: String,
         label: String,
         hits: Arc<AtomicUsize>,
     }
 
     impl CountingMessageModule {
-        fn boxed(label: &str, hits: Arc<AtomicUsize>) -> Box<dyn modular_core::types::Sampleable> {
+        pub(super) fn boxed(
+            label: &str,
+            hits: Arc<AtomicUsize>,
+        ) -> Box<dyn modular_core::types::Sampleable> {
             Box::new(Self {
                 current_id: label.to_string(),
                 label: label.to_string(),
@@ -4611,6 +4648,33 @@ mod tests {
         fn as_any(&self) -> &dyn std::any::Any {
             self
         }
+    }
+
+    /// One module for `modular_core::insert_modules`, its params deserialized
+    /// as the main thread would.
+    pub(super) fn test_module(
+        id: &str,
+        module_type: &str,
+        params: serde_json::Value,
+        mode: modular_core::types::ProcessingMode,
+    ) -> (
+        String,
+        String,
+        modular_core::params::DeserializedParams,
+        modular_core::types::ProcessingMode,
+    ) {
+        let cached = modular_core::dsp::get_params_deserializers()[module_type](params).unwrap();
+        (
+            id.to_string(),
+            module_type.to_string(),
+            modular_core::params::DeserializedParams {
+                params: cached.params,
+                lane_count: cached.lane_count,
+                f64_inputs: false,
+                channels: 1,
+            },
+            mode,
+        )
     }
 
     fn create_test_processor() -> (CommandProducer, AudioProcessor) {
@@ -6075,32 +6139,17 @@ mod tests {
         const BLOCK: usize = 64;
         const SR: f32 = 44_100.0;
         let (_cmd_producer, mut processor) = create_test_processor_with_block_size(BLOCK);
-        let deserializers = modular_core::dsp::get_params_deserializers();
-        let module = |id: &str, ty: &str, params: serde_json::Value, mode| {
-            let cached = deserializers[ty](params).unwrap();
-            (
-                id.to_string(),
-                ty.to_string(),
-                modular_core::params::DeserializedParams {
-                    params: cached.params,
-                    lane_count: cached.lane_count,
-                    f64_inputs: false,
-                    channels: 1,
-                },
-                mode,
-            )
-        };
         let mut update = PatchUpdate::default();
         modular_core::insert_modules(
             &mut update.new_patch,
             [
-                module(
+                test_module(
                     "blk",
                     "$sine",
                     serde_json::json!({ "freq": [0.0, 1.0] }),
                     modular_core::types::ProcessingMode::Block,
                 ),
-                module(
+                test_module(
                     "smp",
                     "$saw",
                     serde_json::json!({ "freq": -2.0 }),

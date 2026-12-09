@@ -126,8 +126,8 @@ impl TrackGate {
         }
     }
 
-    fn on_close_gate(&mut self, samples: &u32) -> Result<()> {
-        self.state.closing_in = Some(*samples as i64);
+    fn on_close_gate(&mut self, samples: &Option<u32>) -> Result<()> {
+        self.state.closing_in = samples.map(i64::from);
         Ok(())
     }
 }
@@ -232,7 +232,7 @@ mod tests {
     fn a_closing_countdown_lands_shut_on_the_last_sample_before_the_swap() {
         let mut gate = make(true);
         let swap_in = 2 * FADE;
-        gate.handle_close_gate_for_test(swap_in as u32);
+        gate.on_close_gate(&Some(swap_in as u32)).unwrap();
         let out = run(&mut gate, [1.0; 2 * FADE]);
         assert_eq!(out[..FADE], [1.0; FADE], "full until the fade starts");
         for pair in out[FADE - 1..].windows(2) {
@@ -245,7 +245,7 @@ mod tests {
     fn a_closing_countdown_cuts_at_a_crossing_inside_its_fade() {
         let mut gate = make(true);
         run(&mut gate, [2.0]);
-        gate.handle_close_gate_for_test(FADE as u32);
+        gate.on_close_gate(&Some(FADE as u32)).unwrap();
         let out = run(&mut gate, [2.0, 2.0, -2.0, 2.0]);
         assert!(out[1] > 0.0, "fades until the crossing: {out:?}");
         assert_eq!(out[2..], [0.0, 0.0]);
@@ -255,23 +255,28 @@ mod tests {
     fn an_overdue_countdown_lets_the_gate_reopen() {
         let mut gate = make(true);
         run(&mut gate, [1.0]);
-        gate.handle_close_gate_for_test(1);
+        gate.on_close_gate(&Some(1)).unwrap();
         let out = run(&mut gate, [1.0; 4 * FADE]);
         assert_eq!(out[0], 0.0);
         assert_eq!(*out.last().unwrap(), 1.0, "a swap that never came lets go");
     }
 
     #[test]
-    fn a_swap_ends_the_countdown() {
+    fn a_withdrawn_close_stops_the_countdown() {
         let mut gate = make(true);
-        gate.handle_close_gate_for_test(FADE as u32);
-        gate.on_patch_update();
-        assert_eq!(run(&mut gate, [1.0; FADE]), [1.0; FADE]);
+        gate.on_close_gate(&Some(FADE as u32)).unwrap();
+        run(&mut gate, [1.0; FADE / 2]);
+        gate.on_close_gate(&None).unwrap();
+        let out = run(&mut gate, [1.0; 2 * FADE]);
+        assert_eq!(*out.last().unwrap(), 1.0, "back to full: {out:?}");
+        assert!(out.iter().all(|&y| y > 0.0), "never shut: {out:?}");
     }
 
-    impl TrackGate {
-        fn handle_close_gate_for_test(&mut self, samples: u32) {
-            self.on_close_gate(&samples).unwrap();
-        }
+    #[test]
+    fn a_swap_ends_the_countdown() {
+        let mut gate = make(true);
+        gate.on_close_gate(&Some(FADE as u32)).unwrap();
+        gate.on_patch_update();
+        assert_eq!(run(&mut gate, [1.0; FADE]), [1.0; FADE]);
     }
 }

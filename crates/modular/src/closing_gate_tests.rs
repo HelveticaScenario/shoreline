@@ -2,8 +2,9 @@
 //! playing patch's gate so it lands shut on the swap, and nothing of the
 //! track plays from the swap on.
 
-use super::tests::create_test_processor_with_block_size;
+use super::tests::{CountingMessageModule, create_test_processor_with_block_size, test_module};
 use super::*;
+use crate::track_gates::ClosingGate;
 use modular_core::types::{ClockMessages, Message, ProcessingMode, ROOT_CLOCK_ID};
 
 const SR: f32 = 44_100.0;
@@ -12,34 +13,20 @@ const BLOCK: usize = 64;
 const FADE: usize = 441;
 
 /// A patch of a 120 BPM 4/4 clock and a gate on a steady 1 V, which never
-/// crosses zero, so the gate can only fade.
+/// crosses zero, so the gate can only fade. A closed gate is held shut by
+/// the `$signal` `mute`.
 fn gated(open: bool) -> PatchUpdate {
-    let deserializers = modular_core::dsp::get_params_deserializers();
-    let module = |id: &str, module_type: &str, params, mode| {
-        let cached = deserializers[module_type](params).unwrap();
-        (
-            id.to_string(),
-            module_type.to_string(),
-            modular_core::params::DeserializedParams {
-                params: cached.params,
-                lane_count: cached.lane_count,
-                f64_inputs: false,
-                channels: 1,
-            },
-            mode,
-        )
-    };
     let mut update = PatchUpdate::default();
     modular_core::insert_modules(
         &mut update.new_patch,
         [
-            module(
+            test_module(
                 &ROOT_CLOCK_ID,
                 "_clock",
                 serde_json::json!({ "tempo": 120.0, "numerator": 4, "denominator": 4 }),
                 ProcessingMode::Sample,
             ),
-            module(
+            test_module(
                 "gate",
                 "_trackGate",
                 serde_json::json!({ "input": 1.0, "gate": if open { 5.0 } else { 0.0 } }),
@@ -52,17 +39,31 @@ fn gated(open: bool) -> PatchUpdate {
     .unwrap();
     update.process_order_ids = vec![ROOT_CLOCK_ID.to_string(), "gate".into()];
     if !open {
-        update.closing_gates = vec!["gate".into()];
+        update.closing_gates = vec![ClosingGate {
+            gate: "gate".into(),
+            held_by: Some("mute".into()),
+            released: false,
+        }];
     }
     update
+}
+
+/// What happens to the queued update once its gate hears the countdown.
+#[derive(Clone, Copy)]
+enum Then {
+    Swap,
+    Cancel,
+    /// The mixer rebuilds the update's `mute` `$signal`.
+    Unmute,
 }
 
 /// Plays an open gate, queues an update closing it for `trigger` a quarter
 /// second in, and returns the gate's output for `samples` samples with the
 /// sample the update swapped in on, running each range as the audio
-/// callback does.
-fn mute_on(trigger: QueuedTrigger, samples: usize) -> (Vec<f32>, usize) {
-    let (_cmd, mut processor) = create_test_processor_with_block_size(BLOCK);
+/// callback does. Inside the notice window, `then` cancels the update or
+/// rebuilds its mute before the swap.
+fn mute_on(trigger: QueuedTrigger, then: Then, samples: usize) -> (Vec<f32>, Option<usize>) {
+    let (mut commands, mut processor) = create_test_processor_with_block_size(BLOCK);
     processor.apply_patch_update(Box::new(gated(true)), 0);
     processor.stopped.store(false, Ordering::SeqCst);
     processor
@@ -77,6 +78,7 @@ fn mute_on(trigger: QueuedTrigger, samples: usize) -> (Vec<f32>, usize) {
     let mut out = Vec::with_capacity(samples);
     let mut swapped_at = None;
     let mut trigger = Some(trigger);
+    let mut heard_at = None;
     while out.len() < samples {
         for module in processor.patch.sampleables.values() {
             module.start_block();
@@ -88,6 +90,26 @@ fn mute_on(trigger: QueuedTrigger, samples: usize) -> (Vec<f32>, usize) {
             {
                 processor.queued_update = Some((Box::new(gated(false)), trigger));
             }
+            if heard_at.is_some_and(|at| out.len() >= at + FADE / 2) {
+                heard_at = None;
+                match then {
+                    Then::Swap => {}
+                    Then::Cancel => {
+                        commands.push(GraphCommand::CancelQueuedUpdate).unwrap();
+                    }
+                    Then::Unmute => {
+                        let mute = CountingMessageModule::boxed("mute", Default::default());
+                        commands
+                            .push(GraphCommand::SingleModuleUpdate {
+                                module_id: "mute".into(),
+                                module: mute,
+                                update_id: 0,
+                            })
+                            .unwrap();
+                    }
+                }
+                processor.process_commands();
+            }
             let found = match processor.queued_update {
                 Some(_) => processor.fill_and_scan_trigger(port, pos, BLOCK, 0),
                 None => None,
@@ -97,6 +119,9 @@ fn mute_on(trigger: QueuedTrigger, samples: usize) -> (Vec<f32>, usize) {
             processor.process_all_modules_to(end);
             let gate = &processor.patch.sampleables["gate"];
             out.extend((pos..end).map(|slot| gate.get_value_at("output", 0, slot)));
+            if heard_at.is_none() && swapped_at.is_none() && out.last().is_some_and(|&y| y < 1.0) {
+                heard_at = Some(out.len());
+            }
             if found.is_some() {
                 let (update, _) = processor.queued_update.take().unwrap();
                 processor.apply_patch_update(update, end);
@@ -105,7 +130,7 @@ fn mute_on(trigger: QueuedTrigger, samples: usize) -> (Vec<f32>, usize) {
             pos = end;
         }
     }
-    (out, swapped_at.expect("the update swapped in"))
+    (out, swapped_at)
 }
 
 fn assert_lands_shut(out: &[f32], swap: usize) {
@@ -129,17 +154,48 @@ fn assert_lands_shut(out: &[f32], swap: usize) {
 
 #[test]
 fn a_mute_on_the_next_bar_lands_shut_on_the_bar() {
-    let (out, swap) = mute_on(QueuedTrigger::NextBar, 90_000);
+    let (out, swap) = mute_on(QueuedTrigger::NextBar, Then::Swap, 90_000);
+    let swap = swap.expect("the update swapped in");
     assert!(swap.abs_diff(88_200) <= 1, "the bar at 120 BPM, not {swap}");
     assert_lands_shut(&out, swap);
 }
 
 #[test]
 fn a_mute_on_the_next_beat_lands_shut_on_the_beat() {
-    let (out, swap) = mute_on(QueuedTrigger::NextBeat, 25_000);
+    let (out, swap) = mute_on(QueuedTrigger::NextBeat, Then::Swap, 25_000);
+    let swap = swap.expect("the update swapped in");
     assert!(
         swap.abs_diff(22_050) <= 1,
         "the beat at 120 BPM, not {swap}"
     );
     assert_lands_shut(&out, swap);
+}
+
+#[test]
+fn a_cancel_inside_the_countdown_keeps_the_track_playing() {
+    let (out, swap) = mute_on(QueuedTrigger::NextBar, Then::Cancel, 90_000);
+    assert_eq!(swap, None);
+    assert!(
+        out[..88_200].iter().any(|&y| y < 1.0),
+        "the countdown started"
+    );
+    assert!(
+        out[90_000 - FADE..].iter().all(|&y| y == 1.0),
+        "the gate reopens"
+    );
+}
+
+#[test]
+fn a_mixer_unmute_inside_the_countdown_keeps_the_track_playing() {
+    let (out, swap) = mute_on(QueuedTrigger::NextBar, Then::Unmute, 90_000);
+    let swap = swap.expect("the update swapped in");
+    assert!(
+        out[..swap].iter().any(|&y| y < 1.0),
+        "the countdown started"
+    );
+    assert!(
+        out[..swap].iter().all(|&y| y > 0.2),
+        "the gate stops fading once the mute is gone"
+    );
+    assert!(out[swap - 1] > out[swap - 2], "and opens again");
 }
