@@ -2285,5 +2285,290 @@
         }
       ]
     }
+  },
+  {
+    "label": "velocity on a note",
+    "input": "c3'4 e3",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Velocity": [
+              {
+                "Pure": {
+                  "node": {
+                    "Note": {
+                      "letter": "c",
+                      "accidental": null,
+                      "octave": 3
+                    }
+                  },
+                  "span": {
+                    "start": 0,
+                    "end": 2
+                  }
+                }
+              },
+              4
+            ]
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Note": {
+                  "letter": "e",
+                  "accidental": null,
+                  "octave": 3
+                }
+              },
+              "span": {
+                "start": 5,
+                "end": 7
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "velocity on a chord",
+    "input": "c3:M7'3",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "Pure": {
+            "node": {
+              "Chord": {
+                "letter": "c",
+                "accidental": null,
+                "octave": 3,
+                "chord": "M7"
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 5
+            }
+          }
+        },
+        3
+      ]
+    }
+  },
+  {
+    "label": "velocity then degrade",
+    "input": "x'2.5?",
+    "peggy_ast": {
+      "Degrade": [
+        {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": "Truthy",
+                "span": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            },
+            2.5
+          ]
+        },
+        null,
+        0
+      ]
+    }
+  },
+  {
+    "label": "velocity then euclidean",
+    "input": "c'4(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": {
+                  "Note": {
+                    "letter": "c",
+                    "accidental": null,
+                    "octave": null
+                  }
+                },
+                "span": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            },
+            4
+          ]
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 4,
+              "end": 5
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 6,
+              "end": 7
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
+    "label": "decimal velocity",
+    "input": "c'3.125",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "Pure": {
+            "node": {
+              "Note": {
+                "letter": "c",
+                "accidental": null,
+                "octave": null
+              }
+            },
+            "span": {
+              "start": 0,
+              "end": 1
+            }
+          }
+        },
+        3.125
+      ]
+    }
+  },
+  {
+    "label": "velocity on a slow group, then fast",
+    "input": "<c e>'2.5*2",
+    "peggy_ast": {
+      "Fast": [
+        {
+          "Velocity": [
+            {
+              "SlowCat": [
+                [
+                  {
+                    "Pure": {
+                      "node": {
+                        "Note": {
+                          "letter": "c",
+                          "accidental": null,
+                          "octave": null
+                        }
+                      },
+                      "span": {
+                        "start": 1,
+                        "end": 2
+                      }
+                    }
+                  },
+                  null
+                ],
+                [
+                  {
+                    "Pure": {
+                      "node": {
+                        "Note": {
+                          "letter": "e",
+                          "accidental": null,
+                          "octave": null
+                        }
+                      },
+                      "span": {
+                        "start": 3,
+                        "end": 4
+                      }
+                    }
+                  },
+                  null
+                ]
+              ]
+            },
+            2.5
+          ]
+        },
+        {
+          "Pure": {
+            "node": 2,
+            "span": {
+              "start": 10,
+              "end": 11
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "marked atom in a marked group",
+    "input": "[c'4.5 e]'2.5",
+    "peggy_ast": {
+      "Velocity": [
+        {
+          "FastCat": [
+            [
+              {
+                "Velocity": [
+                  {
+                    "Pure": {
+                      "node": {
+                        "Note": {
+                          "letter": "c",
+                          "accidental": null,
+                          "octave": null
+                        }
+                      },
+                      "span": {
+                        "start": 1,
+                        "end": 2
+                      }
+                    }
+                  },
+                  4.5
+                ]
+              },
+              null
+            ],
+            [
+              {
+                "Pure": {
+                  "node": {
+                    "Note": {
+                      "letter": "e",
+                      "accidental": null,
+                      "octave": null
+                    }
+                  },
+                  "span": {
+                    "start": 7,
+                    "end": 8
+                  }
+                }
+              },
+              null
+            ]
+          ]
+        },
+        2.5
+      ]
+    }
   }
 ]

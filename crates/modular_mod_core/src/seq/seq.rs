@@ -285,7 +285,7 @@ struct SeqOutputs {
     gate: PolyOutput,
     #[output("trig", "fires at the start of each note", type = trig)]
     trig: PolyOutput,
-    #[output("velocity", "groove velocity of the current or last note", type = cv, range = (0.0, 5.0))]
+    #[output("velocity", "velocity of the current or last note: the groove's, scaled by its `'` mark", type = cv, range = (0.0, 5.0))]
     velocity: PolyOutput,
 }
 
@@ -327,21 +327,35 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                     ],
                     &["`Nhz`", "a frequency", "`440hz`"],
                     &[
+                        "value`'n`, `[…]'n`, `<…>'n`",
+                        "that value or every note of the group at velocity n, from 0 to 5, scaling the groove's on `_velocity`; unmarked notes play at 5, and a note's own mark wins over its group's. It goes before any modifier. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
+                        "`c4'4 e4 [g4 a4]'2*2`",
+                    ],
+                    &[
                         "`~` or `-`",
                         "a rest: the gate drops and the pitch holds",
                         "`c4 ~ e4 ~`",
                     ],
                 ],
             }),
-            examples: &[DocExample {
-                title: "Plucked bass line",
-                code: r#"
-                    melody: $saw(seq := $`c2 ~ eb2 g2 ~ c3 bb2 g2`).lpf(
-                      $perc(seq, { decay: 0.2 }).range('c3', 'c6'),
-                      2,
-                    )
-                "#,
-            }],
+            examples: &[
+                DocExample {
+                    title: "Plucked bass line",
+                    code: r#"
+                        melody: $saw(seq := $`c2 ~ eb2 g2 ~ c3 bb2 g2`).lpf(
+                          $perc(seq, { decay: 0.2 }).range('c3', 'c6'),
+                          2,
+                        )
+                    "#,
+                },
+                DocExample {
+                    title: "Accented arpeggio",
+                    code: r#"
+                        const mel = $`c3'5 e3'2 g3'3.5 e3'2`
+                        melody: $saw(mel).amp(mel._velocity)
+                    "#,
+                },
+            ],
         },
         DocSection {
             title: "Grouping",
@@ -1022,7 +1036,7 @@ impl Seq {
                     continue;
                 };
                 let event = self.state.events_to_process[ei];
-                self.lane_state[voice_idx].velocity = velocity;
+                self.lane_state[voice_idx].velocity = velocity * event.value.velocity();
                 if let Some(ramp) = self.lane_state[voice_idx].glide.take()
                     && !ramp.targets(current_cycle, event.hap_index)
                 {

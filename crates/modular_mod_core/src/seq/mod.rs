@@ -29,6 +29,8 @@ pub mod pianoroll;
 pub mod seq;
 pub mod seq_value;
 pub mod step;
+#[cfg(test)]
+mod velocity_tests;
 
 pub use highlight::{SeqHighlightMeta, SeqHighlightState, seq_state_builder};
 pub use interval_value::IntervalValue;
