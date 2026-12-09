@@ -83,18 +83,20 @@ impl TrackGate {
         let state = &mut self.state;
         let (open, _) = state.gate.process_with_edge(self.params.gate.get_value(0));
 
-        // A queued update that closes the gate caps its gain on a fade that
-        // reaches zero on the last sample before the swap. A swap that never
-        // comes releases the cap one fade after it was due.
-        let cap = match state.closing_in {
-            Some(left) => {
-                let fade = state.fade_samples as i64;
-                state.closing_in = (left > -fade).then_some(left - 1);
-                ((left - 1).max(0) as f32 * state.fade_step).min(1.0)
-            }
-            None => 1.0,
+        // A queued update that closes the gate fades it to reach zero on the
+        // last sample before the swap: over the last fade, or from wherever
+        // the gain stands when fewer samples are left. A swap that never
+        // comes lets go one fade after it was due.
+        let fade = state.fade_samples as i64;
+        let countdown = state.closing_in;
+        if let Some(left) = countdown {
+            state.closing_in = (left > -fade).then_some(left - 1);
+        }
+        let target = if open && countdown.is_none_or(|left| left > fade) {
+            1.0
+        } else {
+            0.0
         };
-        let target = if open && cap >= 1.0 { 1.0 } else { 0.0 };
 
         for lane in 0..lanes {
             let x = self.params.input.get_value(lane);
@@ -104,17 +106,23 @@ impl TrackGate {
                 gate.prev = x;
                 gate.initialized = true;
             }
-            if gate.gain != target {
+            let held = gate.gain;
+            if held != target {
                 let crossed = x.abs() <= ZERO_VOLTS || (x > 0.0) != (gate.prev > 0.0);
                 gate.gain = if crossed {
                     target
-                } else if target > gate.gain {
-                    (gate.gain + state.fade_step).min(target)
+                } else if target > held {
+                    (held + state.fade_step).min(target)
                 } else {
-                    (gate.gain - state.fade_step).max(target)
+                    (held - state.fade_step).max(target)
                 };
             }
-            gate.gain = gate.gain.min(cap);
+            if let Some(left) = countdown {
+                let after = (left - 1).max(0) as f32;
+                if held > after * state.fade_step {
+                    gate.gain = gate.gain.min(held * after / left.max(1) as f32);
+                }
+            }
             gate.prev = x;
 
             let gain = gate.gain;
@@ -249,6 +257,24 @@ mod tests {
         let out = run(&mut gate, [2.0, 2.0, -2.0, 2.0]);
         assert!(out[1] > 0.0, "fades until the crossing: {out:?}");
         assert_eq!(out[2..], [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_late_countdown_fades_from_where_the_gain_stands() {
+        let mut gate = make(true);
+        run(&mut gate, [1.0]);
+        let swap_in = FADE / 4;
+        gate.on_close_gate(&Some(swap_in as u32)).unwrap();
+        let out = run(&mut gate, [1.0; FADE / 4]);
+        let step = 1.0 / swap_in as f32 + 1e-6;
+        assert!(1.0 - out[0] <= step, "no jump into the fade: {out:?}");
+        for pair in out.windows(2) {
+            assert!(
+                pair[0] - pair[1] <= step && pair[1] < pair[0],
+                "fades steadily: {out:?}"
+            );
+        }
+        assert_eq!(out[swap_in - 1], 0.0, "shut by the swap");
     }
 
     #[test]
