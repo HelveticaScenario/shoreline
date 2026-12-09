@@ -154,6 +154,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$groove" => json!({ "template": { "timing": [0.0, 0.2] } }),
         "$step" => json!({ "steps": [0.0], "next": 0.0 }),
         "$arp" => json!({ "input": 0.0, "next": 0.0 }),
+        "$arpPicker" => json!({ "input": 0.0, "index": 0.0 }),
         "$midiCC" => json!({ "cc": 1 }),
         "_clock" => json!({ "tempo": 120.0, "numerator": 4, "denominator": 4 }),
         "_videoPlayhead" => json!({ "value": 0.0 }),

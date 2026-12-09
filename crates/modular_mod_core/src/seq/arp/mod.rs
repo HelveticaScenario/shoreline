@@ -12,10 +12,48 @@ use modular_runtime::poly::{LaneSum, PORT_MAX_LANES, PolyOutput, PolySignal};
 use modular_runtime::reference_category::ReferenceCategory;
 use modular_runtime::types::ClockMessages;
 
+pub mod picker;
 #[cfg(test)]
 mod tests;
 
 const MAX_OCTAVES: u32 = 4;
+
+/// Fills `notes` with the notes of `input` whose `gate` lane is high (every
+/// lane without one), lowest first, and returns how many. `gate_triggers`
+/// holds one trigger per input lane.
+fn held_notes(
+    input: &PolySignal,
+    gate: Option<&PolySignal>,
+    gate_triggers: &mut [SchmittTrigger; PORT_MAX_LANES],
+    notes: &mut [f32; PORT_MAX_LANES],
+) -> usize {
+    let lanes = input.lanes().clamp(1, PORT_MAX_LANES);
+    let mut count = 0;
+    for (lane, trigger) in gate_triggers.iter_mut().enumerate().take(lanes) {
+        if let Some(gate) = gate {
+            trigger.process(gate.get_value(lane));
+            if trigger.state() != SchmittState::High {
+                continue;
+            }
+        }
+        let note = input.get_value(lane);
+        let mut at = count;
+        while at > 0 && notes[at - 1].total_cmp(&note).is_gt() {
+            notes[at] = notes[at - 1];
+            at -= 1;
+        }
+        notes[at] = note;
+        count += 1;
+    }
+    count
+}
+
+/// The pitch of `index` in `notes` repeated in every octave, counting up from
+/// the lowest: past the top it climbs an octave, below 0 it falls one.
+fn expanded(notes: &[f32], index: i64) -> f32 {
+    let count = notes.len() as i64;
+    notes[index.rem_euclid(count) as usize] + index.div_euclid(count) as f32
+}
 
 #[params]
 #[derive(Clone, Deserr, JsonSchema, Connect, LaneCount)]
@@ -163,9 +201,10 @@ const ARP_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "A chord up and down over two octaves",
             code: r#"
-                lead: $saw(
-                  $arp('c3:M7', $clock._beatTrigger, 'upDown', { octaves: 2 }),
-                )
+                const notes = $arp('c3:M7', $clock._beatTrigger, 'upDown', {
+                  octaves: 2,
+                })
+                lead: $saw(notes)
                   .lpf('c5', 2)
                   .amp($perc($clock._beatTrigger, { decay: 0.2 }))
             "#,
@@ -253,36 +292,6 @@ impl Arp {
         state.seeded_with = Some(self.params.seed);
     }
 
-    /// Fills `notes` with the held notes, lowest first, and returns how many.
-    fn held_notes(&mut self, notes: &mut [f32; PORT_MAX_LANES]) -> usize {
-        let lanes = self.params.input.lanes().clamp(1, PORT_MAX_LANES);
-        let mut count = 0;
-        for lane in 0..lanes {
-            if let Some(gate) = &self.params.gate {
-                let trigger = &mut self.state.gate_triggers[lane];
-                trigger.process(gate.get_value(lane));
-                if trigger.state() != SchmittState::High {
-                    continue;
-                }
-            }
-            let note = self.params.input.get_value(lane);
-            let mut at = count;
-            while at > 0 && notes[at - 1].total_cmp(&note).is_gt() {
-                notes[at] = notes[at - 1];
-                at -= 1;
-            }
-            notes[at] = note;
-            count += 1;
-        }
-        count
-    }
-
-    /// The pitch of `index` in the held notes repeated over `octaves`,
-    /// counting up from the lowest.
-    fn expanded(notes: &[f32], index: usize) -> f32 {
-        notes[index % notes.len()] + (index / notes.len()) as f32
-    }
-
     /// Plays the next step over `count` expanded notes, returning which.
     fn advance(&mut self, count: usize) -> usize {
         let mode = self.params.mode;
@@ -308,7 +317,12 @@ impl Arp {
         }
 
         let mut notes = [0.0; PORT_MAX_LANES];
-        let held = self.held_notes(&mut notes);
+        let held = held_notes(
+            &self.params.input,
+            self.params.gate.as_ref(),
+            &mut self.state.gate_triggers,
+            &mut notes,
+        );
         let notes = &notes[..held];
         if self.state.holding && held == 0 {
             self.restart();
@@ -331,10 +345,10 @@ impl Arp {
                 let index = self.advance(count);
                 self.state.last = Some(index);
                 self.state.played = true;
-                self.state.pitch = Self::expanded(notes, index);
+                self.state.pitch = expanded(notes, index as i64);
             } else if !self.state.played {
                 let first = note_index(self.params.mode, 0, count);
-                self.state.pitch = Self::expanded(notes, first);
+                self.state.pitch = expanded(notes, first as i64);
             }
         }
 
