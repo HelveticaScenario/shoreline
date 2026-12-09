@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { execPatch, findModules } from '../../__tests__/patchQueries';
 import { patternPayload } from '../../patterns';
 import { $, $arrange, MiniParseError, type MiniAST } from '../index';
-import { GRID_KIT } from '../kit';
+import { DEFAULT_KIT } from '../kit';
 
 /** Every atom of `ast`, in source order. */
 function atoms(ast: unknown): unknown[] {
@@ -36,8 +36,8 @@ describe('.kit', () => {
         ]);
     });
 
-    test('defaults to the grid kit', () => {
-        expect(GRID_KIT).toEqual([
+    test('defaults to the default kit', () => {
+        expect(DEFAULT_KIT).toEqual([
             'bd',
             'sd',
             'ch',
@@ -176,7 +176,7 @@ describe('a kit in $cycle', () => {
         execPatch(`
             const drums = $("bd").kit(['bd', 'sd', 'ch'])
             if (drums.length !== 3) throw new Error(String(drums.length))
-            if ($("bd").kit().length !== 8) throw new Error('grid kit')
+            if ($("bd").kit().length !== 8) throw new Error('default kit')
             out: drums
         `);
     });
@@ -190,9 +190,37 @@ describe('a kit in $cycle', () => {
         execPatch(`out: $cycle($("bd sd").kit(['bd', 'sd']), { lanes: 2 })`);
     });
 
-    test('a word outside a kit names the fix', () => {
-        expect(() => execPatch('out: $("bd sd")')).toThrow(
-            /`bd` names a kit hit: play it in a kit/,
+    test('a kit hit may not start twice at once', () => {
+        for (const [src, marked] of [
+            ['bd, bd', '»bd«, »bd«'],
+            ['[bd sd], [bd ch]', '[»bd« sd], [»bd« ch]'],
+            ['<bd sd>, bd', '<»bd« sd>, »bd«'],
+        ]) {
+            expect(() => execPatch(`out: $cycle($("${src}").kit())`)).toThrow(
+                `\`bd\` starts twice at once in \`${marked}\`; a kit hit plays one at a time`,
+            );
+        }
+        execPatch('out: $cycle($("bd, [~ bd], ch*4, oh*3").kit())');
+    });
+
+    test.each(DEFAULT_KIT)(
+        'a default hit `%s` outside a kit points at .kit()',
+        (hit) => {
+            expect(() => execPatch(`out: $("${hit}")`)).toThrow(
+                `\`${hit}\` names a kit hit: play it in a kit, with .kit()`,
+            );
+        },
+    );
+
+    test('default hits outside a kit point at .kit()', () => {
+        expect(() => execPatch('out: $("bd ~ [sd ch]")')).toThrow(
+            '`bd` names a kit hit: play it in a kit, with .kit()',
+        );
+    });
+
+    test('any other word outside a kit names every word the kit needs', () => {
+        expect(() => execPatch('out: $("bd kick, sd bd")')).toThrow(
+            "`bd` names a kit hit: play it in a kit, with .kit(['bd', 'kick', 'sd'])",
         );
     });
 });

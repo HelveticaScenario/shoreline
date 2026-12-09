@@ -229,6 +229,11 @@ fn seq_bake_ribbon(
     }
     fill_groove_inputs(&params.playhead, &mut params.groove, &mut params.velocity);
     params.pattern.bake(offset, length);
+    if let Some(msg) = params.pattern.doubled_kit_hit_err() {
+        let mut err = ModuleParamErrors::default();
+        err.add("pattern".to_string(), msg);
+        return Err(err);
+    }
     Ok(params)
 }
 
@@ -336,6 +341,11 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                         "`0`, `-1`, `0.25`",
                     ],
                     &["`Nhz`", "a frequency", "`440hz`"],
+                    &[
+                        "`x`",
+                        "a step whose pitch doesn't matter, such as a drum hit; it plays as `0`",
+                        "`x ~ x x`",
+                    ],
                     &[
                         "word",
                         "a hit of the kit `.kit([…])` names; see Kits",

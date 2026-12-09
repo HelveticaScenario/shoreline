@@ -1,6 +1,6 @@
 import { ALIGNMENT_MODES } from '../alignmentModes';
 import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
-import { GRID_KIT } from '../miniNotation/kit';
+import { DEFAULT_KIT } from '../miniNotation/kit';
 import { declared, extending, documented, page, type LibText } from './libText';
 
 /** Patterns and what their methods take. */
@@ -211,8 +211,8 @@ interface Pattern extends PatternModule {
   /**
    * Play this pattern's words as hits of a kit: each symbol has a lane of
    * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
-   * by position (\`drums[1]\`). With no symbols, the kit is the grid's
-   * eight rows: \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
+   * by position (\`drums[1]\`). With no symbols, it plays the default kit,
+   * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
    * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
    *
    * \`\`\`js
@@ -254,7 +254,7 @@ interface Pattern extends PatternModule {
     declared(
         'DefaultKit',
         `/** The symbols of the kit \`.kit()\` plays when given none, in lane order. */
-type DefaultKit = ${GRID_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
+type DefaultKit = ${DEFAULT_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
     ),
     declared(
         'KitLanes',

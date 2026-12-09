@@ -93,7 +93,7 @@ const BARS_DOCS: ModuleDocs = ModuleDocs {
             title: "Synced envelope decay and delay time",
             code: r#"
                 lead: $saw($`c4 eb4 g4 bb4`)
-                  .amp($perc($`0*4`, { decay: $bars(1 / 8) }))
+                  .amp($perc($`x*4`, { decay: $bars(1 / 8) }))
                   .delay($bars(3 / 16), { feedback: 2.5 })
             "#,
         },

@@ -80,7 +80,7 @@ fn hits(patch: &Patch, lanes: usize) -> (Vec<Vec<(usize, f32)>>, f32) {
 #[test]
 fn each_hit_plays_its_symbols_lane() {
     // Sixteenths: bd on 0 and 8, sd on 4 and 12, ch on every other step.
-    let patch = kit_patch("[bd ~ ch ~ sd'2 ~ ch ~]*2, ch*8", &["bd", "sd", "ch"]);
+    let patch = kit_patch("[bd ~ ~ ~ sd'2 ~ ~ ~]*2, ch*8", &["bd", "sd", "ch"]);
     let (hits, cv) = hits(&patch, 3);
     assert_eq!(hits[0], [(0, 5.0), (8, 5.0)]);
     assert_eq!(hits[1], [(4, 2.0), (12, 2.0)]);

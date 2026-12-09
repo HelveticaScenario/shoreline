@@ -63,15 +63,27 @@ chords: $saw(seq := $`<c3:M7 a2:m7 d3:m9 g2:7^1>`)
 
 ## Drums and tempo
 
-The drum modules play a hit on every note of a pattern. The pitches don't
-matter to them, so any note name will do.
+The drum modules play a hit on every note of a pattern. Their pitch doesn't
+matter, so write each hit as `x`, the step that means "any pitch".
 
 ```js
 $setTempo(124)
-kick: $tr808.kick($`c ~ c ~`)
-snare: $tr808.snare($`~ c ~ c`)
-hats: $tr808.hiHat($`c*8`)
+kick: $tr808.kick($`x ~ x ~`)
+snare: $tr808.snare($`~ x ~ x`)
+hats: $tr808.hiHat($`x*8`)
 ```
 
 `$setTempo` sets the tempo, in beats per minute, for every pattern in the
 patch.
+
+A whole kit fits in one pattern. `.kit()` reads its words as drum hits, and
+each hit becomes a pattern of its own, read by name on `.k`: `.k.bd`, `.k.sd`,
+etc. The default hits are `bd sd ch oh cp rs lt ht`; name your own by passing
+an array, as in `.kit(['kick', 'snare'])`.
+
+```js
+const drums = $`[bd ch oh ch] [sd ch [ch bd'3] oh]`.kit()
+kick: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)
+snare: $tr909.snare(drums.k.sd)
+hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
+```

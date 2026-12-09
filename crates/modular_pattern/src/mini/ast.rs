@@ -275,8 +275,8 @@ pub enum MiniAST {
 /// numeric atoms, `Hz` covers frequency-tagged numbers (`440hz`), `Note`
 /// covers pitched letter-octave atoms (`c4`, `d#3`, `eb5`), `Chord` covers
 /// a note with a chord symbol (`c3:M7`), `Scale` a note with a scale
-/// in parentheses (`d(dorian)`), and `Truthy` covers the
-/// `x` structure marker. Other atom forms (`m60` midi shorthand,
+/// in parentheses (`d(dorian)`), and `Truthy` covers `x`, a step whose
+/// pitch doesn't matter. Other atom forms (`m60` midi shorthand,
 /// sample-name identifiers, `2v` voltage, module references, quoted strings)
 /// are not part of the grammar and are not representable here.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -315,8 +315,8 @@ pub enum AtomValue {
         scale: String,
     },
 
-    /// Structure atom `x` — an onset marker with no pitch of its own, only
-    /// meaningful in boolean (`.struct(...)`) patterns.
+    /// `x`, a step whose pitch doesn't matter: it plays as `0`, and is an
+    /// onset in a boolean (`.struct(...)`) pattern.
     Truthy,
 
     /// A number with trailing `+`/`-` marks (`2+`, `4--`), each raising or
@@ -369,9 +369,9 @@ impl AtomValue {
                 let oct = octave.unwrap_or(4);
                 Some(((oct + 1) * 12 + base + acc_offset) as f64)
             }
+            AtomValue::Truthy => Some(0.0),
             AtomValue::Chord { .. }
             | AtomValue::Scale { .. }
-            | AtomValue::Truthy
             | AtomValue::Altered { .. }
             | AtomValue::Word(_)
             | AtomValue::Kit(_) => None,

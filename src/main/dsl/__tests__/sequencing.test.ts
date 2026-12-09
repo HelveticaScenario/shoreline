@@ -318,8 +318,8 @@ describe('sequencing', () => {
         ).toBe(1);
     });
 
-    test('$cycle($("x")) is rejected — x is struct-only', () => {
-        expect(() => execPatch('out: $cycle($("x"))')).toThrow(/struct/);
+    test('x is a step that plays as 0', () => {
+        expect(() => execPatch('out: $cycle($("x ~ x"))')).not.toThrow();
     });
 
     test('$ rejects dropped atom kinds', () => {

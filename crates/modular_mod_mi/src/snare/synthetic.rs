@@ -99,12 +99,12 @@ const SYNTH_SNARE_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Backbeat",
-            code: "synthSnare: $mi.synthSnare('d3', { trigger: $`~ c` })",
+            code: "synthSnare: $mi.synthSnare('d3', { trigger: $`~ x` })",
         },
         DocExample {
             title: "Tight, punchy hits",
             code: r#"
-                const trigger = $`~ c ~ c ~ c c ~`
+                const trigger = $`~ x ~ x ~ x x ~`
                 const snare = $mi.synthSnare('e3', {
                   trigger,
                   attackFm: 4,

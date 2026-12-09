@@ -249,11 +249,7 @@ impl FromMiniAtom for SeqValue {
                 "a chord or scale plays several notes, so it cannot stand for a single value"
                     .to_string(),
             )),
-            AtomValue::Truthy => Err(ConvertError::InvalidAtom(
-                "'x' is a structure marker with no pitch; it is only valid inside .struct() \
-                 boolean patterns"
-                    .to_string(),
-            )),
+            AtomValue::Truthy => Ok(SeqValue::voltage(0.0)),
             AtomValue::Altered { .. } => Err(ConvertError::InvalidAtom(
                 ALTERED_OUTSIDE_SCALE_ERR.to_string(),
             )),
@@ -774,15 +770,15 @@ impl SeqPatternSource {
     /// How many lanes the kit this pattern plays has; none unless it is a
     /// kit. An arrangement is a kit when its first section is: `$arrange`
     /// gives every section of a kit arrangement the same symbols.
-    pub fn kit_lanes(&self) -> Option<usize> {
+    pub fn kit_symbols(&self) -> Option<&[String]> {
         match self {
-            SeqPatternSource::Kit(p) => Some(p.symbols.len()),
-            SeqPatternSource::Fast(p) => p.pattern.kit_lanes(),
-            SeqPatternSource::Slow(p) => p.pattern.kit_lanes(),
-            SeqPatternSource::Struct(p) => p.pattern.kit_lanes(),
-            SeqPatternSource::Beat(p) => p.pattern.kit_lanes(),
-            SeqPatternSource::Glide(p) => p.pattern.kit_lanes(),
-            SeqPatternSource::Arrange(p) => p.sections.first()?.pattern.kit_lanes(),
+            SeqPatternSource::Kit(p) => Some(&p.symbols),
+            SeqPatternSource::Fast(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Slow(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Struct(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Beat(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Glide(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Arrange(p) => p.sections.first()?.pattern.kit_symbols(),
             SeqPatternSource::Scale(_)
             | SeqPatternSource::Trans(_)
             | SeqPatternSource::Single(_) => None,
@@ -813,7 +809,8 @@ pub struct SeqPatternParam {
     /// `pattern.0`, `pattern.1`, ... rather than the single `pattern` key.
     pub(crate) is_multi_source: bool,
 
-    kit_lanes: Option<usize>,
+    /// The symbols of the kit the pattern plays, one lane each.
+    kit_symbols: Option<Arc<[String]>>,
 
     /// The parsed pattern.
     pub(crate) pattern: Option<Pattern<SeqValue>>,
@@ -864,7 +861,7 @@ impl SeqPatternParam {
         Self {
             per_source,
             is_multi_source,
-            kit_lanes: None,
+            kit_symbols: None,
             pattern: Some(pattern),
             cached_haps: Arc::default(),
             glide: Arc::default(),
@@ -876,17 +873,93 @@ impl SeqPatternParam {
     /// `pattern.0`, `pattern.1`, …, as the TS factory registers their spans.
     pub fn from_source(source: SeqPatternSource) -> Result<Self, String> {
         let is_multi_source = !matches!(source, SeqPatternSource::Single(_));
-        let kit_lanes = source.kit_lanes();
+        let kit_symbols = source.kit_symbols().map(Arc::from);
         let (pattern, per_source) = super::lower::lower_source(source)?;
         Ok(Self {
-            kit_lanes,
+            kit_symbols,
             ..Self::unbaked(pattern, per_source, is_multi_source)
         })
     }
 
     /// The lane count of the kit the pattern plays; none unless it is one.
     pub fn kit_lanes(&self) -> Option<usize> {
-        self.kit_lanes
+        self.kit_symbols.as_ref().map(|symbols| symbols.len())
+    }
+
+    /// The error for the first kit hit the baked ribbon starts twice at one
+    /// instant, such as `bd, bd`, quoting its pattern with both atoms marked.
+    /// A later hit may start while an earlier one still sounds: it takes over
+    /// the lane.
+    pub(crate) fn doubled_kit_hit_err(&self) -> Option<String> {
+        let symbols = self.kit_symbols.as_deref()?;
+        let mut last_onset: Vec<Option<usize>> = vec![None; symbols.len()];
+        for cycle in self.cached_haps.iter() {
+            last_onset.fill(None);
+            for (index, hap) in cycle.haps.iter().enumerate() {
+                let Some(lane) = hap.value.lane().map(|lane| lane as usize) else {
+                    continue;
+                };
+                if !hap.has_onset || lane >= symbols.len() {
+                    continue;
+                }
+                if let Some(earlier) = last_onset[lane]
+                    && cycle.haps[earlier].whole_begin == hap.whole_begin
+                {
+                    let symbol = &symbols[lane];
+                    let marked = self.mark_atoms(cycle, &[earlier, index], symbol);
+                    return Some(format!(
+                        "`{symbol}` starts twice at once in {marked}; a kit hit plays one at a time"
+                    ));
+                }
+                last_onset[lane] = Some(index);
+            }
+        }
+        None
+    }
+
+    /// Each source the haps at `indices` play `symbol` from, quoted with
+    /// those atoms marked `»symbol«`.
+    fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
+        let mut marks: Vec<(usize, usize, usize)> = indices
+            .iter()
+            .flat_map(|&index| {
+                let hap = &cycle.haps[index];
+                let start = hap.span_offset as usize;
+                &cycle.span_arena[start..start + hap.span_len as usize]
+            })
+            .map(|span| {
+                (
+                    span.pattern_idx as usize,
+                    span.start as usize,
+                    span.end as usize,
+                )
+            })
+            .filter(|&(source, start, end)| {
+                self.per_source
+                    .get(source)
+                    .and_then(|meta| meta.source.get(start..end))
+                    == Some(symbol)
+            })
+            .collect();
+        marks.sort_unstable();
+        marks.dedup();
+        let mut quoted = Vec::new();
+        for group in marks.chunk_by(|a, b| a.0 == b.0) {
+            let text = &self.per_source[group[0].0].source;
+            let mut out = String::from("`");
+            let mut at = 0;
+            for &(_, start, end) in group {
+                out.push_str(&text[at..start]);
+                out.push('»');
+                out.push_str(&text[start..end]);
+                out.push('«');
+                at = end;
+            }
+            out.push_str(&text[at..]);
+            out.push('`');
+            quoted.push(out);
+        }
+        quoted.join(" and ")
     }
 
     /// Get the parsed pattern.
@@ -1971,17 +2044,9 @@ mod tests {
     }
 
     #[test]
-    fn test_bare_x_atom_is_rejected_outside_struct() {
-        // `$cycle($("x"))` — the structure marker has no pitch, so the
-        // single-source path must reject it with a pointer at .struct().
-        let err = SeqPatternParam::from_source(SeqPatternSource::Single(
-            ParsedPatternPayload::parse_for_test("x"),
-        ))
-        .unwrap_err();
-        assert!(
-            err.contains(".struct"),
-            "error should mention .struct: {err}"
-        );
+    fn test_bare_x_atom_plays_as_zero() {
+        let param = SeqPatternParam::from_source(single_source("x ~ x")).unwrap();
+        assert_eq!(cycle_voltages(&param, 0), [0.0, 0.0]);
     }
 
     #[test]
@@ -2537,9 +2602,9 @@ mod tests {
     }
 
     #[test]
-    fn test_trans_on_non_scale_pattern_rejects_struct_steps() {
-        let err = plain_trans_error("x");
-        assert!(err.contains(".struct()"), "{err}");
+    fn test_trans_on_non_scale_pattern_reads_x_as_no_shift() {
+        let param = plain_trans("c4 e4", "x", SpAlignmentMode::In);
+        assert_eq!(onset_semitones(&param, 0), [0.0, 4.0]);
     }
 
     #[test]

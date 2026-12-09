@@ -14,7 +14,7 @@
 import type { SourceSpan } from '@shoreline/lang';
 import type { AtomValue, MiniAST, ParsedPattern, Located } from './ast';
 import { collectLeafSpans } from './collectLeafSpans';
-import { GRID_KIT, kitSymbols, kitSymbolsArg, resolveKit } from './kit';
+import { DEFAULT_KIT, kitSymbols, kitSymbolsArg, resolveKit } from './kit';
 import { MiniParseError, parseMini } from './parser';
 import { ALIGNMENT_MODES, type AlignmentMode } from '../alignmentModes';
 import { captureSourceLocation } from '../captureSourceLocation';
@@ -519,7 +519,7 @@ export interface KitPattern {
 /** Build a `KitPattern` around `inner`. */
 function makeKit(
     inner: PatternPayload,
-    symbolsArg: readonly string[] = GRID_KIT,
+    symbolsArg: readonly string[] = DEFAULT_KIT,
 ): Pattern<KitPattern> {
     const symbols = kitSymbolsArg(symbolsArg);
     // The resolved copy of `inner` is unregistered, so its settings come

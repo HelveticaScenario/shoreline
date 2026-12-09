@@ -88,6 +88,8 @@ pub enum ConvertError {
     OperatorError(String),
     /// Operation requires rest support but pattern type doesn't support rests.
     RestNotSupported(String),
+    /// A word outside a kit; `convert` names the kit the whole pattern needs.
+    KitWord(String),
 }
 
 impl std::fmt::Display for ConvertError {
@@ -96,6 +98,7 @@ impl std::fmt::Display for ConvertError {
             ConvertError::InvalidAtom(msg) => write!(f, "Invalid atom: {}", msg),
             ConvertError::ListNotSupported => write!(f, "List syntax not supported for this type"),
             ConvertError::OperatorError(msg) => write!(f, "Shoreline error: {}", msg),
+            ConvertError::KitWord(word) => write!(f, "Invalid atom: `{word}` names a kit hit"),
             ConvertError::RestNotSupported(op) => write!(
                 f,
                 "'{}' requires a pattern type that supports rests. This operation is only available for note/sequence patterns.",
@@ -116,9 +119,58 @@ pub const ALTERED_OUTSIDE_SCALE_ERR: &str = "'+' or '-' straight after a number 
 
 /// The error for a word outside a kit.
 pub fn kit_atom_err(word: &str) -> ConvertError {
+    ConvertError::KitWord(word.to_string())
+}
+
+/// The hits `.kit()` plays when given no symbols; `DEFAULT_KIT` in the DSL
+/// lists the same ones.
+pub const DEFAULT_KIT: [&str; 8] = ["bd", "sd", "ch", "oh", "cp", "rs", "lt", "ht"];
+
+/// The error for `word` outside a kit, pointing at the kit that plays every
+/// word in `ast`: `.kit()` when the defaults hold them all, otherwise one
+/// naming each.
+fn kit_words_err(word: &str, ast: &MiniAST) -> ConvertError {
+    let mut words = Vec::new();
+    collect_words(ast, &mut words);
+    let kit = if words.iter().all(|w| DEFAULT_KIT.contains(&w.as_str())) {
+        ".kit()".to_string()
+    } else {
+        let quoted: Vec<String> = words.iter().map(|w| format!("'{w}'")).collect();
+        format!(".kit([{}])", quoted.join(", "))
+    };
     ConvertError::InvalidAtom(format!(
-        "`{word}` names a kit hit: play it in a kit, with .kit(['{word}', …])"
+        "`{word}` names a kit hit: play it in a kit, with {kit}"
     ))
+}
+
+/// Every distinct word in `ast`, in source order.
+fn collect_words(ast: &MiniAST, words: &mut Vec<String>) {
+    match ast {
+        MiniAST::Pure(Located {
+            node: AtomValue::Word(word),
+            ..
+        }) => {
+            if !words.contains(word) {
+                words.push(word.clone());
+            }
+        }
+        MiniAST::Pure(_) | MiniAST::Rest(_) => {}
+        MiniAST::List(Located { node, .. }) => node.iter().for_each(|p| collect_words(p, words)),
+        MiniAST::Sequence(items) | MiniAST::FastCat(items) | MiniAST::SlowCat(items) => {
+            items.iter().for_each(|(p, _)| collect_words(p, words))
+        }
+        MiniAST::Stack(items)
+        | MiniAST::RandomChoice(items, _)
+        | MiniAST::Polymeter {
+            children: items, ..
+        } => items.iter().for_each(|p| collect_words(p, words)),
+        MiniAST::Fast(p, _)
+        | MiniAST::Slow(p, _)
+        | MiniAST::Replicate(p, _)
+        | MiniAST::Degrade(p, _, _)
+        | MiniAST::Velocity(p, _)
+        | MiniAST::Euclidean { pattern: p, .. } => collect_words(p, words),
+    }
 }
 
 /// The error for a kit hit where a pitch belongs.
@@ -250,7 +302,10 @@ impl HasRest for bool {
 /// Convert an AST to a Pattern.
 pub fn convert<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertError> {
     validate_limits_main(ast, 1)?;
-    convert_inner(ast)
+    convert_inner(ast).map_err(|err| match err {
+        ConvertError::KitWord(word) => kit_words_err(&word, ast),
+        err => err,
+    })
 }
 
 /// Upper bound on how far `!n` replicate and euclidean-step expansion may
@@ -1199,6 +1254,40 @@ mod tests {
     use super::*;
     use crate::SourceSpan;
     use crate::mini::parse_ast as parse;
+
+    fn kit_err(source: &str) -> String {
+        match convert::<f64>(&parse(source).unwrap()) {
+            Err(ConvertError::InvalidAtom(msg)) => msg,
+            other => panic!("expected a kit word error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn words_all_in_the_default_kit_point_at_bare_kit() {
+        assert_eq!(
+            kit_err("bd ~ [sd ch]"),
+            "`bd` names a kit hit: play it in a kit, with .kit()"
+        );
+    }
+
+    #[test]
+    fn any_word_outside_the_default_kit_names_every_word() {
+        assert_eq!(
+            kit_err("bd kick, <sd bd>"),
+            "`bd` names a kit hit: play it in a kit, with .kit(['bd', 'kick', 'sd'])"
+        );
+    }
+
+    #[test]
+    fn x_plays_as_zero() {
+        let pat = convert::<f64>(&parse("x x").unwrap()).unwrap();
+        let values: Vec<f64> = pat
+            .query_arc(Fraction::from_integer(0), Fraction::from_integer(1))
+            .into_iter()
+            .map(|hap| hap.value)
+            .collect();
+        assert_eq!(values, [0.0, 0.0]);
+    }
 
     #[test]
     fn test_convert_number() {

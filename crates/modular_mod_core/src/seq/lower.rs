@@ -156,13 +156,7 @@ impl mini::FromMiniAtom for SemitoneValue {
                         .into(),
                 ));
             }
-            AtomValue::Truthy => {
-                return Err(ConvertError::InvalidAtom(
-                    "'x' is a structure marker with no pitch; it is only valid inside \
-                     .struct() boolean patterns"
-                        .into(),
-                ));
-            }
+            AtomValue::Truthy => 0.0,
             AtomValue::Word(word) => return Err(mini::convert::kit_atom_err(word)),
             AtomValue::Kit(_) => {
                 return Err(ConvertError::InvalidAtom(

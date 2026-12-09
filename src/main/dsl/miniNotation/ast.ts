@@ -64,8 +64,8 @@ export type AtomValue =
           };
       }
     /**
-     * The `x` structure marker (serde unit variant, so a bare string). Only
-     * meaningful in `.struct(...)` boolean patterns.
+     * `x`, a step whose pitch doesn't matter (serde unit variant, so a bare
+     * string): it plays as `0`, and is an onset in a `.struct(...)` pattern.
      */
     | 'Truthy'
     /** A word (`bd`, `tom1`): a kit symbol `.kit` hasn't resolved. */
