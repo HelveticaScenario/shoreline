@@ -20,7 +20,7 @@ let liveUpdateId = 0;
 /** The latest update id the engine reported applying. */
 let lastApplied = 0;
 let tapSource: TapSource | null = null;
-/** How many samples of each tap earlier polls have already taken. */
+/** The engine position each tap's last poll read up to. */
 const tapHeads = new Map<number, number>();
 
 /** Where the engine's audio-signal taps are read from. */
@@ -118,6 +118,7 @@ export function pullVideo(restart: VideoRestart = []): VideoPull {
             chunks.push({
                 sampleRate,
                 samples,
+                head,
                 tap,
             });
         }

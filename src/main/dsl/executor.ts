@@ -738,6 +738,7 @@ export function executePatchScript(
         side: (output, side) =>
             (side === 'left' ? $left : $right)(output) as Collection,
         channelsOf: (output) => builder.channelsOf(output),
+        drawingBoundsOf: (output) => builder.drawingBoundsOf(output),
         cvSignal: (id) =>
             signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
         playheadSignal: (id, initialValue) =>
@@ -774,7 +775,7 @@ export function executePatchScript(
     } = { totalMs: 0, cachedMs: 0, inFlight: null };
 
     /** Runs a host load, billing its time to asset loading. */
-    const loadAsset: LoadAsset = (fn, loader, path) => {
+    const loadAsset: LoadAsset = (fn, loader, ...args) => {
         const load = options.loaders?.[loader];
         if (!load) throw loaderUnavailable(fn, loader);
         const current = {
@@ -783,7 +784,9 @@ export function executePatchScript(
         };
         loading.inFlight = current;
         try {
-            return load(path) as ReturnType<AssetLoaders[typeof loader]>;
+            return (load as (...a: typeof args) => unknown)(
+                ...args,
+            ) as ReturnType<AssetLoaders[typeof loader]>;
         } finally {
             // Also on throw: the time was still spent loading, and a
             // stale inFlight would bill everything after a caught load

@@ -9,6 +9,7 @@ modular_dsp_common = { path = "../modular_dsp_common" }
 modular_filters_fx_dsp = { path = "../modular_filters_fx_dsp" }
 modular_runtime = { path = "../modular_runtime" }
 deserr = { version = "0.6", features = ["serde-json"] }
+rustfft = "6.2"
 schemars = { version = "1.1.0", features = ["preserve_order"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.147"

@@ -1,5 +1,164 @@
 # Changelog
 
+## v0.9.0 — December 7, 2026
+
+### Breaking
+
+- `.scope()` takes `timebase` in place of `msPerFrame` and `trigger` in place of `triggerThreshold`, and drops `triggerWaitToRender`, since a triggered scope always draws whole sweeps; an old option name, or a `range` with its larger value first, now stops the patch with an error. A scope of only gates and triggers shows one bar from 0 to 5 V unless you set `timebase` or `range`:
+  
+  ```js
+  // before
+  lead: $saw('c3').scope({ msPerFrame: 20, triggerThreshold: 0, range: [5, -5] })
+  // after
+  lead: $saw('c3').scope({ timebase: 20, trigger: 0, range: [-5, 5] })
+  ```
+
+### New
+
+- Every scope has controls beside it: switch between ROLL and TRIG, drag the trigger level, pick the timebase and voltage range, or press Auto to fit them all to the signal. Each change is written into the `.scope(...)` call, so the patch keeps it the next time it runs.
+- `.scope({ split: 'stereo' })` draws the left and right of each lane side by side, one lane per row, and a split scope gathers its controls in one header above its panes. `height` sets a scope's height in pixels, and dragging a scope's bottom edge resizes it and writes the new `height` into the code.
+- `.scope({ trigger: 'single' })` captures one sweep at the next trigger and holds it until you re-arm it, and `trigger: ['single', 1]` sets its level. `triggerSource` lines every lane of a scope up on one lane's trigger: `.scope({ triggerSource: 0 })`, `'L'` or `'R'` for a side of a stereo signal, or `[1, 'R']` for both.
+- New `$bars` turns a length in bars into a time that follows the tempo and time signature. Give it to a time such as a delay or an envelope's decay for tempo-synced lengths, or to a pitch or frequency input for one cycle every that many bars: `$sine($bars(1 / 2))` is an LFO that repeats every half bar. Its `_seconds` and `_freq` outputs are there by name too.
+- New experimental `$rotate` treats a stereo signal as a point, left as x and right as y, and turns it around `origin` (0, 0 unless set) by `angle`, where 5 is a full clockwise turn: `$rotate($stereo($saw('c3'), $saw('g3')), $saw('0.1hz').range(0, 5))` spins the stereo image.
+
+## v0.8.1 — December 6, 2026
+
+### New
+
+- New experimental `$svg` traces an SVG line drawing as a phase runs from 0 to 1, as a stereo signal with left–right on the left side and up–down on the right: `$scopeXY($svg('builtin/drawings/plover.svg', $ramp('20hz')))` draws it, fitting the SVG's `viewBox` (or drawn bounds without one) with the same `fit` rules as `$v.video` (`'cover'` by default on `$scopeXY`). A drawing with several top-level groups (an editor's layers) is an animation, one frame per group, played by `frame` in seconds at the file's `data-fps` (one frame a second without it), and a file may be up to 64 MB; `switch` picks whether a new frame waits for the pen to finish its pass (`'wrap'`, the default) or cuts in at once (`'now'`), and `blend: true` morphs smoothly between neighbouring frames. Try `$svg('builtin/drawings/shapes.svg', $ramp('50hz'), { frame: $ramp('0.25hz').range(0, 4), blend: true })`. SVG files in your workspace show up in the file explorer and path completion, and the bundled drawings are listed on the Built-ins page.
+- Right-click a picture or a video in the file explorer and choose **Trace to SVG...** to trace it into a line drawing: tune the tracing while you watch it as the scope will draw it, then save an SVG that `$svg` draws on `$scopeXY`. A video is sampled at the frame rate you choose, between the start and end you set, into one frame per sample, and the snippet the tool offers plays it at normal speed with `frame`. The strokes are saved in the order the pen draws them, so the jumps between them stay short, and each video frame keeps the pen route of the frame before, so the drawing holds steady on the scope while the picture does. The tool is experimental.
+
+### Improved
+
+- `$scopeXY` takes `fit`, matching `$v.video`: `'contain'` keeps the scope's shape inside the frame, `'cover'` fills the frame and crops the overflow, and `'stretch'` (the default) fills it whatever its shape, as `$scopeXY($stereo($sine('c3'), $sine('g3')), { fit: 'contain' })` shows.
+
+### Fixed
+
+- `$scopeXY` no longer scrambles its picture after a patch update changes only one side of its signal, such as adding `.gain()` to just the right side of `$stereo(x, y)`.
+- `$scopeXY` holds a still drawing steady: its picture no longer smears or jumps every so often while a patch plays, because both sides of the signal now always draw the same moment.
+
+## v0.8.0 — December 6, 2026
+
+### Breaking
+
+- `$reverb`, `$granular`, `$granularSampler` and `$clockedDelay` no longer limit, clip or saturate what they record or play: the input records clean at any level and any `feedback`, and a loud reverb no longer pumps or saturates. Only the feedback is still held in check, and each `quality` keeps its bit-depth grit. With `feedback` up, the `vintage`, `cleanTape` and `dirtyTape` qualities record the input cleaner and up to about 5 dB quieter than before. None of those four or `$wowFlutter` declare a fixed `-5` to `5` output range anymore, so pass explicit input bounds to `.range(…)` on their outputs. Add `$limiter` after them to catch peaks again, and `.softClip(5, 5)._tanh` before them for some of the old tape drive.
+  
+  ```js
+  // before
+  pad: $saw('c3:m7').reverb(4)
+  mod: $wowFlutter(lfo).range(0, 5)
+  // after
+  pad: $saw('c3:m7').reverb(4).limiter(5, 6)
+  mod: $wowFlutter(lfo).range(0, 5, -5, 5)
+  ```
+
+### New
+
+- New `$convolve` convolution reverb plays any sound through an impulse response WAV, loaded like `$sampler` files, with seventeen built in, from York Minster to a tiled bathroom, a vintage plate and two springs: `sig.convolve('builtin/irs/york-minster.wav')`. `predelay` takes a signal, `length` and `reverse` reshape the response, and changing the response lets the old tail ring out under the new one.
+- `.trans` works on any pattern: without `.scale(...)` it transposes by semitones, so `` $`c4 e4 g4`.trans("<0 7>") `` plays a fifth up every other cycle. A `$arrange` mixing plain and scaled sections takes `.trans` too.
+- `$limiter` catches peaks at a `ceiling` (5 V by default) the instant they would pass it, then lets go over its `release`: short releases distort, long ones pump.
+- New experimental `$spectralWash` reverb: it holds the level of every frequency and lets each fade on its own, for a seamless, echo-free smear. It takes `decay`, `damping`, `blur`, `shimmer` and a `freeze` gate that holds the tail.
+- New experimental `$spectralEcho` reverb: it repeats every frequency at its own pace, for a scatter of echoes that thickens into a resonant tail. It takes `decay`, `size` (how far apart the echoes fall), `damping`, `blur`, `shimmer` and a `freeze` gate that holds the tail.
+
+### Improved
+
+- A `:=` value is now checked as the call it sits in expects: in `$keyframes([0, 5], rise := { playhead: 1, })`, autocomplete offers the other config keys such as `wrap`, and a misspelt key is flagged where it is written. The name keeps its value's type, so ``seq := $`c e` `` passed to `$saw` is still a pattern.
+
+### Fixed
+
+- Re-running a patch with `$wavetable` no longer cuts the audio out or freezes the editor for a moment, even with a large table such as a 256-frame Serum table. A new or changed table also loads about three times faster and takes less than half the memory.
+
+## v0.7.0 — December 5, 2026
+
+### Breaking
+
+- A patch can no longer use `return` outside a function to skip the tracks after it. Comment those tracks out:
+  
+  ```js
+  // before
+  kick: $tr909.kick($`c*4`)
+  return
+  bass: $saw($`c2 ~ c2 eb2`)
+  // after
+  kick: $tr909.kick($`c*4`)
+  /*
+  bass: $saw($`c2 ~ c2 eb2`)
+  */
+  ```
+- A patch cannot use `import` in any form, even for a type. Write the type out in the patch, or leave it out:
+  
+  ```js
+  // before
+  let level: import('./types').Level = 2
+  // after
+  let level: number = 2
+  ```
+- A patch cannot declare names that start with `__sl_`, which Shoreline uses itself. Rename them:
+  
+  ```js
+  // before
+  const __sl_note = 'c3'
+  // after
+  const note = 'c3'
+  ```
+- A bus or group takes its processing as a function: `$bus` and `$group` pass it their mix and play what it returns. They are no longer signals, so effects no longer chain onto them:
+  
+  ```js
+  // before
+  verb: $bus().plate().track({ gain: 3 })
+  drums: $group().comp()
+  // after
+  verb: $bus((mix) => mix.plate()).track({ gain: 3 })
+  drums: $group((mix) => mix.comp())
+  ```
+- `.track(…)` goes only on a track's whole value, so a const or function can no longer hold or return a track. Call `.track(…)` where the track is labelled:
+  
+  ```js
+  // before
+  function makeBus() {
+      return $bus((mix) => mix.plate()).track({ gain: 2 })
+  }
+  verb: makeBus()
+  // after
+  function makeBus() {
+      return $bus((mix) => mix.plate())
+  }
+  verb: makeBus().track({ gain: 2 })
+  ```
+
+### New
+
+- New `phaseOffset` on `$mi.phaseDistortion`, `$mi.zOsc`, `$mi.twoOp`, `$mi.formant`, `$mi.waveshaper`, `$mi.divideDown`, `$mi.waveTerrain` and `$mi.additive` starts the oscillator part way through its cycle, so a `$super` stack of any of them holds a steady level instead of swelling as the copies drift: `$super('a2', (freq, { phaseOffset }) => $mi.twoOp(freq, { phaseOffset }))`.
+- Name a value where you first write it with `:=`, and use the name later in the patch: `` $sine(seq := $`c e g`).amp($perc(seq)) ``. `:=` goes inside something larger, like a call or a list, never as a whole line or a track's whole value; on a line of its own, write `` const seq = $`c e g` `` instead. Add a type inside a call: `` $sine(seq: Pattern := $`c e g`) ``. A name belongs to the block it is written in: a function body, an `if` branch, a loop body, or one side of `?:`, `&&`, `||` or `??`. The guide's new chapter, The Shoreline language, covers this and using a track's name in other tracks, for a sidechain or to send to a bus. Tracks can read each other's names both ways.
+- The Amen break ships with the app: load `builtin/wavs/amen.wav` in `$sampler` or the granular modules. The `$sampler` docs use it to chop a break and to tape-stop a loop from a button.
+- `$v.video()` now exposes `._playhead`, the video's playback position in seconds as a signal that can modulate both audio and video, and `$v.video(...).audio` now decodes Opus soundtracks in addition to AAC, MP3, FLAC, Vorbis and WAV.
+- Patches can use `enum`, `namespace`, class parameter properties and `<Type>value` casts, which were errors.
+
+### Improved
+
+- After you run a patch, the editor no longer shows a ghost `.mono()` after `$sampler` or `$grains` when the file it plays turns out to be mono. A stereo file still shows it, and editing the call brings it back until the next run.
+- Path autocomplete offers only the files a call can play: WAV files for `$sampler`, `$grains`, `$wavetable` and `$wavMeta`, DX7 voices for `$mi.sixOp`, images for `$v.image` and videos for `$v.video`. A string anywhere else still lists every file.
+- The editor checks patches with TypeScript 7.1's language server. A method chained on a pattern written with quotes, like `$'c e g'.fast(2)`, is now checked as the pattern it means, beside the note to write it with backticks. The same server compiles the patches you run. If it stops or restarts, a note in the window says so, with Retry when it needs your help: the patch that plays goes on, a run waits for the server, and Stop cancels the wait. A patch that could only be checked in part gets a warning, and the note says when the editor's types for the modules may be out of date or are missing.
+- The editor marks two more mistakes before you run the patch: a new value for a track's name, such as `bass = $sine('c3')` after a `bass:` label, and a control value that is not written out, such as `$slider('Level', x, 0, 5)`. Mistakes with buses, sends and groups are explained in those words, and every wrong send in a `sends` option is marked at once.
+- The `$tr909.kick` docs have a second example: a long-sweep house kick showing `sweep`, tuning in Hz and a touch of `$overdrive`.
+- The `$comp` example "Pad pumping to the beat" now ducks the chord under an audible `$tr909.kick`, so you hear what drives the pump.
+- Rename, Extract to constant, Extract to function and Inline variable check the changed patch first. None of them goes ahead if it would add an error or make a name mean something else, and Rename says why. Extract and Inline lay out only the statements they change, and are left out where moving the code could change what it does.
+- Each drag of a Control panel slider or a mixer fader, pan knob or send is one undo step of its own, and undo and redo work straight after a drag in the Control panel, with the same shortcuts as in the editor, your own `keybindings.json` ones included. The code follows mixer, EQ and keyframe drags on every frame.
+- Autocomplete lists your MIDI inputs only where a MIDI module takes a device, also while you type the name without quotes, and quotes the name in your Formatter style.
+- `keybindings.json` marks entries that would be ignored, such as one with no `key`.
+- Format Document writes the mute and solo part of a track label one way: `_` for muted, `S_` for soloed and `S__` for both. `_s_kick:` becomes `S__kick:`.
+- Autocomplete lists your group tracks after the `$` of a track label: `kick$` offers `drums` when the patch has `drums: $group()`.
+- The EQ and keyframe editors' keys (Delete to remove the selected point, Escape to deselect, and ? for the keyframe shortcuts), and Escape to close a panel or dialog, can be changed in `keybindings.json`, and the keyframe help shows your shortcuts.
+
+### Fixed
+
+- The `$mi.hiHat` examples in the docs play their patterns; they hissed steadily. Every example on the Docs panel's Types page is a patch you can run as written.
+- A quick fix that adds a slider for a param you left out starts the slider at that param's default. The drum voices' pitches sit between notes, so they get an hz slider at their stock pitch, where they used to get a note slider up to half a semitone off.
+- Moving a track's fader, pan knob or send in the mixer edits its `.track(...)` when it is written as `x['track']({ gain: 1 })`, rather than adding a second one.
+- A track named like a JavaScript global, such as `console:`, shows its one error on the label, and none where the patch spreads or takes apart its name, as in `{ ...console }`.
+- The editor accepts `.pipe(fn, ['200hz', '800hz'])`: each item reaches `fn` as the value written, so a list of frequencies or notes can set a filter's cutoff.
+- A pattern's piano roll spans `history` bars when you set it, as other signals' rolls do, and draws a `$cycle` with `groove: 0` straight instead of swung by `$setGroove`. It shows the notes the sequencer actually plays when a chord has more notes than voices or a swung note is cut short, wherever the roll has scrolled to, ends chords correctly where the pattern repeats, and redraws when you resize the window, change theme or switch tabs.
+
 ## v0.6.0 — November 29, 2026
 
 ### Breaking

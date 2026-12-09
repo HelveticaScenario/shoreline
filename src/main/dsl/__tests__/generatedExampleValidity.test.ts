@@ -22,12 +22,18 @@ const stubLoadMediaAudio: AssetLoaders['mediaAudio'] = (path) => ({
     bitDepth: 32,
 });
 
+const stubLoadDrawing: AssetLoaders['drawing'] = (path) => ({
+    mtime: 0,
+    path,
+});
+
 /** Reads the bundled `.syx` files, which is all examples play. */
 const loadBuiltinSyx: AssetLoaders['syx'] = (path) =>
     parseSyx(readFileSync(join(__dirname, '../../../../assets', path)));
 
 const EXECUTION_OPTIONS: DSLExecutionOptions = {
     loaders: {
+        drawing: stubLoadDrawing,
         mediaAudio: stubLoadMediaAudio,
         syx: loadBuiltinSyx,
         wav: loadWav,

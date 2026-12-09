@@ -24,6 +24,7 @@ import { signalParamsOf } from './signalParams';
 import { isAssetParamTypeName } from '../../shared/dsl/assetParamTypes';
 import {
     ASSET_PARAM_TYPES,
+    type AssetLoaders,
     isWavRef,
     loaderUnavailable,
     type LoadAsset,
@@ -219,7 +220,11 @@ function namespaceObject(tree: ModuleTree<FactoryFunction>): NamespaceTree {
 export class DSLContext {
     readonly namespaceTree: NamespaceTree;
     private builder: GraphBuilder;
-    private loadAsset: LoadAsset = (module, loader) => {
+    private loadAsset: LoadAsset = (
+        module: string,
+        loader: keyof AssetLoaders,
+        ..._args: unknown[]
+    ): never => {
         throw loaderUnavailable(module, loader);
     };
 
@@ -301,6 +306,7 @@ export class DSLContext {
         const wavParamNames = processed.params
             .filter((p) => p.def === 'Wav')
             .map((p) => p.name);
+        const drawsShape = processed.params.some((p) => p.def === 'Drawing');
         const signalParams = signalParamsOf(schema, processed);
         const signalParamNames = new Set(
             [...signalParams.flat, ...signalParams.nested].map((p) => p.name),
@@ -361,8 +367,16 @@ export class DSLContext {
             }
             for (const { mapper, name } of signalParams.nested) {
                 if (params[name] !== undefined) {
-                    params[name] = mapper(params[name], name, (value, path) =>
-                        this.signalParam(value, 'cv', path, sourceLocation),
+                    params[name] = mapper(
+                        params[name],
+                        name,
+                        (value, path, inputClass) =>
+                            this.signalParam(
+                                value,
+                                inputClass,
+                                path,
+                                sourceLocation,
+                            ),
                     );
                 }
             }
@@ -375,12 +389,22 @@ export class DSLContext {
                 }
             }
 
+            let drawingAspect: number | undefined;
             for (const { name, type } of assetParams) {
-                params[name] = type.resolve(
+                const { value, aspect } = type.resolve(
                     schema.name,
                     params[name],
                     this.loadAsset,
+                    params,
                 );
+                params[name] = value;
+                if (
+                    typeof aspect === 'number' &&
+                    Number.isFinite(aspect) &&
+                    aspect > 0
+                ) {
+                    drawingAspect = aspect;
+                }
             }
 
             // A pattern carries the spans of its own source literals, so
@@ -424,6 +448,12 @@ export class DSLContext {
                                       Object.values(params),
                                   );
                     this.builder.setModuleChannels(node.id, channels);
+                    if (drawsShape) {
+                        this.builder.setDrawingAspect(
+                            node.id,
+                            drawingAspect ?? 1,
+                        );
+                    }
                     // The editor reads the channels of a module its file
                     // decides from these, as only a run can tell them.
                     if (sourceLocation && schema.stereo === 'derived') {

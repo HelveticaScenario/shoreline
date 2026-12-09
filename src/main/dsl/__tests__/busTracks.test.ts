@@ -143,7 +143,7 @@ describe('$bus tracks', () => {
 
     test('its track plays whatever signal the function returns', () => {
         const { patch } = runPatch(`low: $bus((mix) => mix.xover()._low)
-                 ranged: $bus((mix) => mix.reverb().range(0, 1))
+                 ranged: $bus((mix) => mix.reverb().range(0, 1, -5, 5))
                  list: $bus((mix) => [mix.plate(), mix.lpf('c5')])
                  dry: $saw('c3').track({ sends: [low, ranged, list] })`);
         expect(played(patch, 'low')).toEqual([cable('$xover-1', 'low')]);

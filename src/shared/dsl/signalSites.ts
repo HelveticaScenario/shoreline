@@ -77,7 +77,7 @@ export const DELAY_SITE: BuiltSiteInfo = {
 export const SUPER_SITE: BuiltSiteInfo = {
     buffers: [],
     folds: [],
-    inputs: { detune: 'cv', freq: 'cv', width: 'cv' },
+    inputs: { detune: 'cv', freq: 'pitch', width: 'cv' },
     monoOutputs: [],
     positional: ['freq', 'cb'],
     stereo: 'stereo',

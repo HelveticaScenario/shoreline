@@ -11,6 +11,7 @@ pub mod add_hz;
 pub mod adsr;
 pub mod amp;
 pub mod arithmetic;
+pub mod bars;
 pub mod buffer;
 pub use modular_dsp_common::chord_names;
 pub use modular_dsp_common::chord_naming;
@@ -61,6 +62,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     arithmetic::Mul::install_constructor(map);
     arithmetic::Div::install_constructor(map);
     arithmetic::Exp::install_constructor(map);
+    bars::Bars::install_constructor(map);
     round::Round::install_constructor(map);
     round::Floor::install_constructor(map);
     round::Ceil::install_constructor(map);
@@ -108,6 +110,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     arithmetic::Mul::install_params_deserializer(map);
     arithmetic::Div::install_params_deserializer(map);
     arithmetic::Exp::install_params_deserializer(map);
+    bars::Bars::install_params_deserializer(map);
     round::Round::install_params_deserializer(map);
     round::Floor::install_params_deserializer(map);
     round::Ceil::install_params_deserializer(map);
@@ -164,6 +167,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         arithmetic::Mul::get_schema(),
         arithmetic::Div::get_schema(),
         arithmetic::Exp::get_schema(),
+        bars::Bars::get_schema(),
         round::Round::get_schema(),
         round::Floor::get_schema(),
         round::Ceil::get_schema(),
