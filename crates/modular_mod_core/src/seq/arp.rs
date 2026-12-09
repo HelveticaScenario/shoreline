@@ -8,8 +8,8 @@ use modular_runtime::module_docs::{DocExample, ModuleDocs};
 use modular_runtime::poly::{LaneSum, PORT_MAX_LANES, PolyOutput, PolySignal, PolySignalExt};
 use modular_runtime::reference_category::ReferenceCategory;
 
-/// The furthest `index` reaches from the lowest note, in octaves either way.
-const MAX_INDEX_OCTAVES: f32 = 10.0;
+/// The most octaves `index` climbs, and falls below 0, before looping.
+const MAX_OCTAVES: f32 = 10.0;
 
 /// Fills `notes` with the notes of `input` whose `gate` lane is high (every
 /// lane without one), lowest first when `sort` is set and otherwise in lane
@@ -43,18 +43,18 @@ fn held_notes(
     count
 }
 
-/// The pitch of `index` in `notes` repeated in every octave: past the last
-/// note it climbs an octave, below 0 it falls one, through octaves
-/// `0..octaves` up and `-octaves..0` down, each looping.
-fn expanded(notes: &[f32], index: i64, octaves: i64) -> f32 {
-    let count = notes.len() as i64;
-    let octave = index.div_euclid(count);
-    let octave = if octave >= 0 {
-        octave % octaves
+/// The note a whole `index` picks from `notes` repeated an octave higher past
+/// the last and lower below 0. Indices from 0 up and from -1 down each loop
+/// after `octaves` octaves.
+fn picked(notes: &[f32], index: f32, octaves: f32) -> f32 {
+    let span = notes.len() as f32 * octaves;
+    let index = if index >= 0.0 {
+        index.rem_euclid(span)
     } else {
-        -1 - (-1 - octave) % octaves
-    };
-    notes[index.rem_euclid(count) as usize] + octave as f32
+        -1.0 - (-1.0 - index).rem_euclid(span)
+    } as i64;
+    let count = notes.len() as i64;
+    notes[index.rem_euclid(count) as usize] + index.div_euclid(count) as f32
 }
 
 #[params]
@@ -206,7 +206,6 @@ impl Arp {
             &mut notes,
         );
         let notes = &notes[..held];
-        let reach = held as f32 * MAX_INDEX_OCTAVES;
         self.state.gate = if held > 0 {
             GATE_HIGH_VOLTAGE
         } else {
@@ -216,17 +215,16 @@ impl Arp {
         for lane in 0..self.lane_count() {
             let index = self.params.index.get_value(lane);
             if held > 0 && index.is_finite() {
-                let index = index.floor().clamp(-reach, reach) as i64;
                 let octaves = self
                     .params
                     .octaves
                     .value_or(lane, ArpParams::OCTAVES_DEFAULT);
                 let octaves = if octaves.is_finite() {
-                    octaves.floor().clamp(1.0, MAX_INDEX_OCTAVES)
+                    octaves.floor().clamp(1.0, MAX_OCTAVES)
                 } else {
-                    MAX_INDEX_OCTAVES
-                } as i64;
-                self.state.pitches[lane] = expanded(notes, index, octaves);
+                    MAX_OCTAVES
+                };
+                self.state.pitches[lane] = picked(notes, index.floor(), octaves);
             }
         }
     }
@@ -422,6 +420,14 @@ mod tests {
             E + 1.0,
             "a non-finite span reads as the most"
         );
+        arp.params.octaves = Some(poly(&[1.0]));
+        for huge in [1e12, -1e12] {
+            let note = pick(&mut arp, huge);
+            assert!(
+                (C - 1.0..=G).contains(&note),
+                "{huge} loops within one octave"
+            );
+        }
         arp.params.octaves = None;
         assert_eq!(pick(&mut arp, 29.0), G + 9.0, "unset climbs ten octaves");
         assert_eq!(pick(&mut arp, 30.0), C, "then loops");
