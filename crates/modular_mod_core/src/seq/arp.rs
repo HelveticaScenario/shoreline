@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use deserr::Deserr;
 use schemars::JsonSchema;
 
@@ -86,7 +88,7 @@ struct ArpParams {
     #[deserr(default)]
     gate: Option<PolySignal>,
     #[input(
-        "samples and holds every other input together: each rising edge reads them all, and the picked notes hold until the next",
+        "samples and holds every other input together: each rising edge reads them all, and the picked notes hold until the next. A lane picks its first note at once, but its gate stays low until a trigger",
         type = trig,
     )]
     #[deserr(default)]
@@ -160,11 +162,11 @@ struct ArpState {
     pitches: [f32; PORT_MAX_LANES],
     /// Reads `trigger`.
     trigger: SchmittTrigger,
-    /// How many lanes the last read picked. A lane past them has no note yet,
-    /// so the next sample reads the inputs as an edge would.
+    /// How many lanes the last sample played. A lane past them picks its
+    /// first note at once, but its gate stays low until a trigger reads it.
     picked_lanes: usize,
-    /// The `gate` output, which holds between triggers.
-    gate: f32,
+    /// Each lane's `gate` output, which holds between triggers.
+    gates: [f32; PORT_MAX_LANES],
 }
 
 impl Default for ArpState {
@@ -174,7 +176,7 @@ impl Default for ArpState {
             pitches: [0.0; PORT_MAX_LANES],
             trigger: SchmittTrigger::default(),
             picked_lanes: 0,
-            gate: GATE_LOW_VOLTAGE,
+            gates: [GATE_LOW_VOLTAGE; PORT_MAX_LANES],
         }
     }
 }
@@ -187,17 +189,23 @@ impl Arp {
             Some(trigger) => self.state.trigger.process(trigger.get_value()),
             None => true,
         };
-        if edge || self.lane_count() > self.state.picked_lanes {
-            self.pick();
+        let lanes = self.lane_count();
+        if edge {
+            self.pick(0..lanes, true);
+        } else if lanes > self.state.picked_lanes {
+            self.pick(self.state.picked_lanes..lanes, false);
         }
-        for lane in 0..self.lane_count() {
+        self.state.picked_lanes = lanes;
+        for lane in 0..lanes {
             self.outputs.output.set(lane, self.state.pitches[lane]);
-            self.outputs.gate.set(lane, self.state.gate);
+            self.outputs.gate.set(lane, self.state.gates[lane]);
         }
     }
 
-    /// Picks each lane's note from the inputs as they are now.
-    fn pick(&mut self) {
+    /// Picks the note of each lane in `lanes` from the inputs as they are now.
+    /// With `edge`, their gates follow whether any note is held; without, they
+    /// go low.
+    fn pick(&mut self, lanes: Range<usize>, edge: bool) {
         let mut notes = [0.0; PORT_MAX_LANES];
         let held = held_notes(
             &self.params.input,
@@ -207,14 +215,14 @@ impl Arp {
             &mut notes,
         );
         let notes = &notes[..held];
-        self.state.gate = if held > 0 {
+        let gate = if edge && held > 0 {
             GATE_HIGH_VOLTAGE
         } else {
             GATE_LOW_VOLTAGE
         };
 
-        self.state.picked_lanes = self.lane_count();
-        for lane in 0..self.lane_count() {
+        for lane in lanes {
+            self.state.gates[lane] = gate;
             let index = self.params.index.get_value(lane);
             if held > 0 && index.is_finite() {
                 let octaves = self
@@ -336,7 +344,16 @@ mod tests {
         let mut arp = make_arp(&[0.0]);
         set_trigger(&mut arp, 0.0);
         arp.params.gate = Some(poly(&[5.0, 5.0, 5.0]));
-        assert_eq!(pick(&mut arp, 1.0), E, "the first sample reads the inputs");
+        assert_eq!(pick(&mut arp, 1.0), E, "the first sample picks a note");
+        assert_eq!(
+            arp.outputs.gate.get(0),
+            GATE_LOW_VOLTAGE,
+            "the gate waits for a trigger"
+        );
+        set_trigger(&mut arp, 5.0);
+        arp.update(SR);
+        set_trigger(&mut arp, 0.0);
+        assert_eq!(arp.outputs.gate.get(0), GATE_HIGH_VOLTAGE);
 
         assert_eq!(pick(&mut arp, 2.0), E, "index holds");
         arp.params.input = poly(&[G + 1.0, C + 1.0, E + 1.0]);
@@ -370,19 +387,33 @@ mod tests {
     }
 
     #[test]
-    fn lanes_a_patch_update_adds_pick_before_the_next_edge() {
+    fn lanes_a_patch_update_adds_pick_a_note_but_wait_to_gate() {
         let mut arp = make_arp(&[0.0]);
-        set_trigger(&mut arp, 0.0);
+        set_trigger(&mut arp, 5.0);
         arp.update(SR);
         assert_eq!(arp.outputs.output.get(0), C);
+        assert_eq!(arp.outputs.gate.get(0), GATE_HIGH_VOLTAGE);
 
-        let mut next = make_arp(&[0.0, 1.0, 2.0]);
-        set_trigger(&mut next, 0.0);
+        let mut next = make_arp(&[1.0, 1.0, 2.0]);
+        set_trigger(&mut next, 5.0);
         std::mem::swap(&mut next.state, &mut arp.state);
         next.update(SR);
-        assert_eq!(next.outputs.output.get(0), C);
-        assert_eq!(next.outputs.output.get(1), E);
-        assert_eq!(next.outputs.output.get(2), G);
+        let lanes = |arp: &Arp, port: &PolyOutput| -> Vec<f32> {
+            (0..arp.lane_count()).map(|l| port.get(l)).collect()
+        };
+        assert_eq!(lanes(&next, &next.outputs.output), vec![C, E, G]);
+        assert_eq!(
+            lanes(&next, &next.outputs.gate),
+            vec![GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE, GATE_LOW_VOLTAGE],
+            "the old lane holds; the new ones wait for a trigger"
+        );
+
+        set_trigger(&mut next, 0.0);
+        next.update(SR);
+        set_trigger(&mut next, 5.0);
+        next.update(SR);
+        assert_eq!(lanes(&next, &next.outputs.output), vec![E, E, G]);
+        assert_eq!(lanes(&next, &next.outputs.gate), vec![GATE_HIGH_VOLTAGE; 3]);
     }
 
     #[test]
