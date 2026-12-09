@@ -110,16 +110,6 @@ describe('keyboard MIDI mode', () => {
         ]);
     });
 
-    it('holds the sustain pedal while Space is down', () => {
-        midi.setActive(true);
-        press('Space');
-        release('Space');
-        expect(sent).toEqual([
-            [0xb0, 64, 127],
-            [0xb0, 64, 0],
-        ]);
-    });
-
     it('leaves shortcuts with a modifier to the keymap', () => {
         midi.setActive(true);
         const event = press('KeyQ', { ctrlKey: true });
@@ -131,10 +121,8 @@ describe('keyboard MIDI mode', () => {
     it('turns off on Escape and releases what it holds', () => {
         midi.setActive(true);
         press('KeyQ');
-        press('Space');
         press('Escape');
         expect(midi.getState().active).toBe(false);
-        expect(sent.at(-1)).toEqual([0xb0, 64, 0]);
         expect(releases).toBe(1);
     });
 

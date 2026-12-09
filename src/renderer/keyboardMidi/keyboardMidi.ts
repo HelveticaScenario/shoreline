@@ -11,7 +11,6 @@ import {
     MIN_OCTAVE,
     OCTAVE_DOWN_KEY,
     OCTAVE_UP_KEY,
-    SUSTAIN_KEY,
     VELOCITY,
     claimsKey,
     noteForKey,
@@ -19,8 +18,6 @@ import {
 
 const NOTE_ON = 0x90;
 const NOTE_OFF = 0x80;
-const CONTROL_CHANGE = 0xb0;
-const SUSTAIN_CC = 64;
 
 export interface KeyboardMidiSender {
     send(status: number, data1: number, data2: number): Promise<unknown>;
@@ -64,7 +61,6 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
     const listeners = new Set<() => void>();
     /** The note each held key started, so octave shifts never strand one. */
     const held = new Map<string, number>();
-    let sustaining = false;
     /** Whether a click or unclaimed key came since the mode turned on. */
     let userActed = false;
 
@@ -81,10 +77,6 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
     };
 
     const releaseAll = () => {
-        if (sustaining) {
-            sustaining = false;
-            send(CONTROL_CHANGE, SUSTAIN_CC, 0);
-        }
         if (held.size > 0) {
             held.clear();
             void sender.release().catch(report);
@@ -130,12 +122,6 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
             case OCTAVE_UP_KEY:
                 update({ octave: Math.min(MAX_OCTAVE, state.octave + 1) });
                 return;
-            case SUSTAIN_KEY:
-                if (!sustaining) {
-                    sustaining = true;
-                    send(CONTROL_CHANGE, SUSTAIN_CC, 127);
-                }
-                return;
         }
         const note = noteForKey(event.code, state.octave);
         if (note === null || held.has(event.code)) {
@@ -156,9 +142,6 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
         if (note !== undefined) {
             held.delete(event.code);
             send(NOTE_OFF, note, 0);
-        } else if (event.code === SUSTAIN_KEY && sustaining) {
-            sustaining = false;
-            send(CONTROL_CHANGE, SUSTAIN_CC, 0);
         }
     };
 

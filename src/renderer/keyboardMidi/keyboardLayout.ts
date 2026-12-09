@@ -47,7 +47,6 @@ const NOTE_KEYS: Readonly<Record<string, number>> = {
     BracketRight: 31,
 };
 
-export const SUSTAIN_KEY = 'Space';
 export const OCTAVE_DOWN_KEY = 'ArrowLeft';
 export const OCTAVE_UP_KEY = 'ArrowRight';
 export const EXIT_KEY = 'Escape';
@@ -61,7 +60,6 @@ export const VELOCITY = 100;
 /** Every key keyboard MIDI mode plays or acts on. */
 export const KEYBOARD_MIDI_KEYS: ReadonlySet<string> = new Set([
     ...Object.keys(NOTE_KEYS),
-    SUSTAIN_KEY,
     OCTAVE_DOWN_KEY,
     OCTAVE_UP_KEY,
     EXIT_KEY,

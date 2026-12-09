@@ -13,7 +13,7 @@ export function KeyboardMidiButton() {
             onClick={toggle}
             title={
                 active
-                    ? 'Playing the Computer Keyboard MIDI device: Z–/ and Q–] play notes, ← → shift the octave, Space sustains, Esc stops'
+                    ? 'Playing the Computer Keyboard MIDI device: Z–/ and Q–] play notes, ← → shift the octave, Esc stops'
                     : 'Play the computer keyboard as a MIDI device ($midiCV)'
             }
         >
