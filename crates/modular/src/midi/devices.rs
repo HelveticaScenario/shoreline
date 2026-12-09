@@ -5,8 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 /// Pure bookkeeping for `sync_devices`: record deferred closes for dropped
-/// devices, cancel deferrals for re-referenced ones, set `desired`, and return
-/// the devices to open (wanted − currently connected).
+/// devices, cancel deferrals for re-referenced ones, and set `desired`.
 pub(super) fn plan_deferrals(
     connected: &HashSet<String>,
     device_names: &HashSet<String>,
@@ -14,7 +13,7 @@ pub(super) fn plan_deferrals(
     update_id: u64,
     deferred: &mut HashMap<String, u64>,
     desired: &mut HashSet<String>,
-) -> Vec<String> {
+) {
     if wants_all_devices {
         // A deviceless MIDI module receives from every open device, so every
         // connected (and previously desired) device stays wanted: cancel all
@@ -22,7 +21,7 @@ pub(super) fn plan_deferrals(
         deferred.clear();
         desired.extend(device_names.iter().cloned());
         desired.extend(connected.iter().cloned());
-        return device_names.difference(connected).cloned().collect();
+        return;
     }
 
     // Open devices that are no longer wanted → schedule a deferred close, keeping
@@ -38,7 +37,6 @@ pub(super) fn plan_deferrals(
         deferred.remove(name);
     }
     *desired = device_names.clone();
-    device_names.difference(connected).cloned().collect()
 }
 
 /// The available ports `try_reconnect` opens: those not connected that the

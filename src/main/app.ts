@@ -1460,15 +1460,9 @@ registerIPCHandler('MIDI_TRY_RECONNECT', () => {
     synth.tryReconnectMidi();
 });
 
-registerIPCHandler(
-    'MIDI_KEYBOARD_SEND',
-    (status: number, data1: number, data2: number) =>
-        synth.sendKeyboardMidi(status, data1, data2),
+registerIPCHandler('MIDI_KEYBOARD_NOTE', (note: number, velocity: number) =>
+    synth.sendKeyboardNote(note, velocity),
 );
-
-registerIPCHandler('MIDI_KEYBOARD_RELEASE', () => {
-    synth.releaseKeyboardMidi();
-});
 
 registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
     // We import Menu, MenuItem dynamically or assume they are available if imported at top

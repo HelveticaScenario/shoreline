@@ -253,6 +253,7 @@ function App() {
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
     });
+    // Before the keymap, so the keys it plays never reach a binding.
     useKeyboardMidi();
     useKeymap(keybindingsFile.revision);
     useReservedCtrlEnter();

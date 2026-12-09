@@ -23,6 +23,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// pushes past this bound, so neither ever grows.
 pub(crate) const MIDI_BUFFER_SIZE: usize = 1024;
 
+/// Whether a deviceless MIDI module opens every port. Windows lets one app
+/// hold a port at a time, so there it hears only the devices modules name,
+/// rather than taking every controller from other apps.
+const OPENS_EVERY_PORT: bool = !cfg!(target_os = "windows");
+
 /// The device the computer keyboard plays as. It has no port: the main thread
 /// pushes its messages, so a patch naming it never opens or closes anything.
 pub(crate) const KEYBOARD_DEVICE: &str = "Computer Keyboard";
@@ -224,9 +229,9 @@ impl MidiInputManager {
     /// the queued swap actually lands.
     ///
     /// `wants_all_devices` marks a patch containing a deviceless MIDI module
-    /// (which receives from every device): every available port is opened,
-    /// every open or previously desired device stays wanted, and no closes are
-    /// scheduled.
+    /// (which receives from every device): every available port is opened
+    /// (see `OPENS_EVERY_PORT`), every open or previously desired device stays
+    /// wanted, and no closes are scheduled.
     pub(crate) fn sync_devices(
         &self,
         device_names: &HashSet<String>,
@@ -235,12 +240,7 @@ impl MidiInputManager {
     ) {
         self.wants_all_devices
             .store(wants_all_devices, Ordering::Relaxed);
-        let mut device_names = device_names.clone();
-        if wants_all_devices {
-            device_names.extend(Self::list_ports().into_iter().map(|p| p.name));
-        }
-        let device_names = &device_names;
-        let to_open = {
+        {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let mut deferred = self.deferred_disconnects.lock();
             let mut desired = self.desired_devices.lock();
@@ -251,17 +251,10 @@ impl MidiInputManager {
                 update_id,
                 &mut deferred,
                 &mut desired,
-            )
-        };
-
-        // Locks released — `connect_internal` re-locks `connections`.
-        for name in to_open {
-            if !self.connections.lock().contains_key(&name)
-                && let Err(e) = self.connect_internal(&name)
-            {
-                eprintln!("[MIDI] Failed to connect to '{}': {}", name, e);
-            }
+            );
         }
+        // Locks released — `connect_internal` re-locks `connections`.
+        self.try_reconnect();
     }
 
     /// Close devices whose deferred disconnect is now safe: the update that
@@ -312,17 +305,13 @@ impl MidiInputManager {
         parse_midi_message(data, &device, timestamp_us, &mut state);
     }
 
-    /// Release every note the computer keyboard holds.
-    pub(crate) fn release_keyboard(&self) {
-        self.push_note_offs_for_device(KEYBOARD_DEVICE);
-    }
-
     /// Open available ports the patch wants that aren't connected: the
-    /// devices it names, or every port while it has a deviceless module. Call
+    /// devices it names, or every port while it has a deviceless module. A
+    /// port that fails to open is tried again on the next call, silently. Call
     /// this periodically to pick up hot-plugged devices.
     pub(crate) fn try_reconnect(&self) {
         let available: Vec<String> = Self::list_ports().into_iter().map(|p| p.name).collect();
-        let wants_all_devices = self.wants_all_devices.load(Ordering::Relaxed);
+        let wants_all_devices = OPENS_EVERY_PORT && self.wants_all_devices.load(Ordering::Relaxed);
         let to_open = {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let desired = self.desired_devices.lock();
@@ -330,13 +319,8 @@ impl MidiInputManager {
         };
 
         for name in to_open {
-            match self.connect_internal(&name) {
-                Ok(()) => {
-                    if wants_all_devices {
-                        self.desired_devices.lock().insert(name);
-                    }
-                }
-                Err(e) => eprintln!("[MIDI] Failed to connect to '{}': {}", name, e),
+            if self.connect_internal(&name).is_ok() && wants_all_devices {
+                self.desired_devices.lock().insert(name);
             }
         }
     }

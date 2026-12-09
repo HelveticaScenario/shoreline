@@ -12,7 +12,7 @@ fn set(items: &[&str]) -> HashSet<String> {
 fn defer_records_dropped_device() {
     let mut deferred = HashMap::new();
     let mut desired = HashSet::new();
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&[]),
         false,
@@ -22,7 +22,6 @@ fn defer_records_dropped_device() {
     );
     assert_eq!(deferred.get("X"), Some(&2));
     assert!(desired.is_empty());
-    assert!(to_open.is_empty());
 }
 
 #[test]
@@ -44,7 +43,7 @@ fn defer_keeps_earliest_id() {
 fn rereference_cancels_defer() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64)]);
     let mut desired = HashSet::new();
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&["X"]),
         false,
@@ -54,14 +53,13 @@ fn rereference_cancels_defer() {
     );
     assert!(deferred.is_empty());
     assert_eq!(desired, set(&["X"]));
-    assert!(to_open.is_empty());
 }
 
 #[test]
-fn new_device_scheduled_for_open() {
+fn new_device_becomes_desired() {
     let mut deferred = HashMap::new();
     let mut desired = HashSet::new();
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&[]),
         &set(&["Y"]),
         false,
@@ -69,7 +67,6 @@ fn new_device_scheduled_for_open() {
         &mut deferred,
         &mut desired,
     );
-    assert_eq!(to_open, vec!["Y".to_string()]);
     assert_eq!(desired, set(&["Y"]));
     assert!(deferred.is_empty());
 }
@@ -163,7 +160,7 @@ fn wants_all_keeps_connected_devices() {
     // and the device survives the subsequent prune.
     let mut deferred = HashMap::new();
     let mut desired = set(&["X"]);
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&[]),
         true,
@@ -173,7 +170,6 @@ fn wants_all_keeps_connected_devices() {
     );
     assert!(deferred.is_empty());
     assert_eq!(desired, set(&["X"]));
-    assert!(to_open.is_empty());
     let to_close = plan_prunes(&mut deferred, &desired, 9);
     assert!(to_close.is_empty());
 }
@@ -182,7 +178,7 @@ fn wants_all_keeps_connected_devices() {
 fn wants_all_cancels_pending_close_and_keeps_desired() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64)]);
     let mut desired = set(&["Y"]);
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&["Z"]),
         true,
@@ -193,7 +189,6 @@ fn wants_all_cancels_pending_close_and_keeps_desired() {
     assert!(deferred.is_empty());
     // Explicitly connected devices are kept alongside the new ones.
     assert_eq!(desired, set(&["X", "Y", "Z"]));
-    assert_eq!(to_open, vec!["Z".to_string()]);
 }
 
 #[test]
@@ -306,41 +301,6 @@ fn keyboard_messages_sort_after_queued_traffic() {
         }
         other => panic!("expected a note on, got {other:?}"),
     }
-}
-
-#[test]
-fn releasing_the_keyboard_ends_its_held_notes_only() {
-    let manager = MidiInputManager::new();
-    {
-        let mut state = manager.parse_state.lock();
-        parse_midi_message(
-            &[0x90, 48, 100],
-            &DeviceName::intern("Keystep"),
-            0,
-            &mut state,
-        );
-    }
-    manager.push_keyboard(&[0x90, 60, 100]);
-    manager.push_keyboard(&[0x90, 64, 100]);
-    manager.push_keyboard(&[0x80, 60, 0]);
-    manager.release_keyboard();
-
-    let state = manager.parse_state.lock();
-    let keyboard_offs: Vec<u8> = state
-        .messages
-        .iter()
-        .filter_map(|tm| match &tm.message {
-            Message::MidiNoteOff(off)
-                if off.device.as_ref().map(|d| d.as_str()) == Some(super::KEYBOARD_DEVICE) =>
-            {
-                Some(off.note)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(keyboard_offs, vec![60, 64]);
-    assert!(!state.held_notes.contains_key(super::KEYBOARD_DEVICE));
-    assert!(state.held_notes["Keystep"].contains(&(0, 48)));
 }
 
 fn names(items: &[&str]) -> Vec<String> {

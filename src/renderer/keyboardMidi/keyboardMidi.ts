@@ -1,8 +1,9 @@
 /**
  * Keyboard MIDI mode: while it is on, the computer keyboard plays the engine's
  * `Computer Keyboard` MIDI device, which `$midiCV` and `$midiCC` hear like any
- * other. It takes only unmodified presses of its own keys, ahead of the
- * keymap, so every shortcut with a modifier keeps working.
+ * other. It takes only unmodified presses of its own keys, so every shortcut
+ * with a modifier keeps working. It stops the keys it takes from reaching any
+ * other listener, the keymap included, so it must be installed before them.
  */
 import {
     EXIT_KEY,
@@ -16,14 +17,8 @@ import {
     noteForKey,
 } from './keyboardLayout';
 
-const NOTE_ON = 0x90;
-const NOTE_OFF = 0x80;
-
-export interface KeyboardMidiSender {
-    send(status: number, data1: number, data2: number): Promise<unknown>;
-    /** Releases every note the engine holds for the keyboard device. */
-    release(): Promise<unknown>;
-}
+/** Plays `note` on the keyboard device; velocity 0 ends it. */
+export type SendNote = (note: number, velocity: number) => Promise<unknown>;
 
 export interface KeyboardMidiState {
     active: boolean;
@@ -35,10 +30,8 @@ export interface KeyboardMidi {
     subscribe: (listener: () => void) => () => void;
     setActive: (active: boolean) => void;
     toggle: () => void;
-    /** Whether the mode takes this keydown, so the keymap must leave it. */
-    claims: (event: KeyboardEvent) => boolean;
-    /** Listens for the mode's keys on `target`; returns the teardown. */
-    install: (target: Window) => () => void;
+    /** Listens for the mode's keys on the window; returns the teardown. */
+    install: () => () => void;
 }
 
 /**
@@ -56,7 +49,7 @@ function isEditable(target: EventTarget | null): boolean {
     );
 }
 
-export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
+export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
     let state: KeyboardMidiState = { active: false, octave: 0 };
     const listeners = new Set<() => void>();
     /** The note each held key started, so octave shifts never strand one. */
@@ -64,10 +57,10 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
     /** Whether a click or unclaimed key came since the mode turned on. */
     let userActed = false;
 
-    const report = (error: unknown) =>
-        console.error('[keyboard MIDI] failed to send:', error);
-    const send = (status: number, data1: number, data2: number) =>
-        void sender.send(status, data1, data2).catch(report);
+    const send = (note: number, velocity: number) =>
+        void sendNote(note, velocity).catch((error: unknown) =>
+            console.error('[keyboard MIDI] failed to send:', error),
+        );
 
     const update = (next: Partial<KeyboardMidiState>) => {
         state = { ...state, ...next };
@@ -77,10 +70,10 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
     };
 
     const releaseAll = () => {
-        if (held.size > 0) {
-            held.clear();
-            void sender.release().catch(report);
+        for (const note of held.values()) {
+            send(note, 0);
         }
+        held.clear();
     };
 
     const setActive = (active: boolean) => {
@@ -100,10 +93,8 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
         update({ active });
     };
 
-    const claims = (event: KeyboardEvent) => state.active && claimsKey(event);
-
     const onKeyDown = (event: KeyboardEvent) => {
-        if (!claims(event)) {
+        if (!state.active || !claimsKey(event)) {
             userActed = true;
             return;
         }
@@ -124,11 +115,11 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
                 return;
         }
         const note = noteForKey(event.code, state.octave);
-        if (note === null || held.has(event.code)) {
+        if (note === undefined || held.has(event.code)) {
             return;
         }
         held.set(event.code, note);
-        send(NOTE_ON, note, VELOCITY);
+        send(note, VELOCITY);
     };
 
     // A release ends its note whatever modifiers are down by then.
@@ -141,7 +132,7 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
         const note = held.get(event.code);
         if (note !== undefined) {
             held.delete(event.code);
-            send(NOTE_OFF, note, 0);
+            send(note, 0);
         }
     };
 
@@ -174,8 +165,8 @@ export function createKeyboardMidi(sender: KeyboardMidiSender): KeyboardMidi {
         },
         setActive,
         toggle: () => setActive(!state.active),
-        claims,
-        install: (target) => {
+        install: () => {
+            const target = window;
             target.addEventListener('keydown', onKeyDown, { capture: true });
             target.addEventListener('keyup', onKeyUp, { capture: true });
             target.addEventListener('focusin', onFocusIn, { capture: true });

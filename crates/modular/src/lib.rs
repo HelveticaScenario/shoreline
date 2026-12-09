@@ -1205,7 +1205,7 @@ impl Synthesizer {
 
         let mut devices: HashSet<String> = HashSet::new();
         // A MIDI module with no device param receives from all devices, so its
-        // presence means every currently open device must stay open.
+        // presence opens every available port and keeps every open one.
         let mut wants_all_devices = false;
 
         for module in &patch.modules {
@@ -1562,26 +1562,18 @@ impl Synthesizer {
         self.midi_manager.try_reconnect();
     }
 
-    /// Play a MIDI message on the computer keyboard device: a status byte
-    /// (note on/off, control change, ...) and its two data bytes.
+    /// Play a note on the computer keyboard device; velocity 0 ends it.
     #[napi]
-    pub fn send_keyboard_midi(&self, status: u32, data1: u32, data2: u32) -> Result<()> {
-        let byte = |value: u32, max: u32| u8::try_from(value).ok().filter(|&b| u32::from(b) <= max);
-        match (byte(status, 0xEF), byte(data1, 0x7F), byte(data2, 0x7F)) {
-            (Some(status), Some(data1), Some(data2)) if status >= 0x80 => {
-                self.midi_manager.push_keyboard(&[status, data1, data2]);
-                Ok(())
-            }
-            _ => Err(napi::Error::from_reason(format!(
-                "Invalid keyboard MIDI message: {status:#x} {data1} {data2}"
-            ))),
+    pub fn send_keyboard_note(&self, note: u32, velocity: u32) -> Result<()> {
+        if note > 127 || velocity > 127 {
+            return Err(napi::Error::from_reason(format!(
+                "Invalid keyboard note: {note} at velocity {velocity}"
+            )));
         }
-    }
-
-    /// Release every note the computer keyboard device holds.
-    #[napi]
-    pub fn release_keyboard_midi(&self) {
-        self.midi_manager.release_keyboard();
+        let status = if velocity > 0 { 0x90 } else { 0x80 };
+        self.midi_manager
+            .push_keyboard(&[status, note as u8, velocity as u8]);
+        Ok(())
     }
 
     /// Close any MIDI devices whose deferred disconnect is now safe (their patch

@@ -53,6 +53,7 @@ export const EXIT_KEY = 'Escape';
 
 /** The lower row's C at octave 0: C3, an octave below 0 V. */
 const BASE_NOTE = 48;
+/** The octave shifts that keep every key within MIDI's notes 0 to 127. */
 export const MIN_OCTAVE = -3;
 export const MAX_OCTAVE = 4;
 export const VELOCITY = 100;
@@ -65,14 +66,10 @@ export const KEYBOARD_MIDI_KEYS: ReadonlySet<string> = new Set([
     EXIT_KEY,
 ]);
 
-/** The MIDI note `code` plays at `octave`, or null for a key that plays none. */
-export function noteForKey(code: string, octave: number): number | null {
+/** The MIDI note `code` plays at `octave`, if it is a note key. */
+export function noteForKey(code: string, octave: number): number | undefined {
     const offset = NOTE_KEYS[code];
-    if (offset === undefined) {
-        return null;
-    }
-    const note = BASE_NOTE + octave * 12 + offset;
-    return note >= 0 && note <= 127 ? note : null;
+    return offset === undefined ? undefined : BASE_NOTE + octave * 12 + offset;
 }
 
 /**

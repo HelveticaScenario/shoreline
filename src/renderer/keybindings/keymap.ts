@@ -46,18 +46,6 @@ export function setWhenEvaluator(evaluator: WhenEvaluator): void {
     whenEvaluator = evaluator;
 }
 
-type KeyClaim = (event: KeyboardEvent) => boolean;
-
-let keyClaim: KeyClaim = () => false;
-
-/**
- * Set what takes a keystroke ahead of every binding, such as keyboard MIDI
- * mode's note keys; a claimed keystroke reaches no binding at all.
- */
-export function setKeyClaim(claim: KeyClaim | null): void {
-    keyClaim = claim ?? (() => false);
-}
-
 /**
  * Merge user overrides on top of the default keymap. Both sides flow through
  * the same normalization (see `vscodeKeys`): keys are translated to canonical
@@ -176,9 +164,6 @@ function buildBindingMap(
     for (const [key, candidates] of chordsFirst) {
         const isChord = key.includes(' ');
         map[key] = (event) => {
-            if (keyClaim(event)) {
-                return;
-            }
             if (!isChord && chordHandledEvent === event) {
                 // A chord already dispatched on this keystroke; don't also fire
                 // the single-press binding equal to the chord's terminal press.

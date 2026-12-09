@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKeyboardMidi, type KeyboardMidi } from './keyboardMidi';
 import { claimsKey, noteForKey } from './keyboardLayout';
 
-type Sent = [number, number, number];
+type Sent = [note: number, velocity: number];
 
 function press(code: string, init: KeyboardEventInit = {}) {
     const down = new KeyboardEvent('keydown', {
@@ -30,12 +30,7 @@ describe('keyboard layout', () => {
         expect(noteForKey('Comma', 0)).toBe(60);
         expect(noteForKey('BracketRight', 0)).toBe(79);
         expect(noteForKey('KeyQ', 1)).toBe(72);
-        expect(noteForKey('KeyA', 0)).toBeNull();
-    });
-
-    it('plays no note outside the MIDI range', () => {
-        expect(noteForKey('KeyZ', -5)).toBeNull();
-        expect(noteForKey('BracketRight', 5)).toBeNull();
+        expect(noteForKey('KeyA', 0)).toBeUndefined();
     });
 
     it('leaves every press with a modifier to the keymap', () => {
@@ -54,22 +49,15 @@ describe('keyboard layout', () => {
 
 describe('keyboard MIDI mode', () => {
     let sent: Sent[];
-    let releases: number;
     let midi: KeyboardMidi;
     let uninstall: () => void;
 
     beforeEach(() => {
         sent = [];
-        releases = 0;
-        midi = createKeyboardMidi({
-            send: async (...message) => {
-                sent.push(message);
-            },
-            release: async () => {
-                releases += 1;
-            },
+        midi = createKeyboardMidi(async (...message) => {
+            sent.push(message);
         });
-        uninstall = midi.install(window);
+        uninstall = midi.install();
     });
 
     afterEach(() => {
@@ -81,7 +69,6 @@ describe('keyboard MIDI mode', () => {
         const event = press('KeyQ');
         expect(sent).toEqual([]);
         expect(event.defaultPrevented).toBe(false);
-        expect(midi.claims(event)).toBe(false);
     });
 
     it('plays a note per key and ends it on release', () => {
@@ -91,8 +78,8 @@ describe('keyboard MIDI mode', () => {
         release('KeyQ');
         expect(event.defaultPrevented).toBe(true);
         expect(sent).toEqual([
-            [0x90, 60, 100],
-            [0x80, 60, 0],
+            [60, 100],
+            [60, 0],
         ]);
     });
 
@@ -104,9 +91,9 @@ describe('keyboard MIDI mode', () => {
         press('KeyZ');
         expect(midi.getState().octave).toBe(1);
         expect(sent).toEqual([
-            [0x90, 48, 100],
-            [0x80, 48, 0],
-            [0x90, 60, 100],
+            [48, 100],
+            [48, 0],
+            [60, 100],
         ]);
     });
 
@@ -114,8 +101,18 @@ describe('keyboard MIDI mode', () => {
         midi.setActive(true);
         const event = press('KeyQ', { ctrlKey: true });
         expect(event.defaultPrevented).toBe(false);
-        expect(midi.claims(event)).toBe(false);
         expect(sent).toEqual([]);
+    });
+
+    it('keeps the keys it plays from every later listener', () => {
+        const later = vi.fn();
+        window.addEventListener('keydown', later, { capture: true });
+        midi.setActive(true);
+        press('KeyQ');
+        press('KeyA');
+        window.removeEventListener('keydown', later, { capture: true });
+        expect(later).toHaveBeenCalledTimes(1);
+        expect(later.mock.calls[0][0].code).toBe('KeyA');
     });
 
     it('turns off on Escape and releases what it holds', () => {
@@ -123,14 +120,18 @@ describe('keyboard MIDI mode', () => {
         press('KeyQ');
         press('Escape');
         expect(midi.getState().active).toBe(false);
-        expect(releases).toBe(1);
+        expect(sent.at(-1)).toEqual([60, 0]);
     });
 
     it('releases held notes when the window loses focus', () => {
         midi.setActive(true);
         press('KeyQ');
         window.dispatchEvent(new FocusEvent('blur'));
-        expect(releases).toBe(1);
+        release('KeyQ');
+        expect(sent).toEqual([
+            [60, 100],
+            [60, 0],
+        ]);
         expect(midi.getState().active).toBe(true);
     });
 
@@ -167,14 +168,6 @@ describe('keyboard MIDI mode', () => {
         input.focus();
         expect(midi.getState().active).toBe(false);
         expect(document.activeElement).toBe(input);
-    });
-
-    it('takes the focus off the editor when turned on', () => {
-        const input = document.createElement('textarea');
-        document.body.append(input);
-        input.focus();
-        midi.setActive(true);
-        expect(document.activeElement).not.toBe(input);
     });
 
     it('notifies subscribers of each change', () => {

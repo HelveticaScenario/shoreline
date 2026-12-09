@@ -173,13 +173,8 @@ export declare class Synthesizer {
    * Note: MIDI messages are polled automatically in the audio thread.
    */
   tryReconnectMidi(): void
-  /**
-   * Play a MIDI message on the computer keyboard device: a status byte
-   * (note on/off, control change, ...) and its two data bytes.
-   */
-  sendKeyboardMidi(status: number, data1: number, data2: number): void
-  /** Release every note the computer keyboard device holds. */
-  releaseKeyboardMidi(): void
+  /** Play a note on the computer keyboard device; velocity 0 ends it. */
+  sendKeyboardNote(note: number, velocity: number): void
   /**
    * Close any MIDI devices whose deferred disconnect is now safe (their patch
    * update has been applied on the audio thread). Called periodically from the
