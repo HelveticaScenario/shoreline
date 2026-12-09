@@ -886,32 +886,43 @@ impl SeqPatternParam {
         self.kit_symbols.as_ref().map(|symbols| symbols.len())
     }
 
-    /// The error for the first kit hit the baked ribbon starts twice at one
-    /// instant, such as `bd, bd`, quoting its pattern with both atoms marked.
-    /// A later hit may start while an earlier one still sounds: it takes over
-    /// the lane.
-    pub(crate) fn doubled_kit_hit_err(&self) -> Option<String> {
+    /// The error for the first kit hit the baked ribbon starts more than once
+    /// at one instant, such as `bd, bd`, quoting its pattern with each of
+    /// those atoms marked. A later hit may start while an earlier one still
+    /// sounds: it takes over the lane.
+    pub(crate) fn stacked_kit_hit_err(&self) -> Option<String> {
         let symbols = self.kit_symbols.as_deref()?;
-        let mut last_onset: Vec<Option<usize>> = vec![None; symbols.len()];
         for cycle in self.cached_haps.iter() {
-            last_onset.fill(None);
-            for (index, hap) in cycle.haps.iter().enumerate() {
-                let Some(lane) = hap.value.lane().map(|lane| lane as usize) else {
-                    continue;
+            // Sorted by onset, so one lane's hits at one instant sit together
+            // in its run of onsets.
+            let onsets =
+                |lane: usize| {
+                    cycle.haps.iter().enumerate().filter(move |(_, hap)| {
+                        hap.has_onset && hap.value.lane() == Some(lane as u32)
+                    })
                 };
-                if !hap.has_onset || lane >= symbols.len() {
-                    continue;
+            for (lane, symbol) in symbols.iter().enumerate() {
+                let mut hits = onsets(lane).peekable();
+                while let Some((first, hap)) = hits.next() {
+                    let mut stacked = vec![first];
+                    while let Some(&(index, _)) = hits
+                        .peek()
+                        .filter(|(_, next)| next.whole_begin == hap.whole_begin)
+                    {
+                        stacked.push(index);
+                        hits.next();
+                    }
+                    if stacked.len() > 1 {
+                        let times = match stacked.len() {
+                            2 => "twice".to_string(),
+                            n => format!("{n} times"),
+                        };
+                        let marked = self.mark_atoms(cycle, &stacked, symbol);
+                        return Some(format!(
+                            "`{symbol}` starts {times} at once in {marked}; a kit hit plays one at a time"
+                        ));
+                    }
                 }
-                if let Some(earlier) = last_onset[lane]
-                    && cycle.haps[earlier].whole_begin == hap.whole_begin
-                {
-                    let symbol = &symbols[lane];
-                    let marked = self.mark_atoms(cycle, &[earlier, index], symbol);
-                    return Some(format!(
-                        "`{symbol}` starts twice at once in {marked}; a kit hit plays one at a time"
-                    ));
-                }
-                last_onset[lane] = Some(index);
             }
         }
         None
