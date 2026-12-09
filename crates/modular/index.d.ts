@@ -1195,6 +1195,13 @@ export interface SignalParamSchema {
    * `PairSignal`).
    */
   readsSides: boolean
+  /**
+   * The param whose source module's `_gate` this gate input takes when a
+   * patch leaves it unset (`#[input(…, gate_from = param)]`). The DSL
+   * patches it only when every lane of that param comes from a module
+   * with a gate output named `gate`.
+   */
+  gateFrom?: string
 }
 
 /** How a module's lanes carry stereo, from `#[module(stereo = …)]`. */

@@ -89,8 +89,9 @@ struct QuantizerParams {
     #[deserr(default)]
     offset: Option<PolySignal>,
     #[input(
-        "turns notes of the scale on and off: scale lane N is used only while gate lane N is high; with every gate low the output holds",
+        "turns notes of the scale on and off: scale lane N is used only while gate lane N is high; with every gate low the output holds. Unset, it takes the `_gate` of the module playing `scale`, such as `$midiCV`; `undefined` leaves it unpatched",
         type = gate,
+        gate_from = scale,
     )]
     #[deserr(default)]
     gate: Option<PolySignal>,
@@ -218,9 +219,7 @@ const QUANTIZER_DOCS: ModuleDocs = ModuleDocs {
             code: r#"
                 const midi = $midiCV({ lanes: 4 })
                 melody: $sine(
-                  $quantizer($sine('0.1hz').range('c3', 'c5'), midi, {
-                    gate: midi,
-                  }),
+                  $quantizer($sine('0.1hz').range('c3', 'c5'), midi),
                 )
             "#,
         },

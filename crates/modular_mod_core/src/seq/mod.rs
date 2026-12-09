@@ -11,6 +11,7 @@ use modular_runtime::module_state::ModuleStateBuilder;
 use modular_runtime::params::ParamsDeserializer;
 use modular_runtime::types::{Module, ModuleSchema, SampleableConstructor};
 
+pub mod arp;
 pub(crate) mod cache;
 pub mod drum_map;
 mod glide;
@@ -44,6 +45,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     seq::Seq::install_constructor(map);
     keyframes::Keyframes::install_constructor(map);
     step::Step::install_constructor(map);
+    arp::Arp::install_constructor(map);
     drum_map::DrumMap::install_constructor(map);
     groove::Groove::install_constructor(map);
 }
@@ -52,6 +54,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     seq::Seq::install_params_deserializer(map);
     keyframes::Keyframes::install_params_deserializer(map);
     step::Step::install_params_deserializer(map);
+    arp::Arp::install_params_deserializer(map);
     drum_map::DrumMap::install_params_deserializer(map);
     groove::Groove::install_params_deserializer(map);
 }
@@ -73,6 +76,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         seq::Seq::get_schema(),
         keyframes::Keyframes::get_schema(),
         step::Step::get_schema(),
+        arp::Arp::get_schema(),
         drum_map::DrumMap::get_schema(),
         groove::Groove::get_schema(),
     ]
