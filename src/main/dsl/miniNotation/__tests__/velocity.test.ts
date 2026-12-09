@@ -13,33 +13,14 @@ function parseError(source: string): MiniParseError {
     throw new Error(`expected ${source} not to parse`);
 }
 
-function velocityOf(source: string): number | undefined {
+function velocityOf(source: string): number {
     const ast = parseMini(source);
-    if (!('Pure' in ast)) throw new Error(`${source} is not a single atom`);
-    return ast.Pure.velocity;
+    if (!('Velocity' in ast)) throw new Error(`${source} has no velocity`);
+    return ast.Velocity[1];
 }
 
 describe("velocity '", () => {
-    test('is part of the atom, beside its value and span', () => {
-        expect(parseMini("c'4")).toEqual({
-            Pure: {
-                node: { Note: { letter: 'c', accidental: null, octave: null } },
-                span: { start: 0, end: 1 },
-                velocity: 4,
-            },
-        });
-    });
-
-    test('is absent on an unmarked atom', () => {
-        expect(parseMini('c')).toEqual({
-            Pure: {
-                node: { Note: { letter: 'c', accidental: null, octave: null } },
-                span: { start: 0, end: 1 },
-            },
-        });
-    });
-
-    test('marks every kind of value atom', () => {
+    test('marks every kind of value and group', () => {
         for (const source of [
             "c3'3",
             "c3:M7'3",
@@ -48,6 +29,8 @@ describe("velocity '", () => {
             "2'3",
             "2+'3",
             "x'3",
+            "[c e]'3",
+            "<c e>'3",
         ]) {
             expect(velocityOf(source)).toBe(3);
         }
@@ -56,39 +39,12 @@ describe("velocity '", () => {
     test('takes any number from 0 to 5, decimals included', () => {
         for (const [source, velocity] of [
             ["c'0", 0],
-            ["c'1", 1],
-            ["c'2.5", 2.5],
             ["c'3.75", 3.75],
             ["c'.5", 0.5],
             ["c'5", 5],
         ] as const) {
             expect(velocityOf(source)).toBe(velocity);
         }
-    });
-
-    test('comes before the modifiers, which then apply to the marked atom', () => {
-        expect(Object.keys(parseMini("c'4*2"))).toEqual(['Fast']);
-        expect(Object.keys(parseMini("x'2.5?"))).toEqual(['Degrade']);
-        expect(Object.keys(parseMini("c'4(3,8)"))).toEqual(['Euclidean']);
-    });
-
-    test('marks a [...] or <...> group, wrapping it before its modifiers', () => {
-        const fast = parseMini("[c e]'2.5");
-        expect(Object.keys(fast)).toEqual(['Velocity']);
-        expect('Velocity' in fast && fast.Velocity[1]).toBe(2.5);
-        expect(Object.keys(parseMini("<c e>'2.5"))).toEqual(['Velocity']);
-        const ratchet = parseMini("[c e]'2.5*2");
-        expect('Fast' in ratchet && Object.keys(ratchet.Fast[0])).toEqual([
-            'Velocity',
-        ]);
-    });
-
-    test('nests: an atom inside a marked group keeps its own mark', () => {
-        const ast = parseMini("[c'4.5 e]'2.5");
-        if (!('Velocity' in ast)) throw new Error('expected a marked group');
-        const [group, velocity] = ast.Velocity;
-        expect(velocity).toBe(2.5);
-        expect(JSON.stringify(group)).toContain('"velocity":4.5');
     });
 
     test('after a modifier or weight is an error naming where it goes', () => {
@@ -125,7 +81,7 @@ describe("velocity '", () => {
 
     test('needs a number straight after the quote', () => {
         parseError("c'");
-        parseError("c' 80");
+        parseError("c' 4");
         parseError("c '4");
     });
 

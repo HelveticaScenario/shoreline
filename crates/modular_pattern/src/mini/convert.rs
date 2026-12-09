@@ -3,7 +3,7 @@
 //! The conversion is parameterized by the target atom type through
 //! the `FromMiniAtom` trait.
 
-use super::ast::{Atom, AtomValue, Located, MiniAST, MiniASTF64, MiniASTI32, MiniASTU32};
+use super::ast::{AtomValue, Located, MiniAST, MiniASTF64, MiniASTI32, MiniASTU32};
 use crate::{
     Fraction, Pattern,
     combinators::{fastcat, slowcat, stack, timecat},
@@ -70,8 +70,8 @@ pub trait FromMiniAtom: Clone + Send + Sync + 'static {
         false
     }
 
-    /// This value at `velocity` (0–1), unless its own atom or an inner group
-    /// already gave it one. Called only when `supports_velocity` is true.
+    /// This value at `velocity` (0–1), unless an inner mark already gave it
+    /// one. Called only when `supports_velocity` is true.
     fn with_velocity(&self, _velocity: f32) -> Self {
         self.clone()
     }
@@ -280,7 +280,7 @@ fn max_u32_leaf(ast: &MiniASTU32) -> u32 {
 /// expansions down each path; a node whose expansion pushes that running
 /// product past `MAX_EXPANSION` is rejected, as are polymeter `%` steps that
 /// are not a single number (`eval_f64` reads exactly one constant, so any
-/// other shape would be silently collapsed). `wrappers` names the
+/// other shape would be silently collapsed). Trailing variant names are the
 /// `Variant(pattern, value)` nodes only that enum has.
 macro_rules! define_validate_limits {
     ($name:ident, $ast:ident $(, $wrapper:ident)*) => {
@@ -891,45 +891,21 @@ fn convert_i32_pattern(ast: &MiniASTI32) -> Pattern<i32> {
     }
 }
 
-/// A `'` velocity as 0–1, or the error for a type that plays none.
-fn atom_velocity<T: FromMiniAtom>(velocity: Option<f64>) -> Result<Option<f32>, ConvertError> {
-    match velocity {
-        Some(_) if !T::supports_velocity() => Err(ConvertError::OperatorError(
-            "velocity (') only marks notes a $cycle plays".to_string(),
-        )),
-        velocity => Ok(velocity.map(|v| (v / 5.0) as f32)),
-    }
-}
-
-fn with_velocity<T: FromMiniAtom>(value: T, velocity: Option<f32>) -> T {
-    match velocity {
-        Some(velocity) => value.with_velocity(velocity),
-        None => value,
-    }
-}
-
 fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertError> {
     match ast {
-        MiniAST::Pure(Atom {
+        MiniAST::Pure(Located {
             node: atom @ (AtomValue::Chord { .. } | AtomValue::Scale { .. }),
             span,
-            velocity,
         }) => {
-            let velocity = atom_velocity::<T>(*velocity)?;
             let notes = T::from_notes(atom)?
                 .into_iter()
-                .map(|value| pure_with_span(with_velocity(value, velocity), span.clone()))
+                .map(|value| pure_with_span(value, span.clone()))
                 .collect();
             Ok(stack(notes))
         }
 
-        MiniAST::Pure(Atom {
-            node,
-            span,
-            velocity,
-        }) => {
-            let velocity = atom_velocity::<T>(*velocity)?;
-            let value = with_velocity(T::from_atom(node)?, velocity);
+        MiniAST::Pure(Located { node, span }) => {
+            let value = T::from_atom(node)?;
             Ok(pure_with_span(value, span.clone()))
         }
 
@@ -952,7 +928,7 @@ fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertEr
                 let atoms: Vec<AtomValue> = node
                     .iter()
                     .filter_map(|elem| {
-                        if let MiniAST::Pure(Atom { node: atom, .. }) = elem {
+                        if let MiniAST::Pure(Located { node: atom, .. }) = elem {
                             Some(atom.clone())
                         } else {
                             None
@@ -977,7 +953,7 @@ fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertEr
 
                 for elem in node.iter() {
                     match elem {
-                        MiniAST::Pure(Atom { node: atom, .. }) => {
+                        MiniAST::Pure(Located { node: atom, .. }) => {
                             if tail_pattern.is_none() {
                                 head_atoms.push(atom.clone());
                             } else {
@@ -1140,9 +1116,13 @@ fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertEr
         }
 
         MiniAST::Velocity(pattern, velocity) => {
-            let velocity = atom_velocity::<T>(Some(*velocity))?;
-            let pattern = convert_inner::<T>(pattern)?;
-            Ok(pattern.fmap(move |value: &T| with_velocity(value.clone(), velocity)))
+            if !T::supports_velocity() {
+                return Err(ConvertError::OperatorError(
+                    "velocity (') only marks notes a $cycle plays".to_string(),
+                ));
+            }
+            let velocity = (*velocity / 5.0) as f32;
+            Ok(convert_inner::<T>(pattern)?.fmap(move |value: &T| value.with_velocity(velocity)))
         }
 
         MiniAST::Euclidean {
@@ -1898,10 +1878,9 @@ mod tests {
     // directly.
 
     fn num_atom(v: f64) -> MiniAST {
-        MiniAST::Pure(Atom {
+        MiniAST::Pure(Located {
             node: AtomValue::Number(v),
             span: SourceSpan::new(0, 1),
-            velocity: None,
         })
     }
 

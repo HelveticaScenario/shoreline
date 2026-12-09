@@ -33,7 +33,7 @@
 
 #![allow(dead_code)]
 
-use super::ast::{Atom, AtomValue, Located, MiniAST, MiniASTF64, MiniASTI32, MiniASTU32};
+use super::ast::{AtomValue, Located, MiniAST, MiniASTF64, MiniASTI32, MiniASTU32};
 use crate::SourceSpan;
 
 pub type ParseResult<T> = Result<T, ParseError>;
@@ -232,9 +232,7 @@ impl<'a> Parser<'a> {
                     ast = MiniAST::Replicate(Box::new(ast), total as u32);
                 }
                 Some(b'\'') => {
-                    return Err(ParseError(
-                        "velocity goes straight after what it marks, before any modifier".into(),
-                    ));
+                    return Err(ParseError("unexpected '".into()));
                 }
                 Some(b'?') => {
                     self.pos += 1;
@@ -279,27 +277,19 @@ impl<'a> Parser<'a> {
 
     fn element_base(&mut self) -> ParseResult<MiniAST> {
         self.skip_ws();
-        let group = match self.peek() {
+        let base = match self.peek() {
             Some(b'[') => self.fast_sub()?,
             Some(b'<') => self.slow_sub()?,
-            _ => return self.atom(),
+            _ => self.atom()?,
         };
-        match self.velocity()? {
-            Some(velocity) => Ok(MiniAST::Velocity(Box::new(group), velocity)),
-            None => Ok(group),
-        }
-    }
-
-    /// A `'` velocity straight after a value or group, if there is one.
-    fn velocity(&mut self) -> ParseResult<Option<f64>> {
-        if !self.consume(b'\'') {
-            return Ok(None);
+        if matches!(base, MiniAST::Rest(_)) || !self.consume(b'\'') {
+            return Ok(base);
         }
         let velocity = self.number()?;
         if !(0.0..=5.0).contains(&velocity) {
             return Err(ParseError("velocity must be between 0 and 5".into()));
         }
-        Ok(Some(velocity))
+        Ok(MiniAST::Velocity(Box::new(base), velocity))
     }
 
     fn fast_sub(&mut self) -> ParseResult<MiniAST> {
@@ -353,16 +343,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// A value with its optional `'` velocity straight after it.
     fn value(&mut self) -> ParseResult<MiniAST> {
-        let mut ast = self.bare_value()?;
-        if let (Some(velocity), MiniAST::Pure(atom)) = (self.velocity()?, &mut ast) {
-            atom.velocity = Some(velocity);
-        }
-        Ok(ast)
-    }
-
-    fn bare_value(&mut self) -> ParseResult<MiniAST> {
         // Try note first, then hz, then number. Note letter a-g only; but a
         // and b can also start flat accidental words — disambiguate by
         // looking at following character.
@@ -385,7 +366,11 @@ impl<'a> Parser<'a> {
                         self.pos
                     )));
                 }
-                return Ok(MiniAST::Pure(Atom::new(AtomValue::Truthy, start, self.pos)));
+                return Ok(MiniAST::Pure(Located::new(
+                    AtomValue::Truthy,
+                    start,
+                    self.pos,
+                )));
             }
             if (b'a'..=b'g').contains(&letter) {
                 self.pos += 1;
@@ -410,7 +395,7 @@ impl<'a> Parser<'a> {
                 // Optional octave
                 let octave = self.maybe_integer_i32()?;
                 if let Some(chord) = self.chord_body() {
-                    return Ok(MiniAST::Pure(Atom::new(
+                    return Ok(MiniAST::Pure(Located::new(
                         AtomValue::Chord {
                             letter: letter as char,
                             accidental,
@@ -422,7 +407,7 @@ impl<'a> Parser<'a> {
                     )));
                 }
                 if let Some(scale) = self.scale_body() {
-                    return Ok(MiniAST::Pure(Atom::new(
+                    return Ok(MiniAST::Pure(Located::new(
                         AtomValue::Scale {
                             letter: letter as char,
                             accidental,
@@ -434,7 +419,7 @@ impl<'a> Parser<'a> {
                     )));
                 }
                 let end = self.pos;
-                return Ok(MiniAST::Pure(Atom::new(
+                return Ok(MiniAST::Pure(Located::new(
                     AtomValue::Note {
                         letter: letter as char,
                         accidental,
@@ -454,10 +439,10 @@ impl<'a> Parser<'a> {
         // hz suffix?
         if self.matches_keyword_ci("hz") {
             let end = self.pos;
-            return Ok(MiniAST::Pure(Atom::new(AtomValue::Hz(n), start, end)));
+            return Ok(MiniAST::Pure(Located::new(AtomValue::Hz(n), start, end)));
         }
         if let Some(semitones) = self.semitone_marks() {
-            return Ok(MiniAST::Pure(Atom::new(
+            return Ok(MiniAST::Pure(Located::new(
                 AtomValue::Altered {
                     value: n,
                     semitones,
@@ -467,7 +452,11 @@ impl<'a> Parser<'a> {
             )));
         }
         let end = self.pos;
-        Ok(MiniAST::Pure(Atom::new(AtomValue::Number(n), start, end)))
+        Ok(MiniAST::Pure(Located::new(
+            AtomValue::Number(n),
+            start,
+            end,
+        )))
     }
 
     /// A run of `+` or `-` marks after a number, as a signed semitone count.

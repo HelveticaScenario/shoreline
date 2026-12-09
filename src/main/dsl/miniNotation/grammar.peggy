@@ -53,8 +53,8 @@
   // The error for a `'` after an element's modifiers or on a group, given the
   // element so far and whether the `'` follows it directly.
   function misplacedVelocity(ast, first) {
-    if (!first) return "velocity goes straight after what it marks, before any modifier: c'80*2, [c e]'80*2";
-    if (ast.Pure || ast.Velocity) return "velocity is given once";
+    if (!first) return "velocity goes straight after what it marks, before any modifier: c'4*2, [c e]'4*2";
+    if (ast.Velocity) return "velocity is given once";
     if (ast.Rest) return "a rest has no velocity";
     return "velocity marks a value, [...] or <...>";
   }
@@ -171,24 +171,23 @@ ElementWithWeight
       return [ast, weight];
     }
 
-// A `'` here never parses: a value's velocity is part of its atom, so this
-// alternative only reports where it goes.
 // Leading `_` mirrors pest's implicit WHITESPACE between an element_base and
 // its modifier chain (and between successive modifiers). The repetition that
 // drives this rule backtracks a failed attempt, so whitespace is only
 // committed when a real modifier sigil follows — `a b` still parses as two
-// elements, `a / 2` as one slowed element.
+// elements, `a / 2` as one slowed element. A `'` here never parses: velocity
+// belongs to the element base, so this alternative only reports where it goes.
 ElementPart
   = _ w:Weight { return { kind: 'weight', value: w }; }
   / _ m:Modifier { return { kind: 'mod', apply: m }; }
   / v:Velocity { return { kind: 'velocity', value: v, location: location() }; }
 
 ElementBase
-  = g:(FastSub / SlowSub) velocity:Velocity? {
-      return velocity === null ? g : { Velocity: [g, velocity] };
+  = base:(FastSub / SlowSub / Value) velocity:Velocity? {
+      return velocity === null ? base : { Velocity: [base, velocity] };
     }
   / Polymeter
-  / Atom
+  / Rest
 
 // Polymeter: `{a b, c d e}` with optional `%n` steps-per-cycle override.
 // Each comma-separated child sequence gets stacked, scaled so its step
@@ -235,15 +234,6 @@ SlowSub
         return toSlowCat(head);
       }
       return { Stack: [head, ...tail].map(toSlowCat) };
-    }
-
-// Atoms: a rest or a concrete value. Random choice (`|`) is handled higher
-// up at the ChoiceExpr level so it can alternate whole sequences.
-Atom
-  = Rest
-  / v:Value velocity:Velocity? {
-      if (velocity !== null) v.Pure.velocity = velocity;
-      return v;
     }
 
 // A bare `-` is a rest only when it does not begin a number (`-5`, `-.5`).
@@ -367,10 +357,10 @@ Modifier
 Weight
   = "@" _ n:Number? { return n === null ? 2 : n; }
 
-// Velocity `'n` (0–5) is part of a value atom, like a note's octave, or of a
-// `[…]` or `<…>` group, so it comes before any modifier and touches both what
-// it marks and its number: `c'80*2`, `[c e]'80*2`, never `c '80` or `c' 80`.
-// A note keeps its own atom's velocity, else its innermost group's.
+// Velocity `'n` (0–5) marks a value or a `[…]` or `<…>` group, like a note's
+// octave, so it comes before any modifier and touches both what it marks and
+// its number: `c'4*2`, `[c e]'4*2`, never `c '4` or `c' 4`. A note keeps its
+// innermost mark.
 Velocity
   = "'" v:VelocityValue { return v; }
 

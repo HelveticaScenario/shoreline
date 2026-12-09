@@ -328,7 +328,7 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                     &["`Nhz`", "a frequency", "`440hz`"],
                     &[
                         "value`'n`, `[…]'n`, `<…>'n`",
-                        "that value or every note of the group at velocity n, from 0 to 5, scaling the groove's on the `velocity` output; unmarked notes play at 5, and a note's own mark wins over its group's. It goes before any modifier. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
+                        "that value or every note of the group at velocity n, from 0 to 5, scaling the groove's on `_velocity`; unmarked notes play at 5, and a note's own mark wins over its group's. It goes before any modifier. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
                         "`c4'4 e4 [g4 a4]'2*2`",
                     ],
                     &[

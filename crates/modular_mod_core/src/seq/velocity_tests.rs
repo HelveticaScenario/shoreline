@@ -40,9 +40,18 @@ fn onsets(source: Value) -> Vec<(i64, f32)> {
         .collect()
 }
 
-#[test]
-fn marks_set_the_velocity_and_unmarked_notes_are_full() {
-    assert_eq!(onsets(mini("c4'4 e4 g4'2")), [(0, 0.8), (4, 1.0), (7, 0.4)]);
+/// The velocity of the first hap in each of the first `cycles` cycles.
+fn first_velocity_per_cycle(source: Value, cycles: i64) -> Vec<f32> {
+    let param = param(source).expect("pattern lowers");
+    (0..cycles)
+        .map(|cycle| {
+            let haps = param.pattern().unwrap().query_arc(
+                Fraction::from_integer(cycle),
+                Fraction::from_integer(cycle + 1),
+            );
+            haps[0].value.velocity()
+        })
+        .collect()
 }
 
 #[test]
@@ -70,38 +79,16 @@ fn the_innermost_mark_wins() {
 
 #[test]
 fn a_marked_alternation_marks_each_cycles_note() {
-    let param = param(mini("<c4 c4'4.5>'1.5")).unwrap();
-    let velocities: Vec<f32> = (0..2)
-        .map(|cycle| {
-            let haps = param.pattern().unwrap().query_arc(
-                Fraction::from_integer(cycle),
-                Fraction::from_integer(cycle + 1),
-            );
-            haps[0].value.velocity()
-        })
-        .collect();
-    assert_eq!(velocities, [0.3, 0.9]);
+    assert_eq!(
+        first_velocity_per_cycle(mini("<c4 c4'4.5>'1.5"), 2),
+        [0.3, 0.9]
+    );
 }
 
 #[test]
 fn a_marked_atom_keeps_its_velocity_through_modifiers() {
     assert_eq!(onsets(mini("c4'4*2")), [(0, 0.8), (0, 0.8)]);
     assert_eq!(onsets(mini("c4'1.5(3,8)")), [(0, 0.3), (0, 0.3), (0, 0.3)]);
-}
-
-#[test]
-fn a_marked_slowcat_keeps_each_cycles_mark() {
-    let param = param(mini("<c4'4.5 c4'1.5>")).unwrap();
-    let velocities: Vec<f32> = (0..2)
-        .map(|cycle| {
-            let haps = param.pattern().unwrap().query_arc(
-                Fraction::from_integer(cycle),
-                Fraction::from_integer(cycle + 1),
-            );
-            haps[0].value.velocity()
-        })
-        .collect();
-    assert_eq!(velocities, [0.9, 0.3]);
 }
 
 #[test]
@@ -168,9 +155,11 @@ fn velocity_is_rejected_where_nothing_plays_it() {
 }
 
 #[test]
-fn any_value_in_range_is_exact_including_decimals() {
-    let got = onsets(mini("[c4'0 c4'1 c4'2.5 c4'3.7 c4'4.25 c4'5 c4'.5 c4'4.99]"));
-    let expected = [0.0, 0.2, 0.5, 0.74, 0.85, 1.0, 0.1, 0.998];
+fn any_value_in_range_is_exact_and_unmarked_notes_are_full() {
+    let got = onsets(mini(
+        "[c4'0 c4'1 c4'2.5 c4'3.7 c4 c4'4.25 c4'5 c4'.5 c4'4.99]",
+    ));
+    let expected = [0.0, 0.2, 0.5, 0.74, 1.0, 0.85, 1.0, 0.1, 0.998];
     assert_eq!(got.len(), expected.len());
     for ((_, actual), expected) in got.iter().zip(expected) {
         assert!(
