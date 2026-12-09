@@ -1,3 +1,3 @@
 kind: Fixed
-body: Muting and unmuting a track no longer clicks or leaks sound into the mix and its sends. A mute in an update that waits for the bar or beat fades out to land silent exactly on it, and otherwise a track mutes and unmutes where its sound crosses zero, fading over 10 ms when it doesn't.
+body: Muting and unmuting a track no longer clicks or leaks sound into the mix and its sends.
 time: 2026-12-09T12:00:00.000000000Z
