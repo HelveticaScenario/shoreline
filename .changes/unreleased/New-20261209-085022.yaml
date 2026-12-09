@@ -1,4 +1,4 @@
 kind: New
 body: |-
-  Drum kits: `` $`bd ~ sd ~`.kit() `` plays each hit on its own lane, read as `.k.bd`. Pass your own symbols with `.kit(['kick', 'snare'])`; the default is `bd sd ch oh cp rs lt ht`.
+  Drum kits: `` const drums = $`bd ~ sd ~`.kit() `` bundles a pattern per hit, each read by name: `drums.k.bd`, `drums.k.sd`. The default hits are `bd sd ch oh cp rs lt ht`; name your own with `.kit(['kick', 'snare'])`.
 time: 2026-12-09T08:50:22.757844474Z
