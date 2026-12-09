@@ -218,7 +218,7 @@ interface Pattern extends PatternModule {
    * \`\`\`js
    * const drums = $\`[bd sd'3]*2, ch*8\`.kit(['bd', 'sd', 'ch'])
    * kick: $tr909.kick(drums.k.bd)
-   * snare: $tr909.snare(drums.k.sd)
+   * snare: $tr909.snare(drums.k.sd).amp(drums.k.sd._velocity)
    * hat: $tr808.hiHat(drums.k.ch)
    * \`\`\`
    */

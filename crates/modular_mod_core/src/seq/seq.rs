@@ -530,7 +530,7 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                 code: r#"
                     const drums = $`[bd ch oh ch] [sd'3 ch [ch bd] oh]`.kit()
                     kick: $tr909.kick(drums.k.bd)
-                    snare: $tr909.snare(drums.k.sd)
+                    snare: $tr909.snare(drums.k.sd).amp(drums.k.sd._velocity)
                     hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
                 "#,
             }],
