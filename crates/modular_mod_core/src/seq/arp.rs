@@ -12,10 +12,12 @@ use modular_runtime::reference_category::ReferenceCategory;
 const MAX_INDEX_OCTAVES: f32 = 10.0;
 
 /// Fills `notes` with the notes of `input` whose `gate` lane is high (every
-/// lane without one), lowest first, and returns how many. `gate_triggers`
-/// holds one trigger per input lane.
+/// lane without one), lowest first when `sort` is set and otherwise in lane
+/// order, and returns how many. `gate_triggers` holds one trigger per input
+/// lane.
 fn held_notes(
     input: &PolySignal,
+    sort: bool,
     gate: Option<&PolySignal>,
     gate_triggers: &mut [SchmittTrigger; PORT_MAX_LANES],
     notes: &mut [f32; PORT_MAX_LANES],
@@ -31,7 +33,7 @@ fn held_notes(
         }
         let note = input.get_value(lane);
         let mut at = count;
-        while at > 0 && notes[at - 1].total_cmp(&note).is_gt() {
+        while sort && at > 0 && notes[at - 1].total_cmp(&note).is_gt() {
             notes[at] = notes[at - 1];
             at -= 1;
         }
@@ -41,8 +43,8 @@ fn held_notes(
     count
 }
 
-/// The pitch of `index` in `notes` repeated in every octave, counting up from
-/// the lowest: past the top it climbs an octave, below 0 it falls one.
+/// The pitch of `index` in `notes` repeated in every octave: past the last
+/// note it climbs an octave, below 0 it falls one.
 fn expanded(notes: &[f32], index: i64) -> f32 {
     let count = notes.len() as i64;
     notes[index.rem_euclid(count) as usize] + index.div_euclid(count) as f32
@@ -74,6 +76,13 @@ struct ArpParams {
     )]
     #[deserr(default)]
     trigger: Option<LaneSum>,
+    #[input(
+        "count `index` up from the lowest note; off, it counts through the notes in lane order",
+        default = true
+    )]
+    #[serde(default = "modular_dsp_common::utils::default_true")]
+    #[deserr(default = modular_dsp_common::utils::default_true())]
+    sort: bool,
 }
 
 #[derive(Outputs, JsonSchema)]
@@ -176,6 +185,7 @@ impl Arp {
         let mut notes = [0.0; PORT_MAX_LANES];
         let held = held_notes(
             &self.params.input,
+            self.params.sort,
             self.params.gate.as_ref(),
             &mut self.state.gate_triggers,
             &mut notes,
@@ -220,6 +230,7 @@ mod tests {
             index: poly(index),
             gate: None,
             trigger: None,
+            sort: true,
         };
         let lanes = arp_derive_lane_count(&params);
         let mut outputs = ArpOutputs::default();
@@ -330,6 +341,25 @@ mod tests {
             arp.outputs.output.get(0),
             G + 1.0,
             "the pitch holds with nothing held"
+        );
+    }
+
+    #[test]
+    fn unsorted_counts_through_the_notes_in_lane_order() {
+        let mut arp = make_arp(&[0.0]);
+        arp.params.sort = false;
+        // Lanes hold G, C and E.
+        let picks: Vec<f32> = [0.0, 1.0, 2.0, 3.0, -1.0]
+            .iter()
+            .map(|&i| pick(&mut arp, i))
+            .collect();
+        assert_eq!(picks, vec![G, C, E, G + 1.0, E - 1.0]);
+
+        arp.params.gate = Some(poly(&[0.0, 5.0, 5.0]));
+        assert_eq!(
+            pick(&mut arp, 0.0),
+            C,
+            "a released lane drops out of the order"
         );
     }
 }
