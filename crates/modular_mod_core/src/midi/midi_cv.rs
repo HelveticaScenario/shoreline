@@ -132,8 +132,10 @@ struct MidiCvOutputs {
 const MIDI_CV_DOCS: ModuleDocs = ModuleDocs {
     summary: "MIDI notes to pitch and gate",
     description: "Turns notes from a MIDI keyboard or controller into pitch, gate, velocity and \
-                  expression voltages for playing a patch live. Set `lanes` above 1 for a \
-                  polyphonic synth, one voice per lane, or leave it at 1 for a mono lead.",
+                  expression voltages for playing a patch live. The keyboard button in the top \
+                  bar plays the computer keyboard as the `Computer Keyboard` device. Set `lanes` \
+                  above 1 for a polyphonic synth, one voice per lane, or leave it at 1 for a \
+                  mono lead.",
     categories: &[ReferenceCategory::Midi],
     sections: &[],
     examples: &[
