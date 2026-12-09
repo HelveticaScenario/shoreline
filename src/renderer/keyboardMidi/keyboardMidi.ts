@@ -44,13 +44,18 @@ export interface KeyboardMidi {
     install: (target: Window) => () => void;
 }
 
+/**
+ * Whether focus on `target` means typing: a text field, or anywhere in a
+ * Monaco editor, whose EditContext input is a plain focusable `div`.
+ */
 function isEditable(target: EventTarget | null): boolean {
     return (
         target instanceof HTMLElement &&
         (target.isContentEditable ||
             target instanceof HTMLInputElement ||
             target instanceof HTMLTextAreaElement ||
-            target instanceof HTMLSelectElement)
+            target instanceof HTMLSelectElement ||
+            target.closest('.monaco-editor') !== null)
     );
 }
 

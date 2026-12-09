@@ -164,6 +164,23 @@ describe('keyboard MIDI mode', () => {
         expect(document.activeElement).not.toBe(input);
     });
 
+    it('turns off when the user clicks back into the editor', () => {
+        const editor = document.createElement('div');
+        editor.className = 'monaco-editor';
+        const input = document.createElement('div');
+        input.tabIndex = 0;
+        editor.append(input);
+        document.body.append(editor);
+        input.focus();
+        midi.setActive(true);
+        expect(document.activeElement).not.toBe(input);
+
+        input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        input.focus();
+        expect(midi.getState().active).toBe(false);
+        expect(document.activeElement).toBe(input);
+    });
+
     it('takes the focus off the editor when turned on', () => {
         const input = document.createElement('textarea');
         document.body.append(input);
