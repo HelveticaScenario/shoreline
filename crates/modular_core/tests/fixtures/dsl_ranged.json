@@ -1976,7 +1976,8 @@
                 "value": 5,
                 "max": 5,
                 "min": 0
-            }
+            },
+            "skipStateTransfer": true
         },
         {
             "id": "__vuSlew_lifted",
@@ -2017,7 +2018,8 @@
                         "type": "cable"
                     }
                 ]
-            }
+            },
+            "skipStateTransfer": true
         },
         {
             "id": "$left-1",
@@ -2137,7 +2139,8 @@
                 "value": 5,
                 "max": 5,
                 "min": 0
-            }
+            },
+            "skipStateTransfer": true
         },
         {
             "id": "__vuSlew_wrapped",
@@ -2178,7 +2181,8 @@
                         "type": "cable"
                     }
                 ]
-            }
+            },
+            "skipStateTransfer": true
         },
         {
             "id": "$left-2",

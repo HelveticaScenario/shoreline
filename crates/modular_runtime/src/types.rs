@@ -3580,7 +3580,8 @@ pub struct ModuleSpec {
     /// a patch swap — it starts from its own params, even if a remap pairs it
     /// with an outgoing module. Set on modules whose state must track the new
     /// patch's params exactly at the swap sample (e.g. the per-out mute gate
-    /// slew, where a carried-over open gate would leak audio while closing).
+    /// and its slew, where a carried-over open gate would leak audio while
+    /// closing).
     pub skip_state_transfer: Option<bool>,
     // #[serde(default)]
     pub params: serde_json::Value,

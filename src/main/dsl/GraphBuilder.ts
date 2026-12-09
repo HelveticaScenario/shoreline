@@ -1692,8 +1692,24 @@ export class GraphBuilder implements ChainHost {
                 tapId === undefined ? undefined : { id: tapId },
             ).items;
         };
-        const gated = (signal: ModuleOutput[], gate: Collection) =>
-            (ampFactory(signal, gate) as Collection).items;
+        // A mute gate sits at its patch's state from a swap's first sample,
+        // so every stage starts fresh: a carried-over stage glides or slews
+        // toward the new state, leaking an on-bar attack while it closes.
+        // Live M/S toggles replace only the $signal and still ramp through
+        // the slew.
+        const startFresh = (ids: string[]) => {
+            for (const id of ids) {
+                const spec = this.modules.get(id);
+                if (spec) {
+                    spec.skipStateTransfer = true;
+                }
+            }
+        };
+        const gated = (signal: ModuleOutput[], gate: Collection) => {
+            const items = (ampFactory(signal, gate) as Collection).items;
+            startFresh(items.map((item) => item.moduleId));
+            return items;
+        };
         // Each track's stage and the group it plays into, by name, and each
         // sending track's final signal.
         const stagesByLabel = new Map<
@@ -1867,16 +1883,7 @@ export class GraphBuilder implements ChainHost {
                         id: `__vuSlew_${sk}`,
                         rise: 0.002,
                     }) as Collection;
-                    // The gate must sit at this patch's mute state from a
-                    // swap's first sample — a carried-over open gate would
-                    // leak an on-bar attack while still closing. Live M/S
-                    // toggles replace only the $signal, so they still ramp
-                    // through this slew; the engine's swap declick smooths
-                    // the snap for sustained tones.
-                    const slewSpec = this.modules.get(`__vuSlew_${sk}`);
-                    if (slewSpec) {
-                        slewSpec.skipStateTransfer = true;
-                    }
+                    startFresh([`__vuMute_${sk}`, `__vuSlew_${sk}`]);
                     const outputSignals = gated(tapOutputs, smoothed);
                     const stage: MixStage = { ...levels, gate: smoothed };
                     stagesByLabel.set(group.label, {

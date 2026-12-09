@@ -334,8 +334,9 @@ describe('gate chain compilation', () => {
             { module: '__vuMute_lead', type: 'cable' },
         ]);
         // The gate must sit at this patch's mute state from a swap's first
-        // sample; carrying the old slew level across would leak audio
-        // through a still-closing gate.
+        // sample; carrying the old $signal glide or slew level across would
+        // leak audio through a still-closing gate.
+        expect(mute.skipStateTransfer).toBe(true);
         expect(slew.skipStateTransfer).toBe(true);
 
         // The gate stage is a $amp whose input cables come from the tap and
@@ -347,6 +348,25 @@ describe('gate chain compilation', () => {
         );
         expect(gates).toHaveLength(1);
         expect(JSON.stringify(gates[0].params.input)).toContain('__vuTap_lead');
+        expect(gates[0].skipStateTransfer).toBe(true);
+    });
+
+    test('every stage applying a gate starts fresh on a swap', () => {
+        // A group's gate also applies to its members' sends.
+        const patch = execPatch(
+            `fx: $bus()\ndrums: $group()\nkick$drums: $sine('c1').track({ sends: fx })`,
+        );
+        const gates = patch.modules.filter(
+            (m) =>
+                m.moduleType === '$amp' &&
+                JSON.stringify(m.params.factor ?? '').includes('__vuSlew_'),
+        );
+        const reading = (sk: string) =>
+            gates.filter((m) =>
+                JSON.stringify(m.params.factor).includes(`__vuSlew_${sk}`),
+            );
+        expect(reading('drums')).toHaveLength(2);
+        expect(gates.every((m) => m.skipStateTransfer === true)).toBe(true);
     });
 
     test('mute composes with a user gain (both stages present)', () => {
