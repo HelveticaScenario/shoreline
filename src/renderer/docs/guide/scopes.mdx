@@ -1,0 +1,53 @@
+## Scopes
+
+Add `.scope()` to a signal and an oscilloscope appears beside that line in
+the editor, so you can watch what the signal is doing:
+
+```js
+lfo: $sine('2hz').scope()
+```
+
+Scopes hold a steady timebase (`500 ms` by default, or `1 bar` for gates and
+triggers), voltage range (`[-5, 5]`, or `[0, 5]` for gates and triggers), and
+free-running `ROLL` mode so nothing jumps around on its own. Click `ROLL` /
+`TRIG` to toggle triggering, toggle `SINGLE` for single-shot capture (with `↻`
+to re-arm), and drag the amber threshold line vertically to set the trigger
+level (or pass `trigger: 1.5`, `trigger: 'single'`, or
+`trigger: ['single', 1.5]`). Pick a timebase or voltage range (with the `±` /
+`+` bipolar/unipolar toggle), or click **Auto** to snap timebase, range, and
+`TRIG` / `ROLL` mode to the current signal and write them back into code.
+Multi-lane and stereo scopes share one timebase and vertical range across every
+lane; on split scopes, pick a trigger source from the header bar (or pass
+`{ triggerSource: 'L' }` / `[1, 'R']`) to align all traces to one lane. Drag the
+bottom edge to adjust `height`.
+
+## Piano rolls
+
+Add `.pianoroll()` to a pattern or any pitch signal and a piano roll appears
+under the call, drawing the notes it plays and naming its chords. A pattern's
+roll shows what is coming as well as what has played, with the playhead in
+the middle; any other signal's roll scrolls through the bars just played.
+
+```js
+const seq = $`<c3:M7 a2:m7 d3:m9 g2:7^1>`
+chords: $saw(seq.pianoroll({ color: 'rainbow' }))
+  .lpf('c5', 1)
+  .track({ gain: 4 })
+```
+
+| Option    | Sets                                                          |
+| --------- | ------------------------------------------------------------- |
+| `color`   | `'rainbow'` gives each voice its own hue                      |
+| `range`   | the lowest and highest notes shown, such as `['c2', 'c6']`    |
+| `history` | how many bars the roll spans                                  |
+| `trace`   | draws the exact pitch over the notes, to see bends and drifts |
+| `gate`    | what starts and ends each note                                |
+
+With `trace`, a roll shows how a played or modulated pitch moves between the
+keys:
+
+```js
+lead: $sine(
+  $midiCV({ pitchBendRange: 2 }).pianoroll({ trace: true }),
+)
+```

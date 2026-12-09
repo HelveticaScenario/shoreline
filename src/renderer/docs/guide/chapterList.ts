@@ -36,8 +36,13 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
     },
     {
         id: 'controls',
-        lede: 'Sliders, buttons, MIDI, your computer keyboard and audio in to play a patch by hand, and scopes to see your signals.',
+        lede: 'Sliders, buttons, MIDI, your computer keyboard and audio in to play a patch by hand.',
         title: 'Playing live',
+    },
+    {
+        id: 'scopes',
+        lede: 'Oscilloscopes and piano rolls to see what your signals are doing.',
+        title: 'Scopes & piano rolls',
     },
     {
         id: 'mixing',
