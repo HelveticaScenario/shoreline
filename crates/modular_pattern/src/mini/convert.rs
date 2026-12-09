@@ -70,8 +70,8 @@ pub trait FromMiniAtom: Clone + Send + Sync + 'static {
         false
     }
 
-    /// This value at `velocity` (0–1). Called only when `supports_velocity`
-    /// is true.
+    /// This value at `velocity` (0–1), unless its own atom or an inner group
+    /// already gave it one. Called only when `supports_velocity` is true.
     fn with_velocity(&self, _velocity: f32) -> Self {
         self.clone()
     }
@@ -280,9 +280,10 @@ fn max_u32_leaf(ast: &MiniASTU32) -> u32 {
 /// expansions down each path; a node whose expansion pushes that running
 /// product past `MAX_EXPANSION` is rejected, as are polymeter `%` steps that
 /// are not a single number (`eval_f64` reads exactly one constant, so any
-/// other shape would be silently collapsed).
+/// other shape would be silently collapsed). `wrappers` names the
+/// `Variant(pattern, value)` nodes only that enum has.
 macro_rules! define_validate_limits {
-    ($name:ident, $ast:ident) => {
+    ($name:ident, $ast:ident $(, $wrapper:ident)*) => {
         fn $name(ast: &$ast, budget: u32) -> Result<(), ConvertError> {
             match ast {
                 $ast::Pure(_) | $ast::Rest(_) => Ok(()),
@@ -313,6 +314,7 @@ macro_rules! define_validate_limits {
                     $name(pattern, expansion)
                 }
                 $ast::Degrade(pattern, _, _) => $name(pattern, budget),
+                $($ast::$wrapper(pattern, _) => $name(pattern, budget),)*
                 $ast::Euclidean {
                     pattern,
                     pulses,
@@ -356,7 +358,7 @@ macro_rules! define_validate_limits {
     };
 }
 
-define_validate_limits!(validate_limits_main, MiniAST);
+define_validate_limits!(validate_limits_main, MiniAST, Velocity);
 define_validate_limits!(validate_limits_f64, MiniASTF64);
 define_validate_limits!(validate_limits_u32, MiniASTU32);
 define_validate_limits!(validate_limits_i32, MiniASTI32);
@@ -889,7 +891,7 @@ fn convert_i32_pattern(ast: &MiniASTI32) -> Pattern<i32> {
     }
 }
 
-/// An atom's `'` velocity as 0–1, or the error for a type that plays none.
+/// A `'` velocity as 0–1, or the error for a type that plays none.
 fn atom_velocity<T: FromMiniAtom>(velocity: Option<f64>) -> Result<Option<f32>, ConvertError> {
     match velocity {
         Some(_) if !T::supports_velocity() => Err(ConvertError::OperatorError(
@@ -1135,6 +1137,12 @@ fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertEr
             let rest =
                 T::rest_value().expect("supports_rest() returned true but rest_value() is None");
             Ok(pat.degrade_by_with_rest_seeded(1.0 - drop_probability, rest, *seed))
+        }
+
+        MiniAST::Velocity(pattern, velocity) => {
+            let velocity = atom_velocity::<T>(Some(*velocity))?;
+            let pattern = convert_inner::<T>(pattern)?;
+            Ok(pattern.fmap(move |value: &T| with_velocity(value.clone(), velocity)))
         }
 
         MiniAST::Euclidean {

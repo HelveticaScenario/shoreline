@@ -233,7 +233,7 @@ impl<'a> Parser<'a> {
                 }
                 Some(b'\'') => {
                     return Err(ParseError(
-                        "velocity goes straight after a value, before any modifier".into(),
+                        "velocity goes straight after what it marks, before any modifier".into(),
                     ));
                 }
                 Some(b'?') => {
@@ -279,11 +279,27 @@ impl<'a> Parser<'a> {
 
     fn element_base(&mut self) -> ParseResult<MiniAST> {
         self.skip_ws();
-        match self.peek() {
-            Some(b'[') => self.fast_sub(),
-            Some(b'<') => self.slow_sub(),
-            _ => self.atom(),
+        let group = match self.peek() {
+            Some(b'[') => self.fast_sub()?,
+            Some(b'<') => self.slow_sub()?,
+            _ => return self.atom(),
+        };
+        match self.velocity()? {
+            Some(velocity) => Ok(MiniAST::Velocity(Box::new(group), velocity)),
+            None => Ok(group),
         }
+    }
+
+    /// A `'` velocity straight after a value or group, if there is one.
+    fn velocity(&mut self) -> ParseResult<Option<f64>> {
+        if !self.consume(b'\'') {
+            return Ok(None);
+        }
+        let velocity = self.number()?;
+        if !(0.0..=100.0).contains(&velocity) {
+            return Err(ParseError("velocity must be between 0 and 100".into()));
+        }
+        Ok(Some(velocity))
     }
 
     fn fast_sub(&mut self) -> ParseResult<MiniAST> {
@@ -340,14 +356,8 @@ impl<'a> Parser<'a> {
     /// A value with its optional `'` velocity straight after it.
     fn value(&mut self) -> ParseResult<MiniAST> {
         let mut ast = self.bare_value()?;
-        if self.consume(b'\'') {
-            let velocity = self.number()?;
-            if !(0.0..=100.0).contains(&velocity) {
-                return Err(ParseError("velocity must be between 0 and 100".into()));
-            }
-            if let MiniAST::Pure(atom) = &mut ast {
-                atom.velocity = Some(velocity);
-            }
+        if let (Some(velocity), MiniAST::Pure(atom)) = (self.velocity()?, &mut ast) {
+            atom.velocity = Some(velocity);
         }
         Ok(ast)
     }

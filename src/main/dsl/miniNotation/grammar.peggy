@@ -53,9 +53,10 @@
   // The error for a `'` after an element's modifiers or on a group, given the
   // element so far and whether the `'` follows it directly.
   function misplacedVelocity(ast, first) {
-    if (!first) return "velocity goes straight after the value, before any modifier: c'80*2";
-    if (ast.Pure) return "a value takes one velocity";
-    return "velocity marks a single value, not a group or rest: put it on each value";
+    if (!first) return "velocity goes straight after what it marks, before any modifier: c'80*2, [c e]'80*2";
+    if (ast.Pure || ast.Velocity) return "velocity is given once";
+    if (ast.Rest) return "a rest has no velocity";
+    return "velocity marks a value, [...] or <...>";
   }
 
   // Collapse elongation markers (`_`) into the preceding sequence entry's
@@ -183,8 +184,9 @@ ElementPart
   / v:Velocity { return { kind: 'velocity', value: v, location: location() }; }
 
 ElementBase
-  = FastSub
-  / SlowSub
+  = g:(FastSub / SlowSub) velocity:Velocity? {
+      return velocity === null ? g : { Velocity: [g, velocity] };
+    }
   / Polymeter
   / Atom
 
@@ -365,9 +367,10 @@ Modifier
 Weight
   = "@" _ n:Number? { return n === null ? 2 : n; }
 
-// Velocity `'n` (0–100) is part of a value atom, like a note's octave, so it
-// comes before any modifier and touches both the value and its number:
-// `c'80*2`, never `c '80`, `c' 80` or `[c e]'80`.
+// Velocity `'n` (0–100) is part of a value atom, like a note's octave, or of a
+// `[…]` or `<…>` group, so it comes before any modifier and touches both what
+// it marks and its number: `c'80*2`, `[c e]'80*2`, never `c '80` or `c' 80`.
+// A note keeps its own atom's velocity, else its innermost group's.
 Velocity
   = "'" v:VelocityValue { return v; }
 

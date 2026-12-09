@@ -121,6 +121,10 @@ const PARITY_CASES: Array<{ label: string; input: string }> = [
     { label: 'velocity then degrade', input: "x'50?" },
     { label: 'velocity then euclidean', input: "c'80(3,8)" },
     { label: 'velocity inside a group', input: "[c'90 e]" },
+    { label: 'velocity on a fast group', input: "[c e]'50" },
+    { label: 'velocity on a slow group, then fast', input: "<c e>'50*2" },
+    { label: 'marked atom in a marked group', input: "[c'90 e]'50" },
+    { label: 'velocity on a stacked group', input: "[c,e,g]'60" },
     { label: 'decimal velocity', input: "c'62.5" },
 ];
 

@@ -300,7 +300,10 @@ impl FromMiniAtom for SeqValue {
 
     fn with_velocity(&self, velocity: f32) -> Self {
         let mut value = *self;
-        if let SeqValue::Voltage { velocity: v, .. } = &mut value {
+        if let SeqValue::Voltage {
+            velocity: v @ None, ..
+        } = &mut value
+        {
             *v = Some(velocity);
         }
         value

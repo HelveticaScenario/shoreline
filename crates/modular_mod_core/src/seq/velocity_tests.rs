@@ -1,4 +1,4 @@
-//! Mini-notation velocity (`c'80`): the notes an atom's mark reaches, and
+//! Mini-notation velocity (`c'80`, `[c e]'80`): the notes a mark reaches, and
 //! that it travels with each note through the pattern methods.
 
 use modular_pattern::Fraction;
@@ -51,6 +51,42 @@ fn marks_set_the_velocity_and_unmarked_notes_are_full() {
 #[test]
 fn a_marked_chord_plays_every_tone_at_its_velocity() {
     assert_eq!(onsets(mini("c4:M'60")), [(0, 0.6), (4, 0.6), (7, 0.6)]);
+}
+
+#[test]
+fn a_mark_on_a_group_reaches_every_note_inside() {
+    assert_eq!(
+        onsets(mini("[c4,e4,g4]'60")),
+        [(0, 0.6), (4, 0.6), (7, 0.6)]
+    );
+    assert_eq!(
+        onsets(mini("[c4 e4]'25*2")),
+        [(0, 0.25), (4, 0.25), (0, 0.25), (4, 0.25)]
+    );
+}
+
+#[test]
+fn the_innermost_mark_wins() {
+    assert_eq!(onsets(mini("[c4'90 e4]'50")), [(0, 0.9), (4, 0.5)]);
+    assert_eq!(
+        onsets(mini("[[c4 e4]'70 g4]'30")),
+        [(0, 0.7), (4, 0.7), (7, 0.3)]
+    );
+}
+
+#[test]
+fn a_marked_alternation_marks_each_cycles_note() {
+    let param = param(mini("<c4 c4'90>'30")).unwrap();
+    let velocities: Vec<f32> = (0..2)
+        .map(|cycle| {
+            let haps = param.pattern().unwrap().query_arc(
+                Fraction::from_integer(cycle),
+                Fraction::from_integer(cycle + 1),
+            );
+            haps[0].value.velocity()
+        })
+        .collect();
+    assert_eq!(velocities, [0.3, 0.9]);
 }
 
 #[test]
@@ -128,6 +164,13 @@ fn velocity_is_rejected_where_nothing_plays_it() {
         "bool_pattern": mini("x'50 x"),
     });
     assert!(param(structure).is_err());
+
+    let grouped = json!({
+        "__kind": "StructPattern",
+        "pattern": mini("c4"),
+        "bool_pattern": mini("[x x]'50"),
+    });
+    assert!(param(grouped).is_err());
 }
 
 #[test]

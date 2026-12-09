@@ -71,26 +71,47 @@ describe("velocity '", () => {
         expect(Object.keys(parseMini("c'80(3,8)"))).toEqual(['Euclidean']);
     });
 
+    test('marks a [...] or <...> group, wrapping it before its modifiers', () => {
+        const fast = parseMini("[c e]'50");
+        expect(Object.keys(fast)).toEqual(['Velocity']);
+        expect('Velocity' in fast && fast.Velocity[1]).toBe(50);
+        expect(Object.keys(parseMini("<c e>'50"))).toEqual(['Velocity']);
+        const ratchet = parseMini("[c e]'50*2");
+        expect('Fast' in ratchet && Object.keys(ratchet.Fast[0])).toEqual([
+            'Velocity',
+        ]);
+    });
+
+    test('nests: an atom inside a marked group keeps its own mark', () => {
+        const ast = parseMini("[c'90 e]'50");
+        if (!('Velocity' in ast)) throw new Error('expected a marked group');
+        const [group, velocity] = ast.Velocity;
+        expect(velocity).toBe(50);
+        expect(JSON.stringify(group)).toContain('"velocity":90');
+    });
+
     test('after a modifier or weight is an error naming where it goes', () => {
-        for (const source of ["c*2'80", "c?'80", "c@2'80"]) {
+        for (const source of ["c*2'80", "c?'80", "c@2'80", "[c e]*2'50"]) {
             expect(parseError(source).message).toContain(
-                'velocity goes straight after the value, before any modifier',
+                'velocity goes straight after what it marks, before any modifier',
             );
         }
     });
 
-    test('on a group or rest is an error', () => {
-        for (const source of ["[c e]'50", "<c e>'50", "~'50", "-'50"]) {
+    test('on a rest is an error', () => {
+        for (const source of ["~'50", "-'50"]) {
             expect(parseError(source).message).toContain(
-                'velocity marks a single value, not a group or rest',
+                'a rest has no velocity',
             );
         }
     });
 
     test('is given once', () => {
-        expect(parseError("c'80'50").message).toContain(
-            'a value takes one velocity',
-        );
+        for (const source of ["c'80'50", "[c e]'50'40"]) {
+            expect(parseError(source).message).toContain(
+                'velocity is given once',
+            );
+        }
     });
 
     test('rejects values outside 0–100 at the number', () => {
