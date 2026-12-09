@@ -36,7 +36,7 @@ describe('.kit', () => {
         ]);
     });
 
-    test('defaults to the default kit', () => {
+    test('.kit() with no symbols plays bd sd ch oh cp rs lt ht', () => {
         expect(DEFAULT_KIT).toEqual([
             'bd',
             'sd',
@@ -203,20 +203,16 @@ describe('a kit in $cycle', () => {
         expect(() => execPatch('out: $cycle($("[bd,[bd,bd]]").kit())')).toThrow(
             '`bd` starts 3 times at the same moment in `[»bd«,[»bd«,»bd«]]`; keep only one',
         );
+        expect(() =>
+            execPatch('out: $cycle($("bd").kit().struct("x, x"))'),
+        ).toThrow(
+            '`bd` starts twice at the same moment in `»bd«` and `»x«, »x«`; keep only one',
+        );
         execPatch('out: $cycle($("bd, [~ bd], ch*4, oh*3").kit())');
     });
 
-    test.each(DEFAULT_KIT)(
-        'a default hit `%s` outside a kit points at .kit()',
-        (hit) => {
-            expect(() => execPatch(`out: $("${hit}")`)).toThrow(
-                `\`${hit}\` names a kit hit: play it in a kit, with .kit()`,
-            );
-        },
-    );
-
     test('default hits outside a kit point at .kit()', () => {
-        expect(() => execPatch('out: $("bd ~ [sd ch]")')).toThrow(
+        expect(() => execPatch(`out: $("${DEFAULT_KIT.join(' ')}")`)).toThrow(
             '`bd` names a kit hit: play it in a kit, with .kit()',
         );
     });
@@ -225,5 +221,19 @@ describe('a kit in $cycle', () => {
         expect(() => execPatch('out: $("bd kick, sd bd")')).toThrow(
             "`bd` names a kit hit: play it in a kit, with .kit(['bd', 'kick', 'sd'])",
         );
+    });
+
+    test('the kit a word outside one needs covers every section', () => {
+        expect(() =>
+            execPatch('out: $cycle($arrange([1, $("bd")], [1, $("kick")]))'),
+        ).toThrow(
+            "`bd` names a kit hit: play it in a kit, with .kit(['bd', 'kick'])",
+        );
+    });
+
+    test('a word in an operand pattern is refused without a kit fix', () => {
+        expect(() =>
+            execPatch('out: $cycle($("bd").kit().struct("bd"))'),
+        ).toThrow("`bd` is a word, and only a kit's pattern plays words");
     });
 });

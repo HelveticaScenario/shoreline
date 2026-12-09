@@ -88,7 +88,7 @@ pub enum ConvertError {
     OperatorError(String),
     /// Operation requires rest support but pattern type doesn't support rests.
     RestNotSupported(String),
-    /// A word outside a kit; `convert` names the kit the whole pattern needs.
+    /// A word anywhere but a kit's pattern.
     KitWord(String),
 }
 
@@ -98,7 +98,12 @@ impl std::fmt::Display for ConvertError {
             ConvertError::InvalidAtom(msg) => write!(f, "Invalid atom: {}", msg),
             ConvertError::ListNotSupported => write!(f, "List syntax not supported for this type"),
             ConvertError::OperatorError(msg) => write!(f, "Shoreline error: {}", msg),
-            ConvertError::KitWord(word) => write!(f, "Invalid atom: `{word}` names a kit hit"),
+            ConvertError::KitWord(word) => {
+                write!(
+                    f,
+                    "Invalid atom: `{word}` is a word, and only a kit's pattern plays words"
+                )
+            }
             ConvertError::RestNotSupported(op) => write!(
                 f,
                 "'{}' requires a pattern type that supports rests. This operation is only available for note/sequence patterns.",
@@ -117,34 +122,28 @@ pub const ALTERED_OUTSIDE_SCALE_ERR: &str = "'+' or '-' straight after a number 
      lowers a scale degree, so it only works in the notes of a .scale(...) pattern; for a rest \
      after a number, put a space before the '-'";
 
-/// The error for a word outside a kit.
-pub fn kit_atom_err(word: &str) -> ConvertError {
-    ConvertError::KitWord(word.to_string())
-}
-
 /// The hits `.kit()` plays when given no symbols; `DEFAULT_KIT` in the DSL
 /// lists the same ones.
 pub const DEFAULT_KIT: [&str; 8] = ["bd", "sd", "ch", "oh", "cp", "rs", "lt", "ht"];
 
-/// The error for `word` outside a kit, pointing at the kit that plays every
-/// word in `ast`: `.kit()` when the defaults hold them all, otherwise one
-/// naming each.
-fn kit_words_err(word: &str, ast: &MiniAST) -> ConvertError {
-    let mut words = Vec::new();
-    collect_words(ast, &mut words);
+/// The error for a pattern that plays `words` (at least one) outside a kit,
+/// pointing at the kit that plays them all: `.kit()` when the defaults hold
+/// them, otherwise one naming each.
+pub fn kit_words_err(words: &[String]) -> String {
     let kit = if words.iter().all(|w| DEFAULT_KIT.contains(&w.as_str())) {
         ".kit()".to_string()
     } else {
         let quoted: Vec<String> = words.iter().map(|w| format!("'{w}'")).collect();
         format!(".kit([{}])", quoted.join(", "))
     };
-    ConvertError::InvalidAtom(format!(
-        "`{word}` names a kit hit: play it in a kit, with {kit}"
-    ))
+    format!(
+        "`{}` names a kit hit: play it in a kit, with {kit}",
+        words[0]
+    )
 }
 
-/// Every distinct word in `ast`, in source order.
-fn collect_words(ast: &MiniAST, words: &mut Vec<String>) {
+/// Every distinct word in `ast` not yet in `words`, in source order.
+pub fn collect_words(ast: &MiniAST, words: &mut Vec<String>) {
     match ast {
         MiniAST::Pure(Located {
             node: AtomValue::Word(word),
@@ -184,7 +183,7 @@ fn atom_to_f64(atom: &AtomValue, ty: &str) -> Result<f64, ConvertError> {
                 ALTERED_OUTSIDE_SCALE_ERR.to_string(),
             ));
         }
-        AtomValue::Word(word) => return Err(kit_atom_err(word)),
+        AtomValue::Word(word) => return Err(ConvertError::KitWord(word.clone())),
         _ => {}
     }
     atom.to_f64()
@@ -271,7 +270,7 @@ impl FromMiniAtom for bool {
             | AtomValue::Chord { .. }
             | AtomValue::Scale { .. }
             | AtomValue::Kit(_) => Ok(true),
-            AtomValue::Word(word) => Err(kit_atom_err(word)),
+            AtomValue::Word(word) => Err(ConvertError::KitWord(word.clone())),
             AtomValue::Altered { .. } => Err(ConvertError::InvalidAtom(
                 ALTERED_OUTSIDE_SCALE_ERR.to_string(),
             )),
@@ -302,10 +301,7 @@ impl HasRest for bool {
 /// Convert an AST to a Pattern.
 pub fn convert<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertError> {
     validate_limits_main(ast, 1)?;
-    convert_inner(ast).map_err(|err| match err {
-        ConvertError::KitWord(word) => kit_words_err(&word, ast),
-        err => err,
-    })
+    convert_inner(ast)
 }
 
 /// Upper bound on how far `!n` replicate and euclidean-step expansion may
@@ -1256,10 +1252,9 @@ mod tests {
     use crate::mini::parse_ast as parse;
 
     fn kit_err(source: &str) -> String {
-        match convert::<f64>(&parse(source).unwrap()) {
-            Err(ConvertError::InvalidAtom(msg)) => msg,
-            other => panic!("expected a kit word error, got {other:?}"),
-        }
+        let mut words = Vec::new();
+        collect_words(&parse(source).unwrap(), &mut words);
+        kit_words_err(&words)
     }
 
     #[test]

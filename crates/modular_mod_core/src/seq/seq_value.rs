@@ -17,7 +17,7 @@ use modular_pattern::{
     mini::{
         FromMiniAtom, MiniAST,
         ast::AtomValue,
-        convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest, kit_atom_err},
+        convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest, collect_words, kit_words_err},
     },
 };
 use modular_runtime::{Patch, types::Connect};
@@ -260,7 +260,7 @@ impl FromMiniAtom for SeqValue {
                 velocity: None,
                 lane: Some(*lane),
             }),
-            AtomValue::Word(word) => Err(kit_atom_err(word)),
+            AtomValue::Word(word) => Err(ConvertError::KitWord(word.clone())),
         }
     }
 
@@ -767,9 +767,9 @@ impl Default for SeqPatternSource {
 }
 
 impl SeqPatternSource {
-    /// How many lanes the kit this pattern plays has; none unless it is a
-    /// kit. An arrangement is a kit when its first section is: `$arrange`
-    /// gives every section of a kit arrangement the same symbols.
+    /// The symbols of the kit this pattern plays; none unless it is a kit.
+    /// An arrangement is a kit when its first section is: `$arrange` gives
+    /// every section of a kit arrangement the same symbols.
     pub fn kit_symbols(&self) -> Option<&[String]> {
         match self {
             SeqPatternSource::Kit(p) => Some(&p.symbols),
@@ -782,6 +782,26 @@ impl SeqPatternSource {
             SeqPatternSource::Scale(_)
             | SeqPatternSource::Trans(_)
             | SeqPatternSource::Single(_) => None,
+        }
+    }
+
+    /// Every distinct word the pattern plays as a value, in source order;
+    /// none from a kit, which plays its words. Operand patterns (`.struct`,
+    /// `.fast` factors) are skipped, since no kit plays them, and so are
+    /// `.scale` and `.trans`, which a kit refuses.
+    fn collect_value_words(&self, words: &mut Vec<String>) {
+        match self {
+            SeqPatternSource::Single(p) => collect_words(&p.ast, words),
+            SeqPatternSource::Fast(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Slow(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Struct(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Beat(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Glide(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Arrange(p) => p
+                .sections
+                .iter()
+                .for_each(|section| section.pattern.collect_value_words(words)),
+            SeqPatternSource::Kit(_) | SeqPatternSource::Scale(_) | SeqPatternSource::Trans(_) => {}
         }
     }
 }
@@ -873,6 +893,11 @@ impl SeqPatternParam {
     /// `pattern.0`, `pattern.1`, …, as the TS factory registers their spans.
     pub fn from_source(source: SeqPatternSource) -> Result<Self, String> {
         let is_multi_source = !matches!(source, SeqPatternSource::Single(_));
+        let mut words = Vec::new();
+        source.collect_value_words(&mut words);
+        if !words.is_empty() {
+            return Err(kit_words_err(&words));
+        }
         let kit_symbols = source.kit_symbols().map(Arc::from);
         let (pattern, per_source) = super::lower::lower_source(source)?;
         Ok(Self {
@@ -893,45 +918,46 @@ impl SeqPatternParam {
     pub(crate) fn stacked_kit_hit_err(&self) -> Option<String> {
         let symbols = self.kit_symbols.as_deref()?;
         for cycle in self.cached_haps.iter() {
-            // Sorted by onset, so one lane's hits at one instant sit together
-            // in its run of onsets.
-            let onsets =
-                |lane: usize| {
-                    cycle.haps.iter().enumerate().filter(move |(_, hap)| {
-                        hap.has_onset && hap.value.lane() == Some(lane as u32)
-                    })
-                };
-            for (lane, symbol) in symbols.iter().enumerate() {
-                let mut hits = onsets(lane).peekable();
-                while let Some((first, hap)) = hits.next() {
-                    let mut stacked = vec![first];
-                    while let Some(&(index, _)) = hits
-                        .peek()
-                        .filter(|(_, next)| next.whole_begin == hap.whole_begin)
-                    {
-                        stacked.push(index);
-                        hits.next();
-                    }
-                    if stacked.len() > 1 {
-                        let times = match stacked.len() {
-                            2 => "twice".to_string(),
-                            n => format!("{n} times"),
-                        };
-                        let marked = self.mark_atoms(cycle, &stacked, symbol);
-                        return Some(format!(
-                            "`{symbol}` starts {times} at the same moment in {marked}; keep only one"
-                        ));
-                    }
-                }
-            }
+            let mut onsets: Vec<(u32, f64, usize)> = cycle
+                .haps
+                .iter()
+                .enumerate()
+                .filter(|(_, hap)| hap.has_onset)
+                .filter_map(|(index, hap)| Some((hap.value.lane()?, hap.whole_begin, index)))
+                .collect();
+            onsets.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let Some(run) = onsets
+                .chunk_by(|a, b| a.0 == b.0 && a.1 == b.1)
+                .find(|run| run.len() > 1)
+            else {
+                continue;
+            };
+            let symbol = &symbols[run[0].0 as usize];
+            let stacked: Vec<usize> = run.iter().map(|&(.., index)| index).collect();
+            let times = if run.len() == 2 {
+                "twice".to_string()
+            } else {
+                format!("{} times", run.len())
+            };
+            let marked = self.mark_atoms(cycle, &stacked, symbol);
+            let place = if marked.is_empty() {
+                String::new()
+            } else {
+                format!(" in {marked}")
+            };
+            return Some(format!(
+                "`{symbol}` starts {times} at the same moment{place}; keep only one"
+            ));
         }
         None
     }
 
-    /// Each source the haps at `indices` play `symbol` from, quoted with
-    /// those atoms marked `»symbol«`.
+    /// Each source the haps at `indices` play from, quoted with their
+    /// `symbol` atoms marked `»symbol«`. When fewer atoms than haps are
+    /// marked, an operand such as `.struct("x, x")` stacks them, so its
+    /// atoms are marked too.
     fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
-        let mut marks: Vec<(usize, usize, usize)> = indices
+        let mut spans: Vec<(usize, usize, usize)> = indices
             .iter()
             .flat_map(|&index| {
                 let hap = &cycle.haps[index];
@@ -948,18 +974,37 @@ impl SeqPatternParam {
             .filter(|&(source, start, end)| {
                 self.per_source
                     .get(source)
-                    .and_then(|meta| meta.source.get(start..end))
-                    == Some(symbol)
+                    .is_some_and(|meta| meta.source.get(start..end).is_some())
             })
             .collect();
-        marks.sort_unstable();
-        marks.dedup();
-        let mut quoted = Vec::new();
-        for group in marks.chunk_by(|a, b| a.0 == b.0) {
+        spans.sort_unstable();
+        spans.dedup();
+        let is_symbol = |&(source, start, end): &(usize, usize, usize)| {
+            &self.per_source[source].source[start..end] == symbol
+        };
+        let symbol_marks = spans.iter().filter(|span| is_symbol(span)).count();
+        if symbol_marks >= indices.len() {
+            spans.retain(is_symbol);
+        } else {
+            let symbol_sources: Vec<usize> = spans
+                .iter()
+                .filter(|span| is_symbol(span))
+                .map(|span| span.0)
+                .collect();
+            spans.retain(|span| is_symbol(span) || !symbol_sources.contains(&span.0));
+        }
+        let mut out = String::new();
+        for group in spans.chunk_by(|a, b| a.0 == b.0) {
+            if !out.is_empty() {
+                out.push_str(" and ");
+            }
             let text = &self.per_source[group[0].0].source;
-            let mut out = String::from("`");
+            out.push('`');
             let mut at = 0;
             for &(_, start, end) in group {
+                if start < at {
+                    continue;
+                }
                 out.push_str(&text[at..start]);
                 out.push('»');
                 out.push_str(&text[start..end]);
@@ -968,9 +1013,8 @@ impl SeqPatternParam {
             }
             out.push_str(&text[at..]);
             out.push('`');
-            quoted.push(out);
         }
-        quoted.join(" and ")
+        out
     }
 
     /// Get the parsed pattern.

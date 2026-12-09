@@ -157,7 +157,9 @@ impl mini::FromMiniAtom for SemitoneValue {
                 ));
             }
             AtomValue::Truthy => 0.0,
-            AtomValue::Word(word) => return Err(mini::convert::kit_atom_err(word)),
+            AtomValue::Word(word) => {
+                return Err(mini::convert::ConvertError::KitWord(word.clone()));
+            }
             AtomValue::Kit(_) => {
                 return Err(ConvertError::InvalidAtom(
                     mini::convert::KIT_HIT_NO_PITCH_ERR.into(),

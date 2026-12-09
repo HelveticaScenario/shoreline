@@ -36,7 +36,7 @@ impl crate::mini::convert::FromMiniAtom for IntervalValue {
                 "a scale pattern reads its atoms as scale-degree integers, so note names, chords and scales are not allowed under .scale(...)".into(),
             )),
             AtomValue::Truthy => (0.0, 0),
-            AtomValue::Word(word) => return Err(crate::mini::convert::kit_atom_err(word)),
+            AtomValue::Word(word) => return Err(crate::mini::convert::ConvertError::KitWord(word.clone())),
             AtomValue::Kit(_) => {
                 return Err(ConvertError::InvalidAtom(
                     crate::mini::convert::KIT_HIT_NO_PITCH_ERR.into(),
