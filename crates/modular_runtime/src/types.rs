@@ -3579,9 +3579,8 @@ pub struct ModuleSpec {
     /// When true, this module never inherits a predecessor's runtime state on
     /// a patch swap — it starts from its own params, even if a remap pairs it
     /// with an outgoing module. Set on modules whose state must track the new
-    /// patch's params exactly at the swap sample (e.g. the per-out mute gate
-    /// and its slew, where a carried-over open gate would leak audio while
-    /// closing).
+    /// patch's params exactly at the swap sample (e.g. a track's mute
+    /// `$signal`, which would otherwise glide and switch its gate late).
     pub skip_state_transfer: Option<bool>,
     // #[serde(default)]
     pub params: serde_json::Value,
@@ -3989,6 +3988,10 @@ pub enum Message {
     MidiPolyPressure(MidiPolyPressure),
     /// MIDI panic - all notes off
     MidiPanic,
+    /// A queued patch update closes this track gate after this many more
+    /// samples of the playing patch, so it fades out to land shut on the swap.
+    /// Sent by the engine to that gate alone, never broadcast.
+    CloseGate(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -4002,6 +4005,7 @@ pub enum MessageTag {
     MidiChannelPressure,
     MidiPolyPressure,
     MidiPanic,
+    CloseGate,
 }
 
 impl Message {
@@ -4017,6 +4021,7 @@ impl Message {
             Self::MidiChannelPressure(..) => MessageTag::MidiChannelPressure,
             Self::MidiPolyPressure(..) => MessageTag::MidiPolyPressure,
             Self::MidiPanic => MessageTag::MidiPanic,
+            Self::CloseGate(..) => MessageTag::CloseGate,
         }
     }
 }

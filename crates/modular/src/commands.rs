@@ -62,6 +62,11 @@ pub(crate) struct PatchUpdate {
     /// ID remappings (applied before inserts/deletes)
     pub transfer_sources: HashMap<String, Option<String>>,
 
+    /// Ids of the track gates this update closes. While it waits for a bar or
+    /// beat, the playing patch's gates under these ids (or their remap
+    /// sources) fade so they land shut on the swap.
+    pub closing_gates: Vec<String>,
+
     /// The complete next scope membership (buffers and multi-lane groups),
     /// built on the main thread with a fresh or pooled buffer per key. At apply
     /// time the audio thread moves each carried-over key's live buffer into

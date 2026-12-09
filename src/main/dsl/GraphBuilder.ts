@@ -1647,9 +1647,8 @@ export class GraphBuilder implements ChainHost {
         const monoFactory = this.getFactory('$mono');
         const leftFactory = this.getFactory('$left');
         const rightFactory = this.getFactory('$right');
-        const ampFactory = this.getFactory('$amp');
         const gainFactory = this.getFactory('$gain');
-        const slewFactory = this.getFactory('$slew');
+        const trackGateFactory = this.getFactory('_trackGate');
         const smoothControlFactory = this.getFactory('_smoothControl');
 
         // VU meter entries, one per out group, collected in compile order and
@@ -1692,24 +1691,8 @@ export class GraphBuilder implements ChainHost {
                 tapId === undefined ? undefined : { id: tapId },
             ).items;
         };
-        // A mute gate sits at its patch's state from a swap's first sample,
-        // so every stage starts fresh: a carried-over stage glides or slews
-        // toward the new state, leaking an on-bar attack while it closes.
-        // Live M/S toggles replace only the $signal and still ramp through
-        // the slew.
-        const startFresh = (ids: string[]) => {
-            for (const id of ids) {
-                const spec = this.modules.get(id);
-                if (spec) {
-                    spec.skipStateTransfer = true;
-                }
-            }
-        };
-        const gated = (signal: ModuleOutput[], gate: Collection) => {
-            const items = (ampFactory(signal, gate) as Collection).items;
-            startFresh(items.map((item) => item.moduleId));
-            return items;
-        };
+        const gated = (signal: ModuleOutput[], gate: Collection) =>
+            (trackGateFactory(signal, gate) as Collection).items;
         // Each track's stage and the group it plays into, by name, and each
         // sending track's final signal.
         const stagesByLabel = new Map<
@@ -1869,23 +1852,23 @@ export class GraphBuilder implements ChainHost {
                         tapId,
                     });
 
-                    // Mute/solo gate stage. The gate $signal holds 5 (unity
-                    // for `$amp`) or 0 (silence); the VU panel
-                    // flips it live via the single-module update path, and the
-                    // $slew declicks the 5 V swing over ~10 ms.
+                    // Mute/solo gate stage. The gate $signal holds 5 (open) or
+                    // 0 (muted), and the VU panel flips it live via the
+                    // single-module update path; the _trackGate switches at a
+                    // zero crossing of the track's audio. The $signal starts
+                    // fresh on a swap: carried over, it would glide to its
+                    // new state, and the gate would switch late.
                     const gate = gates.get(group.label) ? 5 : 0;
                     const muteSig = signalFactory(gate, {
                         ...GATE_RANGE,
                         id: `__vuMute_${sk}`,
                     }) as Collection;
-                    const smoothed = slewFactory(muteSig, {
-                        fall: 0.002,
-                        id: `__vuSlew_${sk}`,
-                        rise: 0.002,
-                    }) as Collection;
-                    startFresh([`__vuMute_${sk}`, `__vuSlew_${sk}`]);
-                    const outputSignals = gated(tapOutputs, smoothed);
-                    const stage: MixStage = { ...levels, gate: smoothed };
+                    const muteSpec = this.modules.get(`__vuMute_${sk}`);
+                    if (muteSpec) {
+                        muteSpec.skipStateTransfer = true;
+                    }
+                    const outputSignals = gated(tapOutputs, muteSig);
+                    const stage: MixStage = { ...levels, gate: muteSig };
                     stagesByLabel.set(group.label, {
                         group: group.group,
                         stage,

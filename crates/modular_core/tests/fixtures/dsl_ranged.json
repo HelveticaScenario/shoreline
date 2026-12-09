@@ -1980,27 +1980,9 @@
             "skipStateTransfer": true
         },
         {
-            "id": "__vuSlew_lifted",
-            "idIsExplicit": true,
-            "moduleType": "$slew",
-            "params": {
-                "input": [
-                    {
-                        "lane": 0,
-                        "module": "__vuMute_lifted",
-                        "port": "output",
-                        "type": "cable"
-                    }
-                ],
-                "fall": 0.002,
-                "rise": 0.002
-            },
-            "skipStateTransfer": true
-        },
-        {
-            "id": "$amp-2",
+            "id": "_trackGate-1",
             "idIsExplicit": false,
-            "moduleType": "$amp",
+            "moduleType": "_trackGate",
             "params": {
                 "input": [
                     {
@@ -2010,16 +1992,15 @@
                         "type": "cable"
                     }
                 ],
-                "factor": [
+                "gate": [
                     {
                         "lane": 0,
-                        "module": "__vuSlew_lifted",
+                        "module": "__vuMute_lifted",
                         "port": "output",
                         "type": "cable"
                     }
                 ]
-            },
-            "skipStateTransfer": true
+            }
         },
         {
             "id": "$left-1",
@@ -2029,7 +2010,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-2",
+                        "module": "_trackGate-1",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2044,7 +2025,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-2",
+                        "module": "_trackGate-1",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2143,27 +2124,9 @@
             "skipStateTransfer": true
         },
         {
-            "id": "__vuSlew_wrapped",
-            "idIsExplicit": true,
-            "moduleType": "$slew",
-            "params": {
-                "input": [
-                    {
-                        "lane": 0,
-                        "module": "__vuMute_wrapped",
-                        "port": "output",
-                        "type": "cable"
-                    }
-                ],
-                "fall": 0.002,
-                "rise": 0.002
-            },
-            "skipStateTransfer": true
-        },
-        {
-            "id": "$amp-3",
+            "id": "_trackGate-2",
             "idIsExplicit": false,
-            "moduleType": "$amp",
+            "moduleType": "_trackGate",
             "params": {
                 "input": [
                     {
@@ -2173,16 +2136,15 @@
                         "type": "cable"
                     }
                 ],
-                "factor": [
+                "gate": [
                     {
                         "lane": 0,
-                        "module": "__vuSlew_wrapped",
+                        "module": "__vuMute_wrapped",
                         "port": "output",
                         "type": "cable"
                     }
                 ]
-            },
-            "skipStateTransfer": true
+            }
         },
         {
             "id": "$left-2",
@@ -2192,7 +2154,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-3",
+                        "module": "_trackGate-2",
                         "port": "output",
                         "type": "cable"
                     }
@@ -2207,7 +2169,7 @@
                 "input": [
                     {
                         "lane": 0,
-                        "module": "$amp-3",
+                        "module": "_trackGate-2",
                         "port": "output",
                         "type": "cable"
                     }
