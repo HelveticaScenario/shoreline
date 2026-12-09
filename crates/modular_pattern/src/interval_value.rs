@@ -82,10 +82,7 @@ impl crate::mini::convert::FromMiniAtom for IntervalValue {
 
     fn with_velocity(&self, velocity: f32) -> Self {
         let mut value = self.clone();
-        if let IntervalValue::Degree {
-            velocity: v @ None, ..
-        } = &mut value
-        {
+        if let IntervalValue::Degree { velocity: v, .. } = &mut value {
             *v = Some(velocity);
         }
         value

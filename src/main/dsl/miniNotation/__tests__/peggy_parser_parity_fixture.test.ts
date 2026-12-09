@@ -115,10 +115,12 @@ const PARITY_CASES: Array<{ label: string; input: string }> = [
     { label: 'truthy in slow subsequence', input: '<x ~>' },
     { label: 'truthy with fast modifier', input: 'x*2' },
     { label: 'velocity on a note', input: "c3'80 e3" },
-    { label: 'velocity on a group, inner mark nested', input: "[c3'90 e3]'50" },
+    { label: 'velocity on a chord', input: "c3:M7'60" },
+    { label: 'velocity on a number', input: "2'37" },
     { label: 'velocity then fast', input: "c'80*2" },
-    { label: 'fast then velocity', input: "c*2'80" },
     { label: 'velocity then degrade', input: "x'50?" },
+    { label: 'velocity then euclidean', input: "c'80(3,8)" },
+    { label: 'velocity inside a group', input: "[c'90 e]" },
     { label: 'decimal velocity', input: "c'62.5" },
 ];
 

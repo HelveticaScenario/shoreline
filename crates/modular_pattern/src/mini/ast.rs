@@ -32,6 +32,30 @@ impl<T> Located<T> {
     }
 }
 
+/// A value atom, its place in the pattern's text, and its `'` velocity.
+///
+/// Serialized as `{ "node": ..., "span": {...}, "velocity"?: n }`, the TS
+/// `Atom` shape. `span` covers the value without its velocity, so the
+/// playing-note highlight stays on the value.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Atom {
+    pub node: AtomValue,
+    pub span: SourceSpan,
+    /// 0–100; an atom without one plays at full velocity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub velocity: Option<f64>,
+}
+
+impl Atom {
+    pub fn new(node: AtomValue, start: usize, end: usize) -> Self {
+        Self {
+            node,
+            span: SourceSpan::new(start, end),
+            velocity: None,
+        }
+    }
+}
+
 /// AST for signed integer patterns (used for euclidean rotation).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum MiniASTI32 {
@@ -205,7 +229,7 @@ pub enum MiniASTF64 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum MiniAST {
     /// A single value atom.
-    Pure(Located<AtomValue>),
+    Pure(Atom),
 
     /// Rest/silence.
     Rest(SourceSpan),
@@ -245,10 +269,6 @@ pub enum MiniAST {
 
     /// Degrade: pattern ? prob (randomly drop with probability).
     Degrade(Box<MiniAST>, Option<f64>, u64),
-
-    /// Velocity: pattern ' v, with `v` in 0–100. A note keeps the velocity of
-    /// its innermost mark.
-    Velocity(Box<MiniAST>, f64),
 
     /// Euclidean rhythm: pattern(pulses, steps, rotation?).
     Euclidean {
@@ -376,7 +396,7 @@ pub(crate) mod test_builders {
     //! programmatically. These replace the Pest parser in existing Rust
     //! tests — see `pattern_system::mini::tests` / convert tests.
 
-    use super::{AtomValue, Located, MiniAST, MiniASTU32};
+    use super::{Atom, AtomValue, Located, MiniAST, MiniASTU32};
     use crate::SourceSpan;
 
     pub(crate) fn span(start: usize, end: usize) -> SourceSpan {
@@ -384,11 +404,11 @@ pub(crate) mod test_builders {
     }
 
     pub(crate) fn pure_number(n: f64, start: usize, end: usize) -> MiniAST {
-        MiniAST::Pure(Located::new(AtomValue::Number(n), start, end))
+        MiniAST::Pure(Atom::new(AtomValue::Number(n), start, end))
     }
 
     pub(crate) fn pure_note(letter: char, octave: i32, start: usize, end: usize) -> MiniAST {
-        MiniAST::Pure(Located::new(
+        MiniAST::Pure(Atom::new(
             AtomValue::Note {
                 letter: letter.to_ascii_lowercase(),
                 accidental: None,
@@ -464,7 +484,7 @@ fn collect_leaf_spans_recursive(ast: &MiniAST, spans: &mut Vec<(usize, usize)>) 
         MiniAST::Replicate(pattern, _count) => {
             collect_leaf_spans_recursive(pattern, spans);
         }
-        MiniAST::Degrade(pattern, _, _) | MiniAST::Velocity(pattern, _) => {
+        MiniAST::Degrade(pattern, _prob, _) => {
             collect_leaf_spans_recursive(pattern, spans);
         }
         MiniAST::Euclidean {
@@ -836,7 +856,7 @@ pub(crate) fn assign_seeds(ast: &mut MiniAST, counter: &mut u64) {
         MiniAST::Slow(pattern, _factor) => {
             assign_seeds(pattern, counter);
         }
-        MiniAST::Replicate(pattern, _) | MiniAST::Velocity(pattern, _) => {
+        MiniAST::Replicate(pattern, _) => {
             assign_seeds(pattern, counter);
         }
         MiniAST::Degrade(pattern, _, seed) => {

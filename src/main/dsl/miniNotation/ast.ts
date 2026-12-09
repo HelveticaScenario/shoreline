@@ -75,9 +75,18 @@ export type AtomValue =
      */
     | { Altered: { value: number; semitones: number } };
 
+/**
+ * A value atom. `span` covers the value without its velocity, so the
+ * playing-note highlight stays on the value.
+ */
+export interface Atom extends Located<AtomValue> {
+    /** The `'` velocity, 0–100; absent plays at full velocity. */
+    velocity?: number;
+}
+
 /** Top-level AST node. */
 export type MiniAST =
-    | { Pure: Located<AtomValue> }
+    | { Pure: Atom }
     | { Rest: SourceSpan }
     | { List: Located<MiniAST[]> }
     | { Sequence: Array<[MiniAST, number | null]> }
@@ -89,8 +98,6 @@ export type MiniAST =
     | { Slow: [MiniAST, MiniASTF64] }
     | { Replicate: [MiniAST, number] }
     | { Degrade: [MiniAST, number | null, number] }
-    /** `'n`: velocity 0–100 for every note inside not marked nearer. */
-    | { Velocity: [MiniAST, number] }
     | {
           Euclidean: {
               pattern: MiniAST;

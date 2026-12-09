@@ -50,6 +50,14 @@
     return ast;
   }
 
+  // The error for a `'` after an element's modifiers or on a group, given the
+  // element so far and whether the `'` follows it directly.
+  function misplacedVelocity(ast, first) {
+    if (!first) return "velocity goes straight after the value, before any modifier: c'80*2";
+    if (ast.Pure) return "a value takes one velocity";
+    return "velocity marks a single value, not a group or rest: put it on each value";
+  }
+
   // Collapse elongation markers (`_`) into the preceding sequence entry's
   // weight. Entries are tagged `{kind:'element', entry:[ast, weight]}` or
   // `{kind:'elongation'}`. Returns a plain `[ast, weight]` array suitable for
@@ -154,7 +162,7 @@ ElementWithWeight
           // Last-wins if duplicated (matches Rust's single-slot behaviour).
           weight = part.value;
         } else if (part.kind === 'velocity') {
-          ast = { Velocity: [ast, part.value] };
+          error(misplacedVelocity(ast, part === parts[0]), part.location);
         } else {
           ast = part.apply(ast, ctx);
         }
@@ -162,6 +170,8 @@ ElementWithWeight
       return [ast, weight];
     }
 
+// A `'` here never parses: a value's velocity is part of its atom, so this
+// alternative only reports where it goes.
 // Leading `_` mirrors pest's implicit WHITESPACE between an element_base and
 // its modifier chain (and between successive modifiers). The repetition that
 // drives this rule backtracks a failed attempt, so whitespace is only
@@ -229,7 +239,10 @@ SlowSub
 // up at the ChoiceExpr level so it can alternate whole sequences.
 Atom
   = Rest
-  / Value
+  / v:Value velocity:Velocity? {
+      if (velocity !== null) v.Pure.velocity = velocity;
+      return v;
+    }
 
 // A bare `-` is a rest only when it does not begin a number (`-5`, `-.5`).
 Rest
@@ -352,9 +365,9 @@ Modifier
 Weight
   = "@" _ n:Number? { return n === null ? 2 : n; }
 
-// Velocity `'n` (0–100) scales the notes it follows; the innermost mark wins.
-// Both sides of the `'` are adjacent: `c'80`, never `c '80` or `c' 80`. It is
-// not a `Modifier`, because only values `$cycle` plays carry a velocity.
+// Velocity `'n` (0–100) is part of a value atom, like a note's octave, so it
+// comes before any modifier and touches both the value and its number:
+// `c'80*2`, never `c '80`, `c' 80` or `[c e]'80`.
 Velocity
   = "'" v:VelocityValue { return v; }
 

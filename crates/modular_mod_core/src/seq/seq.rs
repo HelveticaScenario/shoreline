@@ -327,21 +327,35 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                     ],
                     &["`Nhz`", "a frequency", "`440hz`"],
                     &[
+                        "value`'n`",
+                        "that value at velocity n out of 100, scaling the groove's on the `velocity` output; unmarked values play at 100. It goes before any modifier. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
+                        "`c4'80 e4 g4'40*2`",
+                    ],
+                    &[
                         "`~` or `-`",
                         "a rest: the gate drops and the pitch holds",
                         "`c4 ~ e4 ~`",
                     ],
                 ],
             }),
-            examples: &[DocExample {
-                title: "Plucked bass line",
-                code: r#"
-                    melody: $saw(seq := $`c2 ~ eb2 g2 ~ c3 bb2 g2`).lpf(
-                      $perc(seq, { decay: 0.2 }).range('c3', 'c6'),
-                      2,
-                    )
-                "#,
-            }],
+            examples: &[
+                DocExample {
+                    title: "Plucked bass line",
+                    code: r#"
+                        melody: $saw(seq := $`c2 ~ eb2 g2 ~ c3 bb2 g2`).lpf(
+                          $perc(seq, { decay: 0.2 }).range('c3', 'c6'),
+                          2,
+                        )
+                    "#,
+                },
+                DocExample {
+                    title: "Accented arpeggio",
+                    code: r#"
+                        const mel = $`c3'100 e3'40 g3'70 e3'40`
+                        melody: $saw(mel).amp(mel._velocity)
+                    "#,
+                },
+            ],
         },
         DocSection {
             title: "Grouping",
@@ -491,8 +505,8 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
         DocSection {
             title: "Modifiers",
             body: "Modifiers attach to an element with no space between and chain in any \
-                   order. Their numbers can be patterns too, except a velocity's: `c4*<2 3>` \
-                   alternates doubling and tripling.",
+                   order. Their numbers can be patterns too: `c4*<2 3>` alternates doubling \
+                   and tripling.",
             table: Some(DocTable {
                 columns: &["Modifier", "Does", "Example"],
                 rows: &[
@@ -527,30 +541,16 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                         "k evenly spread hits over n steps, rotated by r",
                         "`c2(3,8)`",
                     ],
-                    &[
-                        "`'n`",
-                        "plays the element at velocity n out of 100, scaling the groove's on the `velocity` output; the nearest mark wins. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
-                        "`c4'80 [e4 g4]'40`",
-                    ],
                 ],
             }),
-            examples: &[
-                DocExample {
-                    title: "Euclidean rhythm",
-                    code: r#"
-                        melody: $pulse(seq := $`c2(3,8) [g2 c3](5,8,2)`)
-                          .lpf('c5', 2)
-                          .amp($adsr(seq))
-                    "#,
-                },
-                DocExample {
-                    title: "Accented arpeggio",
-                    code: r#"
-                        const mel = $`c3'100 e3'40 g3'70 e3'40`
-                        melody: $saw(mel).amp(mel._velocity)
-                    "#,
-                },
-            ],
+            examples: &[DocExample {
+                title: "Euclidean rhythm",
+                code: r#"
+                    melody: $pulse(seq := $`c2(3,8) [g2 c3](5,8,2)`)
+                      .lpf('c5', 2)
+                      .amp($adsr(seq))
+                "#,
+            }],
         },
     ],
     examples: &[DocExample {

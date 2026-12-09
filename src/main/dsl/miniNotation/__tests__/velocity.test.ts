@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
-import { MiniParseError, parseMini } from '../parser';
 import { collectLeafSpans } from '../collectLeafSpans';
+import { MiniParseError, parseMini } from '../parser';
 
 function parseError(source: string): MiniParseError {
     try {
@@ -13,43 +13,84 @@ function parseError(source: string): MiniParseError {
     throw new Error(`expected ${source} not to parse`);
 }
 
+function velocityOf(source: string): number | undefined {
+    const ast = parseMini(source);
+    if (!('Pure' in ast)) throw new Error(`${source} is not a single atom`);
+    return ast.Pure.velocity;
+}
+
 describe("velocity '", () => {
-    test('wraps the element it follows', () => {
+    test('is part of the atom, beside its value and span', () => {
         expect(parseMini("c'80")).toEqual({
-            Velocity: [
-                {
-                    Pure: {
-                        node: {
-                            Note: {
-                                letter: 'c',
-                                accidental: null,
-                                octave: null,
-                            },
-                        },
-                        span: { start: 0, end: 1 },
-                    },
-                },
-                80,
-            ],
+            Pure: {
+                node: { Note: { letter: 'c', accidental: null, octave: null } },
+                span: { start: 0, end: 1 },
+                velocity: 80,
+            },
         });
     });
 
-    test('marks groups, and nests inside an outer mark', () => {
-        const ast = parseMini("[c3'90 e3]'50");
-        expect('Velocity' in ast && ast.Velocity[1]).toBe(50);
-        expect(JSON.stringify(ast)).toContain('"Velocity":[{"Pure"');
+    test('is absent on an unmarked atom', () => {
+        expect(parseMini('c')).toEqual({
+            Pure: {
+                node: { Note: { letter: 'c', accidental: null, octave: null } },
+                span: { start: 0, end: 1 },
+            },
+        });
     });
 
-    test('sits in the modifier chain in the order written', () => {
-        expect(Object.keys(parseMini("c'80*2"))).toEqual(['Fast']);
-        expect(Object.keys(parseMini("c*2'80"))).toEqual(['Velocity']);
-        expect(Object.keys(parseMini("x'50?"))).toEqual(['Degrade']);
-    });
-
-    test('takes decimals and the ends of the range', () => {
-        for (const source of ["c'0", "c'37", "c'100", "c'62.5", "c'.5"]) {
-            expect(() => parseMini(source)).not.toThrow();
+    test('marks every kind of value atom', () => {
+        for (const source of [
+            "c3'60",
+            "c3:M7'60",
+            "d(dorian)'60",
+            "440hz'60",
+            "2'60",
+            "2+'60",
+            "x'60",
+        ]) {
+            expect(velocityOf(source)).toBe(60);
         }
+    });
+
+    test('takes any number from 0 to 100, decimals included', () => {
+        for (const [source, velocity] of [
+            ["c'0", 0],
+            ["c'37", 37],
+            ["c'62.5", 62.5],
+            ["c'.5", 0.5],
+            ["c'100", 100],
+        ] as const) {
+            expect(velocityOf(source)).toBe(velocity);
+        }
+    });
+
+    test('comes before the modifiers, which then apply to the marked atom', () => {
+        expect(Object.keys(parseMini("c'80*2"))).toEqual(['Fast']);
+        expect(Object.keys(parseMini("x'50?"))).toEqual(['Degrade']);
+        expect(Object.keys(parseMini("c'80(3,8)"))).toEqual(['Euclidean']);
+    });
+
+    test('after a modifier or weight is an error naming where it goes', () => {
+        for (const source of ["c*2'80", "c?'80", "c@2'80"]) {
+            expect(parseError(source).message).toContain(
+                'velocity goes straight after the value, before any modifier',
+            );
+        }
+    });
+
+    test('on a group or rest is an error', () => {
+        for (const source of ["[c e]'50", "<c e>'50", "~'50", "-'50"]) {
+            expect(parseError(source).message).toContain(
+                'velocity marks a single value, not a group or rest',
+            );
+        }
+    });
+
+    test('is given once', () => {
+        expect(parseError("c'80'50").message).toContain(
+            'a value takes one velocity',
+        );
     });
 
     test('rejects values outside 0–100 at the number', () => {
@@ -74,7 +115,7 @@ describe("velocity '", () => {
         }
     });
 
-    test('leaves the highlighted span on the atom', () => {
+    test('leaves the highlighted span on the value', () => {
         expect(collectLeafSpans(parseMini("c3'80 e3"))).toEqual([
             [0, 2],
             [6, 8],

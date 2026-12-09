@@ -1,5 +1,5 @@
-//! Mini-notation velocity (`'`): which notes it marks, and that it travels
-//! with each note through the pattern methods.
+//! Mini-notation velocity (`c'80`): the notes an atom's mark reaches, and
+//! that it travels with each note through the pattern methods.
 
 use modular_pattern::Fraction;
 use serde_json::{Value, json};
@@ -49,23 +49,14 @@ fn marks_set_the_velocity_and_unmarked_notes_are_full() {
 }
 
 #[test]
-fn a_mark_on_a_group_reaches_every_note_inside() {
-    assert_eq!(
-        onsets(mini("[c4,e4,g4]'60")),
-        [(0, 0.6), (4, 0.6), (7, 0.6)]
-    );
+fn a_marked_chord_plays_every_tone_at_its_velocity() {
+    assert_eq!(onsets(mini("c4:M'60")), [(0, 0.6), (4, 0.6), (7, 0.6)]);
 }
 
 #[test]
-fn the_innermost_mark_wins() {
-    assert_eq!(onsets(mini("[c4'90 e4]'50")), [(0, 0.9), (4, 0.5)]);
-}
-
-#[test]
-fn the_mark_and_other_modifiers_apply_in_either_order() {
-    let expected = [(0, 0.8), (0, 0.8)];
-    assert_eq!(onsets(mini("c4'80*2")), expected);
-    assert_eq!(onsets(mini("c4*2'80")), expected);
+fn a_marked_atom_keeps_its_velocity_through_modifiers() {
+    assert_eq!(onsets(mini("c4'80*2")), [(0, 0.8), (0, 0.8)]);
+    assert_eq!(onsets(mini("c4'30(3,8)")), [(0, 0.3), (0, 0.3), (0, 0.3)]);
 }
 
 #[test]
