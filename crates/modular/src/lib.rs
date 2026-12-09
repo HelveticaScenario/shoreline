@@ -10,6 +10,7 @@ mod denormals;
 #[cfg(all(test, target_os = "macos"))]
 mod device_loss_tests;
 mod device_poll;
+mod drawing_cache;
 #[cfg(all(test, target_os = "macos"))]
 mod pinned_output_tests;
 use device_poll::DeviceReport;
@@ -23,10 +24,13 @@ mod output_choice;
 mod panic_log;
 mod params_cache;
 mod recording;
+mod scope_buffer;
+mod scope_swap;
 mod stream_health;
 mod stream_resolve;
 mod streams;
 mod tap;
+mod trace;
 mod validation;
 #[cfg(target_os = "windows")]
 mod wasapi_devices;
@@ -47,7 +51,7 @@ use std::{collections::HashMap, sync::Arc};
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ROOT_CLOCK_ID, ScopeBufferKey, ScopeStats},
+    types::{ROOT_CLOCK_ID, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
@@ -55,7 +59,7 @@ use napi_derive::napi;
 use crate::asset_files::AssetResolver;
 use crate::audio::{
     ApplyPatchError, AudioBudgetSnapshot, AudioDeviceCache, AudioState, CurrentAudioState,
-    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, TransportSnapshot,
+    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, ScopeControlUpdate, TransportSnapshot,
 };
 use crate::commands::{GraphCommand, QueuedTrigger, TransportMeta};
 use crate::midi::MidiInputManager;
@@ -718,6 +722,7 @@ pub struct Synthesizer {
     next_update_id: u64,
     assets: AssetResolver,
     wav_cache: WavCache,
+    drawing_cache: drawing_cache::DrawingCache,
 }
 
 #[napi]
@@ -779,6 +784,7 @@ impl Synthesizer {
             next_update_id: 0,
             assets: AssetResolver::default(),
             wav_cache: WavCache::new(),
+            drawing_cache: drawing_cache::DrawingCache::default(),
         })
     }
 
@@ -839,6 +845,16 @@ impl Synthesizer {
     #[napi]
     pub fn get_scopes(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
         self.state.get_audio_buffers()
+    }
+
+    #[napi]
+    pub fn update_scope(&self, keys: Vec<ScopeBufferKey>, update: ScopeControlUpdate) {
+        self.state.update_scope(&keys, &update);
+    }
+
+    #[napi]
+    pub fn auto_scale_scope(&self, keys: Vec<ScopeBufferKey>) -> ScopeAutoScaleResult {
+        self.state.auto_scale_scope(&keys)
     }
 
     /// Snapshot every VU meter's current levels (per-channel RMS + windowed
@@ -988,6 +1004,7 @@ impl Synthesizer {
             trigger,
             update_id,
             wav_data: wav_data_snapshot,
+            drawing_data: self.drawing_cache.snapshot(),
             transport_meta,
             reset_clock,
         });
@@ -1013,6 +1030,20 @@ impl Synthesizer {
         self.wav_cache.load_media_audio(&self.assets, &path)
     }
 
+    /// Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
+    /// (`builtin/...`) path, into the cache unless it is there unchanged.
+    /// Pairwise morph tables are only built when `blend` is `true` (defaulting
+    /// to `true` when omitted). The returned reference names it in a patch.
+    #[napi]
+    pub fn load_drawing(
+        &mut self,
+        path: String,
+        blend: Option<bool>,
+    ) -> Result<drawing_cache::DrawingLoadInfo> {
+        let file = self.assets.file(&path)?;
+        self.drawing_cache.load(&path, &file, blend.unwrap_or(true))
+    }
+
     /// The DX7 voices of a `.syx` file, in file order. `path` is a workspace
     /// (`/...`) or bundled (`builtin/...`) path.
     #[napi]
@@ -1031,6 +1062,7 @@ impl Synthesizer {
             .set_workspace_path(PathBuf::from(workspace_path))
         {
             self.wav_cache.forget_workspace_files();
+            self.drawing_cache.forget_workspace();
         }
     }
 
@@ -2107,6 +2139,34 @@ mod wav_cache_tests {
                 Some(2048),
                 "{path}"
             );
+        }
+    }
+
+    #[test]
+    fn bundled_impulse_responses_load() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/builtin");
+        let mut resolver = AssetResolver::default();
+        resolver.set_builtin_path(assets.clone());
+        let mut cache = WavCache::new();
+        let mut names: Vec<_> = std::fs::read_dir(assets.join("irs"))
+            .expect("bundled impulse responses")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".wav"))
+            .collect();
+        names.sort();
+        assert!(!names.is_empty());
+        for name in names {
+            let path = format!("builtin/irs/{name}");
+            let info = cache
+                .load(&resolver, &path)
+                .unwrap_or_else(|e| panic!("{path}: {}", e.reason));
+            assert!([1, 2].contains(&info.channels), "{path}");
+            let seconds = info.frame_count as f64 / f64::from(info.sample_rate);
+            assert!((0.5..=20.0).contains(&seconds), "{path}: {seconds} s");
+            let peak = (0..info.channels as usize)
+                .flat_map(|c| cache.entries[&path].data.channel(c).iter())
+                .fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.85..=0.9).contains(&peak), "{path}: peak {peak}");
         }
     }
 

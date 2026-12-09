@@ -6,6 +6,7 @@
 
 use crate::audio_in::AudioIn;
 use crate::bounds::Settled;
+use crate::drawing::DrawingTable;
 use crate::types::{
     CableSource, Message, MessageTag, ProcessingMode, ROOT_ID, ROOT_OUTPUT_PORT, Sampleable,
     SampleableMap, WavData,
@@ -18,6 +19,8 @@ use std::sync::Arc;
 pub struct Patch {
     pub sampleables: SampleableMap,
     pub wav_data: HashMap<String, Arc<WavData>>,
+    /// Traced drawings by path, which `Drawing` params connect to.
+    pub drawing_data: HashMap<String, Arc<DrawingTable>>,
     message_listeners: HashMap<MessageTag, Vec<String>>,
 }
 
@@ -199,6 +202,7 @@ impl Patch {
         let mut patch = Patch {
             sampleables,
             wav_data: HashMap::new(),
+            drawing_data: HashMap::new(),
             message_listeners: HashMap::new(),
         };
         patch.rebuild_message_listeners();
@@ -332,6 +336,67 @@ impl Patch {
         settlement.connected = Some(connected);
     }
 
+    /// Propagate stored-bounds bits backwards from `queue` across bounded
+    /// producers into `stored`, returning the set of modules whose stored mask
+    /// gained at least one bit.
+    fn propagate_stored_bounds(
+        &self,
+        is_bounded: impl Fn(&str, &str, u64) -> bool,
+        stored: &mut HashMap<String, u64>,
+        queue: &mut Vec<CableSource>,
+    ) -> HashSet<String> {
+        let mut changed: HashSet<String> = HashSet::new();
+        while let Some(source) = queue.pop() {
+            let Some(producer) = self.sampleables.get(&source.module) else {
+                continue;
+            };
+            let Some(i) = producer.port_index(&source.port) else {
+                continue;
+            };
+            let bit = 1u64 << i;
+            if !is_bounded(&source.module, &source.port, bit) {
+                continue;
+            }
+            let entry = stored.entry(source.module.clone()).or_default();
+            if *entry & bit != 0 {
+                continue;
+            }
+            *entry |= bit;
+            changed.insert(source.module.clone());
+            queue.extend(producer.bounds_sources(bit));
+        }
+        changed
+    }
+
+    /// Ensure bounded outputs read by external taps (such as scopes) allocate
+    /// and populate bounds storage even when no downstream module reads their
+    /// bounds. Main thread, before [`connect_all`](Self::connect_all).
+    pub fn store_bounds_for_taps<'a>(
+        &self,
+        settlement: &mut Settlement,
+        taps: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) {
+        let outputs = &settlement.bounds.outputs;
+        let stored = &mut settlement.bounds.read;
+        let mut queue: Vec<CableSource> = taps
+            .into_iter()
+            .map(|(module, port)| CableSource {
+                module: module.to_string(),
+                port: port.to_string(),
+            })
+            .collect();
+        let changed = self.propagate_stored_bounds(
+            |module, port, _| outputs.contains_key(&(module.to_string(), port.to_string())),
+            stored,
+            &mut queue,
+        );
+        for id in changed {
+            if let Some(module) = self.sampleables.get(&id) {
+                module.make_bounded(stored.get(&id).copied().unwrap_or(0));
+            }
+        }
+    }
+
     /// Settle which outputs carry bounds and give them their storage.
     ///
     /// An output is bounded when its range or params bound it, or when every
@@ -403,25 +468,16 @@ impl Patch {
             .values()
             .flat_map(|module| module.bounds_sources(0))
             .collect();
-        while let Some(source) = queue.pop() {
-            let Some(i) = index(&source.module, &source.port) else {
-                continue;
-            };
-            let bit = 1u64 << i;
-            if masks
-                .bounded
-                .get(source.module.as_str())
-                .is_none_or(|mask| mask & bit == 0)
-            {
-                continue;
-            }
-            let entry = stored.entry(source.module.clone()).or_default();
-            if *entry & bit != 0 {
-                continue;
-            }
-            *entry |= bit;
-            queue.extend(self.sampleables[&source.module].bounds_sources(bit));
-        }
+        self.propagate_stored_bounds(
+            |module, _, bit| {
+                masks
+                    .bounded
+                    .get(module)
+                    .is_some_and(|mask| mask & bit != 0)
+            },
+            &mut stored,
+            &mut queue,
+        );
         for (id, module) in &self.sampleables {
             module.make_bounded(stored.get(id).copied().unwrap_or(0));
         }

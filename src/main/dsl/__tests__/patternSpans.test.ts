@@ -151,6 +151,38 @@ describe('pattern highlight spans', () => {
         expect(slice.includes('0 5')).toBe(true);
     });
 
+    describe('non-scale .trans(...) wire payload', () => {
+        const source =
+            "const pat = $('c4 e4').trans('0 7')\n" +
+            'const seq = $cycle(pat)\n' +
+            'out: seq';
+
+        /** The pattern `$cycle` plays in `source`. */
+        const transPayload = () =>
+            findModules(execPatch(source), '$cycle')[0].params.pattern as {
+                __kind: string;
+                argument_spans: Array<{ start: number; end: number }>;
+            };
+
+        test('is a TransPattern', () => {
+            expect(transPayload().__kind).toBe('TransPattern');
+        });
+
+        test('has one span per source', () => {
+            expect(transPayload().argument_spans.length).toBe(2);
+        });
+
+        test('spans the pattern literal first', () => {
+            const [lhsSpan] = transPayload().argument_spans;
+            expect(source.slice(lhsSpan.start, lhsSpan.end)).toContain('c4 e4');
+        });
+
+        test('spans the RHS literal second', () => {
+            const [, rhsSpan] = transPayload().argument_spans;
+            expect(source.slice(rhsSpan.start, rhsSpan.end)).toContain('0 7');
+        });
+    });
+
     test('scale chain on a const-bound pattern captures RHS argument_spans', () => {
         // A `.trans` link on a pattern stored in a const resolves its chain
         // root back to `$(...)`, so the analyzer registers the RHS literal

@@ -68,14 +68,31 @@ test('a scale pattern keeps .trans through every pattern method', async () => {
             ),
         ),
     ).toEqual([]);
-    expect(await errorsIn(`$('c4').trans('1')`)).toHaveLength(1);
-    expect(await errorsIn(`$('c4').fast(2).trans('1')`)).toHaveLength(1);
+    expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
+});
+
+test('a plain pattern takes .trans and still plays', async () => {
+    expect(await errorsIn(`out: $('c4').trans('1').saw()`)).toEqual([]);
+});
+
+test('a plain pattern takes .trans.squeeze after .fast', async () => {
+    expect(
+        await errorsIn(`out: $('c4').fast(2).trans.squeeze('0 7').saw()`),
+    ).toEqual([]);
+});
+
+test('.trans before .scale keeps .scale', async () => {
+    expect(
+        await errorsIn(`out: $('0 2').trans('1').scale('c(maj)').saw()`),
+    ).toEqual([]);
+});
+
+test('an arrangement mixing plain and scale patterns takes .trans', async () => {
     expect(
         await errorsIn(
-            `$arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('1')`,
+            `out: $arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('7').saw()`,
         ),
-    ).toHaveLength(1);
-    expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
+    ).toEqual([]);
 });
 
 test('a name that is no module or method is an error', async () => {

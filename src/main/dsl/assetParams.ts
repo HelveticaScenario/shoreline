@@ -41,12 +41,26 @@ export interface AssetLoaders {
      * it has none. The returned `path` names the decoded audio for a `Wav`.
      */
     mediaAudio: (path: string) => LoadedWav | null;
+    /**
+     * Traces the SVG file named by a workspace or builtin path into the
+     * engine, building the tables for blended playback when `blend` is true.
+     */
+    drawing: (path: string, blend?: boolean) => LoadedDrawing;
+}
+
+/** What the engine reports about a traced SVG drawing. */
+export interface LoadedDrawing {
+    path: string;
+    mtime: number;
+    /** The drawing's width over its height. */
+    aspect?: number;
 }
 
 const LOADER_NAMES: Record<keyof AssetLoaders, string> = {
     wav: 'WAV',
     syx: '.syx',
     mediaAudio: 'media audio',
+    drawing: 'drawing',
 };
 
 /** The error for a host that gives no `loader`, naming `fn`. */
@@ -57,36 +71,52 @@ export function loaderUnavailable(
     return new Error(`${fn}: ${LOADER_NAMES[loader]} loading is not available`);
 }
 
-/** Runs the `loader` host call on `path`, or throws an error naming `fn`. */
+/** Runs the `loader` host call, or throws an error naming `fn`. */
 export type LoadAsset = <K extends keyof AssetLoaders>(
     fn: string,
     loader: K,
-    path: string,
+    ...args: Parameters<AssetLoaders[K]>
 ) => ReturnType<AssetLoaders[K]>;
+
+/** An asset param's value as the engine reads it. */
+export interface ResolvedAsset {
+    value: unknown;
+    /** The width over height of the drawing the value names. */
+    aspect?: number;
+}
 
 /** How a param of one schema type goes from what a patch writes to what the engine reads. */
 interface AssetParamType<K extends AssetKind & keyof AssetLoaders> {
     /** Whether a value is already the engine's value, so it passes through. */
-    isResolved: (value: unknown) => boolean;
+    isResolved?: (value: unknown) => boolean;
     /**
      * The engine's value for `value` as written; `rooted` checks and returns a
-     * path of this kind, and `load` reads the file at a checked path.
+     * path of this kind, `load` reads the file at a checked path, and
+     * `params` holds the module's other params.
      */
     resolve: (
         fn: string,
         value: unknown,
         rooted: (path: unknown) => string,
-        load: (path: string) => ReturnType<AssetLoaders[K]>,
-    ) => unknown;
+        load: (
+            ...args: Parameters<AssetLoaders[K]>
+        ) => ReturnType<AssetLoaders[K]>,
+        params: Readonly<Record<string, unknown>>,
+    ) => ResolvedAsset;
 }
 
 /** An asset param type whose resolver checks and loads paths of its own kind. */
 interface AssetParam {
     /**
      * The engine's value for `value`, which passes through when already
-     * resolved; errors name `fn`.
+     * resolved; `params` holds the module's other params, and errors name `fn`.
      */
-    resolve: (fn: string, value: unknown, load: LoadAsset) => unknown;
+    resolve: (
+        fn: string,
+        value: unknown,
+        load: LoadAsset,
+        params: Readonly<Record<string, unknown>>,
+    ) => ResolvedAsset;
 }
 
 /**
@@ -98,14 +128,15 @@ function assetParam<K extends AssetKind & keyof AssetLoaders>(
     type: AssetParamType<K>,
 ): AssetParam {
     return {
-        resolve: (fn, value, load) =>
-            type.isResolved(value)
-                ? value
+        resolve: (fn, value, load, params) =>
+            type.isResolved?.(value)
+                ? { value }
                 : type.resolve(
                       fn,
                       value,
                       (path) => assetPath(fn, path, kind),
-                      (path) => load(fn, kind, path),
+                      (...args) => load(fn, kind, ...args),
+                      params,
                   ),
     };
 }
@@ -139,7 +170,9 @@ export const ASSET_PARAM_TYPES: Record<AssetParamTypeName, AssetParam> = {
         isResolved: isWavRef,
         // The reference carries the file's lane count, so the file loads
         // while the patch runs.
-        resolve: (_fn, value, rooted, load) => wavRef(load(rooted(value))),
+        resolve: (_fn, value, rooted, load) => ({
+            value: wavRef(load(rooted(value))),
+        }),
     }),
     Dx7Voice: assetParam(ASSET_PARAM_KINDS.Dx7Voice, {
         isResolved: isDx7VoiceRef,
@@ -149,7 +182,20 @@ export const ASSET_PARAM_TYPES: Record<AssetParamTypeName, AssetParam> = {
                     ? splitVoice(value)
                     : { path: value, voice: null };
             const checked = rooted(path);
-            return selectVoice(fn, checked, voice, load(checked));
+            return { value: selectVoice(fn, checked, voice, load(checked)) };
+        },
+    }),
+    Drawing: assetParam(ASSET_PARAM_KINDS.Drawing, {
+        resolve: (_fn, value, rooted, load, params) => {
+            const info = load(rooted(value), params.blend === true);
+            return {
+                aspect: info.aspect,
+                value: {
+                    mtime: info.mtime,
+                    path: info.path,
+                    type: 'drawing_ref' as const,
+                },
+            };
         },
     }),
 };

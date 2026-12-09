@@ -83,10 +83,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         methods: [
             {
                 name: 'scope',
-                signature:
-                    "scope(config?: { msPerFrame?: number; triggerThreshold?: number; triggerWaitToRender?: boolean; range?: [number, number]; split?: 'vertical' | 'horizontal' }): this",
+                signature: 'scope(config?: ScopeConfig): this',
                 description:
-                    "Add scope visualization for all outputs in the collection, overlaid on one scope. `split: 'vertical'` stacks one scope per lane; `split: 'horizontal'` fits them side by side.",
+                    "Add scope visualization for all outputs in the collection, overlaid on one scope. Timebase (500 ms by default, or `'bar'` for gates/triggers), voltage range (`[-5, 5]`, or `[0, 5]` for gates/triggers), and Roll/Trig mode stay steady until you change them or click Auto. Click `ROLL` / `TRIG` to toggle triggering (or pass `trigger: true`, a volt threshold, `'single'`, or `['single', volts]`); set `triggerSource` (e.g. `'L'`, `0`, or `[1, 'R']`) to align all traces to one trigger. `split: 'vertical'` stacks one scope per lane; `split: 'horizontal'` fits them side by side; `split: 'stereo'` places L/R sides side by side while stacking poly lanes vertically.",
                 example:
                     "mix: $c($saw('c3'), $sine('g3')).scope({ split: 'vertical' })",
             },
@@ -94,7 +93,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 name: 'pianoroll',
                 signature: 'pianoroll(config?: PianorollConfig): this',
                 description:
-                    "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern's roll scrolls with the playhead in the middle, the notes to come included; any other signal's scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone.",
+                    "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern's roll scrolls `history` bars wide (default: one repeat up to 32 bars, else 8) with the playhead in the middle, the notes to come included; any other signal's scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone.",
                 example:
                     "chords: $saw($`<c3:M7 a2:m7 d3:m9 g2:7^1>`.pianoroll({ color: 'rainbow' }))",
             },
@@ -229,7 +228,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     'Multi-output modules': {
         description:
             'A module with several outputs, such as a sequencer with a pitch, a gate and a trigger, can be used without naming one. ' +
-            'Each input takes the output that suits it: a trigger input takes the trigger, a gate input the gate, and everything else the main output. ' +
+            'Each input takes the output that suits it: a trigger input takes the trigger, a gate input the gate, a pitch or frequency input a V/Oct pitch output, and everything else the main output. ' +
+            'When a module has no output of the kind an input wants, a gate stands in for a trigger and a pitch for a plain voltage, and the other way round; failing that, the input takes the main output. ' +
             'The editor shows the output it picked beside the value; double-click that hint to write it into the code. ' +
             'Each output is also there by name behind an underscore, as in `seq._gate`; naming one yourself always uses that output, whatever the input. ' +
             'A pattern from `$` is such a module too: it is the sequencer that plays it.',
@@ -237,6 +237,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // pitch for the saw, triggers for the envelope',
             'const seq = $`c3 ~ g3 ~`\nmelody: $sine(seq).amp(seq.adsr())   // the gate opens the envelope',
             'const seq = $`c e g a`\nmelody: $sine(seq).amp($adsr(seq._gate)).amp(seq._velocity)   // named outputs are used as they are',
+            "pad: $saw('c3').lpf($sine($bars(1)).range('400hz', '2000hz'))   // the sine's frequency input takes `_freq`: one sweep a bar",
         ],
         name: 'Multi-output modules',
         seeAlso: ['Pattern', 'Collection', 'Signal'],
@@ -246,10 +247,11 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
             'Every such use of one pattern shares one sequencer. ' +
-            'The pattern methods each give a new pattern; on a scale pattern (one made by `.scale`) they give a scale pattern, which `.trans` transposes. To play a pattern with other sequencer settings, pass it to `$cycle` or call `.cycle(...)`, which makes a sequencer of its own.',
+            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by integer semitones in V/Oct otherwise. To play a pattern with other sequencer settings, pass it to `$cycle` or call `.cycle(...)`, which makes a sequencer of its own.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
+            "melody: $`c4 e4 g4`.trans('<0 7>').saw()   // semitone transposition in V/Oct",
             "melody: $`0 2 4 7`.scale('c(major)').trans('<0 3>').saw()   // scale degrees, transposed every other cycle",
         ],
         methods: [
@@ -292,14 +294,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     "Read this pattern's atoms as degrees of a scale, or change a scale pattern's scale",
                 example: "$`0 2 4`.scale('c(major)')",
                 name: 'scale',
-                signature: 'scale(scale: string): ScalePattern',
+                signature: 'scale(scale: string): Pattern',
             },
             {
                 description:
-                    'Transpose a scale pattern by another scale-degree pattern',
-                example: "$`0 2 4`.scale('c(major)').trans('0 7')",
+                    'Transpose a pattern by scale degrees (with `.scale`) or by integer semitones in V/Oct (bare `.trans` aligns as `.trans.in`; `.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` also apply)',
+                example: "$`c4 e4 g4`.trans('0 7')",
                 name: 'trans',
-                signature: 'trans(rhs: string): ScalePattern',
+                signature: 'trans(rhs: string): Pattern',
             },
             {
                 description:
@@ -438,14 +440,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     PianorollConfig: {
         definition: optionsDefinition(PIANOROLL_OPTIONS),
         description:
-            'Options of `.pianoroll()`: what starts and ends notes, how the roll is coloured, which keys it shows, how far it looks back, and whether it draws the exact pitch.',
+            'Options of `.pianoroll()`: what starts and ends notes, how the roll is coloured, which keys it shows, how many bars it spans, and whether it draws the exact pitch.',
         examples: [
             "lead: $saw($`<c3:M7 a2:m7>`.pianoroll({ color: 'rainbow' }))",
             "lead: $sine($sine('0.3hz').range('c3', 'c5').pianoroll({ trace: true }))",
             "lead: $sine($midiCV().pianoroll({ range: ['c2', 'c6'], history: 4 }))",
         ],
         name: 'PianorollConfig',
-        seeAlso: ['Collection', 'Note', 'Poly<Signal>'],
+        seeAlso: ['Collection', 'Note', 'Signal'],
     },
 };
 
@@ -464,7 +466,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     $scopeXY: { name: '$v.scopeXY', symbolType: 'video' },
     '$enosc.scale': type('EnoscScale'),
     Accidental: type('Note'),
-    AlignmentMode: type('ScalePattern'),
+    AlignmentMode: type('Pattern'),
     BaseCollection: type('Collection'),
     CaseVariants: type('Scale'),
     ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
@@ -481,7 +483,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     Poly: type('Poly<Signal>'),
     RangedCollection: type('CollectionWithRange'),
     SendLevel: type('Send'),
-    Transpose: type('ScalePattern'),
+    Transpose: type('Pattern'),
 };
 
 /**

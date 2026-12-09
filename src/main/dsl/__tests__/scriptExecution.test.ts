@@ -140,6 +140,47 @@ describe('script execution environment', () => {
         ).toThrow(/loading files — loaded files stay cached/);
     }, 15_000);
 
+    test('a timeout spent mostly loading drawings blames loading, not a loop', () => {
+        const spinFor = (ms: number) => {
+            const end = performance.now() + ms;
+            while (performance.now() < end) {
+                // Burn wall-clock time synchronously, like tracing a huge SVG.
+            }
+        };
+        expect(() =>
+            runPatch("$scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))", {
+                loaders: {
+                    drawing: (path) => {
+                        spinFor(10_000);
+                        return { mtime: 0, path };
+                    },
+                },
+            }),
+        ).toThrow(/loading files — loaded files stay cached/);
+    }, 15_000);
+
+    test('$svg forwards its blend flag to the drawing loader', () => {
+        const calls: Array<{ path: string; blend: boolean | undefined }> = [];
+        runPatch(
+            [
+                "$scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
+                "$svg('/drawings/b.svg', $ramp('20hz'), { blend: true })",
+            ].join('\n'),
+            {
+                loaders: {
+                    drawing: (path, blend) => {
+                        calls.push({ blend, path });
+                        return { mtime: 0, path };
+                    },
+                },
+            },
+        );
+        expect(calls).toEqual([
+            { blend: false, path: '/drawings/a.svg' },
+            { blend: true, path: '/drawings/b.svg' },
+        ]);
+    });
+
     test('top-level return is rejected in a patch script', () => {
         expect(() =>
             execPatch('out: $sine("c")\nreturn\nout2: $saw("c")'),

@@ -737,6 +737,7 @@ export function executePatchScript(
         side: (output, side) =>
             (side === 'left' ? $left : $right)(output) as Collection,
         channelsOf: (output) => builder.channelsOf(output),
+        drawingBoundsOf: (output) => builder.drawingBoundsOf(output),
         cvSignal: (id) =>
             signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
         playheadSignal: (id, initialValue) =>
@@ -769,13 +770,15 @@ export function executePatchScript(
     let assetLoadStart: number | null = null;
 
     /** Runs a host load, billing its time to asset loading. */
-    const loadAsset: LoadAsset = (fn, loader, path) => {
+    const loadAsset: LoadAsset = (fn, loader, ...args) => {
         const load = options.loaders?.[loader];
         if (!load) throw loaderUnavailable(fn, loader);
         const loadStart = performance.now();
         assetLoadStart = loadStart;
         try {
-            return load(path) as ReturnType<AssetLoaders[typeof loader]>;
+            return (load as (...a: typeof args) => unknown)(
+                ...args,
+            ) as ReturnType<AssetLoaders[typeof loader]>;
         } finally {
             // Also on throw: the time was still spent loading, and a
             // stale assetLoadStart would bill everything after a caught
@@ -1051,7 +1054,8 @@ ${jsCode}
             // The timeout counts wall-clock time, including synchronous host
             // call-outs. When most of the budget went to loading files
             // (slow/cold disk, big library), say so — the engine keeps the
-            // audio it has decoded, so a re-run makes progress.
+            // audio it has decoded and the drawings it has traced, so a
+            // re-run makes progress.
             const seconds = executionTimeoutMs / 1000;
             const totalLoadMs =
                 assetLoadMs +

@@ -6,6 +6,7 @@ import type { AssetKind } from '../assetFiles';
  * `ASSET_PARAM_TYPES` (`src/main/dsl/assetParams.ts`).
  */
 export const ASSET_PARAM_KINDS = {
+    Drawing: 'drawing',
     Dx7Voice: 'syx',
     Wav: 'wav',
 } as const satisfies Record<string, AssetKind>;

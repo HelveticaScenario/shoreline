@@ -31,6 +31,7 @@ describe('$v.scopeXY', () => {
         `);
         expect(video!.scopes).toEqual([
             {
+                fit: 'stretch',
                 intensity: { kind: 'const', value: 0.6 },
                 lineWidth: { kind: 'const', value: 1 },
                 persistence: { kind: 'const', value: 0.6 },
@@ -117,6 +118,7 @@ describe('$v.scopeXY', () => {
     it('passes the config through', () => {
         const { video } = exec(`
             $v.scopeXY($stereo($sine('c4'), $sine('g4')), {
+                fit: 'contain',
                 xRange: [-1, 1],
                 yRange: [0, 10],
                 samples: 512,
@@ -127,6 +129,7 @@ describe('$v.scopeXY', () => {
             }).out()
         `);
         expect(video!.scopes[0]).toMatchObject({
+            fit: 'contain',
             intensity: { kind: 'const', value: 0.9 },
             lineWidth: { kind: 'const', value: 2.5 },
             persistence: { kind: 'const', value: 0.2 },
@@ -135,6 +138,14 @@ describe('$v.scopeXY', () => {
             xRange: [-1, 1],
             yRange: [0, 10],
         });
+    });
+
+    it('rejects an unknown fit mode', () => {
+        expect(() =>
+            exec(
+                `$v.scopeXY($stereo($sine('c4'), $sine('c4')), { fit: 'crop' as never }).out()`,
+            ),
+        ).toThrow(/fit must be one of cover, contain, stretch/);
     });
 
     it('rejects a reversed or non-finite range', () => {
@@ -217,6 +228,102 @@ describe('$scopeXY', () => {
             $v.out($v.mult(s, $v.hsv(0.5, 1, 1)))
         `);
         expect(video!.scopes).toHaveLength(1);
+    });
+
+    it('uses cover fit and the SVG aspect box by default for $svg', () => {
+        const wideAspect = 16 / 9;
+        const { patch, video } = exec(
+            `$scopeXY($svg('/wide.svg', $ramp('20hz')))`,
+            {
+                loaders: {
+                    drawing: (path) => ({
+                        aspect: wideAspect,
+                        mtime: 1,
+                        path,
+                    }),
+                },
+            },
+        );
+        expect(video!.scopes[0].fit).toBe('cover');
+        expect(video!.scopes[0].xRange).toEqual([-5, 5]);
+        expect(video!.scopes[0].yRange[0]).toBeCloseTo(-5 / wideAspect, 6);
+        expect(video!.scopes[0].yRange[1]).toBeCloseTo(5 / wideAspect, 6);
+        // `aspect` is stripped from the PatchGraph drawing_ref params.
+        const svgMod = patch.modules.find((m) => m.moduleType === '$svg')!;
+        expect(svgMod.params.file).toEqual({
+            mtime: 1,
+            path: '/wide.svg',
+            type: 'drawing_ref',
+        });
+    });
+
+    it('derives portrait voltage bounds and follows $svg through downstream modules', () => {
+        const tallAspect = 9 / 16;
+        const { video } = exec(
+            `$scopeXY($svg('/tall.svg', $ramp('20hz')).mul(0.8), { fit: 'contain' })`,
+            {
+                loaders: {
+                    drawing: (path) => ({
+                        aspect: tallAspect,
+                        mtime: 1,
+                        path,
+                    }),
+                },
+            },
+        );
+        expect(video!.scopes[0].fit).toBe('contain');
+        expect(video!.scopes[0].xRange[0]).toBeCloseTo(-5 * tallAspect, 6);
+        expect(video!.scopes[0].xRange[1]).toBeCloseTo(5 * tallAspect, 6);
+        expect(video!.scopes[0].yRange).toEqual([-5, 5]);
+    });
+
+    it('does not tag an oscillator modulated by $svg as a drawing and unions mixed lanes', () => {
+        const wideAspect = 16 / 9;
+        const loadDrawing = (path: string) => ({
+            aspect: path.includes('tall') ? 9 / 16 : wideAspect,
+            mtime: 1,
+            path,
+        });
+        const modulated = exec(
+            `const draw = $svg('/wide.svg', $ramp('20hz'))
+             $scopeXY($stereo($sine('c4').lpf(draw.left().range('c3', 'c6')), $sine('g4')))`,
+            { loaders: { drawing: loadDrawing } },
+        );
+        expect(modulated.video!.scopes[0].fit).toBe('stretch');
+        expect(modulated.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        const mixed = exec(
+            `$scopeXY([$svg('/wide.svg', $ramp('20hz')), $svg('/tall.svg', $ramp('20hz'))])`,
+            { loaders: { drawing: loadDrawing } },
+        );
+        expect(mixed.video!.scopes[0].fit).toBe('cover');
+        expect(mixed.video!.scopes[0].xRange).toEqual([-5, 5]);
+        expect(mixed.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        // FM modulation, $stereo with a sine, and $mix with a non-drawing must stay stretch [-5, 5].
+        const fmMod = exec(
+            `const draw = $svg('/wide.svg', $ramp('20hz'))
+             $scopeXY($stereo($sine('c4', { fm: draw }), $sine('g4')))`,
+            { loaders: { drawing: loadDrawing } },
+        );
+        expect(fmMod.video!.scopes[0].fit).toBe('stretch');
+        expect(fmMod.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        const mixedWithSine = exec(
+            `$scopeXY($mix([$svg('/wide.svg', $ramp('20hz')), $stereo($sine('c4'), $sine('g4'))]))`,
+            { loaders: { drawing: loadDrawing } },
+        );
+        expect(mixedWithSine.video!.scopes[0].fit).toBe('stretch');
+        expect(mixedWithSine.video!.scopes[0].yRange).toEqual([-5, 5]);
+
+        // Multi-lane polyphonic chain preserves per-lane bounds.
+        const polyMixed = exec(
+            `$scopeXY($c($svg('/wide.svg', $ramp('20hz')), $svg('/tall.svg', $ramp('20hz'))).mul(0.8))`,
+            { loaders: { drawing: loadDrawing } },
+        );
+        expect(polyMixed.video!.scopes[0].fit).toBe('cover');
+        expect(polyMixed.video!.scopes[0].xRange).toEqual([-5, 5]);
+        expect(polyMixed.video!.scopes[0].yRange).toEqual([-5, 5]);
     });
 });
 

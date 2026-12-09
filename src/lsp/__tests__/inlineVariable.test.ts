@@ -33,6 +33,11 @@ inlines('puts the value at each use', [
         'a: $saw(2)\nconsole.log(`${2}`)\nb: $sine(2).amp(2)\n',
     ],
     [
+        'past a := value that expects a type',
+        "const |v = $noise(n := 'pink')\na: $mix([$keyframes([0, 5], p := { playhead: 1 }), v])\n",
+        "a: $mix([\n  $keyframes([0, 5], p := { playhead: 1 }),\n  $noise(n := 'pink'),\n])\n",
+    ],
+    [
         'of a module used once',
         "const |lfo = $sine('1hz')\nkick: $saw('c2').amp(lfo)\n",
         "kick: $saw('c2').amp($sine('1hz'))\n",
