@@ -107,6 +107,13 @@ function renderFactoryFunction(moduleSchema: Schema, indent: string): LibText {
     if (declaring) {
         lines.push(...overload(declaring, 'CollectionWithRange'));
     }
+    // A kit's `$cycle` reads each symbol's lane by name.
+    if (moduleSchema.name === '$cycle') {
+        lines.push(
+            ...doc,
+            `${indent}export function ${functionName}<K extends string>(${['pattern: KitPattern<K>', ...args.slice(1)].join(', ')}): KitOutputs<K>;`,
+        );
+    }
     lines.push(...overload(args, returnType));
 
     return documented(

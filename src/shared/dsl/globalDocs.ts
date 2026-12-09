@@ -262,7 +262,10 @@ export const GLOBALS: FunctionDoc[] = [
         returns: { description: 'The pattern' },
     },
     {
-        declarations: ['$arrange(...sections: [number, Pattern][]): Pattern'],
+        declarations: [
+            '$arrange<K extends string>(...sections: [number, KitPattern<K>][]): KitPattern<K>',
+            '$arrange(...sections: [number, Pattern][]): Pattern',
+        ],
         docs: {
             categories: ['sequencer'],
             description:

@@ -46,6 +46,22 @@ export function kitSymbolsArg(symbols: unknown): string[] {
     return [...symbols];
 }
 
+/**
+ * Give `root`, the `$cycle` playing a kit, its `.k`: each symbol's lane by
+ * name, so `seq.k.sd` is `seq[1]` with every output. Its lanes are made on
+ * first read.
+ */
+export function attachKitLanes(root: object, symbols: readonly string[]): void {
+    const lanes = {};
+    symbols.forEach((symbol, lane) => {
+        Object.defineProperty(lanes, symbol, {
+            enumerable: true,
+            get: () => (root as Record<number, unknown>)[lane],
+        });
+    });
+    Object.defineProperty(root, 'k', { value: Object.freeze(lanes) });
+}
+
 /** The symbols of the kit `pattern` plays; none unless it is a kit. */
 export function kitSymbols(
     pattern: PatternPayload,

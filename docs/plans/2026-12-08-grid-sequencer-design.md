@@ -121,9 +121,9 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 - **`$arrange`:** sections must all be kits with the same symbols, or `.kit` is applied to the whole arrangement.
 - **`concat`:** joining kits gives a plain multi-lane signal without `.k`.
 
-`kit` joins `PATTERN_METHODS` and `RESERVED_MEMBER_NAMES` (`crates/reserved_member_names.rs`), which also stops modules being named `$kit…`. `k` joins them with `.k` (B.4).
+`kit` joins `PATTERN_METHODS`, and `kit` and `k` join `RESERVED_MEMBER_NAMES` (`crates/reserved_member_names.rs`), which also stops modules being named `$kit…` or `$k…`.
 
-## B.4 Per-hit outputs: `.k` (stretch goal, a follow-up to PR 2)
+## B.4 Per-hit outputs: `.k`
 
 `seq.k.bd` is the `bd` lane of the kit's `$cycle`, with every output (`.k.bd._trig`, `.k.bd._velocity`, …) and the contextual default intact (`$perc(seq.k.bd)` takes `bd`'s gate).
 
@@ -143,9 +143,7 @@ type DefaultKit = 'bd' | 'sd' | 'ch' | 'oh' | 'cp' | 'rs' | 'lt' | 'ht';
 
 interface Pattern {
     kit(): KitPattern<DefaultKit>;
-    kit<const S extends readonly (DefaultKit | (string & {}))[]>(
-        symbols: S,
-    ): KitPattern<S[number]>;
+    kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;
 }
 interface KitPattern<K extends string> extends PatternModule {
     readonly k: KitLanes<K>;
@@ -162,7 +160,7 @@ interface KitPattern<K extends string> extends PatternModule {
 ```
 
 - **Literal names for free:** the `const` type parameter infers `['bd', 'sd']` as a readonly tuple of literals, so `S[number]` is `'bd' | 'sd'`, with no template-literal parsing of strings.
-- **The default kit:** `.kit()` returns `KitPattern<DefaultKit>`, a fixed union, so `.k.` completes the eight default names exactly as it completes an explicit list's. The element type `DefaultKit | (string & {})` also makes typing `.kit(['` suggest the default names while accepting any other symbol.
+- **The default kit:** `.kit()` returns `KitPattern<DefaultKit>`, a fixed union, so `.k.` completes the eight default names exactly as it completes an explicit list's. The language server offers no string completions inside an array literal, so `.kit(['` suggests nothing.
 - **`.k` only on kits:** it's declared only on `KitPattern` and `KitOutputs`, so `.k` doesn't autocomplete on a plain pattern, and `.scale` doesn't autocomplete on a kit.
 - **Each lane is an ordinary `CycleOutputs`:** member completion, hover, signature help and the contextual-default hints (`‹._gate›`, which come from runtime resolution records, not types) all work on `.k.bd` unchanged.
 - **Cost:** one small mapped type over a union of at most 16 literals, so checking and lowering stay effectively as fast as today. A test (B.5) holds that.
@@ -176,7 +174,6 @@ interface KitPattern<K extends string> extends PatternModule {
 - **Types (`chainTypes.test.ts`, LSP harness):**
     - `.k.bd._trig` type-checks, an unknown symbol is an error, and `.k` is absent on non-kits.
     - Completion on `.k.` lists the symbols, and lists the default kit after `.kit()`.
-    - Completion inside `.kit(['` suggests the default names.
     - `.fast(2).k` keeps the symbols, and `$cycle(kit)` has `.k`.
     - Checking a patch with a 16-symbol kit adds no measurable time over the same patch without it.
 - **Changelog (`New`):** "Drum patterns: ``$`bd ~ sd ~`.kit(['bd', 'sd'])`` plays each named hit on its own lane, read by position (`drums[0]`) or by name (`drums.k.bd._trig`)."

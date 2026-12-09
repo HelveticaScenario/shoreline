@@ -148,6 +148,21 @@ describe('.kit', () => {
 });
 
 describe('a kit in $cycle', () => {
+    test('reads each symbol’s lane by name through .k', () => {
+        execPatch(`
+            const d = $("bd sd ch").kit(['bd', 'sd', 'ch'])
+            if (d.k.sd !== d[1]) throw new Error('k.sd is lane 1')
+            if (Object.keys(d.k).join() !== 'bd,sd,ch') throw new Error('order')
+            const c = $cycle(d)
+            if (c.k.ch !== c.k.ch || c.k.ch !== c[2]) throw new Error('one lane each')
+            if (d.fast(2).k.bd === undefined) throw new Error('kept')
+            if ($("c4").k !== undefined) throw new Error('plain')
+            if (d[0].k !== undefined) throw new Error('a lane')
+            if ('k' in $("c4")) throw new Error('has')
+            out: $perc(d.k.sd)
+        `);
+    });
+
     test('plays one lane per symbol', () => {
         execPatch(`
             const drums = $("bd").kit(['bd', 'sd', 'ch'])

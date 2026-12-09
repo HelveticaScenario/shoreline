@@ -520,18 +520,18 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
         DocSection {
             title: "Kits",
             body: "`.kit(['bd', 'sd', …])` plays a pattern's words as the hits of a kit, each \
-                   symbol on a lane of its own in order, so `_gate[0]` fires on the first \
-                   symbol. With no symbols the kit is `bd sd ch oh cp rs lt ht`. A hit has \
-                   no pitch, so its CV is 0, and a `'n` mark sets its velocity as a note's \
-                   does.",
+                   symbol on a lane of its own in order. `.k` reads a symbol's lane by name, \
+                   with every output: `drums.k.sd` is `drums[1]`. With no symbols the kit is \
+                   `bd sd ch oh cp rs lt ht`. A hit has no pitch, so its CV is 0, and a `'n` \
+                   mark sets its velocity as a note's does.",
             table: None,
             examples: &[DocExample {
                 title: "A drum kit",
                 code: r#"
                     const drums = $`[bd ch oh ch] [sd'3 ch [ch bd] oh]`.kit()
-                    kick: $tr909.kick(drums._gate[0])
-                    snare: $tr909.snare(drums._gate[1])
-                    hats: $tr808.hiHat(drums._gate[2], { open: drums._gate[3] })
+                    kick: $tr909.kick(drums.k.bd)
+                    snare: $tr909.snare(drums.k.sd)
+                    hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
                 "#,
             }],
         },

@@ -1,5 +1,6 @@
 import { ALIGNMENT_MODES } from '../alignmentModes';
 import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
+import { GRID_KIT } from '../miniNotation/kit';
 import { declared, extending, documented, page, type LibText } from './libText';
 
 /** Patterns and what their methods take. */
@@ -209,19 +210,20 @@ interface Pattern extends PatternModule {
   ribbon(offset: number, length: number): Pattern;
   /**
    * Play this pattern's words as hits of a kit: each symbol has a lane of
-   * its own, in order, so \`_gate[0]\` fires on the first symbol's hits.
-   * With no symbols, the kit is the grid's eight rows: \`bd sd ch oh cp rs
-   * lt ht\`. A kit has no pitch, so its CV is 0 and \`.glide\`,
-   * \`.scale\` and \`.trans\` refuse it.
+   * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
+   * by position (\`drums[1]\`). With no symbols, the kit is the grid's
+   * eight rows: \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
+   * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
    *
    * \`\`\`js
    * const drums = $\`[bd sd'3]*2, ch*8\`.kit(['bd', 'sd', 'ch'])
-   * kick: $tr909.kick(drums._gate[0])
-   * snare: $tr909.snare(drums._gate[1])
-   * hat: $tr808.hiHat(drums._gate[2])
+   * kick: $tr909.kick(drums.k.bd)
+   * snare: $tr909.snare(drums.k.sd)
+   * hat: $tr808.hiHat(drums.k.ch)
    * \`\`\`
    */
-  kit(symbols?: readonly string[]): Pattern;`,
+  kit(): KitPattern<DefaultKit>;
+  kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;`,
             documented(
                 'Pattern.cycle',
                 page('module', '$cycle'),
@@ -245,6 +247,52 @@ interface Pattern extends PatternModule {
    * melody: $saw(seq).amp($perc(seq))
    * \`\`\`
    */
+  concat(other: Pattern | CycleOutputs): CycleOutputs;
+}`,
+        ),
+    ),
+    declared(
+        'DefaultKit',
+        `/** The symbols of the kit \`.kit()\` plays when given none, in lane order. */
+type DefaultKit = ${GRID_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
+    ),
+    declared(
+        'KitLanes',
+        `/** A kit's lanes by symbol: each the \`$cycle\` lane that symbol plays, with every output. */
+type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };`,
+    ),
+    declared(
+        'KitOutputs',
+        `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
+type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`,
+    ),
+    extending(
+        'PatternModule',
+        declared(
+            'KitPattern',
+            `/**
+ * A pattern \`.kit\` plays as the hits of a kit with the symbols \`K\`. It
+ * keeps the timing methods, and has no pitch for \`.glide\`, \`.scale\` or
+ * \`.trans\`.
+ */
+interface KitPattern<K extends string> extends PatternModule {
+  /** Each symbol's lane, by name: \`drums.k.sd._trig\`. */
+  readonly k: KitLanes<K>;
+  /** {@link Pattern.fast}, keeping the kit. */
+  fast(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.slow}, keeping the kit. */
+  slow(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.struct}, keeping the kit. */
+  struct(boolPattern: string): KitPattern<K>;
+  /** {@link Pattern.beat}, keeping the kit. */
+  beat(t: number | string, div: number | string): KitPattern<K>;
+  /** {@link Pattern.playhead}, keeping the kit. */
+  playhead(playhead: LaneSum<Signal>): KitPattern<K>;
+  /** {@link Pattern.ribbon}, keeping the kit. */
+  ribbon(offset: number, length: number): KitPattern<K>;
+  /** {@link Pattern.cycle}: this kit through a \`$cycle\` of its own. */
+  cycle(...rest: DropFirst<Parameters<typeof $cycle>>): KitOutputs<K>;
+  /** {@link Pattern.concat}. */
   concat(other: Pattern | CycleOutputs): CycleOutputs;
 }`,
         ),

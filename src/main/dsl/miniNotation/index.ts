@@ -783,6 +783,9 @@ function patternHandle<T extends PatternPayload>(
 ): Pattern<T> {
     // The same wire payload under other settings is a pattern of its own,
     // with a `$cycle` of its own.
+    // A kit's lanes by name, which only a kit has.
+    const isKitLanes = (prop: string | symbol) =>
+        prop === 'k' && kitSymbols(pattern) !== undefined;
     const withSettings = (change: CycleSettings) =>
         patternHandle({ ...pattern }, { ...settings, ...change });
     const methods = {
@@ -810,7 +813,7 @@ function patternHandle<T extends PatternPayload>(
                 if (Object.hasOwn(methods, prop)) {
                     return Reflect.get(methods, prop);
                 }
-                if (isCycleMember(prop)) {
+                if (isCycleMember(prop) || isKitLanes(prop)) {
                     const cycle = cycleOf(pattern) as object;
                     const value: unknown = Reflect.get(cycle, prop, cycle);
                     return typeof value === 'function'
@@ -827,6 +830,7 @@ function patternHandle<T extends PatternPayload>(
             has: (target, prop) =>
                 Object.hasOwn(methods, prop) ||
                 isCycleMember(prop) ||
+                isKitLanes(prop) ||
                 Reflect.has(target, prop),
         },
     ) as Pattern<T>;
