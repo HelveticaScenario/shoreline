@@ -6,6 +6,7 @@ import {
     Image,
     KeyboardMusic,
     Parentheses,
+    PenLine,
     type LucideIcon,
 } from 'lucide-react';
 import type { MouseEvent } from 'react';
@@ -19,6 +20,7 @@ const FILE_ICONS: Record<NonNullable<FileTreeEntry['fileType']>, LucideIcon> = {
     wav: AudioLines,
     image: Image,
     video: Film,
+    drawing: PenLine,
     syx: KeyboardMusic,
 };
 
@@ -97,7 +99,12 @@ function FileNode({
             className={`tree-file${isAsset ? ' tree-file-asset' : ''}`}
             onClick={() => open(true)}
             onDoubleClick={() => open(false)}
-            onContextMenu={(e) => !isAsset && onContextMenu(e, entry)}
+            onContextMenu={(e) =>
+                (!isAsset ||
+                    entry.fileType === 'image' ||
+                    entry.fileType === 'video') &&
+                onContextMenu(e, entry)
+            }
             draggable={isAsset && !isRenaming}
             title={
                 isAsset

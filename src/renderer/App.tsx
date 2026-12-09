@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
 import { codeStyleFromPrettier } from '@shoreline/lang';
@@ -20,6 +20,7 @@ import { updateTransport } from './app/transportStore';
 import { PerformancePreview } from './app/video/PerformancePreview';
 import { VideoBackdrop } from './app/video/VideoBackdrop';
 import { AppUpdates } from './components/AppUpdates';
+import { TraceTool } from './components/traceTool/TraceTool';
 import { AudioControls } from './components/AudioControls';
 import { AudioDeviceBanner } from './components/AudioDeviceBanner';
 import { AudioPanicDialog } from './components/AudioPanicDialog';
@@ -37,6 +38,7 @@ import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
+import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import electronAPI from './electronAPI';
@@ -82,7 +84,7 @@ const toggleLink = (enabled: boolean) => {
 };
 
 function App() {
-    const { codeBackdropOpacity, performanceScale, prettierConfig } =
+    const { codeBackdropOpacity, performanceScale, prettierConfig, theme } =
         useTheme();
     const prettierOptions = resolvePrettierOptions(prettierConfig);
     const codeStyle = codeStyleFromPrettier(prettierOptions);
@@ -145,9 +147,15 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
-    useEffect(() => {
+    useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
+    useEffect(() => {
+        const id = requestAnimationFrame(() =>
+            scopeCanvases.redrawPianorolls(),
+        );
+        return () => cancelAnimationFrame(id);
+    }, [scopeCanvases, theme]);
     const recording = useRecording();
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
@@ -206,13 +214,8 @@ function App() {
             patch.settleQueuedUpdate(transport);
         },
         pollMeters: isMixerVisible,
-        // Only a roll shown in the open file draws module states.
-        pollModuleStates: patchUi.scopeViews.some(
-            (view) =>
-                view.file === activeBufferId &&
-                view.decorationIndex !== null &&
-                (view.pianoroll?.kind === 'signal' || view.pianoroll?.trace),
-        ),
+        // Only poll module states while a mounted signal or traced roll reads them.
+        pollModuleStates: () => scopeCanvases.hasMountedRecordedPianoroll(),
         running: isClockRunning,
     });
 
@@ -250,6 +253,8 @@ function App() {
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
     });
+    // Before the keymap, so the keys it plays never reach a binding.
+    useKeyboardMidi();
     useKeymap(keybindingsFile.revision);
     useReservedCtrlEnter();
     useTestApi({
@@ -396,6 +401,9 @@ function App() {
             />
             <SaveConflicts files={files} showError={errors.show} />
             <AppUpdates />
+            {/* Keyed by the workspace: a switch closes the dialog, whose save
+                path is relative to the workspace. */}
+            <TraceTool key={workspace.root} />
         </div>
     );
 }

@@ -14,6 +14,7 @@ import {
     type OutputClass,
 } from '../../shared/dsl/outputResolutionRule';
 import './chainMethods';
+import { sourceGates } from './gateFrom';
 import { ModuleTree, moduleTree } from './moduleTree';
 import { outputName } from './outputNames';
 import { markRoot, resolvableOutputs } from './outputResolution';
@@ -174,6 +175,12 @@ export function deriveLaneCountChecked(
     return deriveResult.laneCount;
 }
 
+/** Resolved SVG drawing: the wire `drawing_ref` plus optional viewBox aspect. */
+interface ResolvedDrawing {
+    ref: { type: 'drawing_ref'; path: string; mtime: number };
+    aspect?: number;
+}
+
 // Return type for module factories: one output is a collection; several are
 // the root collection with every output by name as `_<name>`.
 type PolyOutput = Collection | CollectionWithRange;
@@ -228,6 +235,13 @@ export class DSLContext {
     ) => {
         throw new Error(`${module}: WAV loading is not available`);
     };
+    private resolveDrawing: (
+        module: string,
+        path: unknown,
+        blend?: boolean,
+    ) => ResolvedDrawing = (module) => {
+        throw new Error(`${module}: drawing loading is not available`);
+    };
     private resolveDx7Voice: (module: string, value: unknown) => unknown = (
         module,
     ) => {
@@ -251,6 +265,21 @@ export class DSLContext {
      */
     setWavResolver(resolve: (module: string, path: unknown) => unknown): void {
         this.resolveWav = resolve;
+    }
+
+    /**
+     * Sets how a drawing param's path becomes the engine's reference;
+     * `module` names the module in errors. `blend` is true when the module
+     * needs pairwise morph tables built for blended playback.
+     */
+    setDrawingResolver(
+        resolve: (
+            module: string,
+            path: unknown,
+            blend?: boolean,
+        ) => ResolvedDrawing,
+    ): void {
+        this.resolveDrawing = resolve;
     }
 
     /**
@@ -320,12 +349,18 @@ export class DSLContext {
         const wavParamNames = processed.params
             .filter((p) => p.def === 'Wav')
             .map((p) => p.name);
+        const drawingParamNames = processed.params
+            .filter((p) => p.def === 'Drawing')
+            .map((p) => p.name);
         const dx7VoiceParamNames = processed.params
             .filter((p) => p.def === 'Dx7Voice')
             .map((p) => p.name);
         const signalParams = signalParamsOf(schema, processed);
         const signalParamNames = new Set(
             [...signalParams.flat, ...signalParams.nested].map((p) => p.name),
+        );
+        const gateParams = (schema.signalParams ?? []).flatMap(
+            ({ name, gateFrom }) => (gateFrom ? [{ name, gateFrom }] : []),
         );
 
         return (...args: any[]): ModuleReturn => {
@@ -373,6 +408,14 @@ export class DSLContext {
                 }
             }
 
+            // A gate the patch leaves out follows its source's `_gate`; one
+            // it sets to `undefined` stays unpatched.
+            const unsetGates = new Set(
+                gateParams
+                    .filter(({ name }) => !Object.hasOwn(params, name))
+                    .map(({ name }) => name),
+            );
+
             for (const { inputClass, name } of signalParams.flat) {
                 params[name] = this.signalParam(
                     params[name],
@@ -381,10 +424,26 @@ export class DSLContext {
                     sourceLocation,
                 );
             }
+            for (const { gateFrom, name } of gateParams) {
+                if (unsetGates.has(name)) {
+                    const gates = sourceGates(this.builder, params[gateFrom]);
+                    if (gates) {
+                        params[name] = gates;
+                    }
+                }
+            }
             for (const { mapper, name } of signalParams.nested) {
                 if (params[name] !== undefined) {
-                    params[name] = mapper(params[name], name, (value, path) =>
-                        this.signalParam(value, 'cv', path, sourceLocation),
+                    params[name] = mapper(
+                        params[name],
+                        name,
+                        (value, path, inputClass) =>
+                            this.signalParam(
+                                value,
+                                inputClass,
+                                path,
+                                sourceLocation,
+                            ),
                     );
                 }
             }
@@ -403,6 +462,22 @@ export class DSLContext {
                 if (!isWavRef(params[name])) {
                     params[name] = this.resolveWav(schema.name, params[name]);
                 }
+            }
+            let drawingAspect: number | undefined;
+            for (const name of drawingParamNames) {
+                const { ref, aspect } = this.resolveDrawing(
+                    schema.name,
+                    params[name],
+                    params.blend === true,
+                );
+                if (
+                    typeof aspect === 'number' &&
+                    Number.isFinite(aspect) &&
+                    aspect > 0
+                ) {
+                    drawingAspect = aspect;
+                }
+                params[name] = ref;
             }
             for (const name of dx7VoiceParamNames) {
                 if (!isDx7VoiceRef(params[name])) {
@@ -454,6 +529,12 @@ export class DSLContext {
                                       Object.values(params),
                                   );
                     this.builder.setModuleChannels(node.id, channels);
+                    if (drawingParamNames.length > 0) {
+                        this.builder.setDrawingAspect(
+                            node.id,
+                            drawingAspect ?? 1,
+                        );
+                    }
                     // The editor reads the channels of a module its file
                     // decides from these, as only a run can tell them.
                     if (sourceLocation && schema.stereo === 'derived') {

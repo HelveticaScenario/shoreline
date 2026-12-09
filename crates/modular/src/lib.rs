@@ -9,6 +9,7 @@ mod denormals;
 #[cfg(all(test, target_os = "macos"))]
 mod device_loss_tests;
 mod device_poll;
+mod drawing_cache;
 #[cfg(all(test, target_os = "macos"))]
 mod pinned_output_tests;
 use device_poll::DeviceReport;
@@ -22,10 +23,13 @@ mod output_choice;
 mod panic_log;
 mod params_cache;
 mod recording;
+mod scope_buffer;
+mod scope_swap;
 mod stream_health;
 mod stream_resolve;
 mod streams;
 mod tap;
+mod trace;
 mod validation;
 #[cfg(target_os = "windows")]
 mod wasapi_devices;
@@ -46,14 +50,14 @@ use std::{collections::HashMap, sync::Arc};
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ROOT_CLOCK_ID, ScopeBufferKey, ScopeStats},
+    types::{ROOT_CLOCK_ID, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
 
 use crate::audio::{
     ApplyPatchError, AudioBudgetSnapshot, AudioDeviceCache, AudioState, CurrentAudioState,
-    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, TransportSnapshot,
+    DeviceCacheSnapshot, HostDeviceInfo, PatchSubmission, ScopeControlUpdate, TransportSnapshot,
 };
 use crate::commands::{GraphCommand, QueuedTrigger, TransportMeta};
 use crate::midi::MidiInputManager;
@@ -141,6 +145,10 @@ pub fn cpu_supports_build() -> bool {
         true
     }
 }
+
+/// The MIDI device name notes played on the computer keyboard arrive from.
+#[napi]
+pub const KEYBOARD_MIDI_DEVICE: &str = midi::KEYBOARD_DEVICE;
 
 /// Number of video tap slots the engine publishes.
 #[napi]
@@ -799,6 +807,7 @@ pub struct Synthesizer {
     fallback_warning: Option<String>,
     next_update_id: u64,
     wav_cache: WavCache,
+    drawing_cache: drawing_cache::DrawingCache,
 }
 
 #[napi]
@@ -859,6 +868,7 @@ impl Synthesizer {
             fallback_warning,
             next_update_id: 0,
             wav_cache: WavCache::new(PathBuf::new()),
+            drawing_cache: drawing_cache::DrawingCache::default(),
         })
     }
 
@@ -919,6 +929,16 @@ impl Synthesizer {
     #[napi]
     pub fn get_scopes(&self) -> Vec<(ScopeBufferKey, Float32Array, ScopeStats)> {
         self.state.get_audio_buffers()
+    }
+
+    #[napi]
+    pub fn update_scope(&self, keys: Vec<ScopeBufferKey>, update: ScopeControlUpdate) {
+        self.state.update_scope(&keys, &update);
+    }
+
+    #[napi]
+    pub fn auto_scale_scope(&self, keys: Vec<ScopeBufferKey>) -> ScopeAutoScaleResult {
+        self.state.auto_scale_scope(&keys)
     }
 
     /// Snapshot every VU meter's current levels (per-channel RMS + windowed
@@ -1068,6 +1088,7 @@ impl Synthesizer {
             trigger,
             update_id,
             wav_data: wav_data_snapshot,
+            drawing_data: self.drawing_cache.snapshot(),
             transport_meta,
             reset_clock,
         });
@@ -1093,6 +1114,20 @@ impl Synthesizer {
         self.wav_cache.load_media_audio(&path)
     }
 
+    /// Traces the SVG drawing at `path`, a workspace (`/...`) or bundled
+    /// (`builtin/...`) path, into the cache unless it is there unchanged.
+    /// Pairwise morph tables are only built when `blend` is `true` (defaulting
+    /// to `true` when omitted). The returned reference names it in a patch.
+    #[napi]
+    pub fn load_drawing(
+        &mut self,
+        path: String,
+        blend: Option<bool>,
+    ) -> Result<drawing_cache::DrawingLoadInfo> {
+        let file = self.wav_cache.asset_file(&path)?;
+        self.drawing_cache.load(&path, &file, blend.unwrap_or(true))
+    }
+
     /// The DX7 voices of a `.syx` file, in file order. `path` is a workspace
     /// (`/...`) or bundled (`builtin/...`) path.
     #[napi]
@@ -1103,11 +1138,14 @@ impl Synthesizer {
         syx_voices(&bytes).map_err(|e| napi::Error::from_reason(format!("{path}: {e}")))
     }
 
-    /// Set the workspace root directory for WAV file loading.
+    /// Set the workspace root directory that WAV files and drawings load from.
     #[napi]
     pub fn set_wav_workspace(&mut self, workspace_path: String) {
-        self.wav_cache
-            .set_workspace_path(PathBuf::from(workspace_path));
+        let workspace_path = PathBuf::from(workspace_path);
+        if self.wav_cache.workspace_path != workspace_path {
+            self.drawing_cache.forget_workspace();
+        }
+        self.wav_cache.set_workspace_path(workspace_path);
     }
 
     /// Set the folder holding the assets bundled with the app, which
@@ -1163,29 +1201,13 @@ impl Synthesizer {
     /// `update_id` tags any deferred closes so they only take effect once this
     /// update is applied on the audio thread (see `MidiInputManager`).
     fn sync_midi_devices_from_patch(&self, patch: &PatchGraph, update_id: u64) {
-        use std::collections::HashSet;
-
-        let mut devices: HashSet<String> = HashSet::new();
-        // A MIDI module with no device param receives from all devices, so its
-        // presence means every currently open device must stay open.
-        let mut wants_all_devices = false;
-
-        for module in &patch.modules {
-            // Check if this is a MIDI module type
-            match module.module_type.as_str() {
-                "$midiCV" | "$midiCC" => {
-                    // Extract device param from params JSON
-                    match module.params.get("device").and_then(|v| v.as_str()) {
-                        Some(device) if !device.is_empty() => {
-                            devices.insert(device.to_string());
-                        }
-                        _ => wants_all_devices = true,
-                    }
-                }
-                _ => {}
-            }
-        }
-
+        let (devices, wants_all_devices) =
+            midi::wanted_devices(patch.modules.iter().map(|module| {
+                (
+                    module.module_type.as_str(),
+                    module.params.get("device").and_then(|v| v.as_str()),
+                )
+            }));
         self.midi_manager
             .sync_devices(&devices, wants_all_devices, update_id);
     }
@@ -1514,12 +1536,27 @@ impl Synthesizer {
         }
     }
 
-    /// Attempt to reconnect to any MIDI devices that were configured but disconnected.
-    /// Call this periodically if you want hot-plug support.
-    /// Note: MIDI messages are polled automatically in the audio thread.
+    /// Open MIDI inputs the patch wants that aren't open: the devices it
+    /// names, or every input while a MIDI module names none (except on
+    /// Windows). Call it periodically to pick up controllers as they are
+    /// plugged in.
     #[napi]
     pub fn try_reconnect_midi(&self) {
         self.midi_manager.try_reconnect();
+    }
+
+    /// Play a note on the computer keyboard device; velocity 0 ends it.
+    #[napi]
+    pub fn send_keyboard_note(&self, note: u32, velocity: u32) -> Result<()> {
+        if note > 127 || velocity > 127 {
+            return Err(napi::Error::from_reason(format!(
+                "Invalid keyboard note: {note} at velocity {velocity}"
+            )));
+        }
+        let status = if velocity > 0 { 0x90 } else { 0x80 };
+        self.midi_manager
+            .push_keyboard(&[status, note as u8, velocity as u8]);
+        Ok(())
     }
 
     /// Close any MIDI devices whose deferred disconnect is now safe (their patch
@@ -2248,6 +2285,33 @@ mod wav_cache_tests {
                 Some(2048),
                 "{path}"
             );
+        }
+    }
+
+    #[test]
+    fn bundled_impulse_responses_load() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/builtin");
+        let mut cache = WavCache::new(std::path::PathBuf::new());
+        cache.set_builtin_path(assets.clone());
+        let mut names: Vec<_> = std::fs::read_dir(assets.join("irs"))
+            .expect("bundled impulse responses")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".wav"))
+            .collect();
+        names.sort();
+        assert!(!names.is_empty());
+        for name in names {
+            let path = format!("builtin/irs/{name}");
+            let info = cache
+                .load(&path)
+                .unwrap_or_else(|e| panic!("{path}: {}", e.reason));
+            assert!([1, 2].contains(&info.channels), "{path}");
+            let seconds = info.frame_count as f64 / f64::from(info.sample_rate);
+            assert!((0.5..=20.0).contains(&seconds), "{path}: {seconds} s");
+            let peak = (0..info.channels as usize)
+                .flat_map(|c| cache.entries[&path].data.channel(c).iter())
+                .fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.85..=0.9).contains(&peak), "{path}: peak {peak}");
         }
     }
 

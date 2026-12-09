@@ -1,13 +1,14 @@
 import type { PatchLocation } from '@shoreline/lang';
 import {
+    DEFAULT_PIANOROLL_HISTORY,
     deriveLaneCount,
     MAX_PIANOROLL_LANES,
     MAX_SHOWN_REPEAT,
+    MIN_PIANOROLL_HISTORY,
     pianorollPattern,
 } from '@modular/core';
-import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
+import { type GrooveTemplate, gridOf } from '../../shared/dsl/grooveTiming';
 import type {
-    PianorollConfig,
     PianorollDef,
     PianorollPatternData,
 } from '../../shared/dsl/pianorollTypes';
@@ -20,24 +21,25 @@ import {
     type PolySignal,
 } from './GraphBuilder';
 
+/**
+ * Most repeats a pattern roll draws in one window; a denser window (such as a
+ * tiny ribbon viewed over many bars) records what plays instead.
+ */
+const MAX_PATTERN_LAPS = 256;
+
 /** A `.pianoroll()` call, resolved once the script has run. */
 export interface PianorollRequest {
     items: ModuleOutput[];
-    config: PianorollConfig;
+    gate: unknown;
     settings: PianorollSettings;
     sourceLocation?: PatchLocation;
 }
 
-/** The one cable a param holds, alone or as a one-lane array. */
-function cableOf(param: unknown) {
-    const value = Array.isArray(param) && param.length === 1 ? param[0] : param;
-    return isCableRef(value) ? value : null;
-}
-
 /**
  * The groove a `$cycle` follows, when it can be known ahead: the global one
- * unless it takes a `$groove` of its own. Undefined when its groove comes
- * from anything else, or from a `$groove` with a playhead of its own.
+ * unless it passes `0` (straight) or a `$groove` of its own. Undefined when
+ * its groove comes from anything else, or from a `$groove` with a playhead
+ * of its own.
  */
 function grooveOf(
     builder: GraphBuilder,
@@ -46,7 +48,12 @@ function grooveOf(
     if (groove === undefined) {
         return builder.globalGroove() ?? null;
     }
-    const cable = cableOf(groove);
+    const single =
+        Array.isArray(groove) && groove.length === 1 ? groove[0] : groove;
+    if (single === 0) {
+        return null;
+    }
+    const cable = isCableRef(single) ? single : null;
     const source = cable && builder.getModule(cable.module);
     if (
         source?.moduleType !== '$groove' ||
@@ -127,61 +134,97 @@ export function resolvePianorolls(
     requests: PianorollRequest[],
     record: (pitch: ModuleOutput[], options: RecordOptions) => string,
 ): PianorollDef[] {
-    return requests.map(({ items, config, settings, sourceLocation }) => {
-        const pitch = items.map((o) => builder.resolvedOutput(o));
-        // Built after the script has run, so an error names the call's line.
-        const recorder = (voices: ModuleOutput[], options: RecordOptions) => {
-            try {
-                return record(voices, options);
-            } catch (error) {
-                throw new Error(
-                    `.pianoroll: ${(error as Error).message}${lineSuffix(sourceLocation)}`,
-                    { cause: error },
+    return requests.map(
+        ({ items, gate: explicitGate, settings, sourceLocation }) => {
+            const pitch = items.map((o) => builder.resolvedOutput(o));
+            // Built after the script has run, so an error names the call's line.
+            const recorder = (
+                voices: ModuleOutput[],
+                options: RecordOptions,
+            ) => {
+                try {
+                    return record(voices, options);
+                } catch (error) {
+                    throw new Error(
+                        `.pianoroll: ${(error as Error).message}${lineSuffix(sourceLocation)}`,
+                        { cause: error },
+                    );
+                }
+            };
+            const pattern =
+                explicitGate === undefined
+                    ? cyclePattern(builder, pitch)
+                    : null;
+            if (pattern) {
+                const history =
+                    settings.history ??
+                    (pattern.period >= MIN_PIANOROLL_HISTORY &&
+                    pattern.period <= MAX_SHOWN_REPEAT
+                        ? pattern.period
+                        : DEFAULT_PIANOROLL_HISTORY);
+                const longestNote = pattern.notes.reduce(
+                    (l, n) => Math.max(l, n.end - n.start),
+                    0,
                 );
+                const longestChord = pattern.chords.reduce(
+                    (l, c) => Math.max(l, c.end - c.start),
+                    0,
+                );
+                const grid = pattern.groove ? gridOf(pattern.groove) : 0;
+                const reach = pattern.groove
+                    ? grid > 0
+                        ? 1 / grid
+                        : Infinity
+                    : 0;
+                const lapSpan =
+                    history + Math.max(longestNote, longestChord) + 2 * reach;
+                if (lapSpan / pattern.period <= MAX_PATTERN_LAPS) {
+                    // The trace spans the window's past half, and stops where
+                    // the sequencer's gate does.
+                    const trace = (): string => {
+                        const traced = pitch.slice(0, MAX_PIANOROLL_LANES);
+                        return recorder(traced, {
+                            gate: ownGate(builder, traced),
+                            history: Math.max(
+                                MIN_PIANOROLL_HISTORY,
+                                history / 2,
+                            ),
+                            notes: false,
+                            trace: true,
+                        });
+                    };
+                    return {
+                        ...settings,
+                        history,
+                        kind: 'pattern',
+                        lanes: pitch.length,
+                        moduleId: settings.trace ? trace() : pitch[0].moduleId,
+                        pattern,
+                        sourceLocation,
+                    };
+                }
             }
-        };
-        const pattern =
-            config.gate === undefined ? cyclePattern(builder, pitch) : null;
-        if (pattern) {
-            const shown =
-                pattern.period <= MAX_SHOWN_REPEAT
-                    ? pattern.period
-                    : settings.history;
-            // The trace spans the window's past half, and stops where the
-            // sequencer's gate does.
-            const trace = (): string =>
-                recorder(pitch, {
-                    gate: ownGate(builder, pitch),
-                    history: shown / 2,
-                    notes: false,
-                    trace: true,
-                });
+            const history = settings.history ?? DEFAULT_PIANOROLL_HISTORY;
+            const voices = pitch.slice(0, MAX_PIANOROLL_LANES);
+            const gate =
+                (explicitGate as PolySignal | undefined) ??
+                ownGate(builder, voices);
+            const options: RecordOptions = { history };
+            if (gate !== undefined) {
+                options.gate = gate;
+            }
+            if (settings.trace) {
+                options.trace = true;
+            }
             return {
                 ...settings,
-                kind: 'pattern',
-                lanes: pitch.length,
-                moduleId: settings.trace ? trace() : pitch[0].moduleId,
-                pattern,
+                history,
+                kind: 'signal',
+                lanes: voices.length,
+                moduleId: recorder(voices, options),
+                pattern: null,
                 sourceLocation,
             };
-        }
-        const voices = pitch.slice(0, MAX_PIANOROLL_LANES);
-        const gate =
-            (config.gate as PolySignal | undefined) ?? ownGate(builder, voices);
-        const options: RecordOptions = { history: settings.history };
-        if (gate !== undefined) {
-            options.gate = gate;
-        }
-        if (settings.trace) {
-            options.trace = true;
-        }
-        return {
-            ...settings,
-            kind: 'signal',
-            lanes: voices.length,
-            moduleId: recorder(voices, options),
-            pattern: null,
-            sourceLocation,
-        };
-    });
+        },
+    );
 }

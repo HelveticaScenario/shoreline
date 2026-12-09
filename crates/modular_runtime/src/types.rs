@@ -34,7 +34,7 @@
 use deserr::{DeserializeError, ErrorKind, IntoValue, Map as DeserrMap, ValuePointerRef};
 use napi::Env;
 use napi::Result;
-use napi::bindgen_prelude::{FromNapiValue, Object, ToNapiValue};
+use napi::bindgen_prelude::{Float32Array, FromNapiValue, Object, ToNapiValue};
 use napi_derive::napi;
 use regex::Regex;
 use schemars::JsonSchema;
@@ -3215,6 +3215,12 @@ pub struct SignalParamSchema {
     /// `PairSignal`).
     #[serde(default)]
     pub reads_sides: bool,
+    /// The param whose source module's `_gate` this gate input takes when a
+    /// patch leaves it unset (`#[input(…, gate_from = param)]`). The DSL
+    /// patches it only when every lane of that param comes from a module
+    /// with a gate output named `gate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_from: Option<String>,
 }
 
 /// The kind of voltage a signal input reads, named in `#[input(type = …)]`.
@@ -3231,12 +3237,13 @@ pub enum ParamType {
 }
 
 /// What an output emits, named in `#[output(type = …)]`: a continuous
-/// voltage, or a gate or trigger on the 0–5 V convention.
+/// voltage, a V/Oct pitch, or a gate or trigger on the 0–5 V convention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[napi(string_enum = "lowercase")]
 pub enum OutputType {
     Cv,
+    Pitch,
     Gate,
     Trig,
 }
@@ -3604,27 +3611,108 @@ pub struct ScopeBufferKey {
     pub side: Option<u32>,
     pub ms_per_frame: u32,
     pub trigger_threshold: Option<(i32, ScopeMode)>,
+    /// Pinned tempo-synced musical division (`"beat"` or `"bar"`), when configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timebase_division: Option<String>,
+    /// Optional lane/side whose trigger aligns all traces of this scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_source: Option<ScopeLane>,
+    /// True for internal non-visual taps (e.g. `$eq` live spectrum) so they
+    /// never collide with a visible `.scope()` on the same output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[napi(string_enum)]
 pub enum ScopeMode {
-    Wait,
-    Roll,
+    /// Continuous rising-edge trigger at the configured threshold.
+    Trig,
+    /// Single-shot trigger: captures one frame on the next rising crossing, then holds.
+    Single,
 }
 
-/// Statistics computed from scope buffer data
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Live acquisition state reported by a scope buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[napi(string_enum = "lowercase")]
+pub enum ScopeActiveMode {
+    Trig,
+    Roll,
+    Wait,
+    /// Single-shot trigger armed and waiting for a rising crossing.
+    Arm,
+    /// Single-shot trigger captured and frozen until re-armed.
+    Single,
+}
+
+/// Acquisition parameters chosen by a one-shot `auto_scale_scope` request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[napi(object)]
+pub struct ScopeAutoScaleResult {
+    /// Fixed timebase in milliseconds when an audio-rate window was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<f64>,
+    /// Musical division (`"beat"` or `"bar"`) when a tempo-synced window was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub division: Option<String>,
+    /// Trigger mode chosen by `AUTO`: `"trig"` for periodic audio, `"roll"` for
+    /// slow/gate/aperiodic signals, or `None` when keeping a `SINGLE` capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_mode: Option<String>,
+    /// Trigger threshold in volts chosen when `trigger_mode` is `"trig"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_threshold: Option<f64>,
+    /// Observed minimum voltage across the group's recent ring history (or held
+    /// `SINGLE` capture) for accurate one-shot auto-range fitting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range_min: Option<f64>,
+    /// Observed maximum voltage across the group's recent ring history (or held
+    /// `SINGLE` capture) for accurate one-shot auto-range fitting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range_max: Option<f64>,
+}
+
+/// Statistics and live metadata computed from scope buffer data.
 #[napi(object)]
 pub struct ScopeStats {
     pub min: f64,
     pub max: f64,
     pub peak_to_peak: f64,
-    pub read_offset: u32,
-    /// How far, in buffer samples, the trigger crossing lies before the first
-    /// sample (0 to 1); 0 for an untriggered scope. Drawing each sample this
-    /// much later pins the crossing to the same spot every frame.
+    /// Monotonic count of full-rate samples written to this scope's ring buffer.
+    pub written_samples: f64,
+    /// How far, in display columns, the trigger crossing lies before sample 0
+    /// (in `[0, 1)`); 0 for rolling scopes. Drawing each sample this much later
+    /// pins the crossing to the same spot every frame.
     pub trigger_offset: f64,
+    /// Effective displayed duration of this frame, in milliseconds.
+    pub ms_per_frame: f64,
+    /// Number of display columns (up to 1024) spanning the displayed window.
+    pub display_samples: u32,
+    /// First display column (`0..=display_samples`) holding real recorded samples.
+    pub valid_start: u32,
+    /// Exclusive end display column (`valid_start..=display_samples`) holding real recorded samples.
+    pub valid_end: u32,
+    /// Whether the scope is currently phase-locked, rolling, waiting, armed, or held.
+    pub active_mode: ScopeActiveMode,
+    /// Active trigger threshold in volts when triggered.
+    pub trigger_level: Option<f64>,
+    /// Estimated fundamental frequency in Hz when periodic and active.
+    pub detected_hz: Option<f64>,
+    /// Named chord across lanes of a multi-lane `.scope()` (in mini-notation,
+    /// e.g. `"c3:M7"` or `"c3,d3,f#3"`), when 2+ distinct notes sound together.
+    pub chord_name: Option<String>,
+    /// Settled port bounds `[lo, hi]` from the patch graph when finite and swinging.
+    pub bounds: Option<(f64, f64)>,
+    /// Port output kind from the module schema.
+    pub output_type: OutputType,
+    /// Musical division label when the timebase is tempo-synced (e.g. `"1 bar"`).
+    pub timebase_label: Option<String>,
+    /// Per-column minimum values when decimated (`window_samples > display_samples`).
+    pub envelope_min: Option<Float32Array>,
+    /// Per-column maximum values when decimated (`window_samples > display_samples`).
+    pub envelope_max: Option<Float32Array>,
 }
 
 /// One VU meter's loudness snapshot, joined to its `VuMeterSpec` by `module_id`.
@@ -3653,6 +3741,16 @@ pub struct Scope {
     pub range: (f64, f64),
     /// Draw each lane in its own scope instead of overlaying them.
     pub split: Option<ScopeSplit>,
+    /// Pinned tempo-synced musical division (`"beat"` or `"bar"`), when configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timebase_division: Option<String>,
+    /// Optional lane/side whose trigger aligns all traces of this scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_source: Option<ScopeLane>,
+    /// Internal non-visual tap (e.g. `$eq` live spectrum) that reads full-rate
+    /// samples without display decimation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headless: Option<bool>,
 }
 
 /// How a split scope arranges its per-lane views.
@@ -3664,6 +3762,8 @@ pub enum ScopeSplit {
     Vertical,
     /// Side by side in equal shares of the width.
     Horizontal,
+    /// Stereo sides placed side by side (`L` / `R`), with poly lanes stacked vertically.
+    Stereo,
 }
 
 fn default_scope_range() -> (f64, f64) {

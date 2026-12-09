@@ -23,9 +23,14 @@ import type {
     MidiInputInfo,
     PatchGraph,
     QueuedTrigger,
+    Scope,
+    ScopeBufferKey,
     Synthesizer,
+    TraceOptions,
+    TraceResult,
     TransportSnapshot,
 } from '@modular/core';
+import type { ScopeTimebase } from './dsl/scopeConstants';
 import type schemas from '@modular/core/schemas.json';
 import type { SliderDefinition } from './dsl/sliderTypes';
 import type { ButtonDefinition } from './dsl/buttonTypes';
@@ -215,12 +220,33 @@ export interface DslExecuteRequest {
     version?: number;
 }
 
+/** Scope entry produced by the DSL with editor metadata attached. */
+export type AppliedScope = Scope & {
+    sourceLocation?: PatchLocation;
+    rangeExplicit?: boolean;
+    height?: number;
+};
+
+/** Patch graph returned from DSL execution with editor scope metadata. */
+export type AppliedPatchGraph = Omit<PatchGraph, 'scopes'> & {
+    scopes?: AppliedScope[];
+};
+
+/** Interactive scope update sent from renderer controls to the engine. */
+export interface ScopeIpcUpdate {
+    triggerMode?: string;
+    triggerThreshold?: number;
+    timebase?: ScopeTimebase;
+    /** Set a shared trigger master, or `null` to return to per-lane triggering. */
+    triggerSource?: ScopeBufferKey | null;
+}
+
 export interface DSLExecuteResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
     cancelled?: true;
     errors?: ApplyPatchError[];
-    appliedPatch?: PatchGraph;
+    appliedPatch?: AppliedPatchGraph;
     moduleIdRemap?: Record<string, string>;
     errorMessage?: string;
     /** Map from module ID to source location for error reporting */
@@ -276,6 +302,8 @@ export interface WorkspaceFolder {
 export interface FileContextMenuOptions {
     type: 'file' | 'directory' | 'untitled';
     path?: string;
+    /** Set for a workspace asset: which kind of media the file holds. */
+    assetKind?: AssetKind;
     bufferId?: string;
     isWorkspaceFile?: boolean;
     isOpenBuffer?: boolean;
@@ -321,7 +349,7 @@ export type ContextMenuOptions =
     FileContextMenuOptions | EditorContextMenuOptions;
 
 export type ContextMenuCommand =
-    'save' | 'rename' | 'delete' | 'editor' | 'docsExample';
+    'save' | 'rename' | 'delete' | 'editor' | 'docsExample' | 'trace';
 
 export interface ContextMenuAction {
     command: ContextMenuCommand;
@@ -361,6 +389,8 @@ export const IPC_CHANNELS = {
     SYNTH_GET_SAMPLE_RATE: 'modular:synth:get-sample-rate',
     SYNTH_GET_CHANNELS: 'modular:synth:get-channels',
     SYNTH_GET_SCOPES: 'modular:synth:get-scopes',
+    SYNTH_UPDATE_SCOPE: 'modular:synth:update-scope',
+    SYNTH_AUTO_SCALE_SCOPE: 'modular:synth:auto-scale-scope',
     SYNTH_GET_VU_METERS: 'modular:synth:get-vu-meters',
     SYNTH_START_RECORDING: 'modular:synth:start-recording',
     SYNTH_STOP_RECORDING: 'modular:synth:stop-recording',
@@ -397,7 +427,7 @@ export const IPC_CHANNELS = {
     // MIDI device operations
     MIDI_GET_INPUT: 'modular:midi:get-input',
     MIDI_SET_INPUT: 'modular:midi:set-input',
-    MIDI_TRY_RECONNECT: 'modular:midi:try-reconnect',
+    MIDI_KEYBOARD_NOTE: 'modular:midi:keyboard-note',
 
     // Filesystem operations
     FS_SELECT_WORKSPACE: 'modular:fs:select-workspace',
@@ -414,6 +444,12 @@ export const IPC_CHANNELS = {
     FS_SHOW_INPUT_DIALOG: 'modular:fs:show-input-dialog',
     FS_WATCH_OPEN_FILES: 'modular:fs:watch-open-files',
     FS_ON_FILE_CHANGED: 'modular:fs:on-file-changed',
+
+    // Trace tool
+    TRACE_OPEN: 'modular:trace:open',
+    TRACE_RENDER: 'modular:trace:render',
+    TRACE_CLOSE: 'modular:trace:close',
+    TRACE_FRAME: 'modular:trace:frame',
 
     // UI operations
     SHOW_CONTEXT_MENU: 'ui:show-context-menu',
@@ -508,6 +544,13 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_GET_SCOPES]: typeof Synthesizer.prototype.getScopes;
 
+    [IPC_CHANNELS.SYNTH_UPDATE_SCOPE]: (
+        keys: ScopeBufferKey[],
+        update: ScopeIpcUpdate,
+    ) => void;
+
+    [IPC_CHANNELS.SYNTH_AUTO_SCALE_SCOPE]: typeof Synthesizer.prototype.autoScaleScope;
+
     [IPC_CHANNELS.SYNTH_GET_VU_METERS]: typeof Synthesizer.prototype.getVuMeters;
 
     [IPC_CHANNELS.SYNTH_START_RECORDING]: typeof Synthesizer.prototype.startRecording;
@@ -562,7 +605,7 @@ export interface IPCHandlers {
     // MIDI device operations
     [IPC_CHANNELS.MIDI_GET_INPUT]: typeof Synthesizer.prototype.getMidiInputName;
     [IPC_CHANNELS.MIDI_SET_INPUT]: typeof Synthesizer.prototype.setMidiInput;
-    [IPC_CHANNELS.MIDI_TRY_RECONNECT]: typeof Synthesizer.prototype.tryReconnectMidi;
+    [IPC_CHANNELS.MIDI_KEYBOARD_NOTE]: typeof Synthesizer.prototype.sendKeyboardNote;
 
     // Filesystem operations (IPC automatically promisifies all handlers)
     [IPC_CHANNELS.FS_SELECT_WORKSPACE]: () => WorkspaceFolder | null;
@@ -598,6 +641,27 @@ export interface IPCHandlers {
         title: string,
         defaultValue?: string,
     ) => string | null;
+
+    // Trace tool
+    /** Opens a picture of `width × height` RGBA pixels; returns its session id. */
+    [IPC_CHANNELS.TRACE_OPEN]: (
+        width: number,
+        height: number,
+        rgba: Uint8Array,
+    ) => number;
+    /** Resolves to null when a later render of the session starts. */
+    [IPC_CHANNELS.TRACE_RENDER]: (
+        id: number,
+        options: TraceOptions,
+    ) => Promise<TraceResult | null>;
+    [IPC_CHANNELS.TRACE_CLOSE]: (id: number) => void;
+    /** Traces one picture once, such as one frame of a video. */
+    [IPC_CHANNELS.TRACE_FRAME]: (
+        width: number,
+        height: number,
+        rgba: Uint8Array,
+        options: TraceOptions,
+    ) => Promise<TraceResult>;
 
     // UI operations
     [IPC_CHANNELS.SHOW_CONTEXT_MENU]: (options: ContextMenuOptions) => void;

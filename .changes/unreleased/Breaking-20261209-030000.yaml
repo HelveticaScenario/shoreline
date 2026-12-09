@@ -1,0 +1,11 @@
+kind: Breaking
+body: |-
+    `$inversion` and `$quantizer` now play only the notes held when their notes come from `$midiCV` or a pattern, taking its `_gate` without a `gate` to patch. To use every note again, pass `gate: undefined`:
+
+    ```js
+    // before
+    $quantizer(lfo, midi)
+    // after, same sound
+    $quantizer(lfo, midi, { gate: undefined })
+    ```
+time: 2026-12-09T03:00:00.000000000Z
