@@ -528,9 +528,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             examples: &[DocExample {
                 title: "A drum kit",
                 code: r#"
-                    const drums = $`[bd ch oh ch] [sd'3 ch [ch bd] oh]`.kit()
-                    kick: $tr909.kick(drums.k.bd)
-                    snare: $tr909.snare(drums.k.sd).amp(drums.k.sd._velocity)
+                    const drums = $`[bd ch oh ch] [sd ch [ch bd'3] oh]`.kit()
+                    kick: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)
+                    snare: $tr909.snare(drums.k.sd)
                     hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
                 "#,
             }],
