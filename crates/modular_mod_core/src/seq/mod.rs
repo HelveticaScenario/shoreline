@@ -44,7 +44,6 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     keyframes::Keyframes::install_constructor(map);
     step::Step::install_constructor(map);
     arp::Arp::install_constructor(map);
-    arp::picker::ArpPicker::install_constructor(map);
     drum_map::DrumMap::install_constructor(map);
     groove::Groove::install_constructor(map);
 }
@@ -54,7 +53,6 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     keyframes::Keyframes::install_params_deserializer(map);
     step::Step::install_params_deserializer(map);
     arp::Arp::install_params_deserializer(map);
-    arp::picker::ArpPicker::install_params_deserializer(map);
     drum_map::DrumMap::install_params_deserializer(map);
     groove::Groove::install_params_deserializer(map);
 }
@@ -77,7 +75,6 @@ pub fn schemas() -> Vec<ModuleSchema> {
         keyframes::Keyframes::get_schema(),
         step::Step::get_schema(),
         arp::Arp::get_schema(),
-        arp::picker::ArpPicker::get_schema(),
         drum_map::DrumMap::get_schema(),
         groove::Groove::get_schema(),
     ]
