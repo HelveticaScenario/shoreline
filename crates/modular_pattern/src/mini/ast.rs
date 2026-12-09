@@ -325,8 +325,8 @@ pub enum AtomValue {
     /// outside it.
     Altered { value: f64, semitones: i32 },
 
-    /// A word (`bd`, `tom1`): a kit symbol `.kit` hasn't resolved, so it plays
-    /// nothing.
+    /// A word (`bd`, `tom1`): a kit symbol, which plays once `.kit` resolves
+    /// it and is an error anywhere else.
     Word(String),
 
     /// A kit hit: the lane of the symbol `.kit` resolved it to.

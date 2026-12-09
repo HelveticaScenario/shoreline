@@ -73,7 +73,6 @@ export function kitSymbols(
         case 'SlowPattern':
         case 'StructPattern':
         case 'BeatPattern':
-        case 'GlidePattern':
             return kitSymbols(pattern.pattern);
         case 'ArrangePattern':
             return kitSymbols(pattern.sections[0].pattern);

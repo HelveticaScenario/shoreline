@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { execPatch } from '../../__tests__/patchQueries';
+import { execPatch, findModules } from '../../__tests__/patchQueries';
 import { patternPayload } from '../../patterns';
 import { $, $arrange, MiniParseError, type MiniAST } from '../index';
 import { GRID_KIT } from '../kit';
@@ -137,7 +137,16 @@ describe('.kit', () => {
         );
     });
 
+    test('keeps the .playhead and .ribbon of the pattern it wraps', () => {
+        const patch = execPatch(
+            `out: $("bd sd").ribbon(1, 1).kit(['bd', 'sd'])`,
+        );
+        const [cycle] = findModules(patch, '$cycle');
+        expect(cycle.params.ribbon).toEqual([1, 1]);
+    });
+
     test('$arrange plays one kit in every section, or none', () => {
+        expect(() => $arrange([1, undefined as never])).toThrow(MiniParseError);
         expect(() => $arrange([1, $('bd').kit(['bd'])], [1, $('c4')])).toThrow(
             /same kit, or none/,
         );

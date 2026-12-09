@@ -163,8 +163,11 @@ impl mini::FromMiniAtom for SemitoneValue {
                         .into(),
                 ));
             }
-            AtomValue::Word(_) | AtomValue::Kit(_) => {
-                return Err(mini::convert::kit_atom_err(atom));
+            AtomValue::Word(word) => return Err(mini::convert::kit_atom_err(word)),
+            AtomValue::Kit(_) => {
+                return Err(ConvertError::InvalidAtom(
+                    mini::convert::KIT_HIT_NO_PITCH_ERR.into(),
+                ));
             }
         };
         if !n.is_finite() || n.fract() != 0.0 {

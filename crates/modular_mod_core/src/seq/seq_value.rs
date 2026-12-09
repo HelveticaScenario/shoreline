@@ -172,13 +172,18 @@ impl SeqValue {
         }
     }
 
-    /// True when both are rests or both are the same pitch within
-    /// [`HAP_MATCH_EPS`]. Glide length does not count.
+    /// True when both are rests, or both are the same pitch within
+    /// [`HAP_MATCH_EPS`] on the same kit lane. Glide length does not count.
     pub(crate) fn same_pitch(&self, other: &SeqValue) -> bool {
         match (self, other) {
-            (SeqValue::Voltage { volts: a, .. }, SeqValue::Voltage { volts: b, .. }) => {
-                (a - b).abs() < HAP_MATCH_EPS
-            }
+            (
+                SeqValue::Voltage {
+                    volts: a, lane: la, ..
+                },
+                SeqValue::Voltage {
+                    volts: b, lane: lb, ..
+                },
+            ) => la == lb && (a - b).abs() < HAP_MATCH_EPS,
             (SeqValue::Rest, SeqValue::Rest) => true,
             _ => false,
         }
@@ -259,7 +264,7 @@ impl FromMiniAtom for SeqValue {
                 velocity: None,
                 lane: Some(*lane),
             }),
-            AtomValue::Word(_) => Err(kit_atom_err(atom)),
+            AtomValue::Word(word) => Err(kit_atom_err(word)),
         }
     }
 
@@ -808,8 +813,7 @@ pub struct SeqPatternParam {
     /// `pattern.0`, `pattern.1`, ... rather than the single `pattern` key.
     pub(crate) is_multi_source: bool,
 
-    /// The lane count of the kit the pattern plays; none unless it is one.
-    pub(crate) kit_lanes: Option<usize>,
+    kit_lanes: Option<usize>,
 
     /// The parsed pattern.
     pub(crate) pattern: Option<Pattern<SeqValue>>,
@@ -856,12 +860,11 @@ impl SeqPatternParam {
         pattern: Pattern<SeqValue>,
         per_source: Vec<SeqSourceMeta>,
         is_multi_source: bool,
-        kit_lanes: Option<usize>,
     ) -> Self {
         Self {
             per_source,
             is_multi_source,
-            kit_lanes,
+            kit_lanes: None,
             pattern: Some(pattern),
             cached_haps: Arc::default(),
             glide: Arc::default(),
@@ -875,12 +878,10 @@ impl SeqPatternParam {
         let is_multi_source = !matches!(source, SeqPatternSource::Single(_));
         let kit_lanes = source.kit_lanes();
         let (pattern, per_source) = super::lower::lower_source(source)?;
-        Ok(Self::unbaked(
-            pattern,
-            per_source,
-            is_multi_source,
+        Ok(Self {
             kit_lanes,
-        ))
+            ..Self::unbaked(pattern, per_source, is_multi_source)
+        })
     }
 
     /// The lane count of the kit the pattern plays; none unless it is one.
@@ -1003,6 +1004,14 @@ impl Connect for SeqPatternParam {
 mod tests {
     use super::*;
     use modular_pattern::Fraction;
+
+    #[test]
+    fn kit_hits_match_only_on_their_own_lane() {
+        let hit = |lane| SeqValue::from_atom(&AtomValue::Kit(lane)).unwrap();
+        assert!(hit(1).same_pitch(&hit(1)));
+        assert!(!hit(0).same_pitch(&hit(1)));
+        assert!(!hit(0).same_pitch(&SeqValue::voltage(0.0)));
+    }
 
     /// `inner.scale(scale)`.
     fn scale_src(inner: SeqPatternSource, scale: String) -> SeqPatternSource {

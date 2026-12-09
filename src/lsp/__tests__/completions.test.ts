@@ -344,7 +344,8 @@ describe('a kit', () => {
 
     test('offers .k only on kits', async () => {
         expect((await complete('$`c4`.|')).labels).not.toContain('k');
-        expect((await complete('$`bd`.kit().|')).labels).toContain('k');
-        expect((await complete('$`bd`.kit().|')).labels).not.toContain('scale');
+        const { labels } = await complete('$`bd`.kit().|');
+        expect(labels).toContain('k');
+        expect(labels).not.toContain('scale');
     });
 });

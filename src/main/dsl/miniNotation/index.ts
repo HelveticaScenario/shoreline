@@ -305,7 +305,8 @@ export function $arrange(
             );
         }
 
-        const sectionKit = kitSymbols(pattern)?.join(' ') ?? '';
+        const sectionKit =
+            (isPatternPayload(pattern) && kitSymbols(pattern)?.join(' ')) || '';
         if (i > 0 && sectionKit !== kit) {
             throw new MiniParseError(
                 `$arrange() section ${i}: every section plays the same kit, or none does`,
@@ -521,12 +522,17 @@ function makeKit(
     symbolsArg: readonly string[] = GRID_KIT,
 ): Pattern<KitPattern> {
     const symbols = kitSymbolsArg(symbolsArg);
-    return patternHandle({
-        __kind: KIT_KIND,
-        pattern: resolveKit(inner, symbols),
-        symbols,
-        argument_spans: collectPatternSpans(inner, '$(...).kit()'),
-    });
+    // The resolved copy of `inner` is unregistered, so its settings come
+    // from `inner` itself.
+    return patternHandle(
+        {
+            __kind: KIT_KIND,
+            pattern: resolveKit(inner, symbols),
+            symbols,
+            argument_spans: collectPatternSpans(inner, '$(...).kit()'),
+        },
+        cycleSettings(inner),
+    );
 }
 
 /** Throw if `pattern` is a kit, which has no pitch for `method` to use. */
@@ -781,11 +787,10 @@ function patternHandle<T extends PatternPayload>(
         ? cycleSettings(pattern.pattern)
         : {},
 ): Pattern<T> {
-    // The same wire payload under other settings is a pattern of its own,
-    // with a `$cycle` of its own.
-    // A kit's lanes by name, which only a kit has.
     const isKitLanes = (prop: string | symbol) =>
         prop === 'k' && kitSymbols(pattern) !== undefined;
+    // The same wire payload under other settings is a pattern of its own,
+    // with a `$cycle` of its own.
     const withSettings = (change: CycleSettings) =>
         patternHandle({ ...pattern }, { ...settings, ...change });
     const methods = {

@@ -364,7 +364,7 @@ impl<'a> Parser<'a> {
             while self.peek().is_some_and(|c| c.is_ascii_alphanumeric()) {
                 self.pos += 1;
             }
-            if self.at_ident_cont() {
+            if self.peek() == Some(b'_') {
                 return Err(ParseError(format!("unexpected _ at {}", self.pos)));
             }
             let word = std::str::from_utf8(&self.input[start..self.pos])
@@ -397,7 +397,6 @@ impl<'a> Parser<'a> {
         }
         if (b'a'..=b'g').contains(&letter) {
             self.pos += 1;
-            // Optional accidental: '#', 's' → sharp; 'b', 'f' → flat
             let accidental = match self.peek() {
                 Some(b'#') | Some(b's') => {
                     self.pos += 1;
@@ -409,7 +408,6 @@ impl<'a> Parser<'a> {
                 }
                 _ => None,
             };
-            // Optional octave
             let octave = self.maybe_integer_i32()?;
             if let Some(chord) = self.chord_body() {
                 return Ok(Some(MiniAST::Pure(Located::new(

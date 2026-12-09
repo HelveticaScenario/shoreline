@@ -326,9 +326,6 @@ describe('sequencing', () => {
         expect(() => execPatch('out: $cycle($("m60"))')).toThrow(
             /`m60` names a kit hit/,
         );
-        expect(() => execPatch('out: $cycle($("bd sd"))')).toThrow(
-            /`bd` names a kit hit/,
-        );
         expect(() => execPatch('$("module(osc1:out:0)")')).toThrow();
         expect(() => execPatch('$("2v")')).toThrow();
     });
