@@ -417,7 +417,7 @@ function peg$parse(input, options) {
   function peg$f34(n) {    return n === null ? 2 : n;  }
   function peg$f35(v) {    return v;  }
   function peg$f36(n) {
-    if (n < 0 || n > 100) error("velocity must be between 0 and 100");
+    if (n < 0 || n > 5) error("velocity must be between 0 and 5");
     return n;
   }
   function peg$f37(op) {

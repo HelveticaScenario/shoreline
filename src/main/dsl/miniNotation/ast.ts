@@ -80,7 +80,7 @@ export type AtomValue =
  * playing-note highlight stays on the value.
  */
 export interface Atom extends Located<AtomValue> {
-    /** The `'` velocity, 0–100; absent plays at full velocity. */
+    /** The `'` velocity, 0–5; absent plays at full velocity, 5. */
     velocity?: number;
 }
 
@@ -99,7 +99,7 @@ export type MiniAST =
     | { Replicate: [MiniAST, number] }
     | { Degrade: [MiniAST, number | null, number] }
     /**
-     * `[…]'n` or `<…>'n`: velocity 0–100 for every note inside that its own
+     * `[…]'n` or `<…>'n`: velocity 0–5 for every note inside that its own
      * atom or an inner group doesn't mark.
      */
     | { Velocity: [MiniAST, number] }

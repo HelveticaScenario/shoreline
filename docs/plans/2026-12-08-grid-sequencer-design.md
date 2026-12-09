@@ -2,16 +2,16 @@
 
 Three PRs, each useful on its own, and each needed by the next:
 
-1. **Velocity in mini-notation:** `c3'80` (Part A).
+1. **Velocity in mini-notation:** `c3'4` (Part A).
 2. **Kit mode for patterns:** ``$`bd ~ sd ~`.kit(['bd', 'sd'])`` maps named hits to fixed lanes, with typed per-hit outputs (`seq.k.bd._trig`) (Part B).
 3. **`$grid`:** a sequencer a monome grid plays live, in note or kit mode (Part C).
 
 ```js
-const drums = $`bd ~ [bd,ch] ~ sd'70 ~ ch*2 ~`.kit(['bd', 'sd', 'ch']);
+const drums = $`bd ~ [bd,ch] ~ sd'3.5 ~ ch*2 ~`.kit(['bd', 'sd', 'ch']);
 kick: $tr808.kick(drums.k.bd);
 snare: $tr808.snare(drums.k.sd);
 
-bass: $saw($grid(`c2 - eb2'60 _ g1 - c2 c2'40`));
+bass: $saw($grid(`c2 - eb2'3 _ g1 - c2 c2'2`));
 kit: $grid(`bd - - - bd - - -, - - - - sd - - -`, { mode: 'kit' });
 hats: $tr808.hiHat(kit.k.ch);
 ```
@@ -22,35 +22,38 @@ hats: $tr808.hiHat(kit.k.ch);
 
 ## A.1 Syntax
 
-A value atom takes an optional velocity, `'` and a number from 0 to 100, the way a note takes an optional octave:
+A value atom, `[…]` or `<…>` takes an optional velocity, `'` and a number from 0 to 5 (the knob range), the way a note takes an optional octave:
 
 ```
-c3'80 e3 g3'40          c3 at 80, e3 at 100, g3 at 40
-c3:M7'60                the whole chord at 60
-<c3'90 c3'30>           90 then 30 on alternate cycles
-c3'80*2                 c3 at 80, twice
-x'50?                   a trigger at 50, played half the time
+c3'4 e3 g3'2            c3 at 4, e3 at 5, g3 at 2
+c3:M7'3                 the whole chord at 3
+[c3 e3 g3]'2.5          every note of the group at 2.5
+[c3'4.5 e3]'2.5         c3 at 4.5 (a note's own mark wins), e3 at 2.5
+<c3 c3'4.5>'1.5         1.5 then 4.5 on alternate cycles
+c3'4*2                  c3 at 4, twice
+x'2.5?                  a trigger at 2.5, played half the time
 ```
 
-- **Part of the atom:** it goes straight after the value, touching it, and before any modifier or weight: `c'80*2`, `c'80(3,8)`, `c'80@2`. Every kind of value atom takes one: notes, chords, scales, numbers, `2+`, `440hz` and `x`.
-- **Errors say where it goes:** `c*2'80` and `c@2'80` ("velocity goes straight after the value, before any modifier"), `[c e]'50`, `<c e>'50` and `~'50` ("velocity marks a single value, not a group or rest"), and `c'80'50` ("a value takes one velocity").
-- **The number:** a plain number (`'80`, `'62.5`, `'.5`). Values outside 0–100 are a parse error at the number. Per-cycle velocity is written per note (`<c'40 c'80>`).
-- **A value without one is at 100**, so every existing pattern sounds the same.
+- **Part of what it marks:** it goes straight after the value or group, touching it, and before any modifier or weight: `c'4*2`, `[c e]'4*2`, `c'4(3,8)`, `c'4@2`. Every kind of value atom takes one (notes, chords, scales, numbers, `2+`, `440hz`, `x`), as do `[…]` and `<…>`.
+- **Nesting:** a note's velocity is its own atom's, else its innermost marked group's, else 5.
+- **Errors say where it goes:** `c*2'4`, `[c e]*2'4` and `c@2'4` ("velocity goes straight after what it marks, before any modifier"), `~'2` ("a rest has no velocity"), and `c'4'2` ("velocity is given once").
+- **The number:** a plain number (`'4`, `'2.5`, `'.5`). Values outside 0–5 are a parse error at the number. Per-cycle velocity is written per note (`<c'2 c'4>`).
+- **A note without one is at 5**, full velocity, so every existing pattern sounds the same.
 - **Only on values `$cycle` plays.** In number operands (`*<2 3>`, euclid arguments, `.fast` factors) a `'` is a parse error: "velocity isn't allowed in a number operand". A velocity in a `.trans` offset or a `.struct` rhythm is an error when the pattern lowers.
 
-**Quotes.** A `'` can't go unescaped in a single-quoted JS string, so `$('c'80')` is a syntax error. Use a template (`` $`c'80` ``) or double quotes (`$("c'80")`). The docs say so next to the syntax, and the existing quick fix that turns `$'…'` into a template keeps working.
+**Quotes.** A `'` can't go unescaped in a single-quoted JS string, so `$('c'4')` is a syntax error. Use a template (`` $`c'4` ``) or double quotes (`$("c'4")`). The docs say so next to the syntax, and the existing quick fix that turns `$'…'` into a template keeps working.
 
 ## A.2 Engine
 
-| Piece                                                          | Change                                                                                                                                                                                                              |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `grammar.peggy`                                                | `Atom = Rest / Value Velocity?`, with `Velocity = "'" Number` and the 0–100 check at the number. A `'` after a modifier, on a group or rest, or in an operand is an error naming where it goes                      |
-| `MiniAST` (`ast.ts`, `crates/modular_pattern/src/mini/ast.rs`) | `Pure` holds an `Atom` (`node`, `span`, optional `velocity`), the same JSON as before when unmarked. The operand trees (`MiniASTF64`/`U32`/`I32`) keep `Located<number>`                                            |
-| `convert.rs`                                                   | lowers a marked atom's values (every tone of a chord or scale) with `FromMiniAtom::with_velocity(v / 100)`. `supports_velocity` defaults to false, so only `SeqValue` and `IntervalValue` (scale degrees) accept it |
-| `SeqValue::Voltage`, `IntervalValue::Degree`                   | gain `velocity: Option<f32>` (0–1); `SeqValue::velocity()` reads an unmarked note as 1                                                                                                                              |
-| Pattern methods                                                | velocity travels with the value, like pitch: `.trans`, `.scale`, `.glide`, `.fast`/`.slow`, `.struct` and `.beat` keep the velocity of the value side                                                               |
-| `$cycle`                                                       | at each note start, a voice's velocity is the `velocity` input (the groove velocity, 0–5 V) × the note's velocity. Unmarked notes give exactly today's output                                                       |
-| `test_parser.rs`                                               | mirrors `'` for the parity fixture (`peggy_parser_parity.json`)                                                                                                                                                     |
+| Piece                                                          | Change                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `grammar.peggy`                                                | `Atom = Rest / Value Velocity?` and `(FastSub / SlowSub) Velocity?`, with `Velocity = "'" Number` and the 0–5 check at the number. A `'` after a modifier, on a rest, twice, or in an operand is an error naming where it goes                                                                         |
+| `MiniAST` (`ast.ts`, `crates/modular_pattern/src/mini/ast.rs`) | `Pure` holds an `Atom` (`node`, `span`, optional `velocity`), the same JSON as before when unmarked; a marked group is `Velocity(Box<MiniAST>, f64)`. The operand trees (`MiniASTF64`/`U32`/`I32`) get neither                                                                                         |
+| `convert.rs`                                                   | lowers a marked atom's values (every tone of a chord or scale), then a marked group's, with `FromMiniAtom::with_velocity(v / 5)`, which sets only unmarked values, so the innermost mark wins. `supports_velocity` defaults to false, so only `SeqValue` and `IntervalValue` (scale degrees) accept it |
+| `SeqValue::Voltage`, `IntervalValue::Degree`                   | gain `velocity: Option<f32>` (0–1); `SeqValue::velocity()` reads an unmarked note as 1                                                                                                                                                                                                                 |
+| Pattern methods                                                | velocity travels with the value, like pitch: `.trans`, `.scale`, `.glide`, `.fast`/`.slow`, `.struct` and `.beat` keep the velocity of the value side                                                                                                                                                  |
+| `$cycle`                                                       | at each note start, a voice's velocity is the `velocity` input (the groove velocity, 0–5 V) × the note's velocity. Unmarked notes give exactly today's output                                                                                                                                          |
+| `test_parser.rs`                                               | mirrors `'` for the parity fixture (`peggy_parser_parity.json`)                                                                                                                                                                                                                                        |
 
 Multiplying keeps groove accents working on marked notes. The `velocity` output's range stays 0–5. Highlighting doesn't change: a leaf's span stays the atom, so the playing-note highlight doesn't cover the suffix.
 
@@ -59,15 +62,15 @@ Multiplying keeps groove accents working on marked notes. The `velocity` output'
 - **Docs:** a row in `$cycle`'s Values table, and an example that runs as written:
 
     ```js
-    const mel = $`c3'100 e3'40 g3'70 e3'40`;
+    const mel = $`c3'5 e3'2 g3'3.5 e3'2`;
     out: $saw(mel).amp(mel._velocity);
     ```
 
 - **Tests:**
-    - TS parser: the accepted forms, the 0–100 errors, the misplaced-`'` errors, parity with Rust.
+    - TS parser: the accepted forms, the 0–5 errors, the misplaced-`'` errors, parity with Rust.
     - Lowering: velocity lands on the right haps, every tone of a marked chord, through modifiers.
     - `$cycle`: the velocity output with and without marks, under a groove, and through `.trans`/`.scale`/`.struct`; the block and sample paths agree.
-- **Changelog (`New`):** "Give notes a velocity in mini-notation with `'`: `` $`c3'80 e3 g3:m'40*2` `` plays `c3` at 80, `e3` at 100 and the `g3:m` chord at 40 out of 100 on `$cycle`'s `velocity` output, scaling the groove's velocity. The velocity goes straight after a value, before any modifier."
+- **Changelog (`New`):** "Give notes a velocity from 0 to 5 in mini-notation with `'`: `` $`c3'4 e3 [g3 a3]'2*2` `` plays `c3` at 4, `e3` at 5 and the `[g3 a3]` group at 2 on `$cycle`'s `velocity` output, scaling the groove's velocity. The velocity goes straight after a value or group, before any modifier, and a note's own mark wins over its group's."
 
 ---
 
@@ -88,7 +91,7 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 - **Lanes:** the `$cycle` has exactly as many lanes as the kit has symbols. Lane i carries symbol i's gate, trigger and velocity.
 - **Pitch:** the CV output is 0 V on every lane.
 - **Simultaneous hits:** hits on different lanes overlap freely (`[bd,ch]`). A hit on a lane that's still sounding retriggers that lane.
-- **Everything else stays mini-notation:** velocity (`sd'70`), ratchets (`ch*2`), probability (`ch?`), alternation (`<bd sd>`), euclid (`bd(3,8)`), `{…}` and `!` all work as in any pattern.
+- **Everything else stays mini-notation:** velocity (`sd'3.5`), ratchets (`ch*2`), probability (`ch?`), alternation (`<bd sd>`), euclid (`bd(3,8)`), `{…}` and `!` all work as in any pattern.
 
 **`.kit()` with no arguments** uses the default kit, the same list `$grid` plays in kit mode (`GRID_KIT`, §C.2): `bd sd ch oh cp rs lt ht`, in that lane order. So ``$`bd ~ sd ~`.kit()`` and a kit `$grid` agree on what `bd` is and which lane it's on.
 
@@ -165,7 +168,7 @@ interface KitPattern<K extends string> extends PatternModule {
 
 ## B.5 Tests and release note
 
-- **Parser:** word atoms. A word next to every existing atom parses as before, as do `cb` and `x`. Word atoms take modifiers (`bd'80*2?`, `bd(3,8)`).
+- **Parser:** word atoms. A word next to every existing atom parses as before, as do `cb` and `x`. Word atoms take modifiers (`bd'4*2?`, `bd(3,8)`).
 - **`.kit` resolution:** text matching (including `cb`), the unknown-atom error with its span, the word-without-kit error, and the symbol-list errors (format, duplicates, count).
 - **Engine:** hits route to fixed lanes, retrigger, and leave CV at 0. Velocity works per hit. The lane count matches the symbols, and a `lanes` param that disagrees is refused. The block and sample paths agree.
 - **Runtime outputs:** `seq.k.bd`, `seq[0]` and `seq.slice(0, 1)` all keep every output and resolve `$perc(...)` to the gate, recorded as contextual-default hints.
@@ -247,7 +250,7 @@ One voice: one space-separated step per grid column.
 | `[c3,e3,g3]`        | notes together; more than `lanes` is an error                  | several pitches in one column |
 | `-`, `~`            | rest                                                           | empty                         |
 | `_`                 | tie: the previous step holds through this one                  | tail cell                     |
-| `c3'80`             | velocity, on each note (Part A): `[c3'80,e3'80]`, `<c3'80 ->`  | onset brightness; Params page |
+| `c3'4`              | velocity, on each note (Part A): `[c3'4,e3'4]`, `<c3'4 ->`     | onset brightness; Params page |
 | `s*2`, `s*3`, `s*4` | ratchet                                                        | Params page                   |
 | `s?`, `s?0.25`      | probability                                                    | dim / flicker; Params page    |
 | `<s s …>`           | the step per loop: `<c3 ->` plays every other loop of the lane | per-loop step; loop lens      |
@@ -263,20 +266,20 @@ $grid(
     `
   bd -  -  -  bd -  -  - ,
   -  -  -  -  sd -  -  - ,
-  ch ch ch'60 ch ch ch ch'60 ch*2
+  ch ch ch'3 ch ch ch ch'3 ch*2
 `,
     { mode: 'kit' },
 );
 ```
 
-- **Steps:** a step is the voice's symbol, with its `'` (`sd'70`), `*`, `?` and `<…>` (`<sd'70 ->`), or a rest. Ties (`_`) and stacks (`[bd,sd]`) aren't kit steps: each hit is one lane's step.
+- **Steps:** a step is the voice's symbol, with its `'` (`sd'3.5`), `*`, `?` and `<…>` (`<sd'3.5 ->`), or a rest. Ties (`_`) and stacks (`[bd,sd]`) aren't kit steps: each hit is one lane's step.
 - **Errors:** a voice mixing symbols, two voices for one symbol, and symbols outside `GRID_KIT` are all errors at the span.
 - **Lane order:** the voices may come in any order, and lanes follow the kit, not the text.
 - **Empty lanes:** a lane with no voice is silent. The grid writes a voice only for lanes with at least one hit, in kit order, one per line.
 
 ### 3.3 Both modes
 
-- **Canonical order** when the grid writes a step: the note with its `'`, then `*`, then `?` (`c3'70*2?0.5`). Each note of a stack or `<…>` step carries its own velocity (`<c3'70 eb3'40>*2`). Any order mini-notation accepts is fine by hand.
+- **Canonical order** when the grid writes a step: the note with its `'`, then `*`, then `?` (`c3'3.5*2?0.5`). Each note of a stack or `<…>` step carries its own velocity (`<c3'3.5 eb3'2>*2`). Any order mini-notation accepts is fine by hand.
 - **Left out:** `[a b]` subdivisions (use more steps per cycle), `@`, `!`, `|`, euclid, `{…}`, `/` and `.` feet. Top-level `,` is also out except between kit voices. The factory reports each as an error that names the step-notation way to write it, e.g. "`bd(3,8)` isn't step notation: write it out as `bd - - bd - - bd -`".
 - **Writing back:** the grid prints the whole string. It keeps the layout where it can: steps per line, rest spelling, accidental spelling, octaves left out if every note left them out, and the column alignment of kit voices.
 - **Rests:** the grid writes a rest as `-`, the way most step sequencers draw an empty step. It writes `~` only into a string that already spells its rests `~` (more `~` than `-`), so a hand-written string keeps its spelling.
@@ -336,7 +339,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **Layout:** rows 0–3 hold 64 steps, 16 per row. Rows 4–5 are a chromatic keyboard, one octave per row, moved with `−`/`+`.
 - **Tap a step:** toggle it. A new step gets the _current note_ at the _current velocity_.
     - The current note is the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
-    - The current velocity is the last one set on the Params page, otherwise 100.
+    - The current velocity is the last one set on the Params page, otherwise 5.
 - **Hold step(s) + key(s):** set the notes. Several keys make `[c3,e3,g3]`, up to `lanes`; past that, each new key replaces the oldest key held. With `lanes: 1`, the default, the keys pick one note. A chord symbol with more tones than `lanes` can't be entered from the grid.
 - **Hold step + tap a later step:** set the length with `_` ties.
 - **Hold first step + tap the new last step:** set the sequence length. Steps dropped from the end are remembered for the session, and lengthening brings them back.
@@ -355,12 +358,12 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **Roll [R]** (note mode; Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` change the octave.
 - **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5, for the selected `$grid` (note mode) or the selected lane (kit mode). Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
 
-    | Page           | Bar rows (bottom → top)      | Default |
-    | -------------- | ---------------------------- | ------- |
-    | Velocity       | 25 · 40 · 55 · 70 · 85 · 100 | 100     |
-    | Ratchet        | 1 · 2 · 3 · 4                | 1       |
-    | Probability    | 1/6 … 6/6                    | 6/6     |
-    | Per-loop count | 1–6 (`<…>` length)           | 1       |
+    | Page           | Bar rows (bottom → top)          | Default |
+    | -------------- | -------------------------------- | ------- |
+    | Velocity       | 1.25 · 2 · 2.75 · 3.5 · 4.25 · 5 | 5       |
+    | Ratchet        | 1 · 2 · 3 · 4                    | 1       |
+    | Probability    | 1/6 … 6/6                        | 6/6     |
+    | Per-loop count | 1–6 (`<…>` length)               | 1       |
 
 - **Loop lens [l1–l4]:** shows and edits one loop of `<…>` steps: what the lane plays on its first, second, third… time through. It follows the playing loop by default; tap a loop to pin it. ⇧ + a press on a plain step makes it per-loop. In kit mode each lane counts its own loops, so the lens follows the selected lane.
 

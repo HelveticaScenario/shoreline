@@ -1,4 +1,4 @@
 kind: New
 body: |-
-  Give notes a velocity in mini-notation with `'`: `` $`c3'80 e3 g3:m'40*2` `` plays `c3` at 80, `e3` at 100 and the `g3:m` chord at 40 out of 100 on `$cycle`'s `velocity` output, scaling the groove's velocity. The velocity goes straight after a value, before any modifier.
+  Give notes a velocity from 0 to 5 in mini-notation with `'`: `` $`c3'4 e3 [g3 a3]'2*2` `` plays `c3` at 4, `e3` at 5 and the `[g3 a3]` group at 2 on `$cycle`'s `velocity` output, scaling the groove's velocity. The velocity goes straight after a value or group, before any modifier, and a note's own mark wins over its group's.
 time: 2026-12-08T19:16:29.428730325Z

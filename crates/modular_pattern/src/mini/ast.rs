@@ -41,7 +41,7 @@ impl<T> Located<T> {
 pub struct Atom {
     pub node: AtomValue,
     pub span: SourceSpan,
-    /// 0–100; an atom without one plays at full velocity.
+    /// 0–5; an atom without one plays at full velocity, 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub velocity: Option<f64>,
 }
@@ -270,7 +270,7 @@ pub enum MiniAST {
     /// Degrade: pattern ? prob (randomly drop with probability).
     Degrade(Box<MiniAST>, Option<f64>, u64),
 
-    /// Velocity on a `[…]` or `<…>` group: `group ' v`, with `v` in 0–100.
+    /// Velocity on a `[…]` or `<…>` group: `group ' v`, with `v` in 0–5.
     /// A note keeps the velocity of its own atom or innermost group.
     Velocity(Box<MiniAST>, f64),
 

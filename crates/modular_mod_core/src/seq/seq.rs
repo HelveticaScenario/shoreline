@@ -327,9 +327,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                     ],
                     &["`Nhz`", "a frequency", "`440hz`"],
                     &[
-                        "value`'n`",
-                        "that value at velocity n out of 100, scaling the groove's on the `velocity` output; unmarked values play at 100. It goes before any modifier. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
-                        "`c4'80 e4 g4'40*2`",
+                        "value`'n`, `[…]'n`, `<…>'n`",
+                        "that value or every note of the group at velocity n, from 0 to 5, scaling the groove's on the `velocity` output; unmarked notes play at 5, and a note's own mark wins over its group's. It goes before any modifier. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
+                        "`c4'4 e4 [g4 a4]'2*2`",
                     ],
                     &[
                         "`~` or `-`",
@@ -351,7 +351,7 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                 DocExample {
                     title: "Accented arpeggio",
                     code: r#"
-                        const mel = $`c3'100 e3'40 g3'70 e3'40`
+                        const mel = $`c3'5 e3'2 g3'3.5 e3'2`
                         melody: $saw(mel).amp(mel._velocity)
                     "#,
                 },

@@ -897,7 +897,7 @@ fn atom_velocity<T: FromMiniAtom>(velocity: Option<f64>) -> Result<Option<f32>, 
         Some(_) if !T::supports_velocity() => Err(ConvertError::OperatorError(
             "velocity (') only marks notes a $cycle plays".to_string(),
         )),
-        velocity => Ok(velocity.map(|v| (v / 100.0) as f32)),
+        velocity => Ok(velocity.map(|v| (v / 5.0) as f32)),
     }
 }
 

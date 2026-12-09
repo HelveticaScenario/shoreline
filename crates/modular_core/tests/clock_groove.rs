@@ -481,7 +481,7 @@ fn late_first_step_waits_after_transport_start() {
 
 #[test]
 fn note_velocity_scales_the_groove_velocity() {
-    // Sixteenths under a groove whose off-beats are at 0.4: marked notes at 50
+    // Sixteenths under a groove whose off-beats are at 0.4: marked notes at 2.5
     // play at half of each groove step, and unmarked notes at the groove's own.
     let graph = make_graph(vec![
         (
@@ -497,12 +497,12 @@ fn note_velocity_scales_the_groove_velocity() {
         (
             "marked",
             "$cycle",
-            json!({ "pattern": mini_payload("c4'50*16"), "lanes": 1 }),
+            json!({ "pattern": mini_payload("c4'2.5*16"), "lanes": 1 }),
         ),
         (
             "mixed",
             "$cycle",
-            json!({ "pattern": mini_payload("[c4'37 c4 c4 c4'62.5]*4"), "lanes": 1 }),
+            json!({ "pattern": mini_payload("[c4'1.5 c4 c4 c4'3.25]*4"), "lanes": 1 }),
         ),
     ]);
     let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
@@ -529,7 +529,7 @@ fn note_velocity_scales_the_groove_velocity() {
     assert_eq!(marked.len(), 16, "marked onsets: {marked:?}");
     assert_eq!(mixed.len(), 16, "mixed onsets: {mixed:?}");
     for k in 0..16 {
-        let note = [0.37, 1.0, 1.0, 0.625][k % 4];
+        let note = [0.3, 1.0, 1.0, 0.65][k % 4];
         for (what, actual, expected) in [
             ("marked", marked[k], groove(k) * 0.5),
             ("mixed", mixed[k], groove(k) * note),

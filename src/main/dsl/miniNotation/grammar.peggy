@@ -367,7 +367,7 @@ Modifier
 Weight
   = "@" _ n:Number? { return n === null ? 2 : n; }
 
-// Velocity `'n` (0–100) is part of a value atom, like a note's octave, or of a
+// Velocity `'n` (0–5) is part of a value atom, like a note's octave, or of a
 // `[…]` or `<…>` group, so it comes before any modifier and touches both what
 // it marks and its number: `c'80*2`, `[c e]'80*2`, never `c '80` or `c' 80`.
 // A note keeps its own atom's velocity, else its innermost group's.
@@ -376,7 +376,7 @@ Velocity
 
 VelocityValue
   = n:Number {
-      if (n < 0 || n > 100) error("velocity must be between 0 and 100");
+      if (n < 0 || n > 5) error("velocity must be between 0 and 5");
       return n;
     }
 

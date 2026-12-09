@@ -1,4 +1,4 @@
-//! Mini-notation velocity (`c'80`, `[c e]'80`): the notes a mark reaches, and
+//! Mini-notation velocity (`c'4`, `[c e]'4`): the notes a mark reaches, and
 //! that it travels with each note through the pattern methods.
 
 use modular_pattern::Fraction;
@@ -42,41 +42,35 @@ fn onsets(source: Value) -> Vec<(i64, f32)> {
 
 #[test]
 fn marks_set_the_velocity_and_unmarked_notes_are_full() {
-    assert_eq!(
-        onsets(mini("c4'80 e4 g4'40")),
-        [(0, 0.8), (4, 1.0), (7, 0.4)]
-    );
+    assert_eq!(onsets(mini("c4'4 e4 g4'2")), [(0, 0.8), (4, 1.0), (7, 0.4)]);
 }
 
 #[test]
 fn a_marked_chord_plays_every_tone_at_its_velocity() {
-    assert_eq!(onsets(mini("c4:M'60")), [(0, 0.6), (4, 0.6), (7, 0.6)]);
+    assert_eq!(onsets(mini("c4:M'3")), [(0, 0.6), (4, 0.6), (7, 0.6)]);
 }
 
 #[test]
 fn a_mark_on_a_group_reaches_every_note_inside() {
+    assert_eq!(onsets(mini("[c4,e4,g4]'3")), [(0, 0.6), (4, 0.6), (7, 0.6)]);
     assert_eq!(
-        onsets(mini("[c4,e4,g4]'60")),
-        [(0, 0.6), (4, 0.6), (7, 0.6)]
-    );
-    assert_eq!(
-        onsets(mini("[c4 e4]'25*2")),
+        onsets(mini("[c4 e4]'1.25*2")),
         [(0, 0.25), (4, 0.25), (0, 0.25), (4, 0.25)]
     );
 }
 
 #[test]
 fn the_innermost_mark_wins() {
-    assert_eq!(onsets(mini("[c4'90 e4]'50")), [(0, 0.9), (4, 0.5)]);
+    assert_eq!(onsets(mini("[c4'4.5 e4]'2.5")), [(0, 0.9), (4, 0.5)]);
     assert_eq!(
-        onsets(mini("[[c4 e4]'70 g4]'30")),
+        onsets(mini("[[c4 e4]'3.5 g4]'1.5")),
         [(0, 0.7), (4, 0.7), (7, 0.3)]
     );
 }
 
 #[test]
 fn a_marked_alternation_marks_each_cycles_note() {
-    let param = param(mini("<c4 c4'90>'30")).unwrap();
+    let param = param(mini("<c4 c4'4.5>'1.5")).unwrap();
     let velocities: Vec<f32> = (0..2)
         .map(|cycle| {
             let haps = param.pattern().unwrap().query_arc(
@@ -91,13 +85,13 @@ fn a_marked_alternation_marks_each_cycles_note() {
 
 #[test]
 fn a_marked_atom_keeps_its_velocity_through_modifiers() {
-    assert_eq!(onsets(mini("c4'80*2")), [(0, 0.8), (0, 0.8)]);
-    assert_eq!(onsets(mini("c4'30(3,8)")), [(0, 0.3), (0, 0.3), (0, 0.3)]);
+    assert_eq!(onsets(mini("c4'4*2")), [(0, 0.8), (0, 0.8)]);
+    assert_eq!(onsets(mini("c4'1.5(3,8)")), [(0, 0.3), (0, 0.3), (0, 0.3)]);
 }
 
 #[test]
 fn a_marked_slowcat_keeps_each_cycles_mark() {
-    let param = param(mini("<c4'90 c4'30>")).unwrap();
+    let param = param(mini("<c4'4.5 c4'1.5>")).unwrap();
     let velocities: Vec<f32> = (0..2)
         .map(|cycle| {
             let haps = param.pattern().unwrap().query_arc(
@@ -114,7 +108,7 @@ fn a_marked_slowcat_keeps_each_cycles_mark() {
 fn trans_keeps_the_notes_velocity() {
     let source = json!({
         "__kind": "TransPattern",
-        "pattern": mini("c4'70 c4"),
+        "pattern": mini("c4'3.5 c4"),
         "rhs": mini("2"),
         "mode": "in",
     });
@@ -125,7 +119,7 @@ fn trans_keeps_the_notes_velocity() {
 fn scale_and_trans_keep_the_degrees_velocity() {
     let scaled = json!({
         "__kind": "ScalePattern",
-        "pattern": mini("0'70 1"),
+        "pattern": mini("0'3.5 1"),
         "scale": "c(maj)",
     });
     let source = json!({
@@ -141,7 +135,7 @@ fn scale_and_trans_keep_the_degrees_velocity() {
 fn struct_keeps_the_values_velocity() {
     let source = json!({
         "__kind": "StructPattern",
-        "pattern": mini("c4'40"),
+        "pattern": mini("c4'2"),
         "bool_pattern": mini("x ~ x x"),
     });
     assert_eq!(onsets(source), [(0, 0.4), (0, 0.4), (0, 0.4)]);
@@ -152,7 +146,7 @@ fn velocity_is_rejected_where_nothing_plays_it() {
     let trans = json!({
         "__kind": "TransPattern",
         "pattern": mini("c4"),
-        "rhs": mini("2'50"),
+        "rhs": mini("2'2.5"),
         "mode": "in",
     });
     let err = param(trans).expect_err("a semitone offset has no velocity");
@@ -161,24 +155,22 @@ fn velocity_is_rejected_where_nothing_plays_it() {
     let structure = json!({
         "__kind": "StructPattern",
         "pattern": mini("c4"),
-        "bool_pattern": mini("x'50 x"),
+        "bool_pattern": mini("x'2.5 x"),
     });
     assert!(param(structure).is_err());
 
     let grouped = json!({
         "__kind": "StructPattern",
         "pattern": mini("c4"),
-        "bool_pattern": mini("[x x]'50"),
+        "bool_pattern": mini("[x x]'2.5"),
     });
     assert!(param(grouped).is_err());
 }
 
 #[test]
 fn any_value_in_range_is_exact_including_decimals() {
-    let got = onsets(mini(
-        "[c4'37 c4'62.5 c4'0 c4'1 c4'99.9 c4'100 c4'.5 c4'33.333]",
-    ));
-    let expected = [0.37, 0.625, 0.0, 0.01, 0.999, 1.0, 0.005, 0.33333];
+    let got = onsets(mini("[c4'0 c4'1 c4'2.5 c4'3.7 c4'4.25 c4'5 c4'.5 c4'4.99]"));
+    let expected = [0.0, 0.2, 0.5, 0.74, 0.85, 1.0, 0.1, 0.998];
     assert_eq!(got.len(), expected.len());
     for ((_, actual), expected) in got.iter().zip(expected) {
         assert!(

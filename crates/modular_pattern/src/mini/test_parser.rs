@@ -296,8 +296,8 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
         let velocity = self.number()?;
-        if !(0.0..=100.0).contains(&velocity) {
-            return Err(ParseError("velocity must be between 0 and 100".into()));
+        if !(0.0..=5.0).contains(&velocity) {
+            return Err(ParseError("velocity must be between 0 and 5".into()));
         }
         Ok(Some(velocity))
     }
