@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`$midiCV` and `$midiCC` with no `device` now hear every connected MIDI controller, and controllers plugged in while a patch plays are picked up within a couple of seconds.'
+time: 2026-12-09T06:40:10.05441011Z

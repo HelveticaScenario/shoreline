@@ -984,13 +984,15 @@ ipcMain.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, id: string) => {
     lspSupervisor.connectClient(event.sender, id);
 });
 
-/** How often the MIDI inputs are listed. */
+/** How often the MIDI inputs are listed, and newly plugged ones opened. */
 const MIDI_INPUT_POLL_MS = 2000;
-const pollMidiInputs = () =>
+const pollMidiInputs = () => {
+    synth.tryReconnectMidi();
     lspSupervisor.updateMidiInputs([
         ...synth.listMidiInputs().map(({ name }) => name),
         KEYBOARD_MIDI_DEVICE,
     ]);
+};
 pollMidiInputs();
 setInterval(pollMidiInputs, MIDI_INPUT_POLL_MS);
 

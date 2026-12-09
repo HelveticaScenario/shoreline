@@ -1,4 +1,4 @@
-use super::devices::{plan_deferrals, plan_prunes};
+use super::devices::{plan_deferrals, plan_prunes, plan_reconnects};
 use super::parse::{MidiParseState, parse_midi_message};
 use super::{MIDI_BUFFER_SIZE, MidiInputManager};
 use modular_core::types::{DeviceName, Message};
@@ -341,4 +341,30 @@ fn releasing_the_keyboard_ends_its_held_notes_only() {
     assert_eq!(keyboard_offs, vec![60, 64]);
     assert!(!state.held_notes.contains_key(super::KEYBOARD_DEVICE));
     assert!(state.held_notes["Keystep"].contains(&(0, 48)));
+}
+
+fn names(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn reconnect_opens_every_available_port_for_a_deviceless_module() {
+    let to_open = plan_reconnects(
+        &names(&["Arturia", "Keystep"]),
+        &set(&["Keystep"]),
+        &set(&[]),
+        true,
+    );
+    assert_eq!(to_open, names(&["Arturia"]));
+}
+
+#[test]
+fn reconnect_opens_only_named_ports_otherwise() {
+    let to_open = plan_reconnects(
+        &names(&["Arturia", "Keystep"]),
+        &set(&[]),
+        &set(&["Keystep", "Missing"]),
+        false,
+    );
+    assert_eq!(to_open, names(&["Keystep"]));
 }

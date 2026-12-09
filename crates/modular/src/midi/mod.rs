@@ -9,13 +9,14 @@
 mod devices;
 mod parse;
 
-use devices::{plan_deferrals, plan_prunes};
+use devices::{plan_deferrals, plan_prunes, plan_reconnects};
 use midir::{MidiInput, MidiInputConnection};
 use modular_core::types::{DeviceName, Message, MidiNoteOff};
 use parking_lot::Mutex;
 use parse::{MidiParseState, parse_midi_message};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Maximum MIDI messages buffered. Also the capacity of the audio thread's
 /// drain scratch — the two vectors swap wholesale, and neither side ever
@@ -60,6 +61,9 @@ pub(crate) struct MidiInputManager {
     /// until its swap. Pruned by `prune_disconnects`. (Opens are eager; only
     /// closes are deferred.)
     deferred_disconnects: Mutex<HashMap<String, u64>>,
+    /// Whether the current patch has a deviceless MIDI module, which listens
+    /// to every device, so every available port is opened.
+    wants_all_devices: AtomicBool,
 }
 
 impl MidiInputManager {
@@ -70,6 +74,7 @@ impl MidiInputManager {
             parse_state: Arc::new(Mutex::new(MidiParseState::new())),
             desired_devices: Mutex::new(HashSet::new()),
             deferred_disconnects: Mutex::new(HashMap::new()),
+            wants_all_devices: AtomicBool::new(false),
         }
     }
 
@@ -151,6 +156,7 @@ impl MidiInputManager {
 
     /// Disconnect from all MIDI inputs
     pub(crate) fn disconnect_all(&self) {
+        self.wants_all_devices.store(false, Ordering::Relaxed);
         self.desired_devices.lock().clear();
         self.deferred_disconnects.lock().clear();
         let connections = std::mem::take(&mut *self.connections.lock());
@@ -218,14 +224,22 @@ impl MidiInputManager {
     /// the queued swap actually lands.
     ///
     /// `wants_all_devices` marks a patch containing a deviceless MIDI module
-    /// (which receives from every device): every open or previously desired
-    /// device stays wanted, and no closes are scheduled.
+    /// (which receives from every device): every available port is opened,
+    /// every open or previously desired device stays wanted, and no closes are
+    /// scheduled.
     pub(crate) fn sync_devices(
         &self,
         device_names: &HashSet<String>,
         wants_all_devices: bool,
         update_id: u64,
     ) {
+        self.wants_all_devices
+            .store(wants_all_devices, Ordering::Relaxed);
+        let mut device_names = device_names.clone();
+        if wants_all_devices {
+            device_names.extend(Self::list_ports().into_iter().map(|p| p.name));
+        }
+        let device_names = &device_names;
         let to_open = {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let mut deferred = self.deferred_disconnects.lock();
@@ -303,17 +317,26 @@ impl MidiInputManager {
         self.push_note_offs_for_device(KEYBOARD_DEVICE);
     }
 
-    /// Attempt to reconnect to any desired devices that aren't currently connected.
-    /// Call this periodically to handle hot-plugged devices.
+    /// Open available ports the patch wants that aren't connected: the
+    /// devices it names, or every port while it has a deviceless module. Call
+    /// this periodically to pick up hot-plugged devices.
     pub(crate) fn try_reconnect(&self) {
-        let desired: Vec<String> = self.desired_devices.lock().iter().cloned().collect();
+        let available: Vec<String> = Self::list_ports().into_iter().map(|p| p.name).collect();
+        let wants_all_devices = self.wants_all_devices.load(Ordering::Relaxed);
+        let to_open = {
+            let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
+            let desired = self.desired_devices.lock();
+            plan_reconnects(&available, &connected, &desired, wants_all_devices)
+        };
 
-        for name in desired {
-            if !self.connections.lock().contains_key(&name) {
-                // Try to reconnect silently (device may not be plugged in)
-                if let Ok(()) = self.connect_internal(&name) {
-                    println!("[MIDI] Reconnected to: {}", name);
+        for name in to_open {
+            match self.connect_internal(&name) {
+                Ok(()) => {
+                    if wants_all_devices {
+                        self.desired_devices.lock().insert(name);
+                    }
                 }
+                Err(e) => eprintln!("[MIDI] Failed to connect to '{}': {}", name, e),
             }
         }
     }

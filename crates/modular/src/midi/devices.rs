@@ -41,6 +41,21 @@ pub(super) fn plan_deferrals(
     device_names.difference(connected).cloned().collect()
 }
 
+/// The available ports `try_reconnect` opens: those not connected that the
+/// patch wants, which is every one while a deviceless module listens to all.
+pub(super) fn plan_reconnects(
+    available: &[String],
+    connected: &HashSet<String>,
+    desired: &HashSet<String>,
+    wants_all_devices: bool,
+) -> Vec<String> {
+    available
+        .iter()
+        .filter(|name| !connected.contains(*name) && (wants_all_devices || desired.contains(*name)))
+        .cloned()
+        .collect()
+}
+
 /// Pure bookkeeping for `prune_disconnects`: drain and return deferred devices
 /// whose dropping update has applied (`uid <= applied`) and that the current
 /// patch does not want. The `desired` guard covers the explicit `connect()`
