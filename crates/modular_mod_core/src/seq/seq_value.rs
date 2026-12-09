@@ -919,7 +919,7 @@ impl SeqPatternParam {
                         };
                         let marked = self.mark_atoms(cycle, &stacked, symbol);
                         return Some(format!(
-                            "`{symbol}` starts {times} at once in {marked}; a kit hit plays one at a time"
+                            "`{symbol}` starts {times} at the same moment in {marked}; keep only one"
                         ));
                     }
                 }

@@ -197,11 +197,11 @@ describe('a kit in $cycle', () => {
             ['<bd sd>, bd', '<»bd« sd>, »bd«'],
         ]) {
             expect(() => execPatch(`out: $cycle($("${src}").kit())`)).toThrow(
-                `\`bd\` starts twice at once in \`${marked}\`; a kit hit plays one at a time`,
+                `\`bd\` starts twice at the same moment in \`${marked}\`; keep only one`,
             );
         }
         expect(() => execPatch('out: $cycle($("[bd,[bd,bd]]").kit())')).toThrow(
-            '`bd` starts 3 times at once in `[»bd«,[»bd«,»bd«]]`; a kit hit plays one at a time',
+            '`bd` starts 3 times at the same moment in `[»bd«,[»bd«,»bd«]]`; keep only one',
         );
         execPatch('out: $cycle($("bd, [~ bd], ch*4, oh*3").kit())');
     });
