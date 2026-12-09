@@ -992,15 +992,16 @@ function submitPatchUpdate(
     video: CompiledVideoShader | null = null,
 ) {
     const result = synth.updatePatch(patch, trigger, sourceId);
-    const placedVideo =
-        result.errors.length > 0
-            ? video
-            : videoTapSlots.place(
-                  result.videoTaps,
-                  video,
-                  result.updateId,
-                  result.replacesUpdateId,
-              );
+    // Stamp every update sent: any of them may be the one the next replaces.
+    let placedVideo = video;
+    for (const sent of result.sent) {
+        placedVideo = videoTapSlots.place(
+            sent.videoTaps,
+            video,
+            sent.updateId,
+            sent.replacesUpdateId,
+        );
+    }
     return {
         errors: result.errors,
         moduleIdRemap: result.moduleIdRemap,
@@ -1059,7 +1060,6 @@ function runPatch(
         loadSyx,
     });
     const { patch } = run;
-    patch.moduleIdRemaps = [];
     const {
         errors,
         moduleIdRemap,

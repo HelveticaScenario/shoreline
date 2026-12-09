@@ -513,10 +513,13 @@ export interface PatchUpdateResult {
    * id: its old id to its id in this patch.
    */
   moduleIdRemap: Record<string, string>
-  /** Where each `_videoTap` of the patch plays, in module order. */
-  videoTaps: Array<TapPlacement>
-  /** The update this one replaces when its modules and taps carry over. */
-  replacesUpdateId?: number
+  /**
+   * Every update the engine accepted for this patch, in the order sent. The
+   * patch is sent again when another update applies while it is sent, and
+   * any of those updates may end up playing. The last is `update_id`
+   * unless the engine rejected the patch.
+   */
+  sent: Array<SentUpdate>
 }
 
 /**
@@ -600,6 +603,15 @@ export interface ScopeControlUpdate {
   timebaseDivision?: string
   triggerSource?: ScopeBufferKey
   clearTriggerSource?: boolean
+}
+
+/** One update the engine accepted for a patch. */
+export interface SentUpdate {
+  updateId: number
+  /** Where each `_videoTap` of the patch plays, in module order. */
+  videoTaps: Array<TapPlacement>
+  /** The update this one replaces when its modules and taps carry over. */
+  replacesUpdateId?: number
 }
 
 /** What replacing the streams did to the engine. */

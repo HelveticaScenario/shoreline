@@ -82,22 +82,15 @@ pub(crate) fn place_taps(
         }
     }
 
-    let mut placements: Vec<Option<TapPlacement>> = Vec::new();
+    // The slot each tap keeps from the playing patch, if any.
+    let mut carried: Vec<Option<u32>> = Vec::new();
     let mut taken: HashSet<u32> = HashSet::new();
     for params in taps(patch) {
-        let requested_slot = slot_of(params).unwrap_or(0);
-        let carried = previous
+        let slot = previous
             .get(&signal_key(params.get("input"), &keep))
             .copied()
-            .filter(|slot| !taken.contains(slot));
-        placements.push(carried.map(|slot| {
-            taken.insert(slot);
-            TapPlacement {
-                requested_slot,
-                slot,
-                carried: true,
-            }
-        }));
+            .filter(|slot| taken.insert(*slot));
+        carried.push(slot);
     }
 
     // A new signal takes a slot no signal of the playing patch had where one
@@ -112,15 +105,15 @@ pub(crate) fn place_taps(
         .modules
         .iter_mut()
         .filter(|m| m.module_type == TAP_MODULE);
-    let mut placed = Vec::with_capacity(placements.len());
-    for (module, placement) in tap_modules.zip(placements) {
+    let mut placed = Vec::with_capacity(carried.len());
+    for (module, carried) in tap_modules.zip(carried) {
         let requested_slot = slot_of(&module.params).unwrap_or(0);
-        let placement = placement.unwrap_or_else(|| TapPlacement {
+        let placement = TapPlacement {
             requested_slot,
             // Past the slot count, validation rejects the patch whatever slot it has.
-            slot: free.next().unwrap_or(requested_slot),
-            carried: false,
-        });
+            slot: carried.unwrap_or_else(|| free.next().unwrap_or(requested_slot)),
+            carried: carried.is_some(),
+        };
         if let Some(params) = module.params.as_object_mut() {
             params.insert("slot".to_string(), Value::from(placement.slot));
         }

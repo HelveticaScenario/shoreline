@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::hungarian::hungarian;
 
 /// Module ids the engine owns, which always pair with themselves.
-pub(crate) const RESERVED_MODULE_IDS: [&str; 4] =
+const RESERVED_MODULE_IDS: [&str; 4] =
     ["ROOT_OUTPUT", "ROOT_CLOCK", "ROOT_INPUT", "HIDDEN_AUDIO_IN"];
 
 fn is_reserved(id: &str) -> bool {
@@ -121,10 +121,12 @@ fn index_path(path: &str, i: usize) -> String {
     format!("{path}[{i}]")
 }
 
-/// Calls `visit` on `value` and every value nested in it, with its path.
-/// Object keys are visited in sorted order.
-fn walk_values(value: &Value, path: &str, visit: &mut impl FnMut(&Value, &str)) {
-    visit(value, path);
+/// Calls `visit` on `value` and, while `visit` returns true, on every value
+/// nested in it, with its path. Object keys are visited in sorted order.
+fn walk_values(value: &Value, path: &str, visit: &mut impl FnMut(&Value, &str) -> bool) {
+    if !visit(value, path) {
+        return;
+    }
     match value {
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
@@ -142,45 +144,29 @@ fn walk_values(value: &Value, path: &str, visit: &mut impl FnMut(&Value, &str)) 
     }
 }
 
+/// One leaf of a module's params. Cable and buffer references hold the
+/// upstream module's type, not its id, so they compare equal across a
+/// renumbering.
 #[derive(Clone, Debug, PartialEq)]
-enum FeatureValue {
+enum Feature {
     Number(f64),
-    /// Booleans, strings, null and the canonical form of a cable or buffer
-    /// reference, which compare equal or not at all.
-    Exact(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FeatureKind {
-    Number,
-    Boolean,
-    String,
+    Bool(bool),
+    String(String),
     Null,
-    CableRef,
-    BufferRef,
+    Cable(String),
+    Buffer(String),
 }
 
-impl FeatureKind {
-    fn weight(self) -> f64 {
+impl Feature {
+    fn weight(&self) -> f64 {
         match self {
-            FeatureKind::CableRef | FeatureKind::BufferRef => 2.0,
-            FeatureKind::Number
-            | FeatureKind::Boolean
-            | FeatureKind::String
-            | FeatureKind::Null => 1.0,
+            Feature::Cable(_) | Feature::Buffer(_) => 2.0,
+            _ => 1.0,
         }
     }
 }
 
-#[derive(Clone, Debug)]
-struct Feature {
-    kind: FeatureKind,
-    value: FeatureValue,
-}
-
-/// A module's params as leaf features keyed by path, in walk order. Cable and
-/// buffer references are leaves naming the upstream module's type, not its id,
-/// so they compare equal across a renumbering.
+/// A module's params as leaf features keyed by path, in walk order.
 #[derive(Default)]
 struct Features {
     order: Vec<String>,
@@ -196,76 +182,32 @@ impl Features {
 }
 
 fn extract_features(type_by_id: &HashMap<&str, &str>, params: &Value) -> Features {
-    fn walk(type_by_id: &HashMap<&str, &str>, v: &Value, path: &str, out: &mut Features) {
-        let key = if path.is_empty() {
-            "$".to_string()
-        } else {
-            path.to_string()
-        };
-        let upstream = |module: &str| type_by_id.get(module).copied().unwrap_or("unknown");
-
-        if let Some((module, port)) = as_cable(v) {
-            let feature = Feature {
-                kind: FeatureKind::CableRef,
-                value: FeatureValue::Exact(format!("{}:{port}", upstream(module))),
-            };
-            out.set(key, feature);
-            return;
-        }
-        if let Some(buf) = as_buffer_ref(v) {
-            let canonical = format!(
+    let upstream = |module: &str| type_by_id.get(module).copied().unwrap_or("unknown");
+    let mut out = Features::default();
+    walk_values(params, "", &mut |v, path| {
+        let feature = if let Some((module, port)) = as_cable(v) {
+            Feature::Cable(format!("{}:{port}", upstream(module)))
+        } else if let Some(buf) = as_buffer_ref(v) {
+            Feature::Buffer(format!(
                 "{}:{}:{}:{}",
                 upstream(buf.module),
                 buf.port,
                 value_key(buf.lanes),
                 number_key(buf.frame_count)
-            );
-            let feature = Feature {
-                kind: FeatureKind::BufferRef,
-                value: FeatureValue::Exact(canonical),
-            };
-            out.set(key, feature);
-            return;
-        }
-        let leaf = match v {
-            Value::Number(n) => Some(Feature {
-                kind: FeatureKind::Number,
-                value: FeatureValue::Number(n.as_f64().unwrap_or(0.0)),
-            }),
-            Value::Bool(b) => Some(Feature {
-                kind: FeatureKind::Boolean,
-                value: FeatureValue::Exact(b.to_string()),
-            }),
-            Value::String(s) => Some(Feature {
-                kind: FeatureKind::String,
-                value: FeatureValue::Exact(s.clone()),
-            }),
-            Value::Null => Some(Feature {
-                kind: FeatureKind::Null,
-                value: FeatureValue::Exact(String::new()),
-            }),
-            Value::Array(items) => {
-                for (i, item) in items.iter().enumerate() {
-                    walk(type_by_id, item, &index_path(path, i), out);
-                }
-                None
-            }
-            Value::Object(map) => {
-                let mut keys: Vec<&String> = map.keys().collect();
-                keys.sort();
-                for k in keys {
-                    walk(type_by_id, &map[k], &key_path(path, k), out);
-                }
-                None
+            ))
+        } else {
+            match v {
+                Value::Number(n) => Feature::Number(n.as_f64().unwrap_or(0.0)),
+                Value::Bool(b) => Feature::Bool(*b),
+                Value::String(s) => Feature::String(s.clone()),
+                Value::Null => Feature::Null,
+                Value::Array(_) | Value::Object(_) => return true,
             }
         };
-        if let Some(feature) = leaf {
-            out.set(key, feature);
-        }
-    }
-
-    let mut out = Features::default();
-    walk(type_by_id, params, "", &mut out);
+        let key = if path.is_empty() { "$" } else { path };
+        out.set(key.to_string(), feature);
+        false
+    });
     out
 }
 
@@ -287,6 +229,7 @@ fn downstream_usage(graph: &PatchGraph) -> HashMap<String, Bag> {
                     .entry(token)
                     .or_insert(0) += 1;
             }
+            true
         });
     }
     usage
@@ -303,23 +246,15 @@ fn feature_similarity(a: Option<&Feature>, b: Option<&Feature>) -> (f64, f64) {
     let (a, b) = match (a, b) {
         (Some(a), Some(b)) => (a, b),
         _ => {
-            let w = a.map_or(0.0, |f| f.kind.weight()) + b.map_or(0.0, |f| f.kind.weight());
+            let w = a.map_or(0.0, Feature::weight) + b.map_or(0.0, Feature::weight);
             return (0.0, w.max(1e-6));
         }
     };
-    let w = (a.kind.weight() + b.kind.weight()) / 2.0;
-    if a.kind != b.kind {
-        return (0.0, w);
-    }
-    let score = match (&a.value, &b.value) {
-        (FeatureValue::Number(x), FeatureValue::Number(y)) => number_similarity(*x, *y),
-        (x, y) => {
-            if x == y {
-                1.0
-            } else {
-                0.0
-            }
-        }
+    let w = (a.weight() + b.weight()) / 2.0;
+    let score = match (a, b) {
+        (Feature::Number(x), Feature::Number(y)) => number_similarity(*x, *y),
+        _ if a == b => 1.0,
+        _ => 0.0,
     };
     (score, w)
 }
@@ -450,41 +385,31 @@ pub(crate) fn reconcile(
 
     let current_by_id: HashMap<&str, &ModuleSpec> =
         current.modules.iter().map(|m| (m.id.as_str(), m)).collect();
-    let desired_ids: HashSet<&str> = desired.modules.iter().map(|m| m.id.as_str()).collect();
 
-    // Current id -> desired id, in insertion order.
+    // Reserved ids, and an explicit id present in both patches with the same
+    // type, keep their module under the same id, so they never need a pair.
+    let anchored: HashSet<&str> = desired
+        .modules
+        .iter()
+        .filter(|m| {
+            is_reserved(&m.id)
+                || (is_explicit_id(m)
+                    && current_by_id
+                        .get(m.id.as_str())
+                        .is_some_and(|cur| cur.module_type == m.module_type))
+        })
+        .map(|m| m.id.as_str())
+        .collect();
+
+    // Current id -> desired id, in the order found.
     let mut pairs: Vec<(String, String)> = Vec::new();
-    let mut used_current: HashSet<&str> = HashSet::new();
-    let mut anchored_desired: HashSet<&str> = HashSet::new();
-
-    for reserved in RESERVED_MODULE_IDS {
-        if current_by_id.contains_key(reserved) && desired_ids.contains(reserved) {
-            pairs.push((reserved.to_string(), reserved.to_string()));
-            used_current.insert(reserved);
-            anchored_desired.insert(reserved);
-        }
-    }
-
-    // An explicit id present in both patches with the same type anchors at once.
-    for module in &desired.modules {
-        if is_reserved(&module.id) || !is_explicit_id(module) {
-            continue;
-        }
-        if let Some(cur) = current_by_id.get(module.id.as_str())
-            && cur.module_type == module.module_type
-        {
-            pairs.push((cur.id.clone(), module.id.clone()));
-            used_current.insert(cur.id.as_str());
-            anchored_desired.insert(module.id.as_str());
-        }
-    }
 
     let desired_ctx = GraphContext::new(desired);
     let current_ctx = GraphContext::new(current);
 
     let mut desired_by_type: Vec<(&str, Vec<&ModuleSpec>)> = Vec::new();
     for module in &desired.modules {
-        if is_reserved(&module.id) || anchored_desired.contains(module.id.as_str()) {
+        if anchored.contains(module.id.as_str()) {
             continue;
         }
         match desired_by_type
@@ -497,7 +422,7 @@ pub(crate) fn reconcile(
     }
     let mut current_by_type: HashMap<&str, Vec<&ModuleSpec>> = HashMap::new();
     for module in &current.modules {
-        if used_current.contains(module.id.as_str()) || is_reserved(&module.id) {
+        if is_reserved(&module.id) || anchored.contains(module.id.as_str()) {
             continue;
         }
         current_by_type
@@ -512,9 +437,6 @@ pub(crate) fn reconcile(
         };
         let m = desired_list.len();
         let n = current_list.len();
-        if m == 0 || n == 0 {
-            continue;
-        }
 
         // Square cost matrix with one dummy column per desired module ("no
         // match") and dummy rows that let real columns go unused. Dummies cost
@@ -535,9 +457,10 @@ pub(crate) fn reconcile(
         let assignment = hungarian(&cost);
 
         for i in 0..m {
-            let Some(col) = assignment[i].filter(|&c| c < n) else {
+            let col = assignment[i];
+            if col >= n {
                 continue;
-            };
+            }
             let score = scores[i][col];
             // Second-best starts below any score, so a lone candidate is never ambiguous.
             let mut best = -1.0;

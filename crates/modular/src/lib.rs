@@ -761,6 +761,17 @@ pub struct PatchUpdateResult {
     /// Each module of the replaced patch whose state carries over under a new
     /// id: its old id to its id in this patch.
     pub module_id_remap: HashMap<String, String>,
+    /// Every update the engine accepted for this patch, in the order sent. The
+    /// patch is sent again when another update applies while it is sent, and
+    /// any of those updates may end up playing. The last is `update_id`
+    /// unless the engine rejected the patch.
+    pub sent: Vec<SentUpdate>,
+}
+
+/// One update the engine accepted for a patch.
+#[napi(object)]
+pub struct SentUpdate {
+    pub update_id: f64,
     /// Where each `_videoTap` of the patch plays, in module order.
     pub video_taps: Vec<TapPlacement>,
     /// The update this one replaces when its modules and taps carry over.
@@ -1039,6 +1050,7 @@ impl Synthesizer {
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
         let meter = Arc::clone(&self.state.transport_meter);
         let mut attempt = 0;
+        let mut sent = Vec::new();
         loop {
             let applied = meter.read_applied_update_id();
             let plan = {
@@ -1059,30 +1071,32 @@ impl Synthesizer {
 
             let graph = plan.graph.clone();
             let (errors, update_id) = self.submit_patch(plan.graph, trigger, plan.reset_clock);
-            let result = PatchUpdateResult {
+            if errors.is_empty() {
+                self.state.submitted_patches.lock().record(Submission {
+                    graph,
+                    source_id: source_id.clone(),
+                    update_id,
+                });
+                sent.push(SentUpdate {
+                    update_id: update_id as f64,
+                    video_taps: plan.taps,
+                    replaces_update_id: plan.replaces_update_id.map(|id| id as f64),
+                });
+
+                // Another update applied while this one was sent: it, not the
+                // baseline used above, is what this one replaces. This
+                // update's own application does not count.
+                let now = meter.read_applied_update_id();
+                if retry && now != applied && now != update_id {
+                    continue;
+                }
+            }
+            return PatchUpdateResult {
                 errors,
                 update_id: update_id as f64,
                 module_id_remap: plan.module_id_remap,
-                video_taps: plan.taps,
-                replaces_update_id: plan.replaces_update_id.map(|id| id as f64),
+                sent,
             };
-            if !result.errors.is_empty() {
-                return result;
-            }
-            self.state.submitted_patches.lock().record(Submission {
-                graph,
-                source_id: source_id.clone(),
-                update_id,
-            });
-
-            // Another update applied while this one was sent: it, not the
-            // baseline used above, is what this one replaces. This update's
-            // own application does not count.
-            let now = meter.read_applied_update_id();
-            if retry && now != applied && now != update_id {
-                continue;
-            }
-            return result;
         }
     }
 

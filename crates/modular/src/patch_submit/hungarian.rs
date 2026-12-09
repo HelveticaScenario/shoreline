@@ -1,6 +1,6 @@
 /// Minimum-cost assignment for a square cost matrix (potentials with
 /// augmenting paths, O(n³)). Returns the column assigned to each row.
-pub(crate) fn hungarian(cost: &[Vec<f64>]) -> Vec<Option<usize>> {
+pub(crate) fn hungarian(cost: &[Vec<f64>]) -> Vec<usize> {
     let n = cost.len();
     let mut u = vec![0.0; n + 1];
     let mut v = vec![0.0; n + 1];
@@ -55,11 +55,10 @@ pub(crate) fn hungarian(cost: &[Vec<f64>]) -> Vec<Option<usize>> {
         }
     }
 
-    let mut assignment = vec![None; n];
+    // The matrix is square, so every row ends up with a column.
+    let mut assignment = vec![0; n];
     for j in 1..=n {
-        if p[j] > 0 {
-            assignment[p[j] - 1] = Some(j - 1);
-        }
+        assignment[p[j] - 1] = j - 1;
     }
     assignment
 }
@@ -75,7 +74,7 @@ mod tests {
             vec![2.0, 0.0, 5.0],
             vec![3.0, 2.0, 2.0],
         ];
-        assert_eq!(hungarian(&cost), vec![Some(1), Some(0), Some(2)]);
+        assert_eq!(hungarian(&cost), vec![1, 0, 2]);
     }
 
     #[test]
