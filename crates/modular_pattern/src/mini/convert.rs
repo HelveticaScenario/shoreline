@@ -114,12 +114,26 @@ pub const ALTERED_OUTSIDE_SCALE_ERR: &str = "'+' or '-' straight after a number 
      lowers a scale degree, so it only works in the notes of a .scale(...) pattern; for a rest \
      after a number, put a space before the '-'";
 
+/// The error for a word, or a kit hit, outside a kit.
+pub fn kit_atom_err(atom: &AtomValue) -> ConvertError {
+    ConvertError::InvalidAtom(match atom {
+        AtomValue::Word(word) => {
+            format!("`{word}` names a kit hit: play it in a kit, with .kit(['{word}', …])")
+        }
+        _ => "a kit has no pitch".to_string(),
+    })
+}
+
 /// The atom as an `f64`, or the error naming why it has none.
 fn atom_to_f64(atom: &AtomValue, ty: &str) -> Result<f64, ConvertError> {
-    if let AtomValue::Altered { .. } = atom {
-        return Err(ConvertError::InvalidAtom(
-            ALTERED_OUTSIDE_SCALE_ERR.to_string(),
-        ));
+    match atom {
+        AtomValue::Altered { .. } => {
+            return Err(ConvertError::InvalidAtom(
+                ALTERED_OUTSIDE_SCALE_ERR.to_string(),
+            ));
+        }
+        AtomValue::Word(_) | AtomValue::Kit(_) => return Err(kit_atom_err(atom)),
+        _ => {}
     }
     atom.to_f64()
         .ok_or_else(|| ConvertError::InvalidAtom(format!("Cannot convert to {ty}")))
@@ -203,7 +217,9 @@ impl FromMiniAtom for bool {
             | AtomValue::Hz(_)
             | AtomValue::Note { .. }
             | AtomValue::Chord { .. }
-            | AtomValue::Scale { .. } => Ok(true),
+            | AtomValue::Scale { .. }
+            | AtomValue::Kit(_) => Ok(true),
+            AtomValue::Word(_) => Err(kit_atom_err(atom)),
             AtomValue::Altered { .. } => Err(ConvertError::InvalidAtom(
                 ALTERED_OUTSIDE_SCALE_ERR.to_string(),
             )),

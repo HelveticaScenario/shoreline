@@ -17,7 +17,7 @@ use modular_pattern::{
     mini::{
         FromMiniAtom, MiniAST,
         ast::AtomValue,
-        convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest},
+        convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest, kit_atom_err},
     },
 };
 use modular_runtime::{Patch, types::Connect};
@@ -106,6 +106,8 @@ pub enum SeqValue {
         /// The note's `'` velocity (0–1); unmarked notes have none and play at
         /// full velocity.
         velocity: Option<f32>,
+        /// A kit hit's lane, which plays it whatever voice leading would pick.
+        lane: Option<u32>,
     },
 
     /// Rest - no value output, gate goes low
@@ -120,6 +122,15 @@ impl SeqValue {
             glide: 0.0,
             ease: GlideEase::default(),
             velocity: None,
+            lane: None,
+        }
+    }
+
+    /// A kit hit's lane; none for a note or rest.
+    pub fn lane(&self) -> Option<u32> {
+        match self {
+            SeqValue::Voltage { lane, .. } => *lane,
+            SeqValue::Rest => None,
         }
     }
 
@@ -241,6 +252,14 @@ impl FromMiniAtom for SeqValue {
             AtomValue::Altered { .. } => Err(ConvertError::InvalidAtom(
                 ALTERED_OUTSIDE_SCALE_ERR.to_string(),
             )),
+            AtomValue::Kit(lane) => Ok(SeqValue::Voltage {
+                volts: 0.0,
+                glide: 0.0,
+                ease: GlideEase::default(),
+                velocity: None,
+                lane: Some(*lane),
+            }),
+            AtomValue::Word(_) => Err(kit_atom_err(atom)),
         }
     }
 

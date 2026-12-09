@@ -90,6 +90,7 @@ impl DegreeValue {
                 glide: *glide,
                 ease: *ease,
                 velocity: *velocity,
+                lane: None,
             },
             DegreeValue::Note { scale: None, .. } | DegreeValue::Rest => SeqValue::Rest,
         }
@@ -161,6 +162,9 @@ impl mini::FromMiniAtom for SemitoneValue {
                         .into(),
                 ));
             }
+            AtomValue::Word(_) | AtomValue::Kit(_) => {
+                return Err(mini::convert::kit_atom_err(atom));
+            }
         };
         if !n.is_finite() || n.fract() != 0.0 {
             return Err(ConvertError::InvalidAtom(format!(
@@ -221,6 +225,7 @@ impl Domain for SeqValue {
                         glide,
                         ease,
                         velocity,
+                        lane,
                     },
                     SemitoneValue::Semitones(semitones),
                 ) => SeqValue::Voltage {
@@ -228,6 +233,7 @@ impl Domain for SeqValue {
                     glide,
                     ease,
                     velocity,
+                    lane,
                 },
                 _ => SeqValue::Rest,
             }
@@ -242,12 +248,16 @@ impl Domain for SeqValue {
     fn with_glide(&self, glide: f64, ease: GlideEase) -> Self {
         match *self {
             SeqValue::Voltage {
-                volts, velocity, ..
+                volts,
+                velocity,
+                lane,
+                ..
             } => SeqValue::Voltage {
                 volts,
                 glide,
                 ease,
                 velocity,
+                lane,
             },
             SeqValue::Rest => SeqValue::Rest,
         }

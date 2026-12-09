@@ -324,6 +324,13 @@ pub enum AtomValue {
     /// apply after the degree resolves through the scale, so they reach notes
     /// outside it.
     Altered { value: f64, semitones: i32 },
+
+    /// A word (`bd`, `tom1`): a kit symbol `.kit` hasn't resolved, so it plays
+    /// nothing.
+    Word(String),
+
+    /// A kit hit: the lane of the symbol `.kit` resolved it to.
+    Kit(u32),
 }
 
 impl AtomValue {
@@ -365,7 +372,9 @@ impl AtomValue {
             AtomValue::Chord { .. }
             | AtomValue::Scale { .. }
             | AtomValue::Truthy
-            | AtomValue::Altered { .. } => None,
+            | AtomValue::Altered { .. }
+            | AtomValue::Word(_)
+            | AtomValue::Kit(_) => None,
         }
     }
 }

@@ -252,6 +252,7 @@ Value
   / NoteValue
   / AlteredValue
   / NumberValue
+  / WordValue
 
 // `x` is the truthy structure marker used by `.struct(...)` boolean patterns
 // (an onset with no pitch of its own). The !IdentCont guard stops it from
@@ -276,9 +277,19 @@ AlteredValue
       return { Pure: located({ Altered: { value: n, semitones } }, location()) };
     }
 
+// A number must not run into a letter, so `2v` is an error rather than `2`
+// and the word `v`.
 NumberValue
-  = n:Number {
+  = n:Number ![a-zA-Z] {
       return { Pure: located({ Number: n }, location()) };
+    }
+
+// A word is a letter then letters and digits (`bd`, `tom1`): a symbol `.kit`
+// resolves to a hit. Tried last, so a word that is also a note (`cb`) or the
+// structure marker (`x`) parses as that, and `.kit` matches it by its text.
+WordValue
+  = word:$([a-zA-Z] [a-zA-Z0-9]*) !IdentCont {
+      return { Pure: located({ Word: word }, location()) };
     }
 
 // A note is a letter (a-g), an optional accidental, and an optional octave:

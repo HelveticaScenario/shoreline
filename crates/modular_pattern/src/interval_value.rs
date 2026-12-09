@@ -38,6 +38,9 @@ impl crate::mini::convert::FromMiniAtom for IntervalValue {
             AtomValue::Truthy => return Err(ConvertError::InvalidAtom(
                 "'x' is a structure marker with no pitch; it is only valid inside .struct() boolean patterns".into(),
             )),
+            AtomValue::Word(_) | AtomValue::Kit(_) => {
+                return Err(crate::mini::convert::kit_atom_err(atom));
+            }
         };
         if !n.is_finite() || n.fract() != 0.0 {
             return Err(ConvertError::InvalidAtom(format!(

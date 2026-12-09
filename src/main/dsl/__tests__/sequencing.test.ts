@@ -323,8 +323,12 @@ describe('sequencing', () => {
     });
 
     test('$ rejects dropped atom kinds', () => {
-        expect(() => execPatch('$("m60")')).toThrow();
-        expect(() => execPatch('$("bd sd")')).toThrow();
+        expect(() => execPatch('out: $cycle($("m60"))')).toThrow(
+            /`m60` names a kit hit/,
+        );
+        expect(() => execPatch('out: $cycle($("bd sd"))')).toThrow(
+            /`bd` names a kit hit/,
+        );
         expect(() => execPatch('$("module(osc1:out:0)")')).toThrow();
         expect(() => execPatch('$("2v")')).toThrow();
     });
