@@ -1,0 +1,4 @@
+kind: New
+body: |-
+  Give notes a velocity from 0 to 5 in mini-notation: `` $`c3'4 e3 [g3 a3]'2` `` sets `$cycle`'s `_velocity` output, scaled by the groove.
+time: 2026-12-08T19:16:29.428730325Z

@@ -76,6 +76,11 @@ function walkCommon<T extends AnyAst>(
         self(pattern, out);
         return 'handled';
     }
+    if ('Velocity' in ast) {
+        const [pattern] = ast.Velocity as [T, number];
+        self(pattern, out);
+        return 'handled';
+    }
     if ('Degrade' in ast) {
         const [pattern] = ast.Degrade as [T, number | null, number];
         self(pattern, out);

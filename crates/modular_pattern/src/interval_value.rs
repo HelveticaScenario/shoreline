@@ -10,7 +10,12 @@
 pub enum IntervalValue {
     /// Scale degree (negative moves down), raised by `semitones` chromatic
     /// steps once it resolves through the scale.
-    Degree { degree: i32, semitones: i32 },
+    Degree {
+        degree: i32,
+        semitones: i32,
+        /// The `'` velocity (0–1), if the note is marked.
+        velocity: Option<f32>,
+    },
     /// Rest - no output, gate low
     Rest,
 }
@@ -42,6 +47,7 @@ impl crate::mini::convert::FromMiniAtom for IntervalValue {
         Ok(IntervalValue::Degree {
             degree: n as i32,
             semitones,
+            velocity: None,
         })
     }
 
@@ -68,6 +74,21 @@ impl crate::mini::convert::FromMiniAtom for IntervalValue {
 
     fn supports_rest() -> bool {
         true
+    }
+
+    fn supports_velocity() -> bool {
+        true
+    }
+
+    fn with_velocity(&self, velocity: f32) -> Self {
+        let mut value = self.clone();
+        if let IntervalValue::Degree {
+            velocity: v @ None, ..
+        } = &mut value
+        {
+            *v = Some(velocity);
+        }
+        value
     }
 }
 
