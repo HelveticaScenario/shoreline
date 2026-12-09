@@ -167,7 +167,7 @@ fn gate_plays_only_held_notes() {
 }
 
 #[test]
-fn releasing_every_note_holds_the_pitch_and_restarts() {
+fn releasing_every_note_holds_the_pitch_and_the_pattern() {
     let mut arp = make_arp(&CHORD, ArpMode::Up, 1);
     arp.params.gate = Some(poly(&[5.0, 5.0, 5.0]));
     assert_eq!(play(&mut arp, 2), vec![C, E]);
@@ -181,8 +181,8 @@ fn releasing_every_note_holds_the_pitch_and_restarts() {
     assert_eq!(gate(&arp), GATE_HIGH_VOLTAGE);
     assert_eq!(
         play(&mut arp, 2),
-        vec![C, E],
-        "a new chord starts from its first note"
+        vec![G, C],
+        "the pattern carries on where it stopped"
     );
 }
 

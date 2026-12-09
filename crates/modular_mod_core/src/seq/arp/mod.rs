@@ -245,7 +245,6 @@ struct ArpState {
     /// The note last played, counting up from the lowest, which `randomOther`
     /// skips.
     last: Option<usize>,
-    holding: bool,
     rng: LcgRng,
     /// The `seed` the RNG last restarted from; `None` until the first sample.
     seeded_with: Option<u32>,
@@ -261,7 +260,6 @@ impl Default for ArpState {
             pos: 0,
             played: false,
             last: None,
-            holding: false,
             rng: LcgRng::default(),
             seeded_with: None,
             pitch: 0.0,
@@ -324,10 +322,6 @@ impl Arp {
             &mut notes,
         );
         let notes = &notes[..held];
-        if self.state.holding && held == 0 {
-            self.restart();
-        }
-        self.state.holding = held > 0;
 
         if let Some(reset) = &self.params.reset
             && self.state.reset_trigger.process(reset.get_value())
