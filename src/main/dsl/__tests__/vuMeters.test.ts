@@ -1,7 +1,7 @@
 /**
  * Tests for the VU meter output stage: tracks' mute, solo, gain and pan, the
- * compiled gate chain (__vuTap → __vuSlew → gate
- * $amp driven by a __vuMute $signal), and the `patch.vuMeters`
+ * compiled gate chain (__vuTap → a _trackGate driven by a __vuMute
+ * $signal), and the `patch.vuMeters`
  * entries the renderer panel consumes.
  */
 
@@ -319,34 +319,73 @@ describe('gate chain compilation', () => {
         expect(moduleById(patch, '__vuTap_lead').moduleType).toBe('$gain');
     });
 
-    test('gate chain: $signal → $slew → $amp fed by the tap', () => {
+    test('gate chain: a $signal drives a _trackGate fed by the tap', () => {
         const patch = execPatch(`lead: $sine('c4')`);
 
         const mute = moduleById(patch, '__vuMute_lead');
         expect(mute.moduleType).toBe('$signal');
         expect(mute.params.value).toBe(5);
+        // The gate switches on this patch's mute state from a swap's first
+        // sample, not on a glide toward it.
+        expect(mute.skipStateTransfer).toBe(true);
 
-        const slew = moduleById(patch, '__vuSlew_lead');
-        expect(slew.moduleType).toBe('$slew');
-        expect(slew.params.rise).toBe(0.002);
-        expect(slew.params.fall).toBe(0.002);
-        expect(slew.params.input).toMatchObject([
-            { module: '__vuMute_lead', type: 'cable' },
-        ]);
-        // The gate must sit at this patch's mute state from a swap's first
-        // sample; carrying the old slew level across would leak audio
-        // through a still-closing gate.
-        expect(slew.skipStateTransfer).toBe(true);
-
-        // The gate stage is a $amp whose input cables come from the tap and
-        // whose factor comes from the slewed gate.
         const gates = patch.modules.filter(
-            (m) =>
-                m.moduleType === '$amp' &&
-                JSON.stringify(m.params.factor ?? '').includes('__vuSlew_lead'),
+            (m) => m.moduleType === '_trackGate',
         );
         expect(gates).toHaveLength(1);
+        expect(gates[0].params.gate).toMatchObject([
+            { module: '__vuMute_lead', type: 'cable' },
+        ]);
         expect(JSON.stringify(gates[0].params.input)).toContain('__vuTap_lead');
+        // The gate keeps its state across a swap, so it fades rather than
+        // jumps.
+        expect(gates[0].skipStateTransfer).toBeUndefined();
+    });
+
+    test("a group's gate also gates its members' sends", () => {
+        const patch = execPatch(
+            `fx: $bus()\ndrums: $group()\nkick$drums: $sine('c1').track({ sends: fx })`,
+        );
+        const reading = patch.modules.filter(
+            (m) =>
+                m.moduleType === '_trackGate' &&
+                JSON.stringify(m.params.gate).includes('__vuMute_drums'),
+        );
+        expect(reading.map((m) => m.id).sort()).toEqual([
+            '__vuGate_drums',
+            '__vuSendGate_kick_drums',
+        ]);
+    });
+
+    test('a gate keeps its id when a track is added before it', () => {
+        // A gate's fade and queued close carry over by id, so a gate must
+        // never take over another track's.
+        const gateIds = (source: string) =>
+            execPatch(source)
+                .modules.filter((m) => m.moduleType === '_trackGate')
+                .map((m) => m.id)
+                .sort();
+        expect(gateIds(`b: $saw('c3')`)).toEqual(['__vuGate_b']);
+        expect(gateIds(`a: $sine('c4')\nb: $saw('c3')`)).toEqual([
+            '__vuGate_a',
+            '__vuGate_b',
+        ]);
+    });
+
+    test('send gates whose track and group names run together stay apart', () => {
+        const ids = execPatch(
+            [
+                'fx: $bus()',
+                'b_c: $group()',
+                'c: $group()',
+                "a$b_c: $sine('c1').track({ sends: fx })",
+                "a_b$c: $sine('c2').track({ sends: fx })",
+            ].join('\n'),
+        )
+            .modules.filter((m) => m.id.startsWith('__vuSendGate_'))
+            .map((m) => m.id)
+            .sort();
+        expect(ids).toEqual(['__vuSendGate_a_b_c', '__vuSendGate_a_b_c_2']);
     });
 
     test('mute composes with a user gain (both stages present)', () => {
@@ -390,8 +429,8 @@ describe('$trackTap', () => {
         const [lane] = probe(patch);
         expect(lane).toMatchObject({ lane: 0 });
         const gate = moduleById(patch, lane.module);
-        expect(gate.moduleType).toBe('$amp');
-        expect(gate.params.factor).toMatchObject([{ module: '__vuSlew_bass' }]);
+        expect(gate.moduleType).toBe('_trackGate');
+        expect(gate.params.gate).toMatchObject([{ module: '__vuMute_bass' }]);
     });
 
     test('a mono out taps one lane', () => {
