@@ -11,7 +11,11 @@ import { errorsIn } from './errorsIn';
 describe('what a patch cannot hold at its top level', () => {
     const returns =
         '`return` only works inside a function. To skip tracks, comment them out.';
-    const awaits = '`await` only works inside an async function.';
+    const runsOnce = 'A patch runs once, start to finish, so it cannot use';
+    const awaits = `${runsOnce} \`await\`.`;
+    const asyncs = `${runsOnce} \`async\`.`;
+    const later = (name: string) =>
+        `${runsOnce} \`${name}\`. To play something over time, use a pattern.`;
     const imports = 'A patch cannot import from other files.';
     const exports = 'A patch cannot use `export`, except inside a namespace.';
 
@@ -23,6 +27,23 @@ describe('what a patch cannot hold at its top level', () => {
         ['kick: $saw(await x)', 'await', awaits],
         ['for await (const x of xs) {}', 'await', awaits],
         ['await using x = y', 'await', awaits],
+        ['const f = async () => 1', 'async', asyncs],
+        ['const f = async x => x', 'async', asyncs],
+        ['async function f() {}', 'async', asyncs],
+        ['async function* f() {}', 'async', asyncs],
+        ['const f = async function () {}', 'async', asyncs],
+        ['class A { async m() {} }', 'async', asyncs],
+        ['class A { static async *m() {} }', 'async', asyncs],
+        ['const o = { async m() {} }', 'async', asyncs],
+        ['const o = { async async() {} }', 'async', asyncs],
+        ['setTimeout(() => {}, 100)', 'setTimeout', later('setTimeout')],
+        ['const t = setInterval(f, 100)', 'setInterval', later('setInterval')],
+        ['queueMicrotask(f)', 'queueMicrotask', later('queueMicrotask')],
+        ['globalThis.setTimeout(f)', 'setTimeout', later('setTimeout')],
+        ['const p = Promise.resolve(1)', 'Promise', `${runsOnce} \`Promise\`.`],
+        ['new Promise(() => {})', 'Promise', `${runsOnce} \`Promise\`.`],
+        ['let p: Promise<number>', 'Promise', `${runsOnce} \`Promise\`.`],
+        ['type A = Awaited<number>', 'Awaited', `${runsOnce} \`Awaited\`.`],
         [
             "import { x } from 'y'\nkick: $saw(x)",
             "import { x } from 'y'",
@@ -86,7 +107,11 @@ describe('what a patch cannot hold at its top level', () => {
 
     test.each([
         'function f() { return 1 }',
-        'const f = async () => { await 1; for await (const x of y) {} }',
+        'const o = { async() {}, setTimeout: 1, Promise: 2 }',
+        'o.setTimeout(1)\no.Promise',
+        'const setTimeout = (f: () => void) => f()\nsetTimeout(() => {})',
+        'function f(Promise) { return Promise }',
+        'function* g() { yield 1 }',
         'class A { m() { return 1 } }',
         'const o = { get x() { return 1 } }',
         'namespace N { export const q = 1 }',
@@ -323,17 +348,17 @@ describe('where := cannot go', () => {
         ['class C { x = (a := 1) }', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
         ['class C { static x = (a := 1) }', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
         [
-            'async function f(x) { return x ? $sine(a := await x) : 0 }',
-            'a := await x',
+            'function* f(x) { return x ? $sine(a := yield x) : 0 }',
+            'a := yield x',
             UNSUPPORTED_IN_SUSPENDING_BRANCH,
         ],
         [
-            'async function f(x) { return x?.y(a := 1, await x) ?? o?.y(await (b := 1)) }',
+            'function* f(x) { return x?.y(a := 1, yield x) ?? o?.y(yield (b := 1)) }',
             'b := 1',
             UNSUPPORTED_IN_SUSPENDING_BRANCH,
         ],
         [
-            'async function f(x) { x ??= [a := 1, await x] }',
+            'function* f(x) { x ??= [a := 1, yield x] }',
             'a := 1',
             UNSUPPORTED_IN_SUSPENDING_BRANCH,
         ],
@@ -363,8 +388,8 @@ describe('where := cannot go', () => {
     );
 
     test.each([
-        'async function f(x) { return x ? (async () => [a := await x])() : 0 }',
-        'async function f(x) { return $sine(a := await x) }',
+        'function* f(x) { return x ? (function* () { yield [a := yield x] })() : 0 }',
+        'function* f(x) { return $sine(a := yield x) }',
     ])('%s is fine', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });

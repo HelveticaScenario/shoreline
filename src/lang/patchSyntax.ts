@@ -1,12 +1,20 @@
-import type { Identifier, ShorelineNode, SourceSpan } from './ast';
-import { writtenNameEnd, writtenType } from './nodeQueries';
+import {
+    isIdentifier,
+    type Identifier,
+    type ShorelineNode,
+    type SourceSpan,
+} from './ast';
+import { isFunction, writtenNameEnd, writtenType } from './nodeQueries';
+import type { ScopeIndex } from './scope';
 import { isGeneratedValueName } from './spanEmitter';
 
 type PlacedError = SourceSpan & { message: string };
 
 const RETURN_MESSAGE =
     '`return` only works inside a function. To skip tracks, comment them out.';
-const AWAIT_MESSAGE = '`await` only works inside an async function.';
+const RUNS_ONCE = 'A patch runs once, start to finish, so it cannot use';
+const AWAIT_MESSAGE = `${RUNS_ONCE} \`await\`.`;
+const ASYNC_MESSAGE = `${RUNS_ONCE} \`async\`.`;
 const IMPORT_MESSAGE = 'A patch cannot import from other files.';
 const IMPORT_META_MESSAGE = 'A patch cannot use `import.meta`.';
 const EXPORT_MESSAGE =
@@ -19,6 +27,35 @@ const EXPORT_TYPES = new Set([
     'TSExportAssignment',
     'TSNamespaceExportDeclaration',
 ]);
+
+/** Globals that run code later, or wait for it. */
+const DEFERRING_GLOBALS: ReadonlyMap<string, string> = new Map(
+    [
+        'cancelAnimationFrame',
+        'clearImmediate',
+        'clearInterval',
+        'clearTimeout',
+        'queueMicrotask',
+        'requestAnimationFrame',
+        'requestIdleCallback',
+        'setImmediate',
+        'setInterval',
+        'setTimeout',
+    ]
+        .map((name): [string, string] => [
+            name,
+            `${RUNS_ONCE} \`${name}\`. To play something over time, use a pattern.`,
+        ])
+        .concat(
+            ['Awaited', 'Promise', 'PromiseLike'].map((name) => [
+                name,
+                `${RUNS_ONCE} \`${name}\`.`,
+            ]),
+        ),
+);
+
+/** What holds a method, whose `async` is written before its function. */
+const METHOD_TYPES = new Set(['MethodDefinition', 'Property']);
 
 function keyword(
     node: ShorelineNode,
@@ -97,6 +134,42 @@ export function functionOnlyError(
         default:
             return null;
     }
+}
+
+/** The error for `node`, if it waits for something or runs code later. */
+export function deferredError(
+    node: ShorelineNode,
+    parent: ShorelineNode | null,
+    scopes: ScopeIndex,
+    source: string,
+): PlacedError | null {
+    if (isFunction(node)) {
+        if (!node.async) {
+            return null;
+        }
+        const from = parent && METHOD_TYPES.has(parent.type) ? parent : node;
+        return keyword(from, 'async', ASYNC_MESSAGE, source);
+    }
+    const global = isIdentifier(node)
+        ? scopes.meaningOf(node) !== null && scopes.resolve(node) === null
+            ? node
+            : null
+        : node.type === 'MemberExpression' &&
+            !node.computed &&
+            isIdentifier(node.object) &&
+            node.object.name === 'globalThis' &&
+            scopes.resolve(node.object) === null &&
+            isIdentifier(node.property)
+          ? node.property
+          : null;
+    const message = global && DEFERRING_GLOBALS.get(global.name);
+    return message
+        ? {
+              end: writtenNameEnd(source, global.start),
+              message,
+              start: global.start,
+          }
+        : null;
 }
 
 /** The error for a name that lowered code can declare too, if it is one. */

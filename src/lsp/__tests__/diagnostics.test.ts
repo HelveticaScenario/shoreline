@@ -235,7 +235,7 @@ describe('Shoreline errors', () => {
                 [
                     'SL1004',
                     'await',
-                    '`await` only works inside an async function.',
+                    'A patch runs once, start to finish, so it cannot use `await`.',
                 ],
             ],
         ],

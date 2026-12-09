@@ -18,7 +18,7 @@ export const BINDING_MESSAGES = {
     UNSUPPORTED_IN_SIGNATURE:
         "Inline bindings (`:=`) are not supported in a parameter's default or a class field yet.",
     UNSUPPORTED_IN_SUSPENDING_BRANCH:
-        'Inline bindings (`:=`) are not supported in a branch of `?:`, `&&`, `||`, `??` or `?.` that uses `await` or `yield` yet.',
+        'Inline bindings (`:=`) are not supported in a branch of `?:`, `&&`, `||`, `??` or `?.` that uses `yield` yet.',
 } as const;
 
 /** The code a `:=` name's declaration goes before or around. */

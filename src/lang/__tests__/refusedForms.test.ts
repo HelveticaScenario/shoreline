@@ -126,7 +126,7 @@ describe('a form is refused', () => {
             'A constructor cannot be `override`.',
         ],
         [
-            'class A { async m() { class B { declare x() {} } } }',
+            'class A { m() { class B { declare x() {} } } }',
             'declare',
             "Class methods cannot have the 'declare' modifier.",
         ],

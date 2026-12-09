@@ -214,14 +214,17 @@ describe('script execution environment', () => {
     });
 
     test('scheduling APIs are not exposed to patch scripts', () => {
+        for (const call of ['performance.now()', 'process.exit(0)']) {
+            expect(() => execPatch(call)).toThrow(/is not defined/);
+        }
         for (const call of [
             'setTimeout(() => {}, 0)',
             'setInterval(() => {}, 0)',
             'queueMicrotask(() => {})',
-            'performance.now()',
-            'process.exit(0)',
         ]) {
-            expect(() => execPatch(call)).toThrow(/is not defined/);
+            expect(() => execPatch(call)).toThrow(
+                /A patch runs once, start to finish/,
+            );
         }
     });
 });

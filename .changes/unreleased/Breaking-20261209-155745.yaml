@@ -1,0 +1,13 @@
+kind: Breaking
+body: |-
+    A patch can no longer use `async`, `await` or `Promise`, nor `setTimeout`, `setInterval` and the other timers: a patch runs once, start to finish, so work it left for later never reached the sound. Compute values directly, and use a pattern to play something over time:
+
+    ```js
+    // before
+    const f = async () => $saw("c3")
+    lead: await f()
+    // after
+    const f = () => $saw("c3")
+    lead: f()
+    ```
+time: 2026-12-09T15:57:45.954900194Z
