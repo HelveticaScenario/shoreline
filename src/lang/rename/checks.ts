@@ -100,6 +100,55 @@ function meanings(program: Program, scopes: ScopeIndex) {
     return out;
 }
 
+/** The places of the names that read `name` and that the patch does not declare. */
+function undeclaredUses(
+    program: Program,
+    scopes: ScopeIndex,
+    name: string,
+): Set<number> {
+    const out = new Set<number>();
+    walkAst(program, (node) => {
+        if (isIdentifier(node) && node.name === name && !scopes.resolve(node)) {
+            out.add(node.start);
+        }
+    });
+    return out;
+}
+
+/**
+ * The places of the names that read the new name, which the patch does not
+ * declare, and that the renamed declaration gives a meaning to.
+ */
+function claimedUses(
+    patch: CheckedPatch,
+    rename: PatchRename,
+    renamed: ParseResult,
+): Set<number> {
+    const uses = undeclaredUses(
+        patch.parsed.program,
+        buildScopes(patch.parsed.program),
+        rename.newName,
+    );
+    const after = meanings(renamed.program, buildScopes(renamed.program));
+    return new Set(
+        [...uses].filter(
+            (use) => (after.get(movedName(rename, use)) ?? null) !== null,
+        ),
+    );
+}
+
+/**
+ * Whether the rename gives a meaning to names that read the new name, which
+ * the patch does not declare. They read a global, if there is one.
+ */
+export function claimsUndeclared(
+    patch: CheckedPatch,
+    rename: PatchRename,
+    renamed: ParseResult,
+): boolean {
+    return claimedUses(patch, rename, renamed).size > 0;
+}
+
 /** How many names the scopes of a patch declare. */
 function declaredCount({ all }: ScopeIndex): number {
     return [...all].reduce((sum, { bindings }) => sum + bindings.size, 0);
@@ -117,7 +166,11 @@ function changesMeaning(
         return true;
     }
     const after = meanings(renamed.program, renamedScopes);
+    const claimed = claimedUses(patch, rename, renamed);
     for (const [name, before] of meanings(patch.parsed.program, scopes)) {
+        if (claimed.has(name)) {
+            continue;
+        }
         const meaning = after.get(movedName(rename, name));
         const expected = before === null ? null : movedName(rename, before);
         if (meaning !== undefined && meaning !== expected) {

@@ -2,6 +2,7 @@ import { SpanMapFeature } from 'typescript-7/ast';
 import { SymbolFlags, type Diagnostic } from 'typescript-7/async';
 import {
     alreadyTaken,
+    claimsUndeclared,
     editedStart,
     errorKey,
     firstNewError,
@@ -80,6 +81,7 @@ async function takenProblem(
     context: CheckerContext,
     doc: OpenDocumentState,
     rename: PatchRename,
+    renamed: ParseResult,
     libPath: string,
 ): Promise<string | null> {
     const { checker, sourceFile } = context;
@@ -87,8 +89,9 @@ async function takenProblem(
         edited: { edits },
         newName,
     } = rename;
+    const topLevel = renamesTopLevel(doc, rename);
     const [isTaken, ...types] = await Promise.all([
-        renamesTopLevel(doc, rename)
+        topLevel || claimsUndeclared(doc, rename, renamed)
             ? isLibraryName(context, newName, libPath)
             : false,
         ...(renamesType(doc, rename) ? edits : []).map(({ start }) =>
@@ -99,7 +102,9 @@ async function takenProblem(
         ),
     ]);
     if (isTaken) {
-        return `${newName} is already taken by a global`;
+        return topLevel
+            ? `${newName} is already taken by a global`
+            : alreadyTaken(newName);
     }
     return types.some((symbol) => symbol) ? alreadyTaken(newName) : null;
 }
@@ -122,6 +127,7 @@ export async function renameTypeProblem(
                 context,
                 doc,
                 rename,
+                renamed,
                 services.paths.libPath,
             );
             if (taken !== null) {

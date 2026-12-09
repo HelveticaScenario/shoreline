@@ -1,0 +1,3 @@
+kind: Fixed
+body: Rename (F2) can now give a name to one the patch reads but never declares, so renaming `seq` to `drums` also fixes the lines that already read `drums`.
+time: 2026-12-09T21:04:41.455991939Z

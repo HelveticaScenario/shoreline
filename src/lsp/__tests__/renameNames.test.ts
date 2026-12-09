@@ -50,6 +50,18 @@ renames('a variable', [
         'const f = (b: number) => b\nconst g = (b: number) => b',
     ],
     ['to the name it has', 'const fo|o = 1', 'foo', 'const foo = 1'],
+    [
+        'to a name that the patch reads and does not declare',
+        'const se|q = $`c e`\nlead: $saw(seq)\nbass: $sine(notes)',
+        'notes',
+        'const notes = $`c e`\nlead: $saw(notes)\nbass: $sine(notes)',
+    ],
+    [
+        'to a name that the patch reads and does not declare, in a function',
+        'const f = (s|ig: Signal) => $mix([sig, other])',
+        'other',
+        'const f = (other: Signal) => $mix([other, other])',
+    ],
 ]);
 
 renames('a name that a track has too', [
@@ -240,6 +252,12 @@ refusesRename('a name that is taken', [
         'const f = (x|: number) => $saw(x)',
         '$saw',
         taken('$saw'),
+    ],
+    [
+        'by a global that is read where it is',
+        'const f = (x|: number) => Math.max(x, 1)',
+        'Math',
+        taken('Math'),
     ],
     [
         'by a module',
