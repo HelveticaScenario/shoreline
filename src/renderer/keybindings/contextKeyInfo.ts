@@ -119,4 +119,10 @@ export const CONTEXT_KEY_INFO: readonly ContextKeyInfo[] = [
         type: 'boolean',
         description: 'The file explorer tree has focus.',
     },
+    {
+        key: 'keyboardMidiActive',
+        type: 'boolean',
+        description:
+            'Keyboard MIDI mode is on: unmodified note keys play the Computer Keyboard MIDI device.',
+    },
 ];

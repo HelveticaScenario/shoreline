@@ -17,7 +17,7 @@ import type {
     PatchGraph,
     QueuedTrigger,
 } from '@modular/core';
-import { Synthesizer, traceFrame } from '@modular/core';
+import { KEYBOARD_MIDI_DEVICE, Synthesizer, traceFrame } from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import type {
@@ -984,12 +984,15 @@ ipcMain.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, id: string) => {
     lspSupervisor.connectClient(event.sender, id);
 });
 
-/** How often the MIDI inputs are listed. */
+/** How often the MIDI inputs are listed, and newly plugged ones opened. */
 const MIDI_INPUT_POLL_MS = 2000;
-const pollMidiInputs = () =>
-    lspSupervisor.updateMidiInputs(
-        synth.listMidiInputs().map(({ name }) => name),
-    );
+const pollMidiInputs = () => {
+    synth.tryReconnectMidi();
+    lspSupervisor.updateMidiInputs([
+        ...synth.listMidiInputs().map(({ name }) => name),
+        KEYBOARD_MIDI_DEVICE,
+    ]);
+};
 pollMidiInputs();
 setInterval(pollMidiInputs, MIDI_INPUT_POLL_MS);
 
@@ -1453,9 +1456,9 @@ registerIPCHandler('MIDI_SET_INPUT', (portName: string | null) => {
     synth.setMidiInput(portName ?? undefined);
 });
 
-registerIPCHandler('MIDI_TRY_RECONNECT', () => {
-    synth.tryReconnectMidi();
-});
+registerIPCHandler('MIDI_KEYBOARD_NOTE', (note: number, velocity: number) =>
+    synth.sendKeyboardNote(note, velocity),
+);
 
 registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
     // We import Menu, MenuItem dynamically or assume they are available if imported at top
