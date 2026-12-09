@@ -3458,8 +3458,6 @@ impl Engine {
     }
 }
 
-/// Where an output stream's callback finds its [`Engine`], and where the
-/// engine goes back when the stream is dropped.
 /// Sends `message` to the playing patch's gate for each of `update`'s
 /// closing gates that `pick` selects, found through the update's remaps.
 fn message_closing_gates(
@@ -3479,6 +3477,8 @@ fn message_closing_gates(
     }
 }
 
+/// Where an output stream's callback finds its [`Engine`], and where the
+/// engine goes back when the stream is dropped.
 pub(crate) type EngineSlot = Arc<Mutex<Option<Box<Engine>>>>;
 
 /// The callback's hold on its [`Engine`]. The callback takes the engine from

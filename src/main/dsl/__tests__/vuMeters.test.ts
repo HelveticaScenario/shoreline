@@ -353,13 +353,13 @@ describe('gate chain compilation', () => {
         );
         expect(reading.map((m) => m.id).sort()).toEqual([
             '__vuGate_drums',
-            '__vuSendGate_kick_drums',
+            '__vuSendGate_kick>drums',
         ]);
     });
 
     test('a gate keeps its id when a track is added before it', () => {
-        // A gate's fade and queued close carry over by id, so a gate must
-        // never take over another track's.
+        // A gate's fade carries over by id, so a gate must never take over
+        // another track's.
         const gateIds = (source: string) =>
             execPatch(source)
                 .modules.filter((m) => m.moduleType === '_trackGate')
@@ -373,19 +373,24 @@ describe('gate chain compilation', () => {
     });
 
     test('send gates whose track and group names run together stay apart', () => {
-        const ids = execPatch(
-            [
-                'fx: $bus()',
-                'b_c: $group()',
-                'c: $group()',
-                "a$b_c: $sine('c1').track({ sends: fx })",
-                "a_b$c: $sine('c2').track({ sends: fx })",
-            ].join('\n'),
-        )
-            .modules.filter((m) => m.id.startsWith('__vuSendGate_'))
-            .map((m) => m.id)
-            .sort();
-        expect(ids).toEqual(['__vuSendGate_a_b_c', '__vuSendGate_a_b_c_2']);
+        const sendGates = (tracks: string[]) =>
+            execPatch(
+                ['fx: $bus()', 'b_c: $group()', 'c: $group()', ...tracks].join(
+                    '\n',
+                ),
+            )
+                .modules.filter((m) => m.moduleType === '_trackGate')
+                .map((m) => m.id)
+                .filter((id) => id.startsWith('__vuSendGate_'))
+                .sort();
+        const a = "a$b_c: $sine('c1').track({ sends: fx })";
+        const ab = "a_b$c: $sine('c2').track({ sends: fx })";
+        expect(sendGates([a, ab])).toEqual([
+            '__vuSendGate_a>b_c',
+            '__vuSendGate_a_b>c',
+        ]);
+        expect(sendGates([ab, a])).toEqual(sendGates([a, ab]));
+        expect(sendGates([ab])).toEqual(['__vuSendGate_a_b>c']);
     });
 
     test('mute composes with a user gain (both stages present)', () => {

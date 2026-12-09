@@ -1691,9 +1691,9 @@ export class GraphBuilder implements ChainHost {
                 tapId === undefined ? undefined : { id: tapId },
             ).items;
         };
-        // A gate keeps its fade and any queued close across a swap, so its
-        // id names the track it gates (and, on a send, the group whose gate
-        // it applies) rather than its place in the patch.
+        // A gate's id names the track it gates (and, on a send, the group
+        // whose gate it applies) rather than its place in the patch, so its
+        // fade carries over a swap and a queued update's closes find it.
         const gated = (signal: ModuleOutput[], gate: Collection, id: string) =>
             (trackGateFactory(signal, gate, { id }) as Collection).items;
         // Each track's stage and the group it plays into, by name, and each
@@ -1968,7 +1968,6 @@ export class GraphBuilder implements ChainHost {
                 (b) => b.trackName !== undefined,
             );
             const sendIds = new Set<string>();
-            const sendGateIds = new Set<string>();
             for (const { label, outputs, sk, meter } of sendBuses.length > 0
                 ? sending
                 : []) {
@@ -1979,13 +1978,13 @@ export class GraphBuilder implements ChainHost {
                     parent = stagesByLabel.get(parent)!.group
                 ) {
                     const { stage } = stagesByLabel.get(parent)!;
-                    const gateBase = `__vuSendGate_${sk}_${skByLabel.get(parent)}`;
-                    let gateId = gateBase;
-                    for (let n = 2; sendGateIds.has(gateId); n++) {
-                        gateId = `${gateBase}_${n}`;
-                    }
-                    sendGateIds.add(gateId);
-                    sent = gated(gainStage(sent, stage), stage.gate, gateId);
+                    // Keys hold only word characters, so `>` keeps every
+                    // track and group pair apart.
+                    sent = gated(
+                        gainStage(sent, stage),
+                        stage.gate,
+                        `__vuSendGate_${sk}>${skByLabel.get(parent)}`,
+                    );
                 }
                 const named = sendsByTrack.get(label) ?? [];
                 meter.sends = sendBuses.map((bus): VuSendDef => {
