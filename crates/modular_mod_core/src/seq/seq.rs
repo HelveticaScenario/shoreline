@@ -217,6 +217,16 @@ fn seq_bake_ribbon(
             "ribbon offset must be {MAX_RIBBON_OFFSET} cycles or fewer"
         ));
     }
+    if let (Some(kit), Some(lanes)) = (params.pattern.kit_lanes(), params.lanes)
+        && kit != lanes
+    {
+        let mut err = ModuleParamErrors::default();
+        err.add(
+            "lanes".to_string(),
+            format!("a kit of {kit} symbols plays {kit} lanes, so lanes can't be {lanes}"),
+        );
+        return Err(err);
+    }
     fill_groove_inputs(&params.playhead, &mut params.groove, &mut params.velocity);
     params.pattern.bake(offset, length);
     Ok(params)
@@ -231,8 +241,8 @@ fn seq_bake_ribbon(
 /// Inside Seq::update(), we read params.lanes directly (which TypeScript
 /// will have already set based on this analysis, or user explicitly set).
 pub fn seq_derive_lane_count(params: &SeqParams) -> usize {
-    // If lanes was explicitly set (non-default), use that
-    if let Some(lanes) = params.lanes {
+    // A kit plays one lane per symbol.
+    if let Some(lanes) = params.pattern.kit_lanes().or(params.lanes) {
         return lanes.clamp(1, PORT_MAX_LANES);
     }
 
@@ -326,6 +336,11 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                         "`0`, `-1`, `0.25`",
                     ],
                     &["`Nhz`", "a frequency", "`440hz`"],
+                    &[
+                        "word",
+                        "a hit of the kit `.kit([…])` names; see Kits",
+                        "`bd sd`, `tom1`",
+                    ],
                     &[
                         "value`'n`, `[…]'n`, `<…>'n`",
                         "that value or every note of the group at velocity n, from 0 to 5, scaling the groove's on `_velocity`; unmarked notes play at 5, and a note's own mark wins over its group's. It goes before any modifier. Write the pattern in a template or `\"…\"` string, since `'` ends a `'…'` one",
@@ -499,6 +514,24 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                     melody: $sine(seq := $`c4 [eb4|g4|bb4] f4? [g4|c5]`).amp(
                       $adsr(seq),
                     )
+                "#,
+            }],
+        },
+        DocSection {
+            title: "Kits",
+            body: "`.kit(['bd', 'sd', …])` plays a pattern's words as the hits of a kit, each \
+                   symbol on a lane of its own in order, so `_gate[0]` fires on the first \
+                   symbol. With no symbols the kit is `bd sd ch oh cp rs lt ht`. A hit has \
+                   no pitch, so its CV is 0, and a `'n` mark sets its velocity as a note's \
+                   does.",
+            table: None,
+            examples: &[DocExample {
+                title: "A drum kit",
+                code: r#"
+                    const drums = $`[bd ch oh ch] [sd'3 ch [ch bd] oh]`.kit()
+                    kick: $tr909.kick(drums._gate[0])
+                    snare: $tr909.snare(drums._gate[1])
+                    hats: $tr808.hiHat(drums._gate[2], { open: drums._gate[3] })
                 "#,
             }],
         },
@@ -921,11 +954,15 @@ impl Seq {
         if n > 0 {
             let mut assigned: [Option<usize>; PORT_MAX_LANES] = [None; PORT_MAX_LANES];
             for (ei, event) in self.state.events_to_process.iter().enumerate() {
-                assigned[ei] = (0..num_lanes).find(|&i| {
-                    self.lane_state[i]
-                        .glide
-                        .is_some_and(|ramp| ramp.targets(current_cycle, event.hap_index))
-                });
+                // A kit hit plays its own lane.
+                assigned[ei] = match event.value.lane() {
+                    Some(lane) => Some(lane as usize).filter(|&lane| lane < num_lanes),
+                    None => (0..num_lanes).find(|&i| {
+                        self.lane_state[i]
+                            .glide
+                            .is_some_and(|ramp| ramp.targets(current_cycle, event.hap_index))
+                    }),
+                };
             }
             let claimed = |lane: &SeqLane| lane.glide.is_some();
 

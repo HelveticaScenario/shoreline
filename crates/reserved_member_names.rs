@@ -44,6 +44,7 @@ const RESERVED_MEMBER_NAMES: &[&str] = &[
     "trans",
     "playhead",
     "ribbon",
+    "kit",
     // JavaScript built-in property names
     "constructor",
     "prototype",

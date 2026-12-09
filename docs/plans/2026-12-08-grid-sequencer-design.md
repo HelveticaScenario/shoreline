@@ -102,14 +102,15 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 - **Grammar:** mini-notation gains a **word** atom: a run of letters and digits starting with a letter that isn't already another atom (`bd`, `sd`, `rim`, `tom1`). It's tried after the other values, so `c3`, `x` and chords parse as they do today.
 - **Resolving:** `.kit` walks the AST of every value source in the pattern and resolves each atom by its **source text** (`source.slice(span)`): an atom whose text is a symbol becomes `{ Kit: index }`.
     - Matching on text means a symbol that also reads as a note or trigger still works. `cb` (c-flat, or a cowbell), `a` and `x` are all fine as symbols.
-    - Any other non-rest atom is an error at its span: "`c3` isn't in the kit (bd, sd, ch)".
-- **A word without a kit:** when the pattern is played, a word atom in a pattern with no kit is an error at its span: "`bd` isn't a note: name it in a kit with `.kit(['bd', …])`". Patterns that parse today never contain one, so nothing breaks.
-- **Wire payload:** `{ __kind: 'KitPattern', pattern, symbols }`, a wrapper like `.fast`'s. Rust lowers a `Kit` atom to `SeqValue::Hit { lane, velocity }`. A `Kit` atom outside a kit is rejected, as velocity is in operands.
+    - A word that isn't a symbol is an error: "`tom` isn't in the kit: bd sd ch". Any other value is one too: "a kit plays its symbols (bd sd ch), not `3`".
+    - Only value sources are resolved: a `.struct` pattern and `.fast`/`.beat` factors keep their atoms.
+- **A word without a kit:** when the pattern is played, a word atom in a pattern with no kit is an error: "`bd` names a kit hit: play it in a kit, with .kit(['bd', …])". Patterns that parsed before never contain one, so nothing breaks. A number running into a letter (`2v`) stays a parse error rather than a number and a word.
+- **Wire payload:** `{ __kind: 'KitPattern', pattern, symbols, argument_spans }`, a wrapper like `.fast`'s, whose `pattern` already holds the resolved atoms. Rust lowers a `Kit` atom to a 0 V `SeqValue::Voltage` carrying `lane`, so velocity marks and every pattern method treat a hit as they treat a note.
 
 ## B.3 Engine (`$cycle`)
 
 - **Lane count:** a kit payload fixes the lane count at `symbols.len()`. `seq_derive_lane_count` returns it, and a `lanes` param that disagrees is an error.
-- **Routing:** a `Hit` bypasses voice leading. It goes straight to its lane, retriggering that lane the same way a voice is retriggered today. Lanes never steal from each other.
+- **Routing:** a hit (a value with a `lane`) bypasses voice leading. It goes straight to its lane, retriggering that lane the same way a voice is retriggered today. Lanes never steal from each other.
 - **Outputs:** pitch is 0 V. Gate, trigger and velocity behave as for notes; velocity is the groove velocity × the hit's `'`.
 - **Highlighting:** works unchanged, because the atoms keep their spans.
 
@@ -120,9 +121,9 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 - **`$arrange`:** sections must all be kits with the same symbols, or `.kit` is applied to the whole arrangement.
 - **`concat`:** joining kits gives a plain multi-lane signal without `.k`.
 
-`kit` and `k` join `PATTERN_METHODS` and `RESERVED_MEMBER_NAMES` (`crates/reserved_member_names.rs`), which also stops modules being named `$kit…` or `$k…`.
+`kit` joins `PATTERN_METHODS` and `RESERVED_MEMBER_NAMES` (`crates/reserved_member_names.rs`), which also stops modules being named `$kit…`. `k` joins them with `.k` (B.4).
 
-## B.4 Per-hit outputs: `.k` (stretch goal)
+## B.4 Per-hit outputs: `.k` (stretch goal, a follow-up to PR 2)
 
 `seq.k.bd` is the `bd` lane of the kit's `$cycle`, with every output (`.k.bd._trig`, `.k.bd._velocity`, …) and the contextual default intact (`$perc(seq.k.bd)` takes `bd`'s gate).
 

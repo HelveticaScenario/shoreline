@@ -107,6 +107,7 @@ fn is_scaled(source: &SeqPatternSource) -> bool {
         SeqPatternSource::Struct(p) => is_scaled(&p.pattern),
         SeqPatternSource::Beat(p) => is_scaled(&p.pattern),
         SeqPatternSource::Glide(p) => is_scaled(&p.pattern),
+        SeqPatternSource::Kit(_) => false,
         SeqPatternSource::Arrange(p) => p.sections.iter().all(|s| is_scaled(&s.pattern)),
         SeqPatternSource::Single(_) => false,
     }
@@ -349,6 +350,7 @@ fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
         SeqPatternSource::Struct(p) => lower_struct::<V>(p),
         SeqPatternSource::Beat(p) => lower_beat::<V>(p),
         SeqPatternSource::Glide(p) => lower_glide::<V>(p),
+        SeqPatternSource::Kit(p) => lower_in::<V>(*p.pattern),
         SeqPatternSource::Arrange(p) => lower_arrange::<V>(p),
     }
 }

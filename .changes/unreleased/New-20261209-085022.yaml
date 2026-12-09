@@ -1,0 +1,4 @@
+kind: New
+body: |-
+  Drum patterns: `` $`bd ~ sd'3 ~`.kit(['bd', 'sd']) `` plays each named hit on its own `$cycle` lane, so its `_gate[0]` fires on `bd`. `.kit()` alone plays `bd sd ch oh cp rs lt ht`.
+time: 2026-12-09T08:50:22.757844474Z

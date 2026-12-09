@@ -30,7 +30,7 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * plays it: use it wherever a module goes, read its outputs (\`_gate\`,
  * \`_trig\`) and chain any collection method. Every such use of one pattern
  * shares one sequencer. \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`,
- * \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\` and \`.ribbon\` each give
+ * \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\`, \`.ribbon\` and \`.kit\` each give
  * a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through a
  * sequencer of its own with other settings.
  */
@@ -206,7 +206,22 @@ interface Pattern extends PatternModule {
    * melody: $\`<c4 e4 g4 b4>\`.ribbon(1, 2).saw() // loops e4 g4
    * \`\`\`
    */
-  ribbon(offset: number, length: number): Pattern;`,
+  ribbon(offset: number, length: number): Pattern;
+  /**
+   * Play this pattern's words as hits of a kit: each symbol has a lane of
+   * its own, in order, so \`_gate[0]\` fires on the first symbol's hits.
+   * With no symbols, the kit is the grid's eight rows: \`bd sd ch oh cp rs
+   * lt ht\`. A kit has no pitch, so its CV is 0 and \`.glide\`,
+   * \`.scale\` and \`.trans\` refuse it.
+   *
+   * \`\`\`js
+   * const drums = $\`[bd sd'3]*2, ch*8\`.kit(['bd', 'sd', 'ch'])
+   * kick: $tr909.kick(drums._gate[0])
+   * snare: $tr909.snare(drums._gate[1])
+   * hat: $tr808.hiHat(drums._gate[2])
+   * \`\`\`
+   */
+  kit(symbols?: readonly string[]): Pattern;`,
             documented(
                 'Pattern.cycle',
                 page('module', '$cycle'),

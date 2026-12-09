@@ -621,6 +621,27 @@ pub enum BeatKindTag {
     BeatPattern,
 }
 
+/// Phantom discriminator matching the literal `"KitPattern"` string.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "PascalCase")]
+pub enum KitKindTag {
+    KitPattern,
+}
+
+/// JSON payload for `$(...).kit(symbols)`: `pattern` with every word already
+/// resolved to the `Kit` atom of its symbol's lane, so each hit plays that
+/// lane.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct KitPatternPayload {
+    /// Discriminator — TS-side `.kit` sets this so the `SeqPatternSource`
+    /// untagged enum picks the `Kit` variant.
+    #[serde(rename = "__kind")]
+    pub kind: KitKindTag,
+    pub pattern: Box<SeqPatternSource>,
+    /// The kit's symbols, one lane each, in lane order.
+    pub symbols: Vec<String>,
+}
+
 /// Phantom discriminator matching the literal `"GlidePattern"` string.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "PascalCase")]
@@ -731,6 +752,7 @@ pub enum SeqPatternSource {
     Struct(StructPatternPayload),
     Beat(BeatPatternPayload),
     Glide(GlidePatternPayload),
+    Kit(KitPatternPayload),
     Arrange(ArrangePatternPayload),
     Scale(ScalePatternPayload),
     Trans(TransPatternPayload),
@@ -740,6 +762,26 @@ pub enum SeqPatternSource {
 impl Default for SeqPatternSource {
     fn default() -> Self {
         Self::Single(ParsedPatternPayload::default())
+    }
+}
+
+impl SeqPatternSource {
+    /// How many lanes the kit this pattern plays has; none unless it is a
+    /// kit. An arrangement is a kit when its first section is: `$arrange`
+    /// gives every section of a kit arrangement the same symbols.
+    pub fn kit_lanes(&self) -> Option<usize> {
+        match self {
+            SeqPatternSource::Kit(p) => Some(p.symbols.len()),
+            SeqPatternSource::Fast(p) => p.pattern.kit_lanes(),
+            SeqPatternSource::Slow(p) => p.pattern.kit_lanes(),
+            SeqPatternSource::Struct(p) => p.pattern.kit_lanes(),
+            SeqPatternSource::Beat(p) => p.pattern.kit_lanes(),
+            SeqPatternSource::Glide(p) => p.pattern.kit_lanes(),
+            SeqPatternSource::Arrange(p) => p.sections.first()?.pattern.kit_lanes(),
+            SeqPatternSource::Scale(_)
+            | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Single(_) => None,
+        }
     }
 }
 
@@ -765,6 +807,9 @@ pub struct SeqPatternParam {
     /// True for every shape but a bare `$(...)`, so `get_state` emits
     /// `pattern.0`, `pattern.1`, ... rather than the single `pattern` key.
     pub(crate) is_multi_source: bool,
+
+    /// The lane count of the kit the pattern plays; none unless it is one.
+    pub(crate) kit_lanes: Option<usize>,
 
     /// The parsed pattern.
     pub(crate) pattern: Option<Pattern<SeqValue>>,
@@ -811,10 +856,12 @@ impl SeqPatternParam {
         pattern: Pattern<SeqValue>,
         per_source: Vec<SeqSourceMeta>,
         is_multi_source: bool,
+        kit_lanes: Option<usize>,
     ) -> Self {
         Self {
             per_source,
             is_multi_source,
+            kit_lanes,
             pattern: Some(pattern),
             cached_haps: Arc::default(),
             glide: Arc::default(),
@@ -826,8 +873,19 @@ impl SeqPatternParam {
     /// `pattern.0`, `pattern.1`, …, as the TS factory registers their spans.
     pub fn from_source(source: SeqPatternSource) -> Result<Self, String> {
         let is_multi_source = !matches!(source, SeqPatternSource::Single(_));
+        let kit_lanes = source.kit_lanes();
         let (pattern, per_source) = super::lower::lower_source(source)?;
-        Ok(Self::unbaked(pattern, per_source, is_multi_source))
+        Ok(Self::unbaked(
+            pattern,
+            per_source,
+            is_multi_source,
+            kit_lanes,
+        ))
+    }
+
+    /// The lane count of the kit the pattern plays; none unless it is one.
+    pub fn kit_lanes(&self) -> Option<usize> {
+        self.kit_lanes
     }
 
     /// Get the parsed pattern.
