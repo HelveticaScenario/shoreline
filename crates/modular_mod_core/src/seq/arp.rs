@@ -5,7 +5,7 @@ use modular_dsp_common::utils::{
     GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE, SchmittState, SchmittTrigger,
 };
 use modular_runtime::module_docs::{DocExample, ModuleDocs};
-use modular_runtime::poly::{PORT_MAX_LANES, PolyOutput, PolySignal};
+use modular_runtime::poly::{LaneSum, PORT_MAX_LANES, PolyOutput, PolySignal};
 use modular_runtime::reference_category::ReferenceCategory;
 
 /// The furthest `index` reaches from the lowest note, in octaves either way.
@@ -67,6 +67,12 @@ struct ArpParams {
     )]
     #[deserr(default)]
     gate: Option<PolySignal>,
+    #[input(
+        "samples and holds `input`, `index` and `gate` together: each rising edge reads all three, and the picked notes hold until the next",
+        type = trig,
+    )]
+    #[deserr(default)]
+    trigger: Option<LaneSum>,
 }
 
 #[derive(Outputs, JsonSchema)]
@@ -129,6 +135,10 @@ struct ArpState {
     /// Each lane's last picked note, which holds while nothing is held or
     /// `index` is not finite.
     pitches: [f32; PORT_MAX_LANES],
+    /// Reads `trigger`; the first sample reads the inputs as an edge would.
+    trigger: SchmittTrigger,
+    /// The `gate` output, which holds between triggers.
+    gate: f32,
 }
 
 impl Default for ArpState {
@@ -136,6 +146,8 @@ impl Default for ArpState {
         Self {
             gate_triggers: [SchmittTrigger::default(); PORT_MAX_LANES],
             pitches: [0.0; PORT_MAX_LANES],
+            trigger: SchmittTrigger::default(),
+            gate: GATE_LOW_VOLTAGE,
         }
     }
 }
@@ -144,6 +156,24 @@ message_handlers!(impl Arp {});
 
 impl Arp {
     fn update(&mut self, _sample_rate: f32) {
+        let read = match &self.params.trigger {
+            Some(trigger) => {
+                let first = self.state.trigger.state() == SchmittState::Uninitialized;
+                self.state.trigger.process(trigger.get_value()) || first
+            }
+            None => true,
+        };
+        if read {
+            self.pick();
+        }
+        for lane in 0..self.lane_count() {
+            self.outputs.output.set(lane, self.state.pitches[lane]);
+            self.outputs.gate.set(lane, self.state.gate);
+        }
+    }
+
+    /// Picks each lane's note from the inputs as they are now.
+    fn pick(&mut self) {
         let mut notes = [0.0; PORT_MAX_LANES];
         let held = held_notes(
             &self.params.input,
@@ -153,7 +183,7 @@ impl Arp {
         );
         let notes = &notes[..held];
         let reach = held as f32 * MAX_INDEX_OCTAVES;
-        let gate = if held > 0 {
+        self.state.gate = if held > 0 {
             GATE_HIGH_VOLTAGE
         } else {
             GATE_LOW_VOLTAGE
@@ -165,8 +195,6 @@ impl Arp {
                 let index = index.floor().clamp(-reach, reach) as i64;
                 self.state.pitches[lane] = expanded(notes, index);
             }
-            self.outputs.output.set(lane, self.state.pitches[lane]);
-            self.outputs.gate.set(lane, gate);
         }
     }
 }
@@ -192,6 +220,7 @@ mod tests {
             input: poly(&[G, C, E]),
             index: poly(index),
             gate: None,
+            trigger: None,
         };
         let lanes = arp_derive_lane_count(&params);
         let mut outputs = ArpOutputs::default();
@@ -261,5 +290,47 @@ mod tests {
         assert_eq!(pick(&mut arp, 1.0), E);
         assert_eq!(pick(&mut arp, f32::NAN), E);
         assert_eq!(pick(&mut arp, f32::INFINITY), E);
+    }
+
+    fn set_trigger(arp: &mut Arp, v: f32) {
+        arp.params.trigger = Some(LaneSum::from_poly(poly(&[v])));
+    }
+
+    #[test]
+    fn trigger_holds_every_input_between_edges() {
+        let mut arp = make_arp(&[0.0]);
+        set_trigger(&mut arp, 0.0);
+        arp.params.gate = Some(poly(&[5.0, 5.0, 5.0]));
+        assert_eq!(pick(&mut arp, 1.0), E, "the first sample reads the inputs");
+
+        assert_eq!(pick(&mut arp, 2.0), E, "index holds");
+        arp.params.input = poly(&[G + 1.0, C + 1.0, E + 1.0]);
+        arp.params.gate = Some(poly(&[0.0, 0.0, 0.0]));
+        arp.update(SR);
+        assert_eq!(arp.outputs.output.get(0), E, "input holds");
+        assert_eq!(arp.outputs.gate.get(0), GATE_HIGH_VOLTAGE, "gate holds");
+
+        arp.params.gate = Some(poly(&[5.0, 0.0, 5.0]));
+        arp.params.index = poly(&[1.0]);
+        set_trigger(&mut arp, 5.0);
+        arp.update(SR);
+        assert_eq!(
+            arp.outputs.output.get(0),
+            G + 1.0,
+            "an edge reads all three"
+        );
+
+        set_trigger(&mut arp, 0.0);
+        arp.params.gate = Some(poly(&[0.0, 0.0, 0.0]));
+        arp.update(SR);
+        assert_eq!(arp.outputs.gate.get(0), GATE_HIGH_VOLTAGE);
+        set_trigger(&mut arp, 5.0);
+        arp.update(SR);
+        assert_eq!(arp.outputs.gate.get(0), GATE_LOW_VOLTAGE);
+        assert_eq!(
+            arp.outputs.output.get(0),
+            G + 1.0,
+            "the pitch holds with nothing held"
+        );
     }
 }
