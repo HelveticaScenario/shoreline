@@ -110,7 +110,9 @@ const SAW_DOCS: ModuleDocs = ModuleDocs {
             title: "Acid bass sweep",
             code: r#"
                 const seq = $`c2 c2 [c3 c2] eb2`
-                melody: $saw(seq).lpf($sine('0.25hz').range('c3', 'c6'), 4)
+                melody: $saw(seq)
+                  .lpf($sine('0.25hz').range('c3', 'c6'), 4)
+                  .track({ gain: 4.5 })
             "#,
         },
         DocExample {

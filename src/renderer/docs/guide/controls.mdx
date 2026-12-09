@@ -39,6 +39,7 @@ name one with `device`. Give it `lanes` to play chords, one voice per lane:
 keys: $saw(midi := $midiCV({ lanes: 4 }))
   .lpf(midi._velocity.range('c4', 'c7'), 1)
   .amp($adsr(midi))
+  .track({ gain: 4.5 })
 ```
 
 ## MIDI knobs and faders
