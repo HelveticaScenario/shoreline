@@ -1,4 +1,4 @@
 kind: New
 body: |-
-  Drum kits: `` $`bd ~ sd ~`.kit() `` plays each hit on its own lane, read as `.k.bd`.
+  Drum kits: `` $`bd ~ sd ~`.kit() `` plays each hit on its own lane, read as `.k.bd`. Pass your own symbols with `.kit(['kick', 'snare'])`; the default is `bd sd ch oh cp rs lt ht`.
 time: 2026-12-09T08:50:22.757844474Z

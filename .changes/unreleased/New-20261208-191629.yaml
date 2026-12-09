@@ -1,4 +1,4 @@
 kind: New
 body: |-
-  Note velocity in mini-notation: `` $`c3'4 e3` ``.
+  Note velocity in mini-notation, 0 to 5: `` $`c3'4 e3` ``, read from `_velocity`.
 time: 2026-12-08T19:16:29.428730325Z
