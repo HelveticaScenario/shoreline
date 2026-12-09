@@ -62,8 +62,9 @@ struct ArpParams {
     )]
     index: PolySignal,
     #[input(
-        "turns notes on and off: input lane N can be picked only while gate lane N is high",
+        "turns notes on and off: input lane N can be picked only while gate lane N is high. Unset, it takes the `_gate` of the module playing `input`, such as `$midiCV`; `null` leaves it unpatched",
         type = gate,
+        gate_from = input,
     )]
     #[deserr(default)]
     gate: Option<PolySignal>,
@@ -93,8 +94,9 @@ const ARP_DOCS: ModuleDocs = ModuleDocs {
     summary: "Arpeggiator picking chord notes by index",
     description: "Plays the note of a chord that `index` points at, counting up from the \
                   lowest, so any sequence or modulator can play the chord in its own order. \
-                  Patch `gate` to pick only from the notes held, as from `$midiCV`; with \
-                  every note released the pitch holds and `gate` goes low.",
+                  Notes from a module with a `_gate`, such as `$midiCV` or a pattern, \
+                  play only while held; with every note released the pitch holds and \
+                  `gate` goes low.",
     categories: &[ReferenceCategory::Sequencer],
     sections: &[],
     examples: &[
@@ -109,11 +111,8 @@ const ARP_DOCS: ModuleDocs = ModuleDocs {
             title: "Your own order over the keys you hold",
             code: r#"
                 const midi = $midiCV({ lanes: 4 })
-                const arp = $arp(
-                  midi,
-                  $step([0, 2, 1, 4], $clock._beatTrigger),
-                  { gate: midi._gate },
-                )
+                const order = $step([0, 2, 1, 4], $clock._beatTrigger)
+                const arp = $arp(midi, order)
                 keys: $pulse(arp)
                   .amp($perc($clock._beatTrigger, { decay: 0.3 }))
                   .amp(arp._gate)

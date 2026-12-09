@@ -172,7 +172,14 @@ function buildConfigArg(moduleSchema: Schema): {
         if (!propSchema) {
             continue;
         }
-        const type = schemaToTypeExpr(propSchema, paramsSchema);
+        // A gate that follows its source's `_gate` takes `null` to stay
+        // unpatched.
+        const unpatchable = moduleSchema.signalParams?.some(
+            (p) => p.name === key && 'gateFrom' in p,
+        );
+        const type =
+            schemaToTypeExpr(propSchema, paramsSchema) +
+            (unpatchable ? ' | null' : '');
         const optionalMark = schemaRequired.includes(key) ? '' : '?';
         configProps.push(`${key}${optionalMark}: ${type}`);
 

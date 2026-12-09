@@ -3215,6 +3215,12 @@ pub struct SignalParamSchema {
     /// `PairSignal`).
     #[serde(default)]
     pub reads_sides: bool,
+    /// The param whose source module's `_gate` this gate input takes when a
+    /// patch leaves it unset (`#[input(…, gate_from = param)]`). The DSL
+    /// patches it only when every lane of that param comes from a module
+    /// with a gate output named `gate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_from: Option<String>,
 }
 
 /// The kind of voltage a signal input reads, named in `#[input(type = …)]`.
