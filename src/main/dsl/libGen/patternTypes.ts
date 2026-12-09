@@ -216,10 +216,10 @@ interface Pattern extends PatternModule {
    * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
    *
    * \`\`\`js
-   * const drums = $\`[bd sd'3]*2, ch*8\`.kit(['bd', 'sd', 'ch'])
-   * kick: $tr909.kick(drums.k.bd)
-   * snare: $tr909.snare(drums.k.sd).amp(drums.k.sd._velocity)
-   * hat: $tr808.hiHat(drums.k.ch)
+   * const drums = $\`[bd ch oh ch] [sd ch [ch bd'3] oh]\`.kit()
+   * kick: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)
+   * snare: $tr909.snare(drums.k.sd)
+   * hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
    * \`\`\`
    */
   kit(): KitPattern<DefaultKit>;
