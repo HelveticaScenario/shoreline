@@ -62,7 +62,7 @@ struct ArpParams {
     )]
     index: PolySignal,
     #[input(
-        "turns notes on and off: input lane N can be picked only while gate lane N is high. Unset, it takes the `_gate` of the module playing `input`, such as `$midiCV`; `null` leaves it unpatched",
+        "turns notes on and off: input lane N can be picked only while gate lane N is high. Unset, it takes the `_gate` of the module playing `input`, such as `$midiCV`; `undefined` leaves it unpatched",
         type = gate,
         gate_from = input,
     )]

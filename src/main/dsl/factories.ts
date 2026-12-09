@@ -409,7 +409,7 @@ export class DSLContext {
             }
 
             // A gate the patch leaves out follows its source's `_gate`; one
-            // it sets to `null` or `undefined` stays unpatched.
+            // it sets to `undefined` stays unpatched.
             const unsetGates = new Set(
                 gateParams
                     .filter(({ name }) => !Object.hasOwn(params, name))
@@ -430,8 +430,6 @@ export class DSLContext {
                     if (gates) {
                         params[name] = gates;
                     }
-                } else if (params[name] == null) {
-                    delete params[name];
                 }
             }
             for (const { mapper, name } of signalParams.nested) {

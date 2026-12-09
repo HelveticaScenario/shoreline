@@ -45,13 +45,11 @@ describe('gateFrom', () => {
         expect(JSON.stringify(gate)).not.toContain('"gate"');
     });
 
-    test('null or undefined leaves the gate unpatched', () => {
-        for (const value of ['null', 'undefined']) {
-            const { gate } = arpGate(
-                `const midi = $midiCV({ lanes: 3 })\nkeys: $saw($arp(midi, 0, { gate: ${value} }))`,
-            );
-            expect(gate, value).toBeUndefined();
-        }
+    test('undefined leaves the gate unpatched', () => {
+        const { gate } = arpGate(
+            'const midi = $midiCV({ lanes: 3 })\nkeys: $saw($arp(midi, 0, { gate: undefined }))',
+        );
+        expect(gate).toBeUndefined();
     });
 
     test('a lane without a gated source leaves the gate unpatched', () => {
