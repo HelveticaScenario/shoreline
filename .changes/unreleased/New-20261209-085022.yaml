@@ -1,4 +1,4 @@
 kind: New
 body: |-
-  Drum patterns: `` const drums = $`bd ~ sd'3 ~`.kit(['bd', 'sd']) `` plays each named hit on its own lane, read by name (`drums.k.bd`) or by position (`drums[0]`). `.kit()` alone plays `bd sd ch oh cp rs lt ht`.
+  Drum kits: `` $`bd ~ sd ~`.kit() `` plays each hit on its own lane, read as `.k.bd`.
 time: 2026-12-09T08:50:22.757844474Z
