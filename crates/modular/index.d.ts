@@ -168,9 +168,10 @@ export declare class Synthesizer {
   /** Connect to a MIDI input port by name (for manual/backward-compatible use) */
   setMidiInput(portName?: string | undefined | null): void
   /**
-   * Attempt to reconnect to any MIDI devices that were configured but disconnected.
-   * Call this periodically if you want hot-plug support.
-   * Note: MIDI messages are polled automatically in the audio thread.
+   * Open MIDI inputs the patch wants that aren't open: the devices it
+   * names, or every input while a MIDI module names none (except on
+   * Windows). Call it periodically to pick up controllers as they are
+   * plugged in.
    */
   tryReconnectMidi(): void
   /** Play a note on the computer keyboard device; velocity 0 ends it. */

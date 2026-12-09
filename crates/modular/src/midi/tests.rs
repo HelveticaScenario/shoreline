@@ -1,4 +1,4 @@
-use super::devices::{plan_deferrals, plan_prunes, plan_reconnects};
+use super::devices::{plan_deferrals, plan_prunes, plan_reconnects, wanted_devices};
 use super::parse::{MidiParseState, parse_midi_message};
 use super::{MIDI_BUFFER_SIZE, MidiInputManager};
 use modular_core::types::{DeviceName, Message};
@@ -327,4 +327,22 @@ fn reconnect_opens_only_named_ports_otherwise() {
         false,
     );
     assert_eq!(to_open, names(&["Keystep"]));
+}
+
+#[test]
+fn naming_the_computer_keyboard_wants_no_port() {
+    let (devices, wants_all) = wanted_devices([
+        ("$midiCV", Some(super::KEYBOARD_DEVICE)),
+        ("$midiCC", Some("Keystep")),
+        ("$saw", None),
+    ]);
+    assert_eq!(devices, set(&["Keystep"]));
+    assert!(!wants_all);
+}
+
+#[test]
+fn a_module_naming_no_device_wants_them_all() {
+    let (devices, wants_all) = wanted_devices([("$midiCV", None), ("$midiCC", Some(""))]);
+    assert!(devices.is_empty());
+    assert!(wants_all);
 }

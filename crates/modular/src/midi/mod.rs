@@ -9,6 +9,7 @@
 mod devices;
 mod parse;
 
+pub(crate) use devices::wanted_devices;
 use devices::{plan_deferrals, plan_prunes, plan_reconnects};
 use midir::{MidiInput, MidiInputConnection};
 use modular_core::types::{DeviceName, Message, MidiNoteOff};
@@ -67,7 +68,8 @@ pub(crate) struct MidiInputManager {
     /// closes are deferred.)
     deferred_disconnects: Mutex<HashMap<String, u64>>,
     /// Whether the current patch has a deviceless MIDI module, which listens
-    /// to every device, so every available port is opened.
+    /// to every device, so every available port is opened where
+    /// `OPENS_EVERY_PORT` allows.
     wants_all_devices: AtomicBool,
 }
 
@@ -253,7 +255,7 @@ impl MidiInputManager {
                 &mut desired,
             );
         }
-        // Locks released — `connect_internal` re-locks `connections`.
+        // Called with the locks released: `connect_internal` takes them again.
         self.try_reconnect();
     }
 
@@ -310,8 +312,11 @@ impl MidiInputManager {
     /// port that fails to open is tried again on the next call, silently. Call
     /// this periodically to pick up hot-plugged devices.
     pub(crate) fn try_reconnect(&self) {
-        let available: Vec<String> = Self::list_ports().into_iter().map(|p| p.name).collect();
         let wants_all_devices = OPENS_EVERY_PORT && self.wants_all_devices.load(Ordering::Relaxed);
+        if !wants_all_devices && self.desired_devices.lock().is_empty() {
+            return;
+        }
+        let available: Vec<String> = Self::list_ports().into_iter().map(|p| p.name).collect();
         let to_open = {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let desired = self.desired_devices.lock();
@@ -319,6 +324,10 @@ impl MidiInputManager {
         };
 
         for name in to_open {
+            // Two ports can share a name; the first one opened takes it.
+            if self.connections.lock().contains_key(&name) {
+                continue;
+            }
             if self.connect_internal(&name).is_ok() && wants_all_devices {
                 self.desired_devices.lock().insert(name);
             }

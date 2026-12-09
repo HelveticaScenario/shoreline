@@ -34,15 +34,29 @@ export interface KeyboardMidi {
     install: () => () => void;
 }
 
+/** Input types that take no typing, like the Live UI's sliders. */
+const NON_TEXT_INPUTS = new Set([
+    'button',
+    'checkbox',
+    'color',
+    'file',
+    'image',
+    'radio',
+    'range',
+    'reset',
+    'submit',
+]);
+
 /**
  * Whether focus on `target` means typing: a text field, or anywhere in a
  * Monaco editor, whose EditContext input is a plain focusable `div`.
  */
-function isEditable(target: EventTarget | null): boolean {
+function isTextEntry(target: EventTarget | null): target is HTMLElement {
     return (
         target instanceof HTMLElement &&
         (target.isContentEditable ||
-            target instanceof HTMLInputElement ||
+            (target instanceof HTMLInputElement &&
+                !NON_TEXT_INPUTS.has(target.type)) ||
             target instanceof HTMLTextAreaElement ||
             target instanceof HTMLSelectElement ||
             target.closest('.monaco-editor') !== null)
@@ -54,6 +68,11 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
     const listeners = new Set<() => void>();
     /** The note each held key started, so octave shifts never strand one. */
     const held = new Map<string, number>();
+    /**
+     * How many held keys sound each note: the rows overlap, and an octave
+     * shift can give two keys one note, which ends with the last of them.
+     */
+    const sounding = new Map<number, number>();
     /** Whether a click or unclaimed key came since the mode turned on. */
     let userActed = false;
 
@@ -70,10 +89,11 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
     };
 
     const releaseAll = () => {
-        for (const note of held.values()) {
+        for (const note of sounding.keys()) {
             send(note, 0);
         }
         held.clear();
+        sounding.clear();
     };
 
     const setActive = (active: boolean) => {
@@ -94,7 +114,13 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-        if (!state.active || !claimsKey(event)) {
+        // A text field the mode left focused, inside a dialog like the command
+        // palette, takes typing as usual.
+        if (
+            !state.active ||
+            isTextEntry(document.activeElement) ||
+            !claimsKey(event)
+        ) {
             userActed = true;
             return;
         }
@@ -119,7 +145,11 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
             return;
         }
         held.set(event.code, note);
-        send(note, VELOCITY);
+        const count = sounding.get(note) ?? 0;
+        sounding.set(note, count + 1);
+        if (count === 0) {
+            send(note, VELOCITY);
+        }
     };
 
     // A release ends its note whatever modifiers are down by then.
@@ -130,8 +160,15 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
         event.preventDefault();
         event.stopImmediatePropagation();
         const note = held.get(event.code);
-        if (note !== undefined) {
-            held.delete(event.code);
+        if (note === undefined) {
+            return;
+        }
+        held.delete(event.code);
+        const count = (sounding.get(note) ?? 1) - 1;
+        if (count > 0) {
+            sounding.set(note, count);
+        } else {
+            sounding.delete(note);
             send(note, 0);
         }
     };
@@ -142,20 +179,27 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
 
     // Moving into the editor or any other text field ends the mode. Focus the
     // app moves there by itself, like a closing dialog handing it back, is
-    // dropped instead, so the keys keep playing.
+    // dropped instead, so the keys keep playing. A text field in a dialog,
+    // like the command palette's, only pauses the mode while it has focus.
     const onFocusIn = (event: FocusEvent) => {
-        if (!state.active || !isEditable(event.target)) {
+        const { target } = event;
+        if (
+            !state.active ||
+            !isTextEntry(target) ||
+            target.closest('[role="dialog"]') !== null
+        ) {
             return;
         }
         if (userActed) {
             setActive(false);
         } else {
-            (event.target as HTMLElement).blur();
+            target.blur();
         }
     };
 
-    // Key releases made while the window is in the background never arrive.
-    const onBlur = () => releaseAll();
+    // Key releases made while the window is in the background, or after the
+    // page unloads, never arrive.
+    const onLeave = () => releaseAll();
 
     return {
         getState: () => state,
@@ -173,7 +217,8 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
             target.addEventListener('pointerdown', onPointerDown, {
                 capture: true,
             });
-            target.addEventListener('blur', onBlur);
+            target.addEventListener('blur', onLeave);
+            target.addEventListener('pagehide', onLeave);
             return () => {
                 target.removeEventListener('keydown', onKeyDown, {
                     capture: true,
@@ -185,7 +230,8 @@ export function createKeyboardMidi(sendNote: SendNote): KeyboardMidi {
                 target.removeEventListener('pointerdown', onPointerDown, {
                     capture: true,
                 });
-                target.removeEventListener('blur', onBlur);
+                target.removeEventListener('blur', onLeave);
+                target.removeEventListener('pagehide', onLeave);
                 setActive(false);
             };
         },

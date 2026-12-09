@@ -97,6 +97,29 @@ describe('keyboard MIDI mode', () => {
         ]);
     });
 
+    it('ends a note two keys share when the last of them lifts', () => {
+        midi.setActive(true);
+        press('KeyQ');
+        press('Comma');
+        release('KeyQ');
+        expect(sent).toEqual([[60, 100]]);
+        release('Comma');
+        expect(sent).toEqual([
+            [60, 100],
+            [60, 0],
+        ]);
+    });
+
+    it('releases held notes when the page unloads', () => {
+        midi.setActive(true);
+        press('KeyQ');
+        window.dispatchEvent(new Event('pagehide'));
+        expect(sent).toEqual([
+            [60, 100],
+            [60, 0],
+        ]);
+    });
+
     it('leaves shortcuts with a modifier to the keymap', () => {
         midi.setActive(true);
         const event = press('KeyQ', { ctrlKey: true });
@@ -141,6 +164,39 @@ describe('keyboard MIDI mode', () => {
         midi.setActive(true);
         input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
         input.focus();
+        expect(midi.getState().active).toBe(false);
+    });
+
+    it('keeps playing when the user clicks a slider', () => {
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        document.body.append(slider);
+        midi.setActive(true);
+        press('KeyQ');
+        slider.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true }),
+        );
+        slider.focus();
+        expect(midi.getState().active).toBe(true);
+        expect(sent).toEqual([[60, 100]]);
+    });
+
+    it('lets a dialog text field type, and stays on for the palette to turn off', () => {
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        const input = document.createElement('input');
+        dialog.append(input);
+        document.body.append(dialog);
+        midi.setActive(true);
+        input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        input.focus();
+        const typed = press('KeyQ');
+        expect(midi.getState().active).toBe(true);
+        expect(typed.defaultPrevented).toBe(false);
+        expect(sent).toEqual([]);
+
+        input.blur();
+        midi.toggle();
         expect(midi.getState().active).toBe(false);
     });
 

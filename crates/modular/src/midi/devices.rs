@@ -4,6 +4,29 @@
 
 use std::collections::{HashMap, HashSet};
 
+/// The devices a patch's MIDI modules name, given each one's module type and
+/// `device` param, and whether any listens to every device by naming none.
+/// The computer keyboard has no port, so naming it wants nothing opened.
+pub(crate) fn wanted_devices<'a>(
+    modules: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> (HashSet<String>, bool) {
+    let mut devices = HashSet::new();
+    let mut wants_all_devices = false;
+    for (module_type, device) in modules {
+        if !matches!(module_type, "$midiCV" | "$midiCC") {
+            continue;
+        }
+        match device {
+            Some(super::KEYBOARD_DEVICE) => {}
+            Some(device) if !device.is_empty() => {
+                devices.insert(device.to_string());
+            }
+            _ => wants_all_devices = true,
+        }
+    }
+    (devices, wants_all_devices)
+}
+
 /// Pure bookkeeping for `sync_devices`: record deferred closes for dropped
 /// devices, cancel deferrals for re-referenced ones, and set `desired`.
 pub(super) fn plan_deferrals(

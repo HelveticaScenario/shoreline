@@ -1456,10 +1456,6 @@ registerIPCHandler('MIDI_SET_INPUT', (portName: string | null) => {
     synth.setMidiInput(portName ?? undefined);
 });
 
-registerIPCHandler('MIDI_TRY_RECONNECT', () => {
-    synth.tryReconnectMidi();
-});
-
 registerIPCHandler('MIDI_KEYBOARD_NOTE', (note: number, velocity: number) =>
     synth.sendKeyboardNote(note, velocity),
 );
