@@ -4,8 +4,6 @@ import {
     type GraphBuilder,
     ModuleOutput,
 } from './GraphBuilder';
-import { outputSetOf } from './outputResolution';
-import { chooseOutput } from '../../shared/dsl/outputResolutionRule';
 
 /**
  * The `_gate` of the module playing each lane of `source`, lane for lane:
@@ -19,13 +17,9 @@ export function sourceGates(
     source: unknown,
 ): ModuleOutput[] | undefined {
     const values = Array.isArray(source) ? source : [source];
-    // A param the factory leaves unresolved, such as `$quantizer`'s `scale`,
-    // can still hold a module's root: it reads as the root's pitch.
-    const lanes = values.flatMap((v) => {
-        const set = outputSetOf(v);
-        const value = set ? set.values[chooseOutput(set.outputs, 'pitch')] : v;
-        return value instanceof BaseCollection ? value.items : [value];
-    });
+    const lanes = values.flatMap((v) =>
+        v instanceof BaseCollection ? v.items : [v],
+    );
     if (lanes.length === 0) {
         return undefined;
     }

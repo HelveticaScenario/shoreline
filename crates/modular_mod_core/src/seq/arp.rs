@@ -65,7 +65,7 @@ struct ArpParams {
     #[input("the notes to pick from, one per lane, in any order", type = pitch)]
     input: PolySignal,
     #[input(
-        "which note to play, rounded down: 0 is the lowest, each step up the next; past the top the notes repeat an octave higher, below 0 an octave lower. Each lane picks a note of its own",
+        "which note to play, rounded down: 0 is the first, each step up the next; past the top the notes repeat an octave higher, below 0 an octave lower. Each lane picks a note of its own",
         type = control,
         control_range = (0.0, 8.0),
     )]
@@ -158,8 +158,11 @@ struct ArpState {
     /// Each lane's last picked note, which holds while nothing is held or
     /// `index` is not finite.
     pitches: [f32; PORT_MAX_LANES],
-    /// Reads `trigger`; the first sample reads the inputs as an edge would.
+    /// Reads `trigger`.
     trigger: SchmittTrigger,
+    /// How many lanes the last read picked. A lane past them has no note yet,
+    /// so the next sample reads the inputs as an edge would.
+    picked_lanes: usize,
     /// The `gate` output, which holds between triggers.
     gate: f32,
 }
@@ -170,6 +173,7 @@ impl Default for ArpState {
             gate_triggers: [SchmittTrigger::default(); PORT_MAX_LANES],
             pitches: [0.0; PORT_MAX_LANES],
             trigger: SchmittTrigger::default(),
+            picked_lanes: 0,
             gate: GATE_LOW_VOLTAGE,
         }
     }
@@ -179,14 +183,11 @@ message_handlers!(impl Arp {});
 
 impl Arp {
     fn update(&mut self, _sample_rate: f32) {
-        let read = match &self.params.trigger {
-            Some(trigger) => {
-                let first = self.state.trigger.state() == SchmittState::Uninitialized;
-                self.state.trigger.process(trigger.get_value()) || first
-            }
+        let edge = match &self.params.trigger {
+            Some(trigger) => self.state.trigger.process(trigger.get_value()),
             None => true,
         };
-        if read {
+        if edge || self.lane_count() > self.state.picked_lanes {
             self.pick();
         }
         for lane in 0..self.lane_count() {
@@ -212,6 +213,7 @@ impl Arp {
             GATE_LOW_VOLTAGE
         };
 
+        self.state.picked_lanes = self.lane_count();
         for lane in 0..self.lane_count() {
             let index = self.params.index.get_value(lane);
             if held > 0 && index.is_finite() {
@@ -365,6 +367,22 @@ mod tests {
             G + 1.0,
             "the pitch holds with nothing held"
         );
+    }
+
+    #[test]
+    fn lanes_a_patch_update_adds_pick_before_the_next_edge() {
+        let mut arp = make_arp(&[0.0]);
+        set_trigger(&mut arp, 0.0);
+        arp.update(SR);
+        assert_eq!(arp.outputs.output.get(0), C);
+
+        let mut next = make_arp(&[0.0, 1.0, 2.0]);
+        set_trigger(&mut next, 0.0);
+        std::mem::swap(&mut next.state, &mut arp.state);
+        next.update(SR);
+        assert_eq!(next.outputs.output.get(0), C);
+        assert_eq!(next.outputs.output.get(1), E);
+        assert_eq!(next.outputs.output.get(2), G);
     }
 
     #[test]
