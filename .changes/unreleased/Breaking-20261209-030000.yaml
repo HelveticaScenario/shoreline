@@ -1,6 +1,6 @@
 kind: Breaking
 body: |-
-    `$inversion` and `$quantizer` now play only the notes held when their notes come from `$midiCV` or a pattern, taking its `_gate` without a `gate` to patch. To use every note again, pass `gate: undefined`:
+    `$inversion` and `$quantizer` fed from `$midiCV` or a pattern now play only the held notes. Pass `gate: undefined` to use every note:
 
     ```js
     // before
