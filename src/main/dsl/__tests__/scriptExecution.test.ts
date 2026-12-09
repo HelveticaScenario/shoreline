@@ -102,6 +102,14 @@ describe('error handling', () => {
 });
 
 describe('script execution environment', () => {
+    /** Burns wall-clock time synchronously, like a load from a cold disk. */
+    const spinFor = (ms: number) => {
+        const end = performance.now() + ms;
+        while (performance.now() < end) {
+            // Spin.
+        }
+    };
+
     test('a non-terminating script raises a timeout error instead of hanging', () => {
         expect(() => execPatch('while (true) {}')).toThrow(
             /timed out after 5s — check for infinite loops/,
@@ -122,12 +130,6 @@ describe('script execution environment', () => {
     });
 
     test('a timeout spent mostly loading wavs blames the disk, not a loop', () => {
-        const spinFor = (ms: number) => {
-            const end = performance.now() + ms;
-            while (performance.now() < end) {
-                // Burn wall-clock time synchronously, like a cold-disk decode.
-            }
-        };
         expect(() =>
             runPatch("$wavMeta('/wavs/kick.wav')", {
                 loaders: {
@@ -140,13 +142,20 @@ describe('script execution environment', () => {
         ).toThrow(/loading files — loaded files stay cached/);
     }, 15_000);
 
+    test('a timeout spent loading uncached .syx files promises no re-run progress', () => {
+        expect(() =>
+            runPatch("out: $mi.sixOp('c3', '/dx7/rom.syx')", {
+                loaders: {
+                    syx: () => {
+                        spinFor(10_000);
+                        return [{ name: 'VOICE', data: '00'.repeat(128) }];
+                    },
+                },
+            }),
+        ).toThrow(/s of it loading files$/);
+    }, 15_000);
+
     test('a timeout spent mostly loading drawings blames loading, not a loop', () => {
-        const spinFor = (ms: number) => {
-            const end = performance.now() + ms;
-            while (performance.now() < end) {
-                // Burn wall-clock time synchronously, like tracing a huge SVG.
-            }
-        };
         expect(() =>
             runPatch("$scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))", {
                 loaders: {
