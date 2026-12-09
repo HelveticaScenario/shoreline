@@ -1,0 +1,3 @@
+kind: New
+body: 'New experimental `$arp` arpeggiator: plays the notes of a chord or the keys you hold one at a time on each `next` trigger, in `up`, `down`, `upDown`, `upAndDown`, `downUp`, `downAndUp`, `converge`, `diverge`, `random` or `randomOther` order, over up to four `octaves`.'
+time: 2026-12-09T01:23:31.78429572Z
