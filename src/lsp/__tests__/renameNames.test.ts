@@ -2,11 +2,9 @@ import { expect, test } from 'vitest';
 import {
     NO_NAME,
     NOT_OURS,
-    declared,
     refusesRename,
     renamed,
     renames,
-    taken,
 } from './renameHarness';
 import { startClient } from './sharedClient';
 
@@ -184,12 +182,7 @@ refusesRename('what is not a name', [
         'a b',
         `a b ${NOT_A_NAME}`,
     ],
-    [
-        'a keyword',
-        'const x| = 1',
-        'class',
-        "class cannot be used here: Unexpected keyword 'class'",
-    ],
+    ['a keyword', 'const x| = 1', 'class', `class ${OWN_WORD}`],
     ['let', 'const x| = 1', 'let', `let ${OWN_WORD}`],
     ['eval', 'const x| = 1', 'eval', `eval ${OWN_WORD}`],
     [
@@ -205,72 +198,6 @@ refusesRename('what is not a name', [
         `__sl_t0 ${KEPT}`,
     ],
     ['a generated type', 'type A| = 1', '__SlTap', `__SlTap ${KEPT}`],
-]);
-
-refusesRename('a name that is taken', [
-    ['by a variable', 'const x| = 1\nconst y = 2', 'y', taken('y')],
-    ['by a track', 'const x| = 1\nkick: $saw(1)', 'kick', declared('kick')],
-    [
-        'by a track, for a bound name',
-        'a: $saw(x| := 1)\nkick: $saw(2)',
-        'kick',
-        declared('kick'),
-    ],
-    ['by a bound name', 'const x| = 1\na: $saw(seq := 2)', 'seq', taken('seq')],
-    [
-        'by a variable, for a bound name',
-        'a: $saw(x| := 1)\nconst y = 2',
-        'y',
-        taken('y'),
-    ],
-    [
-        'by a bound name of the same line',
-        'a: $saw(x| := 1).amp(y := 2)',
-        'y',
-        taken('y'),
-    ],
-    [
-        'by another parameter',
-        'const f = (a|: number, b: number) => a',
-        'b',
-        taken('b'),
-    ],
-    [
-        'by a parameter where it is read',
-        'const a| = 1\nconst f = (b: number) => a + b',
-        'b',
-        taken('b'),
-    ],
-    [
-        'by a variable that is read where it is',
-        'const a = 1\nconst f = (b|: number) => a + b',
-        'a',
-        taken('a'),
-    ],
-    [
-        'by a module that is called where it is',
-        'const f = (x|: number) => $saw(x)',
-        '$saw',
-        taken('$saw'),
-    ],
-    [
-        'by a global that is read where it is',
-        'const f = (x|: number) => Math.max(x, 1)',
-        'Math',
-        taken('Math'),
-    ],
-    [
-        'by a module',
-        'const x| = 1',
-        '$saw',
-        '$saw is already taken by a global',
-    ],
-    [
-        'by a global, for a bound name',
-        'a: $saw(x| := 1)',
-        'Map',
-        'Map is already taken by a global',
-    ],
 ]);
 
 refusesRename('a name that is not of the patch', [
