@@ -431,6 +431,7 @@ mod tests {
                 ) => IntervalValue::Degree {
                     degree: da + db,
                     semitones: 0,
+                    velocity: None,
                 },
                 _ => IntervalValue::Rest,
             }

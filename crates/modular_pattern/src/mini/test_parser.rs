@@ -231,6 +231,9 @@ impl<'a> Parser<'a> {
                     }
                     ast = MiniAST::Replicate(Box::new(ast), total as u32);
                 }
+                Some(b'\'') => {
+                    return Err(ParseError("unexpected '".into()));
+                }
                 Some(b'?') => {
                     self.pos += 1;
                     let prob = self.maybe_number()?;
@@ -274,11 +277,19 @@ impl<'a> Parser<'a> {
 
     fn element_base(&mut self) -> ParseResult<MiniAST> {
         self.skip_ws();
-        match self.peek() {
-            Some(b'[') => self.fast_sub(),
-            Some(b'<') => self.slow_sub(),
-            _ => self.atom(),
+        let base = match self.peek() {
+            Some(b'[') => self.fast_sub()?,
+            Some(b'<') => self.slow_sub()?,
+            _ => self.atom()?,
+        };
+        if matches!(base, MiniAST::Rest(_)) || !self.consume(b'\'') {
+            return Ok(base);
         }
+        let velocity = self.number()?;
+        if !(0.0..=5.0).contains(&velocity) {
+            return Err(ParseError("velocity must be between 0 and 5".into()));
+        }
+        Ok(MiniAST::Velocity(Box::new(base), velocity))
     }
 
     fn fast_sub(&mut self) -> ParseResult<MiniAST> {
