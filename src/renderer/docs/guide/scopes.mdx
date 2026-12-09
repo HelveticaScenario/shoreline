@@ -1,25 +1,54 @@
 ## Scopes
 
 Add `.scope()` to a signal and an oscilloscope appears beside that line in
-the editor, so you can watch what the signal is doing:
+the editor:
 
 ```js
 lfo: $sine('2hz').scope()
 ```
 
-Scopes hold a steady timebase (`500 ms` by default, or `1 bar` for gates and
-triggers), voltage range (`[-5, 5]`, or `[0, 5]` for gates and triggers), and
-free-running `ROLL` mode so nothing jumps around on its own. Click `ROLL` /
-`TRIG` to toggle triggering, toggle `SINGLE` for single-shot capture (with `↻`
-to re-arm), and drag the amber threshold line vertically to set the trigger
-level (or pass `trigger: 1.5`, `trigger: 'single'`, or
-`trigger: ['single', 1.5]`). Pick a timebase or voltage range (with the `±` /
-`+` bipolar/unipolar toggle), or click **Auto** to snap timebase, range, and
-`TRIG` / `ROLL` mode to the current signal and write them back into code.
-Multi-lane and stereo scopes share one timebase and vertical range across every
-lane; on split scopes, pick a trigger source from the header bar (or pass
-`{ triggerSource: 'L' }` / `[1, 'R']`) to align all traces to one lane. Drag the
-bottom edge to adjust `height`.
+A scope holds still until you change it: 500 ms across and -5 to 5 V tall
+(one bar and 0 to 5 V for gates and triggers), scrolling freely. Pick
+another timebase or range in its header, or click **Auto** to fit them to the
+signal; either way the scope writes them into your code.
+
+## Triggering
+
+Triggering holds a repeating wave in place so it stops scrolling past.
+
+| Do                                 | Gets                                  |
+| ---------------------------------- | ------------------------------------- |
+| click `ROLL` / `TRIG`              | free scrolling, or a steady trace     |
+| drag the amber line                | the level that sets off the trace     |
+| click `SINGLE`, then `↻` to re-arm | one capture, held until you re-arm it |
+
+## Several lanes
+
+A chord or stereo signal draws every lane on one scope, sharing its timebase
+and range. Pass `split` to give each lane a scope of its own:
+
+```js
+chord: $saw(['c3', 'e3', 'g3'])
+  .scope({ split: 'vertical' })
+  .track({ gain: 4.5 })
+```
+
+`'vertical'` stacks the lanes, `'horizontal'` sets them side by side, and
+`'stereo'` puts left beside right. Pick a trigger source in the header, or
+pass `triggerSource`, to line every trace up with one lane.
+
+## Scope options
+
+Everything you set on a scope by hand lives in its options:
+
+| Option          | Sets                                                       |
+| --------------- | ---------------------------------------------------------- |
+| `timebase`      | ms across, or `'beat'` / `'bar'`                           |
+| `range`         | the voltages shown, `[min, max]`                           |
+| `trigger`       | `true`, a level in volts, `'single'` or `['single', 1]`    |
+| `triggerSource` | the lane every trace lines up with: `0`, `'L'`, `[1, 'R']` |
+| `split`         | `'vertical'`, `'horizontal'` or `'stereo'`                 |
+| `height`        | pixels tall; drag the scope's bottom edge to change it     |
 
 ## Piano rolls
 
