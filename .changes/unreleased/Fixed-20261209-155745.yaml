@@ -1,0 +1,4 @@
+kind: Fixed
+body: |-
+    The editor now flags `async`, `await`, `Promise`, `setTimeout`, `setInterval` and the other timers as errors, since a patch runs once, start to finish. Use a pattern to play something over time.
+time: 2026-12-09T15:57:45.954900194Z
