@@ -83,8 +83,8 @@ const SD808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Electro backbeat",
         code: r#"
-            kick: $tr808.kick($`c(3,8)`, { decay: 3 })
-            snare: $tr808.snare($`~ c ~ c`, { snappy: 4 })
+            kick: $tr808.kick($`x(3,8)`, { decay: 3 })
+            snare: $tr808.snare($`~ x ~ x`, { snappy: 4 })
         "#,
     }],
 };

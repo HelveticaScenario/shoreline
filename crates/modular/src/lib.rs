@@ -30,6 +30,7 @@ mod stream_resolve;
 mod streams;
 mod tap;
 mod trace;
+mod track_gates;
 mod validation;
 #[cfg(target_os = "windows")]
 mod wasapi_devices;

@@ -214,7 +214,7 @@ describe('track bindings', () => {
     const ampedByKick = (patch: PatchGraph) => {
         const kickGate = patch.modules.find(
             (m) =>
-                m.moduleType === '$amp' &&
+                m.moduleType === '_trackGate' &&
                 JSON.stringify(m.params.input) ===
                     JSON.stringify([cable('__vuTap_kick')]),
         )!;

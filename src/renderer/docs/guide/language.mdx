@@ -71,7 +71,7 @@ its value is only made when that side plays:
 
 ```js
 const busy = true
-hats: busy ? $tr808.hiHat(h := $`c*16`).amp($perc(h)) : $tr808.hiHat($`c*4`)
+hats: busy ? $tr808.hiHat(h := $`x*16`).amp($perc(h)) : $tr808.hiHat($`x*4`)
 ```
 
 A loop's condition, a function's default values and a class's fields can't
@@ -89,7 +89,7 @@ mute. That makes it the thing to listen to when one track should react to
 another. Here the pad ducks under the kick, a sidechain:
 
 ```js
-kick: $tr808.kick($`c*4`)
+kick: $tr808.kick($`x*4`)
 pad: $saw('c3:m9').lpf('c5').comp({ sidechain: kick, ratio: 8, release: 0.2 })
 ```
 
@@ -117,8 +117,8 @@ A group's name is its mix of every track that plays into it, so a whole group
 can drive a sidechain too:
 
 ```js
-kick$drums: $tr808.kick($`c ~ c ~`)
-snare$drums: $tr808.snare($`~ c ~ c`)
+kick$drums: $tr808.kick($`x ~ x ~`)
+snare$drums: $tr808.snare($`~ x ~ x`)
 drums: $group((mix) => mix.comp())
 bass: $saw($`c2*8`).lpf('c4').comp({ sidechain: drums, ratio: 4 })
 ```

@@ -159,6 +159,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "_videoPlayhead" => json!({ "value": 0.0 }),
         "_videoTap" => json!({ "input": 0.0, "slot": 0 }),
         "_smoothControl" => json!({ "value": 0.0 }),
+        "_trackGate" => json!({ "input": 0.0, "gate": 5.0 }),
         _ => json!({}),
     }
 }

@@ -59,7 +59,7 @@ describe('track groups', () => {
         ]);
         const drums = reads(patch, '__vuTap_drums');
         expect(drums.has('__vuTap_kick')).toBe(true);
-        expect(drums.has('__vuSlew_kick')).toBe(true);
+        expect(drums.has('__vuMute_kick')).toBe(true);
         expect(drums.has('__vuTap_snare')).toBe(true);
         expect(drums.has('__vuTap_bass')).toBe(false);
         // The members reach the output only through the group.
@@ -111,7 +111,7 @@ rhythm: $group().track({ gain: 4 })
         const heard = reads(patch, follower.id);
         // The group's mix after its own gain and mute.
         expect(heard.has('__vuTap_drums')).toBe(true);
-        expect(heard.has('__vuSlew_drums')).toBe(true);
+        expect(heard.has('__vuMute_drums')).toBe(true);
         expect(heard.has('__vuTap_bass')).toBe(false);
     });
 
