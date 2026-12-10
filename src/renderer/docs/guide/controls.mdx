@@ -76,6 +76,6 @@ brings CV from a modular rack straight in:
 
 ```js
 const cv = $inputMono[0]
-bass: $saw($`c2 eb2 g1`).lpf(cv.range('c3', 'c7'), 2)
+bass: $saw($`c2 eb2 g1`).lpf(cv.range('c3', 'c7', -5, 5), 2)
 vocal: $input.lpf('c6')
 ```
