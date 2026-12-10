@@ -1,4 +1,4 @@
-//! Graph analysis via [`petgraph::algo::tarjan_scc`].
+//! Graph analysis via [`pathfinding::directed::strongly_connected_components`].
 //!
 //! A single Tarjan pass yields two things the patch update needs:
 //!
@@ -20,8 +20,7 @@
 //! impl.
 
 use modular_core::types::{CableSource, OutputPrecision, ProcessingMode};
-use petgraph::algo::tarjan_scc;
-use petgraph::graphmap::DiGraphMap;
+use pathfinding::directed::strongly_connected_components::strongly_connected_components;
 use std::collections::{HashMap, HashSet};
 
 /// Result of analysing the cable adjacency graph: the per-module processing
@@ -45,27 +44,27 @@ pub(crate) struct GraphAnalysis {
 /// are not also keys in `adjacency` are inserted as orphan `Block` nodes and
 /// still appear in `order`.
 pub(crate) fn analyze(adjacency: &HashMap<String, Vec<String>>) -> GraphAnalysis {
-    let mut g: DiGraphMap<&str, ()> = DiGraphMap::new();
-
-    for (consumer, producers) in adjacency {
-        g.add_node(consumer.as_str());
-        for producer in producers {
-            // `add_edge` inserts both endpoints if missing; safe even when the
-            // producer isn't a key in `adjacency` (e.g. a dangling cable).
-            g.add_edge(consumer.as_str(), producer.as_str(), ());
+    let producers_of = |id: &str| adjacency.get(id).into_iter().flatten().map(String::as_str);
+    // Every module, plus producers that are only referenced by a cable.
+    let mut nodes: Vec<&str> = adjacency.keys().map(String::as_str).collect();
+    let mut seen: HashSet<&str> = nodes.iter().copied().collect();
+    for producer in adjacency.values().flatten() {
+        if seen.insert(producer.as_str()) {
+            nodes.push(producer.as_str());
         }
     }
 
     let mut modes = HashMap::new();
     let mut order = Vec::new();
 
-    // Edges point consumer→producer, and `tarjan_scc` returns components in
-    // reverse-topological order — i.e. a component appears before the
-    // components that have edges into it. With this edge orientation that is
-    // producer-before-consumer, exactly the cache-efficient processing order.
-    for mut scc in tarjan_scc(&g) {
-        // A 1-node SCC is cyclic iff the node has an edge to itself.
-        let cyclic = scc.len() > 1 || (scc.len() == 1 && g.contains_edge(scc[0], scc[0]));
+    // Edges point consumer→producer, and Tarjan closes a component only after
+    // every component it reaches, so components come out reverse-topological:
+    // each after the components it has edges into. With this edge orientation
+    // that is producer-before-consumer, the cache-efficient processing order.
+    // The ordering tests below guard this, since the crate does not document it.
+    for mut scc in strongly_connected_components(&nodes, |id| producers_of(id)) {
+        // A 1-node SCC is cyclic iff the node reads from itself.
+        let cyclic = scc.len() > 1 || producers_of(scc[0]).any(|p| p == scc[0]);
         let mode = if cyclic {
             ProcessingMode::Sample
         } else {

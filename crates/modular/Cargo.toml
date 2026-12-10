@@ -26,10 +26,6 @@ napi-derive = "3.4.1"
 opusic-c = "1.6"
 parking_lot = "0.12.5"
 pathfinding = "4.17"
-petgraph = { version = "0.8", default-features = false, features = [
-  "graphmap",
-  "std",
-] }
 profiling = { workspace = true }
 regex = "1.12.2"
 riff = "2"
