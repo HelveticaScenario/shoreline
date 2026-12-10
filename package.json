@@ -162,9 +162,5 @@
             "rustfmt"
         ]
     },
-    "packageManager": "pnpm@12.28.0",
-    "volta": {
-        "node": "26.15.0",
-        "pnpm": "12.28.0"
-    }
+    "packageManager": "pnpm@12.28.0"
 }

@@ -9,7 +9,7 @@ packages:
 nodeLinker: hoisted
 
 # Avoid on-demand pnpm self-downloads inside offline or sandboxed agents;
-# CI reads packageManager from package.json and local devs pin via Volta.
+# CI reads packageManager from package.json and local devs pin via mise.toml.
 pmOnFail: ignore
 
 # Cache postinstall outputs in the shared store across worktrees.
