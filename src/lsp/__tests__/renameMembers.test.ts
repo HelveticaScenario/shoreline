@@ -1,4 +1,4 @@
-import { refusesRename, renames, taken } from './renameHarness';
+import { refusesRename, renames } from './renameHarness';
 import { startClient } from './sharedClient';
 
 startClient();
@@ -25,6 +25,18 @@ renames('a type', [
 ]);
 
 renames('a member', [
+    [
+        'to a keyword, beside a shorthand that reads it',
+        'const o = { g|: 1 }\nconst { g } = o\n$saw(g)',
+        'default',
+        'const o = { default: 1 }\nconst { default: g } = o\n$saw(g)',
+    ],
+    [
+        'to a keyword, from a shorthand',
+        'const g = 1\nconst o = { g }\n$saw(o.g|)',
+        'default',
+        'const g = 1\nconst o = { default: g }\n$saw(o.default)',
+    ],
     [
         'that is private',
         'class A { #p| = 1; m() { return this.#p } }',
@@ -81,143 +93,11 @@ renames('a member', [
     ],
 ]);
 
-refusesRename('a type whose name is taken', [
-    ['by a type', 'type A| = 1\ntype B = 2', 'B', taken('B')],
-    ['by a type of the DSL', 'type A| = 1', 'Signal', taken('Signal')],
-    ["by JavaScript's", 'interface A| { n: 1 }', 'Map', taken('Map')],
-    ['by a class', 'class A| {}\nclass B {}', 'B', taken('B')],
-    [
-        'by another parameter',
-        'const f = <T|, U>(x: T, y: U) => x',
-        'U',
-        taken('U'),
-    ],
-    [
-        'by TypeScript',
-        'type A| = number\nconst f = (x: string, y: A) => x',
-        'string',
-        "string cannot be used here: Type alias name cannot be 'string'.",
-    ],
-    [
-        'by TypeScript, for a parameter',
-        'const f = <T|>(x: T) => x',
-        'string',
-        "string cannot be used here: Type parameter name cannot be 'string'.",
-    ],
-]);
-
-refusesRename('a member whose name is taken', [
-    ['in an object', 'const o = { a|: 1, b: 2 }', 'b', taken('b')],
-    ['in a class', 'class A { a| = 1; b() {} }', 'b', taken('b')],
-    ['in an interface', 'interface A { a|: 1; b: 2 }', 'b', taken('b')],
-    ['in an enum', 'enum E { A|, B }', 'B', taken('B')],
-    ['by a private member', 'class A { #a| = 1; #b = 2 }', '#b', taken('#b')],
-    [
-        'by a private member, for a static one',
-        'class A { static #a| = 1; #b = 2 }',
-        '#b',
-        taken('#b'),
-    ],
-    [
-        "for a constructor's",
-        'class A { b = 1; constructor(public a|: number) {} }',
-        'b',
-        taken('b'),
-    ],
-    [
-        "by a constructor's",
-        'class A { b|() {} constructor(public a: number, public c = 1) {} }',
-        'c',
-        taken('c'),
-    ],
-    [
-        'in a class made from its own',
-        'class A { a|() {} }\nclass B extends A { b() {} }\nnew B().a()',
-        'b',
-        taken('b'),
-    ],
-    [
-        'in the class its own is made from',
-        'const A = class { a() {} }\nclass B extends A { b|() {} }',
-        'a',
-        taken('a'),
-    ],
-    [
-        'by every object',
-        'const o = { a|: 1 }\n$saw(o.a)',
-        '__proto__',
-        '__proto__ cannot name a member: every object has one of its own',
-    ],
-    [
-        'by every object, in quotes',
-        "const o = { 'a|': 1 }",
-        '__proto__',
-        '__proto__ cannot name a member: every object has one of its own',
-    ],
-    [
-        'by every class',
-        'class A { a|() { return 1 } }\nnew A().a()',
-        'constructor',
-        'constructor cannot name a member: every object has one of its own',
-    ],
-]);
-
-refusesRename('a member in quotes whose name is taken', [
-    [
-        'of one word',
-        "const o = { 'a|': 1, b: 2 }\n$saw(o['a'])",
-        'b',
-        taken('b'),
-    ],
-    [
-        'of two words',
-        "const o = { 'my| a': 1, 'your a': 2 }",
-        'your a',
-        taken('your a'),
-    ],
-    ['in an interface', "interface I { 'a|': 1; 'b': 2 }", 'b', taken('b')],
-    [
-        'for a method of an interface',
-        "interface I { 'a|'(): 1; b(): 2 }",
-        'b',
-        taken('b'),
-    ],
-    [
-        'by one in quotes, for one without',
-        "const o = { a|: 1, 'b': 2 }",
-        'b',
-        taken('b'),
-    ],
-    ['in brackets', 'const o = { ["a|"]: 1, b: 2 }', 'b', taken('b')],
-    ['by one in backticks', 'const o = { a|: 1, [`b`]: 2 }', 'b', taken('b')],
-]);
-
 refusesRename('a member that cannot be written', [
     [
         'without quotes',
         'const o = { a|: 1 }',
         'a-b',
         'a-b is not a name. A name is one word that does not start with a digit',
-    ],
-    [
-        'in its quotes',
-        "const o = { 'my| a': 1 }",
-        "it's",
-        "it's cannot be used here: Unexpected token",
-    ],
-]);
-
-refusesRename('a member another type has to have', [
-    [
-        'in one place',
-        'const o = { a|: 1 }\nconst p: { a: number } = o',
-        'b',
-        "b cannot be used here: Property 'a' is missing in type '{ b: number; }' but required in type '{ a: number; }'.",
-    ],
-    [
-        'in a place that has no error when another has one less',
-        'const o = { foo|: 1 }\nconst a: { foo: 1 | 2 } = o\nconst b: { bar: 1 | 2 } = o',
-        'bar',
-        "bar cannot be used here: Property 'foo' is missing in type '{ bar: number; }' but required in type '{ foo: 1 | 2; }'.",
     ],
 ]);

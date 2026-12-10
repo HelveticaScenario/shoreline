@@ -102,7 +102,7 @@ export function typeIsReadEarly(
 }
 
 /** The error at a `:=` name that its block already declares. */
-export function nameTakenMessage(name: string): string {
+function nameTakenMessage(name: string): string {
     return `\`${name}\` is already a name here: \`:=\` sets a name once, like \`const\`.`;
 }
 
