@@ -1011,6 +1011,7 @@ function submitPatchUpdate(
     patch: PatchGraph,
     sourceId: string | undefined,
     trigger: QueuedTrigger | undefined,
+    submittedAt: number,
     video: CompiledVideoShader | null = null,
 ) {
     // The DSL's tap slots, which every attempt places afresh.
@@ -1100,6 +1101,7 @@ function submitPatchUpdate(
             patch,
             trigger,
             resetClock,
+            submittedAt,
         );
         if (errors.length > 0) {
             return { errors, moduleIdRemap, updateId, video: placedVideo };
@@ -1142,9 +1144,13 @@ const syxVoiceNames = createSyxVoiceNames(
 
 const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
-/** Runs a compiled patch and gives it to the engine. */
+/**
+ * Runs a compiled patch and gives it to the engine. `submittedAt` is the
+ * engine's param edit mark when the run's source was captured.
+ */
 function runPatch(
     { source, sourceId, trigger, uri, version }: DslExecuteRequest,
+    submittedAt: number,
     compile: CompileResult,
 ): DSLExecuteResult {
     if (compile.status === 'refused') {
@@ -1175,7 +1181,7 @@ function runPatch(
         moduleIdRemap,
         updateId,
         video: placedVideo,
-    } = submitPatchUpdate(patch, sourceId, trigger, run.video);
+    } = submitPatchUpdate(patch, sourceId, trigger, submittedAt, run.video);
     if (errors.length === 0) {
         updateVideoShader(placedVideo, updateId);
         if (uri !== undefined && version !== undefined) {
@@ -1207,12 +1213,14 @@ function runPatch(
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
     const { source, trigger, uri } = request;
+    // Control edits made from here on, while the patch compiles, outlive it.
+    const submittedAt = synth.paramEditMark();
     try {
         const result = await patchRuns.run(
             trigger === 'NextBar' || trigger === 'NextBeat',
             (signal) =>
                 lspSupervisor.compileForRuntime({ source, uri }, signal),
-            (compile) => runPatch(request, compile),
+            (compile) => runPatch(request, submittedAt, compile),
         );
         return result ?? { cancelled: true, success: false };
     } catch (error) {
@@ -1357,13 +1365,13 @@ registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
 registerIPCHandler('SYNTH_IS_STOPPED', () => synth.isStopped());
 
 registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, params) => {
-    patchRuns.change(() => {
-        synth.setModuleParam(moduleId, moduleType, params);
-        const value = controlParamValue(params);
-        if (value !== undefined) {
-            setVideoControl(moduleId, value);
-        }
-    });
+    // A run waiting to compile keeps this edit in the engine on its own, but
+    // its shader reads the control as its source had it.
+    synth.setModuleParam(moduleId, moduleType, params);
+    const value = controlParamValue(params);
+    if (value !== undefined) {
+        patchRuns.change(() => setVideoControl(moduleId, value));
+    }
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>

@@ -65,7 +65,18 @@ export declare class Synthesizer {
    * of statistical smoothing in the UI.
    */
   setModuleProfilingSampleRate(rate: number): void
-  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null): PatchUpdateResult
+  /**
+   * The stamp of the newest `set_module_param` edit. Take it when a run is
+   * submitted and pass it to `update_patch` as `submitted_at`, so edits
+   * made while the run compiles are not undone by it.
+   */
+  paramEditMark(): number
+  /**
+   * `submitted_at` is the `param_edit_mark` taken when the patch's source
+   * was captured: each module edited since keeps its edited params. Left
+   * out, the patch is taken to reflect every edit.
+   */
+  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, submittedAt?: number | undefined | null): PatchUpdateResult
   /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.

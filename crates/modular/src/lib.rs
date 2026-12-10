@@ -21,6 +21,7 @@ mod media_audio;
 mod midi;
 mod output_choice;
 mod panic_log;
+mod param_edits;
 mod params_cache;
 mod recording;
 mod scope_buffer;
@@ -807,6 +808,7 @@ pub struct Synthesizer {
     default_poll_host: Option<(String, cpal::Host)>,
     fallback_warning: Option<String>,
     next_update_id: u64,
+    param_edits: param_edits::ParamEdits,
     wav_cache: WavCache,
     drawing_cache: drawing_cache::DrawingCache,
 }
@@ -868,6 +870,7 @@ impl Synthesizer {
             default_poll_host: None,
             fallback_warning,
             next_update_id: 0,
+            param_edits: param_edits::ParamEdits::default(),
             wav_cache: WavCache::new(PathBuf::new()),
             drawing_cache: drawing_cache::DrawingCache::default(),
         })
@@ -1007,15 +1010,30 @@ impl Synthesizer {
         self.state.set_module_profiling_sample_rate(rate);
     }
 
+    /// The stamp of the newest `set_module_param` edit. Take it when a run is
+    /// submitted and pass it to `update_patch` as `submitted_at`, so edits
+    /// made while the run compiles are not undone by it.
+    #[napi]
+    pub fn param_edit_mark(&self) -> f64 {
+        self.param_edits.mark() as f64
+    }
+
+    /// `submitted_at` is the `param_edit_mark` taken when the patch's source
+    /// was captured: each module edited since keeps its edited params. Left
+    /// out, the patch is taken to reflect every edit.
     #[napi]
     pub fn update_patch(
         &mut self,
         mut patch: PatchGraph,
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
+        submitted_at: Option<f64>,
     ) -> PatchUpdateResult {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
+
+        self.param_edits
+            .apply_newer(&mut patch, submitted_at.map(|stamp| stamp as u64));
 
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
@@ -1166,7 +1184,7 @@ impl Synthesizer {
     /// thread and sends it to the audio thread for state-transfer + replacement.
     #[napi]
     pub fn set_module_param(
-        &self,
+        &mut self,
         module_id: String,
         module_type: String,
         params: serde_json::Value,
@@ -1181,10 +1199,12 @@ impl Synthesizer {
             .rebuild_module(
                 &module_id,
                 &module_type,
-                params,
+                params.clone(),
                 self.streams.sample_rate as f32,
             )
             .map_err(napi::Error::from_reason)?;
+        self.param_edits
+            .record(module_id.clone(), module_type, params);
 
         for (module, update_id) in rebuilt {
             self.state
