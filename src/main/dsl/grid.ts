@@ -6,11 +6,9 @@
 import { gridId } from '../../shared/dsl/gridId';
 import { captureSourceLocation } from './captureSourceLocation';
 import { lookupArgumentSpan } from './factories';
+import { PORT_MAX_LANES } from './GraphBuilder';
 import { gridPattern, type GridMode } from './miniNotation/steps';
 import { registerPattern } from './patterns';
-
-/** The most lanes a note-mode `$grid` plays. */
-export const MAX_GRID_LANES = 16;
 
 /** The steps per cycle a `$grid` plays when not given. */
 export const DEFAULT_STEPS_PER_CYCLE = 16;
@@ -71,10 +69,10 @@ export function makeGrid(
         }
         if (
             lanes !== undefined &&
-            (!Number.isInteger(lanes) || lanes < 1 || lanes > MAX_GRID_LANES)
+            (!Number.isInteger(lanes) || lanes < 1 || lanes > PORT_MAX_LANES)
         ) {
             throw new Error(
-                `$grid: lanes is a whole number from 1 to ${MAX_GRID_LANES}, not ${String(lanes)}`,
+                `$grid: lanes is a whole number from 1 to ${PORT_MAX_LANES}, not ${String(lanes)}`,
             );
         }
         if (!Number.isInteger(stepsPerCycle) || stepsPerCycle < 1) {

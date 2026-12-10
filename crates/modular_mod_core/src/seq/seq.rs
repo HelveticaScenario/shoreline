@@ -262,11 +262,10 @@ pub fn seq_derive_lane_count(params: &SeqParams) -> usize {
     if params.pattern.cached_haps().is_empty() {
         return default_lanes();
     }
-    const MAX_POLYPHONY: usize = 16;
     params
         .pattern
         .widest_sounding()
-        .map_or(1, |(_, sounding)| sounding.len().clamp(1, MAX_POLYPHONY))
+        .map_or(1, |(_, sounding)| sounding.len().clamp(1, PORT_MAX_LANES))
 }
 
 #[derive(Outputs, JsonSchema)]

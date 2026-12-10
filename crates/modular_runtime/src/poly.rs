@@ -1,7 +1,7 @@
 //! Polyphonic signal support for multilane cables.
 //!
 //! This module provides VCV Rack-style polyphonic signal handling,
-//! allowing a single cable to carry up to 16 independent audio lanes.
+//! allowing a single cable to carry up to `PORT_MAX_LANES` independent lanes.
 //!
 //! - `PolyOutput`: A fixed-capacity output buffer with lane count metadata (for module outputs)
 //! - `PolySignal`: A fixed-capacity input buffer containing Signal values (for polyphonic module inputs)

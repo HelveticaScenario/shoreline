@@ -148,10 +148,9 @@ fn the_error_quotes_the_most_notes_sounding_together() {
 
 #[test]
 fn more_notes_than_a_grid_plays_ask_for_fewer() {
-    let chord = "[c3,d3,e3,f3,g3,a3,b3,c4,d4]";
-    let message = overflow(&format!("{chord}, {chord}"), 1).unwrap();
+    let message = overflow(&format!("[{}]", ["c3"; 65].join(",")), 1).unwrap();
     assert!(
-        message.ends_with("a `$grid` plays at most 16, so play fewer notes together"),
+        message.ends_with("a `$grid` plays at most 64, so play fewer notes together"),
         "{message}"
     );
 }

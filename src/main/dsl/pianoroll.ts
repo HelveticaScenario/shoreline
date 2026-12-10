@@ -197,7 +197,7 @@ export function resolvePianorolls(
                         ...settings,
                         history,
                         kind: 'pattern',
-                        lanes: pitch.length,
+                        lanes: Math.min(pitch.length, MAX_PIANOROLL_LANES),
                         moduleId: settings.trace ? trace() : pitch[0].moduleId,
                         pattern,
                         sourceLocation,

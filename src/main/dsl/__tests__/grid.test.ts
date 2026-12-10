@@ -167,7 +167,7 @@ describe('$grid', () => {
 
     test.each([
         ["$grid('c3', { mode: 'kit', lanes: 2 })", 'leave out lanes'],
-        ["$grid('c3', { lanes: 17 })", 'lanes is a whole number from 1 to 16'],
+        ["$grid('c3', { lanes: 65 })", 'lanes is a whole number from 1 to 64'],
         [
             "$grid('c3', { stepsPerCycle: 0 })",
             'stepsPerCycle is a whole number',

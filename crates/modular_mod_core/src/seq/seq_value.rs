@@ -20,7 +20,7 @@ use modular_pattern::{
         convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest, collect_words, kit_words_err},
     },
 };
-use modular_runtime::{Patch, types::Connect};
+use modular_runtime::{Patch, poly::PORT_MAX_LANES, types::Connect};
 
 use super::cache::{
     CycleStorage, MIN_HAPS_CAP_HINT, SPANS_RESERVE_PER_HAP,
@@ -28,9 +28,6 @@ use super::cache::{
 };
 use super::glide::GlideBake;
 use super::glide_curve::{GlideCurve, GlideEase, GlideMode};
-
-/// The most lanes a note-mode `$grid` plays.
-const MAX_GRID_LANES: usize = 16;
 
 /// Scalar cached hap data. No `Vec` or `Arc` — voices can hold these
 /// by value without keeping cycle storage alive.
@@ -1037,10 +1034,10 @@ impl SeqPatternParam {
         }
         let marked = self.quote_marked(&self.hap_spans(&self.cached_haps[cycle], &indices));
         let lane_word = if lanes == 1 { "lane" } else { "lanes" };
-        let fix = if count <= MAX_GRID_LANES {
+        let fix = if count <= PORT_MAX_LANES {
             format!("set `{{ lanes: {count} }}`")
         } else {
-            format!("a `$grid` plays at most {MAX_GRID_LANES}, so play fewer notes together")
+            format!("a `$grid` plays at most {PORT_MAX_LANES}, so play fewer notes together")
         };
         Some(format!(
             "{count} notes sound at once in {marked}, but this `$grid` has {lanes} {lane_word}: {fix}"
