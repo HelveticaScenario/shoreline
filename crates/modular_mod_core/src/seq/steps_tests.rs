@@ -129,3 +129,29 @@ fn only_note_steps_check_their_lanes() {
     param.bake(0.0, 1.0);
     assert_eq!(param.steps_overflow_err(1), None);
 }
+
+#[test]
+fn a_rest_starting_with_notes_leaves_them_counted() {
+    assert!(overflow("[c3,e3,~] ~ ~ ~", 1).is_some());
+    assert!(overflow("c3 ~, e3 ~, ~ ~", 1).is_some());
+}
+
+#[test]
+fn the_error_quotes_the_most_notes_sounding_together() {
+    assert_eq!(
+        overflow("[c3,e3] ~ [c3,e3,g3] ~", 1).as_deref(),
+        Some(
+            "3 notes sound at once in `[c3,e3] ~ [»c3«,»e3«,»g3«] ~`, but this `$grid` has 1 lane: set `{ lanes: 3 }`"
+        )
+    );
+}
+
+#[test]
+fn more_notes_than_a_grid_plays_ask_for_fewer() {
+    let chord = "[c3,d3,e3,f3,g3,a3,b3,c4,d4]";
+    let message = overflow(&format!("{chord}, {chord}"), 1).unwrap();
+    assert!(
+        message.ends_with("a `$grid` plays at most 16, so play fewer notes together"),
+        "{message}"
+    );
+}

@@ -29,6 +29,9 @@ use super::cache::{
 use super::glide::GlideBake;
 use super::glide_curve::{GlideCurve, GlideEase, GlideMode};
 
+/// The most lanes a note-mode `$grid` plays.
+const MAX_GRID_LANES: usize = 16;
+
 /// Scalar cached hap data. No `Vec` or `Arc` — voices can hold these
 /// by value without keeping cycle storage alive.
 #[derive(Clone, Debug)]
@@ -985,39 +988,63 @@ impl SeqPatternParam {
         None
     }
 
+    /// The most haps sounding at once anywhere in the baked ribbon: the
+    /// cycle they sound in and their indices, or `None` when nothing sounds.
+    /// A baked hap's part never leaves its cycle, so each cycle is swept on
+    /// its own, in `part_begin` order. Rests and zero-length parts never
+    /// sound, and a part ending exactly where another starts does not
+    /// overlap it.
+    pub(crate) fn widest_sounding(&self) -> Option<(usize, Vec<usize>)> {
+        let mut widest: Option<(usize, Vec<usize>)> = None;
+        let mut sounding: Vec<(f64, usize)> = Vec::new();
+        for (cycle, storage) in self.cached_haps.iter().enumerate() {
+            sounding.clear();
+            let haps: Vec<(usize, &_)> = storage
+                .haps
+                .iter()
+                .enumerate()
+                .filter(|(_, hap)| !hap.value.is_rest() && hap.part_end > hap.part_begin)
+                .collect();
+            for (k, &(index, hap)) in haps.iter().enumerate() {
+                sounding.retain(|&(end, _)| end > hap.part_begin);
+                sounding.push((hap.part_end, index));
+                let more_start_here = haps
+                    .get(k + 1)
+                    .is_some_and(|(_, next)| next.part_begin == hap.part_begin);
+                if !more_start_here
+                    && widest
+                        .as_ref()
+                        .is_none_or(|(_, indices)| sounding.len() > indices.len())
+                {
+                    widest = Some((cycle, sounding.iter().map(|&(_, index)| index).collect()));
+                }
+            }
+        }
+        widest
+    }
+
     /// The error for `$grid` note-mode steps that sound more notes at once
     /// than `lanes` anywhere in the baked ribbon, quoting the steps with the
-    /// notes sounding together marked.
+    /// most notes sounding together marked.
     pub(crate) fn steps_overflow_err(&self, lanes: usize) -> Option<String> {
         if !self.note_steps {
             return None;
         }
-        let mut sounding: Vec<(f64, usize)> = Vec::new();
-        for cycle in self.cached_haps.iter() {
-            sounding.clear();
-            let haps = &cycle.haps;
-            for (index, hap) in haps.iter().enumerate() {
-                if hap.value.is_rest() || hap.part_end <= hap.part_begin {
-                    continue;
-                }
-                sounding.retain(|&(end, _)| end > hap.part_begin);
-                sounding.push((hap.part_end, index));
-                let more_start_here = haps
-                    .get(index + 1)
-                    .is_some_and(|next| next.part_begin == hap.part_begin);
-                if !more_start_here && sounding.len() > lanes {
-                    let indices: Vec<usize> = sounding.iter().map(|&(_, index)| index).collect();
-                    let marked = self.quote_marked(&self.hap_spans(cycle, &indices));
-                    let lane_word = if lanes == 1 { "lane" } else { "lanes" };
-                    return Some(format!(
-                        "{} notes sound at once in {marked}, but this `$grid` has {lanes} {lane_word}: set `{{ lanes: {} }}`",
-                        sounding.len(),
-                        sounding.len()
-                    ));
-                }
-            }
+        let (cycle, indices) = self.widest_sounding()?;
+        let count = indices.len();
+        if count <= lanes {
+            return None;
         }
-        None
+        let marked = self.quote_marked(&self.hap_spans(&self.cached_haps[cycle], &indices));
+        let lane_word = if lanes == 1 { "lane" } else { "lanes" };
+        let fix = if count <= MAX_GRID_LANES {
+            format!("set `{{ lanes: {count} }}`")
+        } else {
+            format!("a `$grid` plays at most {MAX_GRID_LANES}, so play fewer notes together")
+        };
+        Some(format!(
+            "{count} notes sound at once in {marked}, but this `$grid` has {lanes} {lane_word}: {fix}"
+        ))
     }
 
     /// The spans of the haps at `indices` that slice their source, as

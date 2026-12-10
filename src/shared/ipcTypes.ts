@@ -722,6 +722,10 @@ export interface IPCHandlers {
     [IPC_CHANNELS.UPDATE_INSTALL]: () => void;
     // Update operations (push from main to renderer)
     [IPC_CHANNELS.UPDATE_AVAILABLE]: (info: UpdateAvailableInfo) => void;
+    [IPC_CHANNELS.UPDATE_DOWNLOADING]: () => void;
+    [IPC_CHANNELS.UPDATE_PREPARING]: () => void;
+    [IPC_CHANNELS.UPDATE_DOWNLOADED]: () => void;
+    [IPC_CHANNELS.UPDATE_ERROR]: (message: string) => void;
 
     // Grid controllers
     /** The steps string the grid wrote into a `$grid`, for the editor to write. */
@@ -730,10 +734,6 @@ export interface IPCHandlers {
     [IPC_CHANNELS.GRID_SELECTED]: (moduleId: string | null) => void;
     /** An editor undo changed a `$grid`'s steps string to `text`. */
     [IPC_CHANNELS.GRID_REVERTED]: (moduleId: string, text: string) => void;
-    [IPC_CHANNELS.UPDATE_DOWNLOADING]: () => void;
-    [IPC_CHANNELS.UPDATE_PREPARING]: () => void;
-    [IPC_CHANNELS.UPDATE_DOWNLOADED]: () => void;
-    [IPC_CHANNELS.UPDATE_ERROR]: (message: string) => void;
 
     /**
      * Notes for releases since the last launch, from the bundled changelog.

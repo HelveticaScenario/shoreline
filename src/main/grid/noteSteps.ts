@@ -90,7 +90,8 @@ export class NoteSteps {
         this.clearTies(to + 1);
     }
 
-    /** Make the sequence `length` steps long. */
+    /** Make the sequence `length` steps long, giving back the steps it
+     *  dropped last, less ties that no longer follow a note. */
     setLength(length: number): void {
         const from = this.length;
         const tail = this.droppedTail;
@@ -101,6 +102,9 @@ export class NoteSteps {
         );
         this.droppedTail =
             length < from ? [...dropped, ...tail] : tail.slice(length - from);
+        if (length > from && !isHeld(this.voice.tokens[from - 1])) {
+            this.clearTies(from);
+        }
     }
 
     /** Extend the steps through step `i`, or to a cycle for an empty string. */
@@ -110,7 +114,7 @@ export class NoteSteps {
             this.length === 0 ? this.stepsPerCycle : this.length,
         );
         if (length > this.length) {
-            setVoiceLength(this.voice, length, () => this.rest);
+            this.setLength(length);
         }
     }
 
@@ -134,4 +138,9 @@ export class NoteSteps {
         }
         return 'c3';
     }
+}
+
+/** Whether a tie after `token` holds a note: it plays or is a tie itself. */
+function isHeld(token: string | undefined): boolean {
+    return token !== undefined && token !== '-' && token !== '~';
 }

@@ -6,12 +6,16 @@
  */
 import type { PatchGraph } from '@modular/core';
 
-import { gridPattern, type GridMode } from '../dsl/miniNotation/steps';
+import {
+    gridPattern,
+    type GridMode,
+    type KitStepPattern,
+    type StepPattern,
+} from '../dsl/miniNotation/steps';
 import { KitSteps } from './kitSteps';
 import { NoteSteps } from './noteSteps';
 import { FULL_VELOCITY } from './stepToken';
-
-const GRID_ID = /^\$grid-(\d+)$/;
+import { gridNumber } from '../../shared/dsl/gridId';
 
 /** What a gesture on the selected tab does. */
 export type GridGesture =
@@ -30,6 +34,9 @@ export type GridGesture =
 
 export interface GridSessionHost {
     setModuleParam(moduleId: string, moduleType: string, params: object): void;
+    /** Makes a change to the playing patch, and makes it again after a run
+     *  that was waiting to compile. */
+    change(apply: () => void): void;
     /** The steps string the editor writes into the `$grid`'s call. */
     sendSteps(moduleId: string, text: string): void;
     sendSelected(moduleId: string | null): void;
@@ -45,12 +52,6 @@ interface Tab {
     /** Note mode: the key last pressed. */
     note: string | null;
     velocity: number;
-}
-
-interface StepPatternParam {
-    __kind: 'StepPattern';
-    source: string;
-    steps_per_cycle: number;
 }
 
 export class GridSession {
@@ -74,9 +75,9 @@ export class GridSession {
     }
 
     /**
-     * Read the tabs from a patch the engine took. A tab whose steps, mode and
-     * steps per cycle are unchanged keeps its step model and what it
-     * remembers.
+     * Read the tabs from a patch the engine took. A tab keeps its key and
+     * velocity while its mode is unchanged, and its step model and what that
+     * remembers while its steps and steps per cycle are too.
      */
     patchApplied(graph: PatchGraph): void {
         const previous = new Map(this.tabs.map((tab) => [tab.id, tab]));
@@ -84,18 +85,24 @@ export class GridSession {
         this.tabs = graph.modules
             .filter(
                 ({ id, moduleType }) =>
-                    moduleType === '$cycle' && GRID_ID.test(id),
+                    moduleType === '$cycle' && gridNumber(id) !== null,
             )
-            .sort((a, b) => gridNumber(a.id) - gridNumber(b.id))
+            .sort((a, b) => (gridNumber(a.id) ?? 0) - (gridNumber(b.id) ?? 0))
             .map(({ id, params }) => {
                 const read = readTab(id, params as Record<string, unknown>);
                 const old = previous.get(id);
-                return old &&
-                    old.mode === read.mode &&
+                if (!old || old.mode !== read.mode) {
+                    return read;
+                }
+                const same =
                     old.stepsPerCycle === read.stepsPerCycle &&
-                    old.steps.text === read.steps.text
-                    ? { ...old, params: read.params }
-                    : read;
+                    old.steps.text === read.steps.text;
+                return {
+                    ...read,
+                    note: old.note,
+                    steps: same ? old.steps : read.steps,
+                    velocity: old.velocity,
+                };
             });
         const ids = this.tabIds;
         if (this.selectedId !== null && ids.includes(this.selectedId)) {
@@ -130,20 +137,26 @@ export class GridSession {
         }
         const before = tab.steps.text;
         applyGesture(tab, gesture);
-        if (tab.steps.text !== before) {
-            this.play(tab);
-            this.host.sendSteps(tab.id, tab.steps.text);
+        const { id, steps } = tab;
+        if (steps.text !== before) {
+            this.reverted(id, steps.text);
+            this.host.sendSteps(id, steps.text);
         }
     }
 
-    /** The editor undid to `text`: play it, and edit from it. */
+    /** The editor undid to `text`: play it, and edit from it, now and after a
+     *  run that was waiting to compile. */
     reverted(id: string, text: string): void {
-        const tab = this.tabs.find((t) => t.id === id);
-        if (!tab || tab.steps.text === text) {
-            return;
-        }
-        tab.steps = stepsFor(tab.mode, text, tab.stepsPerCycle);
-        this.play(tab);
+        this.host.change(() => {
+            const tab = this.tabs.find((t) => t.id === id);
+            if (!tab) {
+                return;
+            }
+            if (tab.steps.text !== text) {
+                tab.steps = stepsFor(tab.mode, text, tab.stepsPerCycle);
+            }
+            this.play(tab);
+        });
     }
 
     /** Swap the tab's steps into its `$cycle`. A string the engine refuses
@@ -173,13 +186,8 @@ export class GridSession {
     }
 }
 
-function gridNumber(id: string): number {
-    return Number(GRID_ID.exec(id)?.[1] ?? 0);
-}
-
 function readTab(id: string, params: Record<string, unknown>): Tab {
-    const pattern = params.pattern as
-        StepPatternParam | { __kind: 'KitPattern'; pattern: StepPatternParam };
+    const pattern = params.pattern as StepPattern | KitStepPattern;
     const mode: GridMode = pattern.__kind === 'KitPattern' ? 'kit' : 'note';
     const steps = pattern.__kind === 'KitPattern' ? pattern.pattern : pattern;
     return {

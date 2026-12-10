@@ -73,6 +73,25 @@ describe('note steps', () => {
     });
 });
 
+describe('a sequence made longer', () => {
+    test('gives back the steps it dropped, where they were', () => {
+        const steps = new NoteSteps('a b c d e f g h', 16);
+        steps.setLength(4);
+        steps.toggle(5, 'x');
+        expect(steps.text).toBe('a b c d e -');
+        steps.setLength(8);
+        expect(steps.text).toBe('a b c d e - g h');
+    });
+
+    test('gives back no ties after a rest', () => {
+        const steps = new NoteSteps('c3 _ _ _', 16);
+        steps.setLength(2);
+        steps.toggle(0, null);
+        steps.setLength(4);
+        expect(steps.text).toBe('- - - -');
+    });
+});
+
 describe('kit steps', () => {
     test('a lane’s first hit writes a voice of a cycle, in kit order', () => {
         const steps = new KitSteps('', 8);
@@ -91,6 +110,17 @@ describe('kit steps', () => {
         expect(checked(steps.text, 'kit')).toBe(
             '\n  bd -  -  - ,\n  -  -  sd - - - - - - - - - - - - -,\n  ch -  ch ch\n',
         );
+    });
+
+    test('a voice dropped and added back keeps its line', () => {
+        const source = '\n  bd - - -,\n  sd - - -\n';
+        const steps = new KitSteps(source, 4);
+        steps.toggle(0, 0);
+        steps.toggle(0, 0);
+        expect(steps.text).toBe(source);
+        const one = new KitSteps('\n  bd - - -\n', 4);
+        one.toggle(1, 1);
+        expect(one.text).toBe('\n  bd - - -,\n  -  sd - -\n');
     });
 
     test('drops a voice with no hits left', () => {

@@ -77,6 +77,5 @@ function round(value: number): string {
 
 /** Whether `text` is a step that plays. */
 export function isPlayed(text: string): boolean {
-    const step = readStep(text);
-    return step.kind === 'played' || step.kind === 'other';
+    return text !== '-' && text !== '~' && text !== '_';
 }

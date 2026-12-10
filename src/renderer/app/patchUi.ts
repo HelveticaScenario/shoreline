@@ -1,6 +1,7 @@
 import type { editor, IRange } from 'monaco-editor';
 import type { PatchLocation } from '@shoreline/lang';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
+import { gridNumber } from '../../shared/dsl/gridId';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import {
     type ScopeTriggerMode,
@@ -29,9 +30,6 @@ import {
 } from './videoPreviewAnchors';
 
 type CodeEditor = editor.IStandaloneCodeEditor;
-
-/** The module id of a `$grid`, which plays through a `$cycle` of that id. */
-const GRID_ID = /^\$grid-\d+$/;
 
 /** What the editor and control panel show of the running patch. */
 export interface RunningPatchUi {
@@ -230,8 +228,8 @@ export function buildPatchUi(
     const vuOutputs = (result.appliedPatch?.vuMeters ?? []) as VuMeterDef[];
     const sliderDefs = result.sliders ?? [];
     const buttonDefs = result.buttons ?? [];
-    const gridIds = Object.keys(result.sourceLocationMap ?? {}).filter((id) =>
-        GRID_ID.test(id),
+    const gridIds = Object.keys(result.sourceLocationMap ?? {}).filter(
+        (id) => gridNumber(id) !== null,
     );
     return {
         ...buildScopes(result, editorInstance, file),

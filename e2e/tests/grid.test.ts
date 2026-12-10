@@ -35,7 +35,7 @@ async function runCode(window: Page, code: string): Promise<void> {
     expect(await runPatch(window)).toEqual([]);
 }
 
-/** Runs the patch, counting runs from now. */
+/** Whether the patch runs from now on: the function it returns says if it has. */
 async function countRuns(window: Page): Promise<() => Promise<boolean>> {
     const before = await window.evaluateHandle(() =>
         window.__TEST_API__!.getLastPatchResult(),

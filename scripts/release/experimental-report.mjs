@@ -1,6 +1,7 @@
 // Prints a markdown section listing every module marked
-// `#[module(..., experimental)]`, with how long since its source file last
-// changed. Prints nothing when no module is experimental. The release PR
+// `#[module(..., experimental)]`, and every DSL-built module whose docs entry
+// in src/shared/dsl/dslModuleDocs.ts sets `experimental: true`, with how long
+// since its source file last changed. Prints nothing when no module is experimental. The release PR
 // workflow embeds stdout verbatim, so the script writes nothing else there.
 //
 //   node scripts/release/experimental-report.mjs
@@ -87,6 +88,23 @@ function experimentalModules() {
     return modules;
 }
 
+const DSL_MODULE_DOCS = join(ROOT, 'src/shared/dsl/dslModuleDocs.ts');
+
+/** The DSL-built modules marked experimental: each entry's first declaration
+ *  names it, and its `experimental: true` follows before the next entry. */
+function experimentalDslModules() {
+    const source = readFileSync(DSL_MODULE_DOCS, 'utf8');
+    return source
+        .split(/\bdeclarations:\s*\[/)
+        .slice(1)
+        .flatMap((entry) => {
+            const name = entry.match(/^\s*["'`](\$[\w.]+)\(/)?.[1];
+            return name && /\bexperimental:\s*true\b/.test(entry)
+                ? [{ name, file: relative(ROOT, DSL_MODULE_DOCS) }]
+                : [];
+        });
+}
+
 /** Committer date (YYYY-MM-DD) of the last commit touching `file`, if any. */
 function lastChanged(file) {
     const out = execFileSync('git', ['log', '-1', '--format=%cs', '--', file], {
@@ -100,16 +118,18 @@ function lastChanged(file) {
 // local date.
 const now = new Date();
 const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-const rows = experimentalModules().map((m) => {
-    const date = lastChanged(m.file);
-    const days = date ? Math.round((today - Date.parse(date)) / DAY_MS) : 0;
-    return {
-        ...m,
-        date: date ?? 'uncommitted',
-        days,
-        overdue: days > OVERDUE_DAYS,
-    };
-});
+const rows = [...experimentalModules(), ...experimentalDslModules()].map(
+    (m) => {
+        const date = lastChanged(m.file);
+        const days = date ? Math.round((today - Date.parse(date)) / DAY_MS) : 0;
+        return {
+            ...m,
+            date: date ?? 'uncommitted',
+            days,
+            overdue: days > OVERDUE_DAYS,
+        };
+    },
+);
 
 if (rows.length > 0) {
     rows.sort(

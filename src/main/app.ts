@@ -403,7 +403,7 @@ const supportsAutoUpdater =
  */
 let latestReleaseUrl: string | null = null;
 
-function sendUpdateEvent(channel: string, ...args: unknown[]) {
+function sendToRenderer(channel: string, ...args: unknown[]): void {
     if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(channel, ...args);
     }
@@ -452,7 +452,7 @@ async function checkForUpdateAvailability(): Promise<void> {
             supportsInAppUpdate: supportsAutoUpdater,
             version: latestVersion,
         };
-        sendUpdateEvent(IPC_CHANNELS.UPDATE_AVAILABLE, info);
+        sendToRenderer(IPC_CHANNELS.UPDATE_AVAILABLE, info);
     } catch (err) {
         console.warn('[update] Version check failed:', err);
     }
@@ -494,7 +494,7 @@ function initAutoUpdater(): void {
 
     autoUpdater.on('update-downloaded', () => {
         updateDownloadActive = false;
-        sendUpdateEvent(IPC_CHANNELS.UPDATE_DOWNLOADED);
+        sendToRenderer(IPC_CHANNELS.UPDATE_DOWNLOADED);
     });
 
     autoUpdater.on('update-not-available', () => {
@@ -507,7 +507,7 @@ function initAutoUpdater(): void {
         }
         if (updateFeedRetries < UPDATE_FEED_MAX_RETRIES) {
             updateFeedRetries += 1;
-            sendUpdateEvent(IPC_CHANNELS.UPDATE_PREPARING);
+            sendToRenderer(IPC_CHANNELS.UPDATE_PREPARING);
             updateRetryTimer = setTimeout(() => {
                 if (updateDownloadActive) {
                     autoUpdater.checkForUpdates();
@@ -516,7 +516,7 @@ function initAutoUpdater(): void {
             return;
         }
         updateDownloadActive = false;
-        sendUpdateEvent(
+        sendToRenderer(
             IPC_CHANNELS.UPDATE_ERROR,
             'The new release is still propagating from the update service and is not downloadable yet. Try again in a few minutes.',
         );
@@ -525,7 +525,7 @@ function initAutoUpdater(): void {
     autoUpdater.on('error', (err: Error) => {
         updateDownloadActive = false;
         console.error('[update] autoUpdater error:', err.message);
-        sendUpdateEvent(IPC_CHANNELS.UPDATE_ERROR, err.message);
+        sendToRenderer(IPC_CHANNELS.UPDATE_ERROR, err.message);
     });
 }
 
@@ -731,6 +731,7 @@ setInterval(() => {
     }
     if (polled.engineReset) {
         cvSent.values.clear();
+        gridSession.clear();
     }
     const notice = audioDeviceNotice(polled.report, polled.stoppedPlayback);
     console.log('Audio devices:', notice.message);
@@ -1145,21 +1146,14 @@ const syxVoiceNames = createSyxVoiceNames(
 
 const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
-function sendToRenderer(channel: string, ...args: unknown[]): void {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(channel, ...args);
-    }
-}
-
 const gridSession = new GridSession({
     sendSelected: (moduleId) =>
         sendToRenderer(IPC_CHANNELS.GRID_SELECTED, moduleId),
     sendSteps: (moduleId, text) =>
         sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, text),
+    change: (apply) => patchRuns.change(apply),
     setModuleParam: (moduleId, moduleType, params) =>
-        patchRuns.change(() =>
-            synth.setModuleParam(moduleId, moduleType, params),
-        ),
+        synth.setModuleParam(moduleId, moduleType, params),
 });
 installTestSurface(gridSession);
 
@@ -2166,7 +2160,7 @@ ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () => {
     }
     updateDownloadActive = true;
     updateFeedRetries = 0;
-    sendUpdateEvent(IPC_CHANNELS.UPDATE_DOWNLOADING);
+    sendToRenderer(IPC_CHANNELS.UPDATE_DOWNLOADING);
     autoUpdater.checkForUpdates();
 });
 

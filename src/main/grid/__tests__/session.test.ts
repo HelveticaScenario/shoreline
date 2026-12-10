@@ -9,14 +9,31 @@ function harness(patch: string) {
         selected: [] as (string | null)[],
         steps: [] as [string, string][],
     };
+    /** The changes a run waiting to compile makes again once it is in. */
+    const waiting: (() => void)[] = [];
+    let runWaits = false;
     const session = new GridSession({
+        change: (apply) => {
+            apply();
+            if (runWaits) {
+                waiting.push(apply);
+            }
+        },
         sendSelected: (id) => calls.selected.push(id),
         sendSteps: (id, text) => calls.steps.push([id, text]),
         setModuleParam: (id, type, params) =>
             calls.params.push([id, type, params as Record<string, unknown>]),
     });
     session.patchApplied(execPatch(patch));
-    return { calls, session };
+    /** Run `next` as a patch that waits to compile while `during` happens. */
+    const runWhile = (next: string, during: () => void) => {
+        runWaits = true;
+        during();
+        runWaits = false;
+        session.patchApplied(execPatch(next));
+        waiting.splice(0).forEach((apply) => apply());
+    };
+    return { calls, runWhile, session };
 }
 
 /** The steps a module was last given. */
@@ -91,6 +108,29 @@ describe('the grid session', () => {
         session.reverted('$grid-1', 'c3 -');
         expect(lastSource(calls.params.at(-1)![2])).toBe('c3 -');
         expect(session.stepsOf('$grid-1')).toBe('c3 -');
+    });
+
+    test('a press while a run compiles is played again after it', () => {
+        const { calls, runWhile, session } = harness(
+            "a: $sine($grid('c3 - - -'))",
+        );
+        session.gesture({ note: 'e3', type: 'key' });
+        runWhile("a: $sine($grid('c3 - - -', { lanes: 2 }))", () =>
+            session.gesture({ step: 2, type: 'toggle' }),
+        );
+        const [, , params] = calls.params.at(-1)!;
+        expect([lastSource(params), params.lanes]).toEqual(['c3 - e3 -', 2]);
+        session.gesture({ step: 3, type: 'toggle' });
+        expect(session.stepsOf('$grid-1')).toBe('c3 - e3 e3');
+    });
+
+    test('a run keeps the key and velocity of a tab whose steps changed', () => {
+        const { calls, session } = harness("a: $sine($grid('c3 - - -'))");
+        session.gesture({ note: 'e3', type: 'key' });
+        session.gesture({ type: 'velocity', velocity: 3 });
+        session.patchApplied(execPatch("a: $sine($grid('c3 - g3 -'))"));
+        session.gesture({ step: 1, type: 'toggle' });
+        expect(calls.steps.at(-1)![1]).toBe("c3 e3'3 g3 -");
     });
 
     test('a run keeps the selection, or moves it to the nearest tab', () => {

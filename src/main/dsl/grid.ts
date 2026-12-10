@@ -3,6 +3,7 @@
  * the patch. It plays its steps string as `<steps>*stepsPerCycle` through a
  * `$cycle` with the id `$grid-n`, n counting the run's `$grid` calls.
  */
+import { gridId } from '../../shared/dsl/gridId';
 import { captureSourceLocation } from './captureSourceLocation';
 import { lookupArgumentSpan } from './factories';
 import { gridPattern, type GridMode } from './miniNotation/steps';
@@ -27,14 +28,27 @@ export function makeGrid(
     $cycle: CycleFactory,
 ): (steps?: string, options?: GridOptions) => unknown {
     let count = 0;
-    return (steps = '', options = {}) => {
-        const id = `$grid-${++count}`;
-        const span = lookupArgumentSpan(captureSourceLocation(), 'steps');
-        if (typeof steps !== 'string' || (steps !== '' && !span)) {
+    const calls = new Set<number>();
+    return (...args: [steps?: unknown, options?: GridOptions]) => {
+        const [given, options = {}] = args;
+        const id = gridId(++count);
+        const location = captureSourceLocation();
+        const span = lookupArgumentSpan(location, 'steps');
+        if (args.length > 0 && !span) {
             throw new Error(
                 "$grid: write its steps as a string, as in $grid('c3 - e3 -'), so the grid can write them back",
             );
         }
+        // A grid writes a $grid's steps into its call, so one call is one $grid.
+        if (location) {
+            if (calls.has(location.offset)) {
+                throw new Error(
+                    '$grid: this call already made a $grid, and the grid writes each one into its own call: write a $grid call for each',
+                );
+            }
+            calls.add(location.offset);
+        }
+        const steps = typeof given === 'string' ? given : '';
         if (typeof options !== 'object' || options === null) {
             throw new TypeError(
                 "$grid: options must be an object, e.g. { mode: 'kit' }",

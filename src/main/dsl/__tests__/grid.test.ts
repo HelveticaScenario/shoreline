@@ -58,7 +58,32 @@ describe('step notation', () => {
         ],
         [
             'c3 . e3 g3',
-            "`e3 g3` isn't step notation: write the steps out without `.`",
+            "`.` isn't step notation: write the steps out without `.`",
+        ],
+        ['c3 . e3', "`.` isn't step notation: write the steps out without `.`"],
+        [
+            '[c3 e3,g3]',
+            "`c3 e3` isn't step notation: give each note a step of its own, and raise `stepsPerCycle` for shorter steps",
+        ],
+        [
+            'c3 {e3 g3}',
+            "`{e3 g3}` isn't step notation: write each step out, one note or rest per step",
+        ],
+        [
+            '{c3 e3}%4',
+            "`{c3 e3}%4` isn't step notation: write each step out, one note or rest per step",
+        ],
+        [
+            '[c3 e3](3,8)',
+            "`[c3 e3](3,8)` isn't step notation: write it out as `[c3 e3] - - [c3 e3] - - [c3 e3] -`",
+        ],
+        [
+            'c3*4*4',
+            "`c3*4*4` isn't step notation: a step takes one ratchet and one chance, as in `c3*2?0.5`",
+        ],
+        [
+            'c3?0.5?0.5',
+            "`c3?0.5?0.5` isn't step notation: a step takes one ratchet and one chance, as in `c3*2?0.5`",
         ],
         [
             'x(3,8)',
@@ -150,6 +175,15 @@ describe('$grid', () => {
         ["$grid('c3', { mode: 'drums' })", "mode is 'note' or 'kit'"],
         ["const s = 'c3'\na: $sine($grid(s))", 'write its steps as a string'],
         ['a: $sine($grid(`c3 ${"e3"}`))', 'write its steps as a string'],
+        ["const s = ''\na: $sine($grid(s))", 'write its steps as a string'],
+        [
+            "a: $sine($grid(undefined, { mode: 'kit' }))",
+            'write its steps as a string',
+        ],
+        [
+            "const g = () => $grid('c3')\na: $sine(g())\nb: $saw(g())",
+            'this call already made a $grid',
+        ],
         ["a: $sine($grid('[c3,e3]'))", 'set `{ lanes: 2 }`'],
     ])('refuses %s', (call, message) => {
         const source = call.includes(':') ? call : `a: $sine(${call})`;

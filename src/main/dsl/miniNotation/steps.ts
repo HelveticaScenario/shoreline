@@ -117,6 +117,26 @@ function words(ast: unknown): string[] {
     return Object.values(ast).flatMap(words);
 }
 
+const SUBDIVIDE =
+    'give each note a step of its own, and raise `stepsPerCycle` for shorter steps';
+
+/** 1 for an opening bracket, -1 for a closing one, else 0. */
+function bracketStep(char: string): number {
+    return '[<{('.includes(char) ? 1 : ']>})'.includes(char) ? -1 : 0;
+}
+
+/** Where the bracket opened at `at` closes, or -1. */
+function closerOf(source: string, at: number): number {
+    let depth = 0;
+    for (let i = at; i < source.length; i++) {
+        depth += bracketStep(source[i]);
+        if (depth === 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 function constant(
     ast: MiniASTF64 | MiniASTU32 | MiniASTI32 | null,
 ): number | undefined {
@@ -138,14 +158,17 @@ class StepCheck {
                 'hold a step into the next with `_`, as in `c3 _`',
             );
         }
+        if (/(^|\s)\.(?=\s|$)/.test(this.source)) {
+            throw this.refuse('.', 'write the steps out without `.`');
+        }
         const voices = 'Stack' in ast ? ast.Stack : [ast];
         if (this.mode === 'note' && voices.length > 1) {
             throw new MiniParseError(
                 "`,` separates the voices of a kit-mode `$grid`: put notes that play together in one step, as in `[c3,e3]`, or set `{ mode: 'kit' }`",
             );
         }
-        const voiceOf = new Map<string, number>();
-        voices.forEach((voice, index) => {
+        const kitSymbols = new Set<string>();
+        for (const voice of voices) {
             const items: Array<[MiniAST, number | null]> =
                 'Sequence' in voice ? voice.Sequence : [[voice, null]];
             for (const [step, weight] of items) {
@@ -158,17 +181,13 @@ class StepCheck {
                 this.step(step, false);
             }
             if (this.mode === 'kit') {
-                this.kitVoice(voice, index, voiceOf);
+                this.kitVoice(voice, kitSymbols);
             }
-        });
+        }
     }
 
     /** A kit voice plays one symbol, and no other voice plays it. */
-    private kitVoice(
-        voice: MiniAST,
-        index: number,
-        voiceOf: Map<string, number>,
-    ): void {
+    private kitVoice(voice: MiniAST, taken: Set<string>): void {
         const symbols = new Set(words(voice));
         const [symbol, other] = symbols;
         if (other !== undefined) {
@@ -179,16 +198,23 @@ class StepCheck {
         if (symbol === undefined) {
             return;
         }
-        if (voiceOf.has(symbol)) {
+        if (taken.has(symbol)) {
             throw new MiniParseError(
                 `\`${symbol}\` has two voices: write its steps in one`,
             );
         }
-        voiceOf.set(symbol, index);
+        taken.add(symbol);
     }
 
-    /** Check one step, or one note of a step's stack when `inStack`. */
-    private step(ast: MiniAST, inStack: boolean): void {
+    /**
+     * Check one step, or one note of a step's stack when `inStack`. `marks`
+     * are the ratchet and chance the step already has.
+     */
+    private step(
+        ast: MiniAST,
+        inStack: boolean,
+        marks: ReadonlySet<'Fast' | 'Degrade'> = new Set(),
+    ): void {
         if ('Rest' in ast) {
             return;
         }
@@ -197,11 +223,21 @@ class StepCheck {
             return;
         }
         if ('Velocity' in ast) {
-            this.step(ast.Velocity[0], inStack);
+            this.step(ast.Velocity[0], inStack, marks);
             return;
         }
+        if ('Degrade' in ast || 'Fast' in ast) {
+            const mark = 'Degrade' in ast ? 'Degrade' : 'Fast';
+            if (marks.has(mark)) {
+                throw this.refuse(
+                    this.textOf(ast),
+                    'a step takes one ratchet and one chance, as in `c3*2?0.5`',
+                );
+            }
+            marks = new Set([...marks, mark]);
+        }
         if ('Degrade' in ast) {
-            this.step(ast.Degrade[0], inStack);
+            this.step(ast.Degrade[0], inStack, marks);
             return;
         }
         if ('Fast' in ast) {
@@ -212,7 +248,7 @@ class StepCheck {
                     'a ratchet is `*2`, `*3` or `*4`; for more steps, raise `stepsPerCycle`',
                 );
             }
-            this.step(inner, inStack);
+            this.step(inner, inStack, marks);
             return;
         }
         if ('SlowCat' in ast && !inStack) {
@@ -231,6 +267,9 @@ class StepCheck {
             this.stack(ast);
             return;
         }
+        if ('Sequence' in ast) {
+            throw this.refuse(this.textOf(ast), SUBDIVIDE);
+        }
         throw this.refuse(this.textOf(ast), this.fixFor(ast));
     }
 
@@ -239,10 +278,7 @@ class StepCheck {
         const [only, ...more] = ast.FastCat;
         const notes = only && 'Stack' in only[0] ? only[0].Stack : null;
         if (!notes || more.length > 0 || only[1] !== null) {
-            throw this.refuse(
-                this.textOf(ast),
-                'give each note a step of its own, and raise `stepsPerCycle` for shorter steps',
-            );
+            throw this.refuse(this.textOf(ast), SUBDIVIDE);
         }
         if (this.mode === 'kit') {
             throw this.refuse(
@@ -302,9 +338,6 @@ class StepCheck {
         if ('RandomChoice' in ast) {
             return '`?` gives a step a chance to play, as in `c3?0.5`';
         }
-        if ('Sequence' in ast) {
-            return 'write the steps out without `.`';
-        }
         return 'write each step out, one note or rest per step';
     }
 
@@ -312,40 +345,45 @@ class StepCheck {
         return new MiniParseError(`\`${text}\` isn't step notation: ${fix}`);
     }
 
-    /** The source text a node was written as, with its brackets. */
+    /**
+     * The source text a node was written as: its leaves, the brackets they
+     * open or close, any bracket holding only this node, and its marks.
+     */
     private textOf(ast: MiniAST): string {
         const spans = collectLeafSpans(ast);
         if (spans.length === 0) {
             return '';
         }
+        const { source } = this;
         let start = Math.min(...spans.map(([s]) => s));
         let end = Math.max(...spans.map(([, e]) => e));
-        let open = 0;
-        for (const char of this.source.slice(start, end)) {
-            open += '[<('.includes(char) ? 1 : ']>)'.includes(char) ? -1 : 0;
+        let depth = 0;
+        let lowest = 0;
+        for (const char of source.slice(start, end)) {
+            depth += bracketStep(char);
+            lowest = Math.min(lowest, depth);
         }
-        while (start > 0 && '[<'.includes(this.source[start - 1])) {
-            start--;
-            open++;
+        for (let unopened = -lowest; unopened > 0 && start > 0;) {
+            unopened -= bracketStep(source[--start]);
         }
-        while (end < this.source.length && !/[\s,]/.test(this.source[end])) {
-            const char = this.source[end];
-            if (']>)'.includes(char)) {
-                if (open === 0) {
-                    break;
-                }
-                open--;
-            } else if ('[<'.includes(char)) {
-                open++;
-            } else if (char === '(') {
-                if (open === 0) {
-                    break;
-                }
-                open++;
+        for (
+            let unclosed = depth - lowest;
+            unclosed > 0 && end < source.length;
+        ) {
+            unclosed += bracketStep(source[end++]);
+        }
+        while (start > 0 && bracketStep(source[start - 1]) === 1) {
+            const closer = closerOf(source, start - 1);
+            if (closer < 0 || /[\s,]/.test(source.slice(end, closer))) {
+                break;
             }
+            start--;
+            end = closer + 1;
+        }
+        while (end < source.length && !/[\s,[\]<>{}()]/.test(source[end])) {
             end++;
         }
-        return this.source.slice(start, end);
+        return source.slice(start, end);
     }
 
     /** The whitespace-separated word around `index`. */

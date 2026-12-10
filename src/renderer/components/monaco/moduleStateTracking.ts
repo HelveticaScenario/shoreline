@@ -267,7 +267,7 @@ export function startModuleStatePolling({
                         paramCache.literal ??= createModelRanges(
                             model,
                             [rangeOfSpan(model, argumentSpan)],
-                            Stickiness.AlwaysGrows,
+                            Stickiness.GrowsOnlyAfter,
                         );
                         const literalRange = paramCache.literal.getRange(0);
                         const locate = spanLocator(

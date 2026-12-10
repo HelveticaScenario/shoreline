@@ -3,28 +3,16 @@
  * from Playwright's `electronApp.evaluate` as `globalThis.__shorelineGrid`,
  * which plays gestures as a grid's presses would.
  */
-import type { GridGesture, GridSession } from './session';
+import type { GridSession } from './session';
 
-export interface TestGrid {
-    gesture(gesture: GridGesture): void;
-    select(moduleId: string): void;
-    readonly selected: string | null;
-    readonly tabIds: string[];
-}
+export type TestGrid = Pick<
+    GridSession,
+    'gesture' | 'select' | 'selected' | 'tabIds'
+>;
 
 export function installTestSurface(session: GridSession): void {
-    if (process.env.NODE_ENV !== 'test') {
-        return;
+    if (process.env.NODE_ENV === 'test') {
+        (globalThis as { __shorelineGrid?: TestGrid }).__shorelineGrid =
+            session;
     }
-    const grid: TestGrid = {
-        gesture: (gesture) => session.gesture(gesture),
-        select: (moduleId) => session.select(moduleId),
-        get selected() {
-            return session.selected;
-        },
-        get tabIds() {
-            return session.tabIds;
-        },
-    };
-    (globalThis as { __shorelineGrid?: TestGrid }).__shorelineGrid = grid;
 }

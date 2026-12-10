@@ -1,18 +1,18 @@
 /**
  * The steps string of a `$grid` call, which the grid writes as it is played.
  */
-import { isIdentifier, type ShorelineNode } from '../ast';
+import { isIdentifier, type CallExpression } from '../ast';
 import { callArguments, stringLiteral } from '../astLiterals';
 import { parseShoreline } from '../parser';
 import type { SourceEdit } from '../textEdit';
 import { nodesAt } from '../walk';
 
 /** The `$grid` call whose callee starts at `callStart`. */
-function gridCallAt(source: string, callStart: number): ShorelineNode | null {
+function gridCallAt(source: string, callStart: number): CallExpression | null {
     const { program } = parseShoreline(source);
     return (
         nodesAt(program, callStart).findLast(
-            (node) =>
+            (node): node is CallExpression =>
                 node.type === 'CallExpression' &&
                 isIdentifier(node.callee) &&
                 node.callee.name === '$grid' &&
@@ -44,7 +44,7 @@ export function gridStepsEdit(
     text: string,
 ): SourceEdit | null {
     const call = gridCallAt(source, callStart);
-    if (!call || call.type !== 'CallExpression') {
+    if (!call) {
         return null;
     }
     const [steps] = callArguments(call);
@@ -57,9 +57,7 @@ export function gridStepsEdit(
     }
     const quote = source[steps.start];
     const keeps =
-        !text.includes(quote) &&
-        !text.includes('\\') &&
-        (quote === '`' || !text.includes('\n'));
+        !text.includes(quote) && (quote === '`' || !text.includes('\n'));
     return keeps
         ? { end: steps.end - 1, start: steps.start + 1, text }
         : { end: steps.end, start: steps.start, text: template(text) };

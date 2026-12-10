@@ -1,8 +1,8 @@
 /**
  * Writes what a grid plays into the patch: each steps string the grid session
  * sends replaces its `$grid`'s steps, one undo step at a time, without running
- * the patch. An undo or redo that changes a `$grid`'s steps tells the session,
- * which plays them.
+ * the patch. An undo or redo that changes a `$grid`'s steps from what it last
+ * played tells the session, which plays them.
  */
 import { useEffect } from 'react';
 import { gridStepsAt, gridStepsEdit } from '@shoreline/lang';
@@ -19,6 +19,13 @@ export function useGridSteps({
             return;
         }
         const { model } = anchors;
+        const stepsOf = (moduleId: string): string | null => {
+            const offset = anchors.offsetOf(moduleId);
+            return offset === null
+                ? null
+                : gridStepsAt(model.getValue(), offset);
+        };
+        const played = new Map(gridIds.map((id) => [id, stepsOf(id)]));
         const stopSteps = electronAPI.grid.onSteps((moduleId, text) => {
             const offset = anchors.offsetOf(moduleId);
             const edit =
@@ -28,6 +35,7 @@ export function useGridSteps({
             if (!edit) {
                 return;
             }
+            played.set(moduleId, text);
             model.pushStackElement();
             model.pushEditOperations(
                 null,
@@ -40,12 +48,10 @@ export function useGridSteps({
             if (!isUndoing && !isRedoing) {
                 return;
             }
-            const source = model.getValue();
             for (const moduleId of gridIds) {
-                const offset = anchors.offsetOf(moduleId);
-                const steps =
-                    offset === null ? null : gridStepsAt(source, offset);
-                if (steps !== null) {
+                const steps = stepsOf(moduleId);
+                if (steps !== null && steps !== played.get(moduleId)) {
+                    played.set(moduleId, steps);
                     void electronAPI.grid.reverted(moduleId, steps);
                 }
             }

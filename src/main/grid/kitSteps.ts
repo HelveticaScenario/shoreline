@@ -98,8 +98,7 @@ export class KitSteps {
         voice.tokens.forEach((_, k) => setToken(voice, k, this.rest, true));
         setVoiceLength(voice, this.stepsPerCycle, () => this.rest);
         const lineLead =
-            this.voices.slice(1).find(({ lead }) => lead.includes('\n'))
-                ?.lead ?? '\n';
+            this.voices.find(({ lead }) => lead.includes('\n'))?.lead ?? '\n';
         if (index === 0 && neighbour) {
             neighbour.lead = lineLead;
         } else if (neighbour) {
