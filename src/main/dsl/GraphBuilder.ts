@@ -1647,9 +1647,8 @@ export class GraphBuilder implements ChainHost {
         const monoFactory = this.getFactory('$mono');
         const leftFactory = this.getFactory('$left');
         const rightFactory = this.getFactory('$right');
-        const ampFactory = this.getFactory('$amp');
         const gainFactory = this.getFactory('$gain');
-        const slewFactory = this.getFactory('$slew');
+        const trackGateFactory = this.getFactory('_trackGate');
         const smoothControlFactory = this.getFactory('_smoothControl');
 
         // VU meter entries, one per out group, collected in compile order and
@@ -1692,8 +1691,11 @@ export class GraphBuilder implements ChainHost {
                 tapId === undefined ? undefined : { id: tapId },
             ).items;
         };
-        const gated = (signal: ModuleOutput[], gate: Collection) =>
-            (ampFactory(signal, gate) as Collection).items;
+        // A gate's id names the track it gates (and, on a send, the group
+        // whose gate it applies) rather than its place in the patch, so its
+        // fade carries over a swap and a queued update's closes find it.
+        const gated = (signal: ModuleOutput[], gate: Collection, id: string) =>
+            (trackGateFactory(signal, gate, { id }) as Collection).items;
         // Each track's stage and the group it plays into, by name, and each
         // sending track's final signal.
         const stagesByLabel = new Map<
@@ -1853,32 +1855,27 @@ export class GraphBuilder implements ChainHost {
                         tapId,
                     });
 
-                    // Mute/solo gate stage. The gate $signal holds 5 (unity
-                    // for `$amp`) or 0 (silence); the VU panel
-                    // flips it live via the single-module update path, and the
-                    // $slew declicks the 5 V swing over ~10 ms.
+                    // Mute/solo gate stage. The gate $signal holds 5 (open) or
+                    // 0 (muted), and the VU panel flips it live via the
+                    // single-module update path; the _trackGate switches at a
+                    // zero crossing of the track's audio. The $signal starts
+                    // fresh on a swap: carried over, it would glide to its
+                    // new state, and the gate would switch late.
                     const gate = gates.get(group.label) ? 5 : 0;
                     const muteSig = signalFactory(gate, {
                         ...GATE_RANGE,
                         id: `__vuMute_${sk}`,
                     }) as Collection;
-                    const smoothed = slewFactory(muteSig, {
-                        fall: 0.002,
-                        id: `__vuSlew_${sk}`,
-                        rise: 0.002,
-                    }) as Collection;
-                    // The gate must sit at this patch's mute state from a
-                    // swap's first sample — a carried-over open gate would
-                    // leak an on-bar attack while still closing. Live M/S
-                    // toggles replace only the $signal, so they still ramp
-                    // through this slew; the engine's swap declick smooths
-                    // the snap for sustained tones.
-                    const slewSpec = this.modules.get(`__vuSlew_${sk}`);
-                    if (slewSpec) {
-                        slewSpec.skipStateTransfer = true;
+                    const muteSpec = this.modules.get(`__vuMute_${sk}`);
+                    if (muteSpec) {
+                        muteSpec.skipStateTransfer = true;
                     }
-                    const outputSignals = gated(tapOutputs, smoothed);
-                    const stage: MixStage = { ...levels, gate: smoothed };
+                    const outputSignals = gated(
+                        tapOutputs,
+                        muteSig,
+                        `__vuGate_${sk}`,
+                    );
+                    const stage: MixStage = { ...levels, gate: muteSig };
                     stagesByLabel.set(group.label, {
                         group: group.group,
                         stage,
@@ -1981,7 +1978,13 @@ export class GraphBuilder implements ChainHost {
                     parent = stagesByLabel.get(parent)!.group
                 ) {
                     const { stage } = stagesByLabel.get(parent)!;
-                    sent = gated(gainStage(sent, stage), stage.gate);
+                    // Keys hold only word characters, so `>` keeps every
+                    // track and group pair apart.
+                    sent = gated(
+                        gainStage(sent, stage),
+                        stage.gate,
+                        `__vuSendGate_${sk}>${skByLabel.get(parent)}`,
+                    );
                 }
                 const named = sendsByTrack.get(label) ?? [];
                 meter.sends = sendBuses.map((bus): VuSendDef => {
