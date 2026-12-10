@@ -1,5 +1,5 @@
-# Toolchain for local development. Keep node in step with the workflows'
-# node-version, and pnpm with packageManager in package.json, which CI reads.
+# Toolchain for local development and CI, which installs it with mise-action.
+# Keep pnpm in step with packageManager in package.json.
 [tools]
 node = "26.15.0"
 pnpm = "12.28.0"

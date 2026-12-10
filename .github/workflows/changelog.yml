@@ -16,10 +16,10 @@ jobs:
               with:
                   fetch-depth: 0
 
-            - name: Setup Node.js
-              uses: actions/setup-node@v7
+            - name: Setup Node.js (pinned via mise.toml)
+              uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
               with:
-                  node-version: 26.15.0
+                  install_args: node
 
             - name: Require a changelog entry
               env:

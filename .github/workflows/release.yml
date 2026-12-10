@@ -74,14 +74,10 @@ jobs:
                   submodules: recursive
                   lfs: true
 
-            - name: Setup pnpm
-              uses: pnpm/action-setup@v6
-
-            - name: Setup Node.js
-              uses: actions/setup-node@v7
+            - name: Setup Node.js and pnpm (pinned via mise.toml)
+              uses: ./.github/actions/setup-node-pnpm
               with:
-                  node-version: 26.15.0
-                  cache: 'pnpm'
+                  cache: false
 
             # Installs the channel + components pinned in rust-toolchain.toml so
             # release builds use the same toolchain as CI and local dev.
