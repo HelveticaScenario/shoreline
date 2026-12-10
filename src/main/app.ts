@@ -1011,7 +1011,7 @@ function submitPatchUpdate(
     patch: PatchGraph,
     sourceId: string | undefined,
     trigger: QueuedTrigger | undefined,
-    submittedAt: number,
+    stamp: number,
     video: CompiledVideoShader | null = null,
 ) {
     // The DSL's tap slots, which every attempt places afresh.
@@ -1101,7 +1101,7 @@ function submitPatchUpdate(
             patch,
             trigger,
             resetClock,
-            submittedAt,
+            stamp,
         );
         if (errors.length > 0) {
             return { errors, moduleIdRemap, updateId, video: placedVideo };
@@ -1145,12 +1145,12 @@ const syxVoiceNames = createSyxVoiceNames(
 const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
 /**
- * Runs a compiled patch and gives it to the engine. `submittedAt` is the
- * engine's param edit mark when the run's source was captured.
+ * Runs a compiled patch and gives it to the engine. `stamp` is the engine's
+ * patch update stamp, taken when the run's source was captured.
  */
 function runPatch(
     { source, sourceId, trigger, uri, version }: DslExecuteRequest,
-    submittedAt: number,
+    stamp: number,
     compile: CompileResult,
 ): DSLExecuteResult {
     if (compile.status === 'refused') {
@@ -1181,7 +1181,7 @@ function runPatch(
         moduleIdRemap,
         updateId,
         video: placedVideo,
-    } = submitPatchUpdate(patch, sourceId, trigger, submittedAt, run.video);
+    } = submitPatchUpdate(patch, sourceId, trigger, stamp, run.video);
     if (errors.length === 0) {
         updateVideoShader(placedVideo, updateId);
         if (uri !== undefined && version !== undefined) {
@@ -1213,14 +1213,14 @@ function runPatch(
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
     const { source, trigger, uri } = request;
-    // Control edits made from here on, while the patch compiles, outlive it.
-    const submittedAt = synth.paramEditMark();
+    // Control edits stamped after this, while the patch compiles, outlive it.
+    const stamp = synth.beginPatchUpdate();
     try {
         const result = await patchRuns.run(
             trigger === 'NextBar' || trigger === 'NextBeat',
             (signal) =>
                 lspSupervisor.compileForRuntime({ source, uri }, signal),
-            (compile) => runPatch(request, submittedAt, compile),
+            (compile) => runPatch(request, stamp, compile),
         );
         return result ?? { cancelled: true, success: false };
     } catch (error) {

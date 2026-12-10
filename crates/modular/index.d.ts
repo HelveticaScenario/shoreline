@@ -66,17 +66,17 @@ export declare class Synthesizer {
    */
   setModuleProfilingSampleRate(rate: number): void
   /**
-   * The stamp of the newest `set_module_param` edit. Take it when a run is
-   * submitted and pass it to `update_patch` as `submitted_at`, so edits
-   * made while the run compiles are not undone by it.
+   * Stamp a patch update the user asks for, in order with every
+   * `set_module_param` edit. Take it when the update's source is captured
+   * and pass it to `update_patch`.
    */
-  paramEditMark(): number
+  beginPatchUpdate(): number
   /**
-   * `submitted_at` is the `param_edit_mark` taken when the patch's source
-   * was captured: each module edited since keeps its edited params. Left
-   * out, the patch is taken to reflect every edit.
+   * `stamp` is the update's `begin_patch_update` stamp: each module edited
+   * after it takes the edit's values over the patch's own. Left out, the
+   * patch is taken to reflect every edit.
    */
-  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, submittedAt?: number | undefined | null): PatchUpdateResult
+  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, stamp?: number | undefined | null): PatchUpdateResult
   /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.
@@ -112,6 +112,8 @@ export declare class Synthesizer {
   /**
    * Lightweight single-module param update. Constructs a new module on the main
    * thread and sends it to the audio thread for state-transfer + replacement.
+   * Only the values of `params` count: each patch the edit lands in keeps
+   * its own cables.
    */
   setModuleParam(moduleId: string, moduleType: string, params: any): void
   startRecording(path?: string | undefined | null): string

@@ -1010,30 +1010,30 @@ impl Synthesizer {
         self.state.set_module_profiling_sample_rate(rate);
     }
 
-    /// The stamp of the newest `set_module_param` edit. Take it when a run is
-    /// submitted and pass it to `update_patch` as `submitted_at`, so edits
-    /// made while the run compiles are not undone by it.
+    /// Stamp a patch update the user asks for, in order with every
+    /// `set_module_param` edit. Take it when the update's source is captured
+    /// and pass it to `update_patch`.
     #[napi]
-    pub fn param_edit_mark(&self) -> f64 {
-        self.param_edits.mark() as f64
+    pub fn begin_patch_update(&mut self) -> f64 {
+        self.param_edits.begin_update() as f64
     }
 
-    /// `submitted_at` is the `param_edit_mark` taken when the patch's source
-    /// was captured: each module edited since keeps its edited params. Left
-    /// out, the patch is taken to reflect every edit.
+    /// `stamp` is the update's `begin_patch_update` stamp: each module edited
+    /// after it takes the edit's values over the patch's own. Left out, the
+    /// patch is taken to reflect every edit.
     #[napi]
     pub fn update_patch(
         &mut self,
         mut patch: PatchGraph,
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
-        submitted_at: Option<f64>,
+        stamp: Option<f64>,
     ) -> PatchUpdateResult {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
 
         self.param_edits
-            .apply_newer(&mut patch, submitted_at.map(|stamp| stamp as u64));
+            .apply_newer(&mut patch, stamp.map(|stamp| stamp as u64));
 
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
@@ -1182,6 +1182,8 @@ impl Synthesizer {
 
     /// Lightweight single-module param update. Constructs a new module on the main
     /// thread and sends it to the audio thread for state-transfer + replacement.
+    /// Only the values of `params` count: each patch the edit lands in keeps
+    /// its own cables.
     #[napi]
     pub fn set_module_param(
         &mut self,
@@ -1206,9 +1208,8 @@ impl Synthesizer {
         self.param_edits
             .record(module_id.clone(), module_type, params);
 
-        for (module, update_id) in rebuilt {
-            self.state
-                .send_module_update(module_id.clone(), module, update_id);
+        for (target_id, module, update_id) in rebuilt {
+            self.state.send_module_update(target_id, module, update_id);
         }
 
         // Reconcile editor state to the new params (no-op for stateless types).
