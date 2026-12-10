@@ -85,14 +85,18 @@ const UNISON_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Thick seven-voice saw",
-            code: r#"melody: $saw($unison('c3', 7, 0.3)).lpf('c6', 1)"#,
+            code: r#"
+                melody: $saw($unison('c3', 7, 0.3))
+                  .lpf('c6', 1)
+                  .track({ gain: 3.5 })
+            "#,
         },
         DocExample {
             title: "Copies that start apart",
             code: r#"
                 melody: $saw(voices := $unison('c3', 7), {
                   phaseOffset: voices._phase,
-                })
+                }).track({ gain: 4.5 })
             "#,
         },
         DocExample {
@@ -100,7 +104,7 @@ const UNISON_DOCS: ModuleDocs = ModuleDocs {
             code: r#"
                 melody: $saw(
                   $unison('c3:m9', 3, $sine('0.1hz').range(0, 0.5)),
-                )
+                ).track({ gain: 4 })
             "#,
         },
     ],

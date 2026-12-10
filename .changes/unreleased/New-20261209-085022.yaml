@@ -1,0 +1,4 @@
+kind: New
+body: |-
+  Drum kits: `` $`bd ~ sd ~`.kit() `` bundles a pattern per hit, accessed by name on its `k` property: `.k.bd`, `.k.sd`, etc. The default hits are `bd sd ch oh cp rs lt ht`. Name your own by passing an array to `.kit`: `` $`kick ~ snare ~`.kit(['kick', 'snare']).k.kick ``.
+time: 2026-12-09T08:50:22.757844474Z

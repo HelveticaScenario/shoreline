@@ -145,6 +145,7 @@ const MIDI_CV_DOCS: ModuleDocs = ModuleDocs {
                 melody: $saw(midi := $midiCV({ lanes: 4 }))
                   .lpf(midi._velocity.range('c4', 'c7'), 1)
                   .amp($adsr(midi, { release: 0.4 }))
+                  .track({ gain: 4.5 })
             "#,
         },
         DocExample {

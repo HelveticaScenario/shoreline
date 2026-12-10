@@ -1,5 +1,6 @@
 import { ALIGNMENT_MODES } from '../alignmentModes';
 import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
+import { DEFAULT_KIT } from '../miniNotation/kit';
 import { declared, extending, documented, page, type LibText } from './libText';
 
 /** Patterns and what their methods take. */
@@ -30,7 +31,7 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * plays it: use it wherever a module goes, read its outputs (\`_gate\`,
  * \`_trig\`) and chain any collection method. Every such use of one pattern
  * shares one sequencer. \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`,
- * \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\` and \`.ribbon\` each give
+ * \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\`, \`.ribbon\` and \`.kit\` each give
  * a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through a
  * sequencer of its own with other settings.
  */
@@ -206,7 +207,23 @@ interface Pattern extends PatternModule {
    * melody: $\`<c4 e4 g4 b4>\`.ribbon(1, 2).saw() // loops e4 g4
    * \`\`\`
    */
-  ribbon(offset: number, length: number): Pattern;`,
+  ribbon(offset: number, length: number): Pattern;
+  /**
+   * Play this pattern's words as hits of a kit: each symbol has a lane of
+   * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
+   * by position (\`drums[1]\`). With no symbols, it plays the default kit,
+   * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
+   * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
+   *
+   * \`\`\`js
+   * const drums = $\`[bd ch oh ch] [sd ch [ch bd'3] oh]\`.kit()
+   * kick: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)
+   * snare: $tr909.snare(drums.k.sd)
+   * hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
+   * \`\`\`
+   */
+  kit(): KitPattern<DefaultKit>;
+  kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;`,
             documented(
                 'Pattern.cycle',
                 page('module', '$cycle'),
@@ -230,6 +247,52 @@ interface Pattern extends PatternModule {
    * melody: $saw(seq).amp($perc(seq))
    * \`\`\`
    */
+  concat(other: Pattern | CycleOutputs): CycleOutputs;
+}`,
+        ),
+    ),
+    declared(
+        'DefaultKit',
+        `/** The symbols of the kit \`.kit()\` plays when given none, in lane order. */
+type DefaultKit = ${DEFAULT_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
+    ),
+    declared(
+        'KitLanes',
+        `/** A kit's lanes by symbol: each the \`$cycle\` lane that symbol plays, with every output. */
+type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };`,
+    ),
+    declared(
+        'KitOutputs',
+        `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
+type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`,
+    ),
+    extending(
+        'PatternModule',
+        declared(
+            'KitPattern',
+            `/**
+ * A pattern \`.kit\` plays as the hits of a kit with the symbols \`K\`. It
+ * keeps the timing methods, and has no pitch for \`.glide\`, \`.scale\` or
+ * \`.trans\`.
+ */
+interface KitPattern<K extends string> extends PatternModule {
+  /** Each symbol's lane, by name: \`drums.k.sd._trig\`. */
+  readonly k: KitLanes<K>;
+  /** {@link Pattern.fast}, keeping the kit. */
+  fast(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.slow}, keeping the kit. */
+  slow(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.struct}, keeping the kit. */
+  struct(boolPattern: string): KitPattern<K>;
+  /** {@link Pattern.beat}, keeping the kit. */
+  beat(t: number | string, div: number | string): KitPattern<K>;
+  /** {@link Pattern.playhead}, keeping the kit. */
+  playhead(playhead: LaneSum<Signal>): KitPattern<K>;
+  /** {@link Pattern.ribbon}, keeping the kit. */
+  ribbon(offset: number, length: number): KitPattern<K>;
+  /** {@link Pattern.cycle}: this kit through a \`$cycle\` of its own. */
+  cycle(...rest: DropFirst<Parameters<typeof $cycle>>): KitOutputs<K>;
+  /** {@link Pattern.concat}. */
   concat(other: Pattern | CycleOutputs): CycleOutputs;
 }`,
         ),

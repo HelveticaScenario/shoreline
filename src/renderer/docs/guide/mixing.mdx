@@ -41,7 +41,7 @@ going to the outputs. The group mixes its tracks together, and the function
 given to `$group` processes that mix like any other signal:
 
 ```js
-kick$drums: $tr808.kick($`c ~ c ~`)
-hats$drums: $tr808.hiHat($`c*8`)
+kick$drums: $tr808.kick($`x ~ x ~`)
+hats$drums: $tr808.hiHat($`x*8`)
 drums: $group((mix) => mix.comp()).track({ gain: 4 })
 ```

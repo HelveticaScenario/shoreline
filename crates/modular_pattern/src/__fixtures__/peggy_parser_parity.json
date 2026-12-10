@@ -2456,6 +2456,163 @@
     }
   },
   {
+    "label": "words",
+    "input": "bd sd ch",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "bd"
+              },
+              "span": {
+                "start": 0,
+                "end": 2
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "sd"
+              },
+              "span": {
+                "start": 3,
+                "end": 5
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "ch"
+              },
+              "span": {
+                "start": 6,
+                "end": 8
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "words that start like notes or x",
+    "input": "cba bd x4 tom1",
+    "peggy_ast": {
+      "Sequence": [
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "cba"
+              },
+              "span": {
+                "start": 0,
+                "end": 3
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "bd"
+              },
+              "span": {
+                "start": 4,
+                "end": 6
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "x4"
+              },
+              "span": {
+                "start": 7,
+                "end": 9
+              }
+            }
+          },
+          null
+        ],
+        [
+          {
+            "Pure": {
+              "node": {
+                "Word": "tom1"
+              },
+              "span": {
+                "start": 10,
+                "end": 14
+              }
+            }
+          },
+          null
+        ]
+      ]
+    }
+  },
+  {
+    "label": "word with euclidean and velocity",
+    "input": "bd'3(3,8)",
+    "peggy_ast": {
+      "Euclidean": {
+        "pattern": {
+          "Velocity": [
+            {
+              "Pure": {
+                "node": {
+                  "Word": "bd"
+                },
+                "span": {
+                  "start": 0,
+                  "end": 2
+                }
+              }
+            },
+            3
+          ]
+        },
+        "pulses": {
+          "Pure": {
+            "node": 3,
+            "span": {
+              "start": 5,
+              "end": 6
+            }
+          }
+        },
+        "steps": {
+          "Pure": {
+            "node": 8,
+            "span": {
+              "start": 7,
+              "end": 8
+            }
+          }
+        },
+        "rotation": null
+      }
+    }
+  },
+  {
     "label": "velocity on a slow group, then fast",
     "input": "<c e>'2.5*2",
     "peggy_ast": {

@@ -96,8 +96,8 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
                 'A groove for `$setGroove`: per-step timing offsets and velocities over a grid. Offsets are in grid steps, positive late, and the template repeats every `timing.length` steps. ' +
                 '`$swing()` makes one.',
             examples: [
-                '$setGroove($swing(0.6))\nhats: $tr808.hiHat($`c*16`)',
-                '$setGroove({\n  timing: [0, 0.2, 0, 0.15],\n  velocity: [1, 0.6, 0.8, 0.5],\n})\nhats: $tr808.hiHat($`c*16`)',
+                '$setGroove($swing(0.6))\nhats: $tr808.hiHat($`x*16`)',
+                '$setGroove({\n  timing: [0, 0.2, 0, 0.15],\n  velocity: [1, 0.6, 0.8, 0.5],\n})\nhats: $tr808.hiHat($`x*16`)',
             ],
             name: 'GrooveTemplate',
             seeAlso: ['Pattern'],

@@ -1,3 +1,3 @@
 kind: New
-body: 'New experimental `$arp` arpeggiator: an `index` signal picks which note of a chord, or of the keys you hold, to play, climbing into the octaves above, so any sequence or modulator can play the chord in its own order. Fed from `$midiCV` or a pattern, it plays only the notes held, with no `gate` to patch.'
+body: 'New experimental `$arp` arpeggiator: an `index` signal picks which note of a chord or held keys to play.'
 time: 2026-12-09T01:23:31.78429572Z

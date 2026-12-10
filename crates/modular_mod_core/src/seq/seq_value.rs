@@ -17,7 +17,7 @@ use modular_pattern::{
     mini::{
         FromMiniAtom, MiniAST,
         ast::AtomValue,
-        convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest},
+        convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest, collect_words, kit_words_err},
     },
 };
 use modular_runtime::{Patch, types::Connect};
@@ -106,6 +106,8 @@ pub enum SeqValue {
         /// The note's `'` velocity (0–1); unmarked notes have none and play at
         /// full velocity.
         velocity: Option<f32>,
+        /// A kit hit's lane, which plays it whatever voice leading would pick.
+        lane: Option<u32>,
     },
 
     /// Rest - no value output, gate goes low
@@ -120,6 +122,15 @@ impl SeqValue {
             glide: 0.0,
             ease: GlideEase::default(),
             velocity: None,
+            lane: None,
+        }
+    }
+
+    /// A kit hit's lane; none for a note or rest.
+    pub fn lane(&self) -> Option<u32> {
+        match self {
+            SeqValue::Voltage { lane, .. } => *lane,
+            SeqValue::Rest => None,
         }
     }
 
@@ -161,13 +172,18 @@ impl SeqValue {
         }
     }
 
-    /// True when both are rests or both are the same pitch within
-    /// [`HAP_MATCH_EPS`]. Glide length does not count.
+    /// True when both are rests, or both are the same pitch within
+    /// [`HAP_MATCH_EPS`] on the same kit lane. Glide length does not count.
     pub(crate) fn same_pitch(&self, other: &SeqValue) -> bool {
         match (self, other) {
-            (SeqValue::Voltage { volts: a, .. }, SeqValue::Voltage { volts: b, .. }) => {
-                (a - b).abs() < HAP_MATCH_EPS
-            }
+            (
+                SeqValue::Voltage {
+                    volts: a, lane: la, ..
+                },
+                SeqValue::Voltage {
+                    volts: b, lane: lb, ..
+                },
+            ) => la == lb && (a - b).abs() < HAP_MATCH_EPS,
             (SeqValue::Rest, SeqValue::Rest) => true,
             _ => false,
         }
@@ -233,14 +249,18 @@ impl FromMiniAtom for SeqValue {
                 "a chord or scale plays several notes, so it cannot stand for a single value"
                     .to_string(),
             )),
-            AtomValue::Truthy => Err(ConvertError::InvalidAtom(
-                "'x' is a structure marker with no pitch; it is only valid inside .struct() \
-                 boolean patterns"
-                    .to_string(),
-            )),
+            AtomValue::Truthy => Ok(SeqValue::voltage(0.0)),
             AtomValue::Altered { .. } => Err(ConvertError::InvalidAtom(
                 ALTERED_OUTSIDE_SCALE_ERR.to_string(),
             )),
+            AtomValue::Kit(lane) => Ok(SeqValue::Voltage {
+                volts: 0.0,
+                glide: 0.0,
+                ease: GlideEase::default(),
+                velocity: None,
+                lane: Some(*lane),
+            }),
+            AtomValue::Word(word) => Err(ConvertError::KitWord(word.clone())),
         }
     }
 
@@ -602,6 +622,27 @@ pub enum BeatKindTag {
     BeatPattern,
 }
 
+/// Phantom discriminator matching the literal `"KitPattern"` string.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "PascalCase")]
+pub enum KitKindTag {
+    KitPattern,
+}
+
+/// JSON payload for `$(...).kit(symbols)`: `pattern` with every word already
+/// resolved to the `Kit` atom of its symbol's lane, so each hit plays that
+/// lane.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct KitPatternPayload {
+    /// Discriminator — TS-side `.kit` sets this so the `SeqPatternSource`
+    /// untagged enum picks the `Kit` variant.
+    #[serde(rename = "__kind")]
+    pub kind: KitKindTag,
+    pub pattern: Box<SeqPatternSource>,
+    /// The kit's symbols, one lane each, in lane order.
+    pub symbols: Vec<String>,
+}
+
 /// Phantom discriminator matching the literal `"GlidePattern"` string.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "PascalCase")]
@@ -712,6 +753,7 @@ pub enum SeqPatternSource {
     Struct(StructPatternPayload),
     Beat(BeatPatternPayload),
     Glide(GlidePatternPayload),
+    Kit(KitPatternPayload),
     Arrange(ArrangePatternPayload),
     Scale(ScalePatternPayload),
     Trans(TransPatternPayload),
@@ -721,6 +763,46 @@ pub enum SeqPatternSource {
 impl Default for SeqPatternSource {
     fn default() -> Self {
         Self::Single(ParsedPatternPayload::default())
+    }
+}
+
+impl SeqPatternSource {
+    /// The symbols of the kit this pattern plays; none unless it is a kit.
+    /// An arrangement is a kit when its first section is: `$arrange` gives
+    /// every section of a kit arrangement the same symbols.
+    pub fn kit_symbols(&self) -> Option<&[String]> {
+        match self {
+            SeqPatternSource::Kit(p) => Some(&p.symbols),
+            SeqPatternSource::Fast(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Slow(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Struct(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Beat(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Glide(p) => p.pattern.kit_symbols(),
+            SeqPatternSource::Arrange(p) => p.sections.first()?.pattern.kit_symbols(),
+            SeqPatternSource::Scale(_)
+            | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Single(_) => None,
+        }
+    }
+
+    /// Every distinct word the pattern plays as a value, in source order;
+    /// none from a kit, which plays its words. Operand patterns (`.struct`,
+    /// `.fast` factors) are skipped, since no kit plays them, and so are
+    /// `.scale` and `.trans`, which a kit refuses.
+    fn collect_value_words(&self, words: &mut Vec<String>) {
+        match self {
+            SeqPatternSource::Single(p) => collect_words(&p.ast, words),
+            SeqPatternSource::Fast(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Slow(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Struct(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Beat(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Glide(p) => p.pattern.collect_value_words(words),
+            SeqPatternSource::Arrange(p) => p
+                .sections
+                .iter()
+                .for_each(|section| section.pattern.collect_value_words(words)),
+            SeqPatternSource::Kit(_) | SeqPatternSource::Scale(_) | SeqPatternSource::Trans(_) => {}
+        }
     }
 }
 
@@ -746,6 +828,9 @@ pub struct SeqPatternParam {
     /// True for every shape but a bare `$(...)`, so `get_state` emits
     /// `pattern.0`, `pattern.1`, ... rather than the single `pattern` key.
     pub(crate) is_multi_source: bool,
+
+    /// The symbols of the kit the pattern plays, one lane each.
+    kit_symbols: Option<Arc<[String]>>,
 
     /// The parsed pattern.
     pub(crate) pattern: Option<Pattern<SeqValue>>,
@@ -796,6 +881,7 @@ impl SeqPatternParam {
         Self {
             per_source,
             is_multi_source,
+            kit_symbols: None,
             pattern: Some(pattern),
             cached_haps: Arc::default(),
             glide: Arc::default(),
@@ -807,8 +893,128 @@ impl SeqPatternParam {
     /// `pattern.0`, `pattern.1`, …, as the TS factory registers their spans.
     pub fn from_source(source: SeqPatternSource) -> Result<Self, String> {
         let is_multi_source = !matches!(source, SeqPatternSource::Single(_));
+        let mut words = Vec::new();
+        source.collect_value_words(&mut words);
+        if !words.is_empty() {
+            return Err(kit_words_err(&words));
+        }
+        let kit_symbols = source.kit_symbols().map(Arc::from);
         let (pattern, per_source) = super::lower::lower_source(source)?;
-        Ok(Self::unbaked(pattern, per_source, is_multi_source))
+        Ok(Self {
+            kit_symbols,
+            ..Self::unbaked(pattern, per_source, is_multi_source)
+        })
+    }
+
+    /// The lane count of the kit the pattern plays; none unless it is one.
+    pub fn kit_lanes(&self) -> Option<usize> {
+        self.kit_symbols.as_ref().map(|symbols| symbols.len())
+    }
+
+    /// The error for the first kit hit the baked ribbon starts more than once
+    /// at one instant, such as `bd, bd`, quoting its pattern with each of
+    /// those atoms marked. A later hit may start while an earlier one still
+    /// sounds: it takes over the lane.
+    pub(crate) fn stacked_kit_hit_err(&self) -> Option<String> {
+        let symbols = self.kit_symbols.as_deref()?;
+        for cycle in self.cached_haps.iter() {
+            let mut onsets: Vec<(u32, f64, usize)> = cycle
+                .haps
+                .iter()
+                .enumerate()
+                .filter(|(_, hap)| hap.has_onset)
+                .filter_map(|(index, hap)| Some((hap.value.lane()?, hap.whole_begin, index)))
+                .collect();
+            onsets.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let Some(run) = onsets
+                .chunk_by(|a, b| a.0 == b.0 && a.1 == b.1)
+                .find(|run| run.len() > 1)
+            else {
+                continue;
+            };
+            let symbol = &symbols[run[0].0 as usize];
+            let stacked: Vec<usize> = run.iter().map(|&(.., index)| index).collect();
+            let times = if run.len() == 2 {
+                "twice".to_string()
+            } else {
+                format!("{} times", run.len())
+            };
+            let marked = self.mark_atoms(cycle, &stacked, symbol);
+            let place = if marked.is_empty() {
+                String::new()
+            } else {
+                format!(" in {marked}")
+            };
+            return Some(format!(
+                "`{symbol}` starts {times} at the same moment{place}; keep only one"
+            ));
+        }
+        None
+    }
+
+    /// Each source the haps at `indices` play from, quoted with their
+    /// `symbol` atoms marked `»symbol«`. When fewer atoms than haps are
+    /// marked, an operand such as `.struct("x, x")` stacks them, so its
+    /// atoms are marked too.
+    fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
+        let mut spans: Vec<(usize, usize, usize)> = indices
+            .iter()
+            .flat_map(|&index| {
+                let hap = &cycle.haps[index];
+                let start = hap.span_offset as usize;
+                &cycle.span_arena[start..start + hap.span_len as usize]
+            })
+            .map(|span| {
+                (
+                    span.pattern_idx as usize,
+                    span.start as usize,
+                    span.end as usize,
+                )
+            })
+            .filter(|&(source, start, end)| {
+                self.per_source
+                    .get(source)
+                    .is_some_and(|meta| meta.source.get(start..end).is_some())
+            })
+            .collect();
+        spans.sort_unstable();
+        spans.dedup();
+        let is_symbol = |&(source, start, end): &(usize, usize, usize)| {
+            &self.per_source[source].source[start..end] == symbol
+        };
+        let symbol_marks = spans.iter().filter(|span| is_symbol(span)).count();
+        if symbol_marks >= indices.len() {
+            spans.retain(is_symbol);
+        } else {
+            let symbol_sources: Vec<usize> = spans
+                .iter()
+                .filter(|span| is_symbol(span))
+                .map(|span| span.0)
+                .collect();
+            spans.retain(|span| is_symbol(span) || !symbol_sources.contains(&span.0));
+        }
+        let mut out = String::new();
+        for group in spans.chunk_by(|a, b| a.0 == b.0) {
+            if !out.is_empty() {
+                out.push_str(" and ");
+            }
+            let text = &self.per_source[group[0].0].source;
+            out.push('`');
+            let mut at = 0;
+            for &(_, start, end) in group {
+                if start < at {
+                    continue;
+                }
+                out.push_str(&text[at..start]);
+                out.push('»');
+                out.push_str(&text[start..end]);
+                out.push('«');
+                at = end;
+            }
+            out.push_str(&text[at..]);
+            out.push('`');
+        }
+        out
     }
 
     /// Get the parsed pattern.
@@ -926,6 +1132,14 @@ impl Connect for SeqPatternParam {
 mod tests {
     use super::*;
     use modular_pattern::Fraction;
+
+    #[test]
+    fn kit_hits_match_only_on_their_own_lane() {
+        let hit = |lane| SeqValue::from_atom(&AtomValue::Kit(lane)).unwrap();
+        assert!(hit(1).same_pitch(&hit(1)));
+        assert!(!hit(0).same_pitch(&hit(1)));
+        assert!(!hit(0).same_pitch(&SeqValue::voltage(0.0)));
+    }
 
     /// `inner.scale(scale)`.
     fn scale_src(inner: SeqPatternSource, scale: String) -> SeqPatternSource {
@@ -1885,17 +2099,9 @@ mod tests {
     }
 
     #[test]
-    fn test_bare_x_atom_is_rejected_outside_struct() {
-        // `$cycle($("x"))` — the structure marker has no pitch, so the
-        // single-source path must reject it with a pointer at .struct().
-        let err = SeqPatternParam::from_source(SeqPatternSource::Single(
-            ParsedPatternPayload::parse_for_test("x"),
-        ))
-        .unwrap_err();
-        assert!(
-            err.contains(".struct"),
-            "error should mention .struct: {err}"
-        );
+    fn test_bare_x_atom_plays_as_zero() {
+        let param = SeqPatternParam::from_source(single_source("x ~ x")).unwrap();
+        assert_eq!(cycle_voltages(&param, 0), [0.0, 0.0]);
     }
 
     #[test]
@@ -2451,9 +2657,9 @@ mod tests {
     }
 
     #[test]
-    fn test_trans_on_non_scale_pattern_rejects_struct_steps() {
-        let err = plain_trans_error("x");
-        assert!(err.contains(".struct()"), "{err}");
+    fn test_trans_on_non_scale_pattern_reads_x_as_no_shift() {
+        let param = plain_trans("c4 e4", "x", SpAlignmentMode::In);
+        assert_eq!(onset_semitones(&param, 0), [0.0, 4.0]);
     }
 
     #[test]
