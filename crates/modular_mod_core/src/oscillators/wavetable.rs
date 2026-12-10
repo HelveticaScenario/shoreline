@@ -332,7 +332,7 @@ const WAVETABLE_DOCS: ModuleDocs = ModuleDocs {
                   'c3:m9',
                   'builtin/tables/mi/formants.wav',
                   $sine('0.1hz').range(0, 5),
-                )
+                ).track({ gain: 4.5 })
             "#,
         },
         DocExample {

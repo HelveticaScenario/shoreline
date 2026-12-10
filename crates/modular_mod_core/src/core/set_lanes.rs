@@ -54,7 +54,11 @@ const SET_LANES_DOCS: ModuleDocs = ModuleDocs {
     sections: &[],
     examples: &[DocExample {
         title: "Detuned saws spread across stereo",
-        code: "tone: $setLanes($saw($spread(-0.02, 0.02, 5)), 2)",
+        code: r#"
+            tone: $setLanes($saw($spread(-0.02, 0.02, 5)), 2).track({
+              gain: 4,
+            })
+        "#,
     }],
 };
 

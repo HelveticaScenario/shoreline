@@ -77,7 +77,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "const osc = $saw('c3')\nsound: $lpf(osc, 'c4', 2)   // or use it as an input",
             "const chord = $c($saw('c3'), $saw('eb3'), $saw('g3'))\nmix: chord.amp(2.5)   // all three voices",
             "const chord = $saw('c3:m7')\nfor (const voice of chord) voice.scope()   // one voice at a time",
-            "const chord = $saw('c3:m7')\nmix: $c(...chord, $noise())   // spread its voices",
+            "const chord = $saw('c3:m7')\nmix: $c(...chord, $noise()).track({ gain: 4.5 })   // spread its voices",
             "const chord = $saw('c3:m7')\nbass: chord[0].lpf('c4')   // the first voice alone",
         ],
         methods: [
@@ -95,7 +95,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 description:
                     "Draw the notes this signal plays as a piano roll under the call, naming the chords it plays. A pattern's roll scrolls `history` bars wide (default: one repeat up to 32 bars, else 8) with the playhead in the middle, the notes to come included; any other signal's scrolls through the last `history` bars (8 by default). A sequencer's own gate starts and ends its notes; without one, a note starts whenever the pitch moves to another semitone.",
                 example:
-                    "chords: $saw($`<c3:M7 a2:m7 d3:m9 g2:7^1>`.pianoroll({ color: 'rainbow' }))",
+                    "chords: $saw($`<c3:M7 a2:m7 d3:m9 g2:7^1>`.pianoroll({ color: 'rainbow' })).track({ gain: 4.5 })",
             },
             {
                 name: 'track',
@@ -336,7 +336,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'Takes what Poly<Signal> takes except a signal group: the module will not produce per-voice output from this parameter. ' +
             "Used where the whole module needs one value, like a reverb's decay or a sequencer's clock.",
         examples: [
-            "const lfos = $sine(['0.2hz', '0.3hz'])\npad: $plate($saw('c3:m7').lpf('c5'), { decay: lfos.range(1, 2) })   // the LFOs add up to one decay, from 2 to 4",
+            "const lfos = $sine(['0.2hz', '0.3hz'])\npad: $plate($saw('c3:m7').lpf('c5'), { decay: lfos.range(1, 2) }).track({ gain: 4 })   // the LFOs add up to one decay, from 2 to 4",
             "const hits = $c($`c*3`._trig, $`c*4`._trig)\nmelody: $saw($step(['c3', 'eb3', 'g3'], hits))   // steps on the hits of both rhythms",
         ],
         name: 'LaneSum<Signal>',
