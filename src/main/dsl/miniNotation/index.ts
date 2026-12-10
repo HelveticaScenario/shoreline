@@ -14,6 +14,7 @@
 import type { SourceSpan } from '@shoreline/lang';
 import type { AtomValue, MiniAST, ParsedPattern, Located } from './ast';
 import { collectLeafSpans } from './collectLeafSpans';
+import { DEFAULT_KIT, kitSymbols, kitSymbolsArg, resolveKit } from './kit';
 import { MiniParseError, parseMini } from './parser';
 import { ALIGNMENT_MODES, type AlignmentMode } from '../alignmentModes';
 import { captureSourceLocation } from '../captureSourceLocation';
@@ -228,7 +229,8 @@ export type PatternPayload =
     | SlowPattern
     | StructPattern
     | BeatPattern
-    | GlidePattern;
+    | GlidePattern
+    | KitPattern;
 
 /** One `[cycles, pattern]` tuple accepted by `$arrange`. */
 export type ArrangeSectionArg = readonly [number, Pattern];
@@ -285,6 +287,7 @@ export function $arrange(
 
     const wireSections: ArrangeSectionWire[] = [];
     const argument_spans: SourceSpan[] = [];
+    let kit: string | undefined;
 
     sections.forEach((sectionArg, i) => {
         if (!Array.isArray(sectionArg) || sectionArg.length !== 2) {
@@ -301,6 +304,15 @@ export function $arrange(
                     'on the $arrange(...) result',
             );
         }
+
+        const sectionKit =
+            (isPatternPayload(pattern) && kitSymbols(pattern)?.join(' ')) || '';
+        if (i > 0 && sectionKit !== kit) {
+            throw new MiniParseError(
+                `$arrange() section ${i}: every section plays the same kit, or none does`,
+            );
+        }
+        kit = sectionKit;
 
         if (typeof cyclesRaw !== 'number' || Number.isNaN(cyclesRaw)) {
             throw new MiniParseError(
@@ -347,6 +359,7 @@ const SLOW_KIND = 'SlowPattern' as const;
 const STRUCT_KIND = 'StructPattern' as const;
 const BEAT_KIND = 'BeatPattern' as const;
 const GLIDE_KIND = 'GlidePattern' as const;
+const KIT_KIND = 'KitPattern' as const;
 
 /**
  * What a patch script holds for a pattern whose wire payload is `T`: the
@@ -392,6 +405,9 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  * carry through every later pattern method, and a later call replaces an
  * earlier one.
  *
+ * `.kit(symbols)`: plays the pattern's words as hits, each symbol on its own
+ * lane. A kit has no pitch, so `.glide`, `.scale` and `.trans` refuse it.
+ *
  * `.cycle(...rest)`: shorthand for `$cycle(pattern, ...rest)`, forwarding
  * every argument after the pattern to the `$cycle` factory. The `$cycle` it
  * makes is its own, apart from the one the pattern plays through as a
@@ -412,6 +428,7 @@ export interface PatternMethods {
     ): Pattern<GlidePattern>;
     playhead(playhead: unknown): Pattern;
     ribbon(offset: number, length: number): Pattern;
+    kit(symbols?: readonly string[]): Pattern<KitPattern>;
 }
 
 /**
@@ -484,6 +501,46 @@ export interface GlidePattern {
     curve: GlideCurve;
     mode: GlideMode;
     argument_spans: Array<SourceSpan>;
+}
+
+/**
+ * Wire shape for `pattern.kit(symbols)`. Recognised by the Rust
+ * `SeqPatternSource` untagged enum via `__kind === 'KitPattern'`. `pattern`
+ * has every word resolved to its symbol's lane, so the symbols only set how
+ * many lanes the kit plays.
+ */
+export interface KitPattern {
+    __kind: typeof KIT_KIND;
+    pattern: PatternPayload;
+    symbols: string[];
+    argument_spans: Array<SourceSpan>;
+}
+
+/** Build a `KitPattern` around `inner`. */
+function makeKit(
+    inner: PatternPayload,
+    symbolsArg: readonly string[] = DEFAULT_KIT,
+): Pattern<KitPattern> {
+    const symbols = kitSymbolsArg(symbolsArg);
+    // The resolved copy of `inner` is unregistered, so its settings come
+    // from `inner` itself.
+    return patternHandle(
+        {
+            __kind: KIT_KIND,
+            pattern: resolveKit(inner, symbols),
+            symbols,
+            argument_spans: collectPatternSpans(inner, '$(...).kit()'),
+        },
+        cycleSettings(inner),
+    );
+}
+
+/** Throw if `pattern` is a kit, which has no pitch for `method` to use. */
+function pitched(pattern: PatternPayload, method: string): PatternPayload {
+    if (kitSymbols(pattern)) {
+        throw new MiniParseError(`a kit has no pitch for .${method}`);
+    }
+    return pattern;
 }
 
 /**
@@ -679,6 +736,7 @@ export const PATTERN_METHODS = [
     'trans',
     'playhead',
     'ribbon',
+    'kit',
 ] as const;
 
 /** Whether a `$cycle` has `name`, own or inherited, as a collection member. */
@@ -729,6 +787,8 @@ function patternHandle<T extends PatternPayload>(
         ? cycleSettings(pattern.pattern)
         : {},
 ): Pattern<T> {
+    const isKitLanes = (prop: string | symbol) =>
+        prop === 'k' && kitSymbols(pattern) !== undefined;
     // The same wire payload under other settings is a pattern of its own,
     // with a `$cycle` of its own.
     const withSettings = (change: CycleSettings) =>
@@ -739,15 +799,16 @@ function patternHandle<T extends PatternPayload>(
         cycle: (...rest: unknown[]) => makeCycle(pattern, rest),
         fast: (factor: number | string) => makeFast(pattern, factor),
         glide: (g: number | string, curve?: GlideCurve, mode?: GlideMode) =>
-            makeGlide(pattern, g, curve, mode),
+            makeGlide(pitched(pattern, 'glide'), g, curve, mode),
+        kit: (symbols?: readonly string[]) => makeKit(pattern, symbols),
         playhead: (playhead: unknown) => withSettings({ playhead }),
         ribbon: (offset: number, length: number) =>
             withSettings({ ribbon: [offset, length] }),
-        scale: (scale: string) => makeScale(pattern, scale),
+        scale: (scale: string) => makeScale(pitched(pattern, 'scale'), scale),
         slow: (factor: number | string) => makeSlow(pattern, factor),
         struct: (boolPattern: string) => makeStruct(pattern, boolPattern),
         get trans(): Transpose {
-            return transposer(pattern);
+            return transposer(pitched(pattern, 'trans'));
         },
     } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
     const handle = new Proxy(
@@ -757,7 +818,7 @@ function patternHandle<T extends PatternPayload>(
                 if (Object.hasOwn(methods, prop)) {
                     return Reflect.get(methods, prop);
                 }
-                if (isCycleMember(prop)) {
+                if (isCycleMember(prop) || isKitLanes(prop)) {
                     const cycle = cycleOf(pattern) as object;
                     const value: unknown = Reflect.get(cycle, prop, cycle);
                     return typeof value === 'function'
@@ -774,6 +835,7 @@ function patternHandle<T extends PatternPayload>(
             has: (target, prop) =>
                 Object.hasOwn(methods, prop) ||
                 isCycleMember(prop) ||
+                isKitLanes(prop) ||
                 Reflect.has(target, prop),
         },
     ) as Pattern<T>;

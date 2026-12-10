@@ -119,6 +119,9 @@ const PARITY_CASES: Array<{ label: string; input: string }> = [
     { label: 'velocity then degrade', input: "x'2.5?" },
     { label: 'velocity then euclidean', input: "c'4(3,8)" },
     { label: 'decimal velocity', input: "c'3.125" },
+    { label: 'words', input: 'bd sd ch' },
+    { label: 'words that start like notes or x', input: 'cba bd x4 tom1' },
+    { label: 'word with euclidean and velocity', input: "bd'3(3,8)" },
     { label: 'velocity on a slow group, then fast', input: "<c e>'2.5*2" },
     { label: 'marked atom in a marked group', input: "[c'4.5 e]'2.5" },
 ];

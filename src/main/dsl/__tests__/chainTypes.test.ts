@@ -138,3 +138,33 @@ test('a call whose config holds a required param needs that config', async () =>
     expect(await errorsIn(`$midiCC()`)).toHaveLength(1);
     expect(await errorsIn(`$midiCC({ cc: 1 })`)).toEqual([]);
 });
+
+test('a kit types its lanes by symbol', async () => {
+    expect(
+        await errorsIn(
+            patch(
+                `const drums = $('bd sd ch').kit(['bd', 'sd', 'ch'])`,
+                `out: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)`,
+                `out: $perc(drums.k.sd._trig)`,
+                `out: $tr909.snare(drums.fast(2).struct('x x').k.sd)`,
+                `out: $tr909.kick($cycle(drums).k.bd)`,
+                `out: $tr909.kick(drums.cycle({ ribbon: [0, 2] }).k.ch)`,
+                `out: $tr909.kick($('bd').kit().k.ht)`,
+                `out: $tr909.kick($arrange([1, drums], [1, drums.slow(2)]).k.sd)`,
+                `out: $saw(drums[0]).mul(drums)`,
+            ),
+        ),
+    ).toEqual([]);
+    for (const line of [
+        `$('bd').kit(['bd']).k.sd`,
+        `$('bd').kit().k.tom`,
+        `$('c4').k`,
+        `$('bd').kit()[0].k`,
+        `$('bd').kit().scale('c(maj)')`,
+        `$('bd').kit().trans('1')`,
+        `$('bd').kit().glide(0.1)`,
+        `$('bd').kit().kit()`,
+    ]) {
+        expect(await errorsIn(line), line).toHaveLength(1);
+    }
+});
