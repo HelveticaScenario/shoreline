@@ -229,6 +229,14 @@ fn seq_bake_ribbon(
     }
     fill_groove_inputs(&params.playhead, &mut params.groove, &mut params.velocity);
     params.pattern.bake(offset, length);
+    if let Some(msg) = params
+        .lanes
+        .and_then(|lanes| params.pattern.steps_overflow_err(lanes))
+    {
+        let mut err = ModuleParamErrors::default();
+        err.add("pattern".to_string(), msg);
+        return Err(err);
+    }
     if let Some(msg) = params.pattern.stacked_kit_hit_err() {
         let mut err = ModuleParamErrors::default();
         err.add("pattern".to_string(), msg);
