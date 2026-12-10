@@ -5,6 +5,7 @@ import { codeStyleFromPrettier } from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
+import { useGridSteps } from './app/hooks/useGridSteps';
 import { useEditorBuffers } from './app/hooks/useEditorBuffers';
 import { type EngineFrame, useEngineFrames } from './app/hooks/useEngineFrames';
 import { useFileActions } from './app/hooks/useFileActions';
@@ -159,6 +160,7 @@ function App() {
     const recording = useRecording();
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
+    useGridSteps(patchUi);
     const revealInPerformance = usePerformanceWindow({
         activeBufferId,
         bindBuffer: controls.bindBuffer,

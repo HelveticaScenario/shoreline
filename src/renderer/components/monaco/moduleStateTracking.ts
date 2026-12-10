@@ -26,7 +26,11 @@
 
 import type { editor } from 'monaco-editor';
 import { isSameSpan, type SourceSpan } from '@shoreline/lang';
-import { createModelRanges, type ModelRanges } from '../../app/modelAnchors';
+import {
+    createModelRanges,
+    type ModelRanges,
+    Stickiness,
+} from '../../app/modelAnchors';
 import type { DSLExecuteResult } from '../../../shared/ipcTypes';
 import { spanLocator } from './interpolationMapping';
 import { rangeOfSpan } from './positions';
@@ -88,6 +92,12 @@ interface ParamCache {
     source: string;
     /** One range per entry of `all_spans`, following the user's edits. */
     anchors?: ModelRanges;
+    /**
+     * The argument's literal, following the user's edits. A source that
+     * changes while the argument span stays (a grid writing a `$grid`'s
+     * steps) is anchored from where the literal is now.
+     */
+    literal?: ModelRanges;
     /** The entry of `all_spans` each span is, by its start and end. */
     indexOfSpan: Map<string, number>;
 }
@@ -193,6 +203,7 @@ export function startModuleStatePolling({
                 if (!(cachedModuleId in states)) {
                     for (const paramCache of moduleCache.values()) {
                         paramCache.anchors?.clear();
+                        paramCache.literal?.clear();
                     }
                     globalCache.delete(cachedModuleId);
                 }
@@ -226,16 +237,24 @@ export function startModuleStatePolling({
                         continue;
                     }
 
-                    let paramCache = moduleCache.get(paramName);
+                    let paramCache: ParamCache | undefined =
+                        moduleCache.get(paramName);
                     if (
                         !paramCache ||
                         !isSameSpan(paramCache.argumentSpan, argumentSpan) ||
                         paramCache.source !== source
                     ) {
                         paramCache?.anchors?.clear();
+                        const moved =
+                            paramCache &&
+                            !isSameSpan(paramCache.argumentSpan, argumentSpan);
+                        if (moved) {
+                            paramCache?.literal?.clear();
+                        }
                         paramCache = {
                             argumentSpan,
                             indexOfSpan: new Map(),
+                            literal: moved ? undefined : paramCache?.literal,
                             source,
                         };
                         moduleCache.set(paramName, paramCache);
@@ -245,8 +264,23 @@ export function startModuleStatePolling({
                     // section that has not started playing) is anchored too:
                     // the offsets match the document only until it is edited.
                     if (!paramCache.anchors && allSpans?.length) {
+                        paramCache.literal ??= createModelRanges(
+                            model,
+                            [rangeOfSpan(model, argumentSpan)],
+                            Stickiness.AlwaysGrows,
+                        );
+                        const literalRange = paramCache.literal.getRange(0);
                         const locate = spanLocator(
-                            argumentSpan,
+                            literalRange
+                                ? {
+                                      end: model.getOffsetAt(
+                                          literalRange.getEndPosition(),
+                                      ),
+                                      start: model.getOffsetAt(
+                                          literalRange.getStartPosition(),
+                                      ),
+                                  }
+                                : argumentSpan,
                             source,
                             interpolationResolutions?.[
                                 `${argumentSpan.start}:${argumentSpan.end}`

@@ -30,6 +30,9 @@ import {
 
 type CodeEditor = editor.IStandaloneCodeEditor;
 
+/** The module id of a `$grid`, which plays through a `$cycle` of that id. */
+const GRID_ID = /^\$grid-\d+$/;
+
 /** What the editor and control panel show of the running patch. */
 export interface RunningPatchUi {
     scopeViews: ScopeView[];
@@ -38,8 +41,10 @@ export interface RunningPatchUi {
     scopeDecorations: ModelRanges | null;
     sliderDefs: SliderDefinition[];
     buttonDefs: ButtonDefinition[];
-    /** Anchors on the patch's control calls. */
+    /** Anchors on the patch's control calls, its `$grid`s' included. */
     controlAnchors: ControlAnchors | null;
+    /** The module ids of the patch's `$grid`s. */
+    gridIds: string[];
     /** The patch's `$v.preview` panels. */
     videoPreviews: VideoPreviewAnchors;
     /** Stable id of the buffer the patch was evaluated from. */
@@ -61,6 +66,7 @@ export interface PatchUi extends RunningPatchUi {
 export const NO_PATCH_UI: RunningPatchUi = {
     buttonDefs: [],
     controlAnchors: null,
+    gridIds: [],
     scopeDecorations: null,
     scopeViews: [],
     sliderDefs: [],
@@ -224,6 +230,9 @@ export function buildPatchUi(
     const vuOutputs = (result.appliedPatch?.vuMeters ?? []) as VuMeterDef[];
     const sliderDefs = result.sliders ?? [];
     const buttonDefs = result.buttons ?? [];
+    const gridIds = Object.keys(result.sourceLocationMap ?? {}).filter((id) =>
+        GRID_ID.test(id),
+    );
     return {
         ...buildScopes(result, editorInstance, file),
         buttonDefs,
@@ -239,8 +248,14 @@ export function buildPatchUi(
                       moduleId: b.moduleId,
                       sourceLocation: b.sourceLocation,
                   })),
+                  ...gridIds.map((moduleId) => ({
+                      fnName: '$grid',
+                      moduleId,
+                      sourceLocation: result.sourceLocationMap?.[moduleId],
+                  })),
               ])
             : null,
+        gridIds,
         eqPanels: eqController.stage(result, editorInstance),
         interpolationResolutions: result.interpolationResolutions,
         keyframesPanels: keyframesController.stage(result, editorInstance),
