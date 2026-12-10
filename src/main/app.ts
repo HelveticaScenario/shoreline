@@ -122,6 +122,8 @@ import * as path from 'path';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
+import { GridSession } from './grid/session';
+import { installTestSurface } from './grid/testSurface';
 import { z } from 'zod';
 
 // Enable Node's source-map support so production stack traces (panics, errors)
@@ -1105,6 +1107,7 @@ function submitPatchUpdate(
             return { errors, moduleIdRemap, updateId, video: placedVideo };
         }
         appliedPatch.record(patch, sourceId ?? null, updateId);
+        gridSession.patchApplied(patch);
 
         // Another update applied while this one was sent: it, not the
         // baseline used above, is what this update replaces. This update's
@@ -1141,6 +1144,28 @@ const syxVoiceNames = createSyxVoiceNames(
 );
 
 const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
+
+function sendToRenderer(channel: string, ...args: unknown[]): void {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, ...args);
+    }
+}
+
+const gridSession = new GridSession({
+    sendSelected: (moduleId) =>
+        sendToRenderer(IPC_CHANNELS.GRID_SELECTED, moduleId),
+    sendSteps: (moduleId, text) =>
+        sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, text),
+    setModuleParam: (moduleId, moduleType, params) =>
+        patchRuns.change(() =>
+            synth.setModuleParam(moduleId, moduleType, params),
+        ),
+});
+installTestSurface(gridSession);
+
+registerIPCHandler('GRID_REVERTED', (moduleId, text) =>
+    gridSession.reverted(moduleId, text),
+);
 
 /** Runs a compiled patch and gives it to the engine. */
 function runPatch(
@@ -1347,6 +1372,7 @@ registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
     synth.stop();
     appliedPatch.clear();
+    gridSession.clear();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1429,6 +1455,7 @@ registerIPCHandler(
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
             appliedPatch.clear();
+            gridSession.clear();
             cvSent.values.clear();
         }
         const state = synth.getCurrentAudioState();

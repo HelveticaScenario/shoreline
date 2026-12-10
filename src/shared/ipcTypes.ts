@@ -497,6 +497,11 @@ export const IPC_CHANNELS = {
     UPDATE_DOWNLOADED: 'modular:update:downloaded',
     UPDATE_ERROR: 'modular:update:error',
 
+    // Grid controllers
+    GRID_STEPS: 'modular:grid:steps',
+    GRID_SELECTED: 'modular:grid:selected',
+    GRID_REVERTED: 'modular:grid:reverted',
+
     // Release notes
     RELEASE_NOTES_WHATS_NEW: 'modular:release-notes:whats-new',
     RELEASE_NOTES_GET_ALL: 'modular:release-notes:get-all',
@@ -717,6 +722,14 @@ export interface IPCHandlers {
     [IPC_CHANNELS.UPDATE_INSTALL]: () => void;
     // Update operations (push from main to renderer)
     [IPC_CHANNELS.UPDATE_AVAILABLE]: (info: UpdateAvailableInfo) => void;
+
+    // Grid controllers
+    /** The steps string the grid wrote into a `$grid`, for the editor to write. */
+    [IPC_CHANNELS.GRID_STEPS]: (moduleId: string, text: string) => void;
+    /** The `$grid` the grid controls. */
+    [IPC_CHANNELS.GRID_SELECTED]: (moduleId: string | null) => void;
+    /** An editor undo changed a `$grid`'s steps string to `text`. */
+    [IPC_CHANNELS.GRID_REVERTED]: (moduleId: string, text: string) => void;
     [IPC_CHANNELS.UPDATE_DOWNLOADING]: () => void;
     [IPC_CHANNELS.UPDATE_PREPARING]: () => void;
     [IPC_CHANNELS.UPDATE_DOWNLOADED]: () => void;
