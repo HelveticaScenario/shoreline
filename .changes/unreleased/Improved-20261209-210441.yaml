@@ -1,3 +1,3 @@
 kind: Improved
-body: Rename (F2) goes ahead whenever the new name can be written there, even if another name already uses it, so renaming `seq` to `drums` also fixes lines that already read `drums`. It still refuses a new name that isn't one word, and names a track cannot have.
+body: Rename (F2) is now a lot more lenient.
 time: 2026-12-09T21:04:41.455991939Z
