@@ -459,6 +459,7 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
                     chords: $saw(seq := $`<c3:M7 a2:m7 d3:m9 g2:7^1>`)
                       .lpf('c5', 1)
                       .amp($adsr(seq))
+                      .track({ gain: 4 })
                 "#,
             }],
         },

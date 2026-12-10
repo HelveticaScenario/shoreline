@@ -30,6 +30,7 @@ mod stream_resolve;
 mod streams;
 mod tap;
 mod trace;
+mod track_gates;
 mod validation;
 #[cfg(target_os = "windows")]
 mod wasapi_devices;
@@ -145,6 +146,10 @@ pub fn cpu_supports_build() -> bool {
         true
     }
 }
+
+/// The MIDI device name notes played on the computer keyboard arrive from.
+#[napi]
+pub const KEYBOARD_MIDI_DEVICE: &str = midi::KEYBOARD_DEVICE;
 
 /// Number of video tap slots the engine publishes.
 #[napi]
@@ -1197,29 +1202,13 @@ impl Synthesizer {
     /// `update_id` tags any deferred closes so they only take effect once this
     /// update is applied on the audio thread (see `MidiInputManager`).
     fn sync_midi_devices_from_patch(&self, patch: &PatchGraph, update_id: u64) {
-        use std::collections::HashSet;
-
-        let mut devices: HashSet<String> = HashSet::new();
-        // A MIDI module with no device param receives from all devices, so its
-        // presence means every currently open device must stay open.
-        let mut wants_all_devices = false;
-
-        for module in &patch.modules {
-            // Check if this is a MIDI module type
-            match module.module_type.as_str() {
-                "$midiCV" | "$midiCC" => {
-                    // Extract device param from params JSON
-                    match module.params.get("device").and_then(|v| v.as_str()) {
-                        Some(device) if !device.is_empty() => {
-                            devices.insert(device.to_string());
-                        }
-                        _ => wants_all_devices = true,
-                    }
-                }
-                _ => {}
-            }
-        }
-
+        let (devices, wants_all_devices) =
+            midi::wanted_devices(patch.modules.iter().map(|module| {
+                (
+                    module.module_type.as_str(),
+                    module.params.get("device").and_then(|v| v.as_str()),
+                )
+            }));
         self.midi_manager
             .sync_devices(&devices, wants_all_devices, update_id);
     }
@@ -1548,12 +1537,27 @@ impl Synthesizer {
         }
     }
 
-    /// Attempt to reconnect to any MIDI devices that were configured but disconnected.
-    /// Call this periodically if you want hot-plug support.
-    /// Note: MIDI messages are polled automatically in the audio thread.
+    /// Open MIDI inputs the patch wants that aren't open: the devices it
+    /// names, or every input while a MIDI module names none (except on
+    /// Windows). Call it periodically to pick up controllers as they are
+    /// plugged in.
     #[napi]
     pub fn try_reconnect_midi(&self) {
         self.midi_manager.try_reconnect();
+    }
+
+    /// Play a note on the computer keyboard device; velocity 0 ends it.
+    #[napi]
+    pub fn send_keyboard_note(&self, note: u32, velocity: u32) -> Result<()> {
+        if note > 127 || velocity > 127 {
+            return Err(napi::Error::from_reason(format!(
+                "Invalid keyboard note: {note} at velocity {velocity}"
+            )));
+        }
+        let status = if velocity > 0 { 0x90 } else { 0x80 };
+        self.midi_manager
+            .push_keyboard(&[status, note as u8, velocity as u8]);
+        Ok(())
     }
 
     /// Close any MIDI devices whose deferred disconnect is now safe (their patch

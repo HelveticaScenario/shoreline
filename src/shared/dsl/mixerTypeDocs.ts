@@ -22,7 +22,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
                 "A send-return bus, from `$bus()`: what other tracks send to by its track's name. " +
                 'It is not a signal: its track plays the mix of everything sent to it, through the function given to `$bus`.',
             examples: [
-                'verb: $bus((mix) => mix.plate())\nlead: $saw($`c3 e3 g3`).track({ sends: [verb] })',
+                'verb: $bus((mix) => mix.plate())\nlead: $saw($`c3 e3 g3`).track({ gain: 4.5, sends: [verb] })',
             ],
             name: 'Bus',
             seeAlso: ['BusTap', 'BusTrackOptions', 'Send', 'Track labels'],

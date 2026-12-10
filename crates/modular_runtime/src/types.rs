@@ -3215,6 +3215,12 @@ pub struct SignalParamSchema {
     /// `PairSignal`).
     #[serde(default)]
     pub reads_sides: bool,
+    /// The param whose source module's `_gate` this gate input takes when a
+    /// patch leaves it unset (`#[input(…, gate_from = param)]`). The DSL
+    /// patches it only when every lane of that param comes from a module
+    /// with a gate output named `gate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_from: Option<String>,
 }
 
 /// The kind of voltage a signal input reads, named in `#[input(type = …)]`.
@@ -3573,8 +3579,8 @@ pub struct ModuleSpec {
     /// When true, this module never inherits a predecessor's runtime state on
     /// a patch swap — it starts from its own params, even if a remap pairs it
     /// with an outgoing module. Set on modules whose state must track the new
-    /// patch's params exactly at the swap sample (e.g. the per-out mute gate
-    /// slew, where a carried-over open gate would leak audio while closing).
+    /// patch's params exactly at the swap sample (e.g. a track's mute
+    /// `$signal`, which would otherwise glide and switch its gate late).
     pub skip_state_transfer: Option<bool>,
     // #[serde(default)]
     pub params: serde_json::Value,
@@ -3982,6 +3988,11 @@ pub enum Message {
     MidiPolyPressure(MidiPolyPressure),
     /// MIDI panic - all notes off
     MidiPanic,
+    /// A queued patch update closes this track gate after this many more
+    /// samples of the playing patch, so it fades out to land shut on the
+    /// swap; `None` when that update no longer closes it. Sent by the engine
+    /// to that gate alone, never broadcast.
+    CloseGate(Option<u32>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -3995,6 +4006,7 @@ pub enum MessageTag {
     MidiChannelPressure,
     MidiPolyPressure,
     MidiPanic,
+    CloseGate,
 }
 
 impl Message {
@@ -4010,6 +4022,7 @@ impl Message {
             Self::MidiChannelPressure(..) => MessageTag::MidiChannelPressure,
             Self::MidiPolyPressure(..) => MessageTag::MidiPolyPressure,
             Self::MidiPanic => MessageTag::MidiPanic,
+            Self::CloseGate(..) => MessageTag::CloseGate,
         }
     }
 }

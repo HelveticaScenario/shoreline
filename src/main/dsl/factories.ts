@@ -14,6 +14,7 @@ import {
     type OutputClass,
 } from '../../shared/dsl/outputResolutionRule';
 import './chainMethods';
+import { sourceGates } from './gateFrom';
 import { ModuleTree, moduleTree } from './moduleTree';
 import { outputName } from './outputNames';
 import { markRoot, resolvableOutputs } from './outputResolution';
@@ -360,6 +361,9 @@ export class DSLContext {
         const signalParamNames = new Set(
             [...signalParams.flat, ...signalParams.nested].map((p) => p.name),
         );
+        const gateParams = (schema.signalParams ?? []).flatMap(
+            ({ name, gateFrom }) => (gateFrom ? [{ name, gateFrom }] : []),
+        );
 
         return (...args: any[]): ModuleReturn => {
             const sourceLocation = captureSourceLocation();
@@ -406,6 +410,14 @@ export class DSLContext {
                 }
             }
 
+            // A gate the patch leaves out follows its source's `_gate`; one
+            // it sets to `undefined` stays unpatched.
+            const unsetGates = new Set(
+                gateParams
+                    .filter(({ name }) => !Object.hasOwn(params, name))
+                    .map(({ name }) => name),
+            );
+
             for (const { inputClass, name } of signalParams.flat) {
                 params[name] = this.signalParam(
                     params[name],
@@ -413,6 +425,14 @@ export class DSLContext {
                     name,
                     sourceLocation,
                 );
+            }
+            for (const { gateFrom, name } of gateParams) {
+                if (unsetGates.has(name)) {
+                    const gates = sourceGates(this.builder, params[gateFrom]);
+                    if (gates) {
+                        params[name] = gates;
+                    }
+                }
             }
             for (const { mapper, name } of signalParams.nested) {
                 if (params[name] !== undefined) {

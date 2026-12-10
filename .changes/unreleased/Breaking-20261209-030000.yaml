@@ -1,0 +1,11 @@
+kind: Breaking
+body: |-
+    `$inversion` with its notes from `$midiCV` or a pattern, and `$quantizer` with its `scale` from one, now use only the held notes. Pass `gate: undefined` to use every note:
+
+    ```js
+    // before
+    $quantizer(lfo, midi)
+    // after, same sound
+    $quantizer(lfo, midi, { gate: undefined })
+    ```
+time: 2026-12-09T03:00:00.000000000Z

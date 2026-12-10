@@ -168,11 +168,14 @@ export declare class Synthesizer {
   /** Connect to a MIDI input port by name (for manual/backward-compatible use) */
   setMidiInput(portName?: string | undefined | null): void
   /**
-   * Attempt to reconnect to any MIDI devices that were configured but disconnected.
-   * Call this periodically if you want hot-plug support.
-   * Note: MIDI messages are polled automatically in the audio thread.
+   * Open MIDI inputs the patch wants that aren't open: the devices it
+   * names, or every input while a MIDI module names none (except on
+   * Windows). Call it periodically to pick up controllers as they are
+   * plugged in.
    */
   tryReconnectMidi(): void
+  /** Play a note on the computer keyboard device; velocity 0 ends it. */
+  sendKeyboardNote(note: number, velocity: number): void
   /**
    * Close any MIDI devices whose deferred disconnect is now safe (their patch
    * update has been applied on the audio thread). Called periodically from the
@@ -430,6 +433,9 @@ export interface HostInfo {
   /** Human-readable host name */
   name: string
 }
+
+/** The MIDI device name notes played on the computer keyboard arrive from. */
+export const KEYBOARD_MIDI_DEVICE: string
 
 /** Voices a piano roll records. */
 export const MAX_PIANOROLL_LANES: number
@@ -898,8 +904,8 @@ export interface ModuleSpec {
    * When true, this module never inherits a predecessor's runtime state on
    * a patch swap — it starts from its own params, even if a remap pairs it
    * with an outgoing module. Set on modules whose state must track the new
-   * patch's params exactly at the swap sample (e.g. the per-out mute gate
-   * slew, where a carried-over open gate would leak audio while closing).
+   * patch's params exactly at the swap sample (e.g. a track's mute
+   * `$signal`, which would otherwise glide and switch its gate late).
    */
   skipStateTransfer?: boolean
   params: any
@@ -1195,6 +1201,13 @@ export interface SignalParamSchema {
    * `PairSignal`).
    */
   readsSides: boolean
+  /**
+   * The param whose source module's `_gate` this gate input takes when a
+   * patch leaves it unset (`#[input(…, gate_from = param)]`). The DSL
+   * patches it only when every lane of that param comes from a module
+   * with a gate output named `gate`.
+   */
+  gateFrom?: string
 }
 
 /** How a module's lanes carry stereo, from `#[module(stereo = …)]`. */

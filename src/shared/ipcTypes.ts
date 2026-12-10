@@ -427,7 +427,7 @@ export const IPC_CHANNELS = {
     // MIDI device operations
     MIDI_GET_INPUT: 'modular:midi:get-input',
     MIDI_SET_INPUT: 'modular:midi:set-input',
-    MIDI_TRY_RECONNECT: 'modular:midi:try-reconnect',
+    MIDI_KEYBOARD_NOTE: 'modular:midi:keyboard-note',
 
     // Filesystem operations
     FS_SELECT_WORKSPACE: 'modular:fs:select-workspace',
@@ -605,7 +605,7 @@ export interface IPCHandlers {
     // MIDI device operations
     [IPC_CHANNELS.MIDI_GET_INPUT]: typeof Synthesizer.prototype.getMidiInputName;
     [IPC_CHANNELS.MIDI_SET_INPUT]: typeof Synthesizer.prototype.setMidiInput;
-    [IPC_CHANNELS.MIDI_TRY_RECONNECT]: typeof Synthesizer.prototype.tryReconnectMidi;
+    [IPC_CHANNELS.MIDI_KEYBOARD_NOTE]: typeof Synthesizer.prototype.sendKeyboardNote;
 
     // Filesystem operations (IPC automatically promisifies all handlers)
     [IPC_CHANNELS.FS_SELECT_WORKSPACE]: () => WorkspaceFolder | null;

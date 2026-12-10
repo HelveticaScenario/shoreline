@@ -145,7 +145,7 @@ export const GLOBALS: FunctionDoc[] = [
                           title: '2 × 2 × 2 = 8 voices',
                       }
                     : {
-                          code: "tone: $sine($g1(['c3', 'e3', 'g3']), {\n  phaseOffset: $g2([0, 0.25]),\n})",
+                          code: "tone: $sine($g1(['c3', 'e3', 'g3']), {\n  phaseOffset: $g2([0, 0.25]),\n}).track({ gain: 4.5 })",
                           title: '3 pitches × 2 phases = 6 voices',
                       },
             ],
@@ -590,7 +590,7 @@ export const GLOBALS: FunctionDoc[] = [
                 'A send-return bus: the mix, as one stereo lane, of every signal sent to it through the `sends` option of `.track()`. Label it to hear it: a track whose value is a bus, written `$bus(…)` or given by a const or function that always gives one, is the bus, its name is what `sends` takes, and the function given to `$bus` processes the mix it plays.',
             examples: [
                 {
-                    code: "fx: $bus((mix) => mix.plate())\ntone: $saw('a').track({ sends: [fx, 3] })\nbass: $sine('a2').track({ sends: fx })",
+                    code: "fx: $bus((mix) => mix.plate())\ntone: $saw('a').track({ gain: 4, sends: [fx, 3] })\nbass: $sine('a2').track({ sends: fx })",
                     title: 'A shared plate',
                 },
                 {
