@@ -305,3 +305,21 @@ fn buffer_refs_of_different_lengths_pair_with_their_own_length() {
     assert_eq!(found["dr-1"], "dr-a");
     assert_eq!(found["dr-2"], "dr-b");
 }
+
+#[test]
+fn the_first_copy_of_a_duplicated_module_keeps_its_state() {
+    // Both copies match the playing module equally well; one carries it over.
+    let current = graph(vec![
+        ("$sine-1", "$sine", json!({ "freq": 0.75 })),
+        ("$sine-2", "$sine", json!({ "freq": -3.0 })),
+    ]);
+    let desired = graph(vec![
+        ("$sine-1", "$sine", json!({ "freq": 0.75 })),
+        ("$sine-2", "$sine", json!({ "freq": 0.75 })),
+        ("$sine-3", "$sine", json!({ "freq": -3.0 })),
+    ]);
+    assert_eq!(
+        remap(&desired, &current, options(0.65, 0.05)),
+        pairs(&[("$sine-2", "$sine-3")])
+    );
+}

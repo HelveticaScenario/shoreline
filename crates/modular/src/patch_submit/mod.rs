@@ -3,7 +3,6 @@
 //! its video taps on their slots, and decides whether it restarts the
 //! transport. Everything here runs on the main thread.
 
-mod hungarian;
 mod similarity;
 mod tap_slots;
 

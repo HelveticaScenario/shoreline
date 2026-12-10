@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use modular_core::types::{ModuleSpec, PatchGraph};
 use serde_json::Value;
 
-use super::hungarian::hungarian;
+use pathfinding::prelude::{Matrix, kuhn_munkres};
 
 /// Module ids the engine owns, which always pair with themselves.
 const RESERVED_MODULE_IDS: [&str; 4] =
@@ -438,23 +438,25 @@ pub(crate) fn reconcile(
         let m = desired_list.len();
         let n = current_list.len();
 
-        // Square cost matrix with one dummy column per desired module ("no
-        // match") and dummy rows that let real columns go unused. Dummies cost
+        // Square weight matrix with one dummy column per desired module ("no
+        // match") and dummy rows that let real columns go unused. Dummies weigh
         // the threshold, never zero, so dummy rows cannot steal real columns.
+        // Weights are scores in steps of 1e-9, since the assignment needs
+        // integers.
+        let weight = |score: f64| (score * 1e9).round() as i64;
         let size = n + m;
-        let threshold_cost = 1.0 - match_threshold;
-        let mut cost = vec![vec![threshold_cost; size]; size];
+        let mut weights = Matrix::new(size, size, weight(match_threshold));
         let mut scores = vec![vec![0.0; n]; m];
         for i in 0..m {
             for j in 0..n {
                 let score =
                     module_similarity(desired_list[i], current_list[j], &desired_ctx, &current_ctx);
                 scores[i][j] = score;
-                cost[i][j] = 1.0 - score;
+                weights[(i, j)] = weight(score);
             }
         }
 
-        let assignment = hungarian(&cost);
+        let (_, assignment) = kuhn_munkres(&weights);
 
         for i in 0..m {
             let col = assignment[i];
