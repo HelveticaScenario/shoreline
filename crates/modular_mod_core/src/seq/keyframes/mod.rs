@@ -125,13 +125,10 @@ const KEYFRAMES_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Four-bar riser into the drop",
             code: r#"
-            const rise = {
-              playhead: $clock._playhead.mul(0.25),
-              wrap: false,
-            }
+            const playhead = $clock.div(4)
             riser: $noise('white')
-              .bpf($keyframes(['c5', 'c9'], rise), 3)
-              .amp($keyframes([0, 5], rise))
+              .bpf($keyframes(['c5', 'c9'], { playhead }), 3)
+              .amp($keyframes([0, 5], { playhead }))
         "#,
         },
     ],

@@ -82,13 +82,10 @@ const SD909_DOCS: ModuleDocs = ModuleDocs {
         DocExample {
             title: "Build-up roll",
             code: r#"
-                const rise = {
-                  playhead: $clock._playhead.mul(0.25),
-                  wrap: false,
-                }
+                const playhead = $clock.div(4)
                 snare: $tr909.snare($`<c*4 c*8 c*16 c*32>`, {
-                  accent: $keyframes([0, 5], rise),
-                  freq: $keyframes(['150hz', '300hz'], rise),
+                  accent: $keyframes([0, 5], { playhead }),
+                  freq: $keyframes(['150hz', '300hz'], { playhead }),
                   tone: 1,
                   restart: true,
                 })

@@ -80,26 +80,22 @@ patch.
 
 A build-up is several parts rising together into the drop. `$keyframes` plays
 its curve once a bar, but give it the clock's playhead scaled down and it
-plays across several: `$clock._playhead.mul(0.25)` stretches it over four
-bars. `wrap: false` keeps it from curving back down, so everything cuts out
-together on the fifth bar.
+plays across several: `$clock.div(4)` stretches it over four
+bars.
 
 ```js
 $setTempo(126)
-const rise = {
-  playhead: $clock._playhead.mul(0.25),
-  wrap: false,
-}
+const playhead = $clock.div(4)
 kick: $tr909.kick($`c*4`, { freq: '50hz', decay: 2.5 })
 snare: $tr909.snare($`<c*4 c*8 c*16 c*32>`, {
-  accent: $keyframes([0, 5], rise),
-  freq: $keyframes(['150hz', '300hz'], rise),
+  accent: $keyframes([0, 5], { playhead }),
+  freq: $keyframes(['150hz', '300hz'], { playhead }),
   tone: 1,
   restart: true,
 })
 riser: $noise('white')
-  .bpf($keyframes(['c5', 'c9'], rise), 3)
-  .amp($keyframes([0, 5], rise))
+  .bpf($keyframes(['c5', 'c9'], { playhead }), 3)
+  .amp($keyframes([0, 5], { playhead }))
 chord: $saw('c3:m9').lpf('c5').comp({
   sidechain: kick,
   threshold: 0.5,
@@ -115,4 +111,4 @@ speed every bar while its accent and pitch climb with the riser. The riser is
 noise through a band-pass filter sweeping up as it gets louder. The chord
 ducks under the kick by its track name, which "Tracks are names" in The
 Shoreline language explains, so the whole build pumps. For an eight-bar build,
-scale the playhead by `0.125` instead.
+divide the playhead by `8` instead.
