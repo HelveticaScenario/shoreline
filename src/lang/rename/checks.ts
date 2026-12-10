@@ -1,4 +1,5 @@
-import { isIdentifier, type ShorelineNode, type SourceSpan } from '../ast';
+import { isIdentifier } from '../ast';
+import { declaredTypes } from '../nodeQueries';
 import type { ParseResult } from '../parser';
 import { buildScopes } from '../scope';
 import { isGeneratedName } from '../spanEmitter';
@@ -19,28 +20,26 @@ export interface PatchRename {
     edited: EditedText;
 }
 
-/** Whether a rename changes one of `names`. */
-function renames(
-    { edited: { edits } }: PatchRename,
-    names: Iterable<SourceSpan>,
-): boolean {
-    const starts = new Set(Array.from(names, ({ start }) => start));
-    return edits.some(({ start }) => starts.has(start));
-}
-
-/** Whether a rename changes a name the patch declares, not just a member's. */
+/**
+ * Whether a rename gives the new name to a value or a type the patch declares.
+ * A shorthand property that becomes `key: value` keeps its value's name.
+ */
 function renamesDeclared(
     { parsed }: CheckedPatch,
-    rename: PatchRename,
+    { edited: { edits }, newName }: PatchRename,
 ): boolean {
     const scopes = buildScopes(parsed.program);
-    const declared: ShorelineNode[] = [];
+    const declared = new Set(
+        declaredTypes(parsed.program).map(({ start }) => start),
+    );
     walkAst(parsed.program, (node) => {
         if (isIdentifier(node) && scopes.resolve(node)) {
-            declared.push(node);
+            declared.add(node.start);
         }
     });
-    return renames(rename, declared);
+    return edits.some(
+        ({ start, text }) => text === newName && declared.has(start),
+    );
 }
 
 /** Why the new name of a rename cannot be written where the rename puts it. */
@@ -52,12 +51,10 @@ export function renameProblem(
     if (isGeneratedName(newName)) {
         return `${newName} cannot be used here: Shoreline keeps names that start this way for itself`;
     }
-    if (
-        renames(
-            rename,
-            patch.validation.validTracks.map(({ name }) => name),
-        )
-    ) {
+    const trackNames = new Set(
+        patch.validation.validTracks.map(({ name }) => name.start),
+    );
+    if (edited.edits.some(({ start }) => trackNames.has(start))) {
         const error = trackNameError(newName);
         if (error !== null) {
             return error;

@@ -26,6 +26,18 @@ renames('a type', [
 
 renames('a member', [
     [
+        'to a keyword, beside a shorthand that reads it',
+        'const o = { g|: 1 }\nconst { g } = o\n$saw(g)',
+        'default',
+        'const o = { default: 1 }\nconst { default: g } = o\n$saw(g)',
+    ],
+    [
+        'to a keyword, from a shorthand',
+        'const g = 1\nconst o = { g }\n$saw(o.g|)',
+        'default',
+        'const g = 1\nconst o = { default: g }\n$saw(o.default)',
+    ],
+    [
         'that is private',
         'class A { #p| = 1; m() { return this.#p } }',
         '#q',

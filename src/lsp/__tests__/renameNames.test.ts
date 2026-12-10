@@ -166,6 +166,12 @@ test.each([
     },
 );
 
+test('to a name that is taken, which leaves its error to show', async () => {
+    expect(await renamed('const x| = 1\nconst y = 2', 'y')).toBe(
+        'const y = 1\nconst y = 2',
+    );
+});
+
 const NOT_A_NAME =
     'is not a name. A name is one word that does not start with a digit';
 const OWN_WORD = "cannot be used here: it is a word of JavaScript's own";
@@ -183,6 +189,19 @@ refusesRename('what is not a name', [
         `a b ${NOT_A_NAME}`,
     ],
     ['a keyword', 'const x| = 1', 'class', `class ${OWN_WORD}`],
+    ['a keyword, for a type', 'type A| = 1', 'class', `class ${OWN_WORD}`],
+    [
+        'a keyword, for an interface',
+        'interface A| { n: 1 }',
+        'true',
+        `true ${OWN_WORD}`,
+    ],
+    [
+        'a keyword, for a type parameter',
+        'const f = <T|>(x: T) => x',
+        'null',
+        `null ${OWN_WORD}`,
+    ],
     ['let', 'const x| = 1', 'let', `let ${OWN_WORD}`],
     ['eval', 'const x| = 1', 'eval', `eval ${OWN_WORD}`],
     [
