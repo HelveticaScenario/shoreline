@@ -1,3 +1,0 @@
-kind: New
-body: 'Write `x` for a step whose pitch doesn''t matter, such as a drum hit: `` $tr808.kick($`x ~ x ~`) ``. It plays as `0`.'
-time: 2026-12-09T21:32:05.904774883Z
