@@ -28,11 +28,54 @@ Here a button stands in for a pattern's gate, so you play the note by hand:
 lead: $sine('c4').amp($adsr($btn('Play')))
 ```
 
-## Scopes
+## MIDI keyboards
 
-Add `.scope()` to a signal and an oscilloscope appears beside that line in
-the editor, so you can watch what the signal is doing:
+`$midiCV` turns the notes you play on a MIDI keyboard into pitch and a gate,
+plus `_velocity`, `_aftertouch`, `_pitchWheel` and `_modWheel`, each from 0 to
+5 (the pitch wheel from -5 to 5). It hears every connected device unless you
+name one with `device`. Give it `lanes` to play chords, one voice per lane:
 
 ```js
-lfo: $sine('2hz').scope()
+keys: $saw(midi := $midiCV({ lanes: 4 }))
+  .lpf(midi._velocity.range('c4', 'c7'), 1)
+  .amp($adsr(midi))
+  .track({ gain: 4.5 })
+```
+
+## MIDI knobs and faders
+
+`$midiCC` follows one controller number on a knob, fader or wheel, from 0 at
+its minimum to 5 at its maximum:
+
+```js
+const wheel = $midiCC({ cc: 1 })
+bass: $saw('c2').lpf(wheel.range('c3', 'c7'), 2)
+```
+
+## Computer keyboard
+
+No MIDI keyboard to hand? Click the keyboard button in the top bar, or run
+**Toggle Computer Keyboard MIDI** from the command palette, and your computer
+keyboard plays `$midiCV` as the `Computer Keyboard` device.
+
+| Keys   | Does                                          |
+| ------ | --------------------------------------------- |
+| Z to / | the lower octave, black keys on the row above |
+| Q to ] | the octave above, black keys on the digit row |
+| ← →    | shift down or up an octave                    |
+| Esc    | stop playing the computer keyboard            |
+
+Shortcuts that use Ctrl, Alt, Cmd or Shift keep working while it is on.
+
+## Audio and CV in
+
+Choose an **Input Device** in the Audio settings and its channels come into the
+patch. `$inputMono` has one lane per channel and `$input` pairs them into
+stereo lanes. A full-scale input reads as ±5 V, so a DC-coupled interface
+brings CV from a modular rack straight in:
+
+```js
+const cv = $inputMono[0]
+bass: $saw($`c2 eb2 g1`).lpf(cv.range('c3', 'c7', -5, 5), 2)
+vocal: $input.lpf('c6')
 ```

@@ -20,6 +20,9 @@ const stubLoadMediaAudio: NonNullable<DSLExecutionOptions['loadMediaAudio']> = (
     path,
 ) => ({ ...loadWav(`media:${path}`), bitDepth: 32 });
 
+const stubLoadDrawing: NonNullable<DSLExecutionOptions['loadDrawing']> = (
+    path,
+) => ({ mtime: 0, path });
 /** Reads the bundled `.syx` files, which is all examples play. */
 const loadBuiltinSyx: NonNullable<DSLExecutionOptions['loadSyx']> = (path) =>
     parseSyx(readFileSync(join(__dirname, '../../../../assets', path)));
@@ -27,6 +30,7 @@ const loadBuiltinSyx: NonNullable<DSLExecutionOptions['loadSyx']> = (path) =>
 const EXECUTION_OPTIONS: DSLExecutionOptions = {
     loadSyx: loadBuiltinSyx,
     loadMediaAudio: stubLoadMediaAudio,
+    loadDrawing: stubLoadDrawing,
     sampleRate: 48_000,
     workspaceRoot: '/workspace',
     loadWav,

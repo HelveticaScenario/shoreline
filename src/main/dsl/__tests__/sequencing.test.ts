@@ -318,13 +318,14 @@ describe('sequencing', () => {
         ).toBe(1);
     });
 
-    test('$cycle($("x")) is rejected — x is struct-only', () => {
-        expect(() => execPatch('out: $cycle($("x"))')).toThrow(/struct/);
+    test('x is a step that plays as 0', () => {
+        expect(() => execPatch('out: $cycle($("x ~ x"))')).not.toThrow();
     });
 
     test('$ rejects dropped atom kinds', () => {
-        expect(() => execPatch('$("m60")')).toThrow();
-        expect(() => execPatch('$("bd sd")')).toThrow();
+        expect(() => execPatch('out: $cycle($("m60"))')).toThrow(
+            /`m60` names a kit hit/,
+        );
         expect(() => execPatch('$("module(osc1:out:0)")')).toThrow();
         expect(() => execPatch('$("2v")')).toThrow();
     });

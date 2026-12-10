@@ -90,9 +90,9 @@ const HH808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Hats with open offbeats",
         code: r#"
-            kick: $tr808.kick($`c*4`)
-            const open = $`~ c ~ c ~ c ~ c`
-            hats: $tr808.hiHat($`c ~ c ~ c ~ c ~`, { open })
+            kick: $tr808.kick($`x*4`)
+            const open = $`~ x ~ x ~ x ~ x`
+            hats: $tr808.hiHat($`x ~ x ~ x ~ x ~`, { open })
         "#,
     }],
 };

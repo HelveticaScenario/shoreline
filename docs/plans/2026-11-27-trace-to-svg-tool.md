@@ -1,0 +1,94 @@
+# Trace tool: picture or video → SVG for `$svg`
+
+The tool builds on `$svg` and `crates/modular_runtime/src/drawing.rs`.
+
+## Goal
+
+A modal in Shoreline opens a picture from the workspace, traces it with live controls, and saves an SVG that `$svg` draws on `$scopeXY`:
+
+```js
+const pen = $svg('/pictures/bird.trace.svg', $ramp('20hz'));
+$scopeXY(pen);
+```
+
+The file is `<svg viewBox="0 0 W H"><g><path d="…"/></g></svg>`, one path holding every stroke as a subpath, in the order the pen draws them, with vtracer's curves kept as cubics. A video adds one top-level `<g>` per frame.
+
+## How it works
+
+- **Entry:** "Trace to SVG..." on a picture in the file explorer's context menu.
+- **Picture:** the renderer fetches the file as a blob (a blob is same-origin, so the canvas stays readable), shrinks it to the trace resolution and sends its RGBA over IPC.
+- **Tracing:** `crates/modular/src/trace/` holds a napi `TraceSession` wrapping a `vtracer::Session`. `render(options)` is an `AsyncTask` on the libuv pool, never the JS thread. The session keeps the segmentation, so a curve control re-runs only the curve stages, and a new render cancels the one before it.
+- **Strokes** (`trace/strokes.rs`): every subpath becomes a stroke of lines and cubics. Strokes shorter than the minimum are dropped and the longest kept up to the maximum. Then they're ordered from the top left, nearest entry first: an open stroke is reversed when its far end is nearer, and a closed one is rotated to start at the nearest of 16 of its vertices. Ordering is what keeps jumps short, and `$svg` draws a jump as nothing, the pen simply moving on.
+- **Preview:** the SVG text goes through `$svg`'s own `DrawingTable::from_svg_with_morphs` and is sampled at 4096 points, so the preview is exactly what `$svg` will draw. The renderer draws each segment's light spread along its length, as `$scopeXY`'s beam does, so jumps show faint.
+- **Saving:** the renderer writes the SVG text with the existing workspace file write, beside the picture as `<name>.trace.svg`.
+
+## vtracer
+
+`vtracer = "=1.0.0-alpha.4"` (2026-08-29), pinned exactly because it is an alpha. 0.6.5 is a CLI crate pulling in `image 0.23` and `clap 2`. The 1.0 line is a library with no I/O that also builds to wasm32. It provides `Session` caching, `CancelToken`, a `VectorDoc` read directly with no SVG round trip, binary clustering with a fixed or adaptive threshold, colour clustering and watershed. MIT/Apache, compatible with AGPL.
+
+Measured (scratch probe, release build, M-series, 1024×768 synthetic line art with noise and a gradient band, `Cutout`):
+
+| clustering | first render | curve param change | speckle change | paths |
+| ---------- | ------------ | ------------------ | -------------- | ----- |
+| binary     | 23 ms        | 16 ms              | 33 ms          | 1     |
+| watershed  | 144 ms       | 39 ms              | 80 ms          | 7     |
+| colour     | 1.69 s       | 260 ms             | 1.45 s         | 3442  |
+
+Tracing runs in the addon beside the stroke ordering and the `$svg` preview, so all three share one Rust implementation.
+
+**It traces outlines, not centerlines.** A silhouette traces as wanted. An inked line w px wide comes back as a thin loop around both of its edges, so the scope draws it twice, w px apart. Colour modes use `Cutout`, so only the visible part of each region is traced; a scope cannot hide one shape behind another.
+
+## Controls
+
+| Group   | Control                                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Picture | resolution; invert (light lines on a dark ground)                                                                              |
+| Shapes  | dark lines (threshold, or adaptive with sensitivity) / regions (detail) / colours (slow: precision, layer difference); speckle |
+| Strokes | shortest; most (keeps the longest)                                                                                             |
+| Curves  | smooth curves / straight edges / pixels; for curves: corners, segment length, splice, simplify                                 |
+
+A readout shows the stroke count, the jumps as a share of the drawn length, and the trace time.
+
+## Video
+
+### The file
+
+One SVG, one top-level `<g>` per frame, in time order:
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" data-fps="12">
+  <g><path d="M … C …" fill="none" stroke="black"/></g>
+  <g><path d="M … C …" fill="none" stroke="black"/></g>
+  …
+</svg>
+```
+
+- Every top-level `<g>` is a frame. `data-fps` on the root gives the frame rate the tool sampled at; a file without it plays one frame a second, so a drawing animated by hand as Inkscape layers counts its layers in seconds.
+- A file with no top-level `<g>`, or only one, is one frame, so a drawing with no layers plays as a still picture (the plover is a bare `<path>`).
+- Anything at the top level outside a `<g>` is drawn in every frame, like a background.
+- `usvg` keeps every `<g>` element as its own group (checked in usvg 0.50's `convert_group`), so frames survive parsing. A frame with nothing traced still gets its `<g>`; a test pins that an empty group still counts as a frame.
+- Every frame shares one fit: the SVG's `viewBox` (falling back to the union of all frames' stroke bounds when no `viewBox` is declared) is fitted uniformly to ±5 V, so the subject keeps its size and place as it moves and aligns 1:1 with `$v.video` on `$scopeXY` (`fit: 'cover'` by default).
+
+### Playing it: `$svg`
+
+```js
+const pen = $svg('/clips/dancer.trace.svg', $ramp('20hz'), {
+    frame: $ramp('0.1hz').range(0, 10), // seconds: plays a 10 s clip at normal speed
+});
+$scopeXY(pen);
+```
+
+- **`frame`**: an optional signal in seconds into the clip, the frame shown being `floor(frame × fps)`. It wraps both ways, so time past the end starts the clip again and negative time counts back from the end; any rising signal loops the clip, and a falling one plays it backwards. Unset, it holds the first frame.
+- **`switch`**: when a change of frame takes effect. `'wrap'` (the default) latches each lane's frame when `phase` crosses from the end of a pass back to its start, so every pass draws one whole frame. `'now'` switches on the sample `frame` moves, so a pass can draw part of one frame and part of the next. At a 20 Hz drawing rate and 12 fps video, `'wrap'` draws each frame once or twice.
+- **`blend`**: optional pairwise morphing between adjacent frames (`crates/modular_runtime/src/drawing/morph.rs`), built lazily only when `blend: true`.
+- **Caching & size:** `$svg` loads drawings by path, as wavs load: `DrawingCache` traces each file once per change into a cache, and the patch carries only the path and modification time. A file may be up to 64 MB; the tool shows the file size and warns past it.
+
+### Tracing it: the tool
+
+- **Entry:** "Trace to SVG..." on video assets too (`mp4`, `webm`, `mov`, `m4v`, `ogv`).
+- **Decoding** in the renderer: a hidden `<video crossOrigin="anonymous">` on the media URL; the media protocol already sends `Access-Control-Allow-Origin: *`, so frames drawn from it stay readable without loading the whole file into memory. For frame `i`, seek to `in + i / fps`, wait for `seeked`, draw it onto an `OffscreenCanvas` at the trace resolution and read its pixels. Plays every codec the app plays (H.264, HEVC, VP8/9, AV1; not ProRes). No ffmpeg.
+- **Controls** added for video: a scrub bar that picks the frame shown and tuned live (the same session as a picture), the frame rate to sample (6, 8, 12, 15, 24; default 12), and in and out points.
+- **Trace all frames:** a batch with a progress bar and Cancel. Each frame is traced independently via `traceFrame` (in about 25 ms in dark-lines mode, plus the seek), its path data and preview points are kept, and its pixels are dropped. 10 s at 12 fps is about 120 frames, a few seconds.
+- **Coherence:** each frame's stroke order follows the entry points of the previous frame's strokes (`follow` in the trace options), so a loop keeps its pen route from frame to frame. Every frame shares the same `viewBox` fit, so each frame's preview points already match `$svg`'s reading of the composed file.
+- **Result preview:** the scope view plays the traced frames at the sampled rate, each frame drawn through `$svg`'s parser, and the readout shows frame count, file size against the 64 MB limit, and the slowest frame's trace time.
+- **Saving** writes `<name>.trace.svg` with `data-fps`, and offers a snippet whose `frame` is a `$ramp` at one cycle per clip length, ranged to the clip's seconds.

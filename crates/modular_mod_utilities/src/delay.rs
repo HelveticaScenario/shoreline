@@ -58,11 +58,11 @@ const DELAY_READ_DOCS: ModuleDocs = ModuleDocs {
             title: "Chorused chord",
             code: r#"
                 const voice = $saw('c3:m7')
-                chord: voice
+                chord: voice.track({ gain: 4.5 })
                 chord2: $delayRead(
                   $buffer(voice, 0.1),
                   $sine('0.3hz').range(0.01, 0.02),
-                )
+                ).track({ gain: 4.5 })
             "#,
         },
     ],

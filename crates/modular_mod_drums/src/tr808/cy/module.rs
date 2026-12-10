@@ -68,7 +68,7 @@ const CY808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Crash on the one",
         code: r#"
-            kick: $tr808.kick($`c*4`)
+            kick: $tr808.kick($`x*4`)
             cymbal: $tr808.cymbal($clock._barTrigger, { decay: 4 })
         "#,
     }],

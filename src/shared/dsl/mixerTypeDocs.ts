@@ -22,7 +22,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
                 "A send-return bus, from `$bus()`: what other tracks send to by its track's name. " +
                 'It is not a signal: its track plays the mix of everything sent to it, through the function given to `$bus`.',
             examples: [
-                'verb: $bus((mix) => mix.plate())\nlead: $saw($`c3 e3 g3`).track({ sends: [verb] })',
+                'verb: $bus((mix) => mix.plate())\nlead: $saw($`c3 e3 g3`).track({ gain: 4.5, sends: [verb] })',
             ],
             name: 'Bus',
             seeAlso: ['BusTap', 'BusTrackOptions', 'Send', 'Track labels'],
@@ -53,7 +53,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
                 "A group, from `$group()`: the tracks whose labels end in its track's name play into it. " +
                 'It is not a signal: its track plays their sum, through the function given to `$group`.',
             examples: [
-                'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp())',
+                'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp())',
             ],
             name: 'Group',
             seeAlso: ['GroupTap', 'Track labels'],
@@ -63,7 +63,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
             description:
                 "A group track's final signal as its label's name reads: a `TrackTap` whose name other tracks' labels end in to play into the group.",
             examples: [
-                'kick$drums: $tr808.kick($`c ~ c ~`)\ndrums: $group()\nbass: $saw($`c2*8`).amp($motionFollower(drums).range(5, 0))',
+                'kick$drums: $tr808.kick($`x ~ x ~`)\ndrums: $group()\nbass: $saw($`c2*8`).amp($motionFollower(drums).range(5, 0))',
             ],
             name: 'GroupTap',
             seeAlso: ['Group', 'TrackTap'],
@@ -93,7 +93,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
                 "A track's final signal, as its label's name reads and as `$trackTap()` returns it: the track's audio after its pan, gain and mute or solo, one lane, stereo for a stereo track. " +
                 "It also carries the track's mixer controls.",
             examples: [
-                "kick: $tr808.kick($`c ~ c ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))",
+                "kick: $tr808.kick($`x ~ x ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))",
             ],
             name: 'TrackTap',
             seeAlso: ['Track labels', 'GroupTap', 'Collection'],

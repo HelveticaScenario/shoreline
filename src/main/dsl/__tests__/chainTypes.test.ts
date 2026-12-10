@@ -68,14 +68,31 @@ test('a scale pattern keeps .trans through every pattern method', async () => {
             ),
         ),
     ).toEqual([]);
-    expect(await errorsIn(`$('c4').trans('1')`)).toHaveLength(1);
-    expect(await errorsIn(`$('c4').fast(2).trans('1')`)).toHaveLength(1);
+    expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
+});
+
+test('a plain pattern takes .trans and still plays', async () => {
+    expect(await errorsIn(`out: $('c4').trans('1').saw()`)).toEqual([]);
+});
+
+test('a plain pattern takes .trans.squeeze after .fast', async () => {
+    expect(
+        await errorsIn(`out: $('c4').fast(2).trans.squeeze('0 7').saw()`),
+    ).toEqual([]);
+});
+
+test('.trans before .scale keeps .scale', async () => {
+    expect(
+        await errorsIn(`out: $('0 2').trans('1').scale('c(maj)').saw()`),
+    ).toEqual([]);
+});
+
+test('an arrangement mixing plain and scale patterns takes .trans', async () => {
     expect(
         await errorsIn(
-            `$arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('1')`,
+            `out: $arrange([1, $('c4')], [1, $('0').scale('c(maj)')]).trans('7').saw()`,
         ),
-    ).toHaveLength(1);
-    expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
+    ).toEqual([]);
 });
 
 test('a name that is no module or method is an error', async () => {
@@ -120,4 +137,34 @@ test('a two-argument .range() needs a signal the engine gives a range', async ()
 test('a call whose config holds a required param needs that config', async () => {
     expect(await errorsIn(`$midiCC()`)).toHaveLength(1);
     expect(await errorsIn(`$midiCC({ cc: 1 })`)).toEqual([]);
+});
+
+test('a kit types its lanes by symbol', async () => {
+    expect(
+        await errorsIn(
+            patch(
+                `const drums = $('bd sd ch').kit(['bd', 'sd', 'ch'])`,
+                `out: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)`,
+                `out: $perc(drums.k.sd._trig)`,
+                `out: $tr909.snare(drums.fast(2).struct('x x').k.sd)`,
+                `out: $tr909.kick($cycle(drums).k.bd)`,
+                `out: $tr909.kick(drums.cycle({ ribbon: [0, 2] }).k.ch)`,
+                `out: $tr909.kick($('bd').kit().k.ht)`,
+                `out: $tr909.kick($arrange([1, drums], [1, drums.slow(2)]).k.sd)`,
+                `out: $saw(drums[0]).mul(drums)`,
+            ),
+        ),
+    ).toEqual([]);
+    for (const line of [
+        `$('bd').kit(['bd']).k.sd`,
+        `$('bd').kit().k.tom`,
+        `$('c4').k`,
+        `$('bd').kit()[0].k`,
+        `$('bd').kit().scale('c(maj)')`,
+        `$('bd').kit().trans('1')`,
+        `$('bd').kit().glide(0.1)`,
+        `$('bd').kit().kit()`,
+    ]) {
+        expect(await errorsIn(line), line).toHaveLength(1);
+    }
 });

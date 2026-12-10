@@ -1,4 +1,5 @@
 import { useTransport } from '../app/transportStore';
+import { KeyboardMidiButton } from './KeyboardMidiButton';
 
 interface TransportDisplayProps {
     onToggleLink?: (enabled: boolean) => void;
@@ -12,6 +13,7 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
         return (
             <div className="transport-display">
                 <span className="transport-position transport-dim">---.--</span>
+                <KeyboardMidiButton />
             </div>
         );
     }
@@ -134,6 +136,8 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
                     <span className="transport-link-label">Link</span>
                 )}
             </button>
+
+            <KeyboardMidiButton />
 
             {/* Armed-start indicator: start requested, waiting for next Link bar */}
             {linkPendingStart && (

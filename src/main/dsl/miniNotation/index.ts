@@ -14,6 +14,7 @@
 import type { SourceSpan } from '@shoreline/lang';
 import type { AtomValue, MiniAST, ParsedPattern, Located } from './ast';
 import { collectLeafSpans } from './collectLeafSpans';
+import { DEFAULT_KIT, kitSymbols, kitSymbolsArg, resolveKit } from './kit';
 import { MiniParseError, parseMini } from './parser';
 import { ALIGNMENT_MODES, type AlignmentMode } from '../alignmentModes';
 import { captureSourceLocation } from '../captureSourceLocation';
@@ -106,7 +107,7 @@ function isTemplateStrings(value: unknown): value is TemplateStringsArray {
 /** The mini-notation factory: `$(source)` or `` $`source` ``. */
 export const $ = $Impl;
 
-// ─── .scale / .trans (scale patterns) ──────────────────────────────────
+// ─── .scale / .trans ────────────────────────────────────────────────────
 
 /** Discriminator strings the Rust `SeqPatternSource` untagged enum matches. */
 const SCALE_KIND = 'ScalePattern' as const;
@@ -124,8 +125,8 @@ export interface ParsedPatternPayload {
 }
 
 /** `.trans`: callable, with a method for each alignment mode. */
-export type Transpose = ((rhs: string) => ScalePattern<TransPatternPayload>) & {
-    [M in AlignmentMode]: (rhs: string) => ScalePattern<TransPatternPayload>;
+export type Transpose = ((rhs: string) => Pattern<TransPatternPayload>) & {
+    [M in AlignmentMode]: (rhs: string) => Pattern<TransPatternPayload>;
 };
 
 /**
@@ -141,9 +142,9 @@ export interface ScalePatternPayload {
 }
 
 /**
- * Wire shape for `pattern.trans.<mode>(rhs)` on a scale pattern: `rhs`'s
- * degrees added to `pattern`'s. `argument_spans` is the wrapped pattern's,
- * then the RHS's.
+ * Wire shape for `pattern.trans.<mode>(rhs)`: `rhs`'s offsets added to
+ * `pattern` — scale degrees on a scale pattern, or V/Oct semitones otherwise.
+ * `argument_spans` is the wrapped pattern's, then the RHS's.
  */
 export interface TransPatternPayload {
     __kind: typeof TRANS_KIND;
@@ -151,47 +152,6 @@ export interface TransPatternPayload {
     rhs: ParsedPatternPayload;
     mode: AlignmentMode;
     argument_spans: Array<SourceSpan>;
-}
-
-/**
- * Methods a scale pattern adds or narrows: `.trans`, and every pattern
- * method returning a scale pattern again.
- */
-export interface ScalePatternMethods {
-    readonly trans: Transpose;
-    fast(factor: number | string): ScalePattern<FastPattern>;
-    slow(factor: number | string): ScalePattern<SlowPattern>;
-    struct(boolPattern: string): ScalePattern<StructPattern>;
-    beat(t: number | string, div: number | string): ScalePattern<BeatPattern>;
-    glide(
-        g: number | string,
-        curve?: GlideCurve,
-        mode?: GlideMode,
-    ): ScalePattern<GlidePattern>;
-    playhead(playhead: unknown): ScalePattern;
-    ribbon(offset: number, length: number): ScalePattern;
-}
-
-/**
- * A pattern whose atoms are scale degrees: one made by `.scale(...)`, any
- * pattern method or `.trans` on one, or an arrangement whose every section
- * is one.
- */
-export type ScalePattern<T extends PatternPayload = PatternPayload> =
-    ScalePatternMethods & Pattern<T>;
-
-/** Whether `payload` is a scale pattern, so it takes `.trans`. */
-function isScalePayload(payload: PatternPayload): boolean {
-    switch (payload.__kind) {
-        case SCALE_KIND:
-            return true;
-        case ARRANGE_KIND:
-            return payload.sections.every((s) => isScalePayload(s.pattern));
-        case 'ParsedPattern':
-            return false;
-        default:
-            return isScalePayload(payload.pattern);
-    }
 }
 
 function parsePayload(source: string): ParsedPatternPayload {
@@ -204,7 +164,7 @@ function parsePayload(source: string): ParsedPatternPayload {
 function makeScale(
     inner: PatternPayload,
     scale: string,
-): ScalePattern<ScalePatternPayload> {
+): Pattern<ScalePatternPayload> {
     if (typeof scale !== 'string') {
         throw new MiniParseError(
             `scale() expects a scale string, got ${typeof scale}`,
@@ -215,18 +175,19 @@ function makeScale(
         pattern: inner,
         scale,
         argument_spans: collectPatternSpans(inner, '$(...).scale()'),
-    }) as ScalePattern<ScalePatternPayload>;
+    });
 }
 
-/** `.trans` on the scale pattern `inner`. */
+/** `.trans` on the pattern `inner`. */
 function transposer(inner: PatternPayload): Transpose {
     const apply = (
         mode: AlignmentMode,
         rhs: string,
-    ): ScalePattern<TransPatternPayload> => {
+        label: string,
+    ): Pattern<TransPatternPayload> => {
         if (typeof rhs !== 'string') {
             throw new MiniParseError(
-                `trans.${mode}() expects a string RHS, got ${typeof rhs}`,
+                `${label}() expects a string RHS, got ${typeof rhs}`,
             );
         }
         const innerSpans = collectPatternSpans(inner, '$(...).trans()');
@@ -240,14 +201,14 @@ function transposer(inner: PatternPayload): Transpose {
             rhs: parsePayload(rhs),
             mode,
             argument_spans: [...innerSpans, argSpan],
-        }) as ScalePattern<TransPatternPayload>;
+        });
     };
 
     // Bare invocation defaults to `.in` (strudel's default alignment).
-    const builder = ((rhs: string) => apply('in', rhs)) as Transpose;
+    const builder = ((rhs: string) => apply('in', rhs, 'trans')) as Transpose;
     for (const mode of ALIGNMENT_MODES) {
         Object.defineProperty(builder, mode, {
-            value: (rhs: string) => apply(mode, rhs),
+            value: (rhs: string) => apply(mode, rhs, `trans.${mode}`),
         });
     }
     return builder;
@@ -268,13 +229,11 @@ export type PatternPayload =
     | SlowPattern
     | StructPattern
     | BeatPattern
-    | GlidePattern;
+    | GlidePattern
+    | KitPattern;
 
 /** One `[cycles, pattern]` tuple accepted by `$arrange`. */
 export type ArrangeSectionArg = readonly [number, Pattern];
-
-/** One `[cycles, pattern]` tuple of an arrangement of scale patterns. */
-export type ScaleArrangeSectionArg = readonly [number, ScalePattern];
 
 /**
  * Wire shape for one arrange section. `cycles` is a positive integer, or the
@@ -310,20 +269,13 @@ export interface ArrangePattern {
  * and the sections play back-to-back, looping with period `Σ cycles`.
  *
  * Each scale-pattern section resolves through its own scale, so an
- * arrangement can switch keys between sections; one whose every section is a
- * scale pattern is one too. Cycle counts must be positive integers,
- * except a single trailing section may use `Infinity` to loop forever once
- * reached (later sections would never play and are rejected).
+ * arrangement can switch keys between sections. Cycle counts must be positive
+ * integers, except a single trailing section may use `Infinity` to loop forever
+ * once reached (later sections would never play and are rejected).
  *
  * The result is a pattern like any other, so arrangements nest as sections
  * of another `$arrange(...)`.
  */
-export function $arrange(
-    ...sections: ScaleArrangeSectionArg[]
-): ScalePattern<ArrangePattern>;
-export function $arrange(
-    ...sections: ArrangeSectionArg[]
-): Pattern<ArrangePattern>;
 export function $arrange(
     ...sections: ArrangeSectionArg[]
 ): Pattern<ArrangePattern> {
@@ -335,6 +287,7 @@ export function $arrange(
 
     const wireSections: ArrangeSectionWire[] = [];
     const argument_spans: SourceSpan[] = [];
+    let kit: string | undefined;
 
     sections.forEach((sectionArg, i) => {
         if (!Array.isArray(sectionArg) || sectionArg.length !== 2) {
@@ -351,6 +304,15 @@ export function $arrange(
                     'on the $arrange(...) result',
             );
         }
+
+        const sectionKit =
+            (isPatternPayload(pattern) && kitSymbols(pattern)?.join(' ')) || '';
+        if (i > 0 && sectionKit !== kit) {
+            throw new MiniParseError(
+                `$arrange() section ${i}: every section plays the same kit, or none does`,
+            );
+        }
+        kit = sectionKit;
 
         if (typeof cyclesRaw !== 'number' || Number.isNaN(cyclesRaw)) {
             throw new MiniParseError(
@@ -397,6 +359,7 @@ const SLOW_KIND = 'SlowPattern' as const;
 const STRUCT_KIND = 'StructPattern' as const;
 const BEAT_KIND = 'BeatPattern' as const;
 const GLIDE_KIND = 'GlidePattern' as const;
+const KIT_KIND = 'KitPattern' as const;
 
 /**
  * What a patch script holds for a pattern whose wire payload is `T`: the
@@ -432,13 +395,18 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  * `'linear'`) and mode (`'in'`, `'out'` or `'inOut'`, default `'in'`) shape
  * the ramp.
  *
- * `.scale`: reads the pattern's atoms as degrees of a scale, making a
- * `ScalePattern`.
+ * `.scale`: reads the pattern's atoms as degrees of a scale.
+ *
+ * `.trans`: transposes the pattern — by scale degrees when scaled, or by
+ * integer semitones in V/Oct otherwise.
  *
  * `.playhead` / `.ribbon`: set that `$cycle` param of every `$cycle` that
  * plays the pattern, unless the `$cycle`'s own config sets it. The settings
  * carry through every later pattern method, and a later call replaces an
  * earlier one.
+ *
+ * `.kit(symbols)`: plays the pattern's words as hits, each symbol on its own
+ * lane. A kit has no pitch, so `.glide`, `.scale` and `.trans` refuse it.
  *
  * `.cycle(...rest)`: shorthand for `$cycle(pattern, ...rest)`, forwarding
  * every argument after the pattern to the `$cycle` factory. The `$cycle` it
@@ -447,7 +415,8 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  */
 export interface PatternMethods {
     cycle(...rest: unknown[]): unknown;
-    scale(scale: string): ScalePattern<ScalePatternPayload>;
+    scale(scale: string): Pattern<ScalePatternPayload>;
+    readonly trans: Transpose;
     fast(factor: number | string): Pattern<FastPattern>;
     slow(factor: number | string): Pattern<SlowPattern>;
     struct(boolPattern: string): Pattern<StructPattern>;
@@ -459,6 +428,7 @@ export interface PatternMethods {
     ): Pattern<GlidePattern>;
     playhead(playhead: unknown): Pattern;
     ribbon(offset: number, length: number): Pattern;
+    kit(symbols?: readonly string[]): Pattern<KitPattern>;
 }
 
 /**
@@ -531,6 +501,46 @@ export interface GlidePattern {
     curve: GlideCurve;
     mode: GlideMode;
     argument_spans: Array<SourceSpan>;
+}
+
+/**
+ * Wire shape for `pattern.kit(symbols)`. Recognised by the Rust
+ * `SeqPatternSource` untagged enum via `__kind === 'KitPattern'`. `pattern`
+ * has every word resolved to its symbol's lane, so the symbols only set how
+ * many lanes the kit plays.
+ */
+export interface KitPattern {
+    __kind: typeof KIT_KIND;
+    pattern: PatternPayload;
+    symbols: string[];
+    argument_spans: Array<SourceSpan>;
+}
+
+/** Build a `KitPattern` around `inner`. */
+function makeKit(
+    inner: PatternPayload,
+    symbolsArg: readonly string[] = DEFAULT_KIT,
+): Pattern<KitPattern> {
+    const symbols = kitSymbolsArg(symbolsArg);
+    // The resolved copy of `inner` is unregistered, so its settings come
+    // from `inner` itself.
+    return patternHandle(
+        {
+            __kind: KIT_KIND,
+            pattern: resolveKit(inner, symbols),
+            symbols,
+            argument_spans: collectPatternSpans(inner, '$(...).kit()'),
+        },
+        cycleSettings(inner),
+    );
+}
+
+/** Throw if `pattern` is a kit, which has no pitch for `method` to use. */
+function pitched(pattern: PatternPayload, method: string): PatternPayload {
+    if (kitSymbols(pattern)) {
+        throw new MiniParseError(`a kit has no pitch for .${method}`);
+    }
+    return pattern;
 }
 
 /**
@@ -726,6 +736,7 @@ export const PATTERN_METHODS = [
     'trans',
     'playhead',
     'ribbon',
+    'kit',
 ] as const;
 
 /** Whether a `$cycle` has `name`, own or inherited, as a collection member. */
@@ -763,10 +774,10 @@ function isCycleMember(prop: string | symbol): boolean {
 
 /**
  * The value a patch script holds for the pattern `payload`: a proxy with the
- * pattern methods (and `.trans` on a scale pattern) that otherwise is the pattern's
- * `$cycle`. Reading a collection member, or using the pattern where a signal
- * belongs, makes that `$cycle`. The payload is what crosses to the engine:
- * `patternPayload` gives it to host code, and the script cannot reach it.
+ * pattern methods that otherwise is the pattern's `$cycle`. Reading a
+ * collection member, or using the pattern where a signal belongs, makes that
+ * `$cycle`. The payload is what crosses to the engine: `patternPayload` gives
+ * it to host code, and the script cannot reach it.
  * A pattern method's result keeps the `$cycle` settings of the pattern it
  * wraps.
  */
@@ -776,33 +787,30 @@ function patternHandle<T extends PatternPayload>(
         ? cycleSettings(pattern.pattern)
         : {},
 ): Pattern<T> {
+    const isKitLanes = (prop: string | symbol) =>
+        prop === 'k' && kitSymbols(pattern) !== undefined;
     // The same wire payload under other settings is a pattern of its own,
     // with a `$cycle` of its own.
     const withSettings = (change: CycleSettings) =>
         patternHandle({ ...pattern }, { ...settings, ...change });
-    const shared = {
+    const methods = {
         beat: (t: number | string, div: number | string) =>
             makeBeat(pattern, t, div),
         cycle: (...rest: unknown[]) => makeCycle(pattern, rest),
         fast: (factor: number | string) => makeFast(pattern, factor),
         glide: (g: number | string, curve?: GlideCurve, mode?: GlideMode) =>
-            makeGlide(pattern, g, curve, mode),
+            makeGlide(pitched(pattern, 'glide'), g, curve, mode),
+        kit: (symbols?: readonly string[]) => makeKit(pattern, symbols),
         playhead: (playhead: unknown) => withSettings({ playhead }),
         ribbon: (offset: number, length: number) =>
             withSettings({ ribbon: [offset, length] }),
-        scale: (scale: string) => makeScale(pattern, scale),
+        scale: (scale: string) => makeScale(pitched(pattern, 'scale'), scale),
         slow: (factor: number | string) => makeSlow(pattern, factor),
         struct: (boolPattern: string) => makeStruct(pattern, boolPattern),
-    } satisfies Record<
-        Exclude<(typeof PATTERN_METHODS)[number], 'trans'>,
-        unknown
-    >;
-    const methods: object = isScalePayload(pattern)
-        ? Object.defineProperty(shared, 'trans', {
-              enumerable: true,
-              get: () => transposer(pattern),
-          })
-        : shared;
+        get trans(): Transpose {
+            return transposer(pitched(pattern, 'trans'));
+        },
+    } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
     const handle = new Proxy(
         {},
         {
@@ -810,13 +818,7 @@ function patternHandle<T extends PatternPayload>(
                 if (Object.hasOwn(methods, prop)) {
                     return Reflect.get(methods, prop);
                 }
-                if (prop === 'trans') {
-                    throw new MiniParseError(
-                        '.trans transposes scale degrees, so it needs a scale ' +
-                            'pattern: add .scale(...) before it',
-                    );
-                }
-                if (isCycleMember(prop)) {
+                if (isCycleMember(prop) || isKitLanes(prop)) {
                     const cycle = cycleOf(pattern) as object;
                     const value: unknown = Reflect.get(cycle, prop, cycle);
                     return typeof value === 'function'
@@ -833,6 +835,7 @@ function patternHandle<T extends PatternPayload>(
             has: (target, prop) =>
                 Object.hasOwn(methods, prop) ||
                 isCycleMember(prop) ||
+                isKitLanes(prop) ||
                 Reflect.has(target, prop),
         },
     ) as Pattern<T>;

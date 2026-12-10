@@ -79,6 +79,7 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
             json!({ "input": 0.0 })
         }
         "$stereo" => json!({ "left": 0.0, "right": 0.0 }),
+        "$rotate" => json!({ "input": 0.0, "angle": 0.0 }),
         "$fromMidSide" => json!({ "mid": 0.0, "side": 0.0 }),
         "$pWarp" => json!({ "input": 0.0, "phase": { "type": "identity" } }),
         "$enosc" | "_pianoroll" => json!({ "pitch": 0.0 }),
@@ -109,8 +110,15 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$sampler" => {
             json!({ "wav": { "type": "wav_ref", "path": "test", "channels": 1 }, "gate": 0.0 })
         }
+        "$svg" => json!({
+            "file": { "type": "drawing_ref", "path": "test.svg" },
+            "phase": 0.0
+        }),
         "$wavetable" => {
             json!({ "wav": { "type": "wav_ref", "path": "test", "channels": 1 }, "pitch": 0.0 })
+        }
+        "$convolve" => {
+            json!({ "input": 0.0, "ir": { "type": "wav_ref", "path": "test", "channels": 1 } })
         }
         "$remap" => {
             json!({ "input": 0.0, "inMin": 0.0, "inMax": 5.0, "outMin": 0.0, "outMax": 5.0 })
@@ -131,6 +139,8 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$mi.chorus" => json!({ "input": 0.0 }),
         "$plate" => json!({ "input": 0.0 }),
         "$hall" => json!({ "input": 0.0 }),
+        "$spectralWash" => json!({ "input": 0.0 }),
+        "$spectralEcho" => json!({ "input": 0.0 }),
         "$reverb" => json!({ "input": 0.0 }),
         "$granular" => json!({ "input": 0.0 }),
         "$granularSampler" => {
@@ -139,15 +149,17 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$wowFlutter" => json!({ "input": 0.0 }),
         "$clockedDelay" => json!({ "input": 0.0 }),
         "$eq" => json!({ "input": 0.0 }),
-        "$filterDC" | "$softClip" => json!({ "input": 0.0 }),
+        "$filterDC" | "$limiter" | "$softClip" => json!({ "input": 0.0 }),
         "$quantNoise" => json!({ "input": 0.0, "amount": 1.0 }),
         "$groove" => json!({ "template": { "timing": [0.0, 0.2] } }),
         "$step" => json!({ "steps": [0.0], "next": 0.0 }),
+        "$arp" => json!({ "input": 0.0, "index": 0.0 }),
         "$midiCC" => json!({ "cc": 1 }),
         "_clock" => json!({ "tempo": 120.0, "numerator": 4, "denominator": 4 }),
         "_videoPlayhead" => json!({ "value": 0.0 }),
         "_videoTap" => json!({ "input": 0.0, "slot": 0 }),
         "_smoothControl" => json!({ "value": 0.0 }),
+        "_trackGate" => json!({ "input": 0.0, "gate": 5.0 }),
         _ => json!({}),
     }
 }

@@ -502,6 +502,20 @@ impl TempGate {
     }
 }
 
+// ============ Transport ============
+
+/// Transport tempo in BPM when nothing sets it.
+pub const DEFAULT_BPM: f32 = 120.0;
+/// Transport bar length in quarter notes when nothing sets it.
+pub const DEFAULT_BAR_LENGTH: f32 = 4.0;
+
+/// Seconds per bar at `bpm` with `bar_length` quarter notes per bar, positive
+/// for any input.
+#[inline]
+pub fn bar_seconds(bpm: f32, bar_length: f32) -> f32 {
+    bar_length.max(0.01) * 60.0 / bpm.max(1.0)
+}
+
 // ============ Pitch Conversion Functions ============
 // Convention: 0V = C4 = MIDI 60 = ~261.626 Hz
 // C4 = A4 / 2^(9/12) where A4 = 440 Hz

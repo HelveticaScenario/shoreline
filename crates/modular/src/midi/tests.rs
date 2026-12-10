@@ -1,4 +1,4 @@
-use super::devices::{plan_deferrals, plan_prunes};
+use super::devices::{plan_deferrals, plan_prunes, plan_reconnects, wanted_devices};
 use super::parse::{MidiParseState, parse_midi_message};
 use super::{MIDI_BUFFER_SIZE, MidiInputManager};
 use modular_core::types::{DeviceName, Message};
@@ -12,7 +12,7 @@ fn set(items: &[&str]) -> HashSet<String> {
 fn defer_records_dropped_device() {
     let mut deferred = HashMap::new();
     let mut desired = HashSet::new();
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&[]),
         false,
@@ -22,7 +22,6 @@ fn defer_records_dropped_device() {
     );
     assert_eq!(deferred.get("X"), Some(&2));
     assert!(desired.is_empty());
-    assert!(to_open.is_empty());
 }
 
 #[test]
@@ -44,7 +43,7 @@ fn defer_keeps_earliest_id() {
 fn rereference_cancels_defer() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64)]);
     let mut desired = HashSet::new();
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&["X"]),
         false,
@@ -54,14 +53,13 @@ fn rereference_cancels_defer() {
     );
     assert!(deferred.is_empty());
     assert_eq!(desired, set(&["X"]));
-    assert!(to_open.is_empty());
 }
 
 #[test]
-fn new_device_scheduled_for_open() {
+fn new_device_becomes_desired() {
     let mut deferred = HashMap::new();
     let mut desired = HashSet::new();
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&[]),
         &set(&["Y"]),
         false,
@@ -69,7 +67,6 @@ fn new_device_scheduled_for_open() {
         &mut deferred,
         &mut desired,
     );
-    assert_eq!(to_open, vec!["Y".to_string()]);
     assert_eq!(desired, set(&["Y"]));
     assert!(deferred.is_empty());
 }
@@ -163,7 +160,7 @@ fn wants_all_keeps_connected_devices() {
     // and the device survives the subsequent prune.
     let mut deferred = HashMap::new();
     let mut desired = set(&["X"]);
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&[]),
         true,
@@ -173,7 +170,6 @@ fn wants_all_keeps_connected_devices() {
     );
     assert!(deferred.is_empty());
     assert_eq!(desired, set(&["X"]));
-    assert!(to_open.is_empty());
     let to_close = plan_prunes(&mut deferred, &desired, 9);
     assert!(to_close.is_empty());
 }
@@ -182,7 +178,7 @@ fn wants_all_keeps_connected_devices() {
 fn wants_all_cancels_pending_close_and_keeps_desired() {
     let mut deferred = HashMap::from([("X".to_string(), 2u64)]);
     let mut desired = set(&["Y"]);
-    let to_open = plan_deferrals(
+    plan_deferrals(
         &set(&["X"]),
         &set(&["Z"]),
         true,
@@ -193,7 +189,6 @@ fn wants_all_cancels_pending_close_and_keeps_desired() {
     assert!(deferred.is_empty());
     // Explicitly connected devices are kept alongside the new ones.
     assert_eq!(desired, set(&["X", "Y", "Z"]));
-    assert_eq!(to_open, vec!["Z".to_string()]);
 }
 
 #[test]
@@ -279,4 +274,75 @@ fn prune_synthesizes_note_offs_for_held_notes() {
     assert!(offs.contains(&(12, 0, 60)));
     assert!(offs.contains(&(12, 1, 64)));
     assert!(!state.held_notes.contains_key("Keystep"));
+}
+
+#[test]
+fn keyboard_messages_sort_after_queued_traffic() {
+    let manager = MidiInputManager::new();
+    {
+        let mut state = manager.parse_state.lock();
+        parse_midi_message(
+            &[0x90, 48, 100],
+            &DeviceName::intern("Keystep"),
+            40,
+            &mut state,
+        );
+    }
+    manager.push_keyboard(&[0x90, 60, 100]);
+
+    let state = manager.parse_state.lock();
+    let last = state.messages.last().unwrap();
+    assert_eq!(last.timestamp_us, 40);
+    assert!(last.seq > state.messages[0].seq);
+    match &last.message {
+        Message::MidiNoteOn(on) => {
+            assert_eq!(on.note, 60);
+            assert_eq!(on.device.as_ref().unwrap().as_str(), super::KEYBOARD_DEVICE);
+        }
+        other => panic!("expected a note on, got {other:?}"),
+    }
+}
+
+fn names(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn reconnect_opens_every_available_port_for_a_deviceless_module() {
+    let to_open = plan_reconnects(
+        &names(&["Arturia", "Keystep"]),
+        &set(&["Keystep"]),
+        &set(&[]),
+        true,
+    );
+    assert_eq!(to_open, names(&["Arturia"]));
+}
+
+#[test]
+fn reconnect_opens_only_named_ports_otherwise() {
+    let to_open = plan_reconnects(
+        &names(&["Arturia", "Keystep"]),
+        &set(&[]),
+        &set(&["Keystep", "Missing"]),
+        false,
+    );
+    assert_eq!(to_open, names(&["Keystep"]));
+}
+
+#[test]
+fn naming_the_computer_keyboard_wants_no_port() {
+    let (devices, wants_all) = wanted_devices([
+        ("$midiCV", Some(super::KEYBOARD_DEVICE)),
+        ("$midiCC", Some("Keystep")),
+        ("$saw", None),
+    ]);
+    assert_eq!(devices, set(&["Keystep"]));
+    assert!(!wants_all);
+}
+
+#[test]
+fn a_module_naming_no_device_wants_them_all() {
+    let (devices, wants_all) = wanted_devices([("$midiCV", None), ("$midiCC", Some(""))]);
+    assert!(devices.is_empty());
+    assert!(wants_all);
 }
