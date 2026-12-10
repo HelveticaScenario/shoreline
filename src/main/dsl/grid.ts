@@ -1,0 +1,78 @@
+/**
+ * `$grid`: a step sequencer whose steps a grid controller writes back into
+ * the patch. It plays its steps string as `<steps>*stepsPerCycle` through a
+ * `$cycle` with the id `$grid-n`, n counting the run's `$grid` calls.
+ */
+import { captureSourceLocation } from './captureSourceLocation';
+import { lookupArgumentSpan } from './factories';
+import { gridPattern, type GridMode } from './miniNotation/steps';
+import { registerPattern } from './patterns';
+
+/** The most lanes a note-mode `$grid` plays. */
+export const MAX_GRID_LANES = 16;
+
+/** The steps per cycle a `$grid` plays when not given. */
+export const DEFAULT_STEPS_PER_CYCLE = 16;
+
+export interface GridOptions {
+    mode?: GridMode;
+    lanes?: number;
+    stepsPerCycle?: number;
+}
+
+type CycleFactory = (pattern: unknown, options: object) => unknown;
+
+/** The `$grid` of one patch run, playing through that run's `$cycle`. */
+export function makeGrid(
+    $cycle: CycleFactory,
+): (steps?: string, options?: GridOptions) => unknown {
+    let count = 0;
+    return (steps = '', options = {}) => {
+        const id = `$grid-${++count}`;
+        const span = lookupArgumentSpan(captureSourceLocation(), 'steps');
+        if (typeof steps !== 'string' || (steps !== '' && !span)) {
+            throw new Error(
+                "$grid: write its steps as a string, as in $grid('c3 - e3 -'), so the grid can write them back",
+            );
+        }
+        if (typeof options !== 'object' || options === null) {
+            throw new TypeError(
+                "$grid: options must be an object, e.g. { mode: 'kit' }",
+            );
+        }
+        const {
+            mode = 'note',
+            lanes,
+            stepsPerCycle = DEFAULT_STEPS_PER_CYCLE,
+        } = options;
+        if (mode !== 'note' && mode !== 'kit') {
+            throw new Error(
+                `$grid: mode is 'note' or 'kit', not ${String(mode)}`,
+            );
+        }
+        if (mode === 'kit' && lanes !== undefined) {
+            throw new Error(
+                '$grid: a kit-mode $grid plays a lane per kit hit, so leave out lanes',
+            );
+        }
+        if (
+            lanes !== undefined &&
+            (!Number.isInteger(lanes) || lanes < 1 || lanes > MAX_GRID_LANES)
+        ) {
+            throw new Error(
+                `$grid: lanes is a whole number from 1 to ${MAX_GRID_LANES}, not ${String(lanes)}`,
+            );
+        }
+        if (!Number.isInteger(stepsPerCycle) || stepsPerCycle < 1) {
+            throw new Error(
+                `$grid: stepsPerCycle is a whole number of 1 or more, not ${String(stepsPerCycle)}`,
+            );
+        }
+        const pattern = gridPattern(steps, mode, stepsPerCycle, span);
+        registerPattern(pattern, pattern, {});
+        return $cycle(
+            pattern,
+            mode === 'note' ? { id, lanes: lanes ?? 1 } : { id },
+        );
+    };
+}
