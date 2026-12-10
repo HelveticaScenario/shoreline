@@ -98,12 +98,12 @@ const SNARE_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Backbeat",
-            code: "snare: $mi.snare('d3', { trigger: $`~ c` })",
+            code: "snare: $mi.snare('d3', { trigger: $`~ x` })",
         },
         DocExample {
             title: "Ringing, snappy roll",
             code: r#"
-                const trigger = $`~ c ~ [c c c c]`
+                const trigger = $`~ x ~ [x x x x]`
                 const snare = $mi.snare('a2', {
                   trigger,
                   tone: 4,

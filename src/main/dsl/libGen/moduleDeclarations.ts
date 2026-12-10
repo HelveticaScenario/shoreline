@@ -88,9 +88,13 @@ function renderFactoryFunction(moduleSchema: Schema, indent: string): LibText {
     const returnType = getFactoryReturnType(moduleSchema);
 
     const doc = jsDocComment(docLines, indent);
-    const overload = (overloadArgs: string[], type: string) => [
+    const overload = (
+        overloadArgs: string[],
+        type: string,
+        typeParams = '',
+    ) => [
         ...doc,
-        `${indent}export function ${functionName}(${overloadArgs.join(', ')}): ${type};`,
+        `${indent}export function ${functionName}${typeParams}(${overloadArgs.join(', ')}): ${type};`,
     ];
     const lines: string[] = [];
     const tagged = rangedParams(moduleSchema);
@@ -106,6 +110,16 @@ function renderFactoryFunction(moduleSchema: Schema, indent: string): LibText {
     const declaring = declaredRangeArgs(moduleSchema, args);
     if (declaring) {
         lines.push(...overload(declaring, 'CollectionWithRange'));
+    }
+    // A kit's `$cycle` reads each symbol's lane by name.
+    if (moduleSchema.name === '$cycle') {
+        lines.push(
+            ...overload(
+                ['pattern: KitPattern<K>', ...args.slice(1)],
+                'KitOutputs<K>',
+                '<K extends string>',
+            ),
+        );
     }
     lines.push(...overload(args, returnType));
 

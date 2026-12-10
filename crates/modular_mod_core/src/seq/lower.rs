@@ -90,6 +90,7 @@ impl DegreeValue {
                 glide: *glide,
                 ease: *ease,
                 velocity: *velocity,
+                lane: None,
             },
             DegreeValue::Note { scale: None, .. } | DegreeValue::Rest => SeqValue::Rest,
         }
@@ -106,6 +107,7 @@ fn is_scaled(source: &SeqPatternSource) -> bool {
         SeqPatternSource::Struct(p) => is_scaled(&p.pattern),
         SeqPatternSource::Beat(p) => is_scaled(&p.pattern),
         SeqPatternSource::Glide(p) => is_scaled(&p.pattern),
+        SeqPatternSource::Kit(_) => false,
         SeqPatternSource::Arrange(p) => p.sections.iter().all(|s| is_scaled(&s.pattern)),
         SeqPatternSource::Single(_) => false,
     }
@@ -154,11 +156,13 @@ impl mini::FromMiniAtom for SemitoneValue {
                         .into(),
                 ));
             }
-            AtomValue::Truthy => {
+            AtomValue::Truthy => 0.0,
+            AtomValue::Word(word) => {
+                return Err(mini::convert::ConvertError::KitWord(word.clone()));
+            }
+            AtomValue::Kit(_) => {
                 return Err(ConvertError::InvalidAtom(
-                    "'x' is a structure marker with no pitch; it is only valid inside \
-                     .struct() boolean patterns"
-                        .into(),
+                    mini::convert::KIT_HIT_NO_PITCH_ERR.into(),
                 ));
             }
         };
@@ -221,6 +225,7 @@ impl Domain for SeqValue {
                         glide,
                         ease,
                         velocity,
+                        lane,
                     },
                     SemitoneValue::Semitones(semitones),
                 ) => SeqValue::Voltage {
@@ -228,6 +233,7 @@ impl Domain for SeqValue {
                     glide,
                     ease,
                     velocity,
+                    lane,
                 },
                 _ => SeqValue::Rest,
             }
@@ -242,12 +248,16 @@ impl Domain for SeqValue {
     fn with_glide(&self, glide: f64, ease: GlideEase) -> Self {
         match *self {
             SeqValue::Voltage {
-                volts, velocity, ..
+                volts,
+                velocity,
+                lane,
+                ..
             } => SeqValue::Voltage {
                 volts,
                 glide,
                 ease,
                 velocity,
+                lane,
             },
             SeqValue::Rest => SeqValue::Rest,
         }
@@ -339,6 +349,7 @@ fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
         SeqPatternSource::Struct(p) => lower_struct::<V>(p),
         SeqPatternSource::Beat(p) => lower_beat::<V>(p),
         SeqPatternSource::Glide(p) => lower_glide::<V>(p),
+        SeqPatternSource::Kit(p) => lower_in::<V>(*p.pattern),
         SeqPatternSource::Arrange(p) => lower_arrange::<V>(p),
     }
 }

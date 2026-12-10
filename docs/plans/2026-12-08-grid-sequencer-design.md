@@ -93,7 +93,7 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 - **Simultaneous hits:** hits on different lanes overlap freely (`[bd,ch]`). A hit on a lane that's still sounding retriggers that lane.
 - **Everything else stays mini-notation:** velocity (`sd'3.5`), ratchets (`ch*2`), probability (`ch?`), alternation (`<bd sd>`), euclid (`bd(3,8)`), `{…}` and `!` all work as in any pattern.
 
-**`.kit()` with no arguments** uses the default kit, the same list `$grid` plays in kit mode (`GRID_KIT`, §C.2): `bd sd ch oh cp rs lt ht`, in that lane order. So ``$`bd ~ sd ~`.kit()`` and a kit `$grid` agree on what `bd` is and which lane it's on.
+**`.kit()` with no arguments** uses the default kit, the same list `$grid` plays in kit mode (`DEFAULT_KIT`, §C.2): `bd sd ch oh cp rs lt ht`, in that lane order. So ``$`bd ~ sd ~`.kit()`` and a kit `$grid` agree on what `bd` is and which lane it's on.
 
 **`symbols`** is an array of string literals (`['bd', 'sd', 'ch']`). An array, rather than a comma-separated string, is what lets TypeScript read the names cheaply for `.k` (B.4). Each symbol is a letter followed by letters or digits (so `.k.<symbol>` is a valid member name), the symbols are unique, and there are 1–16 of them. Anything else is an error on the argument.
 
@@ -102,14 +102,15 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 - **Grammar:** mini-notation gains a **word** atom: a run of letters and digits starting with a letter that isn't already another atom (`bd`, `sd`, `rim`, `tom1`). It's tried after the other values, so `c3`, `x` and chords parse as they do today.
 - **Resolving:** `.kit` walks the AST of every value source in the pattern and resolves each atom by its **source text** (`source.slice(span)`): an atom whose text is a symbol becomes `{ Kit: index }`.
     - Matching on text means a symbol that also reads as a note or trigger still works. `cb` (c-flat, or a cowbell), `a` and `x` are all fine as symbols.
-    - Any other non-rest atom is an error at its span: "`c3` isn't in the kit (bd, sd, ch)".
-- **A word without a kit:** when the pattern is played, a word atom in a pattern with no kit is an error at its span: "`bd` isn't a note: name it in a kit with `.kit(['bd', …])`". Patterns that parse today never contain one, so nothing breaks.
-- **Wire payload:** `{ __kind: 'KitPattern', pattern, symbols }`, a wrapper like `.fast`'s. Rust lowers a `Kit` atom to `SeqValue::Hit { lane, velocity }`. A `Kit` atom outside a kit is rejected, as velocity is in operands.
+    - A word that isn't a symbol is an error: "`tom` isn't in the kit: bd sd ch". Any other value is one too: "a kit plays its symbols (bd sd ch), not `3`".
+    - Only value sources are resolved: a `.struct` pattern and `.fast`/`.beat` factors keep their atoms.
+- **A word without a kit:** when the pattern is played, a word atom in a pattern with no kit is an error: "`bd` names a kit hit: play it in a kit, with .kit(['bd', …])". Patterns that parsed before never contain one, so nothing breaks. A number running into a letter (`2v`) stays a parse error rather than a number and a word.
+- **Wire payload:** `{ __kind: 'KitPattern', pattern, symbols, argument_spans }`, a wrapper like `.fast`'s, whose `pattern` already holds the resolved atoms. Rust lowers a `Kit` atom to a 0 V `SeqValue::Voltage` carrying `lane`, so velocity marks and every pattern method treat a hit as they treat a note.
 
 ## B.3 Engine (`$cycle`)
 
 - **Lane count:** a kit payload fixes the lane count at `symbols.len()`. `seq_derive_lane_count` returns it, and a `lanes` param that disagrees is an error.
-- **Routing:** a `Hit` bypasses voice leading. It goes straight to its lane, retriggering that lane the same way a voice is retriggered today. Lanes never steal from each other.
+- **Routing:** a hit (a value with a `lane`) bypasses voice leading. It goes straight to its lane, retriggering that lane the same way a voice is retriggered today. Lanes never steal from each other.
 - **Outputs:** pitch is 0 V. Gate, trigger and velocity behave as for notes; velocity is the groove velocity × the hit's `'`.
 - **Highlighting:** works unchanged, because the atoms keep their spans.
 
@@ -120,9 +121,9 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 - **`$arrange`:** sections must all be kits with the same symbols, or `.kit` is applied to the whole arrangement.
 - **`concat`:** joining kits gives a plain multi-lane signal without `.k`.
 
-`kit` and `k` join `PATTERN_METHODS` and `RESERVED_MEMBER_NAMES` (`crates/reserved_member_names.rs`), which also stops modules being named `$kit…` or `$k…`.
+`kit` joins `PATTERN_METHODS`, and `kit` and `k` join `RESERVED_MEMBER_NAMES` (`crates/reserved_member_names.rs`), which also stops modules being named `$kit…` or `$k…`.
 
-## B.4 Per-hit outputs: `.k` (stretch goal)
+## B.4 Per-hit outputs: `.k`
 
 `seq.k.bd` is the `bd` lane of the kit's `$cycle`, with every output (`.k.bd._trig`, `.k.bd._velocity`, …) and the contextual default intact (`$perc(seq.k.bd)` takes `bd`'s gate).
 
@@ -137,14 +138,12 @@ hats: $tr808.hiHat(drums.k.ch).amp(drums.k.ch._velocity);
 type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };
 type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };
 
-/** Generated from GRID_KIT, so runtime and declarations share one list. */
+/** Generated from DEFAULT_KIT, so runtime and declarations share one list. */
 type DefaultKit = 'bd' | 'sd' | 'ch' | 'oh' | 'cp' | 'rs' | 'lt' | 'ht';
 
 interface Pattern {
     kit(): KitPattern<DefaultKit>;
-    kit<const S extends readonly (DefaultKit | (string & {}))[]>(
-        symbols: S,
-    ): KitPattern<S[number]>;
+    kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;
 }
 interface KitPattern<K extends string> extends PatternModule {
     readonly k: KitLanes<K>;
@@ -161,7 +160,7 @@ interface KitPattern<K extends string> extends PatternModule {
 ```
 
 - **Literal names for free:** the `const` type parameter infers `['bd', 'sd']` as a readonly tuple of literals, so `S[number]` is `'bd' | 'sd'`, with no template-literal parsing of strings.
-- **The default kit:** `.kit()` returns `KitPattern<DefaultKit>`, a fixed union, so `.k.` completes the eight default names exactly as it completes an explicit list's. The element type `DefaultKit | (string & {})` also makes typing `.kit(['` suggest the default names while accepting any other symbol.
+- **The default kit:** `.kit()` returns `KitPattern<DefaultKit>`, a fixed union, so `.k.` completes the eight default names exactly as it completes an explicit list's. The language server offers no string completions inside an array literal, so `.kit(['` suggests nothing.
 - **`.k` only on kits:** it's declared only on `KitPattern` and `KitOutputs`, so `.k` doesn't autocomplete on a plain pattern, and `.scale` doesn't autocomplete on a kit.
 - **Each lane is an ordinary `CycleOutputs`:** member completion, hover, signature help and the contextual-default hints (`‹._gate›`, which come from runtime resolution records, not types) all work on `.k.bd` unchanged.
 - **Cost:** one small mapped type over a union of at most 16 literals, so checking and lowering stay effectively as fast as today. A test (B.5) holds that.
@@ -175,7 +174,6 @@ interface KitPattern<K extends string> extends PatternModule {
 - **Types (`chainTypes.test.ts`, LSP harness):**
     - `.k.bd._trig` type-checks, an unknown symbol is an error, and `.k` is absent on non-kits.
     - Completion on `.k.` lists the symbols, and lists the default kit after `.kit()`.
-    - Completion inside `.kit(['` suggests the default names.
     - `.fast(2).k` keeps the symbols, and `$cycle(kit)` has `.k`.
     - Checking a patch with a 16-symbol kit adds no measurable time over the same patch without it.
 - **Changelog (`New`):** "Drum patterns: ``$`bd ~ sd ~`.kit(['bd', 'sd'])`` plays each named hit on its own lane, read by position (`drums[0]`) or by name (`drums.k.bd._trig`)."
@@ -203,14 +201,14 @@ $grid(steps?: string, options?: {
 
 - **The result:** the `$cycle`'s outputs. In kit mode the declarations type it `KitOutputs<DefaultKit>` (Part B), through an overload on `mode: 'kit'`, so `kit.k.ch._trig` and `kit[2]` work as in Part B.
 - **Modes:** `mode` decides what the steps mean and how the grid's step editor looks (§5.2, §5.3). It changes the lane count, so, like `lanes`, it changes only by evaluating, never from the grid.
-- **Kit mode** plays the standard grid kit, in this lane order:
+- **Kit mode** plays the default kit, in this lane order:
 
     | Lane   | 0         | 1     | 2          | 3        | 4    | 5        | 6       | 7        |
     | ------ | --------- | ----- | ---------- | -------- | ---- | -------- | ------- | -------- |
     | Symbol | `bd`      | `sd`  | `ch`       | `oh`     | `cp` | `rs`     | `lt`    | `ht`     |
     | Hit    | bass drum | snare | closed hat | open hat | clap | rim shot | low tom | high tom |
 
-    These match `$tr808` and `$tr909` voices. The kit is `GRID_KIT` in `src/shared/grid/kit.ts`, so the factory, the session, the type declarations and `.kit()` with no arguments (Part B) share one list. It lands in PR 2, with `.kit()`. `lanes` is an error in kit mode, because the kit fixes the count at 8.
+    These match `$tr808` and `$tr909` voices. The kit is `DEFAULT_KIT` in `src/shared/grid/kit.ts`, so the factory, the session, the type declarations and `.kit()` with no arguments (Part B) share one list. It lands in PR 2, with `.kit()`. `lanes` is an error in kit mode, because the kit fixes the count at 8.
 
 - **Empty:** `$grid()` and ` $grid(`) `are valid and play nothing. Options with no steps yet take an empty string:` $grid(`, { mode: 'kit' }) `.
 - **Literals only:** `steps` is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
@@ -273,7 +271,7 @@ $grid(
 ```
 
 - **Steps:** a step is the voice's symbol, with its `'` (`sd'3.5`), `*`, `?` and `<…>` (`<sd'3.5 ->`), or a rest. Ties (`_`) and stacks (`[bd,sd]`) aren't kit steps: each hit is one lane's step.
-- **Errors:** a voice mixing symbols, two voices for one symbol, and symbols outside `GRID_KIT` are all errors at the span.
+- **Errors:** a voice mixing symbols, two voices for one symbol, and symbols outside `DEFAULT_KIT` are all errors at the span.
 - **Lane order:** the voices may come in any order, and lanes follow the kit, not the text.
 - **Empty lanes:** a lane with no voice is silent. The grid writes a voice only for lanes with at least one hit, in kit order, one per line.
 
@@ -348,7 +346,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ### 5.3 Kit mode step editor (TR / Launchpad drum sequencer)
 
-- **Layout:** rows 0–5 are six lanes of `GRID_KIT`, 16 steps each, lane 0 (`bd`) at the top. `−`/`+` scroll through the eight lanes; 16×16 shows all eight with room for 32 steps.
+- **Layout:** rows 0–5 are six lanes of `DEFAULT_KIT`, 16 steps each, lane 0 (`bd`) at the top. `−`/`+` scroll through the eight lanes; 16×16 shows all eight with room for 32 steps.
 - **Tap a step:** toggle a hit on that lane at the current velocity. The lane you touched last is the _selected lane_, which Params pages edit.
 - **Hold a lane's first step + tap a step:** set that lane's length (its own loop, §3). A lane's first hit gives it `stepsPerCycle` steps.
 - **Lights:** each lane has its own cursor, since lane lengths differ. Hit brightness follows velocity. A lane flashes its leftmost cell when it triggers, so you can follow a lane scrolled out of view.
@@ -392,7 +390,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 - **Step notation (TS):**
     - The subset check accepts exactly §3 in each mode.
-    - Every accepted string plays the same haps as `<steps>*N` as plain mini-notation (with `.kit(GRID_KIT)` in kit mode).
+    - Every accepted string plays the same haps as `<steps>*N` as plain mini-notation (with `.kit(DEFAULT_KIT)` in kit mode).
     - Empty and absent strings play nothing.
     - `lanes` in kit mode is an error.
 - **Lane check (Rust):** a note-mode string needing more lanes than set is refused with the step's span: plain chords, chord symbols, and a chord in one loop of a `<…>` step. A string that fits passes, and the default is 1.
@@ -419,7 +417,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 1. **PR 1:** velocity `'` (Part A).
 2. **PR 2:** kit mode (Part B). `.k` and its types can follow as **PR 2b** if they turn out larger than the rest.
-3. **`$grid` core:** the `Steps` pattern source in both modes, the factory, `GRID_KIT`, and the live write path driven from a test surface.
+3. **`$grid` core:** the `Steps` pattern source in both modes, the factory, `DEFAULT_KIT`, and the live write path driven from a test surface.
 4. **monome:** the serialosc driver, both step editors, the tab row, `step`/`cycle` live state.
 5. **Depth:** Roll, Params, loop lens, 8×8 and 16×16 layouts.
 

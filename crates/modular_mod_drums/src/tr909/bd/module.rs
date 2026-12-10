@@ -83,13 +83,13 @@ const BD909_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Four on the floor",
-            code: "kick: $tr909.kick($`c*4`, { decay: 4 })",
+            code: "kick: $tr909.kick($`x*4`, { decay: 4 })",
         },
         DocExample {
             title: "Long-sweep house kick",
             code: r#"
                 kick: $tr909
-                  .kick($`c*4`, {
+                  .kick($`x*4`, {
                     attack: 3,
                     sweep: 5,
                     decay: 4.5,

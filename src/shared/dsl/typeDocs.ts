@@ -319,6 +319,13 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
+                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
+                example: "$`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
+                name: 'kit',
+                signature: 'kit(symbols?: string[]): KitPattern',
+            },
+            {
+                description:
                     'Play this pattern through a `$cycle` of its own, with `$cycle` settings',
                 example: '$`c e g`.cycle({ ribbon: [0, 2] })',
                 name: 'cycle',
@@ -337,7 +344,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "Used where the whole module needs one value, like a reverb's decay or a sequencer's clock.",
         examples: [
             "const lfos = $sine(['0.2hz', '0.3hz'])\npad: $plate($saw('c3:m7').lpf('c5'), { decay: lfos.range(1, 2) }).track({ gain: 4 })   // the LFOs add up to one decay, from 2 to 4",
-            "const hits = $c($`c*3`._trig, $`c*4`._trig)\nmelody: $saw($step(['c3', 'eb3', 'g3'], hits))   // steps on the hits of both rhythms",
+            "const hits = $c($`x*3`._trig, $`x*4`._trig)\nmelody: $saw($step(['c3', 'eb3', 'g3'], hits))   // steps on the hits of both rhythms",
         ],
         name: 'LaneSum<Signal>',
         seeAlso: ['Signal', 'Poly<Signal>', 'Collection'],
@@ -414,8 +421,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "lead: $saw('c3')                 // Stereo on channels 0 and 1",
             "_pad$2: $sine('c4:M7')  // Muted, on channels 2 and 3",
             'S_click$4m: $noise()             // Soloed, mono on channel 4',
-            'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp())  // Both drums through one compressor',
-            "kick: $tr808.kick($`c ~ c ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))  // Ducks under the kick",
+            'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp())  // Both drums through one compressor',
+            "kick: $tr808.kick($`x ~ x ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))  // Ducks under the kick",
         ],
         name: 'Track labels',
         seeAlso: ['TrackOptions', 'Collection'],
@@ -470,9 +477,13 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     BaseCollection: type('Collection'),
     CaseVariants: type('Scale'),
     ControlGroupParams: { name: '$cGroup', symbolType: 'global' },
+    DefaultKit: type('Pattern'),
     DropFirst: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
+    KitLanes: type('Pattern'),
+    KitOutputs: type('Pattern'),
+    KitPattern: type('Pattern'),
     LaneSum: type('LaneSum<Signal>'),
     ModeString: type('Scale'),
     ModuleChain: type('Collection'),

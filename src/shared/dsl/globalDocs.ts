@@ -262,7 +262,10 @@ export const GLOBALS: FunctionDoc[] = [
         returns: { description: 'The pattern' },
     },
     {
-        declarations: ['$arrange(...sections: [number, Pattern][]): Pattern'],
+        declarations: [
+            '$arrange<K extends string>(...sections: [number, KitPattern<K>][]): KitPattern<K>',
+            '$arrange(...sections: [number, Pattern][]): Pattern',
+        ],
         docs: {
             categories: ['sequencer'],
             description:
@@ -298,7 +301,7 @@ export const GLOBALS: FunctionDoc[] = [
             description: 'Sets the root clock’s tempo.',
             examples: [
                 {
-                    code: '$setTempo(140)\nhats: $tr808.hiHat($`c*8`)',
+                    code: '$setTempo(140)\nhats: $tr808.hiHat($`x*8`)',
                     title: 'Hats at 140 BPM',
                 },
             ],
@@ -343,11 +346,11 @@ export const GLOBALS: FunctionDoc[] = [
                 'Sets the global groove: every `$cycle` and `$drumMap` starts its notes on it, keeping their lengths, unless given its own groove or playhead. `$clock._grooveOffset`, `$clock._grooveVelocity` and `$clock._grooveTrigger` read it directly.',
             examples: [
                 {
-                    code: '$setGroove($swing(0.6))\nhats: $tr808.hiHat($`c*16`)',
+                    code: '$setGroove($swing(0.6))\nhats: $tr808.hiHat($`x*16`)',
                     title: 'Sixteenth swing',
                 },
                 {
-                    code: '$setGroove({\n  timing: [0, 0.2, 0, 0.15],\n  velocity: [1, 0.6, 0.8, 0.5],\n})\nhats: $tr808.hiHat($`c*16`)',
+                    code: '$setGroove({\n  timing: [0, 0.2, 0, 0.15],\n  velocity: [1, 0.6, 0.8, 0.5],\n})\nhats: $tr808.hiHat($`x*16`)',
                     title: 'A hand-drawn groove',
                 },
             ],
@@ -369,15 +372,15 @@ export const GLOBALS: FunctionDoc[] = [
                 'A swing groove: each pair of grid steps splits `ratio` : `1 - ratio`, so 0.5 is straight and 0.66 a triplet feel.',
             examples: [
                 {
-                    code: '$setGroove($swing(0.58))\nhats: $tr808.hiHat($`c*16`)',
+                    code: '$setGroove($swing(0.58))\nhats: $tr808.hiHat($`x*16`)',
                     title: 'Light sixteenth swing',
                 },
                 {
-                    code: '$setGroove($swing(0.66, { grid: 8 }))\nhats: $tr808.hiHat($`c*8`)',
+                    code: '$setGroove($swing(0.66, { grid: 8 }))\nhats: $tr808.hiHat($`x*8`)',
                     title: 'Triplet-feel eighths',
                 },
                 {
-                    code: '$setGroove($swing(0.6, { humanize: 0.05 }))\nhats: $tr808.hiHat($`c*16`)',
+                    code: '$setGroove($swing(0.6, { humanize: 0.05 }))\nhats: $tr808.hiHat($`x*16`)',
                     title: 'Swing with a little looseness',
                 },
             ],
@@ -554,11 +557,11 @@ export const GLOBALS: FunctionDoc[] = [
                 'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays.',
             examples: [
                 {
-                    code: 'kick$drums: $tr808.kick($`c ~ c ~`)\nhats$drums: $tr808.hiHat($`c*8`)\ndrums: $group((mix) => mix.comp()).track({ gain: 4 })',
+                    code: 'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp()).track({ gain: 4 })',
                     title: 'Drums through one compressor',
                 },
                 {
-                    code: "kick$drums: $tr808.kick($`c ~ c ~`)\ndrums$rhythm: $group()\nbass$rhythm: $saw('c2')\nrhythm$2: $group((mix) => mix.lpf('c7'))",
+                    code: "kick$drums: $tr808.kick($`x ~ x ~`)\ndrums$rhythm: $group()\nbass$rhythm: $saw('c2')\nrhythm$2: $group((mix) => mix.lpf('c7'))",
                     title: 'Nested groups on channels 2 and 3',
                 },
             ],

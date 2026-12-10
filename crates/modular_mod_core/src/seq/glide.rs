@@ -376,6 +376,7 @@ mod tests {
             glide,
             ease: Default::default(),
             velocity: None,
+            lane: None,
         }
     }
 

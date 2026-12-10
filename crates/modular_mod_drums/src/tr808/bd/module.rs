@@ -77,7 +77,7 @@ const BD808_DOCS: ModuleDocs = ModuleDocs {
     examples: &[
         DocExample {
             title: "Booming four on the floor",
-            code: "kick: $tr808.kick($`c*4`, { decay: 4 })",
+            code: "kick: $tr808.kick($`x*4`, { decay: 4 })",
         },
         DocExample {
             title: "Tuned 808 bassline",

@@ -74,8 +74,8 @@ const SD909_DOCS: ModuleDocs = ModuleDocs {
     examples: &[DocExample {
         title: "Backbeat doubled on four",
         code: r#"
-            kick: $tr909.kick($`c*4`)
-            snare: $tr909.snare($`~ c ~ [c c]`, { snappy: 4 })
+            kick: $tr909.kick($`x*4`)
+            snare: $tr909.snare($`~ x ~ [x x]`, { snappy: 4 })
         "#,
     }],
 };

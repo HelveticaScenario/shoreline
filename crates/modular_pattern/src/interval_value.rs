@@ -35,9 +35,13 @@ impl crate::mini::convert::FromMiniAtom for IntervalValue {
             AtomValue::Note { .. } | AtomValue::Chord { .. } | AtomValue::Scale { .. } => return Err(ConvertError::InvalidAtom(
                 "a scale pattern reads its atoms as scale-degree integers, so note names, chords and scales are not allowed under .scale(...)".into(),
             )),
-            AtomValue::Truthy => return Err(ConvertError::InvalidAtom(
-                "'x' is a structure marker with no pitch; it is only valid inside .struct() boolean patterns".into(),
-            )),
+            AtomValue::Truthy => (0.0, 0),
+            AtomValue::Word(word) => return Err(crate::mini::convert::ConvertError::KitWord(word.clone())),
+            AtomValue::Kit(_) => {
+                return Err(ConvertError::InvalidAtom(
+                    crate::mini::convert::KIT_HIT_NO_PITCH_ERR.into(),
+                ));
+            }
         };
         if !n.is_finite() || n.fract() != 0.0 {
             return Err(ConvertError::InvalidAtom(format!(

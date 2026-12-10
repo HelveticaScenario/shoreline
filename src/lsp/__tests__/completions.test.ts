@@ -316,3 +316,36 @@ test('the list is marked incomplete when tsc fails but the server has items', as
     expect(labels).toEqual(['drums']);
     expect(isIncomplete).toBe(true);
 });
+
+describe('a kit', () => {
+    test('offers its symbols after .k', async () => {
+        const { labels } = await complete(
+            "const d = $`bd sd`.kit(['bd', 'sd']).fast(2)\nd.k.|",
+        );
+        expect(labels).toEqual(expect.arrayContaining(['bd', 'sd']));
+        expect(labels).not.toContain('ch');
+    });
+
+    test('offers the default kit after .kit()', async () => {
+        const { labels } = await complete('$`bd`.kit().k.|');
+        expect(labels).toEqual(
+            expect.arrayContaining([
+                'bd',
+                'sd',
+                'ch',
+                'oh',
+                'cp',
+                'rs',
+                'lt',
+                'ht',
+            ]),
+        );
+    });
+
+    test('offers .k only on kits', async () => {
+        expect((await complete('$`c4`.|')).labels).not.toContain('k');
+        const { labels } = await complete('$`bd`.kit().|');
+        expect(labels).toContain('k');
+        expect(labels).not.toContain('scale');
+    });
+});
