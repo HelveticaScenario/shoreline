@@ -383,10 +383,9 @@ the reason is `stale` (the code no longer has the shape the panel shows),
 Extract (`extract/`) and inline variable (`inline/`) compute their edits here;
 the language server re-lowers the result and offers the refactor only when tsc
 agrees the types still hold. Rename takes its edits from tsc and checks only
-the new name here (`rename/`): one word, no generated name, no keyword for a
-value or type the patch declares, and a valid, unused name for a track. A name
-that is taken or that leaves an error is written all the same, and its errors
-show as usual.
+the new name here (`rename/`): one word, no generated name, and a valid,
+unused name for a track. A name that is taken or that leaves an error is
+written all the same, and its errors show as usual.
 
 ### Formatting
 

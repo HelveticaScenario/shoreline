@@ -174,7 +174,6 @@ test('to a name that is taken, which leaves its error to show', async () => {
 
 const NOT_A_NAME =
     'is not a name. A name is one word that does not start with a digit';
-const OWN_WORD = "cannot be used here: it is a word of JavaScript's own";
 const KEPT =
     'cannot be used here: Shoreline keeps names that start this way for itself';
 
@@ -187,28 +186,6 @@ refusesRename('what is not a name', [
         'a: $saw(x| := 1)',
         'a b',
         `a b ${NOT_A_NAME}`,
-    ],
-    ['a keyword', 'const x| = 1', 'class', `class ${OWN_WORD}`],
-    ['a keyword, for a type', 'type A| = 1', 'class', `class ${OWN_WORD}`],
-    [
-        'a keyword, for an interface',
-        'interface A| { n: 1 }',
-        'true',
-        `true ${OWN_WORD}`,
-    ],
-    [
-        'a keyword, for a type parameter',
-        'const f = <T|>(x: T) => x',
-        'null',
-        `null ${OWN_WORD}`,
-    ],
-    ['let', 'const x| = 1', 'let', `let ${OWN_WORD}`],
-    ['eval', 'const x| = 1', 'eval', `eval ${OWN_WORD}`],
-    [
-        'arguments',
-        'const f = (x|: number) => x',
-        'arguments',
-        `arguments ${OWN_WORD}`,
     ],
     [
         'a generated name',

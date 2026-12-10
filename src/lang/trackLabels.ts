@@ -56,7 +56,7 @@ function isLabelWord(text: string): boolean {
     );
 }
 
-export const KEYWORDS: ReadonlySet<string> = new Set(
+const KEYWORDS: ReadonlySet<string> = new Set(
     Object.values(tokTypes).flatMap(({ keyword }) => keyword ?? []),
 );
 
