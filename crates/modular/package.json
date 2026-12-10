@@ -56,15 +56,10 @@
         "version": "napi version"
     },
     "devDependencies": {
-        "@emnapi/core": "^1.11.3",
         "@emnapi/runtime": "^1.11.3",
         "@napi-rs/cli": "3.5.0",
         "@taplo/cli": "^0.7.0",
-        "@tybys/wasm-util": "^0.10.5",
-        "chalk": "^6.0.1",
-        "lint-staged": "^17.6.2",
-        "npm-run-all2": "^9.1.0",
-        "oxlint": "1.58.0"
+        "npm-run-all2": "^9.1.0"
     },
     "lint-staged": {
         "*.@(js|ts|tsx)": [

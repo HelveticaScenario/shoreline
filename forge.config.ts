@@ -3,7 +3,6 @@ import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerRpm } from '@electron-forge/maker-rpm';
-// import { MakerFlatpak } from '@electron-forge/maker-flatpak';
 import { PublisherGitHub } from '@electron-forge/publisher-github';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
 import { VitePlugin } from '@electron-forge/plugin-vite';
@@ -340,13 +339,6 @@ const config: ForgeConfig = {
                 depends: ['libpipewire-0.3-0t64 | libpipewire-0.3-0'],
             },
         }),
-        // new MakerFlatpak({
-        //   // @ts-ignore
-        //   options: {
-        //     bin: 'Shoreline',
-        //     id: 'com.helveticascenario.shoreline',
-        //   },
-        // }),
     ],
     publishers: [
         new PublisherGitHub({
