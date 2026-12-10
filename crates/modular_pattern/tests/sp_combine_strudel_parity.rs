@@ -62,6 +62,7 @@ fn degrees(a: &IntervalValue, b: &IntervalValue, f: fn(i32, i32) -> i32) -> Inte
             IntervalValue::Degree {
                 degree: f(*da, *db),
                 semitones: 0,
+                velocity: None,
             }
         }
         _ => IntervalValue::Rest,

@@ -3,8 +3,9 @@
 //!
 //! The `wav` parameter is a reference to a loaded WAV file. On the main
 //! thread, `prepare_resources` pre-computes an FFT-based mipmap pyramid
-//! stored in `params.prepared` (a [`PreparedWavetable`]). The audio-thread
-//! `update()` loop reads from that table using `params.pitch` (V/Oct),
+//! stored in `params.prepared` (a [`PreparedWavetable`], shared through
+//! [`SharedWavetable`] with every module that plays the same table). The
+//! audio-thread `update()` loop reads from that table using `params.pitch` (V/Oct),
 //! `params.position` (frame index in 0–5V normalized to 0–1), and an
 //! optional `params.phase` [`PhaseWarp`] that warps the raw phase before
 //! sampling.
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use crate::{
     oscillators::{
         FmMode, Landing, Resets, SyncRatios, apply_fm, offset_phase, sync_corner, sync_ratio,
-        wavetable_prep::{MipmapRead, PreparedWavetable},
+        wavetable_prep::{MipmapRead, PreparedWavetable, SharedWavetable},
         wrap_offset,
     },
     phase_warp::{PhaseWarp, PhaseWarpGlides, PhaseWarpState, ResolvedWarp},
@@ -93,7 +94,7 @@ pub(crate) struct WavetableOscParams {
     #[serde(skip)]
     #[deserr(skip)]
     #[schemars(skip)]
-    pub(crate) prepared: Option<PreparedWavetable>,
+    pub(crate) prepared: Option<SharedWavetable>,
 }
 
 #[derive(Outputs, JsonSchema)]
@@ -331,7 +332,7 @@ const WAVETABLE_DOCS: ModuleDocs = ModuleDocs {
                   'c3:m9',
                   'builtin/tables/mi/formants.wav',
                   $sine('0.1hz').range(0, 5),
-                )
+                ).track({ gain: 4.5 })
             "#,
         },
         DocExample {
@@ -344,6 +345,22 @@ const WAVETABLE_DOCS: ModuleDocs = ModuleDocs {
                   'builtin/tables/mi/fm-bell.wav',
                   env.range(0, 4),
                 ).amp(env)
+            "#,
+        },
+        DocExample {
+            title: "Bent cycle",
+            code: r#"
+                lead: $wavetable('c3', 'builtin/tables/mi/braids.wav', 2, {
+                  phase: $phase.bend($sine('0.2hz').range(-3, 3)),
+                })
+            "#,
+        },
+        DocExample {
+            title: "Sync sweep",
+            code: r#"
+                lead: $wavetable('c2', 'builtin/tables/mi/digital.wav', 1, {
+                  sync: $sine('0.1hz').range(0, 3),
+                })
             "#,
         },
     ],
@@ -469,7 +486,7 @@ impl WavetableOsc {
         sample_rate: f32,
     ) {
         if let Some(wd) = wav_data.get(self.params.wav.path()) {
-            self.params.prepared = Some(PreparedWavetable::from_wav_data(wd, sample_rate));
+            self.params.prepared = Some(SharedWavetable::of(wd, sample_rate));
         } else {
             self.params.prepared = None;
         }
@@ -553,7 +570,7 @@ mod tests {
         let mut params = base_params();
         params.fm = Some(PolySignal::mono(Signal::Volts(0.5)));
         params.fm_mode = FmMode::Exp;
-        params.prepared = Some(PreparedWavetable::from_wav_data(&make_wav(256, 1), 48000.0));
+        params.prepared = Some(PreparedWavetable::from_wav_data(&make_wav(256, 1), 48000.0).into());
         let mut osc = make_osc(params);
         osc.update(48000.0);
         assert_eq!(osc.lane_state[0].freq, apply_fm(0.0, 0.5, FmMode::Exp));
@@ -583,7 +600,7 @@ mod tests {
         let size = 2048;
         let wav = make_wav(size, 1);
         let mut params = base_params();
-        params.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0));
+        params.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0).into());
         let mut osc = make_osc(params);
 
         // At C4 (0V), freq ≈ 261.63 Hz; at 48kHz that's ~183 samples/cycle.
@@ -618,13 +635,13 @@ mod tests {
         let mut p0 = base_params();
         p0.pitch = PolySignal::mono(Signal::Volts(-10.0)); // very low freq
         p0.position = Some(PolySignal::mono(Signal::Volts(0.0))); // frame 0
-        p0.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0));
+        p0.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0).into());
         let mut osc0 = make_osc(p0);
 
         let mut p1 = base_params();
         p1.pitch = PolySignal::mono(Signal::Volts(-10.0));
         p1.position = Some(PolySignal::mono(Signal::Volts(5.0))); // frame 1
-        p1.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0));
+        p1.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0).into());
         let mut osc1 = make_osc(p1);
 
         // Run one sample each (phase still ~0, so frame 0 ≈ 0, frame 1 ≈ 1*5).
@@ -645,7 +662,7 @@ mod tests {
 
         let mut p_plain = base_params();
         p_plain.pitch = PolySignal::mono(Signal::Volts(0.0));
-        p_plain.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0));
+        p_plain.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0).into());
         let mut osc_plain = make_osc(p_plain);
 
         let mut p_warped = base_params();
@@ -653,7 +670,7 @@ mod tests {
         p_warped.phase = Some(PhaseWarp::Mirror {
             amount: PolySignal::mono(Signal::Volts(3.0)),
         });
-        p_warped.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0));
+        p_warped.prepared = Some(PreparedWavetable::from_wav_data(&wav, 48000.0).into());
         let mut osc_warped = make_osc(p_warped);
 
         // Run enough samples for phase to drift across cycles.

@@ -64,10 +64,14 @@ export type AtomValue =
           };
       }
     /**
-     * The `x` structure marker (serde unit variant, so a bare string). Only
-     * meaningful in `.struct(...)` boolean patterns.
+     * `x`, a step whose pitch doesn't matter (serde unit variant, so a bare
+     * string): it plays as `0`, and is an onset in a `.struct(...)` pattern.
      */
     | 'Truthy'
+    /** A word (`bd`, `tom1`): a kit symbol `.kit` hasn't resolved. */
+    | { Word: string }
+    /** A kit hit: the lane of the symbol `.kit` resolved it to. */
+    | { Kit: number }
     /**
      * A number with trailing `+`/`-` marks (`2+`, `4--`): `semitones` is the
      * signed count. Only scale patterns accept it, applying the semitones
@@ -89,6 +93,11 @@ export type MiniAST =
     | { Slow: [MiniAST, MiniASTF64] }
     | { Replicate: [MiniAST, number] }
     | { Degrade: [MiniAST, number | null, number] }
+    /**
+     * `c'n`, `[…]'n` or `<…>'n`: velocity 0–5 for every note inside that an
+     * inner mark doesn't give one.
+     */
+    | { Velocity: [MiniAST, number] }
     | {
           Euclidean: {
               pattern: MiniAST;

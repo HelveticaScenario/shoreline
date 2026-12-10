@@ -122,6 +122,15 @@ const KEYFRAMES_DOCS: ModuleDocs = ModuleDocs {
             lead: $sine('c4').amp(level)
         "#,
         },
+        DocExample {
+            title: "Four-bar riser into the drop",
+            code: r#"
+            const playhead = $clock.div(4)
+            riser: $noise('white')
+              .bpf($keyframes(['c5', 'c9'], { playhead }), 3)
+              .amp($keyframes([0, 5], { playhead }))
+        "#,
+        },
     ],
 };
 

@@ -82,6 +82,12 @@ export interface ElectronAPI {
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_CHANNELS]
         >;
         getScopes: Promisify<IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_SCOPES]>;
+        updateScope: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_UPDATE_SCOPE]
+        >;
+        autoScaleScope: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_AUTO_SCALE_SCOPE]
+        >;
         getVuMeters: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_VU_METERS]
         >;
@@ -158,9 +164,15 @@ export interface ElectronAPI {
     midi: {
         getInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_GET_INPUT]>;
         setInput: Promisify<IPCHandlers[typeof IPC_CHANNELS.MIDI_SET_INPUT]>;
-        tryReconnect: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.MIDI_TRY_RECONNECT]
+        keyboardNote: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.MIDI_KEYBOARD_NOTE]
         >;
+    };
+    trace: {
+        open: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_OPEN]>;
+        render: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_RENDER]>;
+        close: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_CLOSE]>;
+        frame: Promisify<IPCHandlers[typeof IPC_CHANNELS.TRACE_FRAME]>;
     };
     // Filesystem operations
     filesystem: {
@@ -358,6 +370,11 @@ const electronAPI: ElectronAPI = {
 
         getScopes: (...args) => invokeIPC('SYNTH_GET_SCOPES', ...args),
 
+        updateScope: (...args) => invokeIPC('SYNTH_UPDATE_SCOPE', ...args),
+
+        autoScaleScope: (...args) =>
+            invokeIPC('SYNTH_AUTO_SCALE_SCOPE', ...args),
+
         getVuMeters: (...args) => invokeIPC('SYNTH_GET_VU_METERS', ...args),
 
         getTransportState: (...args) =>
@@ -421,7 +438,7 @@ const electronAPI: ElectronAPI = {
 
         setInput: (...args) => invokeIPC('MIDI_SET_INPUT', ...args),
 
-        tryReconnect: (...args) => invokeIPC('MIDI_TRY_RECONNECT', ...args),
+        keyboardNote: (...args) => invokeIPC('MIDI_KEYBOARD_NOTE', ...args),
     },
 
     // Filesystem operations
@@ -479,6 +496,13 @@ const electronAPI: ElectronAPI = {
     onMenuOpenModuleProfile: menuEventHandler(
         MENU_CHANNELS.OPEN_MODULE_PROFILE,
     ),
+
+    trace: {
+        open: (...args) => invokeIPC('TRACE_OPEN', ...args),
+        render: (...args) => invokeIPC('TRACE_RENDER', ...args),
+        close: (...args) => invokeIPC('TRACE_CLOSE', ...args),
+        frame: (...args) => invokeIPC('TRACE_FRAME', ...args),
+    },
 
     // UI operations
     showContextMenu: (options) => invokeIPC('SHOW_CONTEXT_MENU', options),

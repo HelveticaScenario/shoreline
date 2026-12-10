@@ -6,10 +6,12 @@ import {
     lowerShoreline,
     parseShoreline,
     type ParseResult,
+    validateShorelineAst,
     type ShorelineDiagnostic,
 } from '@shoreline/lang';
 import type { CheckerContext } from './checker';
 import type { OpenDocumentState } from './documentStore';
+import { expectedTypesOf } from './expectedTypes';
 import { tscText } from './tscOverlays';
 
 /** Says that a name has no written type, which a patch need not give. */
@@ -29,7 +31,7 @@ const UNSUGGESTED: ReadonlyMap<number, number> = new Map([
 const SUGGESTION = / Did you mean [^\n]*/g;
 
 /** The code of `error`, whichever names there are to suggest. */
-export function errorKind({ code }: Diagnostic): number {
+function errorKind({ code }: Diagnostic): number {
     return UNSUGGESTED.get(code) ?? code;
 }
 
@@ -45,7 +47,7 @@ async function typeErrors(
 }
 
 /** What the checker finds wrong with the open patch. */
-export function currentTypeErrors({
+function currentTypeErrors({
     program,
     sourceFile,
 }: CheckerContext): Promise<readonly Diagnostic[]> {
@@ -53,7 +55,7 @@ export function currentTypeErrors({
 }
 
 /** What it finds wrong with `code` in the patch's place, or null if it cannot. */
-export async function typeErrorsWith(
+async function typeErrorsWith(
     { api, snapshot, sourceFile }: CheckerContext,
     code: string,
 ): Promise<readonly Diagnostic[] | null> {
@@ -110,7 +112,13 @@ export class EditChecker {
         if (parsed.recovered) {
             return null;
         }
-        const { code, validation } = lowerShoreline(parsed, 'check');
+        const validation = validateShorelineAst(parsed);
+        const { code } = lowerShoreline(
+            parsed,
+            'check',
+            validation,
+            expectedTypesOf(validation, this.doc.expected),
+        );
         const controls = readControls(parsed, this.schemas);
         const isWrong =
             firstNewError(

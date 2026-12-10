@@ -23,6 +23,16 @@ import type {
     VuSendDef,
 } from '../../shared/dsl/vuMeterTypes';
 import {
+    clampScopeHeight,
+    groupScopeLanes,
+    isValidScopeRange,
+    normalizeScopeTimebase,
+    scopeHeightLimits,
+    type ScopeTimebase,
+    type ScopeTriggerConfig,
+    type ScopeTriggerSource,
+} from '../../shared/dsl/scopeConstants';
+import {
     EQ_MODULE_TYPE,
     EQ_SPECTRUM_MS_PER_FRAME,
     type EqPanelDef,
@@ -93,15 +103,22 @@ export type ScopeWithLocation = Scope & {
     sourceLocation?: PatchLocation;
     /** Feeds an editor panel, never drawn as a scope view of its own. */
     headless?: boolean;
+    /** True when the user explicitly set `range` in `.scope({ range })`. */
+    rangeExplicit?: boolean;
+    /** Total zone height in CSS px (default 128). */
+    height?: number;
 };
+
+export type { ScopeTimebase, ScopeTriggerConfig, ScopeTriggerSource };
 
 /** Options accepted by `.scope()`. */
 export interface ScopeConfig {
-    msPerFrame?: number;
-    triggerThreshold?: number;
-    triggerWaitToRender?: boolean;
+    timebase?: ScopeTimebase;
     range?: [number, number];
+    trigger?: ScopeTriggerConfig;
+    triggerSource?: ScopeTriggerSource;
     split?: ScopeSplit;
+    height?: number;
 }
 
 const ResolvedModuleOutput = z.object({
@@ -179,6 +196,140 @@ export interface TrackOptions {
 }
 
 const TRACK_OPTION_NAMES = new Set(['gain', 'pan', 'spread', 'sends']);
+
+const SCOPE_OPTION_NAMES = new Set([
+    'timebase',
+    'range',
+    'trigger',
+    'triggerSource',
+    'split',
+    'height',
+]);
+
+/** The option to write in place of each name `.scope()` rejects with a hint. */
+const SCOPE_OPTION_REPLACEMENTS: Record<string, string> = {
+    msPerFrame: 'use `timebase`, the window in milliseconds (`timebase: 20`)',
+    triggerThreshold:
+        'use `trigger`, the threshold in volts (`trigger: 0`, or `trigger: true` for 0 V)',
+    triggerWaitToRender:
+        'a triggered scope always draws whole sweeps, so leave it out',
+};
+
+/** Throw on any `.scope()` option the DSL does not take, naming its replacement. */
+function checkScopeOptions(config: ScopeConfig): void {
+    for (const key of Object.keys(config)) {
+        if (SCOPE_OPTION_NAMES.has(key)) {
+            continue;
+        }
+        const replacement = Object.hasOwn(SCOPE_OPTION_REPLACEMENTS, key)
+            ? SCOPE_OPTION_REPLACEMENTS[key]
+            : 'it takes timebase, range, trigger, triggerSource, split and height';
+        throw new Error(`.scope has no \`${key}\` option: ${replacement}`);
+    }
+}
+
+function parseScopeConfig(config: ScopeConfig): {
+    height: number | undefined;
+    msPerFrame: number;
+    range: [number, number];
+    rangeExplicit: true | undefined;
+    split: ScopeSplit | undefined;
+    timebaseDivision: string | undefined;
+    triggerSource: ScopeTriggerSource | undefined;
+    triggerThreshold: [number, ScopeMode] | undefined;
+} {
+    checkScopeOptions(config);
+    const { height, range, split, timebase, trigger, triggerSource } = config;
+    if (
+        split !== undefined &&
+        split !== 'vertical' &&
+        split !== 'horizontal' &&
+        split !== 'stereo'
+    ) {
+        throw new Error(
+            `scope split must be 'vertical', 'horizontal', or 'stereo', got ${JSON.stringify(split)}`,
+        );
+    }
+    let msPerFrame = 0;
+    let timebaseDivision: string | undefined;
+    if (timebase !== undefined) {
+        const normalized = normalizeScopeTimebase(timebase);
+        if (normalized === null) {
+            throw new Error(
+                `scope timebase must be a positive number (ms), 'beat', or 'bar', got ${JSON.stringify(timebase)}`,
+            );
+        }
+        if (typeof normalized === 'string') {
+            timebaseDivision = normalized;
+        } else {
+            msPerFrame = normalized;
+        }
+    }
+    if (range !== undefined && !isValidScopeRange(range)) {
+        throw new Error(
+            `scope range must be a [min, max] pair of finite numbers with min < max, got ${JSON.stringify(range)}`,
+        );
+    }
+    if (triggerSource !== undefined) {
+        const validSide = (s: unknown): s is 'L' | 'R' =>
+            s === 'L' || s === 'R';
+        const validIdx = (n: unknown): n is number =>
+            typeof n === 'number' && Number.isInteger(n) && n >= 0;
+        const ok =
+            validSide(triggerSource) ||
+            validIdx(triggerSource) ||
+            (Array.isArray(triggerSource) &&
+                triggerSource.length === 2 &&
+                validIdx(triggerSource[0]) &&
+                validSide(triggerSource[1]));
+        if (!ok) {
+            throw new Error(
+                `scope triggerSource must be a lane index, 'L', 'R', or [laneIndex, 'L' | 'R'], got ${JSON.stringify(triggerSource)}`,
+            );
+        }
+    }
+    if (
+        height !== undefined &&
+        (typeof height !== 'number' || !Number.isFinite(height) || height <= 0)
+    ) {
+        throw new Error(
+            `scope height must be a positive number, got ${JSON.stringify(height)}`,
+        );
+    }
+    let triggerThreshold: [number, ScopeMode] | undefined =
+        triggerSource !== undefined ? [0, 'Trig'] : undefined;
+    if (trigger !== undefined) {
+        if (trigger === 'single') {
+            triggerThreshold = [0, 'Single'];
+        } else if (
+            Array.isArray(trigger) &&
+            trigger.length === 2 &&
+            trigger[0] === 'single' &&
+            typeof trigger[1] === 'number' &&
+            Number.isFinite(trigger[1])
+        ) {
+            triggerThreshold = [Math.round(trigger[1] * 1000), 'Single'];
+        } else if (typeof trigger === 'boolean') {
+            triggerThreshold = trigger ? [0, 'Trig'] : undefined;
+        } else if (typeof trigger === 'number' && Number.isFinite(trigger)) {
+            triggerThreshold = [Math.round(trigger * 1000), 'Trig'];
+        } else {
+            throw new Error(
+                `scope trigger must be a boolean, finite threshold in volts, 'single', or ['single', threshold], got ${JSON.stringify(trigger)}`,
+            );
+        }
+    }
+    return {
+        height,
+        msPerFrame,
+        range: range ?? [-5, 5],
+        rangeExplicit: range !== undefined ? true : undefined,
+        split,
+        timebaseDivision,
+        triggerSource,
+        triggerThreshold,
+    };
+}
 
 /** A `.scope()` on a track, drawn from the track's mixdown. */
 interface TrackScope {
@@ -859,6 +1010,25 @@ export type FactoryFunction = (
     ...args: unknown[]
 ) => Collection | CollectionWithRange;
 
+/** The params through which a drawing's stereo signal passes unchanged. */
+const STEREO_SIGNAL_PARAMS = new Set([
+    'input',
+    'inputs',
+    'value',
+    'a',
+    'b',
+    'buffer',
+]);
+
+/** The larger of each half-extent, or `next` alone when there is no `acc`. */
+function widenBounds(
+    acc: [number, number] | undefined,
+    next: [number, number],
+): [number, number] {
+    if (acc === undefined) return next;
+    return [Math.max(acc[0], next[0]), Math.max(acc[1], next[1])];
+}
+
 /**
  * GraphBuilder manages the construction of a PatchGraph from DSL code.
  * It tracks modules, generates deterministic IDs, and builds the final graph.
@@ -876,6 +1046,8 @@ export class GraphBuilder implements ChainHost {
     private rangedPorts = new Set<string>();
     /** Each module's channels as the DSL settles them; unlisted is mono. */
     private moduleChannels = new Map<string, Channels>();
+    /** Aspect ratio (width / height) of each drawing-bearing module (`$svg`). */
+    private moduleDrawingAspect = new Map<string, number>();
     private counters = new Map<string, number>();
     private schemas: ProcessedModuleSchema[] = [];
     private schemaByName = new Map<string, ProcessedModuleSchema>();
@@ -884,6 +1056,11 @@ export class GraphBuilder implements ChainHost {
     private scopes: ScopeWithLocation[] = [];
     /** The roots among the scoped values, which draw the output they are taken as. */
     private scopeRoots = new Map<ScopeWithLocation, OutputSet>();
+    /** Deferred `triggerSource` specs resolved once each scope's lanes finalize. */
+    private scopeTriggerSources = new Map<
+        ScopeWithLocation,
+        ScopeTriggerSource
+    >();
     /** EQ panels, collected by `toPatch`. */
     private eqPanels: EqPanelDef[] = [];
     /** The script's `.pianoroll()` calls, resolved once it has run. */
@@ -1037,6 +1214,7 @@ export class GraphBuilder implements ChainHost {
             this.modules.delete(id);
             this.sourceLocationMap.delete(id);
             this.moduleChannels.delete(id);
+            this.moduleDrawingAspect.delete(id);
             for (const port of [...this.rangedPorts]) {
                 if (port.startsWith(`${id}:`)) {
                     this.rangedPorts.delete(port);
@@ -1069,6 +1247,130 @@ export class GraphBuilder implements ChainHost {
     /** Set the channels module `id`'s lane-following outputs carry. */
     setModuleChannels(id: string, channels: Channels): void {
         this.moduleChannels.set(id, channels);
+    }
+
+    /** Record the finite, positive aspect ratio (width / height) of a drawing module (`$svg`). */
+    setDrawingAspect(id: string, aspect: number): void {
+        this.moduleDrawingAspect.set(id, aspect);
+    }
+
+    /**
+     * Natural voltage half-extents `[halfX, halfY]` (in volts, within ±5 V) of
+     * the `$svg` drawing(s) feeding `lane`, or `undefined` if `lane` is mono or
+     * includes any non-drawing signal. Follows only stereo-preserving audio
+     * inputs and lane indices so modulation cables (FM, cutoff, sidechain,
+     * gain) and sibling polyphonic lanes never misclassify unrelated signals.
+     */
+    drawingBoundsOf(lane: ModuleOutput): [number, number] | undefined {
+        if (this.moduleDrawingAspect.size === 0) return undefined;
+        if (this.channelsOf(lane) === 'mono') return undefined;
+
+        const visiting = new Set<string>();
+
+        const resolveValue = (
+            value: unknown,
+            laneIndex: number,
+            summing: boolean,
+        ): [number, number] | undefined => {
+            if (Array.isArray(value)) {
+                if (value.length === 0) return undefined;
+                if (summing) {
+                    let acc: [number, number] | undefined;
+                    for (const item of value) {
+                        const b = resolveValue(item, laneIndex, false);
+                        if (b === undefined) return undefined;
+                        acc = widenBounds(acc, b);
+                    }
+                    return acc;
+                }
+                return resolveValue(
+                    value[laneIndex % value.length],
+                    laneIndex,
+                    false,
+                );
+            }
+            if (isPlainObject(value)) {
+                if (
+                    value.type === 'cable' &&
+                    typeof value.module === 'string'
+                ) {
+                    const targetLane =
+                        typeof value.lane === 'number' ? value.lane : 0;
+                    return resolveNode(value.module, targetLane);
+                }
+                if (
+                    value.type === 'buffer_ref' &&
+                    typeof value.module === 'string'
+                ) {
+                    return resolveNode(value.module, laneIndex);
+                }
+            }
+            return undefined;
+        };
+
+        const resolveNode = (
+            id: string,
+            laneIndex: number,
+        ): [number, number] | undefined => {
+            const key = `${id}:${laneIndex}`;
+            if (visiting.has(key)) return undefined;
+            visiting.add(key);
+            try {
+                const aspect = this.moduleDrawingAspect.get(id);
+                if (aspect !== undefined) {
+                    return aspect >= 1 ? [5, 5 / aspect] : [5 * aspect, 5];
+                }
+                const deferred = this.deferredOutputs.get(id);
+                if (deferred) {
+                    const target = deferred.resolve();
+                    return target
+                        ? resolveNode(target.moduleId, target.lane)
+                        : undefined;
+                }
+                const spec = this.modules.get(id);
+                if (!spec) return undefined;
+                const schema = this.schemaByName.get(spec.moduleType);
+                if (
+                    !schema ||
+                    schema.stereo === 'mono' ||
+                    spec.moduleType === '$stereo' ||
+                    spec.moduleType === '$fromMidSide' ||
+                    spec.moduleType === '$stereoFold'
+                ) {
+                    return undefined;
+                }
+                const properties = (
+                    schema.paramsSchema as {
+                        properties?: Record<string, { type?: unknown }>;
+                    }
+                ).properties;
+                let acc: [number, number] | undefined;
+                for (const p of schema.params) {
+                    if (
+                        !(p.name in spec.params) ||
+                        (!STEREO_SIGNAL_PARAMS.has(p.name) &&
+                            p.def !== 'Buffer')
+                    ) {
+                        continue;
+                    }
+                    const b = resolveValue(
+                        spec.params[p.name],
+                        laneIndex,
+                        p.name === 'inputs' ||
+                            properties?.[p.name]?.type === 'array' ||
+                            p.def === 'LaneSum' ||
+                            spec.moduleType === '$setLanes',
+                    );
+                    if (b === undefined) return undefined;
+                    acc = widenBounds(acc, b);
+                }
+                return acc;
+            } finally {
+                visiting.delete(key);
+            }
+        };
+
+        return resolveNode(lane.moduleId, lane.lane);
     }
 
     /** The channels each lane of output `port` of module `id` carries. */
@@ -1345,9 +1647,8 @@ export class GraphBuilder implements ChainHost {
         const monoFactory = this.getFactory('$mono');
         const leftFactory = this.getFactory('$left');
         const rightFactory = this.getFactory('$right');
-        const ampFactory = this.getFactory('$amp');
         const gainFactory = this.getFactory('$gain');
-        const slewFactory = this.getFactory('$slew');
+        const trackGateFactory = this.getFactory('_trackGate');
         const smoothControlFactory = this.getFactory('_smoothControl');
 
         // VU meter entries, one per out group, collected in compile order and
@@ -1390,8 +1691,11 @@ export class GraphBuilder implements ChainHost {
                 tapId === undefined ? undefined : { id: tapId },
             ).items;
         };
-        const gated = (signal: ModuleOutput[], gate: Collection) =>
-            (ampFactory(signal, gate) as Collection).items;
+        // A gate's id names the track it gates (and, on a send, the group
+        // whose gate it applies) rather than its place in the patch, so its
+        // fade carries over a swap and a queued update's closes find it.
+        const gated = (signal: ModuleOutput[], gate: Collection, id: string) =>
+            (trackGateFactory(signal, gate, { id }) as Collection).items;
         // Each track's stage and the group it plays into, by name, and each
         // sending track's final signal.
         const stagesByLabel = new Map<
@@ -1551,32 +1855,27 @@ export class GraphBuilder implements ChainHost {
                         tapId,
                     });
 
-                    // Mute/solo gate stage. The gate $signal holds 5 (unity
-                    // for `$amp`) or 0 (silence); the VU panel
-                    // flips it live via the single-module update path, and the
-                    // $slew declicks the 5 V swing over ~10 ms.
+                    // Mute/solo gate stage. The gate $signal holds 5 (open) or
+                    // 0 (muted), and the VU panel flips it live via the
+                    // single-module update path; the _trackGate switches at a
+                    // zero crossing of the track's audio. The $signal starts
+                    // fresh on a swap: carried over, it would glide to its
+                    // new state, and the gate would switch late.
                     const gate = gates.get(group.label) ? 5 : 0;
                     const muteSig = signalFactory(gate, {
                         ...GATE_RANGE,
                         id: `__vuMute_${sk}`,
                     }) as Collection;
-                    const smoothed = slewFactory(muteSig, {
-                        fall: 0.002,
-                        id: `__vuSlew_${sk}`,
-                        rise: 0.002,
-                    }) as Collection;
-                    // The gate must sit at this patch's mute state from a
-                    // swap's first sample — a carried-over open gate would
-                    // leak an on-bar attack while still closing. Live M/S
-                    // toggles replace only the $signal, so they still ramp
-                    // through this slew; the engine's swap declick smooths
-                    // the snap for sustained tones.
-                    const slewSpec = this.modules.get(`__vuSlew_${sk}`);
-                    if (slewSpec) {
-                        slewSpec.skipStateTransfer = true;
+                    const muteSpec = this.modules.get(`__vuMute_${sk}`);
+                    if (muteSpec) {
+                        muteSpec.skipStateTransfer = true;
                     }
-                    const outputSignals = gated(tapOutputs, smoothed);
-                    const stage: MixStage = { ...levels, gate: smoothed };
+                    const outputSignals = gated(
+                        tapOutputs,
+                        muteSig,
+                        `__vuGate_${sk}`,
+                    );
+                    const stage: MixStage = { ...levels, gate: muteSig };
                     stagesByLabel.set(group.label, {
                         group: group.group,
                         stage,
@@ -1679,7 +1978,13 @@ export class GraphBuilder implements ChainHost {
                     parent = stagesByLabel.get(parent)!.group
                 ) {
                     const { stage } = stagesByLabel.get(parent)!;
-                    sent = gated(gainStage(sent, stage), stage.gate);
+                    // Keys hold only word characters, so `>` keeps every
+                    // track and group pair apart.
+                    sent = gated(
+                        gainStage(sent, stage),
+                        stage.gate,
+                        `__vuSendGate_${sk}>${skByLabel.get(parent)}`,
+                    );
                 }
                 const named = sendsByTrack.get(label) ?? [];
                 meter.sends = sendBuses.map((bus): VuSendDef => {
@@ -1908,24 +2213,49 @@ export class GraphBuilder implements ChainHost {
                 };
             }),
             scopes: [
-                ...this.scopes.map(
-                    (scope) =>
-                        ({
-                            ...scope,
-                            // A deferred lane resolves to its output only
-                            // now, so a mono one's second trace drops here.
-                            lanes: this.scopedLanes(scope)
-                                .map((lane) => this.resolveScopeLane(lane))
-                                .filter(
-                                    (lane) =>
-                                        lane.side === undefined ||
-                                        this.portChannels(
-                                            lane.moduleId,
-                                            lane.portName,
-                                        ) !== 'mono',
-                                ),
-                        }) as ScopeWithLocation,
-                ),
+                ...this.scopes.map((scope) => {
+                    // A deferred lane resolves to its output only
+                    // now, so a mono one's second trace drops here.
+                    const lanes = this.scopedLanes(scope)
+                        .map((lane) => this.resolveScopeLane(lane))
+                        .filter(
+                            (lane) =>
+                                lane.side === undefined ||
+                                this.portChannels(
+                                    lane.moduleId,
+                                    lane.portName,
+                                ) !== 'mono',
+                        );
+                    const grouped = groupScopeLanes(lanes);
+                    const triggerSource = this.resolveScopeTriggerSource(
+                        this.scopeTriggerSources.get(scope),
+                        lanes,
+                        grouped,
+                        scope.sourceLocation,
+                    );
+                    let height = scope.height;
+                    if (height !== undefined) {
+                        const splitRows =
+                            scope.split === 'vertical'
+                                ? lanes.length
+                                : scope.split === 'stereo'
+                                  ? grouped.length
+                                  : 1;
+                        const isSplit =
+                            scope.split !== undefined && lanes.length > 1;
+                        const { maxHeight, minHeight } = scopeHeightLimits(
+                            splitRows,
+                            isSplit,
+                        );
+                        height = clampScopeHeight(height, minHeight, maxHeight);
+                    }
+                    return {
+                        ...scope,
+                        height,
+                        lanes,
+                        triggerSource,
+                    } as ScopeWithLocation;
+                }),
                 ...eqScopes,
             ],
             // Napi maps both null and undefined to None, so the renderer's
@@ -2043,13 +2373,25 @@ export class GraphBuilder implements ChainHost {
             );
         }
         const settings = pianorollSettings(config);
-        if (config.gate !== undefined && !isSignalValue(config.gate)) {
-            throw new Error(
-                `pianoroll gate is a signal, got ${JSON.stringify(config.gate)}`,
-            );
+        const rawGate = config.gate;
+        if (rawGate !== undefined) {
+            const hasSignalGroup = (value: unknown): boolean =>
+                isSignalGroupLike(value) ||
+                (Array.isArray(value) && value.some(hasSignalGroup));
+            if (hasSignalGroup(rawGate)) {
+                throw new Error(
+                    'pianoroll gate cannot be a signal group ($g1/$g2/$g3): pass a signal or array of signals',
+                );
+            }
+            if (!isSignalValue(rawGate)) {
+                throw new Error(
+                    `pianoroll gate is a signal, got ${JSON.stringify(rawGate)}`,
+                );
+            }
         }
+        const gate = Array.isArray(rawGate) ? [...rawGate] : rawGate;
         this.pianorollRequests.push({
-            config,
+            gate,
             items,
             settings,
             sourceLocation,
@@ -2076,6 +2418,7 @@ export class GraphBuilder implements ChainHost {
         this.rangedPorts.clear();
         this.scopes = [];
         this.scopeRoots.clear();
+        this.scopeTriggerSources.clear();
         this.eqPanels = [];
         this.pianorollRequests = [];
         this.keyframesPanels = [];
@@ -2306,44 +2649,60 @@ export class GraphBuilder implements ChainHost {
         config: ScopeConfig = {},
         sourceLocation?: PatchLocation,
     ) {
-        const {
-            msPerFrame = 500,
-            triggerThreshold,
-            range = [-5, 5],
-            split,
-        } = config;
-        if (
-            split !== undefined &&
-            split !== 'vertical' &&
-            split !== 'horizontal'
-        ) {
-            throw new Error(
-                `scope split must be 'vertical' or 'horizontal', got ${JSON.stringify(split)}`,
-            );
-        }
-        const realTriggerThreshold: number | undefined =
-            triggerThreshold !== undefined
-                ? triggerThreshold * 1000
-                : undefined;
-        const triggerWaitToRender = config.triggerWaitToRender ?? true;
-        let thresh: [number, ScopeMode] | undefined = undefined;
-        if (realTriggerThreshold !== undefined) {
-            thresh = [
-                realTriggerThreshold,
-                triggerWaitToRender ? 'Wait' : 'Roll',
-            ];
-        }
-
+        const parsed = parseScopeConfig(config);
+        const outputs = Array.isArray(value) ? value : [value];
+        const lanes = this.scopeLanes(outputs);
         const scope: ScopeWithLocation = {
-            lanes: this.scopeLanes(Array.isArray(value) ? value : [value]),
-            msPerFrame,
-            range,
+            height: parsed.height,
+            lanes,
+            msPerFrame: parsed.msPerFrame,
+            range: parsed.range,
+            rangeExplicit: parsed.rangeExplicit,
             sourceLocation,
-            split,
-            triggerThreshold: thresh,
+            split: parsed.split,
+            timebaseDivision: parsed.timebaseDivision,
+            triggerThreshold: parsed.triggerThreshold,
         };
         this.scopes.push(scope);
+        if (parsed.triggerSource !== undefined) {
+            this.scopeTriggerSources.set(scope, parsed.triggerSource);
+        }
         return scope;
+    }
+
+    private resolveScopeTriggerSource(
+        spec: ScopeTriggerSource | undefined,
+        resolvedLanes: ScopeWithLocation['lanes'],
+        grouped: Array<{ left: number; right?: number }>,
+        sourceLocation?: { line: number; column: number },
+    ): ScopeWithLocation['triggerSource'] {
+        if (spec === undefined || resolvedLanes.length === 0) {
+            return undefined;
+        }
+        let laneIndex = 0;
+        let side: 'L' | 'R' = 'L';
+        if (spec === 'L' || spec === 'R') {
+            side = spec;
+        } else if (typeof spec === 'number') {
+            laneIndex = spec;
+        } else {
+            [laneIndex, side] = spec;
+        }
+        if (laneIndex < 0 || laneIndex >= grouped.length) {
+            throw new Error(
+                `scope triggerSource lane ${laneIndex} is out of range for ${grouped.length} lane${grouped.length === 1 ? '' : 's'}${lineSuffix(sourceLocation)}`,
+            );
+        }
+        const entry = grouped[laneIndex];
+        if (side === 'R') {
+            if (entry.right === undefined) {
+                throw new Error(
+                    `scope triggerSource ${JSON.stringify(spec)} targets the right channel, but lane ${laneIndex} is mono${lineSuffix(sourceLocation)}`,
+                );
+            }
+            return resolvedLanes[entry.right];
+        }
+        return resolvedLanes[entry.left];
     }
 
     /**

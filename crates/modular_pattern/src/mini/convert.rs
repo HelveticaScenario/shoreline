@@ -64,6 +64,17 @@ pub trait FromMiniAtom: Clone + Send + Sync + 'static {
     fn supports_rest() -> bool {
         false
     }
+
+    /// Whether values of this type carry a velocity, so `'` may mark them.
+    fn supports_velocity() -> bool {
+        false
+    }
+
+    /// This value at `velocity` (0–1), unless an inner mark already gave it
+    /// one. Called only when `supports_velocity` is true.
+    fn with_velocity(&self, _velocity: f32) -> Self {
+        self.clone()
+    }
 }
 
 /// Error type for conversion failures.
@@ -77,6 +88,8 @@ pub enum ConvertError {
     OperatorError(String),
     /// Operation requires rest support but pattern type doesn't support rests.
     RestNotSupported(String),
+    /// A word anywhere but a kit's pattern.
+    KitWord(String),
 }
 
 impl std::fmt::Display for ConvertError {
@@ -85,6 +98,12 @@ impl std::fmt::Display for ConvertError {
             ConvertError::InvalidAtom(msg) => write!(f, "Invalid atom: {}", msg),
             ConvertError::ListNotSupported => write!(f, "List syntax not supported for this type"),
             ConvertError::OperatorError(msg) => write!(f, "Shoreline error: {}", msg),
+            ConvertError::KitWord(word) => {
+                write!(
+                    f,
+                    "Invalid atom: `{word}` is a word, and only a kit's pattern plays words"
+                )
+            }
             ConvertError::RestNotSupported(op) => write!(
                 f,
                 "'{}' requires a pattern type that supports rests. This operation is only available for note/sequence patterns.",
@@ -103,12 +122,69 @@ pub const ALTERED_OUTSIDE_SCALE_ERR: &str = "'+' or '-' straight after a number 
      lowers a scale degree, so it only works in the notes of a .scale(...) pattern; for a rest \
      after a number, put a space before the '-'";
 
+/// The hits `.kit()` plays when given no symbols; `DEFAULT_KIT` in the DSL
+/// lists the same ones.
+pub const DEFAULT_KIT: [&str; 8] = ["bd", "sd", "ch", "oh", "cp", "rs", "lt", "ht"];
+
+/// The error for a pattern that plays `words` (at least one) outside a kit,
+/// pointing at the kit that plays them all: `.kit()` when the defaults hold
+/// them, otherwise one naming each.
+pub fn kit_words_err(words: &[String]) -> String {
+    let kit = if words.iter().all(|w| DEFAULT_KIT.contains(&w.as_str())) {
+        ".kit()".to_string()
+    } else {
+        let quoted: Vec<String> = words.iter().map(|w| format!("'{w}'")).collect();
+        format!(".kit([{}])", quoted.join(", "))
+    };
+    format!(
+        "`{}` names a kit hit: play it in a kit, with {kit}",
+        words[0]
+    )
+}
+
+/// Every distinct word in `ast` not yet in `words`, in source order.
+pub fn collect_words(ast: &MiniAST, words: &mut Vec<String>) {
+    match ast {
+        MiniAST::Pure(Located {
+            node: AtomValue::Word(word),
+            ..
+        }) => {
+            if !words.contains(word) {
+                words.push(word.clone());
+            }
+        }
+        MiniAST::Pure(_) | MiniAST::Rest(_) => {}
+        MiniAST::List(Located { node, .. }) => node.iter().for_each(|p| collect_words(p, words)),
+        MiniAST::Sequence(items) | MiniAST::FastCat(items) | MiniAST::SlowCat(items) => {
+            items.iter().for_each(|(p, _)| collect_words(p, words))
+        }
+        MiniAST::Stack(items)
+        | MiniAST::RandomChoice(items, _)
+        | MiniAST::Polymeter {
+            children: items, ..
+        } => items.iter().for_each(|p| collect_words(p, words)),
+        MiniAST::Fast(p, _)
+        | MiniAST::Slow(p, _)
+        | MiniAST::Replicate(p, _)
+        | MiniAST::Degrade(p, _, _)
+        | MiniAST::Velocity(p, _)
+        | MiniAST::Euclidean { pattern: p, .. } => collect_words(p, words),
+    }
+}
+
+/// The error for a kit hit where a pitch belongs.
+pub const KIT_HIT_NO_PITCH_ERR: &str = "a kit hit has no pitch";
+
 /// The atom as an `f64`, or the error naming why it has none.
 fn atom_to_f64(atom: &AtomValue, ty: &str) -> Result<f64, ConvertError> {
-    if let AtomValue::Altered { .. } = atom {
-        return Err(ConvertError::InvalidAtom(
-            ALTERED_OUTSIDE_SCALE_ERR.to_string(),
-        ));
+    match atom {
+        AtomValue::Altered { .. } => {
+            return Err(ConvertError::InvalidAtom(
+                ALTERED_OUTSIDE_SCALE_ERR.to_string(),
+            ));
+        }
+        AtomValue::Word(word) => return Err(ConvertError::KitWord(word.clone())),
+        _ => {}
     }
     atom.to_f64()
         .ok_or_else(|| ConvertError::InvalidAtom(format!("Cannot convert to {ty}")))
@@ -192,7 +268,9 @@ impl FromMiniAtom for bool {
             | AtomValue::Hz(_)
             | AtomValue::Note { .. }
             | AtomValue::Chord { .. }
-            | AtomValue::Scale { .. } => Ok(true),
+            | AtomValue::Scale { .. }
+            | AtomValue::Kit(_) => Ok(true),
+            AtomValue::Word(word) => Err(ConvertError::KitWord(word.clone())),
             AtomValue::Altered { .. } => Err(ConvertError::InvalidAtom(
                 ALTERED_OUTSIDE_SCALE_ERR.to_string(),
             )),
@@ -269,9 +347,10 @@ fn max_u32_leaf(ast: &MiniASTU32) -> u32 {
 /// expansions down each path; a node whose expansion pushes that running
 /// product past `MAX_EXPANSION` is rejected, as are polymeter `%` steps that
 /// are not a single number (`eval_f64` reads exactly one constant, so any
-/// other shape would be silently collapsed).
+/// other shape would be silently collapsed). Trailing variant names are the
+/// `Variant(pattern, value)` nodes only that enum has.
 macro_rules! define_validate_limits {
-    ($name:ident, $ast:ident) => {
+    ($name:ident, $ast:ident $(, $wrapper:ident)*) => {
         fn $name(ast: &$ast, budget: u32) -> Result<(), ConvertError> {
             match ast {
                 $ast::Pure(_) | $ast::Rest(_) => Ok(()),
@@ -302,6 +381,7 @@ macro_rules! define_validate_limits {
                     $name(pattern, expansion)
                 }
                 $ast::Degrade(pattern, _, _) => $name(pattern, budget),
+                $($ast::$wrapper(pattern, _) => $name(pattern, budget),)*
                 $ast::Euclidean {
                     pattern,
                     pulses,
@@ -345,7 +425,7 @@ macro_rules! define_validate_limits {
     };
 }
 
-define_validate_limits!(validate_limits_main, MiniAST);
+define_validate_limits!(validate_limits_main, MiniAST, Velocity);
 define_validate_limits!(validate_limits_f64, MiniASTF64);
 define_validate_limits!(validate_limits_u32, MiniASTU32);
 define_validate_limits!(validate_limits_i32, MiniASTI32);
@@ -1102,6 +1182,16 @@ fn convert_inner<T: FromMiniAtom>(ast: &MiniAST) -> Result<Pattern<T>, ConvertEr
             Ok(pat.degrade_by_with_rest_seeded(1.0 - drop_probability, rest, *seed))
         }
 
+        MiniAST::Velocity(pattern, velocity) => {
+            if !T::supports_velocity() {
+                return Err(ConvertError::OperatorError(
+                    "velocity (') only marks notes a $cycle plays".to_string(),
+                ));
+            }
+            let velocity = (*velocity / 5.0) as f32;
+            Ok(convert_inner::<T>(pattern)?.fmap(move |value: &T| value.with_velocity(velocity)))
+        }
+
         MiniAST::Euclidean {
             pattern,
             pulses,
@@ -1160,6 +1250,39 @@ mod tests {
     use super::*;
     use crate::SourceSpan;
     use crate::mini::parse_ast as parse;
+
+    fn kit_err(source: &str) -> String {
+        let mut words = Vec::new();
+        collect_words(&parse(source).unwrap(), &mut words);
+        kit_words_err(&words)
+    }
+
+    #[test]
+    fn words_all_in_the_default_kit_point_at_bare_kit() {
+        assert_eq!(
+            kit_err("bd ~ [sd ch]"),
+            "`bd` names a kit hit: play it in a kit, with .kit()"
+        );
+    }
+
+    #[test]
+    fn any_word_outside_the_default_kit_names_every_word() {
+        assert_eq!(
+            kit_err("bd kick, <sd bd>"),
+            "`bd` names a kit hit: play it in a kit, with .kit(['bd', 'kick', 'sd'])"
+        );
+    }
+
+    #[test]
+    fn x_plays_as_zero() {
+        let pat = convert::<f64>(&parse("x x").unwrap()).unwrap();
+        let values: Vec<f64> = pat
+            .query_arc(Fraction::from_integer(0), Fraction::from_integer(1))
+            .into_iter()
+            .map(|hap| hap.value)
+            .collect();
+        assert_eq!(values, [0.0, 0.0]);
+    }
 
     #[test]
     fn test_convert_number() {

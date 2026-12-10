@@ -43,6 +43,22 @@ describe('a patch is offered', () => {
         ['the values of a param', "$noise('|')", 'pink'],
         ['tracks', 'kick: $saw(1)\nk|', 'kick'],
         [':= names', 'a: $saw(freq := 1)\nb: $saw(f|)', 'freq'],
+        [
+            'config keys in a := value',
+            'a: $keyframes([0, 5], k := { playhead: 1, | })',
+            'wrap?',
+        ],
+        [
+            'config keys in a := value read again later',
+            'riser: $noise(`white`)\n  .bpf($keyframes([`c5`, `c9`], rise := {\n    playhead: $clock.mul(0.25),\n    |\n  }), 3)\n  .amp($keyframes([0, 5], rise))',
+            'wrap?',
+        ],
+        [
+            'config keys in a := value in a := value',
+            'a: $keyframes([0, 5], k := (j := { | }))',
+            'playhead?',
+        ],
+        ['the values of a param in a := value', "$noise(n := '|')", 'pink'],
     ])('%s', async (_what, patch, label) => {
         const { labels } = await complete(patch);
         expect(labels).toContain(label);
@@ -222,6 +238,13 @@ describe('resolving an item', () => {
         });
     });
 
+    test('shows a config key in a := value as its type', async () => {
+        const item = await resolve(
+            await itemAt('a: $keyframes([0, 5], k := { | })', 'wrap?'),
+        );
+        expect(item.detail).toBe('(property) wrap?: boolean');
+    });
+
     test('leaves its edit where it is in the patch', async () => {
         const item = await itemAt("a: (b := $noise('|'))", 'white');
         expect((await resolve(item)).textEdit).toEqual(item.textEdit);
@@ -292,4 +315,37 @@ test('the list is marked incomplete when tsc fails but the server has items', as
     const { isIncomplete, labels } = await complete('drums: $group()\nkick$|');
     expect(labels).toEqual(['drums']);
     expect(isIncomplete).toBe(true);
+});
+
+describe('a kit', () => {
+    test('offers its symbols after .k', async () => {
+        const { labels } = await complete(
+            "const d = $`bd sd`.kit(['bd', 'sd']).fast(2)\nd.k.|",
+        );
+        expect(labels).toEqual(expect.arrayContaining(['bd', 'sd']));
+        expect(labels).not.toContain('ch');
+    });
+
+    test('offers the default kit after .kit()', async () => {
+        const { labels } = await complete('$`bd`.kit().k.|');
+        expect(labels).toEqual(
+            expect.arrayContaining([
+                'bd',
+                'sd',
+                'ch',
+                'oh',
+                'cp',
+                'rs',
+                'lt',
+                'ht',
+            ]),
+        );
+    });
+
+    test('offers .k only on kits', async () => {
+        expect((await complete('$`c4`.|')).labels).not.toContain('k');
+        const { labels } = await complete('$`bd`.kit().|');
+        expect(labels).toContain('k');
+        expect(labels).not.toContain('scale');
+    });
 });

@@ -114,6 +114,9 @@ struct InputAttr {
     /// `fold`: a stereo module reads this input folded. On a param with no
     /// `type`, it marks one that nests signals (`[points, signal]`).
     fold: bool,
+    /// `gate_from = param`: left unset in a patch, this gate input takes the
+    /// `_gate` of the module playing `param`.
+    gate_from: Option<Ident>,
 }
 
 fn parse_number(input: ParseStream) -> syn::Result<Number> {
@@ -196,6 +199,7 @@ fn parse_input_attr(attr: &Attribute) -> syn::Result<InputAttr> {
             bounds_need_constant: false,
             bounding: None,
             fold: false,
+            gate_from: None,
         };
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
@@ -281,11 +285,17 @@ fn parse_input_attr(attr: &Attribute) -> syn::Result<InputAttr> {
                     }
                     parsed.control_range = Some(parse_bounds(input)?);
                 }
+                "gate_from" => {
+                    if parsed.gate_from.is_some() {
+                        return Err(duplicate());
+                    }
+                    parsed.gate_from = Some(Ident::parse_any(input)?);
+                }
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
                         format!(
-                            "unknown `#[input]` key `{other}`; expected type, default, default_doc, range, control_range or bounds"
+                            "unknown `#[input]` key `{other}`; expected type, default, default_doc, range, control_range, gate_from or bounds"
                         ),
                     ));
                 }
@@ -581,6 +591,12 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
     let mut bounds_checks = Vec::new();
     let mut constant_checks = Vec::new();
     let mut bounding: Option<(Ident, Type, Vec<Ident>)> = None;
+    let mut gate_sources: Vec<Ident> = Vec::new();
+    let field_names: Vec<Ident> = fields
+        .named
+        .iter()
+        .filter_map(|field| field.ident.clone())
+        .collect();
     for field in fields.named.iter_mut() {
         let ident = field.ident.clone().expect("named field");
         let position = field.attrs.iter().position(|a| a.path().is_ident("input"));
@@ -611,6 +627,16 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
         }
         let parsed = parse_input_attr(&input_attr)?;
         validate(&parsed, field)?;
+        if let Some(source) = &parsed.gate_from {
+            let is_gate = matches!(parsed.param_type, Some((ParamType::Gate, _)));
+            if !is_gate || !is_option_poly_signal_type(&field.ty) {
+                return Err(syn::Error::new(
+                    source.span(),
+                    "`gate_from` applies to an `Option<PolySignal>` input of `type = gate`",
+                ));
+            }
+            gate_sources.push(source.clone());
+        }
         if let Some(variants) = &parsed.bounding {
             let Some(enum_ty) = option_inner(&field.ty).filter(|ty| !is_poly_signal_type(ty))
             else {
@@ -710,6 +736,13 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
         let carries_bounds = parsed.carries_bounds;
         let bounds_need_constant = parsed.bounds_need_constant;
         let fold = parsed.fold;
+        let gate_from = match &parsed.gate_from {
+            Some(source) => {
+                let name = source.to_string().to_case(Case::Camel);
+                quote! { Some(#name.to_string()) }
+            }
+            None => quote! { None },
+        };
         let reads_sides = crate::utils::is_pair_signal_type(&field.ty);
         let declared_default = match &parsed.default {
             Some((DocumentedDefault::Number(n), _)) => Some(n.value),
@@ -751,6 +784,7 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                 bounds_need_constant: #bounds_need_constant,
                 fold: #fold,
                 reads_sides: #reads_sides,
+                gate_from: #gate_from,
             }
         });
         if is_option_poly_signal_type(&field.ty) {
@@ -763,6 +797,13 @@ fn params(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
                 #vis const #default_name: f32 = #default;
             });
         }
+    }
+
+    if let Some(source) = gate_sources.iter().find(|s| !field_names.contains(s)) {
+        return Err(syn::Error::new(
+            source.span(),
+            format!("`gate_from` names `{source}`, which is not a param of this module"),
+        ));
     }
 
     let inputs_bounded = match (&options.declares_range, &bounding) {

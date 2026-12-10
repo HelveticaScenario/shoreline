@@ -2,16 +2,15 @@ import type { Collection } from '../GraphBuilder';
 import type { VideoSourceDef } from '../../../shared/video/videoGraph';
 import {
     describe,
+    fitOf,
     type VideoCameraConfig,
     type VideoCore,
-    type VideoMediaConfig,
     type VideoScreenConfig,
     type VideoVideoConfig,
 } from './videoBuilderTypes';
 import type { VideoOutput } from './VideoOutput';
 import { assetPath } from '../assetPath';
 
-const FITS = ['cover', 'contain', 'stretch'];
 /** The fastest playback rate the browser engine's media element supports. */
 const MAX_SPEED = 16;
 
@@ -70,17 +69,6 @@ function playback(
     return out;
 }
 
-/** How a source that does not match the frame is fitted, or an error naming `fn`. */
-function fitOf(fn: string, config: VideoMediaConfig | undefined): string {
-    const fit = config?.fit ?? 'cover';
-    if (!FITS.includes(fit)) {
-        throw new Error(
-            `${fn}: fit must be one of ${FITS.join(', ')}, got "${fit}"`,
-        );
-    }
-    return fit;
-}
-
 /**
  * Gives a video's color its `.audio` and `._playhead` properties: the audio
  * track and the playback position in seconds, both as audio signals. Each is
@@ -130,7 +118,7 @@ export function sourceMethods(core: VideoCore) {
     const make =
         (fn: string, kind: 'image' | 'video') =>
         (path: string, config?: VideoVideoConfig): VideoOutput => {
-            const fit = fitOf(fn, config);
+            const fit = fitOf(fn, config?.fit);
             if (
                 kind === 'image' &&
                 (config?.speed !== undefined || config?.loop !== undefined)
@@ -168,7 +156,7 @@ export function sourceMethods(core: VideoCore) {
 
         /** The live picture of a camera, as a color. */
         camera: (config?: VideoCameraConfig): VideoOutput => {
-            const fit = fitOf('$v.camera', config);
+            const fit = fitOf('$v.camera', config?.fit);
             const { device } = config ?? {};
             if (
                 device !== undefined &&
@@ -186,7 +174,7 @@ export function sourceMethods(core: VideoCore) {
 
         /** The live picture of a display, as a color. */
         screen: (config?: VideoScreenConfig): VideoOutput => {
-            const fit = fitOf('$v.screen', config);
+            const fit = fitOf('$v.screen', config?.fit);
             const { display } = config ?? {};
             if (
                 display !== undefined &&

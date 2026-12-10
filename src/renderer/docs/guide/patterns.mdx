@@ -59,19 +59,69 @@ octave, so it sits closer to the others:
 chords: $saw(seq := $`<c3:M7 a2:m7 d3:m9 g2:7^1>`)
   .lpf('c5', 1)
   .amp($adsr(seq))
+  .track({ gain: 4 })
 ```
 
 ## Drums and tempo
 
-The drum modules play a hit on every note of a pattern. The pitches don't
-matter to them, so any note name will do.
+The drum modules play a hit on every note of a pattern. Their pitch doesn't
+matter, so write each hit as `x`, the step that means "any pitch".
 
 ```js
 $setTempo(124)
-kick: $tr808.kick($`c ~ c ~`)
-snare: $tr808.snare($`~ c ~ c`)
-hats: $tr808.hiHat($`c*8`)
+kick: $tr808.kick($`x ~ x ~`)
+snare: $tr808.snare($`~ x ~ x`)
+hats: $tr808.hiHat($`x*8`)
 ```
 
 `$setTempo` sets the tempo, in beats per minute, for every pattern in the
 patch.
+
+A whole kit fits in one pattern. `.kit()` reads its words as drum hits, and
+each hit becomes a pattern of its own, read by name on `.k`: `.k.bd`, `.k.sd`,
+etc. The default hits are `bd sd ch oh cp rs lt ht`; name your own by passing
+an array, as in `.kit(['kick', 'snare'])`.
+
+```js
+const drums = $`[bd ch oh ch] [sd ch [ch bd'3] oh]`.kit()
+kick: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)
+snare: $tr909.snare(drums.k.sd)
+hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
+```
+
+## Build-ups
+
+A build-up is several parts rising together into the drop. `$keyframes` plays
+its curve once a bar, but give it the clock's playhead scaled down and it
+plays across several: `$clock.div(4)` stretches it over four
+bars.
+
+```js
+$setTempo(126)
+const playhead = $clock.div(4)
+kick: $tr909.kick($`x*4`, { freq: '50hz', decay: 2.5 })
+snare: $tr909.snare($`<x*4 x*8 x*16 x*32>`, {
+  accent: $keyframes([0, 5], { playhead }),
+  freq: $keyframes(['150hz', '300hz'], { playhead }),
+  tone: 1,
+  restart: true,
+})
+riser: $noise('white')
+  .bpf($keyframes(['c5', 'c9'], { playhead }), 3)
+  .amp($keyframes([0, 5], { playhead }))
+chord: $saw('c3:m9').lpf('c5').comp({
+  sidechain: kick,
+  threshold: 0.5,
+  ratio: 8,
+  attack: 0.005,
+  release: 0.2,
+  outputGain: -1.5,
+})
+```
+
+The snare's angle brackets take one rhythm per bar, so the roll doubles its
+speed every bar while its accent and pitch climb with the riser. The riser is
+noise through a band-pass filter sweeping up as it gets louder. The chord
+ducks under the kick by its track name, which "Tracks are names" in The
+Shoreline language explains, so the whole build pumps. For an eight-bar build,
+divide the playhead by `8` instead.

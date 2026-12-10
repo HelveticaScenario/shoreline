@@ -71,13 +71,27 @@ const SD909_DOCS: ModuleDocs = ModuleDocs {
                   of noise, which `tone` stretches from a tight crack to a long hiss.",
     categories: &[ReferenceCategory::Drum],
     sections: &[],
-    examples: &[DocExample {
-        title: "Backbeat doubled on four",
-        code: r#"
-            kick: $tr909.kick($`c*4`)
-            snare: $tr909.snare($`~ c ~ [c c]`, { snappy: 4 })
-        "#,
-    }],
+    examples: &[
+        DocExample {
+            title: "Backbeat doubled on four",
+            code: r#"
+                kick: $tr909.kick($`x*4`)
+                snare: $tr909.snare($`~ x ~ [x x]`, { snappy: 4 })
+            "#,
+        },
+        DocExample {
+            title: "Build-up roll",
+            code: r#"
+                const playhead = $clock.div(4)
+                snare: $tr909.snare($`<x*4 x*8 x*16 x*32>`, {
+                  accent: $keyframes([0, 5], { playhead }),
+                  freq: $keyframes(['150hz', '300hz'], { playhead }),
+                  tone: 1,
+                  restart: true,
+                })
+            "#,
+        },
+    ],
 };
 
 #[module(

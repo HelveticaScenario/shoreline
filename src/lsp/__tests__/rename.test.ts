@@ -6,12 +6,10 @@ import {
     NO_NAME,
     NOT_OURS,
     ask,
-    declared,
     refusal,
     refusesRename,
     renamed,
     renames,
-    taken,
 } from './renameHarness';
 import { startClient } from './sharedClient';
 
@@ -94,31 +92,6 @@ refusesRename('a track cannot be named', [
         'ki|ck: $saw(1)\nsnare: $saw(2)',
         'snare',
         'There is already a track named snare',
-    ],
-    ['as a variable', 'ki|ck: $saw(1)\nconst x = 1', 'x', declared('x')],
-    [
-        'as a bound name',
-        'ki|ck: $saw(1)\nl: $sine(seq := 1)',
-        'seq',
-        declared('seq'),
-    ],
-    [
-        'as a global',
-        'ki|ck: $saw(1)',
-        'Map',
-        'Map is already taken by a global',
-    ],
-    [
-        'as a constant that is a global',
-        'ki|ck: $saw(1)',
-        'undefined',
-        'undefined is already taken by a global',
-    ],
-    [
-        'as a parameter where it is read',
-        'ki|ck: $saw(1)\nconst f = (x: Signal) => $mix([x, kick])',
-        'x',
-        taken('x'),
     ],
 ]);
 

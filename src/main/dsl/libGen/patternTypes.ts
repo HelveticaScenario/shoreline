@@ -1,5 +1,6 @@
 import { ALIGNMENT_MODES } from '../alignmentModes';
 import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
+import { DEFAULT_KIT } from '../miniNotation/kit';
 import { declared, extending, documented, page, type LibText } from './libText';
 
 /** Patterns and what their methods take. */
@@ -30,9 +31,9 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * plays it: use it wherever a module goes, read its outputs (\`_gate\`,
  * \`_trig\`) and chain any collection method. Every such use of one pattern
  * shares one sequencer. \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`,
- * \`.glide\`, \`.playhead\` and \`.ribbon\` each give a new pattern, a
- * {@link ScalePattern} when called on one; \`$cycle(pattern, …)\` and
- * \`.cycle(…)\` play it through a sequencer of its own with other settings.
+ * \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\`, \`.ribbon\` and \`.kit\` each give
+ * a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through a
+ * sequencer of its own with other settings.
  */
 interface Pattern extends PatternModule {
   /**
@@ -42,13 +43,13 @@ interface Pattern extends PatternModule {
    * (\`fast(0)\` or negative) is silence. Chains and nests with the other
    * pattern builders.
    */
-  fast(factor: number | string): this;
+  fast(factor: number | string): Pattern;
   /**
    * Slow this pattern down by \`factor\` — the time-inverse of \`fast\`.
    * \`slow(n)\` equals \`fast(1 / n)\`. The factor may be a constant or a
    * mini-notation number pattern.
    */
-  slow(factor: number | string): this;
+  slow(factor: number | string): Pattern;
   /**
    * Impose a rhythmic structure on this pattern, mirroring Strudel's
    * \`struct\`: event timing comes from the boolean pattern, and this
@@ -67,7 +68,7 @@ interface Pattern extends PatternModule {
    * melody: $\`c4 e4\`.struct("x ~ x x").saw()
    * \`\`\`
    */
-  struct(boolPattern: string): this;
+  struct(boolPattern: string): Pattern;
   /**
    * Place this pattern's value at chosen beats of a divided cycle,
    * mirroring Strudel's \`beat\`. \`t\` lists beat indices — a comma stack
@@ -83,7 +84,7 @@ interface Pattern extends PatternModule {
    * melody: $\`c2\`.beat("0,7,10", 16).saw()
    * \`\`\`
    */
-  beat(t: number | string, div: number | string): this;
+  beat(t: number | string, div: number | string): Pattern;
   /**
    * Give each note a glide (portamento) of \`g\` cycles. \`$cycle\` ramps
    * its CV from the previous pitch, starting \`g\` cycles before the
@@ -101,13 +102,13 @@ interface Pattern extends PatternModule {
    * melody2: $sine($\`c3 g3\`.glide(0.25, 'expo', 'out'))
    * \`\`\`
    */
-  glide(g: number | string, curve?: GlideCurve, mode?: GlideMode): this;
+  glide(g: number | string, curve?: GlideCurve, mode?: GlideMode): Pattern;
   /**
-   * Read this pattern's atoms as **0-indexed degrees** of \`scale\`, making a
-   * {@link ScalePattern}: \`0\` is the scale's root, \`1\` its second tone,
-   * \`2\` its third, and so on. Negative degrees move downward, and degrees
-   * past the scale's length wrap into the octaves above and below. Note and
-   * Hz atoms are errors under a scale.
+   * Read this pattern's atoms as **0-indexed degrees** of \`scale\`: \`0\` is
+   * the scale's root, \`1\` its second tone, \`2\` its third, and so on.
+   * Negative degrees move downward, and degrees past the scale's length wrap
+   * into the octaves above and below. Note and Hz atoms are errors under a
+   * scale.
    *
    * On a scale pattern, \`.scale\` changes the scale of every note. On an
    * arrangement it scales every section, plain or scaled.
@@ -149,7 +150,42 @@ interface Pattern extends PatternModule {
    *
    * @param scale scale string, e.g. "c(major)", "D#3(min)", "a(just)"
    */
-  scale(scale: string): ScalePattern;
+  scale(scale: string): Pattern;
+  /**
+   * \`.trans(...)\` transposes this pattern by an integer mini-notation string.
+   *
+   * With \`.scale(...)\` (whether \`.trans\` comes before or after \`.scale\`,
+   * or on an \`$arrange\` whose sections are all scaled), it adds scale
+   * degrees — negative degrees transpose down, each note keeps its own scale
+   * and \`+\`/\`-\` semitone marks, and marks on a \`.trans\` degree
+   * (\`.trans("0+")\`) raise or lower every note that degree moves.
+   *
+   * Without \`.scale(...)\`, it interprets the pattern's values as V/Oct pitches
+   * and shifts them by integer semitones (\`1/12 V\` per semitone).
+   *
+   * \`.add(...)\` and \`.sub(...)\` are the collection's: they add to and
+   * subtract from the sequencer's output signal, in volts.
+   * Bare \`.trans(x)\` defaults to \`.trans.in(x)\`; explicit
+   * mode methods cover all seven Strudel alignments:
+   *
+   * | Mode | Behaviour |
+   * |------|-----------|
+   * | \`.in\` (default) | Left pattern's onsets drive timing; right is sampled at each left event. |
+   * | \`.out\` | Right pattern's onsets drive timing; left is sampled at each right event. |
+   * | \`.mix\` | Output events at every intersection of left + right onsets. |
+   * | \`.squeeze\` | Each left event nests a full cycle of the right pattern. |
+   * | \`.squeezeout\` | Each right event nests a full cycle of the left pattern. |
+   * | \`.reset\` | Right pattern retriggers the left, aligned to cycle position. |
+   * | \`.restart\` | Right pattern retriggers the left, aligned to cycle 0. |
+   *
+   * \`\`\`js
+   * melody: $\`c4 e4 g4\`.trans("0 7").saw()   // semitone transposition in V/Oct
+   * melody2: $\`0 1 2\`.scale("c(maj)").trans("0 2").saw()   // .trans defaults to .trans.in
+   * melody3: $\`0 1 2\`.scale("d#(min)").trans.in("10 20").saw()
+   * melody4: $\`0 1 2\`.scale("c(maj)").trans("<0 3>").fast(2).trans.squeeze("0 -1").saw()
+   * \`\`\`
+   */
+  readonly trans: Transpose;
   /**
    * Play this pattern from \`playhead\`, a position in cycles, in place of
    * the global clock: every \`$cycle\` that plays it reads the pattern there,
@@ -160,7 +196,7 @@ interface Pattern extends PatternModule {
    * melody: $\`c4 e4 g4 b4\`.playhead($clock._playhead.mul(0.5)).saw() // half speed
    * \`\`\`
    */
-  playhead(playhead: LaneSum<Signal>): this;
+  playhead(playhead: LaneSum<Signal>): Pattern;
   /**
    * Loop the stretch of this pattern \`length\` cycles long from cycle
    * \`offset\`: every \`$cycle\` that plays it loops there, unless given a
@@ -171,7 +207,23 @@ interface Pattern extends PatternModule {
    * melody: $\`<c4 e4 g4 b4>\`.ribbon(1, 2).saw() // loops e4 g4
    * \`\`\`
    */
-  ribbon(offset: number, length: number): this;`,
+  ribbon(offset: number, length: number): Pattern;
+  /**
+   * Play this pattern's words as hits of a kit: each symbol has a lane of
+   * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
+   * by position (\`drums[1]\`). With no symbols, it plays the default kit,
+   * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
+   * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
+   *
+   * \`\`\`js
+   * const drums = $\`[bd ch oh ch] [sd ch [ch bd'3] oh]\`.kit()
+   * kick: $tr909.kick(drums.k.bd).amp(drums.k.bd._velocity)
+   * snare: $tr909.snare(drums.k.sd)
+   * hats: $tr808.hiHat(drums.k.ch, { open: drums.k.oh._gate })
+   * \`\`\`
+   */
+  kit(): KitPattern<DefaultKit>;
+  kit<const S extends readonly string[]>(symbols: S): KitPattern<S[number]>;`,
             documented(
                 'Pattern.cycle',
                 page('module', '$cycle'),
@@ -200,6 +252,52 @@ interface Pattern extends PatternModule {
         ),
     ),
     declared(
+        'DefaultKit',
+        `/** The symbols of the kit \`.kit()\` plays when given none, in lane order. */
+type DefaultKit = ${DEFAULT_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
+    ),
+    declared(
+        'KitLanes',
+        `/** A kit's lanes by symbol: each the \`$cycle\` lane that symbol plays, with every output. */
+type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };`,
+    ),
+    declared(
+        'KitOutputs',
+        `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
+type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`,
+    ),
+    extending(
+        'PatternModule',
+        declared(
+            'KitPattern',
+            `/**
+ * A pattern \`.kit\` plays as the hits of a kit with the symbols \`K\`. It
+ * keeps the timing methods, and has no pitch for \`.glide\`, \`.scale\` or
+ * \`.trans\`.
+ */
+interface KitPattern<K extends string> extends PatternModule {
+  /** Each symbol's lane, by name: \`drums.k.sd._trig\`. */
+  readonly k: KitLanes<K>;
+  /** {@link Pattern.fast}, keeping the kit. */
+  fast(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.slow}, keeping the kit. */
+  slow(factor: number | string): KitPattern<K>;
+  /** {@link Pattern.struct}, keeping the kit. */
+  struct(boolPattern: string): KitPattern<K>;
+  /** {@link Pattern.beat}, keeping the kit. */
+  beat(t: number | string, div: number | string): KitPattern<K>;
+  /** {@link Pattern.playhead}, keeping the kit. */
+  playhead(playhead: LaneSum<Signal>): KitPattern<K>;
+  /** {@link Pattern.ribbon}, keeping the kit. */
+  ribbon(offset: number, length: number): KitPattern<K>;
+  /** {@link Pattern.cycle}: this kit through a \`$cycle\` of its own. */
+  cycle(...rest: DropFirst<Parameters<typeof $cycle>>): KitOutputs<K>;
+  /** {@link Pattern.concat}. */
+  concat(other: Pattern | CycleOutputs): CycleOutputs;
+}`,
+        ),
+    ),
+    declared(
         'AlignmentMode',
         `/**
  * One Strudel-style alignment for \`.trans\`.
@@ -209,53 +307,12 @@ type AlignmentMode = ${literalUnion(ALIGNMENT_MODES)};`,
     declared(
         'Transpose',
         `/**
- * \`.trans\` on a {@link ScalePattern}: callable, with a method for each
+ * \`.trans\` on a {@link Pattern}: callable, with a method for each
  * alignment. Called bare, it is \`.in\`.
  */
-type Transpose = ((rhs: string) => ScalePattern) & {
-  readonly [M in AlignmentMode]: (rhs: string) => ScalePattern;
+type Transpose = ((rhs: string) => Pattern) & {
+  readonly [M in AlignmentMode]: (rhs: string) => Pattern;
 };`,
-    ),
-    extending(
-        'Pattern',
-        declared(
-            'ScalePattern',
-            `/**
- * A scale-degree pattern, made by \`.scale(...)\`: a {@link Pattern} that
- * \`.trans\` also transposes. It stays one through every pattern method,
- * and an arrangement whose every section is one is one too.
- */
-interface ScalePattern extends Pattern {
-  /**
-   * \`.trans(...)\` transposes a scale pattern by another scale-degree
-   * mini-notation string: the two patterns' degrees are added, so negative
-   * degrees transpose down, and each note keeps its own scale. A note's
-   * \`+\`/\`-\` semitone marks stay with it, and marks on a \`.trans\` degree
-   * (\`.trans("0+")\`) raise or lower every note that degree moves.
-   * \`.add(...)\` and \`.sub(...)\` are the collection's: they add to and
-   * subtract from the sequencer's output signal, in volts.
-   * Bare \`.trans(x)\` defaults to \`.trans.in(x)\`; explicit
-   * mode methods cover all seven Strudel alignments:
-   *
-   * | Mode | Behaviour |
-   * |------|-----------|
-   * | \`.in\` (default) | Left pattern's onsets drive timing; right is sampled at each left event. |
-   * | \`.out\` | Right pattern's onsets drive timing; left is sampled at each right event. |
-   * | \`.mix\` | Output events at every intersection of left + right onsets. |
-   * | \`.squeeze\` | Each left event nests a full cycle of the right pattern. |
-   * | \`.squeezeout\` | Each right event nests a full cycle of the left pattern. |
-   * | \`.reset\` | Right pattern retriggers the left, aligned to cycle position. |
-   * | \`.restart\` | Right pattern retriggers the left, aligned to cycle 0. |
-   *
-   * \`\`\`js
-   * melody: $\`0 1 2\`.scale("c(maj)").trans("0 2").saw()   // .trans defaults to .trans.in
-   * melody2: $\`0 1 2\`.scale("d#(min)").trans.in("10 20").saw()
-   * melody3: $\`0 1 2\`.scale("c(maj)").trans("<0 3>").fast(2).trans.squeeze("0 -1").saw()
-   * \`\`\`
-   */
-  trans: Transpose;
-}`,
-        ),
     ),
     declared(
         'GlideCurve',

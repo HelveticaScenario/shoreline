@@ -31,11 +31,12 @@ pub(crate) fn module_name_error(name: &str) -> Option<String> {
     })
 }
 
-/// What an output emits: a continuous voltage, or a gate or trigger on the
-/// 0–5 V convention.
+/// What an output emits: continuous voltage, V/Oct pitch, or a gate/trigger on
+/// the 0–5 V convention.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum OutputType {
     Cv,
+    Pitch,
     Gate,
     Trig,
 }
@@ -44,12 +45,13 @@ impl OutputType {
     fn parse(ident: &Ident) -> syn::Result<Self> {
         Ok(match ident.to_string().as_str() {
             "cv" => Self::Cv,
+            "pitch" => Self::Pitch,
             "gate" => Self::Gate,
             "trig" => Self::Trig,
             other => {
                 return Err(syn::Error::new(
                     ident.span(),
-                    format!("unknown output type `{other}`; expected cv, gate or trig"),
+                    format!("unknown output type `{other}`; expected cv, pitch, gate or trig"),
                 ));
             }
         })
@@ -59,6 +61,7 @@ impl OutputType {
     fn variant(self) -> TokenStream2 {
         match self {
             Self::Cv => quote! { ::modular_runtime::types::OutputType::Cv },
+            Self::Pitch => quote! { ::modular_runtime::types::OutputType::Pitch },
             Self::Gate => quote! { ::modular_runtime::types::OutputType::Gate },
             Self::Trig => quote! { ::modular_runtime::types::OutputType::Trig },
         }
@@ -274,13 +277,13 @@ fn parse_output_attr(tokens: TokenStream2) -> syn::Result<OutputAttr> {
                 return Err(syn::Error::new(
                     name.span(),
                     format!(
-                        "output '{}' needs a `type` (cv, gate or trig)",
+                        "output '{}' needs a `type` (cv, pitch, gate or trig)",
                         name.value()
                     ),
                 ));
             };
             let range = match output_type {
-                OutputType::Cv => range,
+                OutputType::Cv | OutputType::Pitch => range,
                 OutputType::Gate | OutputType::Trig => {
                     if range.is_some() {
                         return Err(syn::Error::new(
@@ -1235,6 +1238,9 @@ mod tests {
         assert_eq!(attr.range, Some((0.0, 5.0)));
         let attr = parse(r#""output", "the mix", default, type = cv"#).unwrap();
         assert!(attr.output_type == OutputType::Cv && attr.is_default);
+        let attr = parse(r#""freq", "period as a pitch", type = pitch"#).unwrap();
+        assert_eq!(attr.output_type, OutputType::Pitch);
+        assert_eq!(attr.range, None);
     }
 
     #[test]

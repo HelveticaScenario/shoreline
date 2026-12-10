@@ -11,6 +11,7 @@ pub mod add_hz;
 pub mod adsr;
 pub mod amp;
 pub mod arithmetic;
+pub mod bars;
 pub mod buffer;
 pub use modular_dsp_common::chord_names;
 pub use modular_dsp_common::chord_naming;
@@ -43,6 +44,7 @@ pub use modular_dsp_common::scale_names;
 pub mod scan;
 pub mod smooth_control;
 pub mod spread;
+pub mod track_gate;
 pub mod unison;
 pub mod v_to_hz;
 pub mod video_playhead;
@@ -61,6 +63,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     arithmetic::Mul::install_constructor(map);
     arithmetic::Div::install_constructor(map);
     arithmetic::Exp::install_constructor(map);
+    bars::Bars::install_constructor(map);
     round::Round::install_constructor(map);
     round::Floor::install_constructor(map);
     round::Ceil::install_constructor(map);
@@ -91,6 +94,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     crossfade::Crossfade::install_constructor(map);
     gain::Gain::install_constructor(map);
     smooth_control::SmoothControl::install_constructor(map);
+    track_gate::TrackGate::install_constructor(map);
     spread::Spread::install_constructor(map);
     unison::Unison::install_constructor(map);
     v_to_hz::VToHz::install_constructor(map);
@@ -108,6 +112,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     arithmetic::Mul::install_params_deserializer(map);
     arithmetic::Div::install_params_deserializer(map);
     arithmetic::Exp::install_params_deserializer(map);
+    bars::Bars::install_params_deserializer(map);
     round::Round::install_params_deserializer(map);
     round::Floor::install_params_deserializer(map);
     round::Ceil::install_params_deserializer(map);
@@ -138,6 +143,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     crossfade::Crossfade::install_params_deserializer(map);
     gain::Gain::install_params_deserializer(map);
     smooth_control::SmoothControl::install_params_deserializer(map);
+    track_gate::TrackGate::install_params_deserializer(map);
     spread::Spread::install_params_deserializer(map);
     unison::Unison::install_params_deserializer(map);
     v_to_hz::VToHz::install_params_deserializer(map);
@@ -164,6 +170,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         arithmetic::Mul::get_schema(),
         arithmetic::Div::get_schema(),
         arithmetic::Exp::get_schema(),
+        bars::Bars::get_schema(),
         round::Round::get_schema(),
         round::Floor::get_schema(),
         round::Ceil::get_schema(),
@@ -194,6 +201,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         crossfade::Crossfade::get_schema(),
         gain::Gain::get_schema(),
         smooth_control::SmoothControl::get_schema(),
+        track_gate::TrackGate::get_schema(),
         spread::Spread::get_schema(),
         unison::Unison::get_schema(),
         v_to_hz::VToHz::get_schema(),

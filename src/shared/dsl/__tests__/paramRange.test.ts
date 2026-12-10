@@ -145,6 +145,7 @@ test('formatOutputMeta and withMeta', () => {
     expect(out('cv')).toBeUndefined();
     expect(out('gate', 0, 5)).toBe('gate');
     expect(out('trig', 0, 5)).toBe('trigger');
+    expect(out('pitch')).toBe('V/Oct');
     expect(withMeta('level', '0–5')).toBe('level (0–5)');
     expect(withMeta('level', undefined)).toBe('level');
 });
