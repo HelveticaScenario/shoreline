@@ -45,10 +45,50 @@ const DELAY: FunctionDoc = {
     returns: { description: 'The echoes, without the dry signal' },
 };
 
+const GRID: FunctionDoc = {
+    declarations: [
+        "$grid(steps?: string, options?: { mode?: 'note'; lanes?: number; stepsPerCycle?: number }): CycleOutputs",
+        "$grid(steps: string, options: { mode: 'kit'; stepsPerCycle?: number }): KitOutputs<DefaultKit>",
+    ],
+    docs: {
+        categories: ['sequencer'],
+        description:
+            "A step sequencer for a grid controller: it plays its steps one per step, `stepsPerCycle` to a cycle, and a step written on the grid is written back into the patch. In `mode: 'kit'` each comma voice plays one hit of the default kit, read through `.k` (`drums.k.bd`), and loops at its own length.",
+        examples: [
+            {
+                code: "const seq = $grid('c3 - e3 _ g3 - <b3 c4> -', {\n  stepsPerCycle: 8,\n})\nlead: $saw(seq).amp($perc(seq))",
+                title: 'A melody',
+            },
+            {
+                code: "const drums = $grid('bd - - -, - - sd -, ch ch? ch*2', {\n  mode: 'kit',\n})\nkick: $tr909.kick(drums.k.bd)\nsnare: $tr909.snare(drums.k.sd)\nhats: $tr808.hiHat(drums.k.ch)",
+                title: 'A drum kit',
+            },
+        ],
+        sections: [
+            {
+                body: "Each step is a note (`c3`, `c3:M7`, `x`), notes played together (`[c3,e3]`) or a rest (`-`, `~`); `_` holds the step before it. A step takes a velocity (`c3'4`), a ratchet (`c3*2`, `*3`, `*4`) and a chance (`c3?`, `c3?0.3`), and `<c3 e3>` plays one of its steps per loop. Anything else is refused with the way to write it as steps.",
+                examples: [],
+                title: 'Steps',
+            },
+        ],
+        summary: 'Step sequencer for a grid',
+    },
+    experimental: true,
+    params: {
+        options:
+            "`mode`: `'note'` or `'kit'` (default `'note'`); `lanes`: how many notes can sound at once in note mode, 1 to 16 (default 1); `stepsPerCycle`: steps to a cycle (default 16)",
+        steps: 'The steps, as a string the grid can write back',
+    },
+    returns: {
+        description:
+            "The `$cycle` playing the steps, with each hit's lane as `.k` in kit mode",
+    },
+};
+
 /** Every DSL-built module, in name order. `$super` states its defaults, read
  *  from the modules it stands in for, so it is listed only beside them. */
 export function dslModules(schemas: readonly ModuleSchema[]): FunctionDoc[] {
-    const docs = [DELAY];
+    const docs = [DELAY, GRID];
     const defaults = superDefaults(schemas);
     if (defaults) {
         const { unison, detune, width } = defaults;

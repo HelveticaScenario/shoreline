@@ -1,6 +1,8 @@
 import type { ModuleSchema } from '@modular/core';
 import { nodesAt, oncePer } from '@shoreline/lang';
 import type { OpenDocumentState } from './documentStore';
+import { dslModules } from '../shared/dsl/dslModuleDocs';
+import { functionName } from '../shared/dsl/referenceDocs';
 import { signalSiteTablesOf } from './siteTables';
 
 /** The modules of each namespace, and the ones of each that are chain methods. */
@@ -9,7 +11,11 @@ const moduleGroups = oncePer((schemas: readonly ModuleSchema[]) => {
     const add = (group: string, name: string) =>
         groups.set(group, (groups.get(group) ?? new Set()).add(name));
     const { modules } = signalSiteTablesOf(schemas);
-    for (const { name } of schemas) {
+    const names = [
+        ...schemas.map(({ name }) => name),
+        ...dslModules(schemas).map(functionName),
+    ];
+    for (const name of names) {
         if (!name.startsWith('$')) {
             continue;
         }
