@@ -62,6 +62,7 @@ import { chainNames } from '../../shared/dsl/referenceDocs';
 import { outputSetOf } from './outputResolution';
 import { superDefaults } from '../../shared/dsl/superDefaults';
 import { setActiveCycleFactory } from './patterns';
+import { makeGrid } from './grid';
 import { VideoGraphBuilder } from './video/VideoGraphBuilder';
 import type { VideoOutput } from './video/VideoOutput';
 import type {
@@ -684,6 +685,8 @@ export function executePatchScript(
         builder.registerChainMethod(name, builtChains[name]);
     }
 
+    const $grid = makeGrid($cycle as Parameters<typeof makeGrid>[0]);
+
     const $keyframes = userNamespaceTree['$keyframes'];
     if (typeof $keyframes !== 'function') {
         throw new Error(
@@ -1026,6 +1029,7 @@ export function executePatchScript(
         $buffer,
         $delay,
         $super,
+        $grid,
         $cross,
         $wavMeta,
         // Built-in modules

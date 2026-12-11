@@ -15,6 +15,8 @@ interface AnchoredControl {
 
 /** Tracked anchors on a running patch's control calls. */
 export interface ControlAnchors extends Pick<ModelRanges, 'clear'> {
+    /** The model the patch was evaluated from. */
+    readonly model: editor.ITextModel;
     /**
      * Offset of the running control's call in its model, or null when the
      * control has no anchor or its callee name has been edited or deleted.
@@ -45,6 +47,7 @@ export function createControlAnchors(
     );
     return {
         clear: ranges.clear,
+        model,
         offsetOf(moduleId) {
             const index = controls.findIndex((c) => c.moduleId === moduleId);
             const range = ranges.getRange(index);

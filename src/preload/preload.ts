@@ -292,6 +292,15 @@ export interface ElectronAPI {
     // Main process log forwarding
     onMainLog: (callback: (entry: MainLogEntry) => void) => () => void;
 
+    // Grid controllers
+    grid: {
+        onSteps: (
+            callback: (moduleId: string, text: string) => void,
+        ) => () => void;
+        onSelected: (callback: (moduleId: string | null) => void) => () => void;
+        reverted: Promisify<IPCHandlers[typeof IPC_CHANNELS.GRID_REVERTED]>;
+    };
+
     // OS shell operations
     shell: {
         openPath: Promisify<IPCHandlers[typeof IPC_CHANNELS.SHELL_OPEN_PATH]>;
@@ -570,6 +579,15 @@ const electronAPI: ElectronAPI = {
 
     // Main process log forwarding
     onMainLog: menuEventHandler(IPC_CHANNELS.MAIN_LOG),
+
+    grid: {
+        onSteps: menuEventHandler<[string, string]>(IPC_CHANNELS.GRID_STEPS),
+        onSelected: menuEventHandler<[string | null]>(
+            IPC_CHANNELS.GRID_SELECTED,
+        ),
+        reverted: (moduleId, text) =>
+            invokeIPC('GRID_REVERTED', moduleId, text),
+    },
 
     // OS shell operations
     shell: {

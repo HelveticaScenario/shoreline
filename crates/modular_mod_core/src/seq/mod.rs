@@ -30,6 +30,8 @@ pub mod seq;
 pub mod seq_value;
 pub mod step;
 #[cfg(test)]
+mod steps_tests;
+#[cfg(test)]
 mod velocity_tests;
 
 pub use highlight::{SeqHighlightMeta, SeqHighlightState, seq_state_builder};

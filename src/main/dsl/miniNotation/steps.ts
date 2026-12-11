@@ -1,0 +1,456 @@
+/**
+ * Step notation: the subset of mini-notation a `$grid` plays and a grid can
+ * write. A step string at N steps per cycle plays as `<steps>*N`, each comma
+ * voice (a kit lane) looping at its own length.
+ */
+import type { SourceSpan } from '@shoreline/lang';
+import type {
+    AtomValue,
+    MiniAST,
+    MiniASTF64,
+    MiniASTI32,
+    MiniASTU32,
+} from './ast';
+import { collectLeafSpans } from './collectLeafSpans';
+import { DEFAULT_KIT, resolveKitAst } from './kit';
+import { MiniParseError, parseMini } from './parser';
+import { splitVoices } from '../../grid/stepLayout';
+
+export type GridMode = 'note' | 'kit';
+
+/** The ratchets a step takes: `s*2`, `s*3` and `s*4`. */
+const RATCHETS = [2, 3, 4];
+
+/** The most steps per cycle a `$grid` plays. */
+export const MAX_STEPS_PER_CYCLE = 256;
+
+/** The longest euclidean rhythm a refusal writes out. */
+const MAX_WRITTEN_EUCLID = 32;
+
+/** A number not glued to a word: a velocity, a chance or a numeric note. */
+const NUMBER = /(?<![\w.])-?\d*\.\d+/g;
+
+/** Where a step's parts are, as `StepCheck.step` walks into it. */
+interface StepPlace {
+    /** Inside a `<…>` loop. */
+    loop: boolean;
+    /** The ratchet and chance the step already has. */
+    marks: ReadonlySet<'Fast' | 'Degrade'>;
+}
+
+const STEP: StepPlace = { loop: false, marks: new Set() };
+
+/** Wire shape of a `$grid`'s steps, which the engine plays as `<steps>*N`. */
+export interface StepPattern {
+    __kind: 'StepPattern';
+    ast: MiniAST;
+    source: string;
+    all_spans: Array<[number, number]>;
+    steps_per_cycle: number;
+    argument_span?: SourceSpan;
+}
+
+/** Wire shape of a kit-mode `$grid`: its steps, played in the default kit. */
+export interface KitStepPattern {
+    __kind: 'KitPattern';
+    pattern: StepPattern;
+    symbols: string[];
+    argument_spans: SourceSpan[];
+}
+
+/**
+ * The wire payload of a `$grid` playing `source` in `mode`. Throws a
+ * `MiniParseError` naming the step-notation way to write anything outside
+ * step notation.
+ */
+export function gridPattern(
+    source: string,
+    mode: GridMode,
+    stepsPerCycle: number,
+    argumentSpan?: SourceSpan,
+): StepPattern | KitStepPattern {
+    const steps: StepPattern = {
+        __kind: 'StepPattern',
+        all_spans: [],
+        ast: { Sequence: [] },
+        source,
+        steps_per_cycle: stepsPerCycle,
+    };
+    if (source.trim() !== '') {
+        const ast = parseMini(source);
+        new StepCheck(source, mode).steps(ast);
+        steps.ast =
+            mode === 'kit' ? resolveKitAst(ast, source, DEFAULT_KIT) : ast;
+        steps.all_spans = collectLeafSpans(ast);
+    }
+    if (argumentSpan) {
+        steps.argument_span = argumentSpan;
+    }
+    if (mode === 'note') {
+        return steps;
+    }
+    return {
+        __kind: 'KitPattern',
+        argument_spans: [argumentSpan ?? { end: 0, start: 0 }],
+        pattern: steps,
+        symbols: [...DEFAULT_KIT],
+    };
+}
+
+/** The hits of `pulses` spread over `steps`, as mini-notation's `(p,s,r)`. */
+function euclid(pulses: number, steps: number, rotation: number): boolean[] {
+    let groups: boolean[][] = [
+        ...Array.from({ length: Math.min(pulses, steps) }, () => [true]),
+        ...Array.from({ length: Math.max(steps - pulses, 0) }, () => [false]),
+    ];
+    let ones = Math.min(pulses, steps);
+    let rests = groups.length - ones;
+    while (Math.min(ones, rests) > 1) {
+        const paired = Math.min(ones, rests);
+        groups = [
+            ...groups
+                .slice(0, paired)
+                .map((group, i) => [
+                    ...group,
+                    ...groups[groups.length - paired + i],
+                ]),
+            ...groups.slice(paired, groups.length - paired),
+        ];
+        [ones, rests] = [paired, Math.abs(ones - rests)];
+    }
+    const hits = groups.flat();
+    const shift = ((rotation % steps) + steps) % steps;
+    return hits.map((_, i) => hits[(i - shift + steps) % steps]);
+}
+
+/** The words a step tree plays, in source order. */
+function words(ast: unknown): string[] {
+    if (Array.isArray(ast)) {
+        return ast.flatMap(words);
+    }
+    if (typeof ast !== 'object' || ast === null) {
+        return [];
+    }
+    if ('Word' in ast) {
+        return [(ast as { Word: string }).Word];
+    }
+    return Object.values(ast).flatMap(words);
+}
+
+const SUBDIVIDE =
+    'give each note a step of its own, and raise `stepsPerCycle` for shorter steps';
+
+/** 1 for an opening bracket, -1 for a closing one, else 0. */
+function bracketStep(char: string): number {
+    return '[<{('.includes(char) ? 1 : ']>})'.includes(char) ? -1 : 0;
+}
+
+/** Where the bracket opened at `at` closes, or -1. */
+function closerOf(source: string, at: number): number {
+    let depth = 0;
+    for (let i = at; i < source.length; i++) {
+        depth += bracketStep(source[i]);
+        if (depth === 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+function constant(
+    ast: MiniASTF64 | MiniASTU32 | MiniASTI32 | null,
+): number | undefined {
+    return ast && 'Pure' in ast ? ast.Pure.node : undefined;
+}
+
+class StepCheck {
+    constructor(
+        private readonly source: string,
+        private readonly mode: GridMode,
+    ) {}
+
+    /** Check a whole steps string: its voices and their steps. */
+    steps(ast: MiniAST): void {
+        const at = this.source.indexOf('@');
+        if (at >= 0) {
+            throw this.refuse(
+                this.wordAt(at),
+                'hold a step into the next with `_`, as in `c3 _`',
+            );
+        }
+        if (this.source.replace(NUMBER, '').includes('.')) {
+            throw this.refuse('.', 'write the steps out without `.`');
+        }
+        const voices = 'Stack' in ast ? ast.Stack : [ast];
+        if (this.mode === 'note' && voices.length > 1) {
+            throw new MiniParseError(
+                "`,` separates the voices of a kit-mode `$grid`: put notes that play together in one step, as in `[c3,e3]`, or set `{ mode: 'kit' }`",
+            );
+        }
+        const kitSymbols = new Set<string>();
+        const lengths = voices.map((voice) => {
+            const items: Array<[MiniAST, number | null]> =
+                'Sequence' in voice ? voice.Sequence : [[voice, null]];
+            for (const [step, weight] of items) {
+                if (weight !== null && this.mode === 'kit') {
+                    throw this.refuse(
+                        this.textOf(step) + ' _',
+                        'a kit hit has no length, so leave out the `_`',
+                    );
+                }
+                this.step(step, STEP);
+            }
+            if (this.mode === 'kit') {
+                this.kitVoice(voice, kitSymbols);
+            }
+            return items.reduce((n, [, weight]) => n + (weight ?? 1), 0);
+        });
+        this.written(lengths);
+    }
+
+    /**
+     * The grid reads the steps string by its words: each comma voice a list
+     * of steps, one word each. `lengths` are the steps of each voice as
+     * parsed, which those words must match.
+     */
+    private written(lengths: number[]): void {
+        const voices = splitVoices(this.source);
+        if (voices.length !== lengths.length) {
+            throw new MiniParseError(
+                "a `,` inside brackets isn't a voice of its own: write the voices side by side, as in `bd - -, - sd -`",
+            );
+        }
+        voices.forEach(({ tokens }, v) => {
+            if (tokens.length !== lengths[v]) {
+                throw this.refuse(
+                    tokens.join(' '),
+                    "write each step as one word, its marks against it, as in `c3'4*2?0.5`",
+                );
+            }
+        });
+    }
+
+    /** A kit voice plays one symbol, and no other voice plays it. */
+    private kitVoice(voice: MiniAST, taken: Set<string>): void {
+        const symbols = new Set(words(voice));
+        const [symbol, other] = symbols;
+        if (other !== undefined) {
+            throw new MiniParseError(
+                `a kit voice plays one hit, but this one plays \`${symbol}\` and \`${other}\`: give \`${other}\` a voice of its own`,
+            );
+        }
+        if (symbol === undefined) {
+            throw new MiniParseError(
+                'a kit voice plays its hit at least once: leave out a voice of rests',
+            );
+        }
+        if (taken.has(symbol)) {
+            throw new MiniParseError(
+                `\`${symbol}\` has two voices: write its steps in one`,
+            );
+        }
+        taken.add(symbol);
+    }
+
+    /** Check one step, at `place` within the step it is part of. */
+    private step(ast: MiniAST, place: StepPlace): void {
+        if ('Rest' in ast) {
+            return;
+        }
+        if ('Pure' in ast) {
+            this.atom(ast.Pure.node, ast);
+            return;
+        }
+        if ('Velocity' in ast) {
+            this.step(ast.Velocity[0], place);
+            return;
+        }
+        if ('Degrade' in ast || 'Fast' in ast) {
+            const mark = 'Degrade' in ast ? 'Degrade' : 'Fast';
+            if (place.marks.has(mark)) {
+                throw this.refuse(
+                    this.textOf(ast),
+                    'a step takes one ratchet and one chance, as in `c3*2?0.5`',
+                );
+            }
+            place = { ...place, marks: new Set([...place.marks, mark]) };
+        }
+        if ('Degrade' in ast) {
+            this.step(ast.Degrade[0], place);
+            return;
+        }
+        if ('Fast' in ast) {
+            const [inner, factor] = ast.Fast;
+            if (!RATCHETS.includes(constant(factor) ?? NaN)) {
+                throw this.refuse(
+                    this.textOf(ast),
+                    'a ratchet is `*2`, `*3` or `*4`; for more steps, raise `stepsPerCycle`',
+                );
+            }
+            this.step(inner, place);
+            return;
+        }
+        if ('SlowCat' in ast) {
+            if (place.loop) {
+                throw this.refuse(
+                    this.textOf(ast),
+                    'write the step each loop plays, as in `<c3 c3 e3>`',
+                );
+            }
+            for (const [loop, weight] of ast.SlowCat) {
+                if (weight !== null) {
+                    throw this.refuse(
+                        this.textOf(ast),
+                        'write the step each loop plays, as in `<c3 c3 e3>`',
+                    );
+                }
+                this.step(loop, { ...place, loop: true });
+            }
+            return;
+        }
+        if ('FastCat' in ast) {
+            this.stack(ast);
+            return;
+        }
+        if ('Sequence' in ast) {
+            throw this.refuse(this.textOf(ast), SUBDIVIDE);
+        }
+        throw this.refuse(this.textOf(ast), this.fixFor(ast));
+    }
+
+    /** `[c3,e3,g3]`: notes that play together, in note mode. Its ratchet,
+     *  chance and velocity mark the stack, or each note its velocity. */
+    private stack(ast: { FastCat: Array<[MiniAST, number | null]> }): void {
+        const [only, ...more] = ast.FastCat;
+        const notes = only && 'Stack' in only[0] ? only[0].Stack : null;
+        if (!notes || more.length > 0 || only[1] !== null) {
+            throw this.refuse(this.textOf(ast), SUBDIVIDE);
+        }
+        if (this.mode === 'kit') {
+            throw this.refuse(
+                this.textOf(ast),
+                'each kit hit is a step of its own voice: put the hits in separate voices',
+            );
+        }
+        for (const note of notes) {
+            const pure = 'Velocity' in note ? note.Velocity[0] : note;
+            if ('Sequence' in pure) {
+                throw this.refuse(this.textOf(pure), SUBDIVIDE);
+            }
+            if (!('Pure' in pure)) {
+                throw this.refuse(
+                    this.textOf(note),
+                    'a stack holds notes, as in `[c3,e3]`; mark the stack, as in `[c3,e3]*2`',
+                );
+            }
+            this.atom(pure.Pure.node, pure);
+        }
+    }
+
+    private atom(atom: AtomValue, ast: MiniAST): void {
+        const isWord = atom !== 'Truthy' && 'Word' in atom;
+        const isNote =
+            atom === 'Truthy' ||
+            'Number' in atom ||
+            'Hz' in atom ||
+            'Note' in atom ||
+            'Chord' in atom;
+        const text = this.textOf(ast);
+        if (this.mode === 'note' && !isNote) {
+            throw new MiniParseError(
+                isWord
+                    ? `\`${text}\` names a kit hit: give this \`$grid\` \`{ mode: 'kit' }\``
+                    : `\`${text}\` isn't step notation: a step is a note, such as \`c3\`, \`c3:M7\` or \`x\``,
+            );
+        }
+        if (this.mode === 'kit' && !isWord) {
+            throw new MiniParseError(
+                `a kit step is its voice's hit (${DEFAULT_KIT.join(' ')}) or a rest, not \`${text}\``,
+            );
+        }
+    }
+
+    /** How to write `ast` in step notation. */
+    private fixFor(ast: MiniAST): string {
+        if ('Euclidean' in ast) {
+            const { pattern, pulses, rotation, steps } = ast.Euclidean;
+            const hits = constant(pulses);
+            const length = constant(steps);
+            if (
+                hits !== undefined &&
+                length !== undefined &&
+                length > 0 &&
+                length <= MAX_WRITTEN_EUCLID
+            ) {
+                const hit = this.textOf(pattern);
+                const written = euclid(hits, length, constant(rotation) ?? 0)
+                    .map((on) => (on ? hit : '-'))
+                    .join(' ');
+                return `write it out as \`${written}\``;
+            }
+            return 'write its hits out as steps';
+        }
+        if ('Slow' in ast) {
+            return 'hold a step into the next with `_`, as in `c3 _`';
+        }
+        if ('Replicate' in ast) {
+            return 'write each step out, as in `c3 c3`';
+        }
+        if ('RandomChoice' in ast) {
+            return '`?` gives a step a chance to play, as in `c3?0.5`';
+        }
+        return 'write each step out, one note or rest per step';
+    }
+
+    private refuse(text: string, fix: string): MiniParseError {
+        return new MiniParseError(`\`${text}\` isn't step notation: ${fix}`);
+    }
+
+    /**
+     * The source text a node was written as: its leaves, the brackets they
+     * open or close, any bracket holding only this node, and its marks.
+     */
+    private textOf(ast: MiniAST): string {
+        const spans = collectLeafSpans(ast);
+        if (spans.length === 0) {
+            return '';
+        }
+        const { source } = this;
+        let start = Math.min(...spans.map(([s]) => s));
+        let end = Math.max(...spans.map(([, e]) => e));
+        let depth = 0;
+        let lowest = 0;
+        for (const char of source.slice(start, end)) {
+            depth += bracketStep(char);
+            lowest = Math.min(lowest, depth);
+        }
+        for (let unopened = -lowest; unopened > 0 && start > 0;) {
+            unopened -= bracketStep(source[--start]);
+        }
+        for (
+            let unclosed = depth - lowest;
+            unclosed > 0 && end < source.length;
+        ) {
+            unclosed += bracketStep(source[end++]);
+        }
+        while (start > 0 && bracketStep(source[start - 1]) === 1) {
+            const closer = closerOf(source, start - 1);
+            if (closer < 0 || /[\s,]/.test(source.slice(end, closer))) {
+                break;
+            }
+            start--;
+            end = closer + 1;
+        }
+        while (end < source.length && !/[\s,[\]<>{}()]/.test(source[end])) {
+            end++;
+        }
+        return source.slice(start, end);
+    }
+
+    /** The whitespace-separated word around `index`. */
+    private wordAt(index: number): string {
+        const before = this.source.slice(0, index).search(/\S*$/);
+        const after = this.source.slice(index).search(/[\s,]|$/);
+        return this.source.slice(before, index + after);
+    }
+}

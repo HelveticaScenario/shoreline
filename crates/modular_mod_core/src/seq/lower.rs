@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use modular_dsp_common::scale::ScaleSpec;
 use modular_pattern::mini::{
-    ast::AtomValue,
+    ast::{AtomValue, MiniAST},
     convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError},
 };
 use modular_pattern::sp_combine::combine_sp;
@@ -28,7 +28,8 @@ use super::interval_value::{EMPTY_PATTERN_SOURCE_ERR, IntervalValue};
 use super::seq_value::{
     ArrangePatternPayload, BeatPatternPayload, FactorPayload, FastPatternPayload,
     GlidePatternPayload, ParsedPatternPayload, ScalePatternPayload, SeqPatternSource,
-    SeqSourceMeta, SeqValue, SlowPatternPayload, StructPatternPayload, TransPatternPayload,
+    SeqSourceMeta, SeqValue, SlowPatternPayload, StepPatternPayload, StructPatternPayload,
+    TransPatternPayload,
 };
 
 /// A lowered pattern and the sources its haps' `pattern_idx` index into.
@@ -109,7 +110,7 @@ fn is_scaled(source: &SeqPatternSource) -> bool {
         SeqPatternSource::Glide(p) => is_scaled(&p.pattern),
         SeqPatternSource::Kit(_) => false,
         SeqPatternSource::Arrange(p) => p.sections.iter().all(|s| is_scaled(&s.pattern)),
-        SeqPatternSource::Single(_) => false,
+        SeqPatternSource::Steps(_) | SeqPatternSource::Single(_) => false,
     }
 }
 
@@ -342,6 +343,7 @@ impl Domain for DegreeValue {
 fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
     match source {
         SeqPatternSource::Single(p) => V::leaf(p),
+        SeqPatternSource::Steps(p) => lower_steps::<V>(p),
         SeqPatternSource::Scale(p) => V::scale(p),
         SeqPatternSource::Trans(p) => V::trans(p),
         SeqPatternSource::Fast(p) => lower_fast::<V>(p),
@@ -352,6 +354,39 @@ fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
         SeqPatternSource::Kit(p) => lower_in::<V>(*p.pattern),
         SeqPatternSource::Arrange(p) => lower_arrange::<V>(p),
     }
+}
+
+/// Lower a `$grid`'s steps as `<voice>*steps_per_cycle` for each comma
+/// voice, so every step lasts `1/steps_per_cycle` of a cycle, each voice loops
+/// at its own length, and a `<…>` step advances once per loop of its voice.
+fn lower_steps<V: Domain>(payload: StepPatternPayload) -> Lowered<V> {
+    if payload.source.trim().is_empty() {
+        let per_source = vec![SeqSourceMeta {
+            source: payload.source,
+            all_spans: payload.all_spans,
+        }];
+        return Ok((modular_pattern::constructors::silence(), per_source));
+    }
+    let loop_voice = |voice: MiniAST| {
+        MiniAST::SlowCat(match voice {
+            MiniAST::Sequence(items) => items,
+            step => vec![(step, None)],
+        })
+    };
+    let ast = match payload.ast {
+        MiniAST::Stack(voices) => MiniAST::Stack(voices.into_iter().map(loop_voice).collect()),
+        voice => loop_voice(voice),
+    };
+    let (looped, per_source) = V::leaf(ParsedPatternPayload {
+        ast,
+        source: payload.source,
+        all_spans: payload.all_spans,
+    })?;
+    let steps = Fraction::from_integer(i64::from(payload.steps_per_cycle));
+    Ok((
+        looped.fast(modular_pattern::constructors::pure(steps)),
+        per_source,
+    ))
 }
 
 /// Parse one mini-notation source into a pattern of `T` and its one metadata

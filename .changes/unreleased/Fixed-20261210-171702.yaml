@@ -1,0 +1,3 @@
+kind: Fixed
+body: Patterns now support up to 64 lanes of polyphony, up from 16.
+time: 2026-12-10T17:17:02.157135247Z

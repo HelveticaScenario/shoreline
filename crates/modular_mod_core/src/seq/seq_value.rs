@@ -20,7 +20,7 @@ use modular_pattern::{
         convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError, HasRest, collect_words, kit_words_err},
     },
 };
-use modular_runtime::{Patch, types::Connect};
+use modular_runtime::{Patch, poly::PORT_MAX_LANES, types::Connect};
 
 use super::cache::{
     CycleStorage, MIN_HAPS_CAP_HINT, SPANS_RESERVE_PER_HAP,
@@ -622,6 +622,26 @@ pub enum BeatKindTag {
     BeatPattern,
 }
 
+/// Phantom discriminator matching the literal `"StepPattern"` string.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "PascalCase")]
+pub enum StepKindTag {
+    StepPattern,
+}
+
+/// JSON payload for a `$grid`'s steps: mini-notation that plays as
+/// `<steps>*steps_per_cycle`, each comma voice looping at its own length.
+/// An empty `source` plays nothing.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct StepPatternPayload {
+    #[serde(rename = "__kind")]
+    pub kind: StepKindTag,
+    pub ast: MiniAST,
+    pub source: String,
+    pub all_spans: Vec<(usize, usize)>,
+    pub steps_per_cycle: u32,
+}
+
 /// Phantom discriminator matching the literal `"KitPattern"` string.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "PascalCase")]
@@ -757,6 +777,7 @@ pub enum SeqPatternSource {
     Arrange(ArrangePatternPayload),
     Scale(ScalePatternPayload),
     Trans(TransPatternPayload),
+    Steps(StepPatternPayload),
     Single(ParsedPatternPayload),
 }
 
@@ -781,6 +802,7 @@ impl SeqPatternSource {
             SeqPatternSource::Arrange(p) => p.sections.first()?.pattern.kit_symbols(),
             SeqPatternSource::Scale(_)
             | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Steps(_)
             | SeqPatternSource::Single(_) => None,
         }
     }
@@ -792,6 +814,7 @@ impl SeqPatternSource {
     fn collect_value_words(&self, words: &mut Vec<String>) {
         match self {
             SeqPatternSource::Single(p) => collect_words(&p.ast, words),
+            SeqPatternSource::Steps(p) => collect_words(&p.ast, words),
             SeqPatternSource::Fast(p) => p.pattern.collect_value_words(words),
             SeqPatternSource::Slow(p) => p.pattern.collect_value_words(words),
             SeqPatternSource::Struct(p) => p.pattern.collect_value_words(words),
@@ -831,6 +854,10 @@ pub struct SeqPatternParam {
 
     /// The symbols of the kit the pattern plays, one lane each.
     kit_symbols: Option<Arc<[String]>>,
+
+    /// Whether the pattern is a `$grid`'s note-mode steps, which may sound
+    /// no more notes at once than its lanes.
+    note_steps: bool,
 
     /// The parsed pattern.
     pub(crate) pattern: Option<Pattern<SeqValue>>,
@@ -882,6 +909,7 @@ impl SeqPatternParam {
             per_source,
             is_multi_source,
             kit_symbols: None,
+            note_steps: false,
             pattern: Some(pattern),
             cached_haps: Arc::default(),
             glide: Arc::default(),
@@ -892,16 +920,21 @@ impl SeqPatternParam {
     /// single `pattern` highlight key; every other shape keys its sources
     /// `pattern.0`, `pattern.1`, …, as the TS factory registers their spans.
     pub fn from_source(source: SeqPatternSource) -> Result<Self, String> {
-        let is_multi_source = !matches!(source, SeqPatternSource::Single(_));
+        let is_multi_source = !matches!(
+            source,
+            SeqPatternSource::Single(_) | SeqPatternSource::Steps(_)
+        );
         let mut words = Vec::new();
         source.collect_value_words(&mut words);
         if !words.is_empty() {
             return Err(kit_words_err(&words));
         }
         let kit_symbols = source.kit_symbols().map(Arc::from);
+        let note_steps = matches!(source, SeqPatternSource::Steps(_));
         let (pattern, per_source) = super::lower::lower_source(source)?;
         Ok(Self {
             kit_symbols,
+            note_steps,
             ..Self::unbaked(pattern, per_source, is_multi_source)
         })
     }
@@ -952,11 +985,68 @@ impl SeqPatternParam {
         None
     }
 
-    /// Each source the haps at `indices` play from, quoted with their
-    /// `symbol` atoms marked `»symbol«`. When fewer atoms than haps are
-    /// marked, an operand such as `.struct("x, x")` stacks them, so its
-    /// atoms are marked too.
-    fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
+    /// The most haps sounding at once anywhere in the baked ribbon: the
+    /// cycle they sound in and their indices, or `None` when nothing sounds.
+    /// A baked hap's part never leaves its cycle, so each cycle is swept on
+    /// its own, in `part_begin` order. Rests and zero-length parts never
+    /// sound, and a part ending exactly where another starts does not
+    /// overlap it.
+    pub(crate) fn widest_sounding(&self) -> Option<(usize, Vec<usize>)> {
+        let mut widest: Option<(usize, Vec<usize>)> = None;
+        let mut sounding: Vec<(f64, usize)> = Vec::new();
+        for (cycle, storage) in self.cached_haps.iter().enumerate() {
+            sounding.clear();
+            let mut haps = storage
+                .haps
+                .iter()
+                .enumerate()
+                .filter(|(_, hap)| !hap.value.is_rest() && hap.part_end > hap.part_begin)
+                .peekable();
+            while let Some((index, hap)) = haps.next() {
+                sounding.retain(|&(end, _)| end > hap.part_begin);
+                sounding.push((hap.part_end, index));
+                let more_start_here = haps
+                    .peek()
+                    .is_some_and(|(_, next)| next.part_begin == hap.part_begin);
+                if !more_start_here
+                    && widest
+                        .as_ref()
+                        .is_none_or(|(_, indices)| sounding.len() > indices.len())
+                {
+                    widest = Some((cycle, sounding.iter().map(|&(_, index)| index).collect()));
+                }
+            }
+        }
+        widest
+    }
+
+    /// The error for `$grid` note-mode steps that sound more notes at once
+    /// than `lanes` anywhere in the baked ribbon, quoting the steps with the
+    /// most notes sounding together marked.
+    pub(crate) fn steps_overflow_err(&self, lanes: usize) -> Option<String> {
+        if !self.note_steps {
+            return None;
+        }
+        let (cycle, indices) = self.widest_sounding()?;
+        let count = indices.len();
+        if count <= lanes {
+            return None;
+        }
+        let marked = self.quote_marked(&self.hap_spans(&self.cached_haps[cycle], &indices));
+        let lane_word = if lanes == 1 { "lane" } else { "lanes" };
+        let fix = if count <= PORT_MAX_LANES {
+            format!("set `{{ lanes: {count} }}`")
+        } else {
+            format!("a `$grid` plays at most {PORT_MAX_LANES}, so play fewer notes together")
+        };
+        Some(format!(
+            "{count} notes sound at once in {marked}, but this `$grid` has {lanes} {lane_word}: {fix}"
+        ))
+    }
+
+    /// The spans of the haps at `indices` that slice their source, as
+    /// `(source, start, end)`, sorted and distinct.
+    fn hap_spans(&self, cycle: &SeqCycleStorage, indices: &[usize]) -> Vec<(usize, usize, usize)> {
         let mut spans: Vec<(usize, usize, usize)> = indices
             .iter()
             .flat_map(|&index| {
@@ -972,13 +1062,24 @@ impl SeqPatternParam {
                 )
             })
             .filter(|&(source, start, end)| {
-                self.per_source
-                    .get(source)
-                    .is_some_and(|meta| meta.source.get(start..end).is_some())
+                start < end
+                    && self
+                        .per_source
+                        .get(source)
+                        .is_some_and(|meta| meta.source.get(start..end).is_some())
             })
             .collect();
         spans.sort_unstable();
         spans.dedup();
+        spans
+    }
+
+    /// Each source the haps at `indices` play from, quoted with their
+    /// `symbol` atoms marked `»symbol«`. When fewer atoms than haps are
+    /// marked, an operand such as `.struct("x, x")` stacks them, so its
+    /// atoms are marked too.
+    fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
+        let mut spans = self.hap_spans(cycle, indices);
         let is_symbol = |&(source, start, end): &(usize, usize, usize)| {
             &self.per_source[source].source[start..end] == symbol
         };
@@ -993,6 +1094,12 @@ impl SeqPatternParam {
                 .collect();
             spans.retain(|span| is_symbol(span) || !symbol_sources.contains(&span.0));
         }
+        self.quote_marked(&spans)
+    }
+
+    /// Each source `spans` (sorted, from [`Self::hap_spans`]) fall in,
+    /// quoted with those spans marked `»…«`; empty when there are none.
+    fn quote_marked(&self, spans: &[(usize, usize, usize)]) -> String {
         let mut out = String::new();
         for group in spans.chunk_by(|a, b| a.0 == b.0) {
             if !out.is_empty() {

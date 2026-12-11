@@ -17,6 +17,7 @@ import { functionName } from '../shared/dsl/referenceDocs';
 import {
     CROSS_SITE,
     DELAY_SITE,
+    GRID_SITE,
     SUPER_SITE,
     type BuiltSiteInfo,
     type ModuleSiteInfo,
@@ -25,6 +26,7 @@ import {
 
 const BUILT_SITES: Record<string, BuiltSiteInfo> = {
     $delay: DELAY_SITE,
+    $grid: GRID_SITE,
     $super: SUPER_SITE,
 };
 

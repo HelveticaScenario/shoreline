@@ -1,6 +1,7 @@
 export * from './callEdits';
 export * from './eqLaneEdit';
 export * from './eqSourceEdit';
+export * from './gridSteps';
 export type { EqListTarget } from './eqSourceLocate';
 export * from './keyframesSourceEdit';
 export * from './lineEdits';

@@ -1,7 +1,9 @@
 // Prints a markdown section listing every module marked
-// `#[module(..., experimental)]`, with how long since its source file last
-// changed. Prints nothing when no module is experimental. The release PR
-// workflow embeds stdout verbatim, so the script writes nothing else there.
+// `#[module(..., experimental)]`, and every DSL-built module whose docs entry
+// in src/shared/dsl/dslModuleDocs.ts sets `experimental: true`, with how long
+// since its source file (or docs entry) last changed. Prints nothing when no
+// module is experimental. The release PR workflow embeds stdout verbatim, so
+// the script writes nothing else there.
 //
 //   node scripts/release/experimental-report.mjs
 
@@ -87,12 +89,43 @@ function experimentalModules() {
     return modules;
 }
 
-/** Committer date (YYYY-MM-DD) of the last commit touching `file`, if any. */
-function lastChanged(file) {
-    const out = execFileSync('git', ['log', '-1', '--format=%cs', '--', file], {
-        cwd: ROOT,
-        encoding: 'utf8',
+const DSL_MODULE_DOCS = join(ROOT, 'src/shared/dsl/dslModuleDocs.ts');
+
+/**
+ * The DSL-built modules marked experimental, each with the lines of its
+ * `const NAME: FunctionDoc = { … };` entry: the first declaration names it,
+ * and its age is that of the entry, not of the file every entry shares.
+ */
+function experimentalDslModules() {
+    const lines = readFileSync(DSL_MODULE_DOCS, 'utf8').split('\n');
+    const modules = [];
+    lines.forEach((line, i) => {
+        if (!/^const \w+: FunctionDoc = \{$/.test(line)) {
+            return;
+        }
+        const end = lines.findIndex((l, j) => j > i && l === '};');
+        const entry = lines.slice(i, end + 1).join('\n');
+        const name = entry.match(
+            /\bdeclarations:\s*\[\s*["'`](\$[\w.]+)\(/,
+        )?.[1];
+        if (end > i && name && /\bexperimental:\s*true\b/.test(entry)) {
+            modules.push({
+                file: relative(ROOT, DSL_MODULE_DOCS),
+                lines: `${i + 1},${end + 1}`,
+                name,
+            });
+        }
     });
+    return modules;
+}
+
+/** Committer date (YYYY-MM-DD) of the last commit touching `file`, or only
+ *  its `lines` (`start,end`) when given, if any. */
+function lastChanged(file, lines) {
+    const args = lines
+        ? ['log', '-1', '--format=%cs', '--no-patch', `-L${lines}:${file}`]
+        : ['log', '-1', '--format=%cs', '--', file];
+    const out = execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
     return out.trim() || undefined;
 }
 
@@ -100,16 +133,18 @@ function lastChanged(file) {
 // local date.
 const now = new Date();
 const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-const rows = experimentalModules().map((m) => {
-    const date = lastChanged(m.file);
-    const days = date ? Math.round((today - Date.parse(date)) / DAY_MS) : 0;
-    return {
-        ...m,
-        date: date ?? 'uncommitted',
-        days,
-        overdue: days > OVERDUE_DAYS,
-    };
-});
+const rows = [...experimentalModules(), ...experimentalDslModules()].map(
+    (m) => {
+        const date = lastChanged(m.file, m.lines);
+        const days = date ? Math.round((today - Date.parse(date)) / DAY_MS) : 0;
+        return {
+            ...m,
+            date: date ?? 'uncommitted',
+            days,
+            overdue: days > OVERDUE_DAYS,
+        };
+    },
+);
 
 if (rows.length > 0) {
     rows.sort(
