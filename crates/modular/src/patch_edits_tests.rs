@@ -216,3 +216,45 @@ fn a_patch_update_plays_when_an_edit_made_while_it_compiled_no_longer_fits() {
     assert_eq!(update.modules[0].params, eq_spec(8).params);
     submit_graph(&state, update.modules, vec![], 2, QueuedTrigger::Immediate);
 }
+
+#[test]
+fn an_edit_reaching_only_a_queued_patch_is_marked_queued() {
+    let state = create_test_audio_state();
+    submit_graph(&state, vec![], vec![], 1, QueuedTrigger::Immediate);
+    submit_graph(&state, vec![eq_spec(1)], vec![], 2, QueuedTrigger::NextBar);
+    let rebuilt = state
+        .rebuild_module("eq", "$eq", &insert_eq_band(), 44_100.0)
+        .unwrap();
+    assert_eq!(rebuilt.len(), 1);
+    assert_eq!(rebuilt[0].update_id, 2);
+    assert!(rebuilt[0].queued);
+}
+
+#[test]
+fn restarting_from_stopped_drops_pre_stop_patches_before_a_queued_patch_applies() {
+    let state = create_test_audio_state();
+    submit_graph(
+        &state,
+        vec![signal_spec("a", 1.0)],
+        vec![],
+        1,
+        QueuedTrigger::Immediate,
+    );
+    state.transport_meter.write_applied_update_id(1);
+    state.request_stop();
+    // Restarting with a queued patch sends ClearPatch for the pre-stop patch,
+    // so the pre-stop params must not be served while the new patch waits.
+    submit_graph(
+        &state,
+        vec![signal_spec("a", 4.0)],
+        vec![],
+        2,
+        QueuedTrigger::NextBar,
+    );
+    assert!(state.module_params(&["a".into()]).is_empty());
+    state.transport_meter.write_applied_update_id(2);
+    assert_eq!(
+        state.module_params(&["a".into()])["a"]["value"],
+        serde_json::json!(4.0)
+    );
+}

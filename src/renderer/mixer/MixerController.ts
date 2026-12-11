@@ -39,15 +39,22 @@ export class MixerController {
 
     /** Show an applied patch's tracks, built from buffer `sourceId` with
      *  `anchors` on their labels. The anchors are index-aligned with
-     *  `outputs`, so the two always change together, here. A track clicked
-     *  after `clickMark` keeps the mute and solo it shows. */
+     *  `outputs`, so the two always change together, here. Within the same
+     *  buffer, each track's mute or solo clicked after `clickMark` keeps the
+     *  value it shows and reconciles the engine's gates to match. */
     commit(
         outputs: VuMeterDef[],
         anchors: ModelAnchors | null,
         sourceId: string | null,
         clickMark: number | null = null,
     ): void {
+        const sameSource =
+            sourceId === null ||
+            this.edits.sourceId === null ||
+            sourceId === this.edits.sourceId;
         this.edits.setSource(anchors, sourceId);
-        this.store.commit(outputs, clickMark);
+        if (this.store.commit(outputs, sameSource ? clickMark : null)) {
+            this.tracks.reconcileGates(outputs, this.store.outputs);
+        }
     }
 }

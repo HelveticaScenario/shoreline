@@ -51,7 +51,7 @@ const errors = {
     showFailure: vi.fn(),
     validationErrors: null,
 };
-const panel = { commit: vi.fn(), stage: () => [] };
+const panel = { commit: vi.fn(), flushCode: vi.fn(), stage: () => [] };
 
 /** The mixer of the runner `mountRunner` last mounted. */
 let mixer: MixerController;
@@ -185,8 +185,19 @@ describe('a run queued for the next bar', () => {
         expect(runner.runningBufferId).toBe('song.sl');
         act(() => runner.settleQueuedUpdate(transport(QUEUED - 1)));
         expect(runner.patchUi.sliderDefs).toEqual([]);
-        act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
+    });
+
+    test('waits for apply when the engine queues an immediate run (e.g. Link buffer switch)', async () => {
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, queued: true });
+        await act(() => runner.submit());
+        expect(runner.patchUi.sliderDefs).toEqual([]);
+        expect(electronAPI.synthesizer.getModuleParams).not.toHaveBeenCalled();
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
+        expect(electronAPI.synthesizer.getModuleParams).toHaveBeenCalledOnce();
     });
 
     test('that is cancelled gives the running marker back', async () => {

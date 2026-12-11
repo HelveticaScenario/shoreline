@@ -126,4 +126,47 @@ describe('a patch run that applies', () => {
         mixer.commit(tracks(), null, null, clickMark);
         expect(mixer.store.output('lead')?.mute).toBe(false);
     });
+
+    test('keeps only the control clicked while compiling and reconciles gates', () => {
+        const { mixer, calls } = mixerOn(SOURCE, tracks());
+        const clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('bass', 'solo', false);
+        calls.length = 0;
+        // The compiling patch hand-muted bass and added a new track `pad`.
+        const incoming = [
+            track('lead'),
+            track('bass', { mute: true }),
+            track('pad'),
+        ];
+        mixer.commit(incoming, null, null, clickMark);
+        expect(mixer.store.output('bass')).toMatchObject({
+            mute: true,
+            solo: true,
+        });
+        // Solo overrides bass's mute (opening its gate) and silences lead & pad.
+        expect(calls).toEqual([
+            [
+                'mute-lead',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 0 }],
+            ],
+            [
+                'mute-bass',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 5 }],
+            ],
+            ['mute-pad', '$signal', [{ op: 'set', path: ['value'], value: 0 }]],
+        ]);
+    });
+
+    test('drops compile-window clicks when switching to another buffer', () => {
+        const { mixer } = mixerOn(SOURCE, tracks());
+        const clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('bass', 'solo', false);
+        mixer.commit(tracks(), null, 'buffer-2', clickMark);
+        expect(mixer.store.output('bass')).toMatchObject({
+            mute: false,
+            solo: false,
+        });
+    });
 });

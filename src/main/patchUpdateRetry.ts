@@ -45,7 +45,21 @@ export function prepareRetry(
     const edited = engine.getModuleParams(patch.modules.map((m) => m.id));
     for (const m of patch.modules) {
         if (m.id in edited) {
-            m.params = edited[m.id];
+            const prev = m.params as Record<string, unknown> | null;
+            const next = edited[m.id];
+            // `tempoSet` is a DSL-only flag stripped before the engine stores
+            // the clock's params; keep it so the retry still reports it.
+            m.params =
+                prev &&
+                typeof prev === 'object' &&
+                'tempoSet' in prev &&
+                next &&
+                typeof next === 'object'
+                    ? {
+                          ...(next as Record<string, unknown>),
+                          tempoSet: prev.tempoSet,
+                      }
+                    : next;
         }
     }
     return engine.beginPatchUpdate();

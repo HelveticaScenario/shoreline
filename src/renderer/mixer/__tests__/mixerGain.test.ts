@@ -171,3 +171,11 @@ describe('reset', () => {
         expect(text()).toBe("lead: $sine('c4').track({ gain: 4.5 })\n");
     });
 });
+
+test('edits.flush writes a pending drag before the next frame', () => {
+    const { mixer, text } = mixerOn(SOURCE, [track('lead')]);
+    mixer.gain.change('lead', -6.2, false);
+    expect(text()).toBe(SOURCE);
+    mixer.edits.flush();
+    expect(text()).toBe("lead: $sine('c4').track({ gain: 4.5 })\n");
+});

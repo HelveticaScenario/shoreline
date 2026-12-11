@@ -1034,6 +1034,18 @@ impl Synthesizer {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
 
+        // `tempoSet` is a DSL-only flag, not a real Clock param (serde would
+        // reject the unknown field). Strip it before `apply_param_edits`
+        // validates any edited params against `$clock`.
+        let tempo_set = patch
+            .modules
+            .iter_mut()
+            .find(|m| m.id == *ROOT_CLOCK_ID)
+            .and_then(|root_clock| root_clock.params.as_object_mut())
+            .and_then(|obj| obj.remove("tempoSet"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
         self.state.apply_param_edits(&mut patch, stamp as u64);
 
         let reset_clock = reset_clock.unwrap_or(false);
@@ -1067,7 +1079,7 @@ impl Synthesizer {
         // `apply_patch_update`) so a queued update doesn't change tempo before its
         // patch swaps in.
         let transport_meta =
-            if let Some(root_clock) = patch.modules.iter_mut().find(|m| m.id == *ROOT_CLOCK_ID) {
+            if let Some(root_clock) = patch.modules.iter().find(|m| m.id == *ROOT_CLOCK_ID) {
                 let bpm = root_clock
                     .params
                     .get("tempo")
@@ -1083,14 +1095,6 @@ impl Synthesizer {
                     .get("denominator")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(4) as u32;
-                // `tempoSet` is a DSL-only flag, not a real Clock param
-                // (serde would reject the unknown field).
-                let tempo_set = root_clock
-                    .params
-                    .as_object_mut()
-                    .and_then(|obj| obj.remove("tempoSet"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
                 Some(TransportMeta {
                     tempo: bpm,
                     numerator,
@@ -1205,11 +1209,15 @@ impl Synthesizer {
             )
             .map_err(napi::Error::from_reason)?;
 
-        // Reconcile editor state to the new params (no-op for stateless types).
+        // Reconcile editor state of the playing patch to the new params
+        // (no-op for stateless types and for edits that landed only in a
+        // queued patch).
         let state_builder = modular_core::dsp::get_module_state_builders()
             .get(&module_type)
             .copied();
-        if let (Some(builder), Some(landed)) = (state_builder, rebuilt.first()) {
+        if let (Some(builder), Some(landed)) =
+            (state_builder, rebuilt.iter().find(|edited| !edited.queued))
+        {
             self.state
                 .refresh_single_module_state(landed.id.clone(), builder(&landed.params));
         }

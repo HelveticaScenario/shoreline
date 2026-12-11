@@ -129,6 +129,13 @@ export abstract class InlinePanelHost<
         this.setup = null;
     }
 
+    /** Flush pending panel code writes into the editor before reading source. */
+    flushCode(): void {
+        for (const panel of this.panels.values()) {
+            this.kind.writer.flush(this, panel, true);
+        }
+    }
+
     private settlePanels(): void {
         for (const panel of this.panels.values()) {
             this.kind.writer.flush(this, panel, true);

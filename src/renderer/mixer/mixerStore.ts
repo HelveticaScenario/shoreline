@@ -26,8 +26,8 @@ export class MixerStore {
     private readonly listeners = new Set<() => void>();
     /** Counts the plain mute and solo clicks, which change the audio at once. */
     private trackClicks = 0;
-    /** The value of `trackClicks` at each track's latest plain mute or solo
-     *  click, by key. */
+    /** The value of `trackClicks` at each track control's latest plain mute or
+     *  solo click, keyed `<trackKey>:<prop>`. */
     private readonly lastTrackClick = new Map<string, number>();
 
     readonly subscribe = (listener: () => void): (() => void) => {
@@ -74,8 +74,8 @@ export class MixerStore {
     }
 
     /** Record a plain mute or solo click on track `key`. */
-    markTrackClick(key: string): void {
-        this.lastTrackClick.set(key, ++this.trackClicks);
+    markTrackClick(key: string, prop: 'mute' | 'solo'): void {
+        this.lastTrackClick.set(`${key}:${prop}`, ++this.trackClicks);
     }
 
     /** The number of plain mute and solo clicks so far, to pass to `commit`
@@ -86,15 +86,16 @@ export class MixerStore {
 
     /**
      * Show an applied patch's meters. The patch was compiled from the source,
-     * so audio and code agree and every ghost drops. A track clicked after
-     * `clickMark` keeps the mute and solo it shows: the patch was compiled
-     * before the click, and the engine applies the click's gate edits again
-     * on top of it.
+     * so audio and code agree and every ghost drops. Each track's mute or solo
+     * clicked after `clickMark` keeps the value it shows: the patch was
+     * compiled before the click. Returns whether any track kept a clicked
+     * mute or solo.
      */
-    commit(outputs: VuMeterDef[], clickMark: number | null = null): void {
-        const clickedSince = (key: string) =>
+    commit(outputs: VuMeterDef[], clickMark: number | null = null): boolean {
+        const clickedSince = (key: string, prop: 'mute' | 'solo') =>
             clickMark !== null &&
-            (this.lastTrackClick.get(key) ?? 0) > clickMark;
+            (this.lastTrackClick.get(`${key}:${prop}`) ?? 0) > clickMark;
+        let kept = false;
         this.set({
             ...this.snapshot,
             ghosts:
@@ -102,10 +103,24 @@ export class MixerStore {
                     ? this.snapshot.ghosts
                     : new Map(),
             outputs: outputs.map((o) => {
-                const shown = clickedSince(o.key) ? this.output(o.key) : null;
-                return shown ? { ...o, mute: shown.mute, solo: shown.solo } : o;
+                const keepMute = clickedSince(o.key, 'mute');
+                const keepSolo = clickedSince(o.key, 'solo');
+                if (!keepMute && !keepSolo) {
+                    return o;
+                }
+                const shown = this.output(o.key);
+                if (!shown) {
+                    return o;
+                }
+                kept = true;
+                return {
+                    ...o,
+                    mute: keepMute ? shown.mute : o.mute,
+                    solo: keepSolo ? shown.solo : o.solo,
+                };
             }),
         });
+        return kept;
     }
 
     /** Hide or show the members of the group named `key`. */

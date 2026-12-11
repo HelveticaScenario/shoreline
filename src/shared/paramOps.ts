@@ -47,6 +47,27 @@ function hasReference(v: Json): boolean {
     return isReference(v) || Object.values(v).some(hasReference);
 }
 
+/** All cable references nested inside `v`, in deterministic order. */
+function referencesOf(v: Json, out: Json[] = []): Json[] {
+    if (Array.isArray(v)) {
+        for (const item of v) referencesOf(item, out);
+    } else if (isObject(v)) {
+        if (isReference(v)) {
+            out.push(v);
+        } else {
+            for (const key of Object.keys(v).sort()) {
+                referencesOf(v[key], out);
+            }
+        }
+    }
+    return out;
+}
+
+function sameReferences(a: Json, b: Json): boolean {
+    const refsA = referencesOf(a);
+    return refsA.length > 0 && equal(refsA, referencesOf(b));
+}
+
 function equal(a: Json, b: Json): boolean {
     if (a === b) return true;
     if (Array.isArray(a) && Array.isArray(b)) {
@@ -96,25 +117,88 @@ function listOps(
     }
     const whole = replaced(after, path);
     if (whole.length > 0) return whole;
-    // The list holds cables, so it cannot be set whole. Edit the items both
-    // lists share in place, then insert new items until one holds a cable, or
-    // remove surplus items from the end. A switch between a flat list and a
-    // list of lists (EQ lanes split or merged) sends nothing; only a patch
-    // update can apply it.
+    // The list holds cables, so it cannot be set whole. A switch between a
+    // flat list and a list of lists (EQ lanes split or merged) sends nothing;
+    // only a patch update can apply it.
     const shared = Math.min(before.length, after.length);
     if (shared > 0 && Array.isArray(before[0]) !== Array.isArray(after[0])) {
         return [];
     }
-    const ops = after
-        .slice(0, shared)
-        .flatMap((item, j) => paramOps(before[j], item, [...path, j]));
-    for (let j = shared; j < after.length && !hasReference(after[j]); j++) {
-        ops.push({ op: 'insert', path: [...path, j], value: after[j] });
-    }
-    for (let j = before.length - 1; j >= shared; j--) {
-        ops.push({ op: 'remove', path: [...path, j] });
-    }
+    const ops: ParamOp[] = [];
+    diffListSegment(before, after, 0, path, ops);
     return ops;
+}
+
+/**
+ * Diff `before` into `after` starting at `offset` in the live list, appending
+ * ops to `ops` and returning the segment's length after those ops apply.
+ * Matches common prefixes/suffixes and surviving cabled items so insertions or
+ * removals around a cable shift it in place.
+ */
+function diffListSegment(
+    before: readonly Json[],
+    after: readonly Json[],
+    offset: number,
+    path: ParamPath,
+    ops: ParamOp[],
+): number {
+    const prefix = firstDifference(before, after);
+    const maxSuffix = Math.min(before.length, after.length) - prefix;
+    let suffix = 0;
+    while (
+        suffix < maxSuffix &&
+        equal(
+            before[before.length - 1 - suffix],
+            after[after.length - 1 - suffix],
+        )
+    ) {
+        suffix++;
+    }
+    const bMid = before.slice(prefix, before.length - suffix);
+    const aMid = after.slice(prefix, after.length - suffix);
+    const midOffset = offset + prefix;
+
+    for (let bi = 0; bi < bMid.length; bi++) {
+        if (!hasReference(bMid[bi])) continue;
+        const ai = aMid.findIndex((item) => sameReferences(bMid[bi], item));
+        if (ai === -1) continue;
+        const leftLen = diffListSegment(
+            bMid.slice(0, bi),
+            aMid.slice(0, ai),
+            midOffset,
+            path,
+            ops,
+        );
+        const anchorIdx = midOffset + leftLen;
+        ops.push(...paramOps(bMid[bi], aMid[ai], [...path, anchorIdx]));
+        const rightLen = diffListSegment(
+            bMid.slice(bi + 1),
+            aMid.slice(ai + 1),
+            anchorIdx + 1,
+            path,
+            ops,
+        );
+        return prefix + leftLen + 1 + rightLen + suffix;
+    }
+
+    const shared = Math.min(bMid.length, aMid.length);
+    for (let j = 0; j < shared; j++) {
+        ops.push(...paramOps(bMid[j], aMid[j], [...path, midOffset + j]));
+    }
+    let inserted = 0;
+    for (let j = shared; j < aMid.length; j++) {
+        if (hasReference(aMid[j])) continue;
+        ops.push({
+            op: 'insert',
+            path: [...path, midOffset + shared + inserted],
+            value: aMid[j],
+        });
+        inserted++;
+    }
+    for (let j = bMid.length - 1; j >= shared; j--) {
+        ops.push({ op: 'remove', path: [...path, midOffset + j] });
+    }
+    return prefix + shared + inserted + suffix;
 }
 
 function replaced(after: Json, path: ParamPath): ParamOp[] {
@@ -158,29 +242,37 @@ export function paramOps(
     return replaced(after, path);
 }
 
-/** `params` with `ops` applied, skipping each op whose path is not in them. */
+/** `params` with `ops` applied, skipping each op whose path is not in them
+ *  or leads into a cable. */
 export function applyParamOps(params: Json, ops: readonly ParamOp[]): Json {
     const root = structuredClone(params);
     for (const op of ops) {
-        const parent = op.path
-            .slice(0, -1)
-            .reduce(
-                (value, key) =>
-                    value == null
-                        ? undefined
-                        : (value as Record<string | number, Json>)[key],
-                root,
-            );
+        if (op.path.length === 0) continue;
+        let parent: Json = root;
+        for (let i = 0; i < op.path.length - 1; i++) {
+            if (parent == null || isReference(parent)) {
+                parent = undefined;
+                break;
+            }
+            parent = (parent as Record<string | number, Json>)[op.path[i]];
+        }
+        if (parent == null || isReference(parent)) continue;
         const key = op.path.at(-1);
-        if (Array.isArray(parent) && typeof key === 'number') {
+        if (
+            Array.isArray(parent) &&
+            typeof key === 'number' &&
+            Number.isInteger(key) &&
+            key >= 0
+        ) {
             if (op.op === 'set' && key < parent.length) {
                 parent[key] = structuredClone(op.value);
             }
             if (op.op === 'insert' && key <= parent.length) {
                 parent.splice(key, 0, structuredClone(op.value));
             }
-            if (op.op === 'remove' && key < parent.length)
+            if (op.op === 'remove' && key < parent.length) {
                 parent.splice(key, 1);
+            }
         } else if (isObject(parent) && typeof key === 'string') {
             if (op.op === 'set') parent[key] = structuredClone(op.value);
             if (op.op === 'remove') delete parent[key];

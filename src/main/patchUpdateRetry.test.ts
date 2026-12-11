@@ -59,6 +59,23 @@ describe('prepareRetry', () => {
         ]);
     });
 
+    it('keeps tempoSet on the clock module when copying params from the engine', () => {
+        const patch: PatchGraph = {
+            modules: [
+                {
+                    id: 'ROOT_CLOCK',
+                    moduleType: '$clock',
+                    params: { tempo: 140, tempoSet: true },
+                },
+            ],
+            scopes: [],
+            vuMeters: [],
+        };
+        const engine = engineWith({ ROOT_CLOCK: { tempo: 140 } }, 9);
+        expect(prepareRetry(engine, patch, false, 3)).toBe(9);
+        expect(patch.modules[0].params).toEqual({ tempo: 140, tempoSet: true });
+    });
+
     it('sends an update that waits for a bar again unchanged with its own stamp', () => {
         const patch = patchOf();
         const engine = engineWith({ knob: { value: 0.9 } }, 7);

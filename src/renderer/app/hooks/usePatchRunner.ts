@@ -162,6 +162,11 @@ export function usePatchRunner({
         if (!activeBufferId) {
             return;
         }
+        // Flush any deferred mixer or panel code writes so the compiled source
+        // includes edits that already reached the engine before this stamp.
+        eqController.flushCode();
+        keyframesController.flushCode();
+        mixer.edits.flush();
         const code = getCode();
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
@@ -211,7 +216,8 @@ export function usePatchRunner({
         );
         // A queued update that was never applied gives way to this one.
         disposePatchUi(pendingRef.current?.ui ?? null);
-        const queued = trigger === 'NextBar' || trigger === 'NextBeat';
+        const queued =
+            result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
         if (queued && result.updateId != null) {
             // The running patch's decorations stay until the update
             // applies, so its view zones keep working meanwhile.

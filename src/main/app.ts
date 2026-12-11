@@ -1104,7 +1104,13 @@ function submitPatchUpdate(
             stamp,
         );
         if (errors.length > 0) {
-            return { errors, moduleIdRemap, updateId, video: placedVideo };
+            return {
+                errors,
+                moduleIdRemap,
+                queued: false,
+                updateId,
+                video: placedVideo,
+            };
         }
         appliedPatch.record(patch, sourceId ?? null, updateId);
 
@@ -1113,14 +1119,20 @@ function submitPatchUpdate(
         // own application does not count.
         const after = synth.getTransportState();
         const applied = after.lastAppliedUpdateId;
+        const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
         const staleAfterSend =
             applied !== transport.lastAppliedUpdateId && applied !== updateId;
         if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
-            const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
             stamp = prepareRetry(synth, patch, waiting, stamp);
             continue;
         }
-        return { errors, moduleIdRemap, updateId, video: placedVideo };
+        return {
+            errors,
+            moduleIdRemap,
+            queued: waiting,
+            updateId,
+            video: placedVideo,
+        };
     }
 }
 
@@ -1183,6 +1195,7 @@ function runPatch(
     const {
         errors,
         moduleIdRemap,
+        queued,
         updateId,
         video: placedVideo,
     } = submitPatchUpdate(patch, sourceId, trigger, stamp, run.video);
@@ -1207,6 +1220,7 @@ function runPatch(
         keyframesPanels: run.keyframesPanels,
         interpolationResolutions: run.interpolationResolutions,
         moduleIdRemap,
+        queued,
         sliders: run.sliders,
         sourceLocationMap: Object.fromEntries(run.sourceLocationMap),
         success: errors.length === 0,

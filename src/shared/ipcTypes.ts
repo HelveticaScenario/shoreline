@@ -260,6 +260,8 @@ export interface DSLExecuteResult {
     buttons?: ButtonDefinition[];
     /** Unique ID assigned to this patch update, used for deferred UI updates */
     updateId?: number;
+    /** True when the engine holds this update until the next bar or beat. */
+    queued?: boolean;
     /** The line each call ends on, by the offset of its `PatchLocation`. */
     callEndLines?: Record<number, number>;
     /** Inline panels of the EQs showing one */

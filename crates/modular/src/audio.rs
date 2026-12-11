@@ -1522,6 +1522,9 @@ pub(crate) struct RebuiltModule {
     pub(crate) module: Box<dyn modular_core::types::Sampleable>,
     /// That patch's update id.
     pub(crate) update_id: u64,
+    /// True when the patch is still waiting for a bar or beat rather than
+    /// playing now.
+    pub(crate) queued: bool,
     /// The params it was built from.
     pub(crate) params: serde_json::Value,
 }
@@ -1629,6 +1632,7 @@ impl AudioState {
                 id: target_id.clone(),
                 module,
                 update_id: patch.update_id,
+                queued,
                 params,
             });
         }
@@ -1784,6 +1788,7 @@ impl AudioState {
     pub(crate) fn request_stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.send_command(GraphCommand::Stop);
+        self.patch_edits.lock().patches.clear();
     }
 
     /// Request transport start. Does NOT flip the atomic — the audio thread's

@@ -77,7 +77,7 @@ describe('paramOps', () => {
         ]);
     });
 
-    it('inserts new items into a list holding cables up to the first new item that holds a cable', () => {
+    it('inserts non-cabled items around surviving items and skips new cabled items', () => {
         const before = {
             keyframes: [
                 [cable('lfo'), 0.25],
@@ -95,8 +95,7 @@ describe('paramOps', () => {
         };
         const ops = paramOps(before, after);
         expect(ops).toEqual([
-            { op: 'set', path: ['keyframes', 1, 0], value: 2 },
-            { op: 'set', path: ['keyframes', 1, 1], value: 0.4 },
+            { op: 'insert', path: ['keyframes', 1], value: [2, 0.4] },
             { op: 'insert', path: ['keyframes', 2], value: [3, 0.5] },
         ]);
         expect(applyParamOps(before, ops)).toEqual({
@@ -104,8 +103,31 @@ describe('paramOps', () => {
                 [cable('lfo'), 0.25],
                 [2, 0.4],
                 [3, 0.5],
+                [1, 0.75],
             ],
         });
+    });
+
+    it('preserves a cabled item when multiple items are inserted or removed before it', () => {
+        const before = {
+            keyframes: [
+                [0, 0],
+                [cable('lfo'), 0.75],
+            ],
+        };
+        const afterInsert = {
+            keyframes: [
+                [0, 0],
+                [2, 0.2],
+                [3, 0.4],
+                [cable('lfo'), 0.8],
+            ],
+        };
+        const insertOps = paramOps(before, afterInsert);
+        expect(applyParamOps(before, insertOps)).toEqual(afterInsert);
+
+        const removeOps = paramOps(afterInsert, before);
+        expect(applyParamOps(afterInsert, removeOps)).toEqual(before);
     });
 
     it('removes a key the params dropped and sets one they gained', () => {
@@ -174,5 +196,17 @@ describe('applyParamOps', () => {
         ]) as { list: { gain: number }[] };
         replaced[0].gain = 9;
         expect(afterSet.list[0].gain).toBe(1);
+    });
+
+    it('skips negative array indices and ops that step into a cable', () => {
+        const params = { input: cable('osc'), list: [1, 2] };
+        expect(
+            applyParamOps(params, [
+                { op: 'set', path: ['list', -1], value: 9 },
+                { op: 'remove', path: ['list', -1] },
+                { op: 'set', path: ['input', 'port'], value: 'lp' },
+                { op: 'remove', path: ['input', 'port'] },
+            ]),
+        ).toEqual(params);
     });
 });
