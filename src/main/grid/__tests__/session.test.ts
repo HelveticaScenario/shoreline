@@ -163,10 +163,9 @@ describe('the grid session', () => {
         );
         session.gesture({ type: 'velocity', velocity: 3 });
         session.gesture({ lane: 1, step: 2, type: 'toggle' });
-        expect(calls.steps).toEqual([
-            ['$grid-1', "<bd - - -,\n-  - sd'3 ->*4"],
-        ]);
-        expect(heard()).toBe("<bd - - -,\n-  - sd'3 ->*4");
+        const laid = "\n  <\n    bd - -    -,\n    -  - sd'3 -\n  >*4\n";
+        expect(calls.steps).toEqual([['$grid-1', laid]]);
+        expect(heard()).toBe(laid);
     });
 
     test('a kit on one line is written a lane to a line', () => {

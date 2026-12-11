@@ -129,7 +129,14 @@ export class GridSession {
         if (text === before) {
             return;
         }
-        const lines = inLines(text, stepsPerLine(tab.steps.stepsPerCycle));
+        // A string written on one line is laid out afresh, whatever lines the
+        // edit gave it; one the player laid out keeps its lines.
+        const lines = before.includes('\n')
+            ? text
+            : inLines(
+                  text.replace(/\s*\n\s*/g, ' '),
+                  stepsPerLine(tab.steps.stepsPerCycle),
+              );
         if (lines !== text) {
             tab.steps = stepsFor(tab.mode, lines, tailsOf(tab.steps));
             text = lines;
