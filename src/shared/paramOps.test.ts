@@ -120,7 +120,26 @@ describe('paramOps', () => {
             [],
         );
         expect(
+            paramOps({ input: { freq: 1 } }, { input: cable('lfo') }),
+        ).toEqual([]);
+        expect(
             paramOps({ list: [1] }, { list: [1, { freq: cable('lfo') }] }),
+        ).toEqual([]);
+    });
+
+    it('leaves a 1D <-> 2D list reshape carrying cables for a patch update', () => {
+        const modulated = { freq: cable('lfo'), gain: 3 };
+        expect(
+            paramOps(
+                { sections: [[modulated], [{ freq: 500, gain: 1 }]] },
+                { sections: [modulated] },
+            ),
+        ).toEqual([]);
+        expect(
+            paramOps(
+                { sections: [modulated] },
+                { sections: [[modulated], [{ freq: 500, gain: 1 }]] },
+            ),
         ).toEqual([]);
     });
 });
@@ -138,5 +157,21 @@ describe('applyParamOps', () => {
             ]),
         ).toEqual({ a: 2, list: [0, 1] });
         expect(params).toEqual({ a: 1, list: [1, 2] });
+    });
+
+    it('clones inserted and set values so later mutations do not alias them', () => {
+        const added = { gain: 0 };
+        const replaced = [{ gain: 1 }];
+        const afterInsert = applyParamOps({ list: [] }, [
+            { op: 'insert', path: ['list', 0], value: added },
+        ]) as { list: { gain: number }[] };
+        added.gain = 6;
+        expect(afterInsert.list[0].gain).toBe(0);
+
+        const afterSet = applyParamOps({ list: [] }, [
+            { op: 'set', path: ['list'], value: replaced },
+        ]) as { list: { gain: number }[] };
+        replaced[0].gain = 9;
+        expect(afterSet.list[0].gain).toBe(1);
     });
 });

@@ -5,6 +5,7 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
+import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
@@ -42,6 +43,134 @@ function withValue<C extends { moduleId: string; value: V }, V>(
     return controls.map((control) =>
         control.moduleId === moduleId ? { ...control, value } : control,
     );
+}
+
+/** The numeric `value` in an engine param object, if present. */
+function paramNumber(
+    params: Record<string, object>,
+    moduleId: string | null | undefined,
+): number | undefined {
+    if (!moduleId) {
+        return undefined;
+    }
+    const value = (params[moduleId] as { value?: unknown } | undefined)?.value;
+    return typeof value === 'number' ? value : undefined;
+}
+
+/** Module ids of every control and mixer strip whose live value can drift from
+ *  a patch run's initial params while the run compiles or waits for its bar. */
+function controlModuleIds(ui: PatchUi): string[] {
+    const ids: string[] = [];
+    for (const s of ui.sliderDefs) {
+        ids.push(s.moduleId);
+    }
+    for (const b of ui.buttonDefs) {
+        if (b.mode === 'toggle') {
+            ids.push(b.moduleId);
+        }
+    }
+    const anySolo = ui.vuOutputs.some((o) => o.solo);
+    for (const o of ui.vuOutputs) {
+        if (o.gain.moduleId) {
+            ids.push(o.gain.moduleId);
+        }
+        if (o.pan?.moduleId) {
+            ids.push(o.pan.moduleId);
+        }
+        for (const send of o.sends ?? []) {
+            if (send.moduleId) {
+                ids.push(send.moduleId);
+            }
+        }
+        if (!anySolo && o.muteModuleId) {
+            ids.push(o.muteModuleId);
+        }
+    }
+    return ids;
+}
+
+/**
+ * Update any mixer control on `mixer` whose current value still matches `ui`'s
+ * compiled value (not touched since commit) while the engine holds another.
+ */
+function syncMixerFromEngine(
+    ui: PatchUi,
+    params: Record<string, object>,
+    mixer: MixerController,
+): void {
+    const anySolo = ui.vuOutputs.some((o) => o.solo);
+    for (const initial of ui.vuOutputs) {
+        const gainVal = paramNumber(params, initial.gain.moduleId);
+        const panVal = paramNumber(params, initial.pan?.moduleId);
+        const muteVal = anySolo
+            ? undefined
+            : paramNumber(params, initial.muteModuleId);
+        const sendVals = initial.sends?.map((s) =>
+            paramNumber(params, s.moduleId),
+        );
+        const hasDiff =
+            (gainVal !== undefined && gainVal !== initial.gain.value) ||
+            (panVal !== undefined &&
+                initial.pan !== null &&
+                panVal !== initial.pan.value) ||
+            (muteVal !== undefined && (muteVal === 0) !== initial.mute) ||
+            Boolean(
+                sendVals?.some(
+                    (v, i) => v !== undefined && v !== initial.sends![i].value,
+                ),
+            );
+        if (!hasDiff) {
+            continue;
+        }
+        mixer.store.updateOutput(initial.key, (current): VuMeterDef => {
+            let next = current;
+            if (
+                gainVal !== undefined &&
+                current.gain.value === initial.gain.value &&
+                gainVal !== current.gain.value
+            ) {
+                next = { ...next, gain: { ...next.gain, value: gainVal } };
+            }
+            if (
+                panVal !== undefined &&
+                initial.pan !== null &&
+                next.pan !== null &&
+                current.pan?.value === initial.pan.value &&
+                panVal !== next.pan.value
+            ) {
+                next = { ...next, pan: { ...next.pan, value: panVal } };
+            }
+            if (
+                muteVal !== undefined &&
+                current.mute === initial.mute &&
+                (muteVal === 0) !== current.mute
+            ) {
+                next = { ...next, mute: muteVal === 0 };
+            }
+            if (sendVals && initial.sends && next.sends) {
+                let changed = false;
+                const sends = next.sends.map((s, i) => {
+                    const v = sendVals[i];
+                    const init = initial.sends![i];
+                    if (
+                        v !== undefined &&
+                        init &&
+                        s.bus === init.bus &&
+                        s.value === init.value &&
+                        v !== s.value
+                    ) {
+                        changed = true;
+                        return { ...s, value: v };
+                    }
+                    return s;
+                });
+                if (changed) {
+                    next = { ...next, sends };
+                }
+            }
+            return next;
+        });
+    }
 }
 
 /** Editor models whose closing Main hears about. */
@@ -99,6 +228,8 @@ export function usePatchRunner({
         previousRunning: RunningBuffer;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
+    /** Bumped on each show/stop so an older engine-param read cannot apply. */
+    const syncGenRef = useRef(0);
     const runningRef = useRef(running);
     useEffect(() => {
         runningRef.current = running;
@@ -119,6 +250,7 @@ export function usePatchRunner({
     }
 
     const show = (ui: PatchUi) => {
+        const gen = ++syncGenRef.current;
         eqController.commit(ui.eqPanels);
         keyframesController.commit(ui.keyframesPanels);
         mixer.commit(ui.vuOutputs, ui.vuAnchors, ui.sourceId);
@@ -127,6 +259,72 @@ export function usePatchRunner({
         setPatchUi(ui);
         if (ui.interpolationResolutions) {
             setInterpolationResolutions(ui.interpolationResolutions);
+        }
+        const ids = controlModuleIds(ui);
+        const getModuleParams = electronAPI.synthesizer.getModuleParams;
+        if (ids.length > 0 && typeof getModuleParams === 'function') {
+            void getModuleParams(ids)
+                .then((params) => {
+                    if (syncGenRef.current !== gen) {
+                        return;
+                    }
+                    syncMixerFromEngine(ui, params, mixer);
+                    const hasControlDiff =
+                        ui.sliderDefs.some((s) => {
+                            const v = paramNumber(params, s.moduleId);
+                            return v !== undefined && v !== s.value;
+                        }) ||
+                        ui.buttonDefs.some((b) => {
+                            const v =
+                                b.mode === 'toggle'
+                                    ? paramNumber(params, b.moduleId)
+                                    : undefined;
+                            return v !== undefined && v > 0 !== b.value;
+                        });
+                    if (!hasControlDiff) {
+                        return;
+                    }
+                    setPatchUi((prev) => {
+                        let changed = false;
+                        const sliderDefs = prev.sliderDefs.map((s, i) => {
+                            const init = ui.sliderDefs[i];
+                            const v = paramNumber(params, s.moduleId);
+                            if (
+                                init &&
+                                s.moduleId === init.moduleId &&
+                                s.value === init.value &&
+                                v !== undefined &&
+                                v !== s.value
+                            ) {
+                                changed = true;
+                                return { ...s, value: v };
+                            }
+                            return s;
+                        });
+                        const buttonDefs = prev.buttonDefs.map((b, i) => {
+                            const init = ui.buttonDefs[i];
+                            const v =
+                                b.mode === 'toggle'
+                                    ? paramNumber(params, b.moduleId)
+                                    : undefined;
+                            if (
+                                init &&
+                                b.moduleId === init.moduleId &&
+                                b.value === init.value &&
+                                v !== undefined &&
+                                v > 0 !== b.value
+                            ) {
+                                changed = true;
+                                return { ...b, value: v > 0 };
+                            }
+                            return b;
+                        });
+                        return changed
+                            ? { ...prev, buttonDefs, sliderDefs }
+                            : prev;
+                    });
+                })
+                .catch(() => {});
         }
     };
 
@@ -218,6 +416,7 @@ export function usePatchRunner({
     };
 
     const stop = async () => {
+        syncGenRef.current++;
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);

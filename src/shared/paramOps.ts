@@ -96,8 +96,13 @@ function listOps(
         return replaced(after, path);
     }
     // Item by item, then the tail: added items up to the first that would
-    // carry a cable, or dropped items from the end.
+    // carry a cable, or dropped items from the end. A 1D <-> 2D reshape
+    // carrying cables (e.g. splitting or collapsing EQ lanes) waits for a
+    // patch update.
     const shared = Math.min(before.length, after.length);
+    if (shared > 0 && Array.isArray(before[0]) !== Array.isArray(after[0])) {
+        return [];
+    }
     const ops = after
         .slice(0, shared)
         .flatMap((item, j) => paramOps(before[j], item, [...path, j]));
@@ -131,7 +136,12 @@ export function paramOps(
     if (Array.isArray(before) && Array.isArray(after)) {
         return listOps(before, after, path);
     }
-    if (isObject(before) && isObject(after) && !isReference(before)) {
+    if (
+        isObject(before) &&
+        isObject(after) &&
+        !isReference(before) &&
+        !isReference(after)
+    ) {
         const removed: ParamOp[] = Object.keys(before)
             .filter((k) => !(k in after))
             .map((k) => ({ op: 'remove', path: [...path, k] }));
@@ -162,14 +172,16 @@ export function applyParamOps(params: Json, ops: readonly ParamOp[]): Json {
             );
         const key = op.path.at(-1);
         if (Array.isArray(parent) && typeof key === 'number') {
-            if (op.op === 'set' && key < parent.length) parent[key] = op.value;
+            if (op.op === 'set' && key < parent.length) {
+                parent[key] = structuredClone(op.value);
+            }
             if (op.op === 'insert' && key <= parent.length) {
-                parent.splice(key, 0, op.value);
+                parent.splice(key, 0, structuredClone(op.value));
             }
             if (op.op === 'remove' && key < parent.length)
                 parent.splice(key, 1);
         } else if (isObject(parent) && typeof key === 'string') {
-            if (op.op === 'set') parent[key] = op.value;
+            if (op.op === 'set') parent[key] = structuredClone(op.value);
             if (op.op === 'remove') delete parent[key];
         }
     }

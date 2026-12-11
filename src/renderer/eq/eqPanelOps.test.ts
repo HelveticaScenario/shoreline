@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { contextOver } from '../inlinePanel/__tests__/panelHarness';
 import { stubFrames } from '../app/__tests__/stubFrames';
 import { eqOn, eqPanel as makePanel } from './__tests__/eqHarness';
+import { addLane } from './eqLaneOps';
 import { addSection, changeSection } from './eqPanelOps';
 import type { RawEqParams } from './eqPanelModel';
 import type { PanelRuntime } from './eqPanelRuntime';
@@ -65,6 +66,30 @@ describe('panel changes', () => {
                     value: panel.params.sections[1],
                 },
             ],
+        ]);
+    });
+
+    it('sends drags on a newly added band', () => {
+        const { ctx, sent } = contextOver<PanelRuntime>(null);
+        const panel = makePanel(oneBand());
+        addSection(ctx, panel, 500, 0);
+        sent.length = 0;
+        changeSection(ctx, panel, 1, { gainDb: 6 }, 'commit', false);
+        frames.next();
+        expect(sent).toEqual([
+            [{ op: 'set', path: ['sections', 1, 'gain'], value: 6 }],
+        ]);
+    });
+
+    it('sends drags after splitting into per-lane lists', () => {
+        const { ctx, sent } = contextOver<PanelRuntime>(null);
+        const panel = makePanel(oneBand());
+        addLane(ctx, panel);
+        sent.length = 0;
+        changeSection(ctx, panel, 0, { gainDb: 6 }, 'commit', false);
+        frames.next();
+        expect(sent).toEqual([
+            [{ op: 'set', path: ['sections', 1, 0, 'gain'], value: 6 }],
         ]);
     });
 });

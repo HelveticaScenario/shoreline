@@ -113,6 +113,7 @@ export abstract class InlinePanelHost<
 
     /** Flush every panel, stop polling, and drop every zone and anchor. */
     dispose(): void {
+        this.committing = null;
         this.settlePanels();
         this.livePoller.setActive(false);
         this.attachEditor(null);
@@ -160,21 +161,23 @@ export abstract class InlinePanelHost<
     ): Promise<void> {
         this.committing = setup;
         this.settlePanels();
-        let engineParams: Record<string, object>;
-        // The engine answers after every edit sent before the read, so read
-        // again until none was sent while waiting.
-        for (;;) {
-            const sent = this.editsSent;
-            engineParams = await this.hostDeps
-                .getModuleParams(setup.defs.map((def) => def.moduleId))
-                .catch(() => ({}) as Record<string, object>);
-            if (this.committing !== setup) {
-                disposeAnchors(setup);
-                return;
-            }
-            this.settlePanels();
-            if (this.editsSent === sent) {
-                break;
+        let engineParams: Record<string, object> = {};
+        if (setup.defs.length > 0) {
+            // The engine answers after every edit sent before the read, so read
+            // again until none was sent while waiting.
+            for (;;) {
+                const sent = this.editsSent;
+                engineParams = await this.hostDeps
+                    .getModuleParams(setup.defs.map((def) => def.moduleId))
+                    .catch(() => ({}) as Record<string, object>);
+                if (this.committing !== setup) {
+                    disposeAnchors(setup);
+                    return;
+                }
+                this.settlePanels();
+                if (this.editsSent === sent) {
+                    break;
+                }
             }
         }
         this.committing = null;
@@ -202,7 +205,7 @@ export abstract class InlinePanelHost<
             }
             const panel = prev ?? this.newPanel(def);
             reconcile(panel, def, index, params);
-            panel.engineParams = structuredClone(panel.params);
+            panel.engineParams = structuredClone(engine ?? panel.params);
             next.set(def.key, panel);
         });
         this.replacePanels(next, previous.values());

@@ -1480,12 +1480,10 @@ pub(crate) struct AudioState {
     /// build the editor JSON in `get_module_states`. Single lock for `&self`
     /// mutation; the audio thread never touches it. See [`ModuleStateMetaCache`].
     module_state_meta: Mutex<ModuleStateMetaCache>,
-    /// Each built patch not yet superseded, so a module rebuilt on its own
-    /// settles as the patch it lands in did and keeps that patch's wiring.
-    patch_settlements: Mutex<Vec<SettledPatch>>,
-    /// The edits no patch update reflects yet, by their module's id in the
-    /// first of `patch_settlements`. Locked after it.
-    param_edits: Mutex<crate::param_edits::ParamEdits>,
+    /// Each built patch not yet superseded and the edits no patch update
+    /// reflects yet, by their module's id in the first of `patches`. Main
+    /// thread only.
+    patch_edits: Mutex<PatchEditState>,
     /// The last successfully built editor-state JSON, served when a poll loses
     /// the `module_states` try_lock race with the audio thread — so contention
     /// reads as an unchanged poll, never as "all modules removed". Shared via
@@ -1532,12 +1530,21 @@ pub(crate) struct SettledPatch {
     pub(crate) update_id: u64,
     /// The patch applies at once rather than at a bar or a beat.
     pub(crate) immediate: bool,
+    /// A cancel was sent for this queued patch; no edit sent after targets it.
+    pub(crate) cancel_requested: bool,
     pub(crate) settlement: modular_core::patch::Settlement,
     /// Each module's type and params, by id: as the patch built them, then
     /// as each edit since left them.
     pub(crate) modules: HashMap<String, (String, serde_json::Value)>,
     /// The id renames the patch made from the one before it.
     pub(crate) remaps: Vec<ModuleIdRemap>,
+}
+
+/// Main-thread state shared by single-module edits and patch updates.
+#[derive(Default)]
+struct PatchEditState {
+    patches: Vec<SettledPatch>,
+    edits: crate::param_edits::ParamEdits,
 }
 
 impl AudioState {
@@ -1567,8 +1574,7 @@ impl AudioState {
             audio_budget_meter: Arc::new(AudioBudgetMeter::default()),
             module_states: Arc::new(Mutex::new(HashMap::new())),
             module_state_meta: Mutex::new(ModuleStateMetaCache::default()),
-            patch_settlements: Mutex::new(Vec::new()),
-            param_edits: Mutex::default(),
+            patch_edits: Mutex::default(),
             module_states_snapshot: Mutex::new(Arc::new(HashMap::new())),
             midi_manager,
             transport_meter: Arc::new(TransportMeter::default()),
@@ -1584,30 +1590,44 @@ impl AudioState {
     /// a rebuilt module after every update sent before it, so it lands in the
     /// newest update that applies at once, or else in the last applied one;
     /// one waiting for a bar or beat has not taken over yet. Stored edits
-    /// follow each patch that takes over to its ids.
-    fn prune_settlements(&self, patches: &mut Vec<SettledPatch>) -> bool {
+    /// follow the patch that took over to its ids.
+    fn prune_settlements(&self, state: &mut PatchEditState) -> bool {
         let applied = self.transport_meter.read_applied_update_id();
-        let lands_in = patches
+        let cancelled = self.transport_meter.read_cancelled_update_id();
+        if cancelled > 0 {
+            state.patches.retain(|patch| patch.update_id != cancelled);
+        }
+        let lands_in = state
+            .patches
             .iter()
             .rposition(|patch| patch.immediate || patch.update_id <= applied);
         if let Some(lands_in) = lands_in.filter(|&lands_in| lands_in > 0) {
-            let mut edits = self.param_edits.lock();
-            for patch in patches.drain(..lands_in).skip(1) {
-                edits.follow(&patch.remaps);
-            }
-            edits.follow(&patches[0].remaps);
+            state.patches.drain(..lands_in);
+            state.edits.follow(&state.patches[0].remaps);
         }
         lands_in.is_some()
     }
 
+    /// Mark any queued patch as having a cancel in flight, so no edit sent
+    /// from here on targets it.
+    pub(crate) fn mark_queued_cancel(&self) {
+        let mut state = self.patch_edits.lock();
+        if self.prune_settlements(&mut state) {
+            for patch in &mut state.patches[1..] {
+                patch.cancel_requested = true;
+            }
+        }
+    }
+
     /// Build module `id` on its own with `ops` applied, for each patch the
     /// edit belongs in: the one a module sent now lands in, whose ids `id` is
-    /// in, and the newest waiting for its bar or beat. Each starts from that
-    /// patch's params, keeps them as edited, and settles as that patch did; a
-    /// patch without a module of that type there, or with no place for any
-    /// of `ops`, takes nothing. Main thread.
-    pub(crate) fn rebuild_module(
+    /// in, and the newest non-cancelled patch waiting for its bar or beat.
+    /// Each starts from that patch's params, keeps them as edited, and settles
+    /// as that patch did; a patch without a module of that type there, or with
+    /// no place for any of `ops`, takes nothing. Main thread.
+    fn rebuild_module_in(
         &self,
+        state: &mut PatchEditState,
         id: &str,
         module_type: &str,
         ops: &[crate::param_edits::ParamOp],
@@ -1617,15 +1637,18 @@ impl AudioState {
         let constructor = constructors
             .get(module_type)
             .ok_or_else(|| format!("Unknown module type: {module_type}"))?;
-        let mut patches = self.patch_settlements.lock();
-        if !self.prune_settlements(&mut patches) {
+        if !self.prune_settlements(state) {
             return Ok(Vec::new());
         }
-        let last = patches.len() - 1;
-        let targets = if last == 0 { vec![0] } else { vec![0, last] };
+        let last = state.patches.len() - 1;
+        let targets = if last > 0 && !state.patches[last].cancel_requested {
+            vec![0, last]
+        } else {
+            vec![0]
+        };
         let mut rebuilt = Vec::with_capacity(targets.len());
         for index in targets {
-            let patch = &patches[index];
+            let patch = &state.patches[index];
             let target_id = if index == 0 {
                 Some(id)
             } else {
@@ -1643,12 +1666,30 @@ impl AudioState {
                 continue;
             };
             let mut deserialized =
-                crate::params_cache::deserialize_params(module_type, params.clone(), false)
-                    .map_err(|e| format!("Failed to deserialize params for {module_type}: {e}"))?;
-            let mode =
-                modular_core::prepare_rebuilt(&patch.settlement, target_id, &mut deserialized)?;
-            let module = constructor(target_id, sample_rate, deserialized, self.block_size, mode)
-                .map_err(|e| format!("Failed to create module {target_id}: {e}"))?;
+                match crate::params_cache::deserialize_params(module_type, params.clone(), false) {
+                    Ok(deserialized) => deserialized,
+                    Err(_) if index > 0 => continue,
+                    Err(e) => {
+                        return Err(format!(
+                            "Failed to deserialize params for {module_type}: {e}"
+                        ));
+                    }
+                };
+            let mode = match modular_core::prepare_rebuilt(
+                &patch.settlement,
+                target_id,
+                &mut deserialized,
+            ) {
+                Ok(mode) => mode,
+                Err(_) if index > 0 => continue,
+                Err(e) => return Err(e),
+            };
+            let module =
+                match constructor(target_id, sample_rate, deserialized, self.block_size, mode) {
+                    Ok(module) => module,
+                    Err(_) if index > 0 => continue,
+                    Err(e) => return Err(format!("Failed to create module {target_id}: {e}")),
+                };
             patch.settlement.settle_rebuilt(target_id, module.as_ref());
             rebuilt.push(RebuiltModule {
                 id: target_id.clone(),
@@ -1659,7 +1700,10 @@ impl AudioState {
         }
         // Kept only once every patch built, so a failed edit leaves none changed.
         for edited in &rebuilt {
-            if let Some(patch) = patches.iter_mut().find(|p| p.update_id == edited.update_id)
+            if let Some(patch) = state
+                .patches
+                .iter_mut()
+                .find(|p| p.update_id == edited.update_id)
                 && let Some((_, params)) = patch.modules.get_mut(&edited.id)
             {
                 *params = edited.params.clone();
@@ -1668,16 +1712,43 @@ impl AudioState {
         Ok(rebuilt)
     }
 
+    #[cfg(test)]
+    pub(crate) fn rebuild_module(
+        &self,
+        id: &str,
+        module_type: &str,
+        ops: &[crate::param_edits::ParamOp],
+        sample_rate: f32,
+    ) -> std::result::Result<Vec<RebuiltModule>, String> {
+        let mut state = self.patch_edits.lock();
+        self.rebuild_module_in(&mut state, id, module_type, ops, sample_rate)
+    }
+
+    /// Rebuild module `id` with `ops` applied and record the edit for any
+    /// patch update stamped before it. Main thread.
+    pub(crate) fn edit_module(
+        &self,
+        id: String,
+        module_type: String,
+        ops: Vec<crate::param_edits::ParamOp>,
+        sample_rate: f32,
+    ) -> std::result::Result<Vec<RebuiltModule>, String> {
+        let mut state = self.patch_edits.lock();
+        let rebuilt = self.rebuild_module_in(&mut state, &id, &module_type, &ops, sample_rate)?;
+        state.edits.record(id, module_type, ops);
+        Ok(rebuilt)
+    }
+
     /// The params of each of `ids` in the patch a module rebuilt now lands
     /// in, as edits have left them. Main thread.
     pub(crate) fn module_params(&self, ids: &[String]) -> HashMap<String, serde_json::Value> {
-        let mut patches = self.patch_settlements.lock();
-        if !self.prune_settlements(&mut patches) {
+        let mut state = self.patch_edits.lock();
+        if !self.prune_settlements(&mut state) {
             return HashMap::new();
         }
         ids.iter()
             .filter_map(|id| {
-                let (_, params) = patches[0].modules.get(id)?;
+                let (_, params) = state.patches[0].modules.get(id)?;
                 Some((id.clone(), params.clone()))
             })
             .collect()
@@ -1685,26 +1756,15 @@ impl AudioState {
 
     /// Stamp a patch update the user asks for now.
     pub(crate) fn begin_patch_update(&self) -> u64 {
-        self.param_edits.lock().begin_update()
-    }
-
-    /// Keep an edit made to module `id` of the patch a module rebuilt now
-    /// lands in, for patch updates stamped before it.
-    pub(crate) fn record_param_edit(
-        &self,
-        id: String,
-        module_type: String,
-        ops: Vec<crate::param_edits::ParamOp>,
-    ) {
-        self.param_edits.lock().record(id, module_type, ops);
+        self.patch_edits.lock().edits.begin_update()
     }
 
     /// Replay over `graph`, whose remaps start from the patch playing now,
     /// the edits stamped after `stamp`.
     pub(crate) fn apply_param_edits(&self, graph: &mut PatchGraph, stamp: u64) {
-        let mut patches = self.patch_settlements.lock();
-        self.prune_settlements(&mut patches);
-        self.param_edits.lock().apply_newer(graph, stamp);
+        let mut state = self.patch_edits.lock();
+        self.prune_settlements(&mut state);
+        state.edits.apply_newer(graph, stamp);
     }
 
     /// True if the audio callback has caught a panic and is now emitting silence.
@@ -2509,15 +2569,14 @@ impl AudioState {
         update
             .new_patch
             .store_bounds_for_taps(&mut settlement, scope_taps);
-        // Recorded before the update is sent, so a module rebuilt from here
-        // on settles as this patch did, and taken back if the send fails.
-        self.patch_settlements.lock().push(SettledPatch {
+        let settled = SettledPatch {
             update_id: update.update_id,
             immediate: matches!(trigger, QueuedTrigger::Immediate),
+            cancel_requested: false,
             settlement,
             modules: settled_modules,
             remaps,
-        });
+        };
         block_ids.sort();
         sample_ids.sort();
         println!(
@@ -2571,17 +2630,14 @@ impl AudioState {
         }
 
         // Send the update to audio thread
-        let sent = self.send_command(GraphCommand::QueuedPatchUpdate {
+        self.send_command(GraphCommand::QueuedPatchUpdate {
             update: Box::new(update),
             trigger,
-        });
-        let mut patches = self.patch_settlements.lock();
-        if sent.is_err() {
-            patches.pop();
-        } else {
-            self.prune_settlements(&mut patches);
-        }
-        Ok(sent?)
+        })?;
+        let mut state = self.patch_edits.lock();
+        state.patches.push(settled);
+        self.prune_settlements(&mut state);
+        Ok(())
     }
 
     pub(crate) fn handle_set_patch(&self, submission: PatchSubmission) -> Vec<ApplyPatchError> {
@@ -4394,6 +4450,12 @@ impl TransportMeter {
     #[inline]
     pub(crate) fn read_applied_update_id(&self) -> u64 {
         self.last_applied_update_id.load(Ordering::Relaxed)
+    }
+
+    /// Read the ID of the most recently cancelled queued patch update.
+    #[inline]
+    pub(crate) fn read_cancelled_update_id(&self) -> u64 {
+        self.last_cancelled_update_id.load(Ordering::Relaxed)
     }
 
     /// Write just the BPM (e.g. when Link tempo changes externally).
@@ -6803,8 +6865,8 @@ mod tests {
             [(1, reader(2.0, "hp")), (2, reader(2.0, "bp"))]
         );
         assert_eq!(state.module_params(&["y".into()])["y"], reader(2.0, "hp"));
-        let patches = state.patch_settlements.lock();
-        assert_eq!(patches[1].modules["y"].1, reader(2.0, "bp"));
+        let edit_state = state.patch_edits.lock();
+        assert_eq!(edit_state.patches[1].modules["y"].1, reader(2.0, "bp"));
     }
 
     #[test]
@@ -6951,14 +7013,189 @@ mod tests {
             { "op": "set", "path": ["value"], "value": 3.0 },
         ]))
         .unwrap();
-        state.rebuild_module("a", "$signal", &ops, 44_100.0).unwrap();
-        state.record_param_edit("a".into(), "$signal".into(), ops);
+        state
+            .edit_module("a".into(), "$signal".into(), ops, 44_100.0)
+            .unwrap();
         state.transport_meter.write_applied_update_id(2);
 
         let mut run = graph(vec![signal("a", 1.0), signal("c", 1.0)], vec![]);
         state.apply_param_edits(&mut run, stamp);
         let values: Vec<_> = run.modules.iter().map(|m| &m.params["value"]).collect();
         assert_eq!(values, [&serde_json::json!(1.0), &serde_json::json!(3.0)]);
+    }
+
+    #[test]
+    fn a_superseded_queued_patch_does_not_double_remap_stored_edits() {
+        let state = create_test_audio_state();
+        let signal = |id: &str, value: f64| {
+            module_spec(
+                id,
+                "$signal",
+                serde_json::json!({ "min": 0, "max": 5, "value": value }),
+            )
+        };
+        let graph = |modules, remaps| PatchGraph {
+            modules,
+            module_id_remaps: Some(remaps),
+            scopes: vec![],
+            vu_meters: vec![],
+        };
+        let submit = |graph, update_id, trigger| {
+            let errors = state.handle_set_patch(PatchSubmission {
+                graph,
+                sample_rate: 44_100.0,
+                trigger,
+                update_id,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+                reset_clock: false,
+            });
+            assert!(errors.is_empty());
+        };
+        submit(
+            graph(vec![signal("a", 1.0)], vec![]),
+            1,
+            QueuedTrigger::Immediate,
+        );
+        // Queued patch 2 renames `a` -> `c`, never applies.
+        submit(
+            graph(
+                vec![signal("c", 1.0)],
+                vec![ModuleIdRemap {
+                    from: "a".into(),
+                    to: "c".into(),
+                }],
+            ),
+            2,
+            QueuedTrigger::NextBar,
+        );
+        // A run compiling before the edit, then an edit to `a`.
+        let stamp = state.begin_patch_update();
+        let ops = crate::param_edits::ParamOp::parse_edit(serde_json::json!([
+            { "op": "set", "path": ["value"], "value": 4.0 },
+        ]))
+        .unwrap();
+        state
+            .edit_module("a".into(), "$signal".into(), ops, 44_100.0)
+            .unwrap();
+        // Immediate patch 3 supersedes queued patch 2, also reconciled against patch 1 (`a` -> `c`).
+        submit(
+            graph(
+                vec![signal("c", 1.0)],
+                vec![ModuleIdRemap {
+                    from: "a".into(),
+                    to: "c".into(),
+                }],
+            ),
+            3,
+            QueuedTrigger::Immediate,
+        );
+        let mut run = graph(vec![signal("c", 1.0)], vec![]);
+        state.apply_param_edits(&mut run, stamp);
+        assert_eq!(run.modules[0].params["value"], serde_json::json!(4.0));
+    }
+
+    #[test]
+    fn a_cancelled_queued_patch_is_not_rebuilt_and_is_pruned() {
+        let state = create_test_audio_state();
+        let signal = |id: &str, value: f64| {
+            module_spec(
+                id,
+                "$signal",
+                serde_json::json!({ "min": 0, "max": 5, "value": value }),
+            )
+        };
+        let submit = |modules, update_id, trigger| {
+            let errors = state.handle_set_patch(PatchSubmission {
+                graph: PatchGraph {
+                    modules,
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                },
+                sample_rate: 44_100.0,
+                trigger,
+                update_id,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+                reset_clock: false,
+            });
+            assert!(errors.is_empty());
+        };
+        submit(vec![signal("a", 1.0)], 1, QueuedTrigger::Immediate);
+        submit(vec![signal("a", 2.0)], 2, QueuedTrigger::NextBar);
+        state.mark_queued_cancel();
+        let ops = crate::param_edits::ParamOp::parse_edit(serde_json::json!([
+            { "op": "set", "path": ["value"], "value": 3.0 },
+        ]))
+        .unwrap();
+        let targets: Vec<u64> = state
+            .rebuild_module("a", "$signal", &ops, 44_100.0)
+            .unwrap()
+            .into_iter()
+            .map(|edited| edited.update_id)
+            .collect();
+        assert_eq!(targets, [1]);
+        state.transport_meter.write_cancelled_update_id(2);
+        let _ = state.module_params(&["a".into()]);
+        let ids: Vec<u64> = state
+            .patch_edits
+            .lock()
+            .patches
+            .iter()
+            .map(|p| p.update_id)
+            .collect();
+        assert_eq!(ids, [1]);
+    }
+
+    #[test]
+    fn a_queued_patch_validation_failure_does_not_block_the_playing_patch_edit() {
+        let state = create_test_audio_state();
+        let band = || serde_json::json!({ "freq": 1.0, "gain": 0.0, "type": "peak" });
+        let eq = |count: usize| {
+            module_spec(
+                "eq",
+                "$eq",
+                serde_json::json!({
+                    "input": 0.0,
+                    "sections": vec![band(); count],
+                }),
+            )
+        };
+        let submit = |count: usize, update_id: u64, trigger| {
+            let errors = state.handle_set_patch(PatchSubmission {
+                graph: PatchGraph {
+                    modules: vec![eq(count)],
+                    module_id_remaps: None,
+                    scopes: vec![],
+                    vu_meters: vec![],
+                },
+                sample_rate: 44_100.0,
+                trigger,
+                update_id,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+                reset_clock: false,
+            });
+            assert!(errors.is_empty());
+        };
+        submit(1, 1, QueuedTrigger::Immediate);
+        // Queued patch is already at MAX_EQ_SECTIONS (8).
+        submit(8, 2, QueuedTrigger::NextBar);
+        let ops = crate::param_edits::ParamOp::parse_edit(serde_json::json!([
+            { "op": "insert", "path": ["sections", 1], "value": band() },
+        ]))
+        .unwrap();
+        let targets: Vec<u64> = state
+            .rebuild_module("eq", "$eq", &ops, 44_100.0)
+            .unwrap()
+            .into_iter()
+            .map(|edited| edited.update_id)
+            .collect();
+        assert_eq!(targets, [1]);
     }
 
     #[test]
@@ -7066,9 +7303,10 @@ mod tests {
                 false,
             )
             .unwrap();
-            let mut patches = state.patch_settlements.lock();
-            assert!(state.prune_settlements(&mut patches));
-            modular_core::prepare_rebuilt(&patches[0].settlement, id, &mut deserialized).unwrap()
+            let mut edit_state = state.patch_edits.lock();
+            assert!(state.prune_settlements(&mut edit_state));
+            modular_core::prepare_rebuilt(&edit_state.patches[0].settlement, id, &mut deserialized)
+                .unwrap()
         };
         assert_eq!(mode("a"), modular_core::types::ProcessingMode::Sample);
         assert_eq!(mode("tail"), modular_core::types::ProcessingMode::Block);
@@ -7100,8 +7338,9 @@ mod tests {
         }
         submit(6, QueuedTrigger::NextBar);
         let ids: Vec<u64> = state
-            .patch_settlements
+            .patch_edits
             .lock()
+            .patches
             .iter()
             .map(|patch| patch.update_id)
             .collect();

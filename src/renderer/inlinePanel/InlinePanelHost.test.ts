@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { paramOps } from '../../shared/paramOps';
 import { blankPanel, type WritablePanel } from './codeWriter';
 import { InlinePanelHost } from './InlinePanelHost';
 import type { PanelSetup } from './panelSetup';
@@ -51,6 +52,10 @@ class TestHost extends InlinePanelHost<Panel> {
 
     panelValue(): number | undefined {
         return [...this.panels.values()][0]?.params.value;
+    }
+
+    firstPanel(): Panel | undefined {
+        return [...this.panels.values()][0];
     }
 
     protected onModuleStates(): void {}
@@ -120,5 +125,44 @@ describe('InlinePanelHost commit', () => {
         answers[1]({ m: { value: 2 } });
         await second;
         expect(host.panelValue()).toBe(2);
+    });
+
+    it('keeps raw engineParams when listKey is omitted so the first add sets the key', async () => {
+        const { answers, read } = reads();
+        const host = new TestHost(read);
+        const committed = host.commit(setupOf());
+        answers[0]({ m: { value: 1 } });
+        await committed;
+        const panel = host.firstPanel()!;
+        expect(panel.params.list).toEqual([]);
+        expect(panel.engineParams).toEqual({ value: 1 });
+        panel.params.list!.push({ gain: 3 });
+        expect(paramOps(panel.engineParams, panel.params)).toEqual([
+            { op: 'set', path: ['list'], value: [{ gain: 3 }] },
+        ]);
+    });
+
+    it('cancels an in-flight commit when disposed', async () => {
+        const { answers, read } = reads();
+        const host = new TestHost(read);
+        const setup = setupOf();
+        const pending = host.commit(setup);
+        host.dispose();
+        answers[0]({ m: { value: 5 } });
+        await pending;
+        expect(setup.decorations?.clear).toHaveBeenCalled();
+        expect(host.firstPanel()).toBeUndefined();
+    });
+
+    it('skips getModuleParams when the setup has no panels', async () => {
+        const { read } = reads();
+        const host = new TestHost(read);
+        const empty: PanelSetup<Panel> = {
+            ...setupOf(),
+            defs: [],
+            params: new Map(),
+        };
+        await host.commit(empty);
+        expect(read).not.toHaveBeenCalled();
     });
 });

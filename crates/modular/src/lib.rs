@@ -886,7 +886,9 @@ impl Synthesizer {
     #[napi]
     pub fn cancel_queued_update(&mut self) -> Result<()> {
         self.state.drain_garbage();
-        self.state.send_command(GraphCommand::CancelQueuedUpdate)
+        self.state.send_command(GraphCommand::CancelQueuedUpdate)?;
+        self.state.mark_queued_cancel();
+        Ok(())
     }
 
     #[napi]
@@ -1012,7 +1014,7 @@ impl Synthesizer {
     /// `set_module_param` edit. Take it when the update's source is captured
     /// and pass it to `update_patch`.
     #[napi]
-    pub fn begin_patch_update(&mut self) -> f64 {
+    pub fn begin_patch_update(&self) -> f64 {
         self.state.begin_patch_update() as f64
     }
 
@@ -1183,23 +1185,24 @@ impl Synthesizer {
     /// with `ops` applied, and swapped in on the audio thread with its state.
     #[napi]
     pub fn set_module_param(
-        &mut self,
+        &self,
         module_id: String,
         module_type: String,
         ops: serde_json::Value,
     ) -> Result<()> {
         let ops = param_edits::ParamOp::parse_edit(ops).map_err(napi::Error::from_reason)?;
+        if ops.is_empty() {
+            return Ok(());
+        }
         let rebuilt = self
             .state
-            .rebuild_module(
-                &module_id,
-                &module_type,
-                &ops,
+            .edit_module(
+                module_id,
+                module_type.clone(),
+                ops,
                 self.streams.sample_rate as f32,
             )
             .map_err(napi::Error::from_reason)?;
-        self.state
-            .record_param_edit(module_id, module_type.clone(), ops);
 
         // Reconcile editor state to the new params (no-op for stateless types).
         let state_builder = modular_core::dsp::get_module_state_builders()

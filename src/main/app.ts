@@ -1114,6 +1114,24 @@ function submitPatchUpdate(
         const staleAfterSend =
             applied !== transport.lastAppliedUpdateId && applied !== updateId;
         if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
+            // An immediate attempt already replayed edits stamped after `stamp`
+            // and moved stored edits to `patch`'s ids; carry those params into
+            // the retry so it does not double-remap them.
+            if (
+                !resetClock &&
+                trigger !== 'NextBar' &&
+                trigger !== 'NextBeat'
+            ) {
+                const edited = synth.getModuleParams(
+                    patch.modules.map((m) => m.id),
+                );
+                for (const m of patch.modules) {
+                    if (m.id in edited) {
+                        m.params = edited[m.id];
+                    }
+                }
+                stamp = synth.beginPatchUpdate();
+            }
             continue;
         }
         return { errors, moduleIdRemap, updateId, video: placedVideo };

@@ -10,7 +10,7 @@ const { electronAPI, editorNow } = vi.hoisted(() => ({
     electronAPI: {
         executeDSL: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
-        synthesizer: { stop: vi.fn() },
+        synthesizer: { getModuleParams: vi.fn(), stop: vi.fn() },
     },
 }));
 vi.mock('../../../electronAPI', () => ({ default: electronAPI }));
@@ -90,6 +90,7 @@ const transport = (applied: number, cancelled = 0) =>
 
 beforeEach(() => {
     vi.clearAllMocks();
+    electronAPI.synthesizer.getModuleParams.mockResolvedValue({});
     editorNow.current = null;
 });
 
@@ -202,4 +203,30 @@ test('Stop stops the engine and clears the running marker', async () => {
     expect(runner.runningBufferId).toBeNull();
     expect(runner.isClockRunning).toBe(false);
     expect(runner.patchUi.sourceId).toBeNull();
+});
+
+test('syncs slider values from the engine on commit without overwriting newer moves', async () => {
+    let answer!: (params: Record<string, object>) => void;
+    electronAPI.synthesizer.getModuleParams.mockImplementation(
+        () =>
+            new Promise((resolve) => {
+                answer = resolve;
+            }),
+    );
+    const runner = mountRunner();
+    electronAPI.executeDSL.mockResolvedValue(PLAYED);
+    await act(() => runner.submit());
+    expect(runner.patchUi.sliderDefs[0].value).toBe(2);
+    await act(async () => {
+        answer({ 'slider-1': { value: 4.5 } });
+    });
+    expect(runner.patchUi.sliderDefs[0].value).toBe(4.5);
+
+    // A move made while the engine read is in flight wins over the older read.
+    await act(() => runner.submit());
+    act(() => runner.setSliderValue('slider-1', 1.25));
+    await act(async () => {
+        answer({ 'slider-1': { value: 4.5 } });
+    });
+    expect(runner.patchUi.sliderDefs[0].value).toBe(1.25);
 });

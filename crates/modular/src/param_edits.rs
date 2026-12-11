@@ -49,6 +49,12 @@ impl ParamOp {
             {
                 return Err("A param edit cannot connect a cable; update the patch instead".into());
             }
+            if let ParamOp::Set { path, value } = op
+                && path.last() == Some(&PathKey::Key("module".into()))
+                && value.is_string()
+            {
+                return Err("A param edit cannot connect a cable; update the patch instead".into());
+            }
             if op.path().is_empty() {
                 return Err("A param edit needs a path".into());
             }
@@ -70,14 +76,25 @@ impl ParamOp {
         let Some((last, parent)) = self.path().split_last() else {
             return false;
         };
-        let Some(container) = parent.iter().try_fold(params, |value, key| match key {
-            PathKey::Index(index) => value.get_mut(*index),
-            PathKey::Key(key) => value.get_mut(key.as_str()),
+        let Some(container) = parent.iter().try_fold(params, |value, key| {
+            if is_reference(value) {
+                return None;
+            }
+            match key {
+                PathKey::Index(index) => value.get_mut(*index),
+                PathKey::Key(key) => value.get_mut(key.as_str()),
+            }
         }) else {
             return false;
         };
+        if is_reference(container) {
+            return false;
+        }
         match (self, container, last) {
             (ParamOp::Set { value, .. }, Value::Object(map), PathKey::Key(key)) => {
+                if key == "module" && value.is_string() {
+                    return false;
+                }
                 map.insert(key.clone(), value.clone());
                 true
             }
@@ -157,6 +174,9 @@ impl ParamEdits {
     /// Keep `ops`, made to module `module_id` of the patch a module rebuilt
     /// now lands in, until a patch update reflects them.
     pub(crate) fn record(&mut self, module_id: String, module_type: String, ops: Vec<ParamOp>) {
+        if ops.is_empty() {
+            return;
+        }
         self.stamp += 1;
         let edits = self.edits.entry(module_id).or_insert_with(|| ModuleEdits {
             module_type: module_type.clone(),
@@ -349,7 +369,40 @@ pub(crate) mod tests {
             )
             .is_err()
         );
+        assert!(
+            ParamOp::parse_edit(
+                json!([{ "op": "set", "path": ["input", "module"], "value": "x" }])
+            )
+            .is_err()
+        );
         assert!(ParamOp::parse_edit(json!([{ "op": "set", "path": [], "value": 1.0 }])).is_err());
+    }
+
+    #[test]
+    fn an_edit_cannot_step_into_a_cable() {
+        let mut params = json!({ "input": cable("osc") });
+        let before = params.clone();
+        let rewire = ops(json!([{ "op": "set", "path": ["input", "port"], "value": "lp" }]));
+        assert!(!rewire[0].apply(&mut params));
+        let remove = ops(json!([{ "op": "remove", "path": ["input", "port"] }]));
+        assert!(!remove[0].apply(&mut params));
+        assert_eq!(params, before);
+    }
+
+    #[test]
+    fn recording_an_empty_edit_leaves_stamp_and_edits_alone() {
+        let mut edits = ParamEdits::default();
+        let stamp = edits.begin_update();
+        edits.record("s".into(), "$signal".into(), set_value(0.7));
+        let before_stamp = edits.stamp;
+        edits.record("s".into(), "_smoothControl".into(), vec![]);
+        assert_eq!(edits.stamp, before_stamp);
+        let mut patch = graph(
+            vec![module("s", "$signal", json!({ "value": 0.2 }))],
+            vec![],
+        );
+        edits.apply_newer(&mut patch, stamp);
+        assert_eq!(params(&patch), [&json!({ "value": 0.7 })]);
     }
 
     #[test]
@@ -443,7 +496,10 @@ pub(crate) mod tests {
         }
         assert_eq!(edits.edits["m"].ops.len(), 2);
         let stamp = 0;
-        let mut patch = graph(vec![module("m", "$eq", json!({ "freq": 0.0, "gain": 0.0 }))], vec![]);
+        let mut patch = graph(
+            vec![module("m", "$eq", json!({ "freq": 0.0, "gain": 0.0 }))],
+            vec![],
+        );
         edits.apply_newer(&mut patch, stamp);
         assert_eq!(params(&patch), [&json!({ "freq": 99.0, "gain": 1.0 })]);
     }
