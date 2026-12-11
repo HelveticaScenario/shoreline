@@ -358,7 +358,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ### 5.4 Other views
 
-- **Roll [R]** (note mode; Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` move it by as many pitches as it shows.
+- **Roll [R]** (note mode; Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. Inside the length, empty white-key rows light at varibright 1 and C rows at 2, black-key rows stay dark, so the rows read as a keyboard. `−`/`+` move it by as many pitches as it shows.
 - **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5, for the selected `$grid` (note mode) or the selected lane (kit mode). Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
 
     | Page           | Bar rows (bottom → top)          | Default |

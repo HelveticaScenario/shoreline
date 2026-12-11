@@ -20,6 +20,12 @@ export type CellKind =
     | 'empty'
     /** A step past the lane's length that lengthening brings back. */
     | 'ghost'
+    /** Roll: a step inside the length that plays nothing on a white-key
+     *  row, and on a C row. Black-key rows stay dark. */
+    | 'whiteRow'
+    | 'cRow'
+    /** Roll: the playing step's cells that play nothing. */
+    | 'playhead'
     | 'onset'
     /** A step a tie holds. */
     | 'tail'
@@ -276,11 +282,11 @@ class ViewDraw {
                           : i === cursor
                             ? 'cursor'
                             : 'onset'
-                      : i < shown
-                        ? i === cursor
-                            ? 'empty'
-                            : 'off'
-                        : 'off';
+                      : i >= shown
+                        ? 'off'
+                        : i === cursor
+                          ? 'playhead'
+                          : pitchRow(midi);
                 this.set(x, r, {
                     kind,
                     velocity: step?.kind === 'played' ? step.velocity : 5,
@@ -393,19 +399,30 @@ function drawTabs(
 }
 
 /** The level a varibright grid lights `cell` at. */
+/** Roll's background for an empty step on the row of `midi`, so the rows
+ *  read as a keyboard on its side. */
+function pitchRow(midi: number): CellKind {
+    if (isBlackKey(midi)) return 'off';
+    return midi % 12 === 0 ? 'cRow' : 'whiteRow';
+}
+
 export function levelOf(cell: GridCell): number {
     switch (cell.kind) {
         case 'off':
             return 0;
+        case 'whiteRow':
+            return 1;
         // Dim, but clear of off: the steps a lane loops over show its length.
         case 'empty':
         case 'blackKey':
+        case 'cRow':
             return 2;
         case 'control':
         case 'ghost':
             return 3;
         case 'key':
         case 'tab':
+        case 'playhead':
             return 4;
         case 'tail':
             return 5;

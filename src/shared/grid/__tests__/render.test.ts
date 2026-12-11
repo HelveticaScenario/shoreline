@@ -110,6 +110,26 @@ describe('renderFrame', () => {
         expect(roll.at(9, barRows - 1).kind).toBe('off');
     });
 
+    test('roll’s empty steps light its rows as a keyboard on its side', () => {
+        const { at } = frame({
+            playing: [[{ loop: 0, step: 2 }]],
+            ui: { rollLow: 48, view: 'roll' },
+        });
+        const { barRows } = gridLayout(16, 8);
+        const row = (midi: number) => barRows - 1 - (midi - 48);
+        expect(at(1, row(48)).kind).toBe('cRow');
+        expect(at(1, row(49)).kind).toBe('off');
+        expect(at(1, row(50)).kind).toBe('whiteRow');
+        expect(at(2, row(49)).kind).toBe('playhead');
+        expect(at(10, row(48)).kind).toBe('off');
+        expect(levelOf({ kind: 'whiteRow' })).toBeLessThan(
+            levelOf({ kind: 'cRow' }),
+        );
+        expect(levelOf({ kind: 'cRow' })).toBeLessThan(
+            levelOf({ kind: 'playhead' }),
+        );
+    });
+
     test('the playhead lights the step it plays', () => {
         const { at } = frame({ playing: [[{ loop: 0, step: 3 }]] });
         expect(at(3, 0).kind).toBe('cursor');
