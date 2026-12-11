@@ -289,4 +289,114 @@ describe('the grid session', () => {
         session.gesture({ step: 1, type: 'toggle' });
         expect(calls.steps.at(-1)![1]).toBe('c3 e3');
     });
+    test('a param gesture sets a step’s setting, and null takes it off', () => {
+        const { calls, heard, session } = harness(
+            "a: $sine($grid('c3 - <e3 g3> -'))",
+        );
+        session.gesture({
+            param: 'velocity',
+            step: 0,
+            type: 'param',
+            value: 3,
+        });
+        session.gesture({ param: 'ratchet', step: 0, type: 'param', value: 2 });
+        session.gesture({
+            loop: 1,
+            param: 'chance',
+            step: 2,
+            type: 'param',
+            value: 0.5,
+        });
+        session.gesture({
+            param: 'velocity',
+            step: 0,
+            type: 'param',
+            value: null,
+        });
+        expect(calls.steps.map(([, text]) => text)).toEqual([
+            "c3'3 - <e3 g3> -",
+            "c3'3*2 - <e3 g3> -",
+            "c3'3*2 - <e3 g3?0.5> -",
+            'c3*2 - <e3 g3?0.5> -',
+        ]);
+        expect(heard()).toBe('c3*2 - <e3 g3?0.5> -');
+    });
+
+    test('a param gesture edits a kit lane’s hit', () => {
+        const { heard, session } = harness(
+            "const d = $grid('bd - - -,\\nsd sd - -', { mode: 'kit', stepsPerCycle: 4 })\nk: $sine(d.k.bd._gate)",
+        );
+        session.gesture({
+            lane: 1,
+            param: 'ratchet',
+            step: 1,
+            type: 'param',
+            value: 4,
+        });
+        expect(heard()).toBe('bd - - -,\nsd sd*4 - -');
+    });
+
+    test('a loops gesture makes a step play steps in turn, and plain again', () => {
+        const { calls, heard, session } = harness(
+            "a: $sine($grid('c3 - e3 -'))",
+        );
+        session.gesture({ count: 3, step: 2, type: 'loops' });
+        session.gesture({ loop: 1, step: 2, type: 'toggle' });
+        session.gesture({ count: 1, step: 2, type: 'loops' });
+        expect(calls.steps.map(([, text]) => text)).toEqual([
+            'c3 - <e3 e3 e3> -',
+            'c3 - <e3 - e3> -',
+            'c3 - e3 -',
+        ]);
+        expect(heard()).toBe('c3 - e3 -');
+    });
+
+    test('a param or loops gesture out of range changes nothing', () => {
+        const { calls, heard, session } = harness(
+            "a: $sine($grid('c3 - e3 -'))",
+        );
+        const refused: GridGesture[] = [
+            { param: 'velocity', step: 0, type: 'param', value: 0 },
+            { param: 'velocity', step: 0, type: 'param', value: 5.5 },
+            { param: 'velocity', step: 0, type: 'param', value: NaN },
+            { param: 'ratchet', step: 0, type: 'param', value: 5 },
+            { param: 'ratchet', step: 0, type: 'param', value: 1.5 },
+            { param: 'chance', step: 0, type: 'param', value: 1.5 },
+            { param: 'chance', step: 0, type: 'param', value: -0.5 },
+            { param: 'chance', step: 256, type: 'param', value: 0.5 },
+            { lane: 0, param: 'chance', step: 0, type: 'param', value: 0.5 },
+            {
+                loop: -1,
+                param: 'chance',
+                step: 0,
+                type: 'param',
+                value: 0.5,
+            },
+            { count: 0, step: 0, type: 'loops' },
+            { count: 9, step: 0, type: 'loops' },
+            { count: 2.5, step: 0, type: 'loops' },
+            { count: 2, step: -1, type: 'loops' },
+            { count: 2, lane: 1, step: 0, type: 'loops' },
+        ];
+        refused.forEach((g) => session.gesture(g));
+        expect(calls.steps).toEqual([]);
+        expect(heard()).toBe('c3 - e3 -');
+    });
+
+    test('a kit gesture out of the kit’s lanes changes nothing', () => {
+        const { calls, session } = harness(
+            "const d = $grid('bd - - -', { mode: 'kit', stepsPerCycle: 4 })\nk: $sine(d.k.bd._gate)",
+        );
+        session.gesture({ count: 2, lane: 8, step: 0, type: 'loops' });
+        session.gesture({
+            lane: -1,
+            param: 'velocity',
+            step: 0,
+            type: 'param',
+            value: 2,
+        });
+        expect(calls.steps).toEqual([]);
+        session.gesture({ count: 2, lane: 0, step: 0, type: 'loops' });
+        expect(calls.steps.at(-1)![1]).toBe('<bd bd> - - -');
+    });
 });
