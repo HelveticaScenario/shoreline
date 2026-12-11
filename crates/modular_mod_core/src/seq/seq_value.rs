@@ -1197,6 +1197,9 @@ mod tests {
         assert_eq!(degrees("c[maj7]"), [0.0, 4.0, 7.0, 11.0, 12.0, 16.0]);
         // A 9th chord spans past the octave, so it repeats every two octaves.
         assert_eq!(degrees("c[9]"), [0.0, 4.0, 7.0, 10.0, 14.0, 24.0]);
+        // A chord in a spec voices as the same symbol does after a colon.
+        assert_eq!(degrees("c[11]"), [0.0, 7.0, 10.0, 14.0, 17.0, 24.0]);
+        assert_eq!(degrees("c[m7b9]"), [0.0, 3.0, 7.0, 10.0, 13.0, 24.0]);
     }
 
     #[test]
