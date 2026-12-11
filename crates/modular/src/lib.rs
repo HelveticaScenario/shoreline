@@ -114,6 +114,14 @@ pub fn note_voltages(literal: String) -> Result<Vec<f64>> {
         .map_err(|e| napi::Error::from_reason(format!("\"{literal}\": {e}")))
 }
 
+/// The notes `midi` sound (60 is `c4`, any order, repeats ignored) named as
+/// mini-notation writes them: a note, a chord symbol with its voicing, or the
+/// notes joined by commas. `None` for no notes.
+#[napi]
+pub fn name_notes(midi: Vec<i32>) -> Option<String> {
+    modular_core::dsp::chord_naming::name_notes(&midi)
+}
+
 /// Whether this CPU has every x86 extension the addon was compiled to assume
 /// (`target-cpu` in `.cargo/config.toml`). Compiled code may use those
 /// instructions anywhere, so the app calls this only from a probe child

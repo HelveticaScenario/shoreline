@@ -453,7 +453,10 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
             return;
         case 'notes':
             if (steps instanceof NoteSteps) {
-                const chord = chordOf(gesture.notes, spellsFlats(steps.text));
+                const chord = chordOf(
+                    gesture.notes,
+                    spellsFlats(`${steps.text} ${gesture.notes.join(' ')}`),
+                );
                 steps.setNotes(
                     gesture.steps,
                     chord ? [chord] : gesture.notes,

@@ -505,6 +505,13 @@ export interface ModuleProfileSample {
 }
 
 /**
+ * The notes `midi` sound (60 is `c4`, any order, repeats ignored) named as
+ * mini-notation writes them: a note, a chord symbol with its voicing, or the
+ * notes joined by commas. `None` for no notes.
+ */
+export declare function nameNotes(midi: Array<number>): string | null
+
+/**
  * The V/Oct voltage of each note of a chord or scale signal literal like
  * `c3:M7` or `d(dorian)`, lowest first.
  */

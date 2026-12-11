@@ -133,16 +133,16 @@ describe('the grid session', () => {
         const gestures: GridGesture[] = [
             { note: 'e3', type: 'key' },
             { step: 2, type: 'toggle' },
-            { notes: ['c3', 'g3'], steps: [0], type: 'notes' },
+            { notes: ['c3', 'd3'], steps: [0], type: 'notes' },
             { from: 2, to: 3, type: 'tie' },
         ];
         gestures.forEach((g) => session.gesture(g));
         expect(calls.steps.map(([, text]) => text)).toEqual([
             '<c3 - e3 ->*16',
-            '<[c3,g3] - e3 ->*16',
-            '<[c3,g3] - e3 _>*16',
+            '<[c3,d3] - e3 ->*16',
+            '<[c3,d3] - e3 _>*16',
         ]);
-        expect(heard()).toBe('<[c3,g3] - e3 _>*16');
+        expect(heard()).toBe('<[c3,d3] - e3 _>*16');
         // An edit sets only the steps, never the lanes or the cables.
         const [id, type, ops] = calls.ops.at(-1)!;
         expect([id, type]).toEqual(['$grid-1', '$cycle']);
@@ -452,6 +452,19 @@ describe('the grid session’s chords and ghosts', () => {
             '<c3 c3:M^1 - ->*16',
             '<c3 c3:M^1 [c3,d3,f#3] ->*16',
         ]);
+    });
+
+    test('two notes a fifth apart are a power chord', () => {
+        const { calls, session } = harness(
+            "a: $sine($grid('<c3 - - ->*16', { lanes: 2 }))",
+        );
+        session.gesture({
+            loop: 0,
+            notes: ['eb3', 'bb3'],
+            steps: [0],
+            type: 'notes',
+        });
+        expect(texts(calls)).toEqual(['<eb3:5 - - ->*16']);
     });
 
     test('a chord step shows each of its notes', () => {
