@@ -22,9 +22,6 @@ jobs:
         outputs:
             release: ${{ steps.draft.outputs.release }}
             version: ${{ steps.draft.outputs.version }}
-            # The commit the draft targets, which every platform builds so the
-            # release's assets all come from its tag. Empty outside a release.
-            sha: ${{ steps.draft.outputs.sha }}
         steps:
             - name: Checkout code
               uses: actions/checkout@v7
@@ -47,21 +44,25 @@ jobs:
                       echo "release=false" >> "$GITHUB_OUTPUT"
                       ;;
                     true)
-                      # A draft left by an earlier run keeps the commit it was
-                      # created at, whatever has landed on master since.
+                      # A draft is built only by runs at the commit it targets,
+                      # so its assets and the workflow that built them all
+                      # match its tag.
                       TARGET=$(gh release view "v$VERSION" --json targetCommitish --jq .targetCommitish)
                       if ! [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]; then
                         echo "::error::Draft v$VERSION targets '$TARGET', not a commit SHA. Delete the draft so the next run recreates it at a commit."
                         exit 1
                       fi
-                      echo "sha=$TARGET" >> "$GITHUB_OUTPUT"
+                      if [ "$TARGET" != "$GITHUB_SHA" ]; then
+                        echo "::warning::Draft v$VERSION targets $TARGET, not this run's commit, so this run does not build it. Re-run the failed jobs of the run for $TARGET, or delete the draft to release v$VERSION from the next push to master."
+                        echo "release=false" >> "$GITHUB_OUTPUT"
+                        exit 0
+                      fi
                       echo "release=true" >> "$GITHUB_OUTPUT"
                       ;;
                     missing)
                       tail -n +2 "$NOTES" > "$RUNNER_TEMP/notes.md"
                       gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
                         --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-                      echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
                       echo "release=true" >> "$GITHUB_OUTPUT"
                       ;;
                   esac
@@ -80,11 +81,9 @@ jobs:
                 os: [macos-latest, macos-15-intel, ubuntu-latest, windows-latest]
 
         steps:
-            # Empty outside a release, which checks out the run's own commit.
             - name: Checkout code
               uses: actions/checkout@v7
               with:
-                  ref: ${{ needs.draft.outputs.sha }}
                   submodules: recursive
                   lfs: true
 
