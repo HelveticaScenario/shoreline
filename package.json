@@ -54,7 +54,7 @@
     },
     "license": "AGPL",
     "devDependencies": {
-        "@babel/core": "^7.29.0",
+        "@babel/core": "^8.1.5",
         "@electron-forge/cli": "^8.0.1",
         "@electron-forge/core": "^8.0.1",
         "@electron-forge/core-utils": "^8.0.1",
