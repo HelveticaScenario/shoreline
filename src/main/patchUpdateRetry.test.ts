@@ -1,0 +1,70 @@
+import type { PatchGraph } from '@modular/core';
+import { describe, expect, it, vi } from 'vitest';
+import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
+
+const patchOf = (): PatchGraph => ({
+    modules: [
+        { id: 'osc', moduleType: '$sine', params: { freq: 1 } },
+        { id: 'knob', moduleType: '$signal', params: { value: 0.2 } },
+    ],
+    scopes: [],
+    vuMeters: [],
+});
+
+const engineWith = (params: Record<string, unknown>, nextStamp: number) => ({
+    beginPatchUpdate: vi.fn(() => nextStamp),
+    getModuleParams: vi.fn((ids: string[]) =>
+        Object.fromEntries(
+            ids.filter((id) => id in params).map((id) => [id, params[id]]),
+        ),
+    ),
+});
+
+describe('isQueued', () => {
+    it('is true only for updates that wait for a bar or a beat', () => {
+        expect(isQueued('NextBar')).toBe(true);
+        expect(isQueued('NextBeat')).toBe(true);
+        expect(isQueued('Immediate')).toBe(false);
+        expect(isQueued(undefined)).toBe(false);
+    });
+});
+
+describe('waitsForBar', () => {
+    it.each([
+        ['NextBar', false, false, true],
+        ['NextBeat', false, false, true],
+        ['Immediate', false, true, false],
+        ['Immediate', true, true, true],
+        ['Immediate', true, false, false],
+        [undefined, true, false, false],
+    ] as const)(
+        'for trigger %s, buffer switch %s and Link %s is %s',
+        (trigger, resetClock, linkEnabled, expected) => {
+            expect(waitsForBar(trigger, resetClock, linkEnabled)).toBe(
+                expected,
+            );
+        },
+    );
+});
+
+describe('prepareRetry', () => {
+    it('retries an immediate update from the engine params with a fresh stamp', () => {
+        const patch = patchOf();
+        const engine = engineWith({ knob: { value: 0.9 } }, 7);
+        expect(prepareRetry(engine, patch, false, 3)).toBe(7);
+        expect(engine.getModuleParams).toHaveBeenCalledWith(['osc', 'knob']);
+        expect(patch.modules.map((m) => m.params)).toEqual([
+            { freq: 1 },
+            { value: 0.9 },
+        ]);
+    });
+
+    it('sends an update that waits for a bar again unchanged with its own stamp', () => {
+        const patch = patchOf();
+        const engine = engineWith({ knob: { value: 0.9 } }, 7);
+        expect(prepareRetry(engine, patch, true, 3)).toBe(3);
+        expect(engine.getModuleParams).not.toHaveBeenCalled();
+        expect(engine.beginPatchUpdate).not.toHaveBeenCalled();
+        expect(patch).toEqual(patchOf());
+    });
+});

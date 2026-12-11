@@ -6,7 +6,7 @@ import { eqOn, eqPanel as makePanel } from './__tests__/eqHarness';
 import { addLane } from './eqLaneOps';
 import { addSection, changeSection } from './eqPanelOps';
 import type { RawEqParams } from './eqPanelModel';
-import type { PanelRuntime } from './eqPanelRuntime';
+import { ghostsAfterCommit, type PanelRuntime } from './eqPanelRuntime';
 
 const oneBand = (): RawEqParams => ({
     input: 0,
@@ -91,5 +91,45 @@ describe('panel changes', () => {
         expect(sent).toEqual([
             [{ op: 'set', path: ['sections', 1, 0, 'gain'], value: 6 }],
         ]);
+    });
+});
+
+describe('a committed patch run', () => {
+    const SOURCE =
+        "bass: $eq($saw('c2'), { sections: [{ type: 'peak', freq: '1000hz', gain: 3 }] })\n";
+
+    it('keeps the ghost of a code-only change its audio lacks', () => {
+        const { ctx, panel } = eqOn(SOURCE, oneBand());
+        changeSection(ctx, panel, 0, { gainDb: 9 }, 'commit', true);
+        expect(
+            ghostsAfterCommit(panel.ghosts, panel.params, oneBand()),
+        ).toEqual(new Map([['0:0', { gainDb: 9 }]]));
+    });
+
+    it('drops the ghost of a code-only change its audio holds', () => {
+        const { ctx, panel } = eqOn(SOURCE, oneBand());
+        changeSection(ctx, panel, 0, { gainDb: 9 }, 'commit', true);
+        const applied: RawEqParams = {
+            input: 0,
+            sections: [{ freq: '1000hz', gain: 9, type: 'peak' }],
+        };
+        expect(ghostsAfterCommit(panel.ghosts, panel.params, applied)).toEqual(
+            new Map(),
+        );
+    });
+
+    it('drops every ghost when its sections change in number', () => {
+        const { ctx, panel } = eqOn(SOURCE, oneBand());
+        changeSection(ctx, panel, 0, { gainDb: 9 }, 'commit', true);
+        const added: RawEqParams = {
+            input: 0,
+            sections: [
+                { freq: '1000hz', gain: 3, type: 'peak' },
+                { freq: '200hz', gain: 0, type: 'peak' },
+            ],
+        };
+        expect(ghostsAfterCommit(panel.ghosts, panel.params, added)).toEqual(
+            new Map(),
+        );
     });
 });

@@ -10,16 +10,21 @@ use super::MAX_LIVE_KEYFRAMES;
 use modular_runtime::module_state::{ModuleLiveState, ModuleStateMeta};
 use modular_runtime::poly::PORT_MAX_LANES;
 
-/// Room for every lane and up to `MAX_LIVE_KEYFRAMES` keyframes per lane,
-/// allocated on the main thread, so the slot fits any params as keyframes are
-/// added or removed and the audio thread only overwrites it.
+/// Live keyframe values for the editor, with room for every lane and
+/// `MAX_LIVE_KEYFRAMES` keyframes per lane. It is allocated on the main
+/// thread, so adding or removing keyframes never reallocates it on the audio
+/// thread, which only overwrites it.
 pub(super) struct KeyframesLiveState {
-    /// Keyframes written since the last reset (at most `MAX_LIVE_KEYFRAMES`).
+    /// The most keyframes any lane wrote since the last reset; at most
+    /// `MAX_LIVE_KEYFRAMES`.
     keyframes: usize,
     playhead: Vec<f32>,
     value: Vec<f32>,
-    /// One fixed-capacity row per lane; only `..self.keyframes` is populated.
+    /// One fixed-size row per lane; the editor reads the first `keyframes`
+    /// values of each written lane.
     values: Vec<[f32; MAX_LIVE_KEYFRAMES]>,
+    /// Each keyframe's curve controls, laid out like `values`. A lane that
+    /// writes fewer curves than values reads zeros for the rest.
     curves: Vec<[[f32; 4]; MAX_LIVE_KEYFRAMES]>,
     /// Lanes written since the last reset.
     used: usize,
@@ -188,13 +193,13 @@ mod tests {
     }
 
     #[test]
-    fn slot_fits_added_keyframes_without_rebuilding() {
+    fn live_state_holds_keyframes_added_after_it_was_built() {
         let (mut live, meta) = keyframes_state_builder(&json!({ "keyframes": [0, 1] })).unwrap();
-        let slot = live
+        let state = live
             .as_any_mut()
             .downcast_mut::<KeyframesLiveState>()
             .unwrap();
-        slot.write_lane(
+        state.write_lane(
             0,
             0.0,
             0.0,

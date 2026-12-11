@@ -22,7 +22,8 @@ import type { AnchoredSetup, ZonedPanel } from './zoneHost';
 export interface WritablePanel extends ZonedPanel {
     def: PanelDef;
     params: object;
-    /** The params as the engine has them; each edit sends the difference. */
+    /** The panel's record of its module's params in the engine (null until
+     *  the panel is committed); each edit sends only what differs from it. */
     engineParams: object | null;
     notice: string | null;
     /** Values awaiting the next frame's write. */

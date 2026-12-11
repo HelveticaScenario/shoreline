@@ -24,6 +24,11 @@ export class MixerStore {
         outputs: [],
     };
     private readonly listeners = new Set<() => void>();
+    /** Counts the plain mute and solo clicks, which change the audio at once. */
+    private trackClicks = 0;
+    /** The value of `trackClicks` at each track's latest plain mute or solo
+     *  click, by key. */
+    private readonly lastTrackClick = new Map<string, number>();
 
     readonly subscribe = (listener: () => void): (() => void) => {
         this.listeners.add(listener);
@@ -48,26 +53,58 @@ export class MixerStore {
         this.set({ ...this.snapshot, outputs });
     }
 
-    /** Replace the output named `key` with `update` of it. */
+    /** Replace the output named `key` with `update` of it. Subscribers hear
+     *  of it only when `update` returns another object. */
     updateOutput(
         key: string,
         update: (output: VuMeterDef) => VuMeterDef,
     ): void {
-        this.setOutputs(
-            this.snapshot.outputs.map((o) => (o.key === key ? update(o) : o)),
-        );
+        let changed = false;
+        const outputs = this.snapshot.outputs.map((o) => {
+            if (o.key !== key) {
+                return o;
+            }
+            const next = update(o);
+            changed ||= next !== o;
+            return next;
+        });
+        if (changed) {
+            this.setOutputs(outputs);
+        }
     }
 
-    /** Show an applied patch's meters. The patch was compiled from the
-     *  source, so audio and code agree and every ghost drops. */
-    commit(outputs: VuMeterDef[]): void {
+    /** Record a plain mute or solo click on track `key`. */
+    markTrackClick(key: string): void {
+        this.lastTrackClick.set(key, ++this.trackClicks);
+    }
+
+    /** The number of plain mute and solo clicks so far, to pass to `commit`
+     *  as `clickMark`. */
+    get trackClickMark(): number {
+        return this.trackClicks;
+    }
+
+    /**
+     * Show an applied patch's meters. The patch was compiled from the source,
+     * so audio and code agree and every ghost drops. A track clicked after
+     * `clickMark` keeps the mute and solo it shows: the patch was compiled
+     * before the click, and the engine applies the click's gate edits again
+     * on top of it.
+     */
+    commit(outputs: VuMeterDef[], clickMark: number | null = null): void {
+        const clickedSince = (key: string) =>
+            clickMark !== null &&
+            (this.lastTrackClick.get(key) ?? 0) > clickMark;
         this.set({
             ...this.snapshot,
             ghosts:
                 this.snapshot.ghosts.size === 0
                     ? this.snapshot.ghosts
                     : new Map(),
-            outputs,
+            outputs: outputs.map((o) => {
+                const shown = clickedSince(o.key) ? this.output(o.key) : null;
+                return shown ? { ...o, mute: shown.mute, solo: shown.solo } : o;
+            }),
         });
     }
 

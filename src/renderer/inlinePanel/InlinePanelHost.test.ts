@@ -9,7 +9,8 @@ vi.mock('../app/editGesture', () => ({ gestureOn: () => null }));
 
 type Panel = WritablePanel & { params: { value: number; list?: unknown[] } };
 
-/** A host whose panels send `pending` as an edit when settled. */
+/** A host whose `edit` leaves an edit pending, which is sent (with no ops)
+ *  the next time the panels settle. */
 class TestHost extends InlinePanelHost<Panel> {
     pending: number | null = null;
 
@@ -45,7 +46,7 @@ class TestHost extends InlinePanelHost<Panel> {
         });
     }
 
-    /** An edit a panel makes, sent with the next settle. */
+    /** An edit a panel makes, sent the next time the panels settle. */
     edit(value: number): void {
         this.pending = value;
     }
@@ -73,19 +74,25 @@ class TestHost extends InlinePanelHost<Panel> {
     }
 }
 
-function setupOf(): PanelSetup<Panel> {
+/** The setup of a run with one panel, on module `moduleId`, whose ids
+ *  `moduleIdRemap` renames from the run before. */
+function setupOf(
+    moduleId = 'm',
+    moduleIdRemap: Record<string, string> = {},
+): PanelSetup<Panel> {
     return {
         decorations: {
             clear: vi.fn(),
         } as unknown as PanelSetup<Panel>['decorations'],
-        defs: [{ key: 'm', moduleId: 'm' }],
+        defs: [{ key: moduleId, moduleId }],
         model: null,
-        moduleIdRemap: {},
-        params: new Map([['m', { value: 0 }]]),
+        moduleIdRemap,
+        params: new Map([[moduleId, { value: 0 }]]),
     };
 }
 
-/** A read the test answers by hand. */
+/** A `getModuleParams` stub whose calls the test answers by hand, in call
+ *  order. */
 function reads() {
     const answers: ((params: Record<string, object>) => void)[] = [];
     const read = vi.fn(
@@ -98,7 +105,7 @@ function reads() {
 }
 
 describe('InlinePanelHost commit', () => {
-    it('reads the engine again when a panel sent an edit during the read', async () => {
+    it('reads the engine params again when a panel sent an edit while waiting for them', async () => {
         const { answers, read } = reads();
         const host = new TestHost(read);
         const first = host.commit(setupOf());
@@ -127,7 +134,7 @@ describe('InlinePanelHost commit', () => {
         expect(host.panelValue()).toBe(2);
     });
 
-    it('keeps raw engineParams when listKey is omitted so the first add sets the key', async () => {
+    it('records the engine params without the list they lack, so the first added item sets the whole list', async () => {
         const { answers, read } = reads();
         const host = new TestHost(read);
         const committed = host.commit(setupOf());
@@ -140,6 +147,23 @@ describe('InlinePanelHost commit', () => {
         expect(paramOps(panel.engineParams, panel.params)).toEqual([
             { op: 'set', path: ['list'], value: [{ gain: 3 }] },
         ]);
+    });
+
+    it('keeps a panel on its module through the renames of a superseded commit', async () => {
+        const { answers, read } = reads();
+        const host = new TestHost(read);
+        const first = host.commit(setupOf('m'));
+        answers[0]({ m: { value: 1 } });
+        await first;
+        const panel = host.firstPanel()!;
+        const renamed = host.commit(setupOf('n', { m: 'n' }));
+        const newer = host.commit(setupOf('n'));
+        answers[1]({ n: { value: 2 } });
+        await renamed;
+        answers[2]({ n: { value: 3 } });
+        await newer;
+        expect(host.firstPanel()).toBe(panel);
+        expect(host.panelValue()).toBe(3);
     });
 
     it('cancels an in-flight commit when disposed', async () => {

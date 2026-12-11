@@ -66,14 +66,16 @@ export declare class Synthesizer {
    */
   setModuleProfilingSampleRate(rate: number): void
   /**
-   * Stamp a patch update the user asks for, in order with every
-   * `set_module_param` edit. Take it when the update's source is captured
-   * and pass it to `update_patch`.
+   * Take a stamp for a patch update from the same counter
+   * `set_module_param` edits use. Take it when the update's source is read,
+   * and pass it to `update_patch`, which applies every edit made after it
+   * over the patch.
    */
   beginPatchUpdate(): number
   /**
-   * `stamp` is the update's `begin_patch_update` stamp: each module edited
-   * after it takes the edit's values over the patch's own.
+   * `stamp` comes from `begin_patch_update`: every `set_module_param` edit
+   * made after it is applied on top of `patch`'s params, except where the
+   * edited params are no longer valid for the patch.
    */
   updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number): PatchUpdateResult
   /**
@@ -111,9 +113,11 @@ export declare class Synthesizer {
   /**
    * Edit one module's params without a patch update: `ops` is a list of
    * `{ op: 'set' | 'insert' | 'remove', path, value }` operations (see
-   * `ParamOp`), which never carry a cable. The module is rebuilt on the
-   * main thread for each patch the edit lands in, from that patch's params
-   * with `ops` applied, and swapped in on the audio thread with its state.
+   * `ParamOp`). An edit can never add or retarget a cable, but removing a
+   * list item or object key can drop one. The module is rebuilt on the main
+   * thread from the params of each patch the edit reaches, with `ops`
+   * applied, and swapped in on the audio thread, keeping the old module's
+   * running state.
    */
   setModuleParam(moduleId: string, moduleType: string, ops: any): void
   /**

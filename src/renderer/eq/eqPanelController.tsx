@@ -30,6 +30,7 @@ import {
     type LiveValues,
     type PanelRuntime,
     emptyEqPanel,
+    ghostsAfterCommit,
     mergeLive,
     paramsAreModulated,
     shownLists,
@@ -80,7 +81,7 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
             Object.assign(panel, {
                 lane,
                 def,
-                ghosts: new Map(),
+                ghosts: ghostsAfterCommit(panel.ghosts, panel.params, params),
                 index,
                 notice: null,
                 params,

@@ -110,6 +110,7 @@ import type { CompileResult } from '@shoreline/lang';
 import { executePatchScript } from './dsl/executor';
 import { patchRefusal } from './dsl/patchRefusal';
 import { PatchRuns } from './dsl/patchRuns';
+import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
 import { editedValue, setValue } from '../shared/paramOps';
 import { buildDeclarations } from './dsl/typescriptLibGen';
 import { LspSupervisor } from './languageService/supervisor';
@@ -1110,28 +1111,13 @@ function submitPatchUpdate(
         // Another update applied while this one was sent: it, not the
         // baseline used above, is what this update replaces. This update's
         // own application does not count.
-        const applied = synth.getTransportState().lastAppliedUpdateId;
+        const after = synth.getTransportState();
+        const applied = after.lastAppliedUpdateId;
         const staleAfterSend =
             applied !== transport.lastAppliedUpdateId && applied !== updateId;
         if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
-            // An immediate attempt already replayed edits stamped after `stamp`
-            // and moved stored edits to `patch`'s ids; carry those params into
-            // the retry so it does not double-remap them.
-            if (
-                !resetClock &&
-                trigger !== 'NextBar' &&
-                trigger !== 'NextBeat'
-            ) {
-                const edited = synth.getModuleParams(
-                    patch.modules.map((m) => m.id),
-                );
-                for (const m of patch.modules) {
-                    if (m.id in edited) {
-                        m.params = edited[m.id];
-                    }
-                }
-                stamp = synth.beginPatchUpdate();
-            }
+            const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
+            stamp = prepareRetry(synth, patch, waiting, stamp);
             continue;
         }
         return { errors, moduleIdRemap, updateId, video: placedVideo };
@@ -1162,8 +1148,9 @@ const syxVoiceNames = createSyxVoiceNames(
 const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
 /**
- * Runs a compiled patch and gives it to the engine. `stamp` is the engine's
- * patch update stamp, taken when the run's source was captured.
+ * Runs a compiled patch and gives it to the engine. `stamp` is what
+ * `beginPatchUpdate` returned when the patch's source was captured; it orders
+ * this update against control edits.
  */
 function runPatch(
     { source, sourceId, trigger, uri, version }: DslExecuteRequest,
@@ -1230,11 +1217,13 @@ function runPatch(
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
     const { source, trigger, uri } = request;
-    // Control edits stamped after this, while the patch compiles, outlive it.
+    // Taken before compiling: the engine applies every control edit made after
+    // this point over the compiled patch, so a control moved while the patch
+    // compiles keeps its new value.
     const stamp = synth.beginPatchUpdate();
     try {
         const result = await patchRuns.run(
-            trigger === 'NextBar' || trigger === 'NextBeat',
+            isQueued(trigger),
             (signal) =>
                 lspSupervisor.compileForRuntime({ source, uri }, signal),
             (compile) => runPatch(request, stamp, compile),
@@ -1386,8 +1375,9 @@ registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
 registerIPCHandler('SYNTH_IS_STOPPED', () => synth.isStopped());
 
 registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
-    // A run waiting to compile keeps this edit in the engine on its own, but
-    // its shader reads the control as its source had it.
+    // The engine applies this edit again over a patch that is still
+    // compiling. Only the video shader, which is built from that patch's
+    // source, needs the value set again once that patch starts playing.
     synth.setModuleParam(moduleId, moduleType, ops);
     const value = editedValue(ops);
     if (value !== undefined) {

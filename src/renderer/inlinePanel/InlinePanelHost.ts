@@ -27,7 +27,8 @@ import { type ZoneStyle, removeZone, sizeZones, syncZones } from './zoneHost';
 export interface InlinePanelHostDeps {
     setModuleParam: SetModuleParam;
     getModuleStates: () => Promise<Record<string, unknown>>;
-    /** The engine's params of the given modules, edits included. */
+    /** The params the engine holds for the given modules, with every
+     *  single-module edit applied. */
     getModuleParams: (moduleIds: string[]) => Promise<Record<string, object>>;
 }
 
@@ -46,7 +47,12 @@ export abstract class InlinePanelHost<
     protected readonly panels = new Map<string, P>();
     /** The setup a commit is fetching the engine's params for. */
     private committing: PanelSetup<P> | null = null;
-    /** Counts every edit sent, so a commit can tell its read missed one. */
+    /** Setups whose commits a newer commit superseded since `panels` was
+     *  committed, oldest first. Each one's module id renames are relative to
+     *  the one before, so a panel follows its module through all of them. */
+    private superseded: PanelSetup<P>[] = [];
+    /** The number of edits sent so far, so a commit can tell that an edit
+     *  was sent while it waited for the engine's params. */
     private editsSent = 0;
     private editorSubs: { dispose(): void }[] = [];
     private readonly livePoller: LivePoller;
@@ -114,6 +120,7 @@ export abstract class InlinePanelHost<
     /** Flush every panel, stop polling, and drop every zone and anchor. */
     dispose(): void {
         this.committing = null;
+        this.superseded = [];
         this.settlePanels();
         this.livePoller.setActive(false);
         this.attachEditor(null);
@@ -145,10 +152,11 @@ export abstract class InlinePanelHost<
 
     /**
      * Make `setup` the live panel set (its patch run has applied). Each def's
-     * panel carries over from the previous run's panel for the same engine
+     * panel carries over from the committed panel of the same engine
      * instance, or is new, and `reconcile` fits it to its module's params as
-     * the engine has them: the run's, with every edit made since it was
-     * submitted. A newer commit started meanwhile supersedes this one.
+     * the engine holds them: the run's params with every edit made since the
+     * run was submitted applied on top. A commit started before this one
+     * finishes reading those params supersedes it.
      */
     protected async commitPanels(
         setup: PanelSetup<P>,
@@ -159,12 +167,16 @@ export abstract class InlinePanelHost<
             params: P['params'],
         ) => void,
     ): Promise<void> {
+        if (this.committing) {
+            this.superseded.push(this.committing);
+        }
         this.committing = setup;
         this.settlePanels();
         let engineParams: Record<string, object> = {};
         if (setup.defs.length > 0) {
-            // The engine answers after every edit sent before the read, so read
-            // again until none was sent while waiting.
+            // Pending panel edits are sent first, so the read includes them.
+            // The engine answers after every edit sent before the read, so a
+            // panel edit sent while waiting means reading again.
             for (;;) {
                 const sent = this.editsSent;
                 engineParams = await this.hostDeps
@@ -181,6 +193,8 @@ export abstract class InlinePanelHost<
             }
         }
         this.committing = null;
+        const renames = [setup, ...this.superseded.reverse()];
+        this.superseded = [];
         if (this.setup && this.setup !== setup) {
             disposeAnchors(this.setup);
         }
@@ -198,7 +212,11 @@ export abstract class InlinePanelHost<
             if (!params) {
                 return;
             }
-            const prevId = previousModuleId(setup, def.moduleId);
+            const prevId = renames.reduce<string | null>(
+                (id, renamed) =>
+                    id === null ? null : previousModuleId(renamed, id),
+                def.moduleId,
+            );
             const prev = prevId === null ? undefined : previous.get(prevId);
             if (prevId !== null) {
                 previous.delete(prevId);

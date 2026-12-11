@@ -23,6 +23,7 @@ mod output_choice;
 mod panic_log;
 mod param_edits;
 mod params_cache;
+mod patch_edits;
 mod recording;
 mod scope_buffer;
 mod scope_swap;
@@ -1010,16 +1011,18 @@ impl Synthesizer {
         self.state.set_module_profiling_sample_rate(rate);
     }
 
-    /// Stamp a patch update the user asks for, in order with every
-    /// `set_module_param` edit. Take it when the update's source is captured
-    /// and pass it to `update_patch`.
+    /// Take a stamp for a patch update from the same counter
+    /// `set_module_param` edits use. Take it when the update's source is read,
+    /// and pass it to `update_patch`, which applies every edit made after it
+    /// over the patch.
     #[napi]
     pub fn begin_patch_update(&self) -> f64 {
         self.state.begin_patch_update() as f64
     }
 
-    /// `stamp` is the update's `begin_patch_update` stamp: each module edited
-    /// after it takes the edit's values over the patch's own.
+    /// `stamp` comes from `begin_patch_update`: every `set_module_param` edit
+    /// made after it is applied on top of `patch`'s params, except where the
+    /// edited params are no longer valid for the patch.
     #[napi]
     pub fn update_patch(
         &mut self,
@@ -1180,9 +1183,11 @@ impl Synthesizer {
 
     /// Edit one module's params without a patch update: `ops` is a list of
     /// `{ op: 'set' | 'insert' | 'remove', path, value }` operations (see
-    /// `ParamOp`), which never carry a cable. The module is rebuilt on the
-    /// main thread for each patch the edit lands in, from that patch's params
-    /// with `ops` applied, and swapped in on the audio thread with its state.
+    /// `ParamOp`). An edit can never add or retarget a cable, but removing a
+    /// list item or object key can drop one. The module is rebuilt on the main
+    /// thread from the params of each patch the edit reaches, with `ops`
+    /// applied, and swapped in on the audio thread, keeping the old module's
+    /// running state.
     #[napi]
     pub fn set_module_param(
         &self,

@@ -1,10 +1,12 @@
-/**
- * Edits to one module's params that the engine applies without a patch
- * update (`setModuleParam`). A path steps through object keys and list
- * indices. An edit never carries a module reference, so a cable changes only
- * with a patch update, and everything an edit does not name stays as the
- * patch the engine applies it to has it.
+/*
+ * Edits to one module's params that the engine applies without a patch update
+ * (`setModuleParam`). An edit can never add or retarget a cable, but removing
+ * a list item or object key can drop one (removing an EQ band drops the cables
+ * it holds). Params the edit does not touch keep the values the engine's patch
+ * has.
  */
+
+/** A path through a module's params: object keys and list indices. */
 export type ParamPath = readonly (string | number)[];
 
 export type ParamOp =
@@ -12,10 +14,10 @@ export type ParamOp =
     | { op: 'set'; path: ParamPath; value: unknown }
     /** Put `value` into a list before the item at `path`'s last index. */
     | { op: 'insert'; path: ParamPath; value: unknown }
-    /** Take the list item or object key at `path` out. */
+    /** Remove the list item or object key at `path`. */
     | { op: 'remove'; path: ParamPath };
 
-/** A control's edit: its `value` param. */
+/** The edit that sets a control module's `value` param. */
 export const setValue = (value: number): ParamOp[] => [
     { op: 'set', path: ['value'], value },
 ];
@@ -92,13 +94,13 @@ function listOps(
     ) {
         return [{ op: 'remove', path: [...path, i] }];
     }
-    if (path.length > 0 && !hasReference(after)) {
-        return replaced(after, path);
-    }
-    // Item by item, then the tail: added items up to the first that would
-    // carry a cable, or dropped items from the end. A 1D <-> 2D reshape
-    // carrying cables (e.g. splitting or collapsing EQ lanes) waits for a
-    // patch update.
+    const whole = replaced(after, path);
+    if (whole.length > 0) return whole;
+    // The list holds cables, so it cannot be set whole. Edit the items both
+    // lists share in place, then insert new items until one holds a cable, or
+    // remove surplus items from the end. A switch between a flat list and a
+    // list of lists (EQ lanes split or merged) sends nothing; only a patch
+    // update can apply it.
     const shared = Math.min(before.length, after.length);
     if (shared > 0 && Array.isArray(before[0]) !== Array.isArray(after[0])) {
         return [];
@@ -116,16 +118,17 @@ function listOps(
 }
 
 function replaced(after: Json, path: ParamPath): ParamOp[] {
-    // A change that would carry a cable waits for a patch update.
+    // A value holding a cable is left out; only a patch update can connect one.
     if (path.length === 0 || hasReference(after)) return [];
     return [{ op: 'set', path, value: after }];
 }
 
 /**
- * The edit that turns params `before` into `after`: a `set` of each value
- * that changed, and an `insert` or `remove` of each item a list gained or
- * lost. Module references never change, so a change that would carry one is
- * left out, and `applyParamOps` gives what the edit leaves.
+ * The edit that turns params `before` into `after`: a `set` of each changed
+ * value or added key, an `insert` or `remove` of each list item gained or
+ * lost, and a `remove` of each dropped key. Changes that would add or
+ * retarget a cable are left out, so `applyParamOps(before, ops)` can differ
+ * from `after`.
  */
 export function paramOps(
     before: Json,
@@ -147,9 +150,7 @@ export function paramOps(
             .map((k) => ({ op: 'remove', path: [...path, k] }));
         return [
             ...Object.entries(after).flatMap(([k, v]) =>
-                k in before
-                    ? paramOps(before[k], v, [...path, k])
-                    : replaced(v, [...path, k]),
+                paramOps(before[k], v, [...path, k]),
             ),
             ...removed,
         ];
@@ -157,7 +158,7 @@ export function paramOps(
     return replaced(after, path);
 }
 
-/** `params` with `ops` applied as the engine applies them, skipping any op with no place in them. */
+/** `params` with `ops` applied, skipping each op whose path is not in them. */
 export function applyParamOps(params: Json, ops: readonly ParamOp[]): Json {
     const root = structuredClone(params);
     for (const op of ops) {

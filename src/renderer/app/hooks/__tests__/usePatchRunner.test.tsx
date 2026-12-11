@@ -14,14 +14,17 @@ const { electronAPI, editorNow } = vi.hoisted(() => ({
     },
 }));
 vi.mock('../../../electronAPI', () => ({ default: electronAPI }));
+// The mixer writes no code here, so the editor stays out.
+vi.mock('../../editGesture', () => ({ gestureOn: () => null }));
 vi.mock('../../../keybindings/dispatch', () => ({
     getActiveEditor: () => editorNow.current,
 }));
 
 import type { DSLExecuteResult } from '../../../../shared/ipcTypes';
+import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../../../eq/eqPanelController';
 import type { KeyframesPanelController } from '../../../keyframes/keyframesPanelController';
-import type { MixerController } from '../../../mixer/MixerController';
+import { MixerController } from '../../../mixer/MixerController';
 import { usePatchRunner } from '../usePatchRunner';
 
 const PATCH = 'file:///song.sl';
@@ -50,9 +53,13 @@ const errors = {
 };
 const panel = { commit: vi.fn(), stage: () => [] };
 
+/** The mixer of the runner `mountRunner` last mounted. */
+let mixer: MixerController;
+
 /** A mounted runner, whose fields follow each render. */
 function mountRunner() {
     const runner = {} as ReturnType<typeof usePatchRunner>;
+    mixer = new MixerController({ setModuleParam: () => Promise.resolve() });
     function Runner() {
         Object.assign(
             runner,
@@ -65,7 +72,7 @@ function mountRunner() {
                 getCode: () => 'kick: $saw(1)',
                 keyframesController:
                     panel as unknown as KeyframesPanelController,
-                mixer: panel as unknown as MixerController,
+                mixer,
             }),
         );
         return null;
@@ -222,11 +229,67 @@ test('syncs slider values from the engine on commit without overwriting newer mo
     });
     expect(runner.patchUi.sliderDefs[0].value).toBe(4.5);
 
-    // A move made while the engine read is in flight wins over the older read.
+    // A slider moved before `getModuleParams` answers keeps its value.
     await act(() => runner.submit());
     act(() => runner.setSliderValue('slider-1', 1.25));
     await act(async () => {
         answer({ 'slider-1': { value: 4.5 } });
     });
     expect(runner.patchUi.sliderDefs[0].value).toBe(1.25);
+});
+
+/** A track's meter whose gain, pan and mute modules are named after it. */
+const track = (key: string): VuMeterDef => ({
+    baseChannel: 0,
+    channels: 2,
+    gain: { locked: false, moduleId: `gain-${key}`, value: 5 },
+    key,
+    label: null,
+    moduleId: `tap-${key}`,
+    mute: false,
+    muteModuleId: `mute-${key}`,
+    pan: { locked: false, moduleId: `pan-${key}`, value: 0 },
+    portName: 'output',
+    solo: false,
+});
+
+/** A run that played, showing tracks `lead` and `bass`. */
+const MIXED = {
+    appliedPatch: { vuMeters: [track('lead'), track('bass')] },
+    success: true,
+} as unknown as DSLExecuteResult;
+
+test('shows the engine values of mixer dials on commit, and no mute from a closed gate', async () => {
+    electronAPI.synthesizer.getModuleParams.mockResolvedValue({
+        'gain-lead': { value: 3 },
+        'mute-bass': { value: 0 },
+    });
+    const runner = mountRunner();
+    electronAPI.executeDSL.mockResolvedValue(MIXED);
+    await act(() => runner.submit());
+    expect(mixer.store.output('lead')?.gain.value).toBe(3);
+    expect(mixer.store.output('bass')?.mute).toBe(false);
+});
+
+test('shows a solo clicked while the patch compiled once it plays', async () => {
+    let played!: (result: DSLExecuteResult) => void;
+    electronAPI.executeDSL.mockImplementation(
+        () =>
+            new Promise((resolve) => {
+                played = resolve;
+            }),
+    );
+    // The engine applies the solo's gate edit on top of the patch, so lead's
+    // gate reads closed.
+    electronAPI.synthesizer.getModuleParams.mockResolvedValue({
+        'mute-lead': { value: 0 },
+    });
+    const runner = mountRunner();
+    mixer.commit([track('lead'), track('bass')], null, null);
+    const submitted = act(() => runner.submit());
+    mixer.tracks.toggle('bass', 'solo', false);
+    played(MIXED);
+    await submitted;
+    expect(mixer.store.output('bass')?.solo).toBe(true);
+    expect(mixer.store.output('lead')?.mute).toBe(false);
 });

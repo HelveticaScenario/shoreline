@@ -100,3 +100,30 @@ describe('a code-only click', () => {
         expect(mixer.store.ghost('bass')).toEqual({ solo: true });
     });
 });
+
+describe('a patch run that applies', () => {
+    test('keeps the mute and solo of tracks clicked after it started', () => {
+        const { mixer } = mixerOn(SOURCE, tracks());
+        const clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('bass', 'solo', false);
+        // The run compiled the source from before the click.
+        mixer.commit(tracks(), null, null, clickMark);
+        expect(mixer.store.output('bass')).toMatchObject({
+            mute: false,
+            solo: true,
+        });
+        expect(mixer.store.output('lead')).toMatchObject({
+            mute: false,
+            solo: false,
+        });
+    });
+
+    test('shows its own mute and solo for tracks clicked before it started', () => {
+        const { mixer } = mixerOn(SOURCE, tracks());
+        mixer.tracks.toggle('lead', 'mute', false);
+        const clickMark = mixer.store.trackClickMark;
+        // The run's source has lead unmuted, as after a hand edit.
+        mixer.commit(tracks(), null, null, clickMark);
+        expect(mixer.store.output('lead')?.mute).toBe(false);
+    });
+});

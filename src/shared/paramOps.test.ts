@@ -77,7 +77,7 @@ describe('paramOps', () => {
         ]);
     });
 
-    it('keeps the cables of a list several items grew by, sending what it can', () => {
+    it('inserts new items into a list holding cables up to the first new item that holds a cable', () => {
         const before = {
             keyframes: [
                 [cable('lfo'), 0.25],
@@ -115,7 +115,7 @@ describe('paramOps', () => {
         ]);
     });
 
-    it('never carries a cable', () => {
+    it('leaves out any change that would add or retarget a cable', () => {
         expect(paramOps({ input: cable('a') }, { input: cable('b') })).toEqual(
             [],
         );
@@ -125,9 +125,10 @@ describe('paramOps', () => {
         expect(
             paramOps({ list: [1] }, { list: [1, { freq: cable('lfo') }] }),
         ).toEqual([]);
+        expect(paramOps({ a: 1 }, { a: 1, input: cable('lfo') })).toEqual([]);
     });
 
-    it('leaves a 1D <-> 2D list reshape carrying cables for a patch update', () => {
+    it('sends nothing when a list holding cables switches between a flat list and a list of lists', () => {
         const modulated = { freq: cable('lfo'), gain: 3 };
         expect(
             paramOps(

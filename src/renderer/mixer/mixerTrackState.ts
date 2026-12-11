@@ -52,6 +52,7 @@ export class MixerTrackState {
             return;
         }
 
+        store.markTrackClick(key);
         const next = outputs.map((o) =>
             o.key === key ? { ...o, [prop]: !audio[prop] } : o,
         );
