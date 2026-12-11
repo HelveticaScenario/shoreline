@@ -89,14 +89,13 @@ export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
 
     /** Make `setup` the live panel set (its patch run has applied). */
     commit(setup: PanelSetup<KeyframesPanel>): void {
-        this.commitPanels(setup, (panel, def, index, params) => {
-            const editedSince = panel.lastEditSeq > setup.stagedSeq;
+        void this.commitPanels(setup, (panel, def, index, params) => {
             const lanes = laneCount(decodeKeyframes(params), null);
             Object.assign(panel, {
                 def,
                 index,
                 lane: panel.lane < lanes ? panel.lane : 0,
-                notice: editedSince ? keyframesWriter.notices.queued : null,
+                notice: null,
                 params,
                 selected:
                     panel.selected !== null &&

@@ -26,6 +26,7 @@ export interface ControlEdit {
 interface ControlDrag {
     frame: number | null;
     gesture: EditGesture | null;
+    pending: (() => void) | null;
 }
 
 /** The literal a control's gesture moves. */
@@ -121,7 +122,22 @@ export class MixerSourceEdits {
     drag(key: string, control: string, edit: ControlEdit): void {
         const drag = this.dragOf(key, control);
         cancelFrame(drag, 'frame');
-        scheduleFrame(drag, 'frame', () => this.writeControl(drag, key, edit));
+        const write = () => {
+            drag.pending = null;
+            this.writeControl(drag, key, edit);
+        };
+        drag.pending = write;
+        scheduleFrame(drag, 'frame', write);
+    }
+
+    /** Write any drag edits waiting for the next frame into the source now. */
+    flush(): void {
+        for (const drag of this.drags.values()) {
+            if (drag.pending) {
+                cancelFrame(drag, 'frame');
+                drag.pending();
+            }
+        }
     }
 
     /** Write a control's final value and end its drag, if it is in one. */
@@ -129,6 +145,7 @@ export class MixerSourceEdits {
         const drag = this.dragOf(key, control);
         this.drags.delete(dragKey(key, control));
         cancelFrame(drag, 'frame');
+        drag.pending = null;
         this.writeControl(drag, key, edit);
         drag.gesture?.end();
     }
@@ -137,7 +154,7 @@ export class MixerSourceEdits {
         const id = dragKey(key, control);
         let drag = this.drags.get(id);
         if (!drag) {
-            drag = { frame: null, gesture: null };
+            drag = { frame: null, gesture: null, pending: null };
             this.drags.set(id, drag);
         }
         return drag;

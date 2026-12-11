@@ -6,7 +6,7 @@ import {
     type ControlName,
 } from '@shoreline/lang';
 import { GATE_HIGH_VOLTAGE } from '../../shared/dsl/buttonTypes';
-import { gateParams } from '../../shared/dsl/controlRanges';
+import { setValue } from '../../shared/paramOps';
 import type { SetModuleParam } from '../electronAPI';
 import type { ButtonView } from './controlBinding';
 import { writeControlLiteral } from './controlLiteral';
@@ -30,7 +30,7 @@ export function applyButtonChange(
         void setModuleParam(
             moduleId,
             '$signal',
-            gateParams(pressed ? GATE_HIGH_VOLTAGE : 0),
+            setValue(pressed ? GATE_HIGH_VOLTAGE : 0),
         );
     }
 

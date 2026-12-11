@@ -67,8 +67,6 @@ export interface KeyframesPanel extends WritablePanel {
     curved: Set<number>;
     pen: PenSettings;
     stroke: StrokeState | null;
-    /** Sequence number of the panel's latest edit. */
-    lastEditSeq: number;
     callbacks: KeyframesPanelCallbacks;
 }
 
@@ -86,7 +84,6 @@ export function emptyKeyframesPanel(
         def,
         grid: 16,
         lane: 0,
-        lastEditSeq: 0,
         live: null,
         params: { keyframes: [] },
         pen: { mode: 'step', on: false },

@@ -14,6 +14,7 @@ import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getBufferId } from '../buffers';
+import { syncControls, syncOutput, syncedModuleIds } from '../engineSync';
 import {
     NO_PATCH_UI,
     type PatchUi,
@@ -96,9 +97,13 @@ export function usePatchRunner({
     const pendingRef = useRef<{
         updateId: number;
         ui: PatchUi;
+        clickMark: number;
         previousRunning: RunningBuffer;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
+    /** Bumped by each show and stop, so a `getModuleParams` reply for an
+     *  earlier show is ignored. */
+    const syncGenRef = useRef(0);
     const runningRef = useRef(running);
     useEffect(() => {
         runningRef.current = running;
@@ -118,23 +123,54 @@ export function usePatchRunner({
         }
     }
 
-    const show = (ui: PatchUi) => {
+    /** Show `ui`, from a run started when the mixer's track click count
+     *  was `clickMark`. */
+    const show = (ui: PatchUi, clickMark: number) => {
+        const gen = ++syncGenRef.current;
         eqController.commit(ui.eqPanels);
         keyframesController.commit(ui.keyframesPanels);
-        mixer.commit(ui.vuOutputs, ui.vuAnchors, ui.sourceId);
+        mixer.commit(ui.vuOutputs, ui.vuAnchors, ui.sourceId, clickMark);
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
         setPatchUi(ui);
         if (ui.interpolationResolutions) {
             setInterpolationResolutions(ui.interpolationResolutions);
         }
+        // Control edits made while the run compiled or waited for its bar are
+        // in the engine but missing from `ui`.
+        const ids = syncedModuleIds(ui);
+        if (ids.length === 0) {
+            return;
+        }
+        void electronAPI.synthesizer
+            .getModuleParams(ids)
+            .then((params) => {
+                if (syncGenRef.current !== gen) {
+                    return;
+                }
+                for (const initial of ui.vuOutputs) {
+                    mixer.store.updateOutput(initial.key, (current) =>
+                        syncOutput(current, initial, params),
+                    );
+                }
+                setPatchUi((prev) => syncControls(prev, ui, params));
+            })
+            .catch(() => {});
     };
 
     const run = async (trigger?: QueuedTrigger) => {
         if (!activeBufferId) {
             return;
         }
+        // Flush any deferred mixer or panel code writes so the compiled source
+        // includes edits that already reached the engine before this stamp.
+        eqController.flushCode();
+        keyframesController.flushCode();
+        mixer.edits.flush();
         const code = getCode();
+        // A mute or solo click from here on is missing from the source this
+        // run compiles, though the engine applies it on top of the patch.
+        const clickMark = mixer.store.trackClickMark;
         const sourceId = activeSourceId ?? null;
         const model = getActiveEditor()?.getModel();
         if (model) {
@@ -180,18 +216,20 @@ export function usePatchRunner({
         );
         // A queued update that was never applied gives way to this one.
         disposePatchUi(pendingRef.current?.ui ?? null);
-        const queued = trigger === 'NextBar' || trigger === 'NextBeat';
+        const queued =
+            result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
         if (queued && result.updateId != null) {
             // The running patch's decorations stay until the update
             // applies, so its view zones keep working meanwhile.
             pendingRef.current = {
+                clickMark,
                 previousRunning,
                 ui,
                 updateId: result.updateId,
             };
         } else {
             pendingRef.current = null;
-            show(ui);
+            show(ui, clickMark);
         }
     };
 
@@ -209,7 +247,7 @@ export function usePatchRunner({
         }
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
-            show(pending.ui);
+            show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;
             disposePatchUi(pending.ui);
@@ -218,6 +256,7 @@ export function usePatchRunner({
     };
 
     const stop = async () => {
+        syncGenRef.current++;
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);

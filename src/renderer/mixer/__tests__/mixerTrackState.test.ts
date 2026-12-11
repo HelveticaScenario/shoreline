@@ -10,7 +10,11 @@ describe('a plain click', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('lead', 'mute', false);
         expect(calls).toEqual([
-            ['mute-lead', '$signal', { max: 5, min: 0, value: 0 }],
+            [
+                'mute-lead',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 0 }],
+            ],
         ]);
         expect(text()).toBe("_lead: $sine('c4')\nbass: $saw('c2')\n");
         expect(mixer.store.output('lead')?.mute).toBe(true);
@@ -24,7 +28,7 @@ describe('a plain click', () => {
         expect(calls.at(-1)).toEqual([
             'mute-lead',
             '$signal',
-            { max: 5, min: 0, value: 5 },
+            [{ op: 'set', path: ['value'], value: 5 }],
         ]);
         expect(text()).toBe(SOURCE);
     });
@@ -33,7 +37,11 @@ describe('a plain click', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('bass', 'solo', false);
         expect(calls).toEqual([
-            ['mute-lead', '$signal', { max: 5, min: 0, value: 0 }],
+            [
+                'mute-lead',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 0 }],
+            ],
         ]);
         expect(text()).toBe("lead: $sine('c4')\nS_bass: $saw('c2')\n");
         expect(mixer.store.output('bass')?.solo).toBe(true);
@@ -90,5 +98,75 @@ describe('a code-only click', () => {
         mixer.tracks.toggle('bass', 'mute', false);
         expect(text()).toBe("lead: $sine('c4')\nS__bass: $saw('c2')\n");
         expect(mixer.store.ghost('bass')).toEqual({ solo: true });
+    });
+});
+
+describe('a patch run that applies', () => {
+    test('keeps the mute and solo of tracks clicked after it started', () => {
+        const { mixer } = mixerOn(SOURCE, tracks());
+        const clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('bass', 'solo', false);
+        // The run compiled the source from before the click.
+        mixer.commit(tracks(), null, null, clickMark);
+        expect(mixer.store.output('bass')).toMatchObject({
+            mute: false,
+            solo: true,
+        });
+        expect(mixer.store.output('lead')).toMatchObject({
+            mute: false,
+            solo: false,
+        });
+    });
+
+    test('shows its own mute and solo for tracks clicked before it started', () => {
+        const { mixer } = mixerOn(SOURCE, tracks());
+        mixer.tracks.toggle('lead', 'mute', false);
+        const clickMark = mixer.store.trackClickMark;
+        // The run's source has lead unmuted, as after a hand edit.
+        mixer.commit(tracks(), null, null, clickMark);
+        expect(mixer.store.output('lead')?.mute).toBe(false);
+    });
+
+    test('keeps only the control clicked while compiling and reconciles gates', () => {
+        const { mixer, calls } = mixerOn(SOURCE, tracks());
+        const clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('bass', 'solo', false);
+        calls.length = 0;
+        // The compiling patch hand-muted bass and added a new track `pad`.
+        const incoming = [
+            track('lead'),
+            track('bass', { mute: true }),
+            track('pad'),
+        ];
+        mixer.commit(incoming, null, null, clickMark);
+        expect(mixer.store.output('bass')).toMatchObject({
+            mute: true,
+            solo: true,
+        });
+        // Solo overrides bass's mute (opening its gate) and silences lead & pad.
+        expect(calls).toEqual([
+            [
+                'mute-lead',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 0 }],
+            ],
+            [
+                'mute-bass',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 5 }],
+            ],
+            ['mute-pad', '$signal', [{ op: 'set', path: ['value'], value: 0 }]],
+        ]);
+    });
+
+    test('drops compile-window clicks when switching to another buffer', () => {
+        const { mixer } = mixerOn(SOURCE, tracks());
+        const clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('bass', 'solo', false);
+        mixer.commit(tracks(), null, 'buffer-2', clickMark);
+        expect(mixer.store.output('bass')).toMatchObject({
+            mute: false,
+            solo: false,
+        });
     });
 });

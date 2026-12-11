@@ -65,7 +65,19 @@ export declare class Synthesizer {
    * of statistical smoothing in the UI.
    */
   setModuleProfilingSampleRate(rate: number): void
-  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null): PatchUpdateResult
+  /**
+   * Take a stamp for a patch update from the same counter
+   * `set_module_param` edits use. Take it when the update's source is read,
+   * and pass it to `update_patch`, which applies every edit made after it
+   * over the patch.
+   */
+  beginPatchUpdate(): number
+  /**
+   * `stamp` comes from `begin_patch_update`: every `set_module_param` edit
+   * made after it is applied on top of `patch`'s params, except where the
+   * edited params are no longer valid for the patch.
+   */
+  updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number): PatchUpdateResult
   /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.
@@ -99,10 +111,17 @@ export declare class Synthesizer {
   /** Get the list of currently cached WAV file paths. */
   getWavCacheSnapshot(): Array<string>
   /**
-   * Lightweight single-module param update. Constructs a new module on the main
-   * thread and sends it to the audio thread for state-transfer + replacement.
+   * Change one module's params without a patch update, keeping its running
+   * state. Each op is `{ op: 'set' | 'insert' | 'remove', path, value }`.
+   * An edit cannot connect a cable, but removing an item can drop one.
    */
-  setModuleParam(moduleId: string, moduleType: string, params: any): void
+  setModuleParam(moduleId: string, moduleType: string, ops: any): void
+  /**
+   * The params of each of `module_ids` in the patch that is playing, or
+   * that an update applying at once is about to play, with every edit
+   * made since. Ids the patch has no module for are left out.
+   */
+  getModuleParams(moduleIds: Array<string>): Record<string, any>
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean

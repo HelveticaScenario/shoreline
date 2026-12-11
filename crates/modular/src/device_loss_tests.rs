@@ -197,9 +197,10 @@ fn updates_sent_during_a_long_disconnect_play_once_the_device_returns() {
         ..Default::default()
     }))
     .unwrap();
+    let stamp = synth.begin_patch_update();
     assert!(
         synth
-            .update_patch(signal_patch(0.0), None, None)
+            .update_patch(signal_patch(0.0), None, None, stamp)
             .errors
             .is_empty()
     );
@@ -218,11 +219,14 @@ fn updates_sent_during_a_long_disconnect_play_once_the_device_returns() {
             .set_module_param(
                 "s".into(),
                 "$signal".into(),
-                serde_json::json!({ "min": 0, "max": 5, "value": frame as f64 / 10_000.0 }),
+                serde_json::json!([
+                    { "op": "set", "path": ["value"], "value": frame as f64 / 10_000.0 },
+                ]),
             )
             .expect("a module update during the disconnect fails");
     }
-    let update = synth.update_patch(signal_patch(1.0), None, None);
+    let stamp = synth.begin_patch_update();
+    let update = synth.update_patch(signal_patch(1.0), None, None, stamp);
     assert!(
         update.errors.is_empty(),
         "a patch update during the disconnect fails"
