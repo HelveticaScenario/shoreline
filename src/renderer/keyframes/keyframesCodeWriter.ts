@@ -111,8 +111,5 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
             }
             return keyframeWrites(index, code);
         }),
-    restructured(ctx, panel) {
-        panel.lastEditSeq = ctx.nextEditSeq();
-    },
     unsupported: 'not a literal the panel can rewrite — live only',
 });

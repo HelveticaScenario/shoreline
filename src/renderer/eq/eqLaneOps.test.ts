@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { stubFrames } from '../app/__tests__/stubFrames';
 import { eqOn } from './__tests__/eqHarness';
 import { addLane, removeLane, selectLane } from './eqLaneOps';
-import { addSection, changeSection } from './eqPanelOps';
+import { changeSection } from './eqPanelOps';
 import type { RawEqSection } from './eqPanelModel';
 
 // Frames never run, so a change waiting for one stays unwritten.
@@ -78,12 +78,4 @@ test('selecting another lane writes the change waiting for a frame first', () =>
     selectLane(ctx, panel, 1);
     expect(text()).toBe(TWO_LANES.replace('gain: 1', 'gain: 2'));
     expect(panel.lane).toBe(1);
-});
-
-test('adding a section drops the changes logged for a queued run', () => {
-    const { ctx, panel } = eqOn(SHARED, { sections: [peak(3)] });
-    changeSection(ctx, panel, 0, { gainDb: 6 }, 'commit', false);
-    expect(panel.changeLog.size).toBe(1);
-    addSection(ctx, panel, 500, 0);
-    expect(panel.changeLog.size).toBe(0);
 });

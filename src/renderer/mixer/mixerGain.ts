@@ -3,7 +3,7 @@ import {
     computeTrackOptionEdit,
     formatControlValue,
 } from '@shoreline/lang';
-import { outGainParams } from '../../shared/dsl/controlRanges';
+import { setValue } from '../../shared/paramOps';
 import {
     DEFAULT_OUTPUT_GAIN,
     UNITY_OUT_GAIN,
@@ -65,7 +65,7 @@ function setLiveGain(
     void engine.setModuleParam(
         output.gain.moduleId,
         '_smoothControl',
-        outGainParams(gain),
+        setValue(gain),
     );
     store.updateOutput(output.key, (o) => ({
         ...o,

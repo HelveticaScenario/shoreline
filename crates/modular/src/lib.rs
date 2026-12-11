@@ -21,7 +21,9 @@ mod media_audio;
 mod midi;
 mod output_choice;
 mod panic_log;
+mod param_edits;
 mod params_cache;
+mod patch_edits;
 mod recording;
 mod scope_buffer;
 mod scope_swap;
@@ -885,7 +887,9 @@ impl Synthesizer {
     #[napi]
     pub fn cancel_queued_update(&mut self) -> Result<()> {
         self.state.drain_garbage();
-        self.state.send_command(GraphCommand::CancelQueuedUpdate)
+        self.state.send_command(GraphCommand::CancelQueuedUpdate)?;
+        self.state.mark_queued_cancel();
+        Ok(())
     }
 
     #[napi]
@@ -1007,15 +1011,42 @@ impl Synthesizer {
         self.state.set_module_profiling_sample_rate(rate);
     }
 
+    /// Take a stamp for a patch update from the same counter
+    /// `set_module_param` edits use. Take it when the update's source is read,
+    /// and pass it to `update_patch`, which applies every edit made after it
+    /// over the patch.
+    #[napi]
+    pub fn begin_patch_update(&self) -> f64 {
+        self.state.begin_patch_update() as f64
+    }
+
+    /// `stamp` comes from `begin_patch_update`: every `set_module_param` edit
+    /// made after it is applied on top of `patch`'s params, except where the
+    /// edited params are no longer valid for the patch.
     #[napi]
     pub fn update_patch(
         &mut self,
         mut patch: PatchGraph,
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
+        stamp: f64,
     ) -> PatchUpdateResult {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
+
+        // `tempoSet` is a DSL-only flag, not a real Clock param (serde would
+        // reject the unknown field). Strip it before `apply_param_edits`
+        // validates any edited params against `$clock`.
+        let tempo_set = patch
+            .modules
+            .iter_mut()
+            .find(|m| m.id == *ROOT_CLOCK_ID)
+            .and_then(|root_clock| root_clock.params.as_object_mut())
+            .and_then(|obj| obj.remove("tempoSet"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        self.state.apply_param_edits(&mut patch, stamp as u64);
 
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
@@ -1048,7 +1079,7 @@ impl Synthesizer {
         // `apply_patch_update`) so a queued update doesn't change tempo before its
         // patch swaps in.
         let transport_meta =
-            if let Some(root_clock) = patch.modules.iter_mut().find(|m| m.id == *ROOT_CLOCK_ID) {
+            if let Some(root_clock) = patch.modules.iter().find(|m| m.id == *ROOT_CLOCK_ID) {
                 let bpm = root_clock
                     .params
                     .get("tempo")
@@ -1064,14 +1095,6 @@ impl Synthesizer {
                     .get("denominator")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(4) as u32;
-                // `tempoSet` is a DSL-only flag, not a real Clock param
-                // (serde would reject the unknown field).
-                let tempo_set = root_clock
-                    .params
-                    .as_object_mut()
-                    .and_then(|obj| obj.remove("tempoSet"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
                 Some(TransportMeta {
                     tempo: bpm,
                     numerator,
@@ -1162,40 +1185,55 @@ impl Synthesizer {
         self.wav_cache.entries.keys().cloned().collect()
     }
 
-    /// Lightweight single-module param update. Constructs a new module on the main
-    /// thread and sends it to the audio thread for state-transfer + replacement.
+    /// Change one module's params without a patch update, keeping its running
+    /// state. Each op is `{ op: 'set' | 'insert' | 'remove', path, value }`.
+    /// An edit cannot connect a cable, but removing an item can drop one.
     #[napi]
     pub fn set_module_param(
         &self,
         module_id: String,
         module_type: String,
-        params: serde_json::Value,
+        ops: serde_json::Value,
     ) -> Result<()> {
-        let refreshed_state = modular_core::dsp::get_module_state_builders()
-            .get(&module_type)
-            .map(|builder| builder(&params));
-
-        // Uncached: slider values would pollute the params cache.
+        let ops = param_edits::ParamOp::parse_edit(ops).map_err(napi::Error::from_reason)?;
+        if ops.is_empty() {
+            return Ok(());
+        }
         let rebuilt = self
             .state
-            .rebuild_module(
-                &module_id,
-                &module_type,
-                params,
+            .edit_module(
+                module_id,
+                module_type.clone(),
+                ops,
                 self.streams.sample_rate as f32,
             )
             .map_err(napi::Error::from_reason)?;
 
-        for (module, update_id) in rebuilt {
+        // Reconcile editor state of the playing patch to the new params
+        // (no-op for stateless types and for edits that landed only in a
+        // queued patch).
+        let state_builder = modular_core::dsp::get_module_state_builders()
+            .get(&module_type)
+            .copied();
+        if let (Some(builder), Some(landed)) =
+            (state_builder, rebuilt.iter().find(|edited| !edited.queued))
+        {
             self.state
-                .send_module_update(module_id.clone(), module, update_id);
+                .refresh_single_module_state(landed.id.clone(), builder(&landed.params));
         }
-
-        // Reconcile editor state to the new params (no-op for stateless types).
-        if let Some(refreshed) = refreshed_state {
-            self.state.refresh_single_module_state(module_id, refreshed);
+        for edited in rebuilt {
+            self.state
+                .send_module_update(edited.id, edited.module, edited.update_id);
         }
         Ok(())
+    }
+
+    /// The params of each of `module_ids` in the patch that is playing, or
+    /// that an update applying at once is about to play, with every edit
+    /// made since. Ids the patch has no module for are left out.
+    #[napi]
+    pub fn get_module_params(&self, module_ids: Vec<String>) -> HashMap<String, serde_json::Value> {
+        self.state.module_params(&module_ids)
     }
 
     /// Extract MIDI device names from patch modules and sync connections.

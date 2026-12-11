@@ -24,6 +24,11 @@ export class MixerStore {
         outputs: [],
     };
     private readonly listeners = new Set<() => void>();
+    /** Counts the plain mute and solo clicks, which change the audio at once. */
+    private trackClicks = 0;
+    /** The value of `trackClicks` at each track control's latest plain mute or
+     *  solo click, keyed `<trackKey>:<prop>`. */
+    private readonly lastTrackClick = new Map<string, number>();
 
     readonly subscribe = (listener: () => void): (() => void) => {
         this.listeners.add(listener);
@@ -48,27 +53,74 @@ export class MixerStore {
         this.set({ ...this.snapshot, outputs });
     }
 
-    /** Replace the output named `key` with `update` of it. */
+    /** Replace the output named `key` with `update` of it. Subscribers hear
+     *  of it only when `update` returns another object. */
     updateOutput(
         key: string,
         update: (output: VuMeterDef) => VuMeterDef,
     ): void {
-        this.setOutputs(
-            this.snapshot.outputs.map((o) => (o.key === key ? update(o) : o)),
-        );
+        let changed = false;
+        const outputs = this.snapshot.outputs.map((o) => {
+            if (o.key !== key) {
+                return o;
+            }
+            const next = update(o);
+            changed ||= next !== o;
+            return next;
+        });
+        if (changed) {
+            this.setOutputs(outputs);
+        }
     }
 
-    /** Show an applied patch's meters. The patch was compiled from the
-     *  source, so audio and code agree and every ghost drops. */
-    commit(outputs: VuMeterDef[]): void {
+    /** Record a plain mute or solo click on track `key`. */
+    markTrackClick(key: string, prop: 'mute' | 'solo'): void {
+        this.lastTrackClick.set(`${key}:${prop}`, ++this.trackClicks);
+    }
+
+    /** The number of plain mute and solo clicks so far, to pass to `commit`
+     *  as `clickMark`. */
+    get trackClickMark(): number {
+        return this.trackClicks;
+    }
+
+    /**
+     * Show an applied patch's meters. The patch was compiled from the source,
+     * so audio and code agree and every ghost drops. Each track's mute or solo
+     * clicked after `clickMark` keeps the value it shows: the patch was
+     * compiled before the click. Returns whether any track kept a clicked
+     * mute or solo.
+     */
+    commit(outputs: VuMeterDef[], clickMark: number | null = null): boolean {
+        const clickedSince = (key: string, prop: 'mute' | 'solo') =>
+            clickMark !== null &&
+            (this.lastTrackClick.get(`${key}:${prop}`) ?? 0) > clickMark;
+        let kept = false;
         this.set({
             ...this.snapshot,
             ghosts:
                 this.snapshot.ghosts.size === 0
                     ? this.snapshot.ghosts
                     : new Map(),
-            outputs,
+            outputs: outputs.map((o) => {
+                const keepMute = clickedSince(o.key, 'mute');
+                const keepSolo = clickedSince(o.key, 'solo');
+                if (!keepMute && !keepSolo) {
+                    return o;
+                }
+                const shown = this.output(o.key);
+                if (!shown) {
+                    return o;
+                }
+                kept = true;
+                return {
+                    ...o,
+                    mute: keepMute ? shown.mute : o.mute,
+                    solo: keepSolo ? shown.solo : o.solo,
+                };
+            }),
         });
+        return kept;
     }
 
     /** Hide or show the members of the group named `key`. */

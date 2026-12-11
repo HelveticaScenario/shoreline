@@ -1,4 +1,4 @@
-import { gateParams } from '../../shared/dsl/controlRanges';
+import { setValue } from '../../shared/paramOps';
 import { trackGates } from '../../shared/dsl/trackGates';
 import { computeTrackStateEdit, type TrackState } from '@shoreline/lang';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
@@ -52,6 +52,7 @@ export class MixerTrackState {
             return;
         }
 
+        store.markTrackClick(key, prop);
         const next = outputs.map((o) =>
             o.key === key ? { ...o, [prop]: !audio[prop] } : o,
         );
@@ -67,7 +68,7 @@ export class MixerTrackState {
                 void engine.setModuleParam(
                     muteModuleId,
                     '$signal',
-                    gateParams(after.get(output.key) ? 5 : 0),
+                    setValue(after.get(output.key) ? 5 : 0),
                 );
             }
         }
@@ -78,5 +79,29 @@ export class MixerTrackState {
         store.setGhostProp(key, prop, undefined);
         // From the store, which the source edit may have just updated.
         store.updateOutput(key, (o) => ({ ...o, [prop]: !audio[prop] }));
+    }
+
+    /**
+     * Bring the engine's mute gates into line with `committed` wherever they
+     * differ from `incoming` (the patch that just applied). Needed when a
+     * compile-window click kept a mute or solo whose effective gate depends on
+     * another track's mute, solo or presence in the incoming patch.
+     */
+    reconcileGates(incoming: VuMeterDef[], committed: VuMeterDef[]): void {
+        const from = gatesOf(incoming);
+        const to = gatesOf(committed);
+        for (const output of committed) {
+            const { muteModuleId } = output;
+            if (
+                muteModuleId != null &&
+                from.get(output.key) !== to.get(output.key)
+            ) {
+                void this.parts.engine.setModuleParam(
+                    muteModuleId,
+                    '$signal',
+                    setValue(to.get(output.key) ? 5 : 0),
+                );
+            }
+        }
     }
 }

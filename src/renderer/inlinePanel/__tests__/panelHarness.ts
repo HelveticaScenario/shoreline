@@ -2,21 +2,20 @@ import { realTextModel } from '../../app/__tests__/realTextModel';
 import { createModelRanges } from '../../app/modelAnchors';
 import { rangeOfSpan } from '../../components/monaco/positions';
 import { CODE_STYLE } from '../../../lang/edits/__tests__/codeStyle';
+import type { ParamOp } from '../../../shared/paramOps';
 import type { PanelContext, WritablePanel } from '../codeWriter';
 
-/** A panel's context over `setup`, and the params it sends to the engine. */
+/** A panel's context over `setup`, and the edits it sends to the engine. */
 export function contextOver<P extends WritablePanel>(
     setup: PanelContext<P>['setup'],
 ) {
-    let seq = 0;
-    const sent: P['params'][] = [];
+    const sent: ParamOp[][] = [];
     const ctx: PanelContext<P> = {
         codeStyle: CODE_STYLE,
         editor: null,
-        nextEditSeq: () => ++seq,
         render: () => {},
-        setModuleParam: (_id, _type, params) => {
-            sent.push(structuredClone(params));
+        setModuleParam: (_id, _type, ops) => {
+            sent.push(structuredClone(ops));
             return Promise.resolve();
         },
         setup,
