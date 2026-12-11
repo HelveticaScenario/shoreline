@@ -24,6 +24,6 @@ export const loadMediaAudio = (path: string) => {
 /** Runs a patch as the app does, with a workspace and media audio stubbed. */
 export const exec = (source: string, extra?: DSLExecutionOptions) =>
     runPatch(source, {
-        loadMediaAudio,
         ...extra,
+        loaders: { mediaAudio: loadMediaAudio, ...extra?.loaders },
     });

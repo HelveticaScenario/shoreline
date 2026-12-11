@@ -10,30 +10,36 @@ import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSyx, validatePatchGraph } from '@modular/core';
+import type { AssetLoaders } from '../assetParams';
 import type { DSLExecutionOptions } from '../executor';
 import { loadWav, runPatch } from './runPatch';
 import { PATCH_EXAMPLES } from './patchExamples';
 
 // Examples run with stub audio files and the bundled DX7 voices.
 
-const stubLoadMediaAudio: NonNullable<DSLExecutionOptions['loadMediaAudio']> = (
-    path,
-) => ({ ...loadWav(`media:${path}`), bitDepth: 32 });
+const stubLoadMediaAudio: AssetLoaders['mediaAudio'] = (path) => ({
+    ...loadWav(`media:${path}`),
+    bitDepth: 32,
+});
 
-const stubLoadDrawing: NonNullable<DSLExecutionOptions['loadDrawing']> = (
+const stubLoadDrawing: AssetLoaders['drawing'] = (path) => ({
+    mtime: 0,
     path,
-) => ({ mtime: 0, path });
+});
+
 /** Reads the bundled `.syx` files, which is all examples play. */
-const loadBuiltinSyx: NonNullable<DSLExecutionOptions['loadSyx']> = (path) =>
+const loadBuiltinSyx: AssetLoaders['syx'] = (path) =>
     parseSyx(readFileSync(join(__dirname, '../../../../assets', path)));
 
 const EXECUTION_OPTIONS: DSLExecutionOptions = {
-    loadSyx: loadBuiltinSyx,
-    loadMediaAudio: stubLoadMediaAudio,
-    loadDrawing: stubLoadDrawing,
+    loaders: {
+        drawing: stubLoadDrawing,
+        mediaAudio: stubLoadMediaAudio,
+        syx: loadBuiltinSyx,
+        wav: loadWav,
+    },
     sampleRate: 48_000,
     workspaceRoot: '/workspace',
-    loadWav,
 };
 
 describe('every code example evaluates to a valid patch', () => {

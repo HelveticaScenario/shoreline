@@ -24,7 +24,14 @@ import type { PatternPayload } from './miniNotation';
 import { attachKitLanes, kitSymbols } from './miniNotation/kit';
 import { isSignalGroupLike } from './signalGroups';
 import { signalParamsOf } from './signalParams';
-import { isDx7VoiceRef } from '../../shared/dx7Voice';
+import { isAssetParamTypeName } from '../../shared/dsl/assetParamTypes';
+import {
+    ASSET_PARAM_TYPES,
+    type AssetLoaders,
+    isWavRef,
+    loaderUnavailable,
+    type LoadAsset,
+} from './assetParams';
 import { captureSourceLocation, runningCallAt } from './captureSourceLocation';
 
 /**
@@ -38,16 +45,6 @@ export const ARGUMENT_SPANS_KEY = '__argument_spans';
  */
 export type ArgumentSpans = Record<string, SourceSpan>;
 
-/** A `wav` param value already resolved to the engine's reference. */
-function isWavRef(value: unknown): boolean {
-    return (
-        typeof value === 'object' &&
-        value !== null &&
-        'type' in value &&
-        value.type === 'wav_ref'
-    );
-}
-
 /**
  * What a `derived` module carries: stereo when a file it plays has two
  * channels, mono when every file's channel count is known, and otherwise
@@ -55,7 +52,7 @@ function isWavRef(value: unknown): boolean {
  */
 function fileChannels(files: unknown[]): Channels {
     const counts = files.map((file) =>
-        isWavRef(file) ? (file as { channels?: unknown }).channels : undefined,
+        isWavRef(file) ? file.channels : undefined,
     );
     if (counts.includes(2)) {
         return 'stereo';
@@ -177,12 +174,6 @@ export function deriveLaneCountChecked(
     return deriveResult.laneCount;
 }
 
-/** Resolved SVG drawing: the wire `drawing_ref` plus optional viewBox aspect. */
-interface ResolvedDrawing {
-    ref: { type: 'drawing_ref'; path: string; mtime: number };
-    aspect?: number;
-}
-
 // Return type for module factories: one output is a collection; several are
 // the root collection with every output by name as `_<name>`.
 type PolyOutput = Collection | CollectionWithRange;
@@ -232,22 +223,12 @@ function namespaceObject(tree: ModuleTree<FactoryFunction>): NamespaceTree {
 export class DSLContext {
     readonly namespaceTree: NamespaceTree;
     private builder: GraphBuilder;
-    private resolveWav: (module: string, path: unknown) => unknown = (
-        module,
-    ) => {
-        throw new Error(`${module}: WAV loading is not available`);
-    };
-    private resolveDrawing: (
+    private loadAsset: LoadAsset = (
         module: string,
-        path: unknown,
-        blend?: boolean,
-    ) => ResolvedDrawing = (module) => {
-        throw new Error(`${module}: drawing loading is not available`);
-    };
-    private resolveDx7Voice: (module: string, value: unknown) => unknown = (
-        module,
-    ) => {
-        throw new Error(`${module}: .syx loading is not available`);
+        loader: keyof AssetLoaders,
+        ..._args: unknown[]
+    ): never => {
+        throw loaderUnavailable(module, loader);
     };
 
     constructor(schemas: ModuleSchema[]) {
@@ -261,37 +242,9 @@ export class DSLContext {
         this.namespaceTree = namespaceObject(moduleTree(factories));
     }
 
-    /**
-     * Sets how a `wav` param's path becomes the engine's reference to the
-     * decoded file; `module` names the module in errors.
-     */
-    setWavResolver(resolve: (module: string, path: unknown) => unknown): void {
-        this.resolveWav = resolve;
-    }
-
-    /**
-     * Sets how a drawing param's path becomes the engine's reference;
-     * `module` names the module in errors. `blend` is true when the module
-     * needs pairwise morph tables built for blended playback.
-     */
-    setDrawingResolver(
-        resolve: (
-            module: string,
-            path: unknown,
-            blend?: boolean,
-        ) => ResolvedDrawing,
-    ): void {
-        this.resolveDrawing = resolve;
-    }
-
-    /**
-     * Sets how a DX7 `voice` param's `.syx` path and `#name` become the
-     * voice's bytes; `module` names the module in errors.
-     */
-    setDx7VoiceResolver(
-        resolve: (module: string, value: unknown) => unknown,
-    ): void {
-        this.resolveDx7Voice = resolve;
+    /** Sets how an asset param's checked path is read. */
+    setAssetLoader(load: LoadAsset): void {
+        this.loadAsset = load;
     }
 
     /**
@@ -348,15 +301,15 @@ export class DSLContext {
         const outputs = schema.outputs || [];
         const rootOutputs = resolvableOutputs(schema);
         const processed = processModuleSchema(schema);
+        const assetParams = processed.params.flatMap(({ def, name }) =>
+            isAssetParamTypeName(def)
+                ? [{ name, type: ASSET_PARAM_TYPES[def] }]
+                : [],
+        );
         const wavParamNames = processed.params
             .filter((p) => p.def === 'Wav')
             .map((p) => p.name);
-        const drawingParamNames = processed.params
-            .filter((p) => p.def === 'Drawing')
-            .map((p) => p.name);
-        const dx7VoiceParamNames = processed.params
-            .filter((p) => p.def === 'Dx7Voice')
-            .map((p) => p.name);
+        const drawsShape = processed.params.some((p) => p.def === 'Drawing');
         const signalParams = signalParamsOf(schema, processed);
         const signalParamNames = new Set(
             [...signalParams.flat, ...signalParams.nested].map((p) => p.name),
@@ -458,35 +411,21 @@ export class DSLContext {
                 }
             }
 
-            // A `wav` param is a path; the reference the engine reads also
-            // carries the file's lane count, so the file loads here.
-            for (const name of wavParamNames) {
-                if (!isWavRef(params[name])) {
-                    params[name] = this.resolveWav(schema.name, params[name]);
-                }
-            }
             let drawingAspect: number | undefined;
-            for (const name of drawingParamNames) {
-                const { ref, aspect } = this.resolveDrawing(
+            for (const { name, type } of assetParams) {
+                const { value, aspect } = type.resolve(
                     schema.name,
                     params[name],
-                    params.blend === true,
+                    this.loadAsset,
+                    params,
                 );
+                params[name] = value;
                 if (
                     typeof aspect === 'number' &&
                     Number.isFinite(aspect) &&
                     aspect > 0
                 ) {
                     drawingAspect = aspect;
-                }
-                params[name] = ref;
-            }
-            for (const name of dx7VoiceParamNames) {
-                if (!isDx7VoiceRef(params[name])) {
-                    params[name] = this.resolveDx7Voice(
-                        schema.name,
-                        params[name],
-                    );
                 }
             }
 
@@ -531,7 +470,7 @@ export class DSLContext {
                                       Object.values(params),
                                   );
                     this.builder.setModuleChannels(node.id, channels);
-                    if (drawingParamNames.length > 0) {
+                    if (drawsShape) {
                         this.builder.setDrawingAspect(
                             node.id,
                             drawingAspect ?? 1,

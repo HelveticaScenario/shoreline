@@ -24,7 +24,7 @@ describe('WAV paths and $wavMeta', () => {
 
     function execWithWavs(source: string) {
         return runPatch(source, {
-            loadWav: loadKnownWav,
+            loaders: { wav: loadKnownWav },
         });
     }
 
@@ -86,8 +86,12 @@ describe('WAV paths and $wavMeta', () => {
     test('a load failure reaches the patch error', () => {
         expect(() =>
             runPatch("out: $sampler('/wavs/snare.wav', 5)", {
-                loadWav: (path: string) => {
-                    throw new Error(`no file ${path} in the workspace folder`);
+                loaders: {
+                    wav: (path: string) => {
+                        throw new Error(
+                            `no file ${path} in the workspace folder`,
+                        );
+                    },
                 },
             }),
         ).toThrow(/no file \/wavs\/snare.wav in the workspace folder/);
@@ -169,22 +173,24 @@ describe('WAV paths and $wavMeta', () => {
             )}) throw new Error('unexpected meta: ' + JSON.stringify(m))
             out: $sine(0)`,
             {
-                loadWav: (path: string) => ({
-                    channels: 1,
-                    frameCount: 44100,
-                    path,
-                    sampleRate: 44100,
-                    duration: 1.0,
-                    bitDepth: 24,
-                    pitch: 0.75,
-                    playback: 'loop',
-                    bpm: 120.0,
-                    beats: 4,
-                    timeSignature: { num: 4, den: 4 },
-                    loops: [{ loopType: 'forward', start: 0.0, end: 0.5 }],
-                    cuePoints: [{ position: 0.5, label: 'Middle' }],
-                    mtime: 1_700_000_000_000,
-                }),
+                loaders: {
+                    wav: (path: string) => ({
+                        channels: 1,
+                        frameCount: 44100,
+                        path,
+                        sampleRate: 44100,
+                        duration: 1.0,
+                        bitDepth: 24,
+                        pitch: 0.75,
+                        playback: 'loop',
+                        bpm: 120.0,
+                        beats: 4,
+                        timeSignature: { num: 4, den: 4 },
+                        loops: [{ loopType: 'forward', start: 0.0, end: 0.5 }],
+                        cuePoints: [{ position: 0.5, label: 'Middle' }],
+                        mtime: 1_700_000_000_000,
+                    }),
+                },
             },
         );
         expect(findModules(result.patch, '$sine').length).toBe(1);

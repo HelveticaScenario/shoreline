@@ -72,7 +72,13 @@ import { compileVideoGraph } from './video/wgslCompiler';
 import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
-import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
+import {
+    loaderUnavailable,
+    wavRef,
+    type AssetLoaders,
+    type LoadAsset,
+    type LoadedWav,
+} from './assetParams';
 import { installTracks } from './trackLabelRuntime';
 
 // Augment Array.prototype with pipe() for TypeScript
@@ -112,35 +118,6 @@ export interface DSLExecutionResult {
     outputResolutions: OutputResolutionRecord[];
     /** The channels of every module the script built from a file */
     moduleChannels: ModuleChannelsRecord[];
-}
-
-/** What the engine reports about a decoded WAV or media audio track. */
-interface LoadedWav {
-    channels: number;
-    frameCount: number;
-    path: string;
-    sampleRate: number;
-    duration: number;
-    bitDepth: number;
-    pitch?: number | null;
-    playback?: string | null;
-    bpm?: number | null;
-    beats?: number | null;
-    timeSignature?: { num: number; den: number } | null;
-    barCount?: number | null;
-    loops: Array<{ loopType: string; start: number; end: number }>;
-    cuePoints: Array<{ position: number; label: string }>;
-    mtime: number;
-}
-
-/** The `wav` parameter value that refers to decoded audio held by the engine. */
-function wavRef(info: LoadedWav) {
-    return {
-        type: 'wav_ref' as const,
-        path: info.path,
-        channels: info.channels,
-        mtime: info.mtime,
-    };
 }
 
 /** What `$wavMeta` reports about a file. */
@@ -188,23 +165,8 @@ export interface DSLExecutionOptions {
     /** Whether a workspace-relative path names an existing file, for media errors. */
     mediaExists?: (path: string) => boolean;
     workspaceRoot?: string | null;
-    /** Decodes a WAV file named by a `/`-rooted workspace path. */
-    loadWav?: (path: string) => LoadedWav;
-    /**
-     * Decodes the audio track of a workspace media file, or returns null when
-     * it has none. The returned `path` names the decoded audio for a `Wav`.
-     */
-    loadMediaAudio?: (path: string) => LoadedWav | null;
-    /**
-     * Traces the SVG file named by a `/`-rooted workspace or `builtin/` path
-     * into the engine, returning the reference a patch names it by.
-     */
-    loadDrawing?: (
-        path: string,
-        blend?: boolean,
-    ) => { path: string; mtime: number; aspect?: number };
-    /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
-    loadSyx?: (path: string) => SyxVoice[];
+    /** The host calls that read the patch's files; a missing one is an error when used. */
+    loaders?: Partial<AssetLoaders>;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -781,12 +743,7 @@ export function executePatchScript(
         playheadSignal: (id, initialValue) =>
             _videoPlayhead(initialValue, { id }) as Collection,
         mediaAudio: (path, playback) => {
-            if (!options.loadMediaAudio) {
-                throw new Error(
-                    '$v.video(...).audio: media audio loading is not available',
-                );
-            }
-            const info = wavTimer.run(() => options.loadMediaAudio!(path));
+            const info = loadAsset('$v.video(...).audio', 'mediaAudio', path);
             if (info === null) {
                 throw new Error(`$v.video(...).audio: "/${path}" has no audio`);
             }
@@ -802,82 +759,41 @@ export function executePatchScript(
         ...args: Parameters<VideoGraphBuilder['scopeXY']>
     ): VideoOutput => videoBuilder.out(videoBuilder.scopeXY(...args));
 
-    // Wall-clock time this run spends inside synchronous asset-loading host
-    // calls (WAV/SYX/SVG). The vm timeout below measures total wall-clock time
-    // of the run, so this distinguishes a patch stuck in a loop from one
-    // legitimately spending its budget decoding samples or tracing drawings
-    // from disk. `activeStart` marks a load in flight: the timeout terminates
-    // all JS in the isolate, so the post-load accumulation may never run and
-    // `totalMs()` must count the interrupted load itself.
-    const makeLoadTimer = () => {
-        let elapsedMs = 0;
-        let activeStart: number | null = null;
-        return {
-            run<T>(load: () => T): T {
-                const start = performance.now();
-                activeStart = start;
-                try {
-                    return load();
-                } finally {
-                    // Also on throw: the time was still spent loading, and a
-                    // stale activeStart would bill everything after a caught
-                    // load failure — even an infinite loop — to asset loading.
-                    elapsedMs += performance.now() - start;
-                    activeStart = null;
-                }
-            },
-            totalMs(): number {
-                return (
-                    elapsedMs +
-                    (activeStart !== null ? performance.now() - activeStart : 0)
-                );
-            },
-        };
-    };
-    const wavTimer = makeLoadTimer();
-    const drawingTimer = makeLoadTimer();
+    // Wall-clock time this run spends inside synchronous host loads. The vm
+    // timeout below measures total wall-clock time of the run, so this
+    // distinguishes a patch stuck in a loop from one legitimately spending
+    // its budget reading files from disk. `assetLoadStart` marks a load in
+    // flight: the timeout terminates all JS in the isolate, so the
+    // post-load accumulation may never run and the catch block below must
+    // count the interrupted load itself.
+    let assetLoadMs = 0;
+    let assetLoadStart: number | null = null;
 
-    /** Decodes the file at a `/`-rooted workspace path, or an error naming `fn`. */
-    const loadWavFile = (fn: string, path: unknown): LoadedWav => {
-        const rooted = assetPath(fn, path, 'wav');
-        if (!options.loadWav) {
-            throw new Error(`${fn}: WAV loading is not available`);
+    /** Runs a host load, billing its time to asset loading. */
+    const loadAsset: LoadAsset = (fn, loader, ...args) => {
+        const load = options.loaders?.[loader];
+        if (!load) throw loaderUnavailable(fn, loader);
+        const loadStart = performance.now();
+        assetLoadStart = loadStart;
+        try {
+            return (load as (...a: typeof args) => unknown)(
+                ...args,
+            ) as ReturnType<AssetLoaders[typeof loader]>;
+        } finally {
+            // Also on throw: the time was still spent loading, and a
+            // stale assetLoadStart would bill everything after a caught
+            // load failure — even an infinite loop — to asset loading.
+            assetLoadMs += performance.now() - loadStart;
+            assetLoadStart = null;
         }
-        return wavTimer.run(() => options.loadWav!(rooted));
     };
-    context.setWavResolver((module, path) => wavRef(loadWavFile(module, path)));
-    context.setDrawingResolver((module, path, blend) => {
-        const rooted = assetPath(module, path, 'drawing');
-        if (!options.loadDrawing) {
-            throw new Error(`${module}: drawing loading is not available`);
-        }
-        const info = drawingTimer.run(() =>
-            options.loadDrawing!(rooted, blend),
-        );
-        return {
-            aspect: info.aspect,
-            ref: {
-                mtime: info.mtime,
-                path: info.path,
-                type: 'drawing_ref' as const,
-            },
-        };
-    });
-    context.setDx7VoiceResolver((module, value) => {
-        const { path, voice } =
-            typeof value === 'string'
-                ? splitVoice(value)
-                : { path: value, voice: null };
-        const rooted = assetPath(module, path, 'syx');
-        if (!options.loadSyx) {
-            throw new Error(`${module}: .syx loading is not available`);
-        }
-        const voices = wavTimer.run(() => options.loadSyx!(rooted));
-        return selectVoice(module, rooted, voice, voices);
-    });
+    context.setAssetLoader(loadAsset);
 
     /** The format, tempo, loops and cue points of a WAV file. */
-    const $wavMeta = (path: string) => wavMeta(loadWavFile('$wavMeta', path));
+    const $wavMeta = (path: string) =>
+        wavMeta(
+            loadAsset('$wavMeta', 'wav', assetPath('$wavMeta', path, 'wav')),
+        );
 
     /**
      * $phase.* DSL helpers produce phase-warp descriptors for modules that
@@ -1136,26 +1052,20 @@ ${jsCode}
             'ERR_SCRIPT_EXECUTION_TIMEOUT'
         ) {
             // The timeout counts wall-clock time, including synchronous host
-            // call-outs. When most of the budget went to loading WAV files or
-            // preparing SVG drawings, say so — the caches keep everything
-            // already loaded, so a re-run makes progress.
+            // call-outs. When most of the budget went to loading files
+            // (slow/cold disk, big library), say so — the engine keeps the
+            // audio it has decoded and the drawings it has traced, so a
+            // re-run makes progress.
             const seconds = executionTimeoutMs / 1000;
-            const totalWavMs = wavTimer.totalMs();
-            const totalDrawingMs = drawingTimer.totalMs();
-            const totalAssetMs = totalWavMs + totalDrawingMs;
-            let message: string;
-            if (totalAssetMs >= executionTimeoutMs / 2) {
-                let what = 'loading WAV files';
-                if (totalDrawingMs > 0) {
-                    what =
-                        totalWavMs > 0
-                            ? 'loading WAV files and SVG drawings'
-                            : 'loading SVG drawings';
-                }
-                message = `DSL execution error: Patch script timed out after ${seconds}s, ${(totalAssetMs / 1000).toFixed(1)}s of it ${what} — loaded files stay cached, so run again to continue`;
-            } else {
-                message = `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
-            }
+            const totalLoadMs =
+                assetLoadMs +
+                (assetLoadStart !== null
+                    ? performance.now() - assetLoadStart
+                    : 0);
+            const message =
+                totalLoadMs >= executionTimeoutMs / 2
+                    ? `DSL execution error: Patch script timed out after ${seconds}s, ${(totalLoadMs / 1000).toFixed(1)}s of it loading files — loaded files stay cached, so run again to continue`
+                    : `DSL execution error: Patch script timed out after ${seconds}s — check for infinite loops`;
             throw new Error(message, { cause: error });
         }
         // Errors thrown by code inside the vm are sandbox-realm Error
