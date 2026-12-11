@@ -153,6 +153,8 @@ export class SerialOsc {
     private answered = false;
     private warned = false;
     private readonly known = new Map<string, Device>();
+    /** The grids serialosc reported since the last poll. */
+    private readonly listed = new Set<string>();
     private readonly surfaces = new Map<string, SerialOscSurface>();
     private readonly changeListeners = new Set<() => void>();
 
@@ -203,10 +205,10 @@ export class SerialOsc {
                 this.ourPort = socket.address().port;
                 this.askSerialosc('/serialosc/list');
                 this.askSerialosc('/serialosc/notify');
-                this.poll = setInterval(
-                    () => this.askSerialosc('/serialosc/list'),
-                    this.pollMs,
-                );
+                this.poll = setInterval(() => {
+                    this.dropUnlisted();
+                    this.askSerialosc('/serialosc/list');
+                }, this.pollMs);
                 this.poll.unref();
                 resolve();
             });
@@ -219,6 +221,7 @@ export class SerialOsc {
         for (const surface of this.surfaces.values()) surface.retire();
         this.surfaces.clear();
         this.known.clear();
+        this.listed.clear();
         this.answered = false;
         try {
             this.socket?.close();
@@ -266,22 +269,11 @@ export class SerialOsc {
         this.answered = true;
         let changed = !wasAnswered;
         if (address === '/serialosc/device' || address === '/serialosc/add') {
-            const existing = this.known.get(id);
-            if (!existing || existing.port !== port) {
-                const device = { id, type, port, cols: 16, rows: 8 };
-                this.known.set(id, device);
-                this.setUp(port);
-                this.connect(device);
-                changed = true;
-            }
+            // serialosc lists arcs beside grids.
+            if (!/\barc\b/i.test(type))
+                changed = this.add(id, type, port) || changed;
         } else if (address === '/serialosc/remove') {
-            const existing = this.known.get(id);
-            if (existing) {
-                this.known.delete(id);
-                this.surfaces.get(id)?.retire();
-                this.surfaces.delete(id);
-                changed = true;
-            }
+            changed = this.drop(id) || changed;
         } else {
             return;
         }
@@ -290,6 +282,36 @@ export class SerialOsc {
             this.askSerialosc('/serialosc/notify');
         }
         if (changed) this.changed();
+    }
+
+    /**
+     * Drops the grids the last poll didn't list, so an unplug is noticed even
+     * when serialosc restarted and forgot it was asked to notify.
+     */
+    private dropUnlisted(): void {
+        let changed = false;
+        for (const id of [...this.known.keys()]) {
+            if (!this.listed.has(id)) changed = this.drop(id) || changed;
+        }
+        this.listed.clear();
+        if (changed) this.changed();
+    }
+
+    private add(id: string, type: string, port: number): boolean {
+        this.listed.add(id);
+        if (this.known.get(id)?.port === port) return false;
+        const device = { id, type, port, cols: 16, rows: 8 };
+        this.known.set(id, device);
+        this.setUp(port);
+        this.connect(device);
+        return true;
+    }
+
+    private drop(id: string): boolean {
+        if (!this.known.delete(id)) return false;
+        this.surfaces.get(id)?.retire();
+        this.surfaces.delete(id);
+        return true;
     }
 
     private setUp(port: number): void {

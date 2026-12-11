@@ -105,6 +105,29 @@ describe('SerialOsc', () => {
         );
     });
 
+    it('drops a grid the poll stops listing, notified or not', async () => {
+        const { fake, client } = await connect({});
+        await until(() => client.devices.length === 1);
+        fake.restart();
+        fake.unplug();
+        await until(() => client.devices.length === 0);
+        expect(client.surfaceFor(fake.id)).toBeNull();
+    });
+
+    it('leaves arcs out', async () => {
+        const { fake, client } = await connect({ type: 'monome arc 4' });
+        await until(
+            () =>
+                addresses(fake.serialoscMessages).filter(
+                    (a) => a === '/serialosc/list',
+                ).length >= 2,
+        );
+        await settle();
+        expect(client.status).toBe('running');
+        expect(client.devices).toEqual([]);
+        expect(fake.deviceMessages).toEqual([]);
+    });
+
     it('delivers keys to the surface until unsubscribed', async () => {
         const { fake, client } = await connect({});
         await until(() => client.surfaceFor(fake.id) !== null);

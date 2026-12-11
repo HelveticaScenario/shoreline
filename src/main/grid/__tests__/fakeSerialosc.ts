@@ -36,6 +36,8 @@ export interface FakeSerialosc {
     /** Plugs the grid in or pulls it out, telling those who asked to be notified. */
     plug(): void;
     unplug(): void;
+    /** Forgets who asked to be notified, as a restarted serialosc does. */
+    restart(): void;
     close(): void;
 }
 
@@ -161,6 +163,9 @@ export async function startFakeSerialosc(
         unplug: () => {
             plugged = false;
             notify('/serialosc/remove');
+        },
+        restart: () => {
+            notifyTargets = [];
         },
         close: () => {
             serialosc.close();

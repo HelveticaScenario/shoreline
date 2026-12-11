@@ -206,7 +206,7 @@ export const GRID_DIAGRAMS = {
         rows: 8,
         selected: 0,
         tabs: [MELODY, DRUMS],
-        ui: ui({ low: 46, view: 'roll' }),
+        ui: ui({ rollLow: 48, view: 'roll' }),
     },
     small: {
         bands: [
@@ -228,8 +228,8 @@ export const GRID_DIAGRAMS = {
 
 export type GridDiagramName = keyof typeof GRID_DIAGRAMS;
 
-/** The label of each control of `spec`'s grid, by column, on its first
- *  layer. */
+/** The label of each control of `spec`'s grid, by column, on the layer its
+ *  ⇧ state shows. */
 export function controlLabels(spec: GridDiagramSpec): (string | null)[] {
     const { controls } = gridLayout(spec.cols, spec.rows);
     const layer = controls[spec.ui.shift ? controls.length - 1 : 0];

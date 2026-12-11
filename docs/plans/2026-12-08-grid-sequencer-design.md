@@ -280,7 +280,7 @@ $grid(
 
 - **Canonical order** when the grid writes a step: the note with its `'`, then `*`, then `?` (`c3'3.5*2?0.5`). Each note of a stack or `<…>` step carries its own velocity (`<c3'3.5 eb3'2>*2`). Any order mini-notation accepts is fine by hand.
 - **Left out:** `[a b]` subdivisions (use more steps per cycle), `@`, `!`, `|`, euclid, `{…}`, `/` and `.` feet. Top-level `,` is also out except between kit voices. The factory reports each as an error that names the step-notation way to write it, e.g. "`bd(3,8)` isn't step notation: write it out as `bd - - bd - - bd -`".
-- **Writing back:** the grid prints the whole string. It keeps the layout where it can: steps per line, rest spelling, accidental spelling, octaves left out if every note left them out, and the column alignment of kit voices.
+- **Writing back:** the grid prints the whole string, laid out as the second **Layout** in §5.2 describes. It keeps the rest spelling and the spelling of the steps it doesn't touch.
 - **Rests:** the grid writes a rest as `-`, the way most step sequencers draw an empty step. It writes `~` only into a string that already spells its rests `~` (more `~` than `-`), so a hand-written string keeps its spelling.
 - **Quotes:** a string the grid creates is a template literal, so a `'` never needs escaping. If an existing `'…'` string would gain a `'`, the grid turns it into a template.
 
@@ -302,7 +302,7 @@ After a run, every tab re-reads its steps from the patch: what the grid last wro
 ### 4.3 Lights
 
 - **Live state:** the `$cycle` live state gains `position: Option<f64>`, the grooved playhead it last played at, written on the audio thread into the existing `Copy` highlight slot with no allocation. `getCyclePositions(ids)` reads it; each lane's step and loop follow from it (`floor(pos·N) mod len`, `floor(floor(pos·N)/len)`), so kit lanes need no per-voice state.
-- **Polling:** a narrow N-API getter, `getGridState(moduleIds) → Uint32Array`, gives main the playing steps of every `$grid` once per LED frame (≤ 60 fps): the selected one for its cursors, the others for their tab flashes.
+- **Polling:** main calls `getCyclePositions` for every `$grid` once per LED frame (≤ 60 fps): the selected one for its cursors, the others for their tab flashes.
 - **Accuracy:** because the cursors come from the engine, they move over rests and follow groove and swing exactly.
 
 ## 5. On the grid (monome 128, 16×8)
@@ -358,7 +358,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ### 5.4 Other views
 
-- **Roll [R]** (note mode; Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` change the octave.
+- **Roll [R]** (note mode; Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. `−`/`+` move it by as many pitches as it shows.
 - **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5, for the selected `$grid` (note mode) or the selected lane (kit mode). Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
 
     | Page           | Bar rows (bottom → top)          | Default |

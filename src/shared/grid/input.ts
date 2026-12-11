@@ -4,8 +4,8 @@
  *
  * A step toggles only on a tap: a short press with no other key pressed while
  * it was down. Holding a step shows it, or picks its notes or ties it, and
- * leaves it as it was. Holding the
- * edit key and tapping a step sets the length, the way kria's loop key does.
+ * leaves it as it was. Holding the edit key and pressing a step sets the
+ * length, the way kria's loop key does.
  */
 import type { GridGesture } from './gestures';
 import {
@@ -40,6 +40,7 @@ export function defaultUi(): GridUiState {
         lane: 0,
         lens: null,
         low: DEFAULT_LOW,
+        rollLow: DEFAULT_LOW,
         note: null,
         page: 0,
         paramPage: 'velocity',
@@ -66,11 +67,13 @@ export class GridInput {
     private layout: GridLayout;
     private readonly uis = new Map<string, GridUiState>();
     private readonly down = new Map<string, Down>();
-    /** Note mode: the keys pressed while steps are held, oldest first. */
     private shift = false;
     private paramsHeld = false;
     private editHeld = false;
     private copyHeld = false;
+    /** The control each control-row key pressed is, by column, as it was
+     *  when pressed: ⇧ may change layers before it is let go. */
+    private readonly controlsDown = new Map<number, GridControl | null>();
     /** While copy is held: the step tapped first, which later taps take. */
     private copySource: string | null = null;
     /** Note mode: each step pressed while another was held, and the step it
@@ -89,6 +92,7 @@ export class GridInput {
     resize(cols: number, rows: number): void {
         this.layout = gridLayout(cols, rows);
         this.down.clear();
+        this.controlsDown.clear();
         this.tieFrom.clear();
         for (const ui of this.uis.values()) {
             ui.held = [];
@@ -140,9 +144,17 @@ export class GridInput {
 
     private pressTab(x: number): void {
         const index = (this.shift ? this.layout.cols : 0) + x;
-        if (index < this.host.tabs().length) {
-            this.host.select(index);
+        if (
+            index >= this.host.tabs().length ||
+            index === this.host.selected()
+        ) {
+            return;
         }
+        // A step held on the tab left is let go on the next one.
+        this.ui().held = [];
+        this.tieFrom.clear();
+        this.copySource = null;
+        this.host.select(index);
     }
 
     private controlAt(x: number): GridControl | null {
@@ -151,9 +163,14 @@ export class GridInput {
     }
 
     private pressControl(x: number, isDown: boolean): void {
-        const control =
-            this.controlAt(x) ??
-            (this.shift ? null : this.layout.controls[0][x]);
+        const control = isDown
+            ? this.controlAt(x)
+            : (this.controlsDown.get(x) ?? this.controlAt(x));
+        if (isDown) {
+            this.controlsDown.set(x, control);
+        } else {
+            this.controlsDown.delete(x);
+        }
         if (control === 'shift') {
             this.shift = isDown;
             return;
@@ -258,7 +275,8 @@ export class GridInput {
         return true;
     }
 
-    /** −/+: the octave in note mode, the lanes shown in kit mode. */
+    /** −/+: the lanes shown in kit mode, Roll's pitches a screen at a time, or
+     *  the keyboard's octave. */
     private move(by: number): void {
         const ui = this.ui();
         if (this.tab()?.mode === 'kit') {
@@ -267,6 +285,12 @@ export class GridInput {
                 (this.tab()?.voices.length ?? 0) - this.layout.kitLanes,
             );
             ui.firstLane = Math.min(last, Math.max(0, ui.firstLane + by));
+        } else if (ui.view === 'roll') {
+            const rows = this.layout.barRows;
+            ui.rollLow = Math.min(
+                127 - rows + 1,
+                Math.max(0, ui.rollLow + rows * by),
+            );
         } else {
             ui.low = Math.min(108, Math.max(0, ui.low + 12 * by));
         }
@@ -475,13 +499,10 @@ export class GridInput {
     ): void {
         if (y >= this.layout.barRows) return;
         const step = ui.page * this.layout.cols + x;
-        const midi = ui.low + (this.layout.barRows - 1 - y);
+        const midi = ui.rollLow + (this.layout.barRows - 1 - y);
         const loop = this.loopFor(0);
         const current = tab.voices[0]?.[step];
-        const shown =
-            current?.kind === 'loop'
-                ? current.loops[loop % current.loops.length]
-                : current;
+        const shown = current && stepInLoop(current, loop);
         if (
             shown?.kind === 'played' &&
             shown.notes.length === 1 &&

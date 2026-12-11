@@ -252,6 +252,48 @@ describe('note mode', () => {
             { loop: 0, step: 0, type: 'toggle' },
         ]);
     });
+
+    test('roll moves a screen of pitches at a time', () => {
+        const { gestures, input, layout, tap, tapControl } = harness();
+        tapControl('roll');
+        tapControl('up');
+        expect(input.ui().rollLow).toBe(48 + layout.barRows);
+        expect(input.ui().low).toBe(48);
+        tap(1, layout.barRows - 1);
+        expect(gestures).toEqual([
+            { loop: 0, notes: ['f#3'], steps: [1], type: 'notes' },
+        ]);
+    });
+
+    test('a step held while the tab changes is let go', () => {
+        const { gestures, press, release, tap, layout } = harness();
+        press(3, 0);
+        tap(1, layout.tabRow);
+        release(3, 0);
+        tap(0, layout.tabRow);
+        tap(5, 0);
+        expect(gestures).toEqual([{ loop: 0, step: 5, type: 'toggle' }]);
+    });
+
+    test('a control let go after ⇧ changes layers is let go', () => {
+        const { gestures, layout, press, release, tap } = harness(8, 8);
+        const at = (layer: number, control: GridControl) =>
+            layout.controls[layer].indexOf(control);
+        press(at(0, 'edit'), layout.controlRow);
+        press(at(0, 'shift'), layout.controlRow);
+        release(at(0, 'edit'), layout.controlRow);
+        release(at(0, 'shift'), layout.controlRow);
+        tap(5, 0);
+        press(at(0, 'shift'), layout.controlRow);
+        press(at(1, 'copy'), layout.controlRow);
+        release(at(0, 'shift'), layout.controlRow);
+        release(at(1, 'copy'), layout.controlRow);
+        tap(6, 0);
+        expect(gestures).toEqual([
+            { loop: 0, step: 5, type: 'toggle' },
+            { loop: 0, step: 6, type: 'toggle' },
+        ]);
+    });
 });
 
 describe('kit mode', () => {

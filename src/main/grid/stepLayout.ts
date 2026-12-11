@@ -1,37 +1,16 @@
 /**
- * A steps string as the grid edits it: its comma voices, each a list of step
- * tokens with the text around them, so writing a step back keeps the
- * string's layout.
+ * The comma voices of a steps string, each a list of its step tokens: the
+ * words between whitespace outside brackets.
  */
-
-export interface VoiceText {
-    /** Text before the first step. */
-    lead: string;
-    tokens: string[];
-    /** `seps[k]` is the text before `tokens[k]`; `seps[0]` is unused. */
-    seps: string[];
-    /** Text after the last step. */
-    trail: string;
-}
-
-/** The comma voices of `source`, each split into its steps. */
-export function splitVoices(source: string): VoiceText[] {
-    const voices: VoiceText[] = [];
-    let voice = emptyVoice();
-    let gap = '';
+export function splitVoices(source: string): string[][] {
+    const voices: string[][] = [[]];
     let token = '';
     let depth = 0;
     const endToken = () => {
-        if (token === '') {
-            return;
+        if (token !== '') {
+            voices[voices.length - 1].push(token);
+            token = '';
         }
-        if (voice.tokens.length === 0) {
-            voice.lead = gap;
-        }
-        voice.seps.push(gap);
-        voice.tokens.push(token);
-        gap = '';
-        token = '';
     };
     for (const char of source) {
         if ('[<{('.includes(char)) {
@@ -41,119 +20,34 @@ export function splitVoices(source: string): VoiceText[] {
         }
         if (depth === 0 && char === ',') {
             endToken();
-            if (voice.tokens.length === 0) {
-                voice.lead = gap;
-            } else {
-                voice.trail = gap;
-            }
-            voices.push(voice);
-            voice = emptyVoice();
-            gap = '';
+            voices.push([]);
         } else if (depth === 0 && /\s/.test(char)) {
             endToken();
-            gap += char;
         } else {
             token += char;
         }
     }
     endToken();
-    if (voice.tokens.length === 0) {
-        voice.lead = gap;
-    } else {
-        voice.trail = gap;
-    }
-    voices.push(voice);
     return voices;
 }
 
-function emptyVoice(): VoiceText {
-    return { lead: '', seps: [], tokens: [], trail: '' };
-}
-
-/** The text of `voice`. */
-export function voiceText({ lead, seps, tokens, trail }: VoiceText): string {
-    return (
-        lead +
-        tokens.map((token, k) => (k > 0 ? seps[k] : '') + token).join('') +
-        trail
-    );
-}
-
-/** The steps string of `voices`. */
-export function joinVoices(voices: VoiceText[]): string {
-    return voices.map(voiceText).join(',');
-}
-
 /**
- * Set step `k` of `voice` to `text`. With `align`, the space after it grows
- * or shrinks so the steps after it keep their columns.
- */
-export function setToken(
-    voice: VoiceText,
-    k: number,
-    text: string,
-    align: boolean,
-): void {
-    const grown = text.length - voice.tokens[k].length;
-    voice.tokens[k] = text;
-    const after = voice.seps[k + 1];
-    if (align && after !== undefined && /^ +$/.test(after)) {
-        voice.seps[k + 1] = ' '.repeat(Math.max(1, after.length - grown));
-    }
-}
-
-/**
- * Make `voice` `length` steps long: drop steps from its end, or add the steps
- * `fill` gives, keeping its steps per line. Returns the steps dropped.
- */
-export function setVoiceLength(
-    voice: VoiceText,
-    length: number,
-    fill: (k: number) => string,
-): string[] {
-    const spacing = lineSpacing(voice);
-    const dropped = voice.tokens.splice(length);
-    voice.seps.splice(length);
-    for (let k = voice.tokens.length; k < length; k++) {
-        voice.seps.push(k === 0 ? '' : spacing(k));
-        voice.tokens.push(fill(k));
-    }
-    return dropped;
-}
-
-/**
- * Make `voice` `length` steps long, lengthening it with `tail`, the steps a
+ * Make `tokens` `length` steps long, lengthening it with `tail`, the steps a
  * shortening dropped, then `rest`. Returns the new tail: the steps this drops,
  * then those of `tail` it didn't bring back.
  */
 export function resizeVoice(
-    voice: VoiceText,
+    tokens: string[],
     length: number,
     tail: readonly string[],
     rest: string,
 ): string[] {
-    const from = voice.tokens.length;
-    const dropped = setVoiceLength(
-        voice,
-        length,
-        (k) => tail[k - from] ?? rest,
-    );
-    return length < from ? [...dropped, ...tail] : tail.slice(length - from);
-}
-
-/**
- * The text before step `k` of `voice` as its lines space it: a voice
- * written over several lines breaks a line where its first line ended.
- */
-function lineSpacing({ seps }: VoiceText): (k: number) => string {
-    const perLine = seps.findIndex((sep, k) => k > 0 && sep.includes('\n'));
-    if (perLine < 1) {
-        return () => ' ';
+    const from = tokens.length;
+    const dropped = tokens.splice(length);
+    for (let k = from; k < length; k++) {
+        tokens.push(tail[k - from] ?? rest);
     }
-    const lineBreak = seps[perLine];
-    const firstLine = seps.slice(0, perLine);
-    return (k) =>
-        k % perLine === 0 ? lineBreak : (firstLine[k % perLine] ?? ' ');
+    return length < from ? [...dropped, ...tail] : tail.slice(length - from);
 }
 
 /** The most steps a line of a steps string holds. */
@@ -223,9 +117,13 @@ export function readGridText(source: string): GridText | null {
     return null;
 }
 
-/** The text of `text`, its steps replaced by `steps`. */
-export function writeGridText(text: GridText, steps: string): string {
-    return `${text.head}${steps}${text.tail}`;
+/** The `$grid` string of `frame` playing `voices`, laid out by `inLines`. */
+export function printGridText(frame: GridText, voices: string[][]): string {
+    const steps = voices.map((tokens) => tokens.join(' ')).join(', ');
+    return inLines(
+        `${frame.head}${steps}${frame.tail}`,
+        stepsPerLine(frame.stepsPerCycle),
+    );
 }
 
 /**
@@ -241,9 +139,9 @@ export function inLines(source: string, perLine: number): string {
         return source;
     }
     const tail = text.tail.trim();
-    const voices = splitVoices(text.steps)
-        .map(({ tokens }) => tokens)
-        .filter((tokens, v, all) => tokens.length > 0 || all.length === 1);
+    const voices = splitVoices(text.steps).filter(
+        (tokens, v, all) => tokens.length > 0 || all.length === 1,
+    );
     if (voices.length === 1 && voices[0].length <= perLine) {
         return `<${voices[0].join(' ')}${tail}`;
     }

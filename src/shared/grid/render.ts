@@ -51,8 +51,10 @@ export interface GridUiState {
     view: GridView;
     /** The page of steps shown. */
     page: number;
-    /** Note mode: the MIDI note at the bottom left of the keyboard or Roll. */
+    /** Note mode: the MIDI note of the keyboard's bottom left key, a C. */
     low: number;
+    /** Note mode: the MIDI note of Roll's bottom row. */
+    rollLow: number;
     /** Kit mode: the first lane shown. */
     firstLane: number;
     /** Kit mode: the lane the Params page edits. */
@@ -188,7 +190,7 @@ class ViewDraw {
         this.keyboard(noteStepRows);
     }
 
-    /** One octave a row from `top`, the lowest at the bottom. */
+    /** The keyboard from row `top`, laid out by `keyAt`. */
     private keyboard(top: number): void {
         const { cols, keyRows } = this.layout;
         const lit = new Set<number>();
@@ -261,7 +263,7 @@ class ViewDraw {
                     ? this.tab.ghosts[0]?.[i - voice.length]
                     : undefined;
             for (let r = 0; r < barRows; r++) {
-                const midi = this.ui.low + (barRows - 1 - r);
+                const midi = this.ui.rollLow + (barRows - 1 - r);
                 const plays = sounding.includes(midi);
                 const kind: CellKind = ghost
                     ? ghost.kind === 'played' &&
@@ -274,7 +276,7 @@ class ViewDraw {
                           : i === cursor
                             ? 'cursor'
                             : 'onset'
-                      : i < Math.max(shown, voice.length)
+                      : i < shown
                         ? i === cursor
                             ? 'empty'
                             : 'off'

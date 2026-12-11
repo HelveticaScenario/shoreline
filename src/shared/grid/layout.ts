@@ -26,7 +26,8 @@ export interface GridLayout {
     rows: number;
     /** Note mode: the rows of steps, `cols` steps to a row. */
     noteStepRows: number;
-    /** Note mode: the keyboard's rows, one octave each, below the steps. */
+    /** Note mode: the keyboard's rows below the steps, in pairs laid out by
+     *  `keyAt`. */
     keyRows: number;
     /** Kit mode: the lanes shown at once, one to a row. */
     kitLanes: number;

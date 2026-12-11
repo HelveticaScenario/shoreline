@@ -254,7 +254,7 @@ class StepCheck {
                 "a `,` inside brackets isn't a voice of its own: write the voices side by side, as in `bd - -, - sd -`",
             );
         }
-        voices.forEach(({ tokens }, v) => {
+        voices.forEach((tokens, v) => {
             if (tokens.length !== lengths[v]) {
                 throw this.refuse(
                     tokens.join(' '),

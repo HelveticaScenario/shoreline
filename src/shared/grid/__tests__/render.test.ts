@@ -103,7 +103,7 @@ describe('renderFrame', () => {
         expect(levelOf(at(9, 0))).toBeGreaterThan(levelOf(at(1, 0)));
         const roll = frame({
             tabs: [ghosted, kitTab],
-            ui: { low: 50, view: 'roll' },
+            ui: { rollLow: 50, view: 'roll' },
         });
         const { barRows } = gridLayout(16, 8);
         expect(roll.at(9, barRows - 1 - (55 - 50)).kind).toBe('ghost');

@@ -124,9 +124,7 @@ export function readLoop(text: string): string[] | null {
         }
     }
     const voices = splitVoices(text.slice(1, -1));
-    return voices.length === 1 && voices[0].tokens.length > 0
-        ? voices[0].tokens
-        : null;
+    return voices.length === 1 && voices[0].length > 0 ? voices[0] : null;
 }
 
 export function writeLoop(loops: string[]): string {

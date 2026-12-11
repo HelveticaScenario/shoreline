@@ -1,15 +1,10 @@
 import { useEffect, useState } from 'react';
 import electronAPI from '../electronAPI';
-import type {
-    GridDeviceInfo,
-    GridDevicesState,
+import {
+    playingGrid,
+    type GridDeviceInfo,
+    type GridDevicesState,
 } from '../../shared/grid/devices';
-
-/** The grid that plays: the chosen one while connected, otherwise the first. */
-function playingId({ devices, selected }: GridDevicesState): string | null {
-    if (selected && devices.some((d) => d.id === selected)) return selected;
-    return devices[0]?.id ?? null;
-}
 
 const describe = (d: GridDeviceInfo) =>
     `${d.id} — ${d.type} (${d.cols}×${d.rows})`;
@@ -30,7 +25,7 @@ export function GridSettings() {
         };
     }, []);
 
-    const playing = state && playingId(state);
+    const playing = state && playingGrid(state)?.id;
 
     return (
         <div className="settings-tab-content settings-section">

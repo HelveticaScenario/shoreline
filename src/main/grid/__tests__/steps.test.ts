@@ -3,15 +3,19 @@ import { describe, expect, test } from 'vitest';
 import { gridPattern } from '../../dsl/miniNotation/steps';
 import { KitSteps } from '../kitSteps';
 import { NoteSteps } from '../noteSteps';
-import { readGridText } from '../stepLayout';
+import { readGridText, splitVoices } from '../stepLayout';
 
 /** A model of `steps` at `n` steps to a cycle. */
 const notes = (steps: string, n = 16) => new NoteSteps(`<${steps}>*${n}`);
 const kit = (steps: string, n = 16) => new KitSteps(`<${steps}>*${n}`);
 
-/** The steps of a model's `<steps>*N` string. */
+/** The steps of a model's `<steps>*N` string, a voice to a line, whatever
+ *  its layout. */
 const inner = ({ text }: { text: string }): string =>
-    readGridText(text)?.steps ?? text;
+    splitVoices(readGridText(text)?.steps ?? text)
+        .filter((tokens) => tokens.length > 0)
+        .map((tokens) => tokens.join(' '))
+        .join(',\n');
 
 /** The steps of `model`, whose string must be step notation in `mode`. */
 function checked(model: { text: string }, mode: 'note' | 'kit'): string {
@@ -57,20 +61,22 @@ describe('note steps', () => {
         expect(checked(steps, 'note')).toBe("c3 c3 g3'2 a3'3");
     });
 
-    test('toggling on and off gives back the same string', () => {
-        const source = 'c3  e3 ~\n~   g3 ~';
-        const steps = notes(source, 16);
-        steps.toggle(2, 'a3');
-        steps.toggle(2, null);
-        expect(inner(steps)).toBe(source);
+    test('toggling on and off gives back the same steps', () => {
+        const steps = notes("c3'3*2 e3 ~ g3 ~", 16);
+        steps.toggle(0, null);
+        steps.toggle(0, null);
+        expect(inner(steps)).toBe("c3'3*2 e3 ~ g3 ~");
     });
 
-    test('keeps the rest spelling, line breaks and spacing', () => {
+    test('keeps the rest spelling, laying the steps out by inLines', () => {
         const steps = notes('\n  c3 ~ ~ ~\n  e3 ~ ~ ~\n', 16);
         steps.toggle(1, 'd3');
         steps.setLength(12);
-        expect(checked(steps, 'note')).toBe(
-            '\n  c3 d3 ~ ~\n  e3 ~ ~ ~\n  ~ ~ ~ ~\n',
+        expect(steps.text).toBe('<c3 d3 ~ ~ e3 ~ ~ ~ ~ ~ ~ ~>*16');
+        const long = notes('c3 ~', 32);
+        long.setLength(20);
+        expect(long.text).toBe(
+            '\n  <\n    c3 ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~\n    ~  ~ ~ ~\n  >*32\n',
         );
     });
 
@@ -135,29 +141,27 @@ describe('kit steps', () => {
         steps.toggle(2, 0);
         steps.toggle(0, 4, 3);
         expect(checked(steps, 'kit')).toBe(
-            "-  - - - bd'3 - - -,\nch - - - - - - -",
+            "- - - - bd'3 - - -,\nch - - - - - - -",
         );
     });
 
-    test('keeps the columns of the voices aligned', () => {
-        const source = '\n  bd -  -  - ,\n  ch ch ch ch\n';
-        const steps = kit(source, 16);
+    test('lines the voices up in columns', () => {
+        const steps = kit('bd - - -,\nch ch ch ch', 4);
         steps.toggle(2, 1, 2);
         steps.toggle(1, 2);
-        expect(checked(steps, 'kit')).toBe(
-            '\n  bd -  -  - ,\n  -  -  sd - - - - - - - - - - - - -,\n  ch -  ch ch\n',
+        expect(steps.text).toBe(
+            '\n  <\n    bd - -  -,\n    -  - sd -,\n    ch - ch ch\n  >*4\n',
         );
     });
 
-    test('a voice dropped and added back keeps its line', () => {
-        const source = '\n  bd - - -,\n  sd - - -\n';
-        const steps = kit(source, 4);
+    test('a voice dropped and added back takes its place in kit order', () => {
+        const steps = kit('bd - - -,\nsd - - -', 4);
         steps.toggle(0, 0);
         steps.toggle(0, 0);
-        expect(inner(steps)).toBe(source);
-        const one = kit('\n  bd - - -\n', 4);
-        one.toggle(1, 1);
-        expect(inner(one)).toBe('\n  bd - - -,\n  -  sd - -\n');
+        expect(inner(steps)).toBe('bd - - -,\nsd - - -');
+        const one = kit('sd - - -', 4);
+        one.toggle(0, 1);
+        expect(inner(one)).toBe('- bd - -,\nsd - - -');
     });
 
     test('drops a voice with no hits left', () => {

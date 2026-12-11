@@ -13,6 +13,14 @@ export interface GridDevicesState {
      */
     status: 'searching' | 'running';
     devices: GridDeviceInfo[];
-    /** The id of the grid that plays; null plays the first one listed. */
+    /** The grid chosen in Settings, connected or not; null for none. */
     selected: string | null;
+}
+
+/** The grid that plays: the chosen one while connected, otherwise the first. */
+export function playingGrid({
+    devices,
+    selected,
+}: GridDevicesState): GridDeviceInfo | null {
+    return devices.find(({ id }) => id === selected) ?? devices[0] ?? null;
 }

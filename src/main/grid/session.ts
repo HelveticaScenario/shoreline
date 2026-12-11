@@ -22,7 +22,6 @@ import type { ParamOp } from '../../shared/paramOps';
 import { KitSteps } from './kitSteps';
 import { NoteSteps } from './noteSteps';
 import { chordOf } from './chords';
-import { inLines, stepsPerLine } from './stepLayout';
 import { FULL_VELOCITY } from './stepToken';
 import { gridNumber } from '../../shared/dsl/gridId';
 
@@ -123,16 +122,11 @@ export class GridSession {
             return;
         }
         const before = tab.steps.text;
-        const tails = tailsOf(tab.steps);
+        const tails = tailsOf(tab.steps).map((tail) => [...tail]);
         applyGesture(tab, gesture);
-        let text = tab.steps.text;
+        const text = tab.steps.text;
         if (text === before) {
             return;
-        }
-        const lines = inLines(text, stepsPerLine(tab.steps.stepsPerCycle));
-        if (lines !== text) {
-            tab.steps = stepsFor(tab.mode, lines, tailsOf(tab.steps));
-            text = lines;
         }
         if (this.play(tab, text)) {
             this.host.sendSteps(tab.id, text);

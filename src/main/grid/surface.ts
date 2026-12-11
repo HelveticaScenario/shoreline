@@ -15,5 +15,3 @@ export interface GridSurface {
      *  function is called. */
     keys(onKey: (x: number, y: number, down: boolean) => void): () => void;
 }
-
-export type { GridDeviceInfo } from '../../shared/grid/devices';

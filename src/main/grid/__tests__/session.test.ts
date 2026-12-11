@@ -508,4 +508,22 @@ describe('the grid session’s chords and ghosts', () => {
             { kind: 'rest' },
         ]);
     });
+
+    test('a refused shortening keeps no ghosts', () => {
+        const { engine, session } = harness(
+            "const d = $grid('<bd - bd ->*16', { mode: 'kit' })",
+        );
+        engine.refuses = true;
+        session.gesture({ lane: 0, length: 2, type: 'length' });
+        expect(session.gridTabs[0].ghosts[0]).toEqual([]);
+    });
+
+    test('a kit hit turned off and on again keeps its velocity and ratchet', () => {
+        const { heard, session } = harness(
+            "const d = $grid('<bd\\'3*2 - bd -, - sd - ->*4', { mode: 'kit' })",
+        );
+        session.gesture({ lane: 0, step: 0, type: 'toggle' });
+        session.gesture({ lane: 0, step: 0, type: 'toggle' });
+        expect(heard()).toContain("bd'3*2");
+    });
 });

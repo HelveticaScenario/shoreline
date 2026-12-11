@@ -124,6 +124,7 @@ import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
 import { GridController } from './grid/controller';
 import { devicesState, SerialOsc } from './grid/serialosc';
+import { playingGrid } from '../shared/grid/devices';
 import { GridSession } from './grid/session';
 import { installTestSurface } from './grid/testSurface';
 import { z } from 'zod';
@@ -1202,12 +1203,10 @@ const chosenGrid = (): string | null => configStore.load().gridDevice ?? null;
 
 /** Plays on the chosen grid while it is connected, else on the first. */
 function pickGrid(): void {
-    const chosen = chosenGrid();
-    const device =
-        serialosc.devices.find(({ id }) => id === chosen) ??
-        serialosc.devices[0];
+    const state = devicesState(serialosc, chosenGrid());
+    const device = playingGrid(state);
     gridController.setSurface(device ? serialosc.surfaceFor(device.id) : null);
-    sendToRenderer(IPC_CHANNELS.GRID_DEVICES, devicesState(serialosc, chosen));
+    sendToRenderer(IPC_CHANNELS.GRID_DEVICES, state);
 }
 
 serialosc.onChange(pickGrid);

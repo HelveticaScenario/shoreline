@@ -3,7 +3,12 @@ import { describe, expect, test } from 'vitest';
 import { gridPattern } from '../../dsl/miniNotation/steps';
 import { KitSteps } from '../kitSteps';
 import { NoteSteps } from '../noteSteps';
-import { inLines, readGridText, stepsPerLine } from '../stepLayout';
+import {
+    inLines,
+    readGridText,
+    splitVoices,
+    stepsPerLine,
+} from '../stepLayout';
 import {
     gridStepOf,
     isPlayed,
@@ -19,9 +24,13 @@ import {
 const notes = (steps: string, n = 16) => new NoteSteps(`<${steps}>*${n}`);
 const kit = (steps: string, n = 16) => new KitSteps(`<${steps}>*${n}`);
 
-/** The steps of a model's `<steps>*N` string. */
+/** The steps of a model's `<steps>*N` string, a voice to a line, whatever
+ *  its layout. */
 const inner = ({ text }: { text: string }): string =>
-    readGridText(text)?.steps ?? text;
+    splitVoices(readGridText(text)?.steps ?? text)
+        .filter((tokens) => tokens.length > 0)
+        .map((tokens) => tokens.join(' '))
+        .join(',\n');
 
 /** The steps of `model`, whose string must be step notation in `mode`. */
 function checked(model: { text: string }, mode: 'note' | 'kit'): string {
@@ -179,17 +188,17 @@ describe('kit steps', () => {
         expect(inner(steps)).toBe("bd - <- bd'3> -");
     });
 
-    test('sets a hit’s velocity, ratchet and chance, keeping the columns', () => {
-        const steps = kit('bd     -      -,\nsd     sd     -', 16);
+    test('sets a hit’s velocity, ratchet and chance', () => {
+        const steps = kit('bd - -,\nsd sd -', 16);
         steps.setParam(1, 1, 'ratchet', 3);
         steps.setParam(0, 0, 'velocity', 2.5);
-        expect(checked(steps, 'kit')).toBe("bd'2.5 -      -,\nsd     sd*3   -");
+        expect(checked(steps, 'kit')).toBe("bd'2.5 - -,\nsd sd*3 -");
         steps.setParam(1, 1, 'ratchet', null);
         steps.setParam(1, 0, 'chance', 0.5);
-        expect(checked(steps, 'kit')).toBe("bd'2.5 -      -,\nsd?0.5 sd     -");
+        expect(checked(steps, 'kit')).toBe("bd'2.5 - -,\nsd?0.5 sd -");
         steps.setParam(0, 1, 'velocity', 2);
         steps.setParam(2, 0, 'velocity', 2);
-        expect(inner(steps)).toBe("bd'2.5 -      -,\nsd?0.5 sd     -");
+        expect(inner(steps)).toBe("bd'2.5 - -,\nsd?0.5 sd -");
     });
 });
 
@@ -252,7 +261,7 @@ describe('copied steps', () => {
     test('a kit hit copied to another lane plays that lane', () => {
         const steps = kit("bd'3 - - -", 4);
         steps.paste(0, 0, 1, 2);
-        expect(inner(steps)).toBe("bd'3 - - -,\n-    - sd'3 -");
+        expect(inner(steps)).toBe("bd'3 - - -,\n- - sd'3 -");
     });
 
     test('a kit page is copied lane by lane; a shorter lane keeps looping', () => {
