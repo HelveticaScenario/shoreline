@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { gridLayout } from '../../../shared/grid/layout';
+import { GRID_LAYOUT } from '../../../shared/grid/layout';
 import { execPatch } from '../../dsl/__tests__/patchQueries';
 import { GridController } from '../controller';
 import { GridSession } from '../session';
 import type { GridSurface } from '../surface';
 
 /** A grid that records each frame and plays presses as `press` gives them. */
-function fakeSurface(cols = 16, rows = 8) {
+function fakeSurface() {
+    const [cols, rows] = [16, 8];
     const frames: Uint8Array[] = [];
     let onKey: ((x: number, y: number, down: boolean) => void) | null = null;
     let stopped = 0;
@@ -75,7 +76,7 @@ describe('the grid controller', () => {
         controller.setSurface(grid.surface);
         grid.tap(2, 0);
         expect(steps).toEqual([['$grid-1', '<c3 - c3 ->*4']]);
-        grid.tap(1, gridLayout(16).tabRow);
+        grid.tap(1, GRID_LAYOUT.tabRow);
         expect(session.selected).toBe('$grid-2');
         controller.stop();
     });
@@ -84,25 +85,20 @@ describe('the grid controller', () => {
         const { controller, undos } = harness(TWO_GRIDS);
         const grid = fakeSurface();
         controller.setSurface(grid.surface);
-        const { controlRow, controls } = gridLayout(16);
-        grid.tap(controls[0].indexOf('undo'), controlRow);
+        const { controlRow, controls } = GRID_LAYOUT;
+        grid.tap(controls.indexOf('undo'), controlRow);
         expect(undos).toEqual(['$grid-1']);
         controller.stop();
     });
 
     test('a frame draws a level per key', () => {
         const { controller } = harness(TWO_GRIDS);
-        for (const [cols, rows] of [
-            [8, 8],
-            [16, 8],
-        ]) {
-            const grid = fakeSurface(cols, rows);
-            controller.setSurface(grid.surface);
-            controller.frame();
-            expect(grid.frames.at(-1)).toHaveLength(cols * rows);
-            // The first step plays c3.
-            expect(grid.level(0, 0)).toBeGreaterThan(grid.level(1, 0));
-        }
+        const grid = fakeSurface();
+        controller.setSurface(grid.surface);
+        controller.frame();
+        expect(grid.frames.at(-1)).toHaveLength(16 * 8);
+        // The first step plays c3.
+        expect(grid.level(0, 0)).toBeGreaterThan(grid.level(1, 0));
         controller.stop();
     });
 
@@ -134,7 +130,7 @@ describe('the grid controller', () => {
     test('lights the playhead, and flashes a tab as it starts a step', () => {
         const { at, controller } = harness(TWO_GRIDS);
         const grid = fakeSurface();
-        const { tabRow } = gridLayout(16);
+        const { tabRow } = GRID_LAYOUT;
         controller.setSurface(grid.surface);
         at.positions = [0.5, 0];
         vi.advanceTimersByTime(16);

@@ -1,7 +1,6 @@
 /**
- * Where each part of the grid's views sits on a grid of a given size. Every
- * size keeps controls and tabs at the bottom: on a 16-wide grid one row of
- * controls, on an 8-wide one two layers of controls behind ⇧.
+ * Where each part of the grid's views sits on a 16×8 grid, the one size
+ * Shoreline plays: the view above, a row of controls and a row of tabs below.
  */
 
 /** A control, by what it does. */
@@ -21,7 +20,7 @@ export type GridControl =
     | 'undo'
     | 'copy';
 
-export interface GridLayout {
+interface GridLayout {
     cols: number;
     rows: number;
     /** Note mode: the rows of steps, `cols` steps to a row. */
@@ -36,12 +35,11 @@ export interface GridLayout {
     controlRow: number;
     /** The row of tabs. */
     tabRow: number;
-    /** The control at each column of the control row; a second list is the
-     *  layer behind ⇧. */
-    controls: (GridControl | null)[][];
+    /** The control at each column of the control row. */
+    controls: readonly (GridControl | null)[];
 }
 
-const WIDE: (GridControl | null)[] = [
+const CONTROLS: (GridControl | null)[] = [
     'edit',
     'roll',
     'params',
@@ -60,59 +58,22 @@ const WIDE: (GridControl | null)[] = [
     null,
 ];
 
-/** The layout for a grid `cols` wide: 8×8 under 16 columns, otherwise 16×8,
- *  which a 16×16 plays on its top half. */
-export function gridLayout(cols: number): GridLayout {
-    if (cols < 16) {
-        return {
-            barRows: 6,
-            cols: 8,
-            controlRow: 6,
-            controls: [
-                [
-                    'edit',
-                    'roll',
-                    'params',
-                    'pagePrev',
-                    'pageNext',
-                    'down',
-                    'up',
-                    'shift',
-                ],
-                [
-                    'lens1',
-                    'lens2',
-                    'lens3',
-                    'lens4',
-                    'undo',
-                    'copy',
-                    null,
-                    'shift',
-                ],
-            ],
-            keyRows: 2,
-            kitLanes: 6,
-            noteStepRows: 4,
-            rows: 8,
-            tabRow: 7,
-        };
-    }
-    return {
-        barRows: 6,
-        cols: 16,
-        controlRow: 6,
-        controls: [WIDE],
-        keyRows: 2,
-        kitLanes: 6,
-        noteStepRows: 4,
-        rows: 8,
-        tabRow: 7,
-    };
-}
+export const GRID_LAYOUT: GridLayout = {
+    barRows: 6,
+    cols: 16,
+    controlRow: 6,
+    controls: CONTROLS,
+    keyRows: 2,
+    kitLanes: 6,
+    noteStepRows: 4,
+    rows: 8,
+    tabRow: 7,
+};
 
 /** The steps a page shows: note mode one lane's, kit mode each lane's. */
-export function stepsPerPage(layout: GridLayout, kit: boolean): number {
-    return kit ? layout.cols : layout.cols * layout.noteStepRows;
+export function stepsPerPage(kit: boolean): number {
+    const { cols, noteStepRows } = GRID_LAYOUT;
+    return kit ? cols : cols * noteStepRows;
 }
 
 /** A keyboard octave's columns: seven white keys and a gap. */
@@ -128,14 +89,8 @@ const BLACK_KEYS = [null, 1, 3, null, 6, 8, 10];
  * white keys on row 1 and black keys on row 0; `low` is the C at the bottom
  * left.
  */
-export function keyAt(
-    layout: GridLayout,
-    low: number,
-    x: number,
-    row: number,
-): number | null {
-    const octaves = Math.floor(layout.cols / OCTAVE_COLS);
-    if (x < 0 || x >= octaves * OCTAVE_COLS) {
+export function keyAt(low: number, x: number, row: number): number | null {
+    if (x < 0 || x >= GRID_LAYOUT.cols) {
         return null;
     }
     const col = x % OCTAVE_COLS;

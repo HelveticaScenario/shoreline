@@ -8,13 +8,7 @@
  * length, the way kria's loop key does.
  */
 import type { GridGesture } from './gestures';
-import {
-    gridLayout,
-    keyAt,
-    stepsPerPage,
-    type GridControl,
-    type GridLayout,
-} from './layout';
+import { GRID_LAYOUT, keyAt, stepsPerPage } from './layout';
 import { stepInLoop, type GridTab } from './model';
 import { barValueIndex, PARAM_PAGE_ORDER, PARAM_PAGES } from './params';
 import { midiOf, noteName } from './pitch';
@@ -64,16 +58,12 @@ const MAX_STEPS = 256;
 export const TAP_MS = 300;
 
 export class GridInput {
-    private layout: GridLayout;
     private readonly uis = new Map<string, GridUiState>();
     private readonly down = new Map<string, Down>();
     private shift = false;
     private paramsHeld = false;
     private editHeld = false;
     private copyHeld = false;
-    /** The control each control-row key pressed is, by column, as it was
-     *  when pressed: ⇧ may change layers before it is let go. */
-    private readonly controlsDown = new Map<number, GridControl | null>();
     /** While copy is held: the step tapped first, which later taps take. */
     private copySource: string | null = null;
     /** Note mode: each step pressed while another was held, and the step it
@@ -82,16 +72,12 @@ export class GridInput {
 
     constructor(
         private readonly host: GridInputHost,
-        cols = 16,
         private readonly now: () => number = Date.now,
-    ) {
-        this.layout = gridLayout(cols);
-    }
+    ) {}
 
-    resize(cols: number): void {
-        this.layout = gridLayout(cols);
+    /** Forget the keys held, as when another grid takes over. */
+    reset(): void {
         this.down.clear();
-        this.controlsDown.clear();
         this.tieFrom.clear();
         for (const ui of this.uis.values()) {
             ui.held = [];
@@ -112,7 +98,7 @@ export class GridInput {
     }
 
     key(x: number, y: number, isDown: boolean): void {
-        const { controlRow, tabRow } = this.layout;
+        const { controlRow, tabRow } = GRID_LAYOUT;
         const at = `${x},${y}`;
         const held = this.down.get(at);
         if (isDown) {
@@ -142,7 +128,7 @@ export class GridInput {
     }
 
     private pressTab(x: number): void {
-        const index = (this.shift ? this.layout.cols : 0) + x;
+        const index = (this.shift ? GRID_LAYOUT.cols : 0) + x;
         if (
             index >= this.host.tabs().length ||
             index === this.host.selected()
@@ -156,20 +142,8 @@ export class GridInput {
         this.host.select(index);
     }
 
-    private controlAt(x: number): GridControl | null {
-        const { controls } = this.layout;
-        return controls[this.shift ? controls.length - 1 : 0][x] ?? null;
-    }
-
     private pressControl(x: number, isDown: boolean): void {
-        const control = isDown
-            ? this.controlAt(x)
-            : (this.controlsDown.get(x) ?? this.controlAt(x));
-        if (isDown) {
-            this.controlsDown.set(x, control);
-        } else {
-            this.controlsDown.delete(x);
-        }
+        const control = GRID_LAYOUT.controls[x] ?? null;
         if (control === 'shift') {
             this.shift = isDown;
             return;
@@ -236,7 +210,7 @@ export class GridInput {
 
     /** Copy the page shown onto the page `by` pages on, and show that one. */
     private copyPage(tab: GridTab, ui: GridUiState, by: number): void {
-        const perPage = stepsPerPage(this.layout, tab.mode === 'kit');
+        const perPage = stepsPerPage(tab.mode === 'kit');
         const page = ui.page + by;
         if (page < 0 || (page + 1) * perPage > MAX_STEPS) {
             return;
@@ -281,11 +255,11 @@ export class GridInput {
         if (this.tab()?.mode === 'kit') {
             const last = Math.max(
                 0,
-                (this.tab()?.voices.length ?? 0) - this.layout.kitLanes,
+                (this.tab()?.voices.length ?? 0) - GRID_LAYOUT.kitLanes,
             );
             ui.firstLane = Math.min(last, Math.max(0, ui.firstLane + by));
         } else if (ui.view === 'roll') {
-            const rows = this.layout.barRows;
+            const rows = GRID_LAYOUT.barRows;
             ui.rollLow = Math.min(
                 127 - rows + 1,
                 Math.max(0, ui.rollLow + rows * by),
@@ -301,9 +275,7 @@ export class GridInput {
         if (!tab) return 0;
         const kit = tab.mode === 'kit';
         const perPage =
-            this.ui().view === 'edit'
-                ? stepsPerPage(this.layout, kit)
-                : this.layout.cols;
+            this.ui().view === 'edit' ? stepsPerPage(kit) : GRID_LAYOUT.cols;
         const longest = Math.max(
             tab.stepsPerCycle,
             ...tab.voices.map((v) => v?.length ?? 0),
@@ -344,12 +316,12 @@ export class GridInput {
         isDown: boolean,
         held: Down | undefined,
     ): void {
-        const { cols, noteStepRows } = this.layout;
+        const { cols, noteStepRows } = GRID_LAYOUT;
         if (y >= noteStepRows) {
             if (isDown) this.pressKey(tab, ui, x, y - noteStepRows);
             return;
         }
-        const step = ui.page * stepsPerPage(this.layout, false) + y * cols + x;
+        const step = ui.page * stepsPerPage(false) + y * cols + x;
         const id = String(step);
         if (isDown) {
             if (
@@ -407,7 +379,7 @@ export class GridInput {
         x: number,
         row: number,
     ): void {
-        const midi = keyAt(this.layout, ui.low, x, row);
+        const midi = keyAt(ui.low, x, row);
         if (midi === null) return;
         const note = noteName(midi, tab.flats);
         if (ui.held.length === 0) {
@@ -439,9 +411,9 @@ export class GridInput {
         isDown: boolean,
         held: Down | undefined,
     ): void {
-        if (y >= this.layout.kitLanes) return;
+        if (y >= GRID_LAYOUT.kitLanes) return;
         const lane = ui.firstLane + y;
-        const step = ui.page * this.layout.cols + x;
+        const step = ui.page * GRID_LAYOUT.cols + x;
         const id = `${lane}:${step}`;
         if (isDown) {
             ui.lane = lane;
@@ -496,9 +468,9 @@ export class GridInput {
         x: number,
         y: number,
     ): void {
-        if (y >= this.layout.barRows) return;
-        const step = ui.page * this.layout.cols + x;
-        const midi = ui.rollLow + (this.layout.barRows - 1 - y);
+        if (y >= GRID_LAYOUT.barRows) return;
+        const step = ui.page * GRID_LAYOUT.cols + x;
+        const midi = ui.rollLow + (GRID_LAYOUT.barRows - 1 - y);
         const loop = this.loopFor(0);
         const current = tab.voices[0]?.[step];
         const shown = current && stepInLoop(current, loop);
@@ -529,7 +501,7 @@ export class GridInput {
             if (page) ui.paramPage = page;
             return;
         }
-        const { barRows, cols } = this.layout;
+        const { barRows, cols } = GRID_LAYOUT;
         if (y >= barRows) return;
         const page = PARAM_PAGES[ui.paramPage];
         const index = barRows - 1 - y;

@@ -38,12 +38,14 @@ const levelMaps = (messages: OscMessage[]) =>
 
 describe('SerialOsc', () => {
     it('finds a grid by listing, sets it up and learns its size', async () => {
-        const { fake, client } = await connect({ cols: 8, rows: 8 });
-        await until(() => client.devices[0]?.cols === 8);
+        const { fake, client } = await connect({});
+        await until(() => client.devices.length === 1);
         expect(client.status).toBe('running');
         expect(devicesState(client, null)).toEqual({
             status: 'running',
-            devices: [{ id: 'm1000123', type: 'monome 128', cols: 8, rows: 8 }],
+            devices: [
+                { id: 'm1000123', type: 'monome 128', cols: 16, rows: 8 },
+            ],
             selected: null,
         });
         expect(addresses(fake.deviceMessages).slice(0, 4)).toEqual([
@@ -57,7 +59,22 @@ describe('SerialOsc', () => {
             value: '/shoreline',
         });
         const surface = client.surfaceFor('m1000123');
-        expect([surface?.cols, surface?.rows]).toEqual([8, 8]);
+        expect([surface?.cols, surface?.rows]).toEqual([16, 8]);
+    });
+
+    it('leaves out a grid narrower than 16', async () => {
+        const { fake, client } = await connect({ cols: 8, rows: 8 });
+        await until(() => addresses(fake.deviceMessages).includes('/sys/info'));
+        await settle();
+        expect(client.status).toBe('running');
+        expect(client.devices).toEqual([]);
+        expect(client.surfaceFor(fake.id)).toBeNull();
+    });
+
+    it('plays a 16×16 on its top half', async () => {
+        const { client } = await connect({ cols: 16, rows: 16 });
+        await until(() => client.devices.length === 1);
+        expect(client.surfaceFor('m1000123')).not.toBeNull();
     });
 
     it('stays searching until serialosc answers', async () => {

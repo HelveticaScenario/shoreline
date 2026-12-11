@@ -3,12 +3,11 @@
  * they play, drawn through the same views as a monome grid.
  */
 import { defaultUi } from '../../../shared/grid/input';
-import { gridLayout, type GridControl } from '../../../shared/grid/layout';
+import { GRID_LAYOUT, type GridControl } from '../../../shared/grid/layout';
 import type { GridMode, GridStep, GridTab } from '../../../shared/grid/model';
 import type { GridUiState } from '../../../shared/grid/render';
 
 export interface GridDiagramSpec {
-    cols: number;
     tabs: GridTab[];
     selected: number;
     ui: GridUiState;
@@ -121,7 +120,6 @@ export const GRID_DIAGRAMS = {
         ],
         caption:
             'The bottom two rows. Controls, left to right: E edit, R roll, P params, C copy, ‹ › pages, − + move the keys, Roll or the lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
-        cols: 16,
         positions: [0.3, 0.1, 0.4],
         selected: 1,
         tabs: [MELODY, DRUMS, BASS],
@@ -131,7 +129,6 @@ export const GRID_DIAGRAMS = {
         bands: KIT_BANDS,
         caption:
             'Kit mode: a lane per drum, `bd` at the top, each with its own playhead. The clap lane is 24 steps long, so it loops against the others.',
-        cols: 16,
         positions: [1.3, 1.3],
         selected: 1,
         tabs: [MELODY, DRUMS],
@@ -141,7 +138,6 @@ export const GRID_DIAGRAMS = {
         bands: NOTE_BANDS,
         caption:
             'The loop lens on its second loop: the `<g3 f3>` step shows `f3`, and an edit there changes only what the second loop plays.',
-        cols: 16,
         positions: [1.2],
         selected: 0,
         tabs: [MELODY],
@@ -151,7 +147,6 @@ export const GRID_DIAGRAMS = {
         bands: NOTE_BANDS,
         caption:
             'Note mode on a 16×8 grid. Steps light by velocity, ties dimmer; the held step and the playhead are brightest. The keys light the notes of the held step, `eb3`.',
-        cols: 16,
         positions: [0.3],
         selected: 0,
         tabs: [MELODY, DRUMS],
@@ -165,7 +160,6 @@ export const GRID_DIAGRAMS = {
         ],
         caption:
             'Params on the velocity page: a bar per step, taller for louder. The seventh step is softer than the rest.',
-        cols: 16,
         positions: [0.3],
         selected: 0,
         tabs: [MELODY, DRUMS],
@@ -179,35 +173,18 @@ export const GRID_DIAGRAMS = {
         ],
         caption:
             'Roll: a row per pitch, highest at the top, with ties drawn as tails.',
-        cols: 16,
         positions: [0.3],
         selected: 0,
         tabs: [MELODY, DRUMS],
         ui: ui({ rollLow: 48, view: 'roll' }),
     },
-    small: {
-        bands: [
-            { label: 'steps', row: 0 },
-            { label: 'keys', row: 4 },
-            { label: 'controls', row: 6 },
-            { label: 'tabs', row: 7 },
-        ],
-        caption:
-            'An 8×8 grid: 32 steps on four rows, an octave of keys, and the controls on two layers, the second while ⇧ is held.',
-        cols: 8,
-        positions: [0.3],
-        selected: 0,
-        tabs: [MELODY, DRUMS],
-        ui: ui({ low: 48 }),
-    },
 } satisfies Record<string, GridDiagramSpec>;
 
 export type GridDiagramName = keyof typeof GRID_DIAGRAMS;
 
-/** The label of each control of `spec`'s grid, by column, on the layer its
- *  ⇧ state shows. */
-export function controlLabels(spec: GridDiagramSpec): (string | null)[] {
-    const { controls } = gridLayout(spec.cols);
-    const layer = controls[spec.ui.shift ? controls.length - 1 : 0];
-    return layer.map((c) => (c === null ? null : CONTROL_LABELS[c]));
+/** The label of each control, by column. */
+export function controlLabels(): (string | null)[] {
+    return GRID_LAYOUT.controls.map((c) =>
+        c === null ? null : CONTROL_LABELS[c],
+    );
 }

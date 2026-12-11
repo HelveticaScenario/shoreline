@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { defaultUi } from '../input';
-import { gridLayout } from '../layout';
+import { GRID_LAYOUT } from '../layout';
 import type { GridStep, GridTab } from '../model';
 import {
     frameLevels,
@@ -52,15 +52,11 @@ const kitTab: GridTab = {
     voices: [[played('bd'), rest, rest, rest], null, [rest, played('ch')]],
 };
 
-function frame(
-    {
-        ui = {},
-        ...input
-    }: Partial<Omit<GridFrameInput, 'ui'>> & { ui?: Partial<GridUiState> } = {},
-    cols = 16,
-) {
+function frame({
+    ui = {},
+    ...input
+}: Partial<Omit<GridFrameInput, 'ui'>> & { ui?: Partial<GridUiState> } = {}) {
     const cells = renderFrame({
-        cols,
         flashing: { lanes: new Set(), tabs: new Set() },
         playing: [],
         selected: 0,
@@ -69,7 +65,7 @@ function frame(
         ...input,
     });
     return {
-        at: (x: number, y: number): GridCell => cells[y * cols + x],
+        at: (x: number, y: number): GridCell => cells[y * GRID_LAYOUT.cols + x],
         cells,
     };
 }
@@ -77,7 +73,6 @@ function frame(
 describe('renderFrame', () => {
     test('has a cell per key', () => {
         expect(frame().cells).toHaveLength(128);
-        expect(frame({}, 8).cells).toHaveLength(64);
     });
 
     test('a played step lights at its velocity, a tie as a tail', () => {
@@ -101,7 +96,7 @@ describe('renderFrame', () => {
             tabs: [ghosted, kitTab],
             ui: { rollLow: 50, view: 'roll' },
         });
-        const { barRows } = gridLayout(16);
+        const { barRows } = GRID_LAYOUT;
         expect(roll.at(9, barRows - 1 - (55 - 50)).kind).toBe('ghost');
         expect(roll.at(9, barRows - 1).kind).toBe('off');
     });
@@ -111,7 +106,7 @@ describe('renderFrame', () => {
             playing: [[{ loop: 0, step: 2 }]],
             ui: { rollLow: 48, view: 'roll' },
         });
-        const { barRows } = gridLayout(16);
+        const { barRows } = GRID_LAYOUT;
         const row = (midi: number) => barRows - 1 - (midi - 48);
         expect(at(1, row(48)).kind).toBe('cRow');
         expect(at(1, row(49)).kind).toBe('off');
@@ -134,7 +129,7 @@ describe('renderFrame', () => {
 
     test('a held step lights, and so do the keys it plays', () => {
         const { at } = frame({ ui: { held: ['3'] } });
-        const { keyRows, noteStepRows } = gridLayout(16);
+        const { keyRows, noteStepRows } = GRID_LAYOUT;
         expect(at(3, 0).kind).toBe('held');
         // White keys rise from C3 along the lowest row, black keys above.
         const bottom = noteStepRows + keyRows - 1;
@@ -160,7 +155,7 @@ describe('renderFrame', () => {
     });
 
     test('the tab row lights the selected tab, a playing tab and the rest', () => {
-        const { tabRow } = gridLayout(16);
+        const { tabRow } = GRID_LAYOUT;
         const three = [noteTab, kitTab, { ...kitTab, id: '$grid-3' }];
         const { at } = frame({
             flashing: { lanes: new Set(), tabs: new Set([2]) },
@@ -174,8 +169,8 @@ describe('renderFrame', () => {
     });
 
     test('the controls light the view and shift; Roll only in note mode', () => {
-        const { controlRow, controls } = gridLayout(16);
-        const col = (c: string) => controls[0].indexOf(c as never);
+        const { controlRow, controls } = GRID_LAYOUT;
+        const col = (c: string) => controls.indexOf(c as never);
         const note = frame({ ui: { view: 'params' } });
         expect(note.at(col('params'), controlRow).kind).toBe('controlOn');
         expect(note.at(col('edit'), controlRow).kind).toBe('control');
@@ -186,7 +181,7 @@ describe('renderFrame', () => {
     });
 
     test('a params bar rises to its value', () => {
-        const { barRows } = gridLayout(16);
+        const { barRows } = GRID_LAYOUT;
         const { at } = frame({ ui: { view: 'params' } });
         // Velocity 3 is nearest the third bar.
         expect(at(0, barRows - 1).kind).toBe('bar');

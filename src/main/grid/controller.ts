@@ -72,7 +72,7 @@ export class GridController {
         if (!surface) {
             return;
         }
-        this.input.resize(surface.cols);
+        this.input.reset();
         this.refresh();
         this.stopKeys = surface.keys((x, y, down) => {
             this.refresh();
@@ -129,7 +129,6 @@ export class GridController {
             ),
         };
         const cells = renderFrame({
-            cols: surface.cols,
             flashing,
             playing: this.playing,
             selected,

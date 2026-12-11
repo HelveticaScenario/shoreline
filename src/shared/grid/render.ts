@@ -2,13 +2,7 @@
  * Draws a frame of the grid: the selected tab's view, the controls and the
  * tabs. A frame is a cell kind per key, which `levelOf` lights.
  */
-import {
-    gridLayout,
-    keyAt,
-    stepsPerPage,
-    type GridControl,
-    type GridLayout,
-} from './layout';
+import { GRID_LAYOUT, keyAt, stepsPerPage, type GridControl } from './layout';
 import { isOnset, stepInLoop, type GridStep, type GridTab } from './model';
 import { isBlackKey, midiOf } from './pitch';
 import { barValueIndex, PARAM_PAGES, type ParamPage } from './params';
@@ -79,7 +73,6 @@ export interface GridUiState {
 }
 
 export interface GridFrameInput {
-    cols: number;
     tabs: GridTab[];
     selected: number;
     ui: GridUiState;
@@ -90,20 +83,19 @@ export interface GridFrameInput {
 }
 
 export function renderFrame(input: GridFrameInput): GridCell[] {
-    const layout = gridLayout(input.cols);
     const cells: GridCell[] = Array.from(
-        { length: layout.cols * layout.rows },
+        { length: GRID_LAYOUT.cols * GRID_LAYOUT.rows },
         () => ({ kind: 'off' }),
     );
     const set = (x: number, y: number, cell: GridCell) => {
-        if (x >= 0 && x < layout.cols && y >= 0 && y < layout.rows) {
-            cells[y * layout.cols + x] = cell;
+        if (x >= 0 && x < GRID_LAYOUT.cols && y >= 0 && y < GRID_LAYOUT.rows) {
+            cells[y * GRID_LAYOUT.cols + x] = cell;
         }
     };
     const tab = input.tabs[input.selected];
     if (tab) {
         const playing = input.playing[input.selected] ?? [];
-        const view = new ViewDraw(layout, tab, input.ui, playing, set);
+        const view = new ViewDraw(tab, input.ui, playing, set);
         if (input.ui.view === 'params') {
             view.params();
         } else if (input.ui.view === 'roll' && tab.mode === 'note') {
@@ -114,8 +106,8 @@ export function renderFrame(input: GridFrameInput): GridCell[] {
             view.notes();
         }
     }
-    drawControls(layout, tab, input.ui, set);
-    drawTabs(layout, input, set);
+    drawControls(tab, input.ui, set);
+    drawTabs(input, set);
     return cells;
 }
 
@@ -123,7 +115,6 @@ type Set = (x: number, y: number, cell: GridCell) => void;
 
 class ViewDraw {
     constructor(
-        private readonly layout: GridLayout,
         private readonly tab: GridTab,
         private readonly ui: GridUiState,
         private readonly playing: ({ step: number; loop: number } | null)[],
@@ -177,8 +168,8 @@ class ViewDraw {
     }
 
     notes(): void {
-        const { cols, noteStepRows } = this.layout;
-        const perPage = stepsPerPage(this.layout, false);
+        const { cols, noteStepRows } = GRID_LAYOUT;
+        const perPage = stepsPerPage(false);
         const { shown } = this.lane(0);
         const cursor = this.playing[0]?.step;
         for (let k = 0; k < perPage; k++) {
@@ -196,7 +187,7 @@ class ViewDraw {
 
     /** The keyboard from row `top`, laid out by `keyAt`. */
     private keyboard(top: number): void {
-        const { cols, keyRows } = this.layout;
+        const { cols, keyRows } = GRID_LAYOUT;
         const lit = new Set<number>();
         const current = this.ui.note === null ? null : midiOf(this.ui.note);
         if (current !== null) {
@@ -213,7 +204,7 @@ class ViewDraw {
         }
         for (let r = 0; r < keyRows; r++) {
             for (let x = 0; x < cols; x++) {
-                const midi = keyAt(this.layout, this.ui.low, x, r);
+                const midi = keyAt(this.ui.low, x, r);
                 if (midi === null) continue;
                 this.set(x, top + r, {
                     kind: lit.has(midi)
@@ -227,7 +218,7 @@ class ViewDraw {
     }
 
     kit(flashing: ReadonlySet<number>): void {
-        const { cols, kitLanes } = this.layout;
+        const { cols, kitLanes } = GRID_LAYOUT;
         for (let r = 0; r < kitLanes; r++) {
             const lane = this.ui.firstLane + r;
             if (lane >= this.tab.voices.length) {
@@ -251,7 +242,7 @@ class ViewDraw {
 
     /** Pitches up the rows, steps across; a held note shows its ties. */
     roll(): void {
-        const { barRows, cols } = this.layout;
+        const { barRows, cols } = GRID_LAYOUT;
         const { voice, shown } = this.lane(0);
         const cursor = this.playing[0]?.step;
         let sounding: number[] = [];
@@ -310,7 +301,7 @@ class ViewDraw {
 
     /** A bar per step of the selected lane, its height the setting. */
     params(): void {
-        const { barRows, cols } = this.layout;
+        const { barRows, cols } = GRID_LAYOUT;
         const lane = this.tab.mode === 'kit' ? this.ui.lane : 0;
         const page = PARAM_PAGES[this.ui.paramPage];
         const bottom = barRows - 1;
@@ -358,34 +349,31 @@ function controlOn(control: GridControl, ui: GridUiState): boolean {
 }
 
 function drawControls(
-    layout: GridLayout,
     tab: GridTab | undefined,
     ui: GridUiState,
     set: Set,
 ): void {
-    const layer = layout.controls[ui.shift ? layout.controls.length - 1 : 0];
-    layer.forEach((control, x) => {
+    GRID_LAYOUT.controls.forEach((control, x) => {
         if (control === null || (control === 'roll' && tab?.mode !== 'note')) {
             return;
         }
-        set(x, layout.controlRow, {
+        set(x, GRID_LAYOUT.controlRow, {
             kind: controlOn(control, ui) ? 'controlOn' : 'control',
         });
     });
 }
 
 function drawTabs(
-    layout: GridLayout,
     { flashing, selected, tabs, ui }: GridFrameInput,
     set: Set,
 ): void {
-    const first = ui.shift ? layout.cols : 0;
-    for (let x = 0; x < layout.cols; x++) {
+    const first = ui.shift ? GRID_LAYOUT.cols : 0;
+    for (let x = 0; x < GRID_LAYOUT.cols; x++) {
         const t = first + x;
         if (t >= tabs.length) {
             break;
         }
-        set(x, layout.tabRow, {
+        set(x, GRID_LAYOUT.tabRow, {
             kind:
                 t === selected
                     ? 'tabSelected'

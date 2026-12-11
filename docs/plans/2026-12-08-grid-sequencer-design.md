@@ -335,7 +335,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ### 5.2 Note mode step editor (Circuit / Push)
 
-- **Layout:** rows 0–3 hold 64 steps, 16 per row; the steps inside the length light dimly (varibright 2) when they play nothing, so a length change shows. Rows 4–5 are a piano keyboard: two octaves side by side, each seven white keys on row 5 with its black keys on row 4, each over the white key to its right (Circuit / Launchpad), and a dark column between the octaves. `−`/`+` move it by an octave. 8×8 holds one octave.
+- **Layout:** rows 0–3 hold 64 steps, 16 per row; the steps inside the length light dimly (varibright 2) when they play nothing, so a length change shows. Rows 4–5 are a piano keyboard: two octaves side by side, each seven white keys on row 5 with its black keys on row 4, each over the white key to its right (Circuit / Launchpad), and a dark column between the octaves. `−`/`+` move it by an octave.
 - **Tap a step:** toggle it. Only a tap toggles: a press longer than 300 ms, or one with another key pressed while it was down, leaves the step as it was, so holding a step can show it or edit it. A new step gets the _current note_ at the _current velocity_.
     - The current note is the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
     - The current velocity is the last one set on the Params page, otherwise 5.
@@ -374,7 +374,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 - **16×16:** plays the 16×8 layout on its top half.
 - **Mono-bright grids** (40h, series, arduinome): not supported, and left out of the grids Settings lists, as arcs are.
-- **8×8:** 32 steps (note mode) or 6 lanes × 8 steps (kit mode) per page, controls in two layers behind ⇧ on row 6, and 8 tabs on row 7 (⇧ pages them).
+- **8×8:** not supported, and left out of the grids Settings lists.
 - **Rendering:** views produce cell _states_ (playing, onset, tail, held, dim, hint). Each device maps them to its palette: varibright levels, and later RGB on Launchpad and Push over MIDI through the same `GridSurface` interface.
 
 ## 6. Device layer (`src/main/grid/`)
@@ -426,7 +426,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 2. **PR 2:** kit mode (Part B). `.k` and its types can follow as **PR 2b** if they turn out larger than the rest.
 3. **`$grid` core:** the `Steps` pattern source in both modes, the factory, `DEFAULT_KIT`, and the live write path driven from a test surface.
 4. **monome:** the serialosc driver, both step editors, the tab row, `$cycle` playhead live state.
-5. **Depth:** Roll, Params, loop lens, 8×8 layout.
+5. **Depth:** Roll, Params, loop lens.
 
 Later updates: scale mode (degrees and an in-key keyboard), "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
 

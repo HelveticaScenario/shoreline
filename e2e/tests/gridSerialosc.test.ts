@@ -9,11 +9,11 @@ import {
     startFakeSerialosc,
     type FakeSerialosc,
 } from '../../src/main/grid/__tests__/fakeSerialosc';
-import { gridLayout } from '../../src/shared/grid/layout';
+import { GRID_LAYOUT } from '../../src/shared/grid/layout';
 import { expect, openUntitledBuffer, test as base } from '../fixtures';
 import { patchText, runPatch } from '../patchEditor';
 
-const layout = gridLayout(16);
+const layout = GRID_LAYOUT;
 
 const test = base.extend<{ grid: FakeSerialosc }>({
     // Playwright requires an object-destructured first parameter for fixtures.

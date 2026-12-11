@@ -34,9 +34,14 @@ interface Device {
     id: string;
     type: string;
     port: number;
+    /** 0 until the grid reports its size. */
     cols: number;
     rows: number;
 }
+
+/** Whether a grid of `cols` × `rows` can play the 16×8 layout; a 16×16 plays
+ *  it on its top half. */
+const fits = ({ cols, rows }: Device) => cols >= 16 && rows >= 8;
 
 /** Whether serialosc's `type` names a grid with 16 levels of light: not an
  *  arc, nor a grid whose lights are only on or off. */
@@ -159,9 +164,10 @@ export class SerialOsc {
         return this.answered ? 'running' : 'searching';
     }
 
-    /** The connected grids, by id. */
+    /** The connected grids that fit the layout, by id. */
     get devices(): GridDeviceInfo[] {
         return [...this.known.values()]
+            .filter(fits)
             .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
             .map(({ id, type, cols, rows }) => ({
                 id,
@@ -176,7 +182,8 @@ export class SerialOsc {
         return this.surfaces.get(id) ?? null;
     }
 
-    /** Calls `cb` when the status, the grids, a grid's size or a surface change. */
+    /** Calls `cb` when the status, the grids, a grid's size or a surface
+     *  change. */
     onChange(cb: () => void): () => void {
         this.changeListeners.add(cb);
         return () => this.changeListeners.delete(cb);
@@ -290,11 +297,10 @@ export class SerialOsc {
     private add(id: string, type: string, port: number): boolean {
         this.listed.add(id);
         if (this.known.get(id)?.port === port) return false;
-        const device = { id, type, port, cols: 16, rows: 8 };
-        this.known.set(id, device);
+        const existing = this.drop(id);
+        this.known.set(id, { id, type, port, cols: 0, rows: 0 });
         this.setUp(port);
-        this.connect(device);
-        return true;
+        return existing;
     }
 
     private drop(id: string): boolean {
@@ -317,7 +323,12 @@ export class SerialOsc {
             if (!size || size[0] <= 0 || size[1] <= 0) return;
             if (size[0] === device.cols && size[1] === device.rows) return;
             [device.cols, device.rows] = size;
-            this.connect(device);
+            if (fits(device)) {
+                this.connect(device);
+            } else {
+                this.surfaces.get(device.id)?.retire();
+                this.surfaces.delete(device.id);
+            }
             this.changed();
         } else if (address === `${PREFIX}/grid/key`) {
             const key = ints(args, 3);
