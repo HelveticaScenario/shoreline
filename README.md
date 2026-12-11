@@ -16,11 +16,11 @@ A real-time modular synthesizer desktop app with a JavaScript DSL for live-codin
 ### Prerequisites
 
 - Rust (latest stable)
-- Node.js 24.12+
-- pnpm 10+
+- Node.js 26.15+
+- pnpm 12+
 - cmake
 
-> **Note:** This project uses [Volta](https://volta.sh/) to manage the Node.js version. If you have Volta installed, it will automatically use the correct version pinned in `package.json`.
+> **Note:** This project pins its Node.js and pnpm versions in `mise.toml`. With [mise](https://mise.jdx.dev/) installed, run `mise install` in the repository to get them; mise then uses them whenever you work in it.
 
 ### Acquiring submodules
 

@@ -1,0 +1,3 @@
+kind: New
+body: 'New experimental `$grid`: a step sequencer whose steps a grid controller edits as it plays, writing each change back into the patch''s steps string (`$grid(''c3 - e3 _'')`, or `{ mode: ''kit'' }` for a voice per drum hit).'
+time: 2026-12-11T07:38:42.805593809Z

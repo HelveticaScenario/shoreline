@@ -20,6 +20,7 @@ describe('step notation', () => {
         "x c3:M7 [c3,e3,g3] [c3'3,e3'2] c3'4*2?0.5",
         '<c3 e3> c3*3 c3*4 g3?',
         '0 1.5 440hz',
+        "c3?0.5*2 [c3,e3]'3 c3'.5 <c3 [c3,e3]>*2",
     ])('a note-mode $grid plays `%s`', (steps) => {
         expect(() => gridPattern(steps, 'note', 16)).not.toThrow();
     });
@@ -61,6 +62,30 @@ describe('step notation', () => {
             "`.` isn't step notation: write the steps out without `.`",
         ],
         ['c3 . e3', "`.` isn't step notation: write the steps out without `.`"],
+        ...['c3.e3', 'c3.5', 'c3. e3', 'c3 .e3'].map((steps) => [
+            steps,
+            "`.` isn't step notation: write the steps out without `.`",
+        ]),
+        [
+            'c3 * 2 e3',
+            "`c3 * 2 e3` isn't step notation: write each step as one word, its marks against it, as in `c3'4*2?0.5`",
+        ],
+        [
+            '<<c3 e3> g3>',
+            "`<c3 e3>` isn't step notation: write the step each loop plays, as in `<c3 c3 e3>`",
+        ],
+        [
+            '<c3*2 e3>*2',
+            "`c3*2` isn't step notation: a step takes one ratchet and one chance, as in `c3*2?0.5`",
+        ],
+        [
+            '[c3*2,e3]',
+            "`c3*2` isn't step notation: a stack holds notes, as in `[c3,e3]`; mark the stack, as in `[c3,e3]*2`",
+        ],
+        [
+            'x(3,100000)',
+            "`x(3,100000)` isn't step notation: write its hits out as steps",
+        ],
         [
             '[c3 e3,g3]',
             "`c3 e3` isn't step notation: give each note a step of its own, and raise `stepsPerCycle` for shorter steps",
@@ -121,6 +146,14 @@ describe('step notation', () => {
             "a kit step is its voice's hit (bd sd ch oh cp rs lt ht) or a rest, not `c3`",
         ],
         ['tom', "`tom` isn't in the kit: bd sd ch oh cp rs lt ht"],
+        [
+            '<bd, sd>',
+            "a `,` inside brackets isn't a voice of its own: write the voices side by side, as in `bd - -, - sd -`",
+        ],
+        [
+            'bd -, - -',
+            'a kit voice plays its hit at least once: leave out a voice of rests',
+        ],
     ])('a kit-mode $grid refuses `%s`', (steps, message) => {
         expect(stepError(steps, 'kit')).toBe(message);
     });
@@ -170,7 +203,11 @@ describe('$grid', () => {
         ["$grid('c3', { lanes: 65 })", 'lanes is a whole number from 1 to 64'],
         [
             "$grid('c3', { stepsPerCycle: 0 })",
-            'stepsPerCycle is a whole number',
+            'stepsPerCycle is a whole number from 1 to 256',
+        ],
+        [
+            "$grid('c3', { stepsPerCycle: 2 ** 32 })",
+            'stepsPerCycle is a whole number from 1 to 256',
         ],
         ["$grid('c3', { mode: 'drums' })", "mode is 'note' or 'kit'"],
         ["const s = 'c3'\na: $sine($grid(s))", 'write its steps as a string'],

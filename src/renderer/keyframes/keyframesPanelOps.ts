@@ -49,10 +49,6 @@ function sourceEdit(op: KeyframesSourceOp, count: number): ComputeEdit {
         computeKeyframesSourceEdit(source, anchor, count, op, layout);
 }
 
-function edit(ctx: KeyframesPanelContext, panel: KeyframesPanel): void {
-    panel.lastEditSeq = ctx.nextEditSeq();
-}
-
 function keyframeAt(panel: KeyframesPanel, index: number): RawKeyframe | null {
     return decodeKeyframes(panel.params)[index] ?? null;
 }
@@ -107,7 +103,6 @@ export function moveKeyframe(
     }
     if (changed) {
         store(panel, index, kf);
-        edit(ctx, panel);
         if (editable(ctx, panel)) {
             panel.pendingCode.set(index, pending);
         }
@@ -190,7 +185,6 @@ export function setCurve(
         ...kf,
         curve: isStraight(q) ? null : encodeCurve(q),
     });
-    edit(ctx, panel);
     if (editable(ctx, panel)) {
         panel.pendingCode.set(index, {
             ...panel.pendingCode.get(index),
@@ -257,7 +251,6 @@ export function drawStroke(
                   position: e.position,
               }),
     );
-    edit(ctx, panel);
     if (phase === 'commit') {
         panel.stroke = null;
         if (editable(ctx, panel)) {

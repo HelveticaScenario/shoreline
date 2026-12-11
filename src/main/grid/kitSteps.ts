@@ -57,9 +57,8 @@ export class KitSteps {
             i,
             this.turnedOff.get(key) ??
                 writeStep({
-                    chance: '',
+                    marks: '',
                     notes: [DEFAULT_KIT[lane]],
-                    ratchet: '',
                     velocity,
                 }),
         );

@@ -1,48 +1,113 @@
+import type { PatchGraph } from '@modular/core';
 import { describe, expect, test } from 'vitest';
 
+import type { ParamOp } from '../../../shared/paramOps';
 import { execPatch } from '../../dsl/__tests__/patchQueries';
 import { GridSession, type GridGesture } from '../session';
 
+type Params = Record<string, unknown>;
+
+/** `params` with each `set` of `ops` applied, as the engine applies an edit. */
+function withOps(params: Params, ops: ParamOp[]): Params {
+    const edited = structuredClone(params);
+    for (const op of ops) {
+        if (op.op !== 'set') continue;
+        const keys = [...op.path];
+        const last = keys.pop()!;
+        let at: unknown = edited;
+        for (const key of keys) {
+            at = (at as Record<string | number, unknown> | undefined)?.[key];
+        }
+        if (typeof at === 'object' && at !== null) {
+            (at as Record<string | number, unknown>)[last] = op.value;
+        }
+    }
+    return edited;
+}
+
+/**
+ * A session over a stand-in engine: edits change the params of the patch that
+ * plays, and those made while a patch compiles are applied over it when it
+ * arrives. A patch that waits plays once `applyQueued` runs.
+ */
 function harness(patch: string) {
     const calls = {
-        params: [] as [string, string, Record<string, unknown>][],
+        ops: [] as [string, string, ParamOp[]][],
         selected: [] as (string | null)[],
         steps: [] as [string, string][],
     };
-    /** The changes a run waiting to compile makes again once it is in. */
-    const waiting: (() => void)[] = [];
-    let runWaits = false;
+    let playing = new Map<string, Params>();
+    let compiling: [string, ParamOp[]][] | null = null;
+    let queued: { graph: PatchGraph; updateId: number } | null = null;
+    const updates = { applied: 0, cancelled: 0 };
+    let nextId = 0;
+    const engine = { refuses: false };
     const session = new GridSession({
-        change: (apply) => {
-            apply();
-            if (runWaits) {
-                waiting.push(apply);
-            }
-        },
+        moduleParams: (ids) =>
+            Object.fromEntries(
+                ids.flatMap((id) =>
+                    playing.has(id) ? [[id, playing.get(id)]] : [],
+                ),
+            ),
         sendSelected: (id) => calls.selected.push(id),
         sendSteps: (id, text) => calls.steps.push([id, text]),
-        setModuleParam: (id, type, params) =>
-            calls.params.push([id, type, params as Record<string, unknown>]),
+        setModuleParam: (id, type, ops) => {
+            const params = playing.get(id);
+            if (!params || engine.refuses) throw new Error(`refused ${id}`);
+            calls.ops.push([id, type, ops]);
+            playing.set(id, withOps(params, ops));
+            compiling?.push([id, ops]);
+        },
+        updates: () => updates,
     });
-    session.patchApplied(execPatch(patch));
-    /** Run `next` as a patch that waits to compile while `during` happens. */
-    const runWhile = (next: string, during: () => void) => {
-        runWaits = true;
-        during();
-        runWaits = false;
-        session.patchApplied(execPatch(next));
-        waiting.splice(0).forEach((apply) => apply());
+    const play = (graph: PatchGraph) => {
+        playing = new Map(graph.modules.map((m) => [m.id, m.params as Params]));
     };
-    return { calls, runWhile, session };
-}
-
-/** The steps a module was last given. */
-function lastSource(params: Record<string, unknown>): string {
-    const pattern = params.pattern as {
-        source?: string;
-        pattern?: { source: string };
+    /** Run `source`, while `during` happens as it compiles. */
+    const run = (
+        source: string,
+        {
+            during,
+            waits = false,
+        }: { during?: () => void; waits?: boolean } = {},
+    ) => {
+        compiling = [];
+        during?.();
+        const graph = execPatch(source);
+        const engineGraph = structuredClone(graph);
+        for (const [id, ops] of compiling) {
+            const module = engineGraph.modules.find((m) => m.id === id);
+            if (module) module.params = withOps(module.params as Params, ops);
+        }
+        compiling = null;
+        const updateId = ++nextId;
+        if (waits) {
+            queued = { graph: engineGraph, updateId };
+        } else {
+            queued = null;
+            play(engineGraph);
+        }
+        session.patchSubmitted(graph, updateId, waits);
     };
-    return pattern.source ?? pattern.pattern!.source;
+    const applyQueued = () => {
+        play(queued!.graph);
+        updates.applied = queued!.updateId;
+        queued = null;
+    };
+    const cancelQueued = () => {
+        updates.cancelled = queued!.updateId;
+        queued = null;
+    };
+    /** The steps the engine plays for `id`. */
+    const heard = (id = '$grid-1') => {
+        const pattern = playing.get(id)!.pattern as {
+            source?: string;
+            pattern?: { source: string };
+        };
+        return pattern.pattern?.source ?? pattern.source;
+    };
+    run(patch);
+    return { applyQueued, calls, cancelQueued, engine, heard, run, session };
 }
 
 describe('the grid session', () => {
@@ -55,7 +120,7 @@ describe('the grid session', () => {
     });
 
     test('a press plays the new steps and sends them to the editor', () => {
-        const { calls, session } = harness(
+        const { calls, heard, session } = harness(
             "a: $sine($grid('c3 - - -', { lanes: 2 }))",
         );
         const gestures: GridGesture[] = [
@@ -70,14 +135,15 @@ describe('the grid session', () => {
             '[c3,g3] - e3 -',
             '[c3,g3] - e3 _',
         ]);
-        const [id, type, params] = calls.params.at(-1)!;
-        expect([id, type, lastSource(params)]).toEqual([
-            '$grid-1',
-            '$cycle',
-            '[c3,g3] - e3 _',
+        expect(heard()).toBe('[c3,g3] - e3 _');
+        // An edit sets only the steps, never the lanes or the cables.
+        const [id, type, ops] = calls.ops.at(-1)!;
+        expect([id, type]).toEqual(['$grid-1', '$cycle']);
+        expect(ops.map((op) => op.path)).toEqual([
+            ['pattern', 'ast'],
+            ['pattern', 'source'],
+            ['pattern', 'all_spans'],
         ]);
-        expect(params.lanes).toBe(2);
-        expect(params.__argument_spans).toBeDefined();
         // What the grid wrote runs as a patch too.
         execPatch(
             `a: $sine($grid('${session.stepsOf('$grid-1')}', { lanes: 2 }))`,
@@ -85,13 +151,13 @@ describe('the grid session', () => {
     });
 
     test('a kit press writes the lane’s voice', () => {
-        const { calls, session } = harness(
+        const { calls, heard, session } = harness(
             "const d = $grid('bd - - -', { mode: 'kit', stepsPerCycle: 4 })\nk: $sine(d.k.bd._gate)",
         );
         session.gesture({ type: 'velocity', velocity: 3 });
         session.gesture({ lane: 1, step: 2, type: 'toggle' });
         expect(calls.steps).toEqual([['$grid-1', "bd - - -,\n-  - sd'3 -"]]);
-        expect(lastSource(calls.params[0][2])).toBe("bd - - -,\n-  - sd'3 -");
+        expect(heard()).toBe("bd - - -,\n-  - sd'3 -");
     });
 
     test('an edit that changes nothing sends nothing', () => {
@@ -99,60 +165,127 @@ describe('the grid session', () => {
         session.gesture({ note: 'e3', type: 'key' });
         session.gesture({ length: 1, type: 'length' });
         expect(calls.steps).toEqual([]);
-        expect(calls.params).toEqual([]);
+        expect(calls.ops).toEqual([]);
+    });
+
+    test('a gesture outside the tab’s lanes or steps changes nothing', () => {
+        const { calls, heard, session } = harness(
+            "a: $sine($grid('c3 - - -', { lanes: 2 }))",
+        );
+        const refused: GridGesture[] = [
+            { notes: ['c3', 'e3', 'g3'], steps: [0], type: 'notes' },
+            { notes: [], steps: [0], type: 'notes' },
+            { notes: ['c3'], steps: [-1], type: 'notes' },
+            { length: 0, type: 'length' },
+            { lane: 2, step: 0, type: 'toggle' },
+            { step: 1.5, type: 'toggle' },
+        ];
+        refused.forEach((g) => session.gesture(g));
+        expect(calls.steps).toEqual([]);
+        expect(heard()).toBe('c3 - - -');
+    });
+
+    test('steps the engine refuses are neither played nor written', () => {
+        const { calls, engine, heard, session } = harness(
+            "a: $sine($grid('c3 - - -'))",
+        );
+        engine.refuses = true;
+        session.gesture({ note: 'e3', type: 'key' });
+        session.gesture({ step: 1, type: 'toggle' });
+        expect(calls.steps).toEqual([]);
+        expect(session.stepsOf('$grid-1')).toBe('c3 - - -');
+        engine.refuses = false;
+        session.gesture({ step: 2, type: 'toggle' });
+        expect(heard()).toBe('c3 - e3 -');
     });
 
     test('an undo in the editor plays the reverted steps', () => {
-        const { calls, session } = harness("a: $sine($grid('c3 -'))");
+        const { heard, session } = harness("a: $sine($grid('c3 -'))");
         session.gesture({ step: 1, type: 'toggle' });
         session.reverted('$grid-1', 'c3 -');
-        expect(lastSource(calls.params.at(-1)![2])).toBe('c3 -');
+        expect(heard()).toBe('c3 -');
         expect(session.stepsOf('$grid-1')).toBe('c3 -');
     });
 
-    test('a press while a run compiles is played again after it', () => {
-        const { calls, runWhile, session } = harness(
-            "a: $sine($grid('c3 - - -'))",
-        );
+    test('an undo to steps the engine refuses keeps what plays', () => {
+        const { heard, session } = harness("a: $sine($grid('c3 -'))");
+        session.reverted('$grid-1', 'c3 . e3');
+        expect(heard()).toBe('c3 -');
+        expect(session.stepsOf('$grid-1')).toBe('c3 -');
+    });
+
+    test('a press while a run compiles is heard after it', () => {
+        const { heard, run, session } = harness("a: $sine($grid('c3 - - -'))");
         session.gesture({ note: 'e3', type: 'key' });
-        runWhile("a: $sine($grid('c3 - - -', { lanes: 2 }))", () =>
-            session.gesture({ step: 2, type: 'toggle' }),
-        );
-        const [, , params] = calls.params.at(-1)!;
-        expect([lastSource(params), params.lanes]).toEqual(['c3 - e3 -', 2]);
+        run("a: $sine($grid('c3 - - -', { lanes: 2 }))", {
+            during: () => session.gesture({ step: 2, type: 'toggle' }),
+        });
+        expect(heard()).toBe('c3 - e3 -');
         session.gesture({ step: 3, type: 'toggle' });
         expect(session.stepsOf('$grid-1')).toBe('c3 - e3 e3');
     });
 
+    test('a press while a run changes the mode leaves the run’s steps', () => {
+        const { heard, run, session } = harness("a: $sine($grid('c3 - - -'))");
+        run("const d = $grid('bd - - -', { mode: 'kit' })", {
+            during: () => session.gesture({ step: 2, type: 'toggle' }),
+        });
+        expect(heard()).toBe('bd - - -');
+        session.gesture({ lane: 0, step: 1, type: 'toggle' });
+        expect(heard()).toBe('bd bd - -');
+    });
+
+    test('a queued run takes over the tabs once it plays', () => {
+        const { applyQueued, heard, run, session } = harness(
+            "a: $sine($grid('c3 - - -'))",
+        );
+        run("a: $sine($grid('e3 - - -'))\nb: $sine($grid('g3'))", {
+            waits: true,
+        });
+        expect(session.tabIds).toEqual(['$grid-1']);
+        session.gesture({ step: 1, type: 'toggle' });
+        expect(session.stepsOf('$grid-1')).toBe('c3 c3 - -');
+        applyQueued();
+        expect(session.tabIds).toEqual(['$grid-1', '$grid-2']);
+        expect(session.stepsOf('$grid-1')).toBe('e3 - - -');
+        expect(heard()).toBe('e3 - - -');
+    });
+
+    test('a cancelled queued run leaves the tabs of the patch that plays', () => {
+        const { cancelQueued, run, session } = harness(
+            "a: $sine($grid('c3 - - -'))",
+        );
+        run("b: $sine($grid('g3'))\nc: $sine($grid('a3'))", { waits: true });
+        cancelQueued();
+        expect(session.tabIds).toEqual(['$grid-1']);
+        session.gesture({ step: 1, type: 'toggle' });
+        expect(session.stepsOf('$grid-1')).toBe('c3 c3 - -');
+    });
+
     test('a run keeps the key and velocity of a tab whose steps changed', () => {
-        const { calls, session } = harness("a: $sine($grid('c3 - - -'))");
+        const { calls, run, session } = harness("a: $sine($grid('c3 - - -'))");
         session.gesture({ note: 'e3', type: 'key' });
         session.gesture({ type: 'velocity', velocity: 3 });
-        session.patchApplied(execPatch("a: $sine($grid('c3 - g3 -'))"));
+        run("a: $sine($grid('c3 - g3 -'))");
         session.gesture({ step: 1, type: 'toggle' });
         expect(calls.steps.at(-1)![1]).toBe("c3 e3'3 g3 -");
     });
 
     test('a run keeps the selection, or moves it to the nearest tab', () => {
-        const { calls, session } = harness(
-            "a: $sine($grid('c3'))\nb: $sine($grid('e3'))\nc: $sine($grid('g3'))",
-        );
+        const three =
+            "a: $sine($grid('c3'))\nb: $sine($grid('e3'))\nc: $sine($grid('g3'))";
+        const { calls, run, session } = harness(three);
         session.select('$grid-3');
-        session.patchApplied(
-            execPatch(
-                "a: $sine($grid('c3'))\nb: $sine($grid('e3'))\nc: $sine($grid('g3'))",
-            ),
-        );
-        session.patchApplied(execPatch("a: $sine($grid('c3'))"));
-        session.patchApplied(execPatch('a: $sine(1)'));
+        run(three);
+        run("a: $sine($grid('c3'))");
+        run('a: $sine(1)');
         expect(calls.selected).toEqual(['$grid-1', '$grid-3', '$grid-1', null]);
     });
 
     test('a run keeps what a tab remembers while its steps are unchanged', () => {
-        const patch = "a: $sine($grid('c3 e3'))";
-        const { calls, session } = harness(patch);
+        const { calls, run, session } = harness("a: $sine($grid('c3 e3'))");
         session.gesture({ step: 1, type: 'toggle' });
-        session.patchApplied(execPatch("a: $sine($grid('c3 -'))"));
+        run("a: $sine($grid('c3 -'))");
         session.gesture({ step: 1, type: 'toggle' });
         expect(calls.steps.at(-1)![1]).toBe('c3 e3');
     });

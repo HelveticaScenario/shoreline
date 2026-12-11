@@ -2,11 +2,9 @@ import { expect, test } from 'vitest';
 import {
     NO_NAME,
     NOT_OURS,
-    declared,
     refusesRename,
     renamed,
     renames,
-    taken,
 } from './renameHarness';
 import { startClient } from './sharedClient';
 
@@ -50,6 +48,18 @@ renames('a variable', [
         'const f = (b: number) => b\nconst g = (b: number) => b',
     ],
     ['to the name it has', 'const fo|o = 1', 'foo', 'const foo = 1'],
+    [
+        'to a name that the patch reads and does not declare',
+        'const se|q = $`c e`\nlead: $saw(seq)\nbass: $sine(notes)',
+        'notes',
+        'const notes = $`c e`\nlead: $saw(notes)\nbass: $sine(notes)',
+    ],
+    [
+        'to a name that the patch reads and does not declare, in a function',
+        'const f = (s|ig: Signal) => $mix([sig, other])',
+        'other',
+        'const f = (other: Signal) => $mix([other, other])',
+    ],
 ]);
 
 renames('a name that a track has too', [
@@ -156,9 +166,14 @@ test.each([
     },
 );
 
+test('to a name that is taken, which leaves its error to show', async () => {
+    expect(await renamed('const x| = 1\nconst y = 2', 'y')).toBe(
+        'const y = 1\nconst y = 2',
+    );
+});
+
 const NOT_A_NAME =
     'is not a name. A name is one word that does not start with a digit';
-const OWN_WORD = "cannot be used here: it is a word of JavaScript's own";
 const KEPT =
     'cannot be used here: Shoreline keeps names that start this way for itself';
 
@@ -173,86 +188,12 @@ refusesRename('what is not a name', [
         `a b ${NOT_A_NAME}`,
     ],
     [
-        'a keyword',
-        'const x| = 1',
-        'class',
-        "class cannot be used here: Unexpected keyword 'class'",
-    ],
-    ['let', 'const x| = 1', 'let', `let ${OWN_WORD}`],
-    ['eval', 'const x| = 1', 'eval', `eval ${OWN_WORD}`],
-    [
-        'arguments',
-        'const f = (x|: number) => x',
-        'arguments',
-        `arguments ${OWN_WORD}`,
-    ],
-    [
         'a generated name',
         'const x| = 1\na: $saw(x)',
         '__sl_t0',
         `__sl_t0 ${KEPT}`,
     ],
     ['a generated type', 'type A| = 1', '__SlTap', `__SlTap ${KEPT}`],
-]);
-
-refusesRename('a name that is taken', [
-    ['by a variable', 'const x| = 1\nconst y = 2', 'y', taken('y')],
-    ['by a track', 'const x| = 1\nkick: $saw(1)', 'kick', declared('kick')],
-    [
-        'by a track, for a bound name',
-        'a: $saw(x| := 1)\nkick: $saw(2)',
-        'kick',
-        declared('kick'),
-    ],
-    ['by a bound name', 'const x| = 1\na: $saw(seq := 2)', 'seq', taken('seq')],
-    [
-        'by a variable, for a bound name',
-        'a: $saw(x| := 1)\nconst y = 2',
-        'y',
-        taken('y'),
-    ],
-    [
-        'by a bound name of the same line',
-        'a: $saw(x| := 1).amp(y := 2)',
-        'y',
-        taken('y'),
-    ],
-    [
-        'by another parameter',
-        'const f = (a|: number, b: number) => a',
-        'b',
-        taken('b'),
-    ],
-    [
-        'by a parameter where it is read',
-        'const a| = 1\nconst f = (b: number) => a + b',
-        'b',
-        taken('b'),
-    ],
-    [
-        'by a variable that is read where it is',
-        'const a = 1\nconst f = (b|: number) => a + b',
-        'a',
-        taken('a'),
-    ],
-    [
-        'by a module that is called where it is',
-        'const f = (x|: number) => $saw(x)',
-        '$saw',
-        taken('$saw'),
-    ],
-    [
-        'by a module',
-        'const x| = 1',
-        '$saw',
-        '$saw is already taken by a global',
-    ],
-    [
-        'by a global, for a bound name',
-        'a: $saw(x| := 1)',
-        'Map',
-        'Map is already taken by a global',
-    ],
 ]);
 
 refusesRename('a name that is not of the patch', [

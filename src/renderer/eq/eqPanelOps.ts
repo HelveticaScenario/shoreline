@@ -24,7 +24,6 @@ import {
     type CodeGhost,
     type EqPanelContext,
     FIELD_OF,
-    type LoggedChange,
     type PanelRuntime,
     moveGhosts,
     quantizedLive,
@@ -82,16 +81,16 @@ function quantizeChange(
 }
 
 /**
- * Apply a quantized change to section `index` of list `list`: into the
+ * Apply a quantized change to section `index` of the panel's lane: into the
  * engine params for a plain change, into the ghost for a code-only one.
  */
 function applyChange(
     panel: PanelRuntime,
-    list: number,
     index: number,
     q: EqSectionChange,
     codeOnly: boolean,
 ): void {
+    const list = panel.lane;
     const raw = sectionLists(panel.params)[list]?.[index];
     if (!raw) {
         return;
@@ -127,25 +126,6 @@ function applyChange(
     }
 }
 
-function logChange(
-    ctx: EqPanelContext,
-    panel: PanelRuntime,
-    list: number,
-    index: number,
-    q: EqSectionChange,
-    codeOnly: boolean,
-): void {
-    const key = `${list}:${index}:${codeOnly}`;
-    const prev = panel.changeLog.get(key);
-    panel.changeLog.set(key, {
-        change: { ...prev?.change, ...q },
-        codeOnly,
-        index,
-        list,
-        seq: ctx.nextEditSeq(),
-    });
-}
-
 /** Queue `encoded` source literals for section `key`. */
 function queueCode(
     panel: PanelRuntime,
@@ -176,8 +156,7 @@ export function changeSection(
     const view = decodeSection(raw);
     const q = quantizeChange(view, change);
     if (hasKeys(q)) {
-        applyChange(panel, panel.lane, index, q, codeOnly);
-        logChange(ctx, panel, panel.lane, index, q, codeOnly);
+        applyChange(panel, index, q, codeOnly);
     }
     if (editable(ctx, panel)) {
         queueCode(
@@ -224,30 +203,9 @@ export function revertSection(
     if (!hasKeys(ghost)) {
         panel.ghosts.delete(key);
     }
-    logChange(ctx, panel, panel.lane, index, revert, true);
     queueCode(panel, key, encodeChange(revert, view.freqStyle));
     eqWriter.flush(ctx, panel, true);
     ctx.render(panel);
-}
-
-/**
- * Bring a panel committed from a queued run up to date with the changes
- * made after that run was submitted. Changes made after an add or remove
- * can't be matched to sections safely, so the panel only flags those.
- */
-export function replayChanges(
-    ctx: EqPanelContext,
-    panel: PanelRuntime,
-    changes: LoggedChange[],
-): void {
-    let engine = false;
-    for (const c of [...changes].sort((a, b) => a.seq - b.seq)) {
-        applyChange(panel, c.list, c.index, c.change, c.codeOnly);
-        engine ||= !c.codeOnly;
-    }
-    if (engine) {
-        eqWriter.sendEngineNow(ctx, panel);
-    }
 }
 
 export function addSection(

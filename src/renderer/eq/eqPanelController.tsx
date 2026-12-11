@@ -24,16 +24,15 @@ import {
     addSection,
     changeSection,
     removeSection,
-    replayChanges,
     revertSection,
 } from './eqPanelOps';
 import {
     type LiveValues,
     type PanelRuntime,
     emptyEqPanel,
+    ghostsAfterCommit,
     mergeLive,
     paramsAreModulated,
-    shapeOf,
     shownLists,
 } from './eqPanelRuntime';
 
@@ -76,18 +75,13 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
 
     /** Make `setup` the live panel set (its patch run has applied). */
     commit(setup: PanelSetup<PanelRuntime>): void {
-        this.commitPanels(setup, (panel, def, index, params) => {
+        void this.commitPanels(setup, (panel, def, index, params) => {
             const lists = sectionLists(params);
             const lane = panel.lane < lists.length ? panel.lane : 0;
-            const sameShape = shapeOf(panel.params) === shapeOf(params);
-            const since = [...panel.changeLog.values()].filter(
-                (c) => c.seq > setup.stagedSeq,
-            );
-            const structureSince = panel.structureSeq > setup.stagedSeq;
             Object.assign(panel, {
                 lane,
                 def,
-                ghosts: new Map(),
+                ghosts: ghostsAfterCommit(panel.ghosts, panel.params, params),
                 index,
                 notice: null,
                 params,
@@ -114,12 +108,6 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
             });
             panel.modulated = paramsAreModulated(params);
             panel.pendingCode.clear();
-            if (structureSince || (since.length > 0 && !sameShape)) {
-                panel.notice = eqWriter.notices.queued;
-            } else if (since.length > 0) {
-                replayChanges(this, panel, since);
-            }
-            panel.changeLog.clear();
         });
 
         void this.deps

@@ -76,7 +76,7 @@ const GRID: FunctionDoc = {
     experimental: true,
     params: {
         options:
-            "`mode`: `'note'` or `'kit'` (default `'note'`); `lanes`: how many notes can sound at once in note mode, 1 to 64 (default 1); `stepsPerCycle`: steps to a cycle (default 16)",
+            "`mode`: `'note'` or `'kit'` (default `'note'`); `lanes`: how many notes can sound at once in note mode, 1 to 64 (default 1); `stepsPerCycle`: steps to a cycle, 1 to 256 (default 16)",
         steps: 'The steps, as a string the grid can write back',
     },
     returns: {

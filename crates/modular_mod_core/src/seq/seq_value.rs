@@ -996,17 +996,17 @@ impl SeqPatternParam {
         let mut sounding: Vec<(f64, usize)> = Vec::new();
         for (cycle, storage) in self.cached_haps.iter().enumerate() {
             sounding.clear();
-            let haps: Vec<(usize, &_)> = storage
+            let mut haps = storage
                 .haps
                 .iter()
                 .enumerate()
                 .filter(|(_, hap)| !hap.value.is_rest() && hap.part_end > hap.part_begin)
-                .collect();
-            for (k, &(index, hap)) in haps.iter().enumerate() {
+                .peekable();
+            while let Some((index, hap)) = haps.next() {
                 sounding.retain(|&(end, _)| end > hap.part_begin);
                 sounding.push((hap.part_end, index));
                 let more_start_here = haps
-                    .get(k + 1)
+                    .peek()
                     .is_some_and(|(_, next)| next.part_begin == hap.part_begin);
                 if !more_start_here
                     && widest

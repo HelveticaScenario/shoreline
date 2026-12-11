@@ -32,7 +32,7 @@ describe('applyButtonChange', () => {
         expect(setModuleParam).toHaveBeenCalledWith(
             '__button_drone',
             '$signal',
-            { max: 5, min: 0, value: 5 },
+            [{ op: 'set', path: ['value'], value: 5 }],
         );
         expect(text()).toBe("$toggleBtn('drone', true).track();");
     });
@@ -86,8 +86,8 @@ describe('applyButtonChange', () => {
         }
 
         expect(setModuleParam.mock.calls.map((c) => c[2])).toEqual([
-            { max: 5, min: 0, value: 5 },
-            { max: 5, min: 0, value: 0 },
+            [{ op: 'set', path: ['value'], value: 5 }],
+            [{ op: 'set', path: ['value'], value: 0 }],
         ]);
         expect(text()).toBe("$btn('hit').track();");
     });

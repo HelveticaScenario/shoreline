@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`$midiCV` and `$midiCC` with no `device` now hear every connected MIDI controller, including ones plugged in while a patch plays. On Windows, where only one app can use a MIDI port at a time, it hears only the controllers other modules in the patch name.'
-time: 2026-12-09T06:40:10.05441011Z

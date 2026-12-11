@@ -54,9 +54,8 @@ export class NoteSteps {
             note === null && remembered !== undefined
                 ? remembered
                 : writeStep({
-                      chance: '',
+                      marks: '',
                       notes: [note ?? this.noteLeftOf(i)],
-                      ratchet: '',
                       velocity,
                   });
         this.set(i, text);
@@ -72,7 +71,7 @@ export class NoteSteps {
                 writeStep(
                     step.kind === 'played'
                         ? { ...step, notes }
-                        : { chance: '', notes, ratchet: '', velocity },
+                        : { marks: '', notes, velocity },
                 ),
             );
         }

@@ -14,11 +14,31 @@ import type {
 import { collectLeafSpans } from './collectLeafSpans';
 import { DEFAULT_KIT, resolveKitAst } from './kit';
 import { MiniParseError, parseMini } from './parser';
+import { splitVoices } from '../../grid/stepLayout';
 
 export type GridMode = 'note' | 'kit';
 
 /** The ratchets a step takes: `s*2`, `s*3` and `s*4`. */
 const RATCHETS = [2, 3, 4];
+
+/** The most steps per cycle a `$grid` plays. */
+export const MAX_STEPS_PER_CYCLE = 256;
+
+/** The longest euclidean rhythm a refusal writes out. */
+const MAX_WRITTEN_EUCLID = 32;
+
+/** A number not glued to a word: a velocity, a chance or a numeric note. */
+const NUMBER = /(?<![\w.])-?\d*\.\d+/g;
+
+/** Where a step's parts are, as `StepCheck.step` walks into it. */
+interface StepPlace {
+    /** Inside a `<…>` loop. */
+    loop: boolean;
+    /** The ratchet and chance the step already has. */
+    marks: ReadonlySet<'Fast' | 'Degrade'>;
+}
+
+const STEP: StepPlace = { loop: false, marks: new Set() };
 
 /** Wire shape of a `$grid`'s steps, which the engine plays as `<steps>*N`. */
 export interface StepPattern {
@@ -158,7 +178,7 @@ class StepCheck {
                 'hold a step into the next with `_`, as in `c3 _`',
             );
         }
-        if (/(^|\s)\.(?=\s|$)/.test(this.source)) {
+        if (this.source.replace(NUMBER, '').includes('.')) {
             throw this.refuse('.', 'write the steps out without `.`');
         }
         const voices = 'Stack' in ast ? ast.Stack : [ast];
@@ -168,7 +188,7 @@ class StepCheck {
             );
         }
         const kitSymbols = new Set<string>();
-        for (const voice of voices) {
+        const lengths = voices.map((voice) => {
             const items: Array<[MiniAST, number | null]> =
                 'Sequence' in voice ? voice.Sequence : [[voice, null]];
             for (const [step, weight] of items) {
@@ -178,12 +198,36 @@ class StepCheck {
                         'a kit hit has no length, so leave out the `_`',
                     );
                 }
-                this.step(step, false);
+                this.step(step, STEP);
             }
             if (this.mode === 'kit') {
                 this.kitVoice(voice, kitSymbols);
             }
+            return items.reduce((n, [, weight]) => n + (weight ?? 1), 0);
+        });
+        this.written(lengths);
+    }
+
+    /**
+     * The grid reads the steps string by its words: each comma voice a list
+     * of steps, one word each. `lengths` are the steps of each voice as
+     * parsed, which those words must match.
+     */
+    private written(lengths: number[]): void {
+        const voices = splitVoices(this.source);
+        if (voices.length !== lengths.length) {
+            throw new MiniParseError(
+                "a `,` inside brackets isn't a voice of its own: write the voices side by side, as in `bd - -, - sd -`",
+            );
         }
+        voices.forEach(({ tokens }, v) => {
+            if (tokens.length !== lengths[v]) {
+                throw this.refuse(
+                    tokens.join(' '),
+                    "write each step as one word, its marks against it, as in `c3'4*2?0.5`",
+                );
+            }
+        });
     }
 
     /** A kit voice plays one symbol, and no other voice plays it. */
@@ -196,7 +240,9 @@ class StepCheck {
             );
         }
         if (symbol === undefined) {
-            return;
+            throw new MiniParseError(
+                'a kit voice plays its hit at least once: leave out a voice of rests',
+            );
         }
         if (taken.has(symbol)) {
             throw new MiniParseError(
@@ -206,15 +252,8 @@ class StepCheck {
         taken.add(symbol);
     }
 
-    /**
-     * Check one step, or one note of a step's stack when `inStack`. `marks`
-     * are the ratchet and chance the step already has.
-     */
-    private step(
-        ast: MiniAST,
-        inStack: boolean,
-        marks: ReadonlySet<'Fast' | 'Degrade'> = new Set(),
-    ): void {
+    /** Check one step, at `place` within the step it is part of. */
+    private step(ast: MiniAST, place: StepPlace): void {
         if ('Rest' in ast) {
             return;
         }
@@ -223,21 +262,21 @@ class StepCheck {
             return;
         }
         if ('Velocity' in ast) {
-            this.step(ast.Velocity[0], inStack, marks);
+            this.step(ast.Velocity[0], place);
             return;
         }
         if ('Degrade' in ast || 'Fast' in ast) {
             const mark = 'Degrade' in ast ? 'Degrade' : 'Fast';
-            if (marks.has(mark)) {
+            if (place.marks.has(mark)) {
                 throw this.refuse(
                     this.textOf(ast),
                     'a step takes one ratchet and one chance, as in `c3*2?0.5`',
                 );
             }
-            marks = new Set([...marks, mark]);
+            place = { ...place, marks: new Set([...place.marks, mark]) };
         }
         if ('Degrade' in ast) {
-            this.step(ast.Degrade[0], inStack, marks);
+            this.step(ast.Degrade[0], place);
             return;
         }
         if ('Fast' in ast) {
@@ -248,10 +287,16 @@ class StepCheck {
                     'a ratchet is `*2`, `*3` or `*4`; for more steps, raise `stepsPerCycle`',
                 );
             }
-            this.step(inner, inStack, marks);
+            this.step(inner, place);
             return;
         }
-        if ('SlowCat' in ast && !inStack) {
+        if ('SlowCat' in ast) {
+            if (place.loop) {
+                throw this.refuse(
+                    this.textOf(ast),
+                    'write the step each loop plays, as in `<c3 c3 e3>`',
+                );
+            }
             for (const [loop, weight] of ast.SlowCat) {
                 if (weight !== null) {
                     throw this.refuse(
@@ -259,11 +304,11 @@ class StepCheck {
                         'write the step each loop plays, as in `<c3 c3 e3>`',
                     );
                 }
-                this.step(loop, false);
+                this.step(loop, { ...place, loop: true });
             }
             return;
         }
-        if ('FastCat' in ast && !inStack) {
+        if ('FastCat' in ast) {
             this.stack(ast);
             return;
         }
@@ -273,7 +318,8 @@ class StepCheck {
         throw this.refuse(this.textOf(ast), this.fixFor(ast));
     }
 
-    /** `[c3,e3,g3]`: notes that play together, in note mode. */
+    /** `[c3,e3,g3]`: notes that play together, in note mode. Its ratchet,
+     *  chance and velocity mark the stack, or each note its velocity. */
     private stack(ast: { FastCat: Array<[MiniAST, number | null]> }): void {
         const [only, ...more] = ast.FastCat;
         const notes = only && 'Stack' in only[0] ? only[0].Stack : null;
@@ -287,7 +333,17 @@ class StepCheck {
             );
         }
         for (const note of notes) {
-            this.step(note, true);
+            const pure = 'Velocity' in note ? note.Velocity[0] : note;
+            if ('Sequence' in pure) {
+                throw this.refuse(this.textOf(pure), SUBDIVIDE);
+            }
+            if (!('Pure' in pure)) {
+                throw this.refuse(
+                    this.textOf(note),
+                    'a stack holds notes, as in `[c3,e3]`; mark the stack, as in `[c3,e3]*2`',
+                );
+            }
+            this.atom(pure.Pure.node, pure);
         }
     }
 
@@ -320,7 +376,12 @@ class StepCheck {
             const { pattern, pulses, rotation, steps } = ast.Euclidean;
             const hits = constant(pulses);
             const length = constant(steps);
-            if (hits !== undefined && length !== undefined && length > 0) {
+            if (
+                hits !== undefined &&
+                length !== undefined &&
+                length > 0 &&
+                length <= MAX_WRITTEN_EUCLID
+            ) {
                 const hit = this.textOf(pattern);
                 const written = euclid(hits, length, constant(rotation) ?? 0)
                     .map((on) => (on ? hit : '-'))

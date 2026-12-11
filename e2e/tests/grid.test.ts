@@ -29,6 +29,14 @@ function tabs(app: ElectronApplication): Promise<string[]> {
     );
 }
 
+function heard(app: ElectronApplication): Promise<string | undefined> {
+    return app.evaluate(() =>
+        (
+            globalThis as unknown as { __shorelineGrid: TestGrid }
+        ).__shorelineGrid.stepsOf('$grid-1'),
+    );
+}
+
 async function runCode(window: Page, code: string): Promise<void> {
     await openUntitledBuffer(window);
     await window.evaluate((c) => window.__TEST_API__!.setEditorValue(c), code);
@@ -112,6 +120,50 @@ test.describe('$grid', () => {
         await expect
             .poll(() => patchText(window))
             .toContain("$grid('- sd - - - - - - - - - - - - - -'");
+    });
+
+    test('undoing steps written by hand and never run plays nothing', async ({
+        electronApp,
+        window,
+    }) => {
+        await runCode(window, "a: $sine($grid('c3 -'))");
+        await expect.poll(() => tabs(electronApp)).toEqual(['$grid-1']);
+        await window.evaluate(() => {
+            const model = window.monaco.editor
+                .getEditors()
+                .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
+                .getModel()!;
+            const note = model.getPositionAt(16);
+            for (const text of ['g3', 'a3']) {
+                model.pushStackElement();
+                model.pushEditOperations(
+                    null,
+                    [
+                        {
+                            range: {
+                                endColumn: note.column + 2,
+                                endLineNumber: note.lineNumber,
+                                startColumn: note.column,
+                                startLineNumber: note.lineNumber,
+                            },
+                            text,
+                        },
+                    ],
+                    () => null,
+                );
+            }
+            model.pushStackElement();
+        });
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('a3 -'))");
+        await trigger(window, 'undo');
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('g3 -'))");
+        // Long enough for an undo the session is told of to reach it.
+        await window.waitForTimeout(300);
+        expect(await heard(electronApp)).toBe('c3 -');
     });
 
     test('$grid() gains a template literal', async ({

@@ -61,10 +61,7 @@ export const eqWriter = new PanelWriter<PanelRuntime, EqFieldWrite>({
                 text: fields[field]!,
             }));
         }),
-    /** Logged section indices name other sections from here on. */
-    restructured(ctx, panel) {
-        panel.structureSeq = ctx.nextEditSeq();
-        panel.changeLog.clear();
+    restructured(_ctx, panel) {
         panel.modulated = paramsAreModulated(panel.params);
     },
     unsupported: 'sections are not an array literal — live only',

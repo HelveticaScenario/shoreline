@@ -7,7 +7,11 @@ import { gridId } from '../../shared/dsl/gridId';
 import { captureSourceLocation } from './captureSourceLocation';
 import { lookupArgumentSpan } from './factories';
 import { PORT_MAX_LANES } from './GraphBuilder';
-import { gridPattern, type GridMode } from './miniNotation/steps';
+import {
+    gridPattern,
+    MAX_STEPS_PER_CYCLE,
+    type GridMode,
+} from './miniNotation/steps';
 import { registerPattern } from './patterns';
 
 /** The steps per cycle a `$grid` plays when not given. */
@@ -75,9 +79,13 @@ export function makeGrid(
                 `$grid: lanes is a whole number from 1 to ${PORT_MAX_LANES}, not ${String(lanes)}`,
             );
         }
-        if (!Number.isInteger(stepsPerCycle) || stepsPerCycle < 1) {
+        if (
+            !Number.isInteger(stepsPerCycle) ||
+            stepsPerCycle < 1 ||
+            stepsPerCycle > MAX_STEPS_PER_CYCLE
+        ) {
             throw new Error(
-                `$grid: stepsPerCycle is a whole number of 1 or more, not ${String(stepsPerCycle)}`,
+                `$grid: stepsPerCycle is a whole number from 1 to ${MAX_STEPS_PER_CYCLE}, not ${String(stepsPerCycle)}`,
             );
         }
         const pattern = gridPattern(steps, mode, stepsPerCycle, span);

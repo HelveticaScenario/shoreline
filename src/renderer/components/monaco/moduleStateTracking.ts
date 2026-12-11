@@ -97,12 +97,37 @@ interface ParamCache {
      * changes while the argument span stays (a grid writing a `$grid`'s
      * steps) is anchored from where the literal is now.
      */
-    literal?: ModelRanges;
+    literal: ModelRanges;
+    /**
+     * The source changed under the same argument span. The engine can take
+     * such a source before the editor writes it, so its anchors wait until
+     * the literal holds it.
+     */
+    sourceChanged: boolean;
     /** The entry of `all_spans` each span is, by its start and end. */
     indexOfSpan: Map<string, number>;
 }
 
 const spanId = ([start, end]: [number, number]) => `${start}:${end}`;
+
+function spanOfRange(
+    model: editor.ITextModel,
+    range: ReturnType<ModelRanges['getRange']>,
+): SourceSpan | null {
+    return range
+        ? {
+              end: model.getOffsetAt(range.getEndPosition()),
+              start: model.getOffsetAt(range.getStartPosition()),
+          }
+        : null;
+}
+
+/** Whether the quoted `literal` reads as `source`. One with interpolations or
+ *  escapes can't be compared, so it counts as holding it. */
+function literalHolds(literal: string, source: string): boolean {
+    const content = literal.slice(1, -1);
+    return /\\|\$\{/.test(content) || content === source;
+}
 
 /**
  * Cache for a module (maps param name -> ParamCache)
@@ -203,7 +228,7 @@ export function startModuleStatePolling({
                 if (!(cachedModuleId in states)) {
                     for (const paramCache of moduleCache.values()) {
                         paramCache.anchors?.clear();
-                        paramCache.literal?.clear();
+                        paramCache.literal.clear();
                     }
                     globalCache.delete(cachedModuleId);
                 }
@@ -245,16 +270,25 @@ export function startModuleStatePolling({
                         paramCache.source !== source
                     ) {
                         paramCache?.anchors?.clear();
-                        const moved =
+                        const kept =
                             paramCache &&
-                            !isSameSpan(paramCache.argumentSpan, argumentSpan);
-                        if (moved) {
+                            isSameSpan(paramCache.argumentSpan, argumentSpan)
+                                ? paramCache.literal
+                                : undefined;
+                        if (!kept) {
                             paramCache?.literal?.clear();
                         }
                         paramCache = {
                             argumentSpan,
                             indexOfSpan: new Map(),
-                            literal: moved ? undefined : paramCache?.literal,
+                            literal:
+                                kept ??
+                                createModelRanges(
+                                    model,
+                                    [rangeOfSpan(model, argumentSpan)],
+                                    Stickiness.GrowsOnlyAfter,
+                                ),
+                            sourceChanged: kept !== undefined,
                             source,
                         };
                         moduleCache.set(paramName, paramCache);
@@ -263,24 +297,19 @@ export function startModuleStatePolling({
                     // A param with no currently active spans (an arrange
                     // section that has not started playing) is anchored too:
                     // the offsets match the document only until it is edited.
-                    if (!paramCache.anchors && allSpans?.length) {
-                        paramCache.literal ??= createModelRanges(
-                            model,
-                            [rangeOfSpan(model, argumentSpan)],
-                            Stickiness.GrowsOnlyAfter,
-                        );
-                        const literalRange = paramCache.literal.getRange(0);
+                    const literalSpan = spanOfRange(
+                        model,
+                        paramCache.literal.getRange(0),
+                    );
+                    if (
+                        !paramCache.anchors &&
+                        allSpans?.length &&
+                        (!paramCache.sourceChanged ||
+                            (literalSpan !== null &&
+                                literalHolds(textIn(literalSpan), source)))
+                    ) {
                         const locate = spanLocator(
-                            literalRange
-                                ? {
-                                      end: model.getOffsetAt(
-                                          literalRange.getEndPosition(),
-                                      ),
-                                      start: model.getOffsetAt(
-                                          literalRange.getStartPosition(),
-                                      ),
-                                  }
-                                : argumentSpan,
+                            literalSpan ?? argumentSpan,
                             source,
                             interpolationResolutions?.[
                                 `${argumentSpan.start}:${argumentSpan.end}`

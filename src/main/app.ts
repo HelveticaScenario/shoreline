@@ -77,7 +77,6 @@ import {
     registerMediaScheme,
 } from './mediaProtocol';
 import {
-    controlParamValue,
     getVideoShader,
     isLiveVideoUpdate,
     pullVideo,
@@ -111,7 +110,8 @@ import type { CompileResult } from '@shoreline/lang';
 import { executePatchScript } from './dsl/executor';
 import { patchRefusal } from './dsl/patchRefusal';
 import { PatchRuns } from './dsl/patchRuns';
-import { videoCvParams } from '../shared/dsl/controlRanges';
+import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
+import { editedValue, setValue } from '../shared/paramOps';
 import { buildDeclarations } from './dsl/typescriptLibGen';
 import { LspSupervisor } from './languageService/supervisor';
 import * as fs from 'fs';
@@ -1014,6 +1014,7 @@ function submitPatchUpdate(
     patch: PatchGraph,
     sourceId: string | undefined,
     trigger: QueuedTrigger | undefined,
+    stamp: number,
     video: CompiledVideoShader | null = null,
 ) {
     // The DSL's tap slots, which every attempt places afresh.
@@ -1103,23 +1104,39 @@ function submitPatchUpdate(
             patch,
             trigger,
             resetClock,
+            stamp,
         );
         if (errors.length > 0) {
-            return { errors, moduleIdRemap, updateId, video: placedVideo };
+            return {
+                errors,
+                moduleIdRemap,
+                queued: false,
+                updateId,
+                video: placedVideo,
+            };
         }
         appliedPatch.record(patch, sourceId ?? null, updateId);
-        gridSession.patchApplied(patch);
 
         // Another update applied while this one was sent: it, not the
         // baseline used above, is what this update replaces. This update's
         // own application does not count.
-        const applied = synth.getTransportState().lastAppliedUpdateId;
+        const after = synth.getTransportState();
+        const applied = after.lastAppliedUpdateId;
+        const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
+        gridSession.patchSubmitted(patch, updateId, waiting);
         const staleAfterSend =
             applied !== transport.lastAppliedUpdateId && applied !== updateId;
         if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
+            stamp = prepareRetry(synth, patch, waiting, stamp);
             continue;
         }
-        return { errors, moduleIdRemap, updateId, video: placedVideo };
+        return {
+            errors,
+            moduleIdRemap,
+            queued: waiting,
+            updateId,
+            video: placedVideo,
+        };
     }
 }
 
@@ -1147,13 +1164,21 @@ const syxVoiceNames = createSyxVoiceNames(
 const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
 const gridSession = new GridSession({
+    moduleParams: (ids) => synth.getModuleParams(ids),
     sendSelected: (moduleId) =>
         sendToRenderer(IPC_CHANNELS.GRID_SELECTED, moduleId),
     sendSteps: (moduleId, text) =>
         sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, text),
-    change: (apply) => patchRuns.change(apply),
-    setModuleParam: (moduleId, moduleType, params) =>
-        synth.setModuleParam(moduleId, moduleType, params),
+    setModuleParam: (moduleId, moduleType, ops) =>
+        synth.setModuleParam(moduleId, moduleType, ops),
+    updates: () => {
+        const { lastAppliedUpdateId, lastCancelledUpdateId } =
+            synth.getTransportState();
+        return {
+            applied: lastAppliedUpdateId,
+            cancelled: lastCancelledUpdateId,
+        };
+    },
 });
 installTestSurface(gridSession);
 
@@ -1161,9 +1186,14 @@ registerIPCHandler('GRID_REVERTED', (moduleId, text) =>
     gridSession.reverted(moduleId, text),
 );
 
-/** Runs a compiled patch and gives it to the engine. */
+/**
+ * Runs a compiled patch and gives it to the engine. `stamp` is what
+ * `beginPatchUpdate` returned when the patch's source was captured; it orders
+ * this update against control edits.
+ */
 function runPatch(
     { source, sourceId, trigger, uri, version }: DslExecuteRequest,
+    stamp: number,
     compile: CompileResult,
 ): DSLExecuteResult {
     if (compile.status === 'refused') {
@@ -1192,9 +1222,10 @@ function runPatch(
     const {
         errors,
         moduleIdRemap,
+        queued,
         updateId,
         video: placedVideo,
-    } = submitPatchUpdate(patch, sourceId, trigger, run.video);
+    } = submitPatchUpdate(patch, sourceId, trigger, stamp, run.video);
     if (errors.length === 0) {
         updateVideoShader(placedVideo, updateId);
         if (uri !== undefined && version !== undefined) {
@@ -1216,6 +1247,7 @@ function runPatch(
         keyframesPanels: run.keyframesPanels,
         interpolationResolutions: run.interpolationResolutions,
         moduleIdRemap,
+        queued,
         sliders: run.sliders,
         sourceLocationMap: Object.fromEntries(run.sourceLocationMap),
         success: errors.length === 0,
@@ -1226,12 +1258,16 @@ function runPatch(
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
     const { source, trigger, uri } = request;
+    // Taken before compiling: the engine applies every control edit made after
+    // this point over the compiled patch, so a control moved while the patch
+    // compiles keeps its new value.
+    const stamp = synth.beginPatchUpdate();
     try {
         const result = await patchRuns.run(
-            trigger === 'NextBar' || trigger === 'NextBeat',
+            isQueued(trigger),
             (signal) =>
                 lspSupervisor.compileForRuntime({ source, uri }, signal),
-            (compile) => runPatch(request, compile),
+            (compile) => runPatch(request, stamp, compile),
         );
         return result ?? { cancelled: true, success: false };
     } catch (error) {
@@ -1285,9 +1321,9 @@ registerIPCHandler('VIDEO_CV_VALUES', (values, updateId) => {
         if (cvSent.values.get(id) === value) continue;
         try {
             if (kind === 'playhead') {
-                synth.setModuleParam(id, '_videoPlayhead', { value });
+                synth.setModuleParam(id, '_videoPlayhead', setValue(value));
             } else {
-                synth.setModuleParam(id, '$signal', videoCvParams(value));
+                synth.setModuleParam(id, '$signal', setValue(value));
             }
             cvSent.values.set(id, value);
         } catch {
@@ -1326,6 +1362,10 @@ registerIPCHandler('SYNTH_AUTO_SCALE_SCOPE', (keys) =>
 registerIPCHandler('SYNTH_GET_VU_METERS', () => synth.getVuMeters());
 
 registerIPCHandler('SYNTH_GET_MODULE_STATES', () => synth.getModuleStates());
+
+registerIPCHandler('SYNTH_GET_MODULE_PARAMS', (moduleIds) =>
+    synth.getModuleParams(moduleIds),
+);
 
 registerIPCHandler('SYNTH_START_RECORDING', (filePath) =>
     synth.startRecording(filePath),
@@ -1376,14 +1416,15 @@ registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
 
 registerIPCHandler('SYNTH_IS_STOPPED', () => synth.isStopped());
 
-registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, params) => {
-    patchRuns.change(() => {
-        synth.setModuleParam(moduleId, moduleType, params);
-        const value = controlParamValue(params);
-        if (value !== undefined) {
-            setVideoControl(moduleId, value);
-        }
-    });
+registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
+    // The engine applies this edit again over a patch that is still
+    // compiling. Only the video shader, which is built from that patch's
+    // source, needs the value set again once that patch starts playing.
+    synth.setModuleParam(moduleId, moduleType, ops);
+    const value = editedValue(ops);
+    if (value !== undefined) {
+        patchRuns.change(() => setVideoControl(moduleId, value));
+    }
 });
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>

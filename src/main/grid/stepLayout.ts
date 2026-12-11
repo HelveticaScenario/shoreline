@@ -34,9 +34,9 @@ export function splitVoices(source: string): VoiceText[] {
         token = '';
     };
     for (const char of source) {
-        if ('[<'.includes(char)) {
+        if ('[<{('.includes(char)) {
             depth++;
-        } else if (']>'.includes(char)) {
+        } else if (']>})'.includes(char)) {
             depth = Math.max(0, depth - 1);
         }
         if (depth === 0 && char === ',') {

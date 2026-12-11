@@ -1,7 +1,7 @@
 {
     "name": "@modular/app",
     "productName": "Shoreline",
-    "version": "0.9.0",
+    "version": "0.10.0",
     "description": "Shoreline - a real-time modular synthesizer desktop app with a JavaScript DSL for live-coding audio patches",
     "main": ".vite/build/main.cjs",
     "repository": {
@@ -17,7 +17,6 @@
         "start:alloc": "pnpm build-native-alloc && pnpm build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'pnpm watch-native-alloc'",
         "package": "pnpm build-native-release && pnpm build-syphon-bridge --require && electron-forge package",
         "make": "pnpm build-native-release && pnpm build-syphon-bridge --require --universal && electron-forge make",
-        "forge-publish": "pnpm build-native-release && pnpm build-syphon-bridge --require --universal && electron-forge release",
         "build-syphon-bridge": "node scripts/build-syphon-bridge.mjs",
         "test": "pnpm test:unit",
         "test:unit": "vitest run",
@@ -162,9 +161,5 @@
             "rustfmt"
         ]
     },
-    "packageManager": "pnpm@10.25.0",
-    "volta": {
-        "node": "24.12.0",
-        "pnpm": "10.25.0"
-    }
+    "packageManager": "pnpm@12.28.0"
 }

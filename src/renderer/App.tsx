@@ -59,6 +59,7 @@ import type { EditorBuffer } from './types/editor';
 const createEqController = () =>
     new EqPanelController({
         getModuleStates: fetchModuleStates,
+        getModuleParams: electronAPI.synthesizer.getModuleParams,
         getSampleRate: () => electronAPI.synthesizer.getSampleRate(),
         setModuleParam: electronAPI.synthesizer.setModuleParam,
     });
@@ -66,6 +67,7 @@ const createEqController = () =>
 const createKeyframesController = () =>
     new KeyframesPanelController({
         getModuleStates: fetchModuleStates,
+        getModuleParams: electronAPI.synthesizer.getModuleParams,
         setModuleParam: electronAPI.synthesizer.setModuleParam,
     });
 

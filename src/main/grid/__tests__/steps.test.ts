@@ -52,6 +52,14 @@ describe('note steps', () => {
         expect(checked(steps.text, 'note')).toBe("[c3'3,e3'3,g3'3]*2? a3'4");
     });
 
+    test('reads every way a step can mark its parts', () => {
+        const steps = new NoteSteps("c3?0.5*2 [c3,e3]'3 c3'.5 -", 16);
+        steps.setNotes([0, 1, 2], ['g3']);
+        expect(checked(steps.text, 'note')).toBe("g3?0.5*2 g3'3 g3'0.5 -");
+        steps.toggle(3, null);
+        expect(steps.text).toBe("g3?0.5*2 g3'3 g3'0.5 g3");
+    });
+
     test('a tie holds a step, and turning the step off clears its tail', () => {
         const steps = new NoteSteps('c3 - - - e3', 16);
         steps.tie(0, 2);

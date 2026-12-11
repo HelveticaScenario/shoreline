@@ -61,7 +61,7 @@ const KEYWORDS: ReadonlySet<string> = new Set(
 );
 
 /** Words that are identifiers in some code, but not where a patch reads one. */
-export const UNBINDABLE: ReadonlySet<string> = new Set([
+const UNBINDABLE: ReadonlySet<string> = new Set([
     'arguments',
     'await',
     'enum',

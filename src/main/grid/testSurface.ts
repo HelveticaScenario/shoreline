@@ -7,7 +7,7 @@ import type { GridSession } from './session';
 
 export type TestGrid = Pick<
     GridSession,
-    'gesture' | 'select' | 'selected' | 'tabIds'
+    'gesture' | 'select' | 'selected' | 'stepsOf' | 'tabIds'
 >;
 
 export function installTestSurface(session: GridSession): void {
