@@ -57,8 +57,8 @@ test.describe('$grid on a monome grid', () => {
         await runCode(
             window,
             [
-                "a: $sine($grid('c3 - - -'))",
-                "const d = $grid('bd - - -, - - sd -', { mode: 'kit' })",
+                "a: $sine($grid('<c3 - - ->*16'))",
+                "const d = $grid('<bd - - -, - - sd ->*16', { mode: 'kit' })",
                 'k: $sine(d.k.bd._gate)',
             ].join('\n'),
         );
@@ -81,7 +81,7 @@ test.describe('$grid on a monome grid', () => {
         await tap(window, grid, 2, 0);
         await expect
             .poll(() => patchText(window))
-            .toContain("a: $sine($grid('c3 - c3 -'))");
+            .toContain("a: $sine($grid('<c3 - c3 ->*16'))");
         await expect.poll(() => level(grid, 2, 0)).toBeGreaterThan(1);
 
         // The second tab selects the kit `$grid`, whose first lane takes the
@@ -96,9 +96,11 @@ test.describe('$grid on a monome grid', () => {
         await tap(window, grid, 2, 0);
         await expect
             .poll(() => patchText(window))
-            .toContain("$grid('bd - bd -, - - sd -', { mode: 'kit' })");
+            .toContain(
+                "$grid(`\n  <\n    bd - bd -,\n    -  - sd -\n  >*16\n`, { mode: 'kit' })",
+            );
         expect(await patchText(window)).toContain(
-            "a: $sine($grid('c3 - c3 -'))",
+            "a: $sine($grid('<c3 - c3 ->*16'))",
         );
     });
 });
