@@ -52,11 +52,7 @@ export function createPanelSetup<P extends WritablePanel>(
     const params: PanelSetup<P>['params'] = new Map();
     for (const m of result.appliedPatch?.modules ?? []) {
         if (defs.some((d) => d.moduleId === m.id)) {
-            const own = structuredClone(m.params) as P['params'];
-            if (!Array.isArray(own[listKey])) {
-                Object.assign(own, { [listKey]: [] });
-            }
-            params.set(m.id, own);
+            params.set(m.id, withList(m.params as P['params'], listKey));
         }
     }
     return {
@@ -65,6 +61,18 @@ export function createPanelSetup<P extends WritablePanel>(
         params,
         ...anchorPanels(result, defs, editorInstance),
     };
+}
+
+/** A copy of a module's params whose `listKey` is a list, empty when unset. */
+export function withList<Params extends object>(
+    params: Params,
+    listKey: keyof Params,
+): Params {
+    const own = structuredClone(params);
+    if (!Array.isArray(own[listKey])) {
+        Object.assign(own, { [listKey]: [] });
+    }
+    return own;
 }
 
 /** One tracked range per def, in the order given. */

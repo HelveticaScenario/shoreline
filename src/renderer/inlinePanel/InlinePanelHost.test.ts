@@ -6,7 +6,7 @@ import type { PanelSetup } from './panelSetup';
 // Panels here write no code, so the editor stays out.
 vi.mock('../app/editGesture', () => ({ gestureOn: () => null }));
 
-type Panel = WritablePanel & { params: { value: number } };
+type Panel = WritablePanel & { params: { value: number; list?: unknown[] } };
 
 /** A host whose panels send `pending` as an edit when settled. */
 class TestHost extends InlinePanelHost<Panel> {
@@ -23,7 +23,7 @@ class TestHost extends InlinePanelHost<Panel> {
             },
             {
                 defsOf: () => [],
-                listKey: 'value',
+                listKey: 'list',
                 writer: {
                     flush: () => {},
                     sendPendingEngine: (ctx) => {

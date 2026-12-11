@@ -19,6 +19,7 @@ import {
     createPanelSetup,
     disposeAnchors,
     previousModuleId,
+    withList,
 } from './panelSetup';
 import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { type ZoneStyle, removeZone, sizeZones, syncZones } from './zoneHost';
@@ -186,9 +187,11 @@ export abstract class InlinePanelHost<
         );
         const next = new Map<string, P>();
         setup.defs.forEach((def, index) => {
-            const params =
-                (engineParams[def.moduleId] as P['params'] | undefined) ??
-                setup.params.get(def.moduleId);
+            const engine = engineParams[def.moduleId] as
+                P['params'] | undefined;
+            const params = engine
+                ? withList(engine, this.kind.listKey)
+                : setup.params.get(def.moduleId);
             if (!params) {
                 return;
             }
