@@ -1074,9 +1074,6 @@ ${jsCode}
         // keeps `<anonymous>` out of the installer's stack frames, so
         // captureSourceLocation never mistakes the installer's `pipe` frame
         // for the user's call site.
-        // A patch runs once, start to finish, so the sandbox's Array has no
-        // `fromAsync`, which returns a promise.
-        vm.runInContext('delete Array.fromAsync;', sandbox);
         vm.runInContext(
             `Object.defineProperty(Array.prototype, 'pipe', {
                 configurable: true,
@@ -1087,6 +1084,9 @@ ${jsCode}
             sandbox,
             { filename: 'dsl-pipe-installer.js' },
         );
+        // A patch runs once, start to finish, so the sandbox's Array has no
+        // `fromAsync`, which returns a promise.
+        vm.runInContext('delete Array.fromAsync;', sandbox);
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
         assertControlsPlaced(runTable.controls, [
             ...controls.sliders,

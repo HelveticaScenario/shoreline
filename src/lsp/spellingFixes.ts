@@ -17,6 +17,7 @@ import {
     isSameSpan,
     nodesAt,
     quoteText,
+    UNSUPPORTED_NAMES,
     type ShorelineNode,
     type SourceEdit,
     type SourceSpan,
@@ -245,7 +246,10 @@ export async function spellingFix(
                   await possibleNames(checker, wrong),
               )
             : suggested;
-    const edit = name === null ? null : renameEdit(wrong, name);
+    const edit =
+        name === null || UNSUPPORTED_NAMES.has(name)
+            ? null
+            : renameEdit(wrong, name);
     return (
         edit &&
         diagnosticFix(doc, diagnostic, edit, {

@@ -362,7 +362,7 @@ function checkNodes(
             importError(node, parent) ||
             (parent === program && exportError(node, source)) ||
             (misplaced && !inFunction() ? misplaced : null) ||
-            deferredError(node, parent, scopes, source) ||
+            deferredError(node, program, source) ||
             namedValueError(node, source);
         if (error) {
             report('PATCH_SYNTAX', error, error.message);

@@ -119,6 +119,14 @@ describe('spelling fixes', () => {
         expect(errorsOf(after.diagnostics)).toEqual([]);
     });
 
+    test.each(['const p = Promis.resolve(1)', 'let a: Awaite<number>'])(
+        'no fix leads to a name a patch cannot use: %j',
+        async (text) => {
+            const { fixes } = await fixesFor(text, 2552);
+            expect(fixes).toEqual([]);
+        },
+    );
+
     test.each([
         [`$saw('c3').lfp(2)`, `$saw('c3').lpf(2)`],
         ['console.lgo(1)', 'console.log(1)'],

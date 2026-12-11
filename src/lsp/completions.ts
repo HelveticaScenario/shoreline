@@ -10,9 +10,11 @@ import {
 import { SpanMapFeature } from 'typescript-7/ast';
 import {
     bindingReadAt,
+    declaresName,
     listedStatements,
     nodesAt,
     stringAt,
+    UNSUPPORTED_NAMES,
     type AnalyzedBinding,
 } from '@shoreline/lang';
 import { assetCompletions } from './assetCompletions';
@@ -84,14 +86,19 @@ interface CompletedPlace {
     inImport: boolean;
     /** Among the statements of a namespace, which can export. */
     inNamespace: boolean;
+    /** Whether the patch declares `name` where the completion goes. */
+    declares: (name: string) => boolean;
 }
 
 function completedPlace(
     doc: OpenDocumentState,
     offset: number,
 ): CompletedPlace {
-    const path = nodesAt(doc.parsed.program, offset - 1);
+    const { program } = doc.parsed;
+    const path = nodesAt(program, offset - 1);
+    const at = path.at(-1) ?? program;
     return {
+        declares: (name) => declaresName(program, name, at),
         inImport: path.some(({ type }) => type === 'ImportDeclaration'),
         inNamespace:
             path.findLast((node) => listedStatements(node))?.type ===
@@ -103,8 +110,11 @@ function completedPlace(
 function canUse(
     { docRewriter }: ServerServices,
     { kind, label }: CompletionItem,
-    { inNamespace }: CompletedPlace,
+    { declares, inNamespace }: CompletedPlace,
 ): boolean {
+    if (UNSUPPORTED_NAMES.has(label) && !declares(label)) {
+        return false;
+    }
     switch (kind) {
         case CompletionItemKind.File:
         case CompletionItemKind.Folder:

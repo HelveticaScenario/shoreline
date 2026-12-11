@@ -116,6 +116,27 @@ describe('a patch is offered', () => {
     );
 });
 
+describe('what a patch cannot use is not offered', () => {
+    test.each([
+        ['|', ['async', 'await', 'Promise', 'setTimeout', 'queueMicrotask']],
+        ['set|', ['setTimeout', 'setInterval']],
+        ['let p: Prom|', ['Promise', 'PromiseLike']],
+        ['Array.|', ['fromAsync']],
+        ['globalThis.|', ['setTimeout', 'Promise']],
+    ])('at %j', async (patch, refused) => {
+        const { labels } = await complete(patch);
+        expect(labels.length).toBeGreaterThan(0);
+        expect(labels.filter((l) => refused.includes(l))).toEqual([]);
+    });
+
+    test('unless the patch declares the name', async () => {
+        const { labels } = await complete(
+            'const setTimeout = (f: () => void) => f()\nset|',
+        );
+        expect(labels).toContain('setTimeout');
+    });
+});
+
 describe('a patch cannot import, so', () => {
     test.each([
         ['|', '$saw'],
