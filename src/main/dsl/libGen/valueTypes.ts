@@ -82,10 +82,10 @@ type Scale = \`\${Note}(\${string})\``,
  * lydian, mixolydian, locrian, harmonic minor, melodic minor, pentatonic
  * major/minor, blues, whole tone, chromatic.
  *
- * Chords (case-sensitive): any chord symbol a pattern takes after a colon,
- * as in \`"c3:M7"\` (\`M\`, \`m\`, \`dim\`, \`aug\`, \`h7\`, \`7\`, \`M7\`, \`m9\`,
- * \`7b9\`, \`sus4\`, \`add9\`, …), or these spellings of them: maj/major, min/minor,
- * °, +, dom7, maj7/Δ/Δ7, min7, mMaj7, °7, ø/ø7, +7, maj7#5, maj9, maj11, maj13.
+ * Chord names (case-sensitive): maj/M/major, min/m/minor, dim/°, aug/+, sus2,
+ * sus4/sus, 5, 6, m6, 69, 7/dom7, maj7/M7/Δ/Δ7, m7/min7, mMaj7/mM7, dim7/°7,
+ * m7b5/ø/ø7, aug7/7#5/+7, maj7#5, 7sus4, 7sus2, 7b5, 9, maj9, m9, 11, maj11,
+ * m11, 13, maj13, m13, 7b9, 7#9, 7#11, add9/add2, madd9, add11/add4.
  */
 type ScaleSpec = \`\${string}(\${string})\` | \`\${string}[\${string}]\` | "chromatic";`,
     ),

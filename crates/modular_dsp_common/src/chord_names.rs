@@ -1,50 +1,88 @@
-//! Chord names for `root[name]` chord specs: any chord symbol a pattern takes
-//! after a colon (`M7`, `m9`, `7b9`), and the longer spellings written in
-//! brackets (`maj7`, `Δ`, `ø`), each the symbol it spells.
+//! Chord shorthand vocabulary for `root[name]` chord specs.
 
-use arrayvec::ArrayVec;
+const MAJOR: &[i8] = &[0, 4, 7];
+const MINOR: &[i8] = &[0, 3, 7];
+const DIMINISHED: &[i8] = &[0, 3, 6];
+const AUGMENTED: &[i8] = &[0, 4, 8];
+const SUS4: &[i8] = &[0, 5, 7];
+const DOMINANT_7: &[i8] = &[0, 4, 7, 10];
+const MAJOR_7: &[i8] = &[0, 4, 7, 11];
+const MINOR_7: &[i8] = &[0, 3, 7, 10];
+const MINOR_MAJOR_7: &[i8] = &[0, 3, 7, 11];
+const DIMINISHED_7: &[i8] = &[0, 3, 6, 9];
+const HALF_DIMINISHED_7: &[i8] = &[0, 3, 6, 10];
+const AUGMENTED_7: &[i8] = &[0, 4, 8, 10];
+const ADD_9: &[i8] = &[0, 4, 7, 14];
+const ADD_11: &[i8] = &[0, 4, 7, 17];
 
-use super::chord_symbol;
-use crate::PORT_MAX_LANES;
-
-/// Spellings a chord spec takes beside the chord symbols, with the symbol
-/// each spells.
-const ALIASES: &[(&str, &str)] = &[
-    ("maj", "M"),
-    ("major", "M"),
-    ("min", "m"),
-    ("minor", "m"),
-    ("°", "dim"),
-    ("+", "aug"),
-    ("dom7", "7"),
-    ("maj7", "M7"),
-    ("Δ", "M7"),
-    ("Δ7", "M7"),
-    ("min7", "m7"),
-    ("mMaj7", "mM7"),
-    ("°7", "dim7"),
-    ("ø", "h7"),
-    ("ø7", "h7"),
-    ("+7", "aug7"),
-    ("maj7#5", "M7#5"),
-    ("maj9", "M9"),
-    ("maj11", "M11"),
-    ("maj13", "M13"),
+/// Semitone offsets from the root, ascending. Extensions above the octave
+/// keep their register (a 9th is 14, not 2). Names are case-sensitive because
+/// `M` and `m` name different chords.
+const CHORDS: &[(&str, &[i8])] = &[
+    ("maj", MAJOR),
+    ("M", MAJOR),
+    ("major", MAJOR),
+    ("min", MINOR),
+    ("m", MINOR),
+    ("minor", MINOR),
+    ("dim", DIMINISHED),
+    ("°", DIMINISHED),
+    ("aug", AUGMENTED),
+    ("+", AUGMENTED),
+    ("sus2", &[0, 2, 7]),
+    ("sus4", SUS4),
+    ("sus", SUS4),
+    ("5", &[0, 7]),
+    ("6", &[0, 4, 7, 9]),
+    ("m6", &[0, 3, 7, 9]),
+    ("69", &[0, 4, 7, 9, 14]),
+    ("7", DOMINANT_7),
+    ("dom7", DOMINANT_7),
+    ("maj7", MAJOR_7),
+    ("M7", MAJOR_7),
+    ("Δ", MAJOR_7),
+    ("Δ7", MAJOR_7),
+    ("m7", MINOR_7),
+    ("min7", MINOR_7),
+    ("mMaj7", MINOR_MAJOR_7),
+    ("mM7", MINOR_MAJOR_7),
+    ("dim7", DIMINISHED_7),
+    ("°7", DIMINISHED_7),
+    ("m7b5", HALF_DIMINISHED_7),
+    ("ø", HALF_DIMINISHED_7),
+    ("ø7", HALF_DIMINISHED_7),
+    ("aug7", AUGMENTED_7),
+    ("7#5", AUGMENTED_7),
+    ("+7", AUGMENTED_7),
+    ("maj7#5", &[0, 4, 8, 11]),
+    ("7sus4", &[0, 5, 7, 10]),
+    ("7sus2", &[0, 2, 7, 10]),
+    ("7b5", &[0, 4, 6, 10]),
+    ("9", &[0, 4, 7, 10, 14]),
+    ("maj9", &[0, 4, 7, 11, 14]),
+    ("m9", &[0, 3, 7, 10, 14]),
+    ("11", &[0, 4, 7, 10, 14, 17]),
+    ("maj11", &[0, 4, 7, 11, 14, 17]),
+    ("m11", &[0, 3, 7, 10, 14, 17]),
+    ("13", &[0, 4, 7, 10, 14, 17, 21]),
+    ("maj13", &[0, 4, 7, 11, 14, 17, 21]),
+    ("m13", &[0, 3, 7, 10, 14, 17, 21]),
+    ("7b9", &[0, 4, 7, 10, 13]),
+    ("7#9", &[0, 4, 7, 10, 15]),
+    ("7#11", &[0, 4, 7, 10, 18]),
+    ("add9", ADD_9),
+    ("add2", ADD_9),
+    ("madd9", &[0, 3, 7, 14]),
+    ("add11", ADD_11),
+    ("add4", ADD_11),
 ];
 
-/// A chord's voicing (semitones from the root, ascending) by name. Names are
-/// case-sensitive because `M` and `m` name different chords. A symbol with
-/// an inversion or just intonation is no name: a spec writes those its own
-/// way.
-pub fn lookup(name: &str) -> Option<ArrayVec<i8, PORT_MAX_LANES>> {
-    let symbol = ALIASES
+/// Look up a chord's voicing (semitones from the root, ascending) by name.
+pub fn lookup(name: &str) -> Option<&'static [i8]> {
+    CHORDS
         .iter()
-        .find(|(alias, _)| *alias == name)
-        .map_or(name, |(_, symbol)| symbol);
-    chord_symbol::parse(symbol)
-        .ok()
-        .filter(|chord| chord.inversion == 0 && !chord.just)
-        .map(|chord| chord.voicing)
+        .find(|(candidate, _)| *candidate == name)
+        .map(|(_, intervals)| *intervals)
 }
 
 #[cfg(test)]
@@ -52,42 +90,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_alias_spells_a_symbol() {
-        for (alias, symbol) in ALIASES {
-            assert!(chord_symbol::parse(symbol).is_ok(), "{alias}: {symbol}");
-            assert_eq!(lookup(alias), lookup(symbol), "{alias}");
+    fn every_alias_resolves() {
+        for (name, intervals) in CHORDS {
+            assert_eq!(lookup(name), Some(*intervals), "{name}");
         }
     }
 
     #[test]
-    fn aliases_are_unique() {
-        for (i, (a, _)) in ALIASES.iter().enumerate() {
+    fn names_are_unique() {
+        for (i, (a, _)) in CHORDS.iter().enumerate() {
             assert!(
-                ALIASES[i + 1..].iter().all(|(b, _)| a != b),
+                CHORDS[i + 1..].iter().all(|(b, _)| a != b),
                 "duplicate chord name {a}"
             );
         }
     }
 
     #[test]
-    fn names_voice_as_the_symbols_do() {
-        let voicing = |name: &str| lookup(name).map(|v| v.to_vec());
-        assert_eq!(voicing("maj7"), Some(vec![0, 4, 7, 11]));
-        assert_eq!(voicing("m7b5"), Some(vec![0, 3, 6, 10]));
-        assert_eq!(voicing("7b9"), Some(vec![0, 4, 7, 10, 13]));
-        assert_eq!(voicing("11"), Some(vec![0, 7, 10, 14, 17]));
+    fn voicings_are_rooted_and_ascending() {
+        for (name, intervals) in CHORDS {
+            assert_eq!(intervals[0], 0, "{name}");
+            assert!(intervals.windows(2).all(|w| w[0] < w[1]), "{name}");
+        }
     }
 
     #[test]
     fn major_and_minor_letters_are_case_sensitive() {
-        assert_eq!(lookup("M").map(|v| v.to_vec()), Some(vec![0, 4, 7]));
-        assert_eq!(lookup("m").map(|v| v.to_vec()), Some(vec![0, 3, 7]));
+        assert_eq!(lookup("M"), Some(MAJOR));
+        assert_eq!(lookup("m"), Some(MINOR));
+        assert_eq!(lookup("M7"), Some(MAJOR_7));
+        assert_eq!(lookup("m7"), Some(MINOR_7));
         assert_eq!(lookup("MAJ7"), None);
-    }
-
-    #[test]
-    fn inversions_and_tunings_are_the_spec_s_own() {
-        assert_eq!(lookup("M7^1"), None);
-        assert_eq!(lookup("M7%"), None);
     }
 }

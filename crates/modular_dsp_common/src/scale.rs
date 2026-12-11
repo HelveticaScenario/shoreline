@@ -320,8 +320,8 @@ impl ScaleSpec {
         let mut voicing = ArrayVec::<i8, PORT_MAX_LANES>::new();
         match tokens.as_slice() {
             [] => return Err("chord is empty".to_string()),
-            [name] if let Some(chord) = chord_names::lookup(name) => {
-                voicing = chord;
+            [name] if chord_names::lookup(name).is_some() => {
+                voicing.extend(chord_names::lookup(name).unwrap().iter().copied());
             }
             _ => {
                 for token in &tokens {
@@ -518,18 +518,6 @@ mod tests {
         assert_eq!(semitones("C3[maj7]"), [-12.0, -8.0, -5.0, -1.0]);
         assert_eq!(semitones("A[m7]"), [9.0, 12.0, 16.0, 19.0]);
         assert_eq!(semitones("C[9]"), [0.0, 4.0, 7.0, 10.0, 14.0]);
-    }
-
-    #[test]
-    fn a_chord_spec_takes_any_chord_symbol_a_pattern_does() {
-        for symbol in ["M7", "m7b9", "h7", "7sus4", "11", "mM9"] {
-            let pattern = ScaleSpec::note_literal(&format!("c4:{symbol}"))
-                .unwrap()
-                .note_voltages()
-                .map(|v| (v * 12.0).round())
-                .collect::<Vec<_>>();
-            assert_eq!(semitones(&format!("C[{symbol}]")), pattern, "{symbol}");
-        }
     }
 
     #[test]
