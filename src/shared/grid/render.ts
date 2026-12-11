@@ -1,7 +1,6 @@
 /**
  * Draws a frame of the grid: the selected tab's view, the controls and the
- * tabs. A frame is a cell kind per key; `levelOf` lights a kind on a
- * varibright grid and `monoOf` on one whose lights are only on or off.
+ * tabs. A frame is a cell kind per key, which `levelOf` lights.
  */
 import {
     gridLayout,
@@ -81,7 +80,6 @@ export interface GridUiState {
 
 export interface GridFrameInput {
     cols: number;
-    rows: number;
     tabs: GridTab[];
     selected: number;
     ui: GridUiState;
@@ -92,7 +90,7 @@ export interface GridFrameInput {
 }
 
 export function renderFrame(input: GridFrameInput): GridCell[] {
-    const layout = gridLayout(input.cols, input.rows);
+    const layout = gridLayout(input.cols);
     const cells: GridCell[] = Array.from(
         { length: layout.cols * layout.rows },
         () => ({ kind: 'off' }),
@@ -398,7 +396,6 @@ function drawTabs(
     }
 }
 
-/** The level a varibright grid lights `cell` at. */
 /** Roll's background for an empty step on the row of `midi`, so the rows
  *  read as a keyboard on its side. */
 function pitchRow(midi: number): CellKind {
@@ -406,6 +403,7 @@ function pitchRow(midi: number): CellKind {
     return midi % 12 === 0 ? 'cRow' : 'whiteRow';
 }
 
+/** The level the grid lights `cell` at. */
 export function levelOf(cell: GridCell): number {
     switch (cell.kind) {
         case 'off':
@@ -444,33 +442,7 @@ export function levelOf(cell: GridCell): number {
     }
 }
 
-/** Whether a grid with on/off lights lights `cell`; `blink` is the phase of
- *  a flash. */
-export function monoOf(cell: GridCell, blink: boolean): boolean {
-    switch (cell.kind) {
-        case 'flash':
-            return blink;
-        case 'onset':
-        case 'cursor':
-        case 'held':
-        case 'keyLit':
-        case 'controlOn':
-        case 'tabSelected':
-        case 'bar':
-        case 'barTop':
-            return true;
-        default:
-            return false;
-    }
-}
-
-/** A frame's levels, for a grid of either kind. */
-export function frameLevels(
-    cells: readonly GridCell[],
-    varibright: boolean,
-    blink: boolean,
-): Uint8Array {
-    return Uint8Array.from(cells, (cell) =>
-        varibright ? levelOf(cell) : monoOf(cell, blink) ? 15 : 0,
-    );
+/** A frame's levels. */
+export function frameLevels(cells: readonly GridCell[]): Uint8Array {
+    return Uint8Array.from(cells, levelOf);
 }

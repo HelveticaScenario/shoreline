@@ -6,7 +6,6 @@ import type { GridStep, GridTab } from '../model';
 import {
     frameLevels,
     levelOf,
-    monoOf,
     renderFrame,
     type GridCell,
     type GridFrameInput,
@@ -59,13 +58,11 @@ function frame(
         ...input
     }: Partial<Omit<GridFrameInput, 'ui'>> & { ui?: Partial<GridUiState> } = {},
     cols = 16,
-    rows = 8,
 ) {
     const cells = renderFrame({
         cols,
         flashing: { lanes: new Set(), tabs: new Set() },
         playing: [],
-        rows,
         selected: 0,
         tabs: [noteTab, kitTab],
         ui: { ...defaultUi(), ...ui },
@@ -80,8 +77,7 @@ function frame(
 describe('renderFrame', () => {
     test('has a cell per key', () => {
         expect(frame().cells).toHaveLength(128);
-        expect(frame({}, 8, 8).cells).toHaveLength(64);
-        expect(frame({}, 16, 16).cells).toHaveLength(256);
+        expect(frame({}, 8).cells).toHaveLength(64);
     });
 
     test('a played step lights at its velocity, a tie as a tail', () => {
@@ -105,7 +101,7 @@ describe('renderFrame', () => {
             tabs: [ghosted, kitTab],
             ui: { rollLow: 50, view: 'roll' },
         });
-        const { barRows } = gridLayout(16, 8);
+        const { barRows } = gridLayout(16);
         expect(roll.at(9, barRows - 1 - (55 - 50)).kind).toBe('ghost');
         expect(roll.at(9, barRows - 1).kind).toBe('off');
     });
@@ -115,7 +111,7 @@ describe('renderFrame', () => {
             playing: [[{ loop: 0, step: 2 }]],
             ui: { rollLow: 48, view: 'roll' },
         });
-        const { barRows } = gridLayout(16, 8);
+        const { barRows } = gridLayout(16);
         const row = (midi: number) => barRows - 1 - (midi - 48);
         expect(at(1, row(48)).kind).toBe('cRow');
         expect(at(1, row(49)).kind).toBe('off');
@@ -138,7 +134,7 @@ describe('renderFrame', () => {
 
     test('a held step lights, and so do the keys it plays', () => {
         const { at } = frame({ ui: { held: ['3'] } });
-        const { keyRows, noteStepRows } = gridLayout(16, 8);
+        const { keyRows, noteStepRows } = gridLayout(16);
         expect(at(3, 0).kind).toBe('held');
         // White keys rise from C3 along the lowest row, black keys above.
         const bottom = noteStepRows + keyRows - 1;
@@ -164,7 +160,7 @@ describe('renderFrame', () => {
     });
 
     test('the tab row lights the selected tab, a playing tab and the rest', () => {
-        const { tabRow } = gridLayout(16, 8);
+        const { tabRow } = gridLayout(16);
         const three = [noteTab, kitTab, { ...kitTab, id: '$grid-3' }];
         const { at } = frame({
             flashing: { lanes: new Set(), tabs: new Set([2]) },
@@ -178,7 +174,7 @@ describe('renderFrame', () => {
     });
 
     test('the controls light the view and shift; Roll only in note mode', () => {
-        const { controlRow, controls } = gridLayout(16, 8);
+        const { controlRow, controls } = gridLayout(16);
         const col = (c: string) => controls[0].indexOf(c as never);
         const note = frame({ ui: { view: 'params' } });
         expect(note.at(col('params'), controlRow).kind).toBe('controlOn');
@@ -190,7 +186,7 @@ describe('renderFrame', () => {
     });
 
     test('a params bar rises to its value', () => {
-        const { barRows } = gridLayout(16, 8);
+        const { barRows } = gridLayout(16);
         const { at } = frame({ ui: { view: 'params' } });
         // Velocity 3 is nearest the third bar.
         expect(at(0, barRows - 1).kind).toBe('bar');
@@ -202,7 +198,7 @@ describe('renderFrame', () => {
 });
 
 describe('levels', () => {
-    test('a varibright grid lights an onset brighter the louder it plays', () => {
+    test('an onset lights brighter the louder it plays', () => {
         expect(levelOf({ kind: 'onset', velocity: 0 })).toBe(6);
         expect(levelOf({ kind: 'onset', velocity: 5 })).toBe(11);
         expect(levelOf({ kind: 'off' })).toBe(0);
@@ -216,33 +212,19 @@ describe('levels', () => {
         );
     });
 
-    test('a mono grid lights only what stands out, and blinks a flash', () => {
-        expect(monoOf({ kind: 'onset', velocity: 1 }, false)).toBe(true);
-        expect(monoOf({ kind: 'tabSelected' }, false)).toBe(true);
-        expect(monoOf({ kind: 'tab' }, true)).toBe(false);
-        expect(monoOf({ kind: 'empty' }, true)).toBe(false);
-        expect(monoOf({ kind: 'key' }, true)).toBe(false);
-        expect(monoOf({ kind: 'flash' }, true)).toBe(true);
-        expect(monoOf({ kind: 'flash' }, false)).toBe(false);
-    });
-
-    test('frameLevels gives a level per cell for either kind of grid', () => {
+    test('frameLevels gives a level per cell', () => {
         const cells: GridCell[] = [
             { kind: 'off' },
             { kind: 'tab' },
             { kind: 'onset', velocity: 2 },
             { kind: 'flash' },
         ];
-        expect([...frameLevels(cells, true, false)]).toEqual([0, 4, 8, 9]);
-        expect([...frameLevels(cells, false, true)]).toEqual([0, 0, 15, 15]);
-        expect([...frameLevels(cells, false, false)]).toEqual([0, 0, 15, 0]);
+        expect([...frameLevels(cells)]).toEqual([0, 4, 8, 9]);
     });
 
     test('every level is within 0–15', () => {
         const levels = frameLevels(
             frame({ playing: [[{ loop: 0, step: 0 }]] }).cells,
-            true,
-            true,
         );
         expect(Math.max(...levels)).toBeLessThanOrEqual(15);
     });

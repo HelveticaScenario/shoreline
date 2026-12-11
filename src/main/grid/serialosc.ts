@@ -38,7 +38,10 @@ interface Device {
     rows: number;
 }
 
-const isVaribright = (type: string) => !/40h|series|arduinome/i.test(type);
+/** Whether serialosc's `type` names a grid with 16 levels of light: not an
+ *  arc, nor a grid whose lights are only on or off. */
+const isVaribrightGrid = (type: string) =>
+    !/\barc\b|40h|series|arduinome/i.test(type);
 
 /** The `ssi` arguments of `/serialosc/device`, `add` and `remove`. */
 function deviceArgs(args: OscArg[]): [string, string, number] | null {
@@ -67,7 +70,6 @@ function ints(args: OscArg[], count: number): number[] | null {
 class SerialOscSurface implements GridSurface {
     readonly cols: number;
     readonly rows: number;
-    readonly varibright: boolean;
     private readonly listeners = new Set<
         (x: number, y: number, down: boolean) => void
     >();
@@ -81,15 +83,9 @@ class SerialOscSurface implements GridSurface {
     ) {
         this.cols = device.cols;
         this.rows = device.rows;
-        this.varibright = isVaribright(device.type);
         const quads = Math.ceil(this.cols / QUAD) * Math.ceil(this.rows / QUAD);
         this.sent = new Array<number[] | null>(quads).fill(null);
-        this.send(
-            this.varibright
-                ? `${PREFIX}/grid/led/level/all`
-                : `${PREFIX}/grid/led/all`,
-            [oscInt(0)],
-        );
+        this.send(`${PREFIX}/grid/led/level/all`, [oscInt(0)]);
     }
 
     draw(levels: Uint8Array): void {
@@ -101,29 +97,24 @@ class SerialOscSurface implements GridSurface {
             const payload = this.quadPayload(levels, x0, y0);
             if (last && payload.every((v, i) => v === last[i])) return;
             this.sent[q] = payload;
-            this.send(
-                this.varibright
-                    ? `${PREFIX}/grid/led/level/map`
-                    : `${PREFIX}/grid/led/map`,
-                [oscInt(x0), oscInt(y0), ...payload.map(oscInt)],
-            );
+            this.send(`${PREFIX}/grid/led/level/map`, [
+                oscInt(x0),
+                oscInt(y0),
+                ...payload.map(oscInt),
+            ]);
         });
     }
 
-    /** 64 levels, or for a mono-bright grid 8 row masks (bit x lit at level 8+). */
+    /** The quad's 64 levels, row by row. */
     private quadPayload(levels: Uint8Array, x0: number, y0: number): number[] {
         const payload: number[] = [];
         for (let y = y0; y < y0 + QUAD; y++) {
-            let mask = 0;
             for (let x = x0; x < x0 + QUAD; x++) {
                 const inside = x < this.cols && y < this.rows;
-                const level = inside
-                    ? Math.min(15, levels[y * this.cols + x] ?? 0)
-                    : 0;
-                if (this.varibright) payload.push(level);
-                else if (level >= 8) mask |= 1 << (x - x0);
+                payload.push(
+                    inside ? Math.min(15, levels[y * this.cols + x] ?? 0) : 0,
+                );
             }
-            if (!this.varibright) payload.push(mask);
         }
         return payload;
     }
@@ -269,8 +260,7 @@ export class SerialOsc {
         this.answered = true;
         let changed = !wasAnswered;
         if (address === '/serialosc/device' || address === '/serialosc/add') {
-            // serialosc lists arcs beside grids.
-            if (!/\barc\b/i.test(type))
+            if (isVaribrightGrid(type))
                 changed = this.add(id, type, port) || changed;
         } else if (address === '/serialosc/remove') {
             changed = this.drop(id) || changed;

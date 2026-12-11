@@ -26,8 +26,7 @@ export interface GridLayout {
     rows: number;
     /** Note mode: the rows of steps, `cols` steps to a row. */
     noteStepRows: number;
-    /** Note mode: the keyboard's rows below the steps, in pairs laid out by
-     *  `keyAt`. */
+    /** Note mode: the keyboard's rows below the steps, laid out by `keyAt`. */
     keyRows: number;
     /** Kit mode: the lanes shown at once, one to a row. */
     kitLanes: number;
@@ -61,9 +60,9 @@ const WIDE: (GridControl | null)[] = [
     null,
 ];
 
-/** The layout for a grid of `cols` × `rows`: 8×8, 16×8 or 16×16, and the
- *  nearest of those for any other size. */
-export function gridLayout(cols: number, rows: number): GridLayout {
+/** The layout for a grid `cols` wide: 8×8 under 16 columns, otherwise 16×8,
+ *  which a 16×16 plays on its top half. */
+export function gridLayout(cols: number): GridLayout {
     if (cols < 16) {
         return {
             barRows: 6,
@@ -98,19 +97,6 @@ export function gridLayout(cols: number, rows: number): GridLayout {
             tabRow: 7,
         };
     }
-    if (rows >= 16) {
-        return {
-            barRows: 14,
-            cols: 16,
-            controlRow: 14,
-            controls: [WIDE],
-            keyRows: 6,
-            kitLanes: 8,
-            noteStepRows: 8,
-            rows: 16,
-            tabRow: 15,
-        };
-    }
     return {
         barRows: 6,
         cols: 16,
@@ -137,11 +123,10 @@ const WHITE_KEYS = [0, 2, 4, 5, 7, 9, 11];
 const BLACK_KEYS = [null, 1, 3, null, 6, 8, 10];
 
 /**
- * The MIDI note of the key at column `x`, row `row` of the keyboard's
- * `keyRows`, or null for a gap. The keyboard is laid out like a piano: each
- * pair of rows holds octaves side by side, white keys below and black keys
- * above, rising left to right and then up a pair; `low` is the C at the
- * bottom left.
+ * The MIDI note of the key at column `x`, row `row` of the keyboard, or null
+ * for a gap. The keyboard is laid out like a piano: octaves side by side,
+ * white keys on row 1 and black keys on row 0; `low` is the C at the bottom
+ * left.
  */
 export function keyAt(
     layout: GridLayout,
@@ -149,18 +134,20 @@ export function keyAt(
     x: number,
     row: number,
 ): number | null {
-    const perPair = Math.floor(layout.cols / OCTAVE_COLS);
-    const fromBottom = layout.keyRows - 1 - row;
-    const octave =
-        Math.floor(fromBottom / 2) * perPair + Math.floor(x / OCTAVE_COLS);
-    const col = x % OCTAVE_COLS;
-    if (row < 0 || fromBottom < 0 || x >= perPair * OCTAVE_COLS) {
+    const octaves = Math.floor(layout.cols / OCTAVE_COLS);
+    if (x < 0 || x >= octaves * OCTAVE_COLS) {
         return null;
     }
+    const col = x % OCTAVE_COLS;
     const semitone =
-        fromBottom % 2 === 0
+        row === 1
             ? (WHITE_KEYS[col] ?? null)
-            : (BLACK_KEYS[col] ?? null);
-    const midi = semitone === null ? null : low + octave * 12 + semitone;
-    return midi === null || midi > 127 ? null : midi;
+            : row === 0
+              ? (BLACK_KEYS[col] ?? null)
+              : null;
+    if (semitone === null) {
+        return null;
+    }
+    const midi = low + Math.floor(x / OCTAVE_COLS) * 12 + semitone;
+    return midi > 127 ? null : midi;
 }

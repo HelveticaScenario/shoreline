@@ -72,7 +72,7 @@ export class GridController {
         if (!surface) {
             return;
         }
-        this.input.resize(surface.cols, surface.rows);
+        this.input.resize(surface.cols);
         this.refresh();
         this.stopKeys = surface.keys((x, y, down) => {
             this.refresh();
@@ -132,12 +132,11 @@ export class GridController {
             cols: surface.cols,
             flashing,
             playing: this.playing,
-            rows: surface.rows,
             selected,
             tabs: this.tabs,
             ui: this.input.ui(),
         });
-        surface.draw(frameLevels(cells, surface.varibright, true));
+        surface.draw(frameLevels(cells));
     }
 
     private noteStarts(

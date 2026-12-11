@@ -1,5 +1,6 @@
 import React from 'react';
 import { playingSteps } from '../../shared/grid/model';
+import { gridLayout } from '../../shared/grid/layout';
 import { frameLevels, renderFrame } from '../../shared/grid/render';
 import {
     controlLabels,
@@ -16,7 +17,8 @@ const LABELS = 70;
  *  lights it, with its rows labelled. */
 export const GridDiagram: React.FC<{ name: GridDiagramName }> = ({ name }) => {
     const spec = GRID_DIAGRAMS[name];
-    const { cols, rows } = spec;
+    const { cols } = spec;
+    const { rows } = gridLayout(cols);
     const levels = frameLevels(
         renderFrame({
             cols,
@@ -24,13 +26,10 @@ export const GridDiagram: React.FC<{ name: GridDiagramName }> = ({ name }) => {
             playing: spec.tabs.map((tab, i) =>
                 playingSteps(tab, spec.positions[i] ?? null),
             ),
-            rows,
             selected: spec.selected,
             tabs: spec.tabs,
             ui: spec.ui,
         }),
-        true,
-        true,
     );
     const labels = controlLabels(spec);
     const controlRow = spec.bands.find((b) => b.label === 'controls')?.row;

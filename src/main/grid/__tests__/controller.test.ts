@@ -7,7 +7,7 @@ import { GridSession } from '../session';
 import type { GridSurface } from '../surface';
 
 /** A grid that records each frame and plays presses as `press` gives them. */
-function fakeSurface(cols = 16, rows = 8, varibright = true) {
+function fakeSurface(cols = 16, rows = 8) {
     const frames: Uint8Array[] = [];
     let onKey: ((x: number, y: number, down: boolean) => void) | null = null;
     let stopped = 0;
@@ -22,7 +22,6 @@ function fakeSurface(cols = 16, rows = 8, varibright = true) {
             };
         },
         rows,
-        varibright,
     };
     return {
         frames,
@@ -76,7 +75,7 @@ describe('the grid controller', () => {
         controller.setSurface(grid.surface);
         grid.tap(2, 0);
         expect(steps).toEqual([['$grid-1', '<c3 - c3 ->*4']]);
-        grid.tap(1, gridLayout(16, 8).tabRow);
+        grid.tap(1, gridLayout(16).tabRow);
         expect(session.selected).toBe('$grid-2');
         controller.stop();
     });
@@ -85,7 +84,7 @@ describe('the grid controller', () => {
         const { controller, undos } = harness(TWO_GRIDS);
         const grid = fakeSurface();
         controller.setSurface(grid.surface);
-        const { controlRow, controls } = gridLayout(16, 8);
+        const { controlRow, controls } = gridLayout(16);
         grid.tap(controls[0].indexOf('undo'), controlRow);
         expect(undos).toEqual(['$grid-1']);
         controller.stop();
@@ -96,7 +95,6 @@ describe('the grid controller', () => {
         for (const [cols, rows] of [
             [8, 8],
             [16, 8],
-            [16, 16],
         ]) {
             const grid = fakeSurface(cols, rows);
             controller.setSurface(grid.surface);
@@ -136,7 +134,7 @@ describe('the grid controller', () => {
     test('lights the playhead, and flashes a tab as it starts a step', () => {
         const { at, controller } = harness(TWO_GRIDS);
         const grid = fakeSurface();
-        const { tabRow } = gridLayout(16, 8);
+        const { tabRow } = gridLayout(16);
         controller.setSurface(grid.surface);
         at.positions = [0.5, 0];
         vi.advanceTimersByTime(16);
@@ -145,15 +143,6 @@ describe('the grid controller', () => {
         expect(grid.level(1, tabRow)).toBe(9);
         vi.advanceTimersByTime(112);
         expect(grid.level(1, tabRow)).toBe(4);
-        controller.stop();
-    });
-
-    test('a grid with on/off lights blinks nothing it doesn’t flash', () => {
-        const { controller } = harness(TWO_GRIDS);
-        const grid = fakeSurface(16, 8, false);
-        controller.setSurface(grid.surface);
-        controller.frame();
-        expect(new Set(grid.frames.at(-1))).toEqual(new Set([0, 15]));
         controller.stop();
     });
 });

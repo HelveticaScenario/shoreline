@@ -83,14 +83,13 @@ export class GridInput {
     constructor(
         private readonly host: GridInputHost,
         cols = 16,
-        rows = 8,
         private readonly now: () => number = Date.now,
     ) {
-        this.layout = gridLayout(cols, rows);
+        this.layout = gridLayout(cols);
     }
 
-    resize(cols: number, rows: number): void {
-        this.layout = gridLayout(cols, rows);
+    resize(cols: number): void {
+        this.layout = gridLayout(cols);
         this.down.clear();
         this.controlsDown.clear();
         this.tieFrom.clear();

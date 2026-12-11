@@ -57,11 +57,7 @@ describe('SerialOsc', () => {
             value: '/shoreline',
         });
         const surface = client.surfaceFor('m1000123');
-        expect([surface?.cols, surface?.rows, surface?.varibright]).toEqual([
-            8,
-            8,
-            true,
-        ]);
+        expect([surface?.cols, surface?.rows]).toEqual([8, 8]);
     });
 
     it('stays searching until serialosc answers', async () => {
@@ -114,19 +110,22 @@ describe('SerialOsc', () => {
         expect(client.surfaceFor(fake.id)).toBeNull();
     });
 
-    it('leaves arcs out', async () => {
-        const { fake, client } = await connect({ type: 'monome arc 4' });
-        await until(
-            () =>
-                addresses(fake.serialoscMessages).filter(
-                    (a) => a === '/serialosc/list',
-                ).length >= 2,
-        );
-        await settle();
-        expect(client.status).toBe('running');
-        expect(client.devices).toEqual([]);
-        expect(fake.deviceMessages).toEqual([]);
-    });
+    it.each(['monome arc 4', 'monome 40h', 'monome series 64'])(
+        'leaves out what is no varibright grid: %s',
+        async (type) => {
+            const { fake, client } = await connect({ type });
+            await until(
+                () =>
+                    addresses(fake.serialoscMessages).filter(
+                        (a) => a === '/serialosc/list',
+                    ).length >= 2,
+            );
+            await settle();
+            expect(client.status).toBe('running');
+            expect(client.devices).toEqual([]);
+            expect(fake.deviceMessages).toEqual([]);
+        },
+    );
 
     it('delivers keys to the surface until unsubscribed', async () => {
         const { fake, client } = await connect({});
@@ -184,31 +183,5 @@ describe('SerialOsc', () => {
         client.surfaceFor(fake.id)!.draw(levels);
         await until(() => levelMaps(fake.deviceMessages).length === 5);
         expect(fake.levels()).toEqual(levels);
-    });
-
-    it('lights a mono-bright grid with row masks', async () => {
-        const { fake, client } = await connect({
-            type: 'monome 40h',
-            cols: 8,
-            rows: 8,
-        });
-        await until(() => client.devices[0]?.cols === 8);
-        const surface = client.surfaceFor(fake.id)!;
-        expect(surface.varibright).toBe(false);
-        const levels = new Uint8Array(64);
-        levels[1] = 8;
-        levels[2] = 7;
-        levels[8 + 3] = 15;
-        surface.draw(levels);
-        await until(() =>
-            addresses(fake.deviceMessages).includes('/shoreline/grid/led/map'),
-        );
-        const map = fake.deviceMessages.find(
-            (m) => m.address === '/shoreline/grid/led/map',
-        )!;
-        expect(map.args.map((a) => a.value)).toEqual([
-            0, 0, 0b10, 0b1000, 0, 0, 0, 0, 0, 0,
-        ]);
-        expect(levelMaps(fake.deviceMessages)).toEqual([]);
     });
 });

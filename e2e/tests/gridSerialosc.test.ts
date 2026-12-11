@@ -13,7 +13,7 @@ import { gridLayout } from '../../src/shared/grid/layout';
 import { expect, openUntitledBuffer, test as base } from '../fixtures';
 import { patchText, runPatch } from '../patchEditor';
 
-const layout = gridLayout(16, 8);
+const layout = gridLayout(16);
 
 const test = base.extend<{ grid: FakeSerialosc }>({
     // Playwright requires an object-destructured first parameter for fixtures.

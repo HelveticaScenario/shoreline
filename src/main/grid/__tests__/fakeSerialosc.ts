@@ -30,7 +30,7 @@ export interface FakeSerialosc {
     deviceMessages: OscMessage[];
     /** Every message serialosc received, oldest first. */
     serialoscMessages: OscMessage[];
-    /** The lit grid, `levels[y * cols + x]`; a mono-bright light reads 15. */
+    /** The lit grid, `levels[y * cols + x]`. */
     levels(): Uint8Array;
     press(x: number, y: number, down: boolean): void;
     /** Plugs the grid in or pulls it out, telling those who asked to be notified. */
@@ -115,8 +115,6 @@ export async function startFakeSerialosc(
             send(device, to, '/sys/size', [oscInt(cols), oscInt(rows)]);
         } else if (address === `${prefix}/grid/led/level/all`) {
             levels.fill(num(args[0]));
-        } else if (address === `${prefix}/grid/led/all`) {
-            levels.fill(num(args[0]) ? 15 : 0);
         } else if (address === `${prefix}/grid/led/level/map`) {
             const [x0, y0] = [num(args[0]), num(args[1])];
             for (let i = 0; i < 64; i++) {
@@ -125,14 +123,6 @@ export async function startFakeSerialosc(
                     y0 + Math.floor(i / 8),
                     num(args[2 + i]),
                 );
-            }
-        } else if (address === `${prefix}/grid/led/map`) {
-            const [x0, y0] = [num(args[0]), num(args[1])];
-            for (let y = 0; y < 8; y++) {
-                const mask = num(args[2 + y]);
-                for (let x = 0; x < 8; x++) {
-                    setLevel(x0 + x, y0 + y, mask & (1 << x) ? 15 : 0);
-                }
             }
         }
     });

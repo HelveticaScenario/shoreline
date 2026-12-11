@@ -9,7 +9,6 @@ import type { GridUiState } from '../../../shared/grid/render';
 
 export interface GridDiagramSpec {
     cols: number;
-    rows: number;
     tabs: GridTab[];
     selected: number;
     ui: GridUiState;
@@ -121,10 +120,9 @@ export const GRID_DIAGRAMS = {
             { label: 'tabs', row: 7 },
         ],
         caption:
-            'The bottom two rows. Controls, left to right: E edit, R roll, P params, C copy, ‹ › pages, − + octave or lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
+            'The bottom two rows. Controls, left to right: E edit, R roll, P params, C copy, ‹ › pages, − + move the keys, Roll or the lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
         cols: 16,
         positions: [0.3, 0.1, 0.4],
-        rows: 8,
         selected: 1,
         tabs: [MELODY, DRUMS, BASS],
         ui: ui({ low: 48 }),
@@ -135,26 +133,9 @@ export const GRID_DIAGRAMS = {
             'Kit mode: a lane per drum, `bd` at the top, each with its own playhead. The clap lane is 24 steps long, so it loops against the others.',
         cols: 16,
         positions: [1.3, 1.3],
-        rows: 8,
         selected: 1,
         tabs: [MELODY, DRUMS],
         ui: ui(),
-    },
-    large: {
-        bands: [
-            { label: 'steps', row: 0 },
-            { label: 'keys', row: 8 },
-            { label: 'controls', row: 14 },
-            { label: 'tabs', row: 15 },
-        ],
-        caption:
-            'A 16×16 grid: 128 steps on eight rows, and six octaves of keys, two to each pair of rows.',
-        cols: 16,
-        positions: [0.55],
-        rows: 16,
-        selected: 0,
-        tabs: [MELODY],
-        ui: ui({ low: 36 }),
     },
     lens: {
         bands: NOTE_BANDS,
@@ -162,7 +143,6 @@ export const GRID_DIAGRAMS = {
             'The loop lens on its second loop: the `<g3 f3>` step shows `f3`, and an edit there changes only what the second loop plays.',
         cols: 16,
         positions: [1.2],
-        rows: 8,
         selected: 0,
         tabs: [MELODY],
         ui: ui({ lens: 1, low: 48 }),
@@ -173,7 +153,6 @@ export const GRID_DIAGRAMS = {
             'Note mode on a 16×8 grid. Steps light by velocity, ties dimmer; the held step and the playhead are brightest. The keys light the notes of the held step, `eb3`.',
         cols: 16,
         positions: [0.3],
-        rows: 8,
         selected: 0,
         tabs: [MELODY, DRUMS],
         ui: ui({ held: ['2'], low: 48 }),
@@ -188,7 +167,6 @@ export const GRID_DIAGRAMS = {
             'Params on the velocity page: a bar per step, taller for louder. The seventh step is softer than the rest.',
         cols: 16,
         positions: [0.3],
-        rows: 8,
         selected: 0,
         tabs: [MELODY, DRUMS],
         ui: ui({ low: 48, paramPage: 'velocity', view: 'params' }),
@@ -203,7 +181,6 @@ export const GRID_DIAGRAMS = {
             'Roll: a row per pitch, highest at the top, with ties drawn as tails.',
         cols: 16,
         positions: [0.3],
-        rows: 8,
         selected: 0,
         tabs: [MELODY, DRUMS],
         ui: ui({ rollLow: 48, view: 'roll' }),
@@ -219,7 +196,6 @@ export const GRID_DIAGRAMS = {
             'An 8×8 grid: 32 steps on four rows, an octave of keys, and the controls on two layers, the second while ⇧ is held.',
         cols: 8,
         positions: [0.3],
-        rows: 8,
         selected: 0,
         tabs: [MELODY, DRUMS],
         ui: ui({ low: 48 }),
@@ -231,7 +207,7 @@ export type GridDiagramName = keyof typeof GRID_DIAGRAMS;
 /** The label of each control of `spec`'s grid, by column, on the layer its
  *  ⇧ state shows. */
 export function controlLabels(spec: GridDiagramSpec): (string | null)[] {
-    const { controls } = gridLayout(spec.cols, spec.rows);
+    const { controls } = gridLayout(spec.cols);
     const layer = controls[spec.ui.shift ? controls.length - 1 : 0];
     return layer.map((c) => (c === null ? null : CONTROL_LABELS[c]));
 }

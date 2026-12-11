@@ -39,7 +39,7 @@ const kitTab: GridTab = {
 };
 
 /** A grid of `cols` × `rows` over a host that records what it asks for. */
-function harness(cols = 16, rows = 8, tabs = [noteTab, kitTab]) {
+function harness(cols = 16, tabs = [noteTab, kitTab]) {
     const gestures: GridGesture[] = [];
     const selects: number[] = [];
     let undos = 0;
@@ -56,8 +56,8 @@ function harness(cols = 16, rows = 8, tabs = [noteTab, kitTab]) {
         undo: () => undos++,
     };
     let now = 0;
-    const input = new GridInput(host, cols, rows, () => now);
-    const layout = gridLayout(cols, rows);
+    const input = new GridInput(host, cols, () => now);
+    const layout = gridLayout(cols);
     const press = (x: number, y: number) => input.key(x, y, true);
     const release = (x: number, y: number) => input.key(x, y, false);
     const tap = (x: number, y: number) => {
@@ -172,7 +172,7 @@ describe('note mode', () => {
                 ],
             ],
         };
-        const { gestures, layout, press, tap } = harness(16, 8, [chord]);
+        const { gestures, layout, press, tap } = harness(16, [chord]);
         const bottom = layout.noteStepRows + layout.keyRows - 1;
         press(0, 0);
         tap(4, bottom);
@@ -276,7 +276,7 @@ describe('note mode', () => {
     });
 
     test('a control let go after ⇧ changes layers is let go', () => {
-        const { gestures, layout, press, release, tap } = harness(8, 8);
+        const { gestures, layout, press, release, tap } = harness(8);
         const at = (layer: number, control: GridControl) =>
             layout.controls[layer].indexOf(control);
         press(at(0, 'edit'), layout.controlRow);
@@ -361,7 +361,7 @@ describe('tabs', () => {
             ...noteTab,
             id: `$grid-${k + 1}`,
         }));
-        const { layout, pressControl, selects, tap } = harness(8, 8, tabs);
+        const { layout, pressControl, selects, tap } = harness(8, tabs);
         pressControl('shift');
         tap(1, layout.tabRow);
         tap(3, layout.tabRow);
@@ -460,7 +460,7 @@ describe('controls', () => {
     });
 
     test('undo on an 8-wide grid sits behind shift', () => {
-        const { col, layout, pressControl, tap, undos } = harness(8, 8);
+        const { col, layout, pressControl, tap, undos } = harness(8);
         const { layer, x } = col('undo');
         expect(layer).toBe(1);
         tap(x, layout.controlRow);
@@ -471,7 +471,7 @@ describe('controls', () => {
     });
 
     test('pages move within the steps, and octaves within the keyboard', () => {
-        const { input, tapControl } = harness(8, 8);
+        const { input, tapControl } = harness(8);
         tapControl('pagePrev');
         expect(input.ui().page).toBe(0);
         tapControl('pageNext');
