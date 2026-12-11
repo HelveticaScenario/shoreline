@@ -9,6 +9,8 @@ import type { StepParam } from '../../shared/grid/gestures';
 import type { GridStep } from '../../shared/grid/model';
 import type { MiniAST } from '../dsl/miniNotation/ast';
 import { parseMini } from '../dsl/miniNotation/parser';
+import { noteName } from '../../shared/grid/pitch';
+import { tonesOf } from './chords';
 import { splitVoices } from './stepLayout';
 
 /** The velocity a step plays at when it gives none. */
@@ -210,8 +212,16 @@ export function gridStepOf(text: string): GridStep {
     }
     return {
         kind: 'played',
-        notes: step.notes,
+        notes: step.notes.flatMap(tonesNamed),
         velocity: step.velocity,
         ...marksOf(step.marks),
     };
+}
+
+/** The notes `note` plays: each tone of a chord symbol, spelled as its root
+ *  is, or the note itself. */
+function tonesNamed(note: string): string[] {
+    return note.includes(':')
+        ? tonesOf(note).map((midi) => noteName(midi, /^[a-g]b/i.test(note)))
+        : [note];
 }

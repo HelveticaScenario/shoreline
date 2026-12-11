@@ -113,15 +113,22 @@ function harness(patch: string) {
 describe('the grid session', () => {
     test('has a tab per $grid in call order, the first selected', () => {
         const { calls, session } = harness(
-            "a: $sine($grid('c3'))\nb: $sine($grid())\nconst d = $grid('', { mode: 'kit' })",
+            "a: $sine($grid('<c3>*16'))\nb: $sine($grid())\nconst d = $grid('', { mode: 'kit' })",
         );
         expect(session.tabIds).toEqual(['$grid-1', '$grid-2', '$grid-3']);
         expect(calls.selected).toEqual(['$grid-1']);
     });
 
+    test('a tie from an empty step plays the current note through', () => {
+        const { calls, session } = harness("a: $sine($grid('<c3 - - ->*16'))");
+        session.gesture({ note: 'e3', type: 'key' });
+        session.gesture({ from: 1, to: 3, type: 'tie' });
+        expect(calls.steps.map(([, text]) => text)).toEqual(['<c3 e3 _ _>*16']);
+    });
+
     test('a press plays the new steps and sends them to the editor', () => {
         const { calls, heard, session } = harness(
-            "a: $sine($grid('c3 - - -', { lanes: 2 }))",
+            "a: $sine($grid('<c3 - - ->*16', { lanes: 2 }))",
         );
         const gestures: GridGesture[] = [
             { note: 'e3', type: 'key' },
@@ -131,11 +138,11 @@ describe('the grid session', () => {
         ];
         gestures.forEach((g) => session.gesture(g));
         expect(calls.steps.map(([, text]) => text)).toEqual([
-            'c3 - e3 -',
-            '[c3,g3] - e3 -',
-            '[c3,g3] - e3 _',
+            '<c3 - e3 ->*16',
+            '<[c3,g3] - e3 ->*16',
+            '<[c3,g3] - e3 _>*16',
         ]);
-        expect(heard()).toBe('[c3,g3] - e3 _');
+        expect(heard()).toBe('<[c3,g3] - e3 _>*16');
         // An edit sets only the steps, never the lanes or the cables.
         const [id, type, ops] = calls.ops.at(-1)!;
         expect([id, type]).toEqual(['$grid-1', '$cycle']);
@@ -152,16 +159,28 @@ describe('the grid session', () => {
 
     test('a kit press writes the lane’s voice', () => {
         const { calls, heard, session } = harness(
-            "const d = $grid('bd - - -', { mode: 'kit', stepsPerCycle: 4 })\nk: $sine(d.k.bd._gate)",
+            "const d = $grid('<bd - - ->*4', { mode: 'kit' })\nk: $sine(d.k.bd._gate)",
         );
         session.gesture({ type: 'velocity', velocity: 3 });
         session.gesture({ lane: 1, step: 2, type: 'toggle' });
-        expect(calls.steps).toEqual([['$grid-1', "bd - - -,\n-  - sd'3 -"]]);
-        expect(heard()).toBe("bd - - -,\n-  - sd'3 -");
+        expect(calls.steps).toEqual([
+            ['$grid-1', "<bd - - -,\n-  - sd'3 ->*4"],
+        ]);
+        expect(heard()).toBe("<bd - - -,\n-  - sd'3 ->*4");
+    });
+
+    test('a kit on one line is written a lane to a line', () => {
+        const { calls, session } = harness(
+            "const d = $grid('<bd - - -, - - sd ->*4', { mode: 'kit' })\nk: $sine(d.k.bd._gate)",
+        );
+        session.gesture({ lane: 0, step: 2, type: 'toggle' });
+        expect(calls.steps).toEqual([
+            ['$grid-1', '\n  <\n    bd - bd -,\n    -  - sd -\n  >*4\n'],
+        ]);
     });
 
     test('an edit that changes nothing sends nothing', () => {
-        const { calls, session } = harness("a: $sine($grid('c3'))");
+        const { calls, session } = harness("a: $sine($grid('<c3>*16'))");
         session.gesture({ note: 'e3', type: 'key' });
         session.gesture({ length: 1, type: 'length' });
         expect(calls.steps).toEqual([]);
@@ -170,11 +189,10 @@ describe('the grid session', () => {
 
     test('a gesture outside the tab’s lanes or steps changes nothing', () => {
         const { calls, heard, session } = harness(
-            "a: $sine($grid('c3 - - -', { lanes: 2 }))",
+            "a: $sine($grid('<c3 - - ->*16', { lanes: 2 }))",
         );
         const refused: GridGesture[] = [
             { notes: ['c3', 'e3', 'g3'], steps: [0], type: 'notes' },
-            { notes: [], steps: [0], type: 'notes' },
             { notes: ['c3'], steps: [-1], type: 'notes' },
             { length: 0, type: 'length' },
             { lane: 2, step: 0, type: 'toggle' },
@@ -182,116 +200,126 @@ describe('the grid session', () => {
         ];
         refused.forEach((g) => session.gesture(g));
         expect(calls.steps).toEqual([]);
-        expect(heard()).toBe('c3 - - -');
+        expect(heard()).toBe('<c3 - - ->*16');
     });
 
     test('steps the engine refuses are neither played nor written', () => {
         const { calls, engine, heard, session } = harness(
-            "a: $sine($grid('c3 - - -'))",
+            "a: $sine($grid('<c3 - - ->*16'))",
         );
         engine.refuses = true;
         session.gesture({ note: 'e3', type: 'key' });
         session.gesture({ step: 1, type: 'toggle' });
         expect(calls.steps).toEqual([]);
-        expect(session.stepsOf('$grid-1')).toBe('c3 - - -');
+        expect(session.stepsOf('$grid-1')).toBe('<c3 - - ->*16');
         engine.refuses = false;
         session.gesture({ step: 2, type: 'toggle' });
-        expect(heard()).toBe('c3 - e3 -');
+        expect(heard()).toBe('<c3 - e3 ->*16');
     });
 
     test('an undo in the editor plays the reverted steps', () => {
-        const { heard, session } = harness("a: $sine($grid('c3 -'))");
+        const { heard, session } = harness("a: $sine($grid('<c3 ->*16'))");
         session.gesture({ step: 1, type: 'toggle' });
-        session.reverted('$grid-1', 'c3 -');
-        expect(heard()).toBe('c3 -');
-        expect(session.stepsOf('$grid-1')).toBe('c3 -');
+        session.reverted('$grid-1', '<c3 ->*16');
+        expect(heard()).toBe('<c3 ->*16');
+        expect(session.stepsOf('$grid-1')).toBe('<c3 ->*16');
     });
 
     test('an undo to steps the engine refuses keeps what plays', () => {
-        const { heard, session } = harness("a: $sine($grid('c3 -'))");
-        session.reverted('$grid-1', 'c3 . e3');
-        expect(heard()).toBe('c3 -');
-        expect(session.stepsOf('$grid-1')).toBe('c3 -');
+        const { heard, session } = harness("a: $sine($grid('<c3 ->*16'))");
+        session.reverted('$grid-1', '<c3 . e3>*16');
+        expect(heard()).toBe('<c3 ->*16');
+        expect(session.stepsOf('$grid-1')).toBe('<c3 ->*16');
     });
 
     test('a press while a run compiles is heard after it', () => {
-        const { heard, run, session } = harness("a: $sine($grid('c3 - - -'))");
+        const { heard, run, session } = harness(
+            "a: $sine($grid('<c3 - - ->*16'))",
+        );
         session.gesture({ note: 'e3', type: 'key' });
-        run("a: $sine($grid('c3 - - -', { lanes: 2 }))", {
+        run("a: $sine($grid('<c3 - - ->*16', { lanes: 2 }))", {
             during: () => session.gesture({ step: 2, type: 'toggle' }),
         });
-        expect(heard()).toBe('c3 - e3 -');
+        expect(heard()).toBe('<c3 - e3 ->*16');
         session.gesture({ step: 3, type: 'toggle' });
-        expect(session.stepsOf('$grid-1')).toBe('c3 - e3 e3');
+        expect(session.stepsOf('$grid-1')).toBe('<c3 - e3 e3>*16');
     });
 
     test('a press while a run changes the mode leaves the run’s steps', () => {
-        const { heard, run, session } = harness("a: $sine($grid('c3 - - -'))");
-        run("const d = $grid('bd - - -', { mode: 'kit' })", {
+        const { heard, run, session } = harness(
+            "a: $sine($grid('<c3 - - ->*16'))",
+        );
+        run("const d = $grid('<bd - - ->*16', { mode: 'kit' })", {
             during: () => session.gesture({ step: 2, type: 'toggle' }),
         });
-        expect(heard()).toBe('bd - - -');
+        expect(heard()).toBe('<bd - - ->*16');
         session.gesture({ lane: 0, step: 1, type: 'toggle' });
-        expect(heard()).toBe('bd bd - -');
+        expect(heard()).toBe('<bd bd - ->*16');
     });
 
     test('a queued run takes over the tabs once it plays', () => {
         const { applyQueued, heard, run, session } = harness(
-            "a: $sine($grid('c3 - - -'))",
+            "a: $sine($grid('<c3 - - ->*16'))",
         );
-        run("a: $sine($grid('e3 - - -'))\nb: $sine($grid('g3'))", {
+        run("a: $sine($grid('<e3 - - ->*16'))\nb: $sine($grid('<g3>*16'))", {
             waits: true,
         });
         expect(session.tabIds).toEqual(['$grid-1']);
         session.gesture({ step: 1, type: 'toggle' });
-        expect(session.stepsOf('$grid-1')).toBe('c3 c3 - -');
+        expect(session.stepsOf('$grid-1')).toBe('<c3 c3 - ->*16');
         applyQueued();
         expect(session.tabIds).toEqual(['$grid-1', '$grid-2']);
-        expect(session.stepsOf('$grid-1')).toBe('e3 - - -');
-        expect(heard()).toBe('e3 - - -');
+        expect(session.stepsOf('$grid-1')).toBe('<e3 - - ->*16');
+        expect(heard()).toBe('<e3 - - ->*16');
     });
 
     test('a cancelled queued run leaves the tabs of the patch that plays', () => {
         const { cancelQueued, run, session } = harness(
-            "a: $sine($grid('c3 - - -'))",
+            "a: $sine($grid('<c3 - - ->*16'))",
         );
-        run("b: $sine($grid('g3'))\nc: $sine($grid('a3'))", { waits: true });
+        run("b: $sine($grid('<g3>*16'))\nc: $sine($grid('<a3>*16'))", {
+            waits: true,
+        });
         cancelQueued();
         expect(session.tabIds).toEqual(['$grid-1']);
         session.gesture({ step: 1, type: 'toggle' });
-        expect(session.stepsOf('$grid-1')).toBe('c3 c3 - -');
+        expect(session.stepsOf('$grid-1')).toBe('<c3 c3 - ->*16');
     });
 
     test('a run keeps the key and velocity of a tab whose steps changed', () => {
-        const { calls, run, session } = harness("a: $sine($grid('c3 - - -'))");
+        const { calls, run, session } = harness(
+            "a: $sine($grid('<c3 - - ->*16'))",
+        );
         session.gesture({ note: 'e3', type: 'key' });
         session.gesture({ type: 'velocity', velocity: 3 });
-        run("a: $sine($grid('c3 - g3 -'))");
+        run("a: $sine($grid('<c3 - g3 ->*16'))");
         session.gesture({ step: 1, type: 'toggle' });
-        expect(calls.steps.at(-1)![1]).toBe("c3 e3'3 g3 -");
+        expect(calls.steps.at(-1)![1]).toBe("<c3 e3'3 g3 ->*16");
     });
 
     test('a run keeps the selection, or moves it to the nearest tab', () => {
         const three =
-            "a: $sine($grid('c3'))\nb: $sine($grid('e3'))\nc: $sine($grid('g3'))";
+            "a: $sine($grid('<c3>*16'))\nb: $sine($grid('<e3>*16'))\nc: $sine($grid('<g3>*16'))";
         const { calls, run, session } = harness(three);
         session.select('$grid-3');
         run(three);
-        run("a: $sine($grid('c3'))");
+        run("a: $sine($grid('<c3>*16'))");
         run('a: $sine(1)');
         expect(calls.selected).toEqual(['$grid-1', '$grid-3', '$grid-1', null]);
     });
 
     test('a run keeps what a tab remembers while its steps are unchanged', () => {
-        const { calls, run, session } = harness("a: $sine($grid('c3 e3'))");
+        const { calls, run, session } = harness(
+            "a: $sine($grid('<c3 e3>*16'))",
+        );
         session.gesture({ step: 1, type: 'toggle' });
-        run("a: $sine($grid('c3 -'))");
+        run("a: $sine($grid('<c3 ->*16'))");
         session.gesture({ step: 1, type: 'toggle' });
-        expect(calls.steps.at(-1)![1]).toBe('c3 e3');
+        expect(calls.steps.at(-1)![1]).toBe('<c3 e3>*16');
     });
     test('a param gesture sets a step’s setting, and null takes it off', () => {
         const { calls, heard, session } = harness(
-            "a: $sine($grid('c3 - <e3 g3> -'))",
+            "a: $sine($grid('<c3 - <e3 g3> ->*16'))",
         );
         session.gesture({
             param: 'velocity',
@@ -314,17 +342,17 @@ describe('the grid session', () => {
             value: null,
         });
         expect(calls.steps.map(([, text]) => text)).toEqual([
-            "c3'3 - <e3 g3> -",
-            "c3'3*2 - <e3 g3> -",
-            "c3'3*2 - <e3 g3?0.5> -",
-            'c3*2 - <e3 g3?0.5> -',
+            "<c3'3 - <e3 g3> ->*16",
+            "<c3'3*2 - <e3 g3> ->*16",
+            "<c3'3*2 - <e3 g3?0.5> ->*16",
+            '<c3*2 - <e3 g3?0.5> ->*16',
         ]);
-        expect(heard()).toBe('c3*2 - <e3 g3?0.5> -');
+        expect(heard()).toBe('<c3*2 - <e3 g3?0.5> ->*16');
     });
 
     test('a param gesture edits a kit lane’s hit', () => {
         const { heard, session } = harness(
-            "const d = $grid('bd - - -,\\nsd sd - -', { mode: 'kit', stepsPerCycle: 4 })\nk: $sine(d.k.bd._gate)",
+            "const d = $grid('<bd - - -,\\nsd sd - ->*4', { mode: 'kit' })\nk: $sine(d.k.bd._gate)",
         );
         session.gesture({
             lane: 1,
@@ -333,27 +361,27 @@ describe('the grid session', () => {
             type: 'param',
             value: 4,
         });
-        expect(heard()).toBe('bd - - -,\nsd sd*4 - -');
+        expect(heard()).toBe('<bd - - -,\nsd sd*4 - ->*4');
     });
 
     test('a loops gesture makes a step play steps in turn, and plain again', () => {
         const { calls, heard, session } = harness(
-            "a: $sine($grid('c3 - e3 -'))",
+            "a: $sine($grid('<c3 - e3 ->*16'))",
         );
         session.gesture({ count: 3, step: 2, type: 'loops' });
         session.gesture({ loop: 1, step: 2, type: 'toggle' });
         session.gesture({ count: 1, step: 2, type: 'loops' });
         expect(calls.steps.map(([, text]) => text)).toEqual([
-            'c3 - <e3 e3 e3> -',
-            'c3 - <e3 - e3> -',
-            'c3 - e3 -',
+            '<c3 - <e3 e3 e3> ->*16',
+            '<c3 - <e3 - e3> ->*16',
+            '<c3 - e3 ->*16',
         ]);
-        expect(heard()).toBe('c3 - e3 -');
+        expect(heard()).toBe('<c3 - e3 ->*16');
     });
 
     test('a param or loops gesture out of range changes nothing', () => {
         const { calls, heard, session } = harness(
-            "a: $sine($grid('c3 - e3 -'))",
+            "a: $sine($grid('<c3 - e3 ->*16'))",
         );
         const refused: GridGesture[] = [
             { param: 'velocity', step: 0, type: 'param', value: 0 },
@@ -380,12 +408,12 @@ describe('the grid session', () => {
         ];
         refused.forEach((g) => session.gesture(g));
         expect(calls.steps).toEqual([]);
-        expect(heard()).toBe('c3 - e3 -');
+        expect(heard()).toBe('<c3 - e3 ->*16');
     });
 
     test('a kit gesture out of the kit’s lanes changes nothing', () => {
         const { calls, session } = harness(
-            "const d = $grid('bd - - -', { mode: 'kit', stepsPerCycle: 4 })\nk: $sine(d.k.bd._gate)",
+            "const d = $grid('<bd - - ->*4', { mode: 'kit' })\nk: $sine(d.k.bd._gate)",
         );
         session.gesture({ count: 2, lane: 8, step: 0, type: 'loops' });
         session.gesture({
@@ -397,6 +425,73 @@ describe('the grid session', () => {
         });
         expect(calls.steps).toEqual([]);
         session.gesture({ count: 2, lane: 0, step: 0, type: 'loops' });
-        expect(calls.steps.at(-1)![1]).toBe('<bd bd> - - -');
+        expect(calls.steps.at(-1)![1]).toBe('<<bd bd> - - ->*4');
+    });
+});
+
+describe('the grid session’s chords and ghosts', () => {
+    const texts = (calls: { steps: [string, string][] }) =>
+        calls.steps.map(([, text]) => text);
+
+    test('notes that make a chord are written as its symbol', () => {
+        const { calls, session } = harness(
+            "a: $sine($grid('<c3 - - ->*16', { lanes: 4 }))",
+        );
+        session.gesture({
+            loop: 0,
+            notes: ['e3', 'g3', 'c4'],
+            steps: [1],
+            type: 'notes',
+        });
+        session.gesture({
+            loop: 0,
+            notes: ['c3', 'd3', 'f#3'],
+            steps: [2],
+            type: 'notes',
+        });
+        expect(texts(calls)).toEqual([
+            '<c3 c3:M^1 - ->*16',
+            '<c3 c3:M^1 [c3,d3,f#3] ->*16',
+        ]);
+    });
+
+    test('a chord step shows each of its notes', () => {
+        const { session } = harness(
+            "a: $sine($grid('<eb3:m7 ->*16', { lanes: 4 }))",
+        );
+        expect(session.gridTabs[0].voices[0]?.[0]).toMatchObject({
+            notes: ['eb3', 'gb3', 'bb3', 'db4'],
+        });
+    });
+
+    test('no notes rest the held steps', () => {
+        const { calls, session } = harness("a: $sine($grid('<c3 e3 - ->*16'))");
+        session.gesture({ loop: 0, notes: [], steps: [0], type: 'notes' });
+        expect(texts(calls)).toEqual(['<- e3 - ->*16']);
+    });
+
+    test('steps a shortening drops show past the length, and come back', () => {
+        const { calls, session } = harness(
+            "a: $sine($grid('<c3 - e3 g3>*16'))",
+        );
+        session.gesture({ length: 2, type: 'length' });
+        expect(session.gridTabs[0].ghosts[0]).toMatchObject([
+            { kind: 'played', notes: ['e3'] },
+            { kind: 'played', notes: ['g3'] },
+        ]);
+        session.gesture({ length: 4, type: 'length' });
+        expect(texts(calls)).toEqual(['<c3 ->*16', '<c3 - e3 g3>*16']);
+        expect(session.gridTabs[0].ghosts[0]).toEqual([]);
+    });
+
+    test('a kit lane keeps the hits a shortening drops', () => {
+        const { session } = harness(
+            "const d = $grid('<bd - bd ->*16', { mode: 'kit' })",
+        );
+        session.gesture({ lane: 0, length: 2, type: 'length' });
+        expect(session.gridTabs[0].ghosts[0]).toMatchObject([
+            { kind: 'played', notes: ['bd'] },
+            { kind: 'rest' },
+        ]);
     });
 });

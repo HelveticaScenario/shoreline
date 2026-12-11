@@ -195,9 +195,10 @@ A `` $`…` `` literal becomes a JavaScript pattern object, which `const`s, patt
 $grid(steps?: string, options?: {
     mode?: 'note' | 'kit';   // default 'note'; changes only by evaluating
     lanes?: number;          // note mode: most notes sounding at once (1–64), default 1. Changes only by evaluating
-    stepsPerCycle?: number;  // default 16: 16 steps make one cycle, 32 play over two, 8 loop twice per cycle
 }): Collection
 ```
+
+The steps are written `<steps>*N`, N steps to a cycle (1–256), and play exactly as that string does in `` $`…` ``: `'<c3 - e3 ->*16'`. `$grid()` with no steps starts at 16.
 
 - **The result:** the `$cycle`'s outputs. In kit mode the declarations type it `KitOutputs<DefaultKit>` (Part B), through an overload on `mode: 'kit'`, so `kit.k.ch._trig` and `kit[2]` work as in Part B.
 - **Modes:** `mode` decides what the steps mean and how the grid's step editor looks (§5.2, §5.3). It changes the lane count, so, like `lanes`, it changes only by evaluating, never from the grid.
@@ -233,9 +234,9 @@ Parsing stays TS-side (`src/main/dsl/miniNotation`): at evaluation in the factor
 
 ## 3. Step notation
 
-The steps are written in a strict subset of mini-notation. **A step string at `stepsPerCycle` N plays exactly as the mini-notation `<steps>*N`:** each step lasts 1/N of a cycle, and each comma voice (a kit lane) loops at its own length, the way kria and Circuit give each lane its own length. (`{steps}%N` gives the same haps for everything step notation allows, but `<…>*N` doesn't depend on `{…}` staying in the language.)
+The steps are written in a strict subset of mini-notation. **A step string `<steps>*N` plays exactly as that mini-notation:** each step lasts 1/N of a cycle, and each comma voice (a kit lane) loops at its own length, the way kria and Circuit give each lane its own length. (`{steps}%N` gives the same haps for everything step notation allows, but `<…>*N` doesn't depend on `{…}` staying in the language.)
 
-**A `<…>` step advances once per loop of its lane, not once per cycle.** In `<c3 <e3 g3> ~>*16`, the 3-step lane plays `e3` on its first loop, `g3` on its second, and so on, five loops a cycle. That's how Elektron's trig conditions count too (per loop of the pattern), and it matches per-cycle alternation only when the lane is exactly `stepsPerCycle` long.
+**A `<…>` step advances once per loop of its lane, not once per cycle.** In `<c3 <e3 g3> ~>*16`, the 3-step lane plays `e3` on its first loop, `g3` on its second, and so on, five loops a cycle. That's how Elektron's trig conditions count too (per loop of the pattern), and it matches per-cycle alternation only when the lane is exactly N steps long.
 
 ### 3.1 Note mode
 
@@ -296,7 +297,7 @@ Text typed by hand in a `$grid` string applies on the next evaluation, like any 
 
 ### 4.2 Patch evaluation
 
-After a run, every tab re-reads its steps from the patch: what the grid last wrote, unless the string was edited by hand. Changes to `mode`, `lanes` and `stepsPerCycle` take effect here, and a tab whose mode changed switches its step editor. The selected tab stays selected; if the patch no longer has its ID, the selection moves to the nearest remaining tab. Tabs appear and disappear as evaluation adds and removes `$grid` calls.
+After a run, every tab re-reads its steps from the patch: what the grid last wrote, unless the string was edited by hand. Changes to `mode`, `lanes` and the `*N` of the steps take effect here, and a tab whose mode changed switches its step editor. The selected tab stays selected; if the patch no longer has its ID, the selection moves to the nearest remaining tab. Tabs appear and disappear as evaluation adds and removes `$grid` calls.
 
 ### 4.3 Lights
 
@@ -310,8 +311,8 @@ The bottom two rows are the same on every view: controls on row 6 and tabs on ro
 
 ```
 rows 0–5  step editor (note: steps + keyboard; kit: lanes) or Roll / Params
-row 6:  [E][R][P][ ] [◀][▶][−][+]  [l1][l2][l3][l4]  [⇧][↶][ ][ ]
-         views          page  oct/lanes  loop lens     shift undo
+row 6:  [E][R][P][C] [◀][▶][−][+]  [l1][l2][l3][l4]  [⇧][↶][ ][ ]
+         views   copy   page  oct/lanes  loop lens     shift undo
 row 7:  [$grid-0][$grid-1][$grid-2] …                  tabs, one per $grid in call order
 ```
 
@@ -334,21 +335,25 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ### 5.2 Note mode step editor (Circuit / Push)
 
-- **Layout:** rows 0–3 hold 64 steps, 16 per row. Rows 4–5 are a chromatic keyboard, one octave per row, moved with `−`/`+`.
-- **Tap a step:** toggle it. A new step gets the _current note_ at the _current velocity_.
+- **Layout:** rows 0–3 hold 64 steps, 16 per row; the steps inside the length light dimly (varibright 2) when they play nothing, so a length change shows. Rows 4–5 are a piano keyboard: two octaves side by side, each seven white keys on row 5 with its black keys on row 4, each over the white key to its right (Circuit / Launchpad), and a dark column between the octaves. `−`/`+` move it by an octave. 16×16 stacks three such pairs of rows, lowest at the bottom; 8×8 holds one octave.
+- **Tap a step:** toggle it. Only a tap toggles: a press longer than 300 ms, or one with another key pressed while it was down, leaves the step as it was, so holding a step can show it or edit it. A new step gets the _current note_ at the _current velocity_.
     - The current note is the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
     - The current velocity is the last one set on the Params page, otherwise 5.
-- **Hold step(s) + key(s):** set the notes. Several keys make `[c3,e3,g3]`, up to `lanes`; past that, each new key replaces the oldest key held. With `lanes: 1`, the default, the keys pick one note. A chord symbol with more tones than `lanes` can't be entered from the grid.
-- **Hold step + tap a later step:** set the length with `_` ties. This works from the first step too.
-- **Hold [E] + tap the new last step:** set the sequence length, as kria's loop key does. Steps dropped from the end are remembered for the session, and lengthening brings them back.
-- **Empty `$grid`:** shows `stepsPerCycle` empty steps. The first press writes the whole page (`-` for the other steps), so the length is in the text.
-- **Lights:** onset brightness follows velocity (varibright 6–11). The keyboard lights the held step's notes; a chord symbol's tones are not shown.
+- **Hold step(s) + key(s):** a key adds its note to the notes the first held step plays, and a key that step already plays takes its note off; taking the last off rests the step. Every held step takes the result. Several notes make `[c3,e3,g3]`, up to `lanes`; past that, a new note replaces the oldest. With `lanes: 1`, the default, a key swaps the note.
+- **Chords:** notes that make a chord the notation names are written as that chord, the simplest symbol first, inversions as `^k`: C, E and G write `c3:M`, E, G and C above write `c3:M^1`. A chord step lights each of its tones on the keys and in Roll.
+- **Hold step + tap a later step:** tie through it with `_`. The later step joins the held steps, and the tie is made when it is let go with no key pressed meanwhile, whichever step is let go first; a key pressed instead sets the notes of every held step. A tie from an empty step first gives it the current note.
+- **Hold [E] + tap the new last step:** set the sequence length, as kria's loop key does. Steps dropped from the end are remembered for the session: they light faintly past the end (varibright 3), in Roll too, and lengthening brings them back.
+- **Empty `$grid`:** shows 16 empty steps. The first press writes the whole page (`-` for the other steps), so the length is in the text.
+- **Lights:** onset brightness follows velocity (varibright 6–11). The keyboard lights the held step's notes.
+
+- **Copy [C]:** hold C and tap a step to copy it, then tap each step that takes it, as written (notes, velocity, ratchet, chance, `<…>`). C + ▶ / ◀ copies the page shown onto the next or previous page and turns to it, lengthening the sequence to its last note.
+- **Written in lines:** the first time the grid writes a one-line string that spans more than a line, it lays it out a line per cycle (or per 16 steps, the largest even part of a longer cycle), each kit lane starting a line, steps in columns, in a template literal that opens and closes on lines of its own, `<` and `>*N` each on a line, indented under the call. A string already on several lines keeps its layout.
 
 ### 5.3 Kit mode step editor (TR / Launchpad drum sequencer)
 
 - **Layout:** rows 0–5 are six lanes of `DEFAULT_KIT`, 16 steps each, lane 0 (`bd`) at the top. `−`/`+` scroll through the eight lanes; 16×16 shows all eight lanes, 16 steps to a page.
-- **Tap a step:** toggle a hit on that lane at the current velocity. The lane you touched last is the _selected lane_, which Params pages edit.
-- **Hold [E] + tap a step on a lane:** set that lane's length (its own loop, §3). A lane's first hit gives it `stepsPerCycle` steps.
+- **Tap a step:** toggle a hit on that lane at the current velocity; holding a step changes nothing. Copy works as in note mode; a hit pasted onto another lane plays that lane's drum, and a page copy skips lanes shorter than the page, which keep looping. The lane you touched last is the _selected lane_, which Params pages edit.
+- **Hold [E] + tap a step on a lane:** set that lane's length (its own loop, §3). A lane's first hit gives it N steps. Hits a shortening drops light faintly past the lane's end and come back when it is lengthened.
 - **Lights:** each lane has its own cursor, since lane lengths differ. Hit brightness follows velocity. A lane flashes its leftmost cell when it triggers, so you can follow a lane scrolled out of view.
 
 ### 5.4 Other views

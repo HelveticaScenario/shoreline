@@ -2,18 +2,20 @@
  * Turns presses on a grid into gestures on the selected `$grid`, and keeps
  * what the player has chosen on the grid (view, page, octave, lens…) per tab.
  *
- * A step toggles when it is released without another key pressed while it was
- * held, so holding a step can instead pick its notes or tie it. Holding the
+ * A step toggles only on a tap: a short press with no other key pressed while
+ * it was down. Holding a step shows it, or picks its notes or ties it, and
+ * leaves it as it was. Holding the
  * edit key and tapping a step sets the length, the way kria's loop key does.
  */
 import type { GridGesture } from './gestures';
 import {
     gridLayout,
+    keyAt,
     stepsPerPage,
     type GridControl,
     type GridLayout,
 } from './layout';
-import type { GridTab } from './model';
+import { stepInLoop, type GridTab } from './model';
 import { barValueIndex, PARAM_PAGE_ORDER, PARAM_PAGES } from './params';
 import { midiOf, noteName } from './pitch';
 import type { GridUiState } from './render';
@@ -42,6 +44,7 @@ export function defaultUi(): GridUiState {
         page: 0,
         paramPage: 'velocity',
         shift: false,
+        copying: false,
         view: 'edit',
     };
 }
@@ -49,22 +52,36 @@ export function defaultUi(): GridUiState {
 interface Down {
     /** Another key was pressed while this one was held. */
     used: boolean;
+    /** When it went down, in ms. */
+    at: number;
 }
+
+/** The most steps a sequence or lane is made to loop over. */
+const MAX_STEPS = 256;
+
+/** The longest press that is a tap, in ms. */
+export const TAP_MS = 300;
 
 export class GridInput {
     private layout: GridLayout;
     private readonly uis = new Map<string, GridUiState>();
     private readonly down = new Map<string, Down>();
     /** Note mode: the keys pressed while steps are held, oldest first. */
-    private heldKeys: string[] = [];
     private shift = false;
     private paramsHeld = false;
     private editHeld = false;
+    private copyHeld = false;
+    /** While copy is held: the step tapped first, which later taps take. */
+    private copySource: string | null = null;
+    /** Note mode: each step pressed while another was held, and the step it
+     *  ties from when let go with no key pressed meanwhile. */
+    private readonly tieFrom = new Map<string, number>();
 
     constructor(
         private readonly host: GridInputHost,
         cols = 16,
         rows = 8,
+        private readonly now: () => number = Date.now,
     ) {
         this.layout = gridLayout(cols, rows);
     }
@@ -72,6 +89,7 @@ export class GridInput {
     resize(cols: number, rows: number): void {
         this.layout = gridLayout(cols, rows);
         this.down.clear();
+        this.tieFrom.clear();
         for (const ui of this.uis.values()) {
             ui.held = [];
         }
@@ -98,7 +116,7 @@ export class GridInput {
             for (const other of this.down.values()) {
                 other.used = true;
             }
-            this.down.set(at, { used: false });
+            this.down.set(at, { at: this.now(), used: false });
         } else {
             this.down.delete(at);
         }
@@ -109,6 +127,11 @@ export class GridInput {
         } else {
             this.pressArea(x, y, isDown, held);
         }
+    }
+
+    /** Whether a press that just ended was a tap. */
+    private tapped(held: Down | undefined): held is Down {
+        return !!held && !held.used && this.now() - held.at <= TAP_MS;
     }
 
     private tab(): GridTab | undefined {
@@ -141,6 +164,17 @@ export class GridInput {
         if (control === 'edit') {
             this.editHeld = isDown;
         }
+        if (control === 'copy') {
+            this.copyHeld = isDown;
+            const ui = this.ui();
+            ui.copying = isDown;
+            if (!isDown && this.copySource !== null) {
+                const source = this.copySource;
+                ui.held = ui.held.filter((h) => h !== source);
+                this.copySource = null;
+            }
+            return;
+        }
         if (!isDown || control === null) {
             return;
         }
@@ -155,11 +189,18 @@ export class GridInput {
                 if (tab?.mode === 'note') ui.view = 'roll';
                 return;
             case 'pagePrev':
-                ui.page = Math.max(0, ui.page - 1);
+            case 'pageNext': {
+                const by = control === 'pageNext' ? 1 : -1;
+                if (this.copyHeld && tab && ui.view === 'edit') {
+                    this.copyPage(tab, ui, by);
+                } else {
+                    ui.page = Math.min(
+                        this.lastPage(),
+                        Math.max(0, ui.page + by),
+                    );
+                }
                 return;
-            case 'pageNext':
-                ui.page = Math.min(this.lastPage(), ui.page + 1);
-                return;
+            }
             case 'down':
             case 'up':
                 this.move(control === 'up' ? 1 : -1);
@@ -175,6 +216,46 @@ export class GridInput {
             case 'undo':
                 this.host.undo();
         }
+    }
+
+    /** Copy the page shown onto the page `by` pages on, and show that one. */
+    private copyPage(tab: GridTab, ui: GridUiState, by: number): void {
+        const perPage = stepsPerPage(this.layout, tab.mode === 'kit');
+        const page = ui.page + by;
+        if (page < 0 || (page + 1) * perPage > MAX_STEPS) {
+            return;
+        }
+        this.host.gesture({
+            count: perPage,
+            from: ui.page * perPage,
+            to: page * perPage,
+            type: 'pastePage',
+        });
+        ui.page = page;
+    }
+
+    /**
+     * While copy is held, a step press picks the step to copy, then copies it
+     * onto each step pressed after. True when the press was taken.
+     */
+    private pressCopy(
+        id: string,
+        x: number,
+        y: number,
+        paste: () => void,
+    ): boolean {
+        if (!this.copyHeld) {
+            return false;
+        }
+        if (this.copySource === null) {
+            this.copySource = id;
+            this.ui().held = [id];
+            const down = this.down.get(`${x},${y}`);
+            if (down) down.used = true;
+        } else if (id !== this.copySource) {
+            paste();
+        }
+        return true;
     }
 
     /** −/+: the octave in note mode, the lanes shown in kit mode. */
@@ -248,17 +329,26 @@ export class GridInput {
         const step = ui.page * stepsPerPage(this.layout, false) + y * cols + x;
         const id = String(step);
         if (isDown) {
+            if (
+                this.pressCopy(id, x, y, () =>
+                    this.host.gesture({
+                        from: Number(this.copySource),
+                        to: step,
+                        type: 'paste',
+                    }),
+                )
+            ) {
+                return;
+            }
             if (this.editHeld) {
                 this.host.gesture({ length: step + 1, type: 'length' });
                 return;
             }
-            const first = ui.held[0];
-            if (first !== undefined) {
-                this.host.gesture({
-                    from: Number(first),
-                    to: step,
-                    type: 'tie',
-                });
+            if (ui.held.length > 0) {
+                if (!ui.held.includes(id)) {
+                    this.tieFrom.set(id, Number(ui.held[0]));
+                    ui.held = [...ui.held, id];
+                }
                 return;
             }
             if (this.shift) {
@@ -266,12 +356,17 @@ export class GridInput {
                 return;
             }
             ui.held = [id];
-            this.heldKeys = [];
             return;
         }
-        if (ui.held.includes(id)) {
+        if (ui.held.includes(id) && id !== this.copySource) {
+            const from = this.tieFrom.get(id);
+            this.tieFrom.delete(id);
             ui.held = ui.held.filter((h) => h !== id);
-            if (held && !held.used) {
+            if (from !== undefined) {
+                if (held && !held.used && step > from) {
+                    this.host.gesture({ from, to: step, type: 'tie' });
+                }
+            } else if (this.tapped(held)) {
                 this.host.gesture({
                     loop: this.loopFor(0),
                     step,
@@ -281,31 +376,34 @@ export class GridInput {
         }
     }
 
-    /** A key: the next note to write, or the notes of the held steps. */
+    /** A key: the next note to write, or, with steps held, that note added
+     *  to or taken from the notes the first held step plays. */
     private pressKey(
         tab: GridTab,
         ui: GridUiState,
         x: number,
         row: number,
     ): void {
-        const span = Math.min(this.layout.cols, 12);
-        if (x >= span) return;
-        const midi = ui.low + (this.layout.keyRows - 1 - row) * span + x;
+        const midi = keyAt(this.layout, ui.low, x, row);
+        if (midi === null) return;
         const note = noteName(midi, tab.flats);
         if (ui.held.length === 0) {
             ui.note = note;
             this.host.gesture({ note, type: 'key' });
             return;
         }
-        this.heldKeys = [
-            ...this.heldKeys.filter((k) => k !== note),
-            note,
-        ].slice(-Math.max(1, tab.lanes));
+        const loop = this.loopFor(0);
+        const step = stepInLoop(
+            tab.voices[0]?.[Number(ui.held[0])] ?? { kind: 'rest' },
+            loop,
+        );
+        const playing = step.kind === 'played' ? step.notes : [];
+        const notes = playing.some((n) => midiOf(n) === midi)
+            ? playing.filter((n) => midiOf(n) !== midi)
+            : [...playing, note].slice(-Math.max(1, tab.lanes));
         this.host.gesture({
-            loop: this.loopFor(0),
-            notes: [...this.heldKeys].sort(
-                (a, b) => (midiOf(a) ?? 0) - (midiOf(b) ?? 0),
-            ),
+            loop,
+            notes: notes.sort((a, b) => (midiOf(a) ?? 0) - (midiOf(b) ?? 0)),
             steps: ui.held.map(Number),
             type: 'notes',
         });
@@ -324,6 +422,22 @@ export class GridInput {
         const id = `${lane}:${step}`;
         if (isDown) {
             ui.lane = lane;
+            if (
+                this.pressCopy(id, x, y, () => {
+                    const [fromLane, from] = (this.copySource ?? '')
+                        .split(':')
+                        .map(Number);
+                    this.host.gesture({
+                        from,
+                        fromLane,
+                        lane,
+                        to: step,
+                        type: 'paste',
+                    });
+                })
+            ) {
+                return;
+            }
             if (this.editHeld) {
                 this.host.gesture({ lane, length: step + 1, type: 'length' });
                 return;
@@ -338,9 +452,9 @@ export class GridInput {
             ui.held = [...ui.held, id];
             return;
         }
-        if (ui.held.includes(id)) {
+        if (ui.held.includes(id) && id !== this.copySource) {
             ui.held = ui.held.filter((h) => h !== id);
-            if (held && !held.used) {
+            if (this.tapped(held)) {
                 this.host.gesture({
                     lane,
                     loop: this.loopFor(lane),

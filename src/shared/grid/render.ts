@@ -5,6 +5,7 @@
  */
 import {
     gridLayout,
+    keyAt,
     stepsPerPage,
     type GridControl,
     type GridLayout,
@@ -17,6 +18,8 @@ export type CellKind =
     | 'off'
     /** A step inside the lane's length that plays nothing. */
     | 'empty'
+    /** A step past the lane's length that lengthening brings back. */
+    | 'ghost'
     | 'onset'
     /** A step a tie holds. */
     | 'tail'
@@ -59,6 +62,9 @@ export interface GridUiState {
      *  loop. */
     lens: number | null;
     shift: boolean;
+    /** Copy is held: a step tapped is copied, and the steps tapped after it
+     *  take it. */
+    copying: boolean;
     /** The steps held down, as `lane:step` in kit mode or the step. */
     held: string[];
     /** Note mode: the key last pressed. */
@@ -137,6 +143,18 @@ class ViewDraw {
         return stepInLoop(step, loop);
     }
 
+    /** Step `i` of lane `lane` as a cell, `shown` the steps it loops over. */
+    private cellAt(lane: number, i: number, shown: number): GridCell {
+        const voice = this.tab.voices[lane];
+        if (voice && voice.length > 0 && i >= voice.length) {
+            const ghost = this.tab.ghosts[lane]?.[i - voice.length];
+            return ghost && ghost.kind !== 'rest'
+                ? { kind: 'ghost' }
+                : { kind: 'off' };
+        }
+        return this.stepCell(this.stepAt(lane, i), i < shown);
+    }
+
     private stepCell(step: GridStep | undefined, inLength: boolean): GridCell {
         if (!step) {
             return { kind: inLength ? 'empty' : 'off' };
@@ -164,7 +182,7 @@ class ViewDraw {
                 ? { kind: 'held' as const }
                 : i === cursor
                   ? { kind: 'cursor' as const }
-                  : this.stepCell(this.stepAt(0, i), i < shown);
+                  : this.cellAt(0, i, shown);
             this.set(x, y, cell);
         }
         this.keyboard(noteStepRows);
@@ -173,7 +191,6 @@ class ViewDraw {
     /** One octave a row from `top`, the lowest at the bottom. */
     private keyboard(top: number): void {
         const { cols, keyRows } = this.layout;
-        const span = Math.min(cols, 12);
         const lit = new Set<number>();
         const current = this.ui.note === null ? null : midiOf(this.ui.note);
         if (current !== null) {
@@ -189,8 +206,9 @@ class ViewDraw {
             }
         }
         for (let r = 0; r < keyRows; r++) {
-            for (let x = 0; x < span; x++) {
-                const midi = this.ui.low + (keyRows - 1 - r) * span + x;
+            for (let x = 0; x < cols; x++) {
+                const midi = keyAt(this.layout, this.ui.low, x, r);
+                if (midi === null) continue;
                 this.set(x, top + r, {
                     kind: lit.has(midi)
                         ? 'keyLit'
@@ -219,7 +237,7 @@ class ViewDraw {
                       ? { kind: 'cursor' as const }
                       : x === 0 && flashing.has(lane)
                         ? { kind: 'flash' as const }
-                        : this.stepCell(this.stepAt(lane, i), i < shown);
+                        : this.cellAt(lane, i, shown);
                 this.set(x, r, cell);
             }
         }
@@ -238,20 +256,29 @@ class ViewDraw {
             const i = this.ui.page * cols + x;
             const step = this.stepAt(0, i);
             sounding = this.rollNotes(i, sounding);
+            const ghost =
+                voice.length > 0 && i >= voice.length
+                    ? this.tab.ghosts[0]?.[i - voice.length]
+                    : undefined;
             for (let r = 0; r < barRows; r++) {
                 const midi = this.ui.low + (barRows - 1 - r);
                 const plays = sounding.includes(midi);
-                const kind: CellKind = plays
-                    ? step?.kind === 'tie'
-                        ? 'tail'
-                        : i === cursor
-                          ? 'cursor'
-                          : 'onset'
-                    : i < Math.max(shown, voice.length)
-                      ? i === cursor
-                          ? 'empty'
-                          : 'off'
-                      : 'off';
+                const kind: CellKind = ghost
+                    ? ghost.kind === 'played' &&
+                      ghost.notes.some((n) => midiOf(n) === midi)
+                        ? 'ghost'
+                        : 'off'
+                    : plays
+                      ? step?.kind === 'tie'
+                          ? 'tail'
+                          : i === cursor
+                            ? 'cursor'
+                            : 'onset'
+                      : i < Math.max(shown, voice.length)
+                        ? i === cursor
+                            ? 'empty'
+                            : 'off'
+                        : 'off';
                 this.set(x, r, {
                     kind,
                     velocity: step?.kind === 'played' ? step.velocity : 5,
@@ -312,6 +339,8 @@ function controlOn(control: GridControl, ui: GridUiState): boolean {
             return ui.view === control;
         case 'shift':
             return ui.shift;
+        case 'copy':
+            return ui.copying;
         case 'lens1':
         case 'lens2':
         case 'lens3':
@@ -365,18 +394,19 @@ function drawTabs(
 export function levelOf(cell: GridCell): number {
     switch (cell.kind) {
         case 'off':
-        case 'blackKey':
-            return cell.kind === 'off' ? 0 : 1;
+            return 0;
+        // Dim, but clear of off: the steps a lane loops over show its length.
         case 'empty':
-            return 1;
-        case 'key':
-            return 3;
+        case 'blackKey':
+            return 2;
         case 'control':
+        case 'ghost':
             return 3;
+        case 'key':
         case 'tab':
             return 4;
         case 'tail':
-            return 4;
+            return 5;
         case 'onset':
             return 6 + Math.round(cell.velocity ?? 5);
         case 'bar':

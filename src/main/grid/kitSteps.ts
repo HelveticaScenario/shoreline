@@ -4,14 +4,18 @@
  * string's layout, rest spelling and the column alignment of its voices.
  */
 import { DEFAULT_KIT } from '../dsl/miniNotation/kit';
+import { gridText } from './noteSteps';
 import {
     joinVoices,
+    writeGridText,
+    type GridText,
     restOf,
     setToken,
     setVoiceLength,
     splitVoices,
     voiceText,
     type VoiceText,
+    resizeVoice,
 } from './stepLayout';
 import type { StepParam } from '../../shared/grid/gestures';
 import type { GridStep } from '../../shared/grid/model';
@@ -29,21 +33,34 @@ import {
 } from './stepToken';
 
 export class KitSteps {
+    private readonly frame: GridText;
+    private readonly blank: boolean;
     private readonly voices: VoiceText[];
     private readonly rest: string;
     /** What each step held before it was turned off, by `lane:step`. */
     private readonly turnedOff = new Map<string, string>();
+    /** Each lane's steps a shortening dropped, which lengthening brings
+     *  back. */
+    tails: string[][] = DEFAULT_KIT.map(() => []);
 
-    constructor(
-        source: string,
-        private readonly stepsPerCycle: number,
-    ) {
-        this.voices = splitVoices(source).filter((v) => v.tokens.length > 0);
-        this.rest = restOf(source);
+    /** Throws for a string that isn't `<steps>*N`. */
+    constructor(source: string) {
+        this.frame = gridText(source);
+        this.blank = source.trim() === '';
+        this.voices = splitVoices(this.frame.steps).filter(
+            (v) => v.tokens.length > 0,
+        );
+        this.rest = restOf(this.frame.steps);
     }
 
     get text(): string {
-        return joinVoices(this.voices);
+        return this.blank && this.voices.length === 0
+            ? ''
+            : writeGridText(this.frame, joinVoices(this.voices));
+    }
+
+    get stepsPerCycle(): number {
+        return this.frame.stepsPerCycle;
     }
 
     /** The steps lane `lane` loops over: 0 while it has no voice. */
@@ -59,12 +76,17 @@ export class KitSteps {
         );
     }
 
+    /** Each lane's steps past its length that lengthening brings back. */
+    get gridGhosts(): GridStep[][] {
+        return this.tails.map((tail) => tail.map(gridStepOf));
+    }
+
     /** Turn step `i` of lane `lane` on or off; a `<…>` step turns the entry
      *  loop `loop` plays. */
     toggle(lane: number, i: number, velocity = FULL_VELOCITY, loop = 0): void {
         const voice = this.voiceOf(lane) ?? this.addVoice(lane);
         if (i >= voice.tokens.length) {
-            setVoiceLength(voice, i + 1, () => this.rest);
+            this.resize(lane, voice, i + 1);
         }
         const token = voice.tokens[i];
         const old = loopEntry(token, loop);
@@ -113,13 +135,55 @@ export class KitSteps {
         }
     }
 
+    /** Copy step `from` of lane `fromLane` onto step `to` of lane `lane`,
+     *  its hits played by `lane`. */
+    paste(fromLane: number, from: number, lane: number, to: number): void {
+        const token = this.voiceOf(fromLane)?.tokens[from] ?? this.rest;
+        const hit = token.replace(
+            new RegExp(`\\b${DEFAULT_KIT[fromLane]}\\b`, 'g'),
+            DEFAULT_KIT[lane],
+        );
+        const voice =
+            this.voiceOf(lane) ?? (isPlayed(hit) ? this.addVoice(lane) : null);
+        if (!voice || (to >= voice.tokens.length && !isPlayed(hit))) {
+            return;
+        }
+        if (to >= voice.tokens.length) {
+            this.resize(lane, voice, to + 1);
+        }
+        this.set(voice, to, hit);
+        this.dropIfSilent(voice);
+    }
+
+    /** Copy `count` steps of every lane from step `from` on onto those from
+     *  step `to` on. A lane shorter than the steps copied keeps looping. */
+    pastePage(from: number, to: number, count: number): void {
+        for (const lane of this.voices.map(laneOf)) {
+            if (this.laneLength(lane) < from + count) {
+                continue;
+            }
+            for (let k = 0; k < count; k++) {
+                this.paste(lane, from + k, lane, to + k);
+            }
+        }
+    }
+
     /** Make lane `lane` loop over `length` steps. */
     setLaneLength(lane: number, length: number): void {
         const voice = this.voiceOf(lane);
         if (voice) {
-            setVoiceLength(voice, length, () => this.rest);
+            this.resize(lane, voice, length);
             this.dropIfSilent(voice);
         }
+    }
+
+    private resize(lane: number, voice: VoiceText, length: number): void {
+        this.tails[lane] = resizeVoice(
+            voice,
+            length,
+            this.tails[lane] ?? [],
+            this.rest,
+        );
     }
 
     private set(voice: VoiceText, i: number, text: string): void {

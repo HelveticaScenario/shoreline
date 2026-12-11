@@ -24,6 +24,7 @@ const rest: GridStep = { kind: 'rest' };
 
 const noteTab: GridTab = {
     flats: false,
+    ghosts: [],
     id: '$grid-1',
     lanes: 1,
     mode: 'note',
@@ -44,6 +45,7 @@ const noteTab: GridTab = {
 
 const kitTab: GridTab = {
     flats: false,
+    ghosts: [],
     id: '$grid-2',
     lanes: 1,
     mode: 'kit',
@@ -91,6 +93,23 @@ describe('renderFrame', () => {
         expect(at(8, 0).kind).toBe('off');
     });
 
+    test('a step past the length that lengthening brings back lights dimly', () => {
+        const ghosted = { ...noteTab, ghosts: [[rest, played('g3')]] };
+        const { at } = frame({ tabs: [ghosted, kitTab] });
+        expect(at(8, 0).kind).toBe('off');
+        expect(at(9, 0).kind).toBe('ghost');
+        expect(at(10, 0).kind).toBe('off');
+        expect(levelOf(at(9, 0))).toBeLessThan(levelOf(at(3, 0)));
+        expect(levelOf(at(9, 0))).toBeGreaterThan(levelOf(at(1, 0)));
+        const roll = frame({
+            tabs: [ghosted, kitTab],
+            ui: { low: 50, view: 'roll' },
+        });
+        const { barRows } = gridLayout(16, 8);
+        expect(roll.at(9, barRows - 1 - (55 - 50)).kind).toBe('ghost');
+        expect(roll.at(9, barRows - 1).kind).toBe('off');
+    });
+
     test('the playhead lights the step it plays', () => {
         const { at } = frame({ playing: [[{ loop: 0, step: 3 }]] });
         expect(at(3, 0).kind).toBe('cursor');
@@ -101,11 +120,14 @@ describe('renderFrame', () => {
         const { at } = frame({ ui: { held: ['3'] } });
         const { keyRows, noteStepRows } = gridLayout(16, 8);
         expect(at(3, 0).kind).toBe('held');
-        // e3 is 4 semitones over the keyboard's low C3, on its lowest row.
+        // White keys rise from C3 along the lowest row, black keys above.
         const bottom = noteStepRows + keyRows - 1;
-        expect(at(4, bottom).kind).toBe('keyLit');
-        expect(at(1, bottom).kind).toBe('blackKey');
-        expect(at(2, bottom).kind).toBe('key');
+        expect(at(2, bottom).kind).toBe('keyLit');
+        expect(at(1, bottom).kind).toBe('key');
+        expect(at(1, bottom - 1).kind).toBe('blackKey');
+        expect(at(0, bottom - 1).kind).toBe('off');
+        expect(at(7, bottom).kind).toBe('off');
+        expect(at(8, bottom).kind).toBe('key');
     });
 
     test('a kit lane plays its steps, and flashes at its edge', () => {
@@ -164,6 +186,9 @@ describe('levels', () => {
         expect(levelOf({ kind: 'onset', velocity: 0 })).toBe(6);
         expect(levelOf({ kind: 'onset', velocity: 5 })).toBe(11);
         expect(levelOf({ kind: 'off' })).toBe(0);
+        // A grid's lowest levels barely show, so the steps a lane loops over
+        // light at 2.
+        expect(levelOf({ kind: 'empty' })).toBe(2);
         expect(levelOf({ kind: 'cursor' })).toBe(15);
         expect(levelOf({ kind: 'tabSelected' })).toBe(15);
         expect(levelOf({ kind: 'tab' })).toBeLessThan(

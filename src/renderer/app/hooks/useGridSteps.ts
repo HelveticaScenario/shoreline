@@ -44,8 +44,6 @@ export function useGridSteps({
             if (!edit) {
                 return;
             }
-            played.set(moduleId, text);
-            heard.get(moduleId)?.add(text);
             model.pushStackElement();
             model.pushEditOperations(
                 null,
@@ -53,6 +51,10 @@ export function useGridSteps({
                 () => null,
             );
             model.pushStackElement();
+            // The editor may indent the steps, so what it holds is what played.
+            const written = stepsOf(moduleId) ?? text;
+            played.set(moduleId, written);
+            heard.get(moduleId)?.add(written);
         });
         const undone = model.onDidChangeContent(({ isRedoing, isUndoing }) => {
             if (!isUndoing && !isRedoing) {

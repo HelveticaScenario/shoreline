@@ -23,6 +23,7 @@ export interface GridDiagramSpec {
 /** The letter each control shows in a diagram. */
 export const CONTROL_LABELS: Record<GridControl, string> = {
     down: '−',
+    copy: 'C',
     edit: 'E',
     lens1: '1',
     lens2: '2',
@@ -75,6 +76,7 @@ function tab(
         lanes: 1,
         mode,
         stepsPerCycle,
+        ghosts: [],
         voices: voices.map((v) => (v === null ? null : steps(v))),
     };
 }
@@ -119,7 +121,7 @@ export const GRID_DIAGRAMS = {
             { label: 'tabs', row: 7 },
         ],
         caption:
-            'The bottom two rows. Controls, left to right: E edit, R roll, P params, ‹ › pages, − + octave or lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
+            'The bottom two rows. Controls, left to right: E edit, R roll, P params, C copy, ‹ › pages, − + octave or lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
         cols: 16,
         positions: [0.3, 0.1, 0.4],
         rows: 8,
@@ -146,7 +148,7 @@ export const GRID_DIAGRAMS = {
             { label: 'tabs', row: 15 },
         ],
         caption:
-            'A 16×16 grid: 128 steps on eight rows, and six octaves of keys.',
+            'A 16×16 grid: 128 steps on eight rows, and six octaves of keys, two to each pair of rows.',
         cols: 16,
         positions: [0.55],
         rows: 16,
@@ -214,7 +216,7 @@ export const GRID_DIAGRAMS = {
             { label: 'tabs', row: 7 },
         ],
         caption:
-            'An 8×8 grid: 32 steps on four rows, and the controls on two layers, the second while ⇧ is held.',
+            'An 8×8 grid: 32 steps on four rows, an octave of keys, and the controls on two layers, the second while ⇧ is held.',
         cols: 8,
         positions: [0.3],
         rows: 8,

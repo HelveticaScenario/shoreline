@@ -21,6 +21,8 @@ import { spellsFlats } from '../../shared/grid/pitch';
 import type { ParamOp } from '../../shared/paramOps';
 import { KitSteps } from './kitSteps';
 import { NoteSteps } from './noteSteps';
+import { chordOf } from './chords';
+import { inLines, stepsPerLine } from './stepLayout';
 import { FULL_VELOCITY } from './stepToken';
 import { gridNumber } from '../../shared/dsl/gridId';
 
@@ -45,7 +47,6 @@ export interface GridSessionHost {
 interface Tab {
     id: string;
     mode: GridMode;
-    stepsPerCycle: number;
     /** Note mode: the notes a step can play together. */
     lanes: number;
     steps: NoteSteps | KitSteps;
@@ -122,15 +123,21 @@ export class GridSession {
             return;
         }
         const before = tab.steps.text;
+        const tails = tailsOf(tab.steps);
         applyGesture(tab, gesture);
-        const text = tab.steps.text;
+        let text = tab.steps.text;
         if (text === before) {
             return;
+        }
+        const lines = inLines(text, stepsPerLine(tab.steps.stepsPerCycle));
+        if (lines !== text) {
+            tab.steps = stepsFor(tab.mode, lines, tailsOf(tab.steps));
+            text = lines;
         }
         if (this.play(tab, text)) {
             this.host.sendSteps(tab.id, text);
         } else {
-            tab.steps = stepsFor(tab.mode, before, tab.stepsPerCycle);
+            tab.steps = stepsFor(tab.mode, before, tails);
         }
     }
 
@@ -140,7 +147,7 @@ export class GridSession {
         this.sync();
         const tab = this.tab(id);
         if (tab && tab.steps.text !== text && this.play(tab, text)) {
-            tab.steps = stepsFor(tab.mode, text, tab.stepsPerCycle);
+            tab.steps = stepsFor(tab.mode, text);
         }
     }
 
@@ -194,9 +201,7 @@ export class GridSession {
             if (!old || old.mode !== read.mode) {
                 return read;
             }
-            const same =
-                old.stepsPerCycle === read.stepsPerCycle &&
-                old.steps.text === read.steps.text;
+            const same = old.steps.text === read.steps.text;
             return {
                 ...read,
                 note: old.note,
@@ -222,7 +227,7 @@ export class GridSession {
     private play(tab: Tab, text: string): boolean {
         let ops: ParamOp[];
         try {
-            ops = stepOps(gridPattern(text, tab.mode, tab.stepsPerCycle));
+            ops = stepOps(gridPattern(text, tab.mode));
         } catch {
             return false;
         }
@@ -269,20 +274,25 @@ function readTab(id: string, params: Record<string, unknown>): Tab {
         lanes: typeof params.lanes === 'number' ? params.lanes : 1,
         mode,
         note: null,
-        steps: stepsFor(mode, steps.source, steps.steps_per_cycle),
-        stepsPerCycle: steps.steps_per_cycle,
+        steps: stepsFor(mode, steps.source),
         velocity: FULL_VELOCITY,
     };
 }
 
+/** The steps `source` writes, bringing back `tails` (from `tailsOf`) when
+ *  lengthened. */
 function stepsFor(
     mode: GridMode,
     source: string,
-    stepsPerCycle: number,
+    tails: string[][] = [],
 ): NoteSteps | KitSteps {
-    return mode === 'kit'
-        ? new KitSteps(source, stepsPerCycle)
-        : new NoteSteps(source, stepsPerCycle);
+    const steps = mode === 'kit' ? new KitSteps(source) : new NoteSteps(source);
+    if (steps instanceof KitSteps) {
+        tails.forEach((tail, lane) => (steps.tails[lane] = [...tail]));
+    } else {
+        steps.tail = [...(tails[0] ?? [])];
+    }
+    return steps;
 }
 
 /** A loop index, where a gesture gives one. */
@@ -318,7 +328,6 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
         case 'notes':
             return (
                 !kit &&
-                gesture.notes.length > 0 &&
                 gesture.notes.length <= tab.lanes &&
                 gesture.steps.every(isStep)
             );
@@ -337,6 +346,22 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
                 lane(gesture.lane) &&
                 (gesture.value === null ||
                     paramInRange(gesture.param, gesture.value))
+            );
+        case 'paste':
+            return (
+                isStep(gesture.from) &&
+                isStep(gesture.to) &&
+                lane(gesture.lane) &&
+                lane(gesture.fromLane)
+            );
+        case 'pastePage':
+            return (
+                isStep(gesture.from) &&
+                isStep(gesture.to) &&
+                Number.isInteger(gesture.count) &&
+                gesture.count >= 1 &&
+                gesture.to + gesture.count <= MAX_GRID_STEPS &&
+                gesture.from + gesture.count <= MAX_GRID_STEPS
             );
         case 'loops':
             return (
@@ -385,7 +410,9 @@ function readGridTab(tab: Tab): GridTab {
         id: tab.id,
         lanes: tab.lanes,
         mode: tab.mode,
-        stepsPerCycle: tab.stepsPerCycle,
+        stepsPerCycle: steps.stepsPerCycle,
+        ghosts:
+            steps instanceof KitSteps ? steps.gridGhosts : [steps.gridGhosts],
         voices:
             steps instanceof KitSteps ? steps.gridVoices : [steps.gridSteps],
     };
@@ -419,9 +446,10 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
             return;
         case 'notes':
             if (steps instanceof NoteSteps) {
+                const chord = chordOf(gesture.notes, spellsFlats(steps.text));
                 steps.setNotes(
                     gesture.steps,
-                    gesture.notes,
+                    chord ? [chord] : gesture.notes,
                     tab.velocity,
                     gesture.loop,
                 );
@@ -445,6 +473,21 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
                 );
             }
             return;
+        case 'paste':
+            if (steps instanceof KitSteps) {
+                steps.paste(
+                    gesture.fromLane ?? 0,
+                    gesture.from,
+                    gesture.lane ?? 0,
+                    gesture.to,
+                );
+            } else {
+                steps.paste(gesture.from, gesture.to);
+            }
+            return;
+        case 'pastePage':
+            steps.pastePage(gesture.from, gesture.to, gesture.count);
+            return;
         case 'loops':
             if (steps instanceof KitSteps) {
                 steps.setLoops(gesture.lane ?? 0, gesture.step, gesture.count);
@@ -454,7 +497,7 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
             return;
         case 'tie':
             if (steps instanceof NoteSteps) {
-                steps.tie(gesture.from, gesture.to);
+                steps.tie(gesture.from, gesture.to, tab.note, tab.velocity);
             }
             return;
         case 'length':
@@ -464,4 +507,9 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
                 steps.setLength(gesture.length);
             }
     }
+}
+
+/** Each lane's dropped steps, as `stepsFor` takes them. */
+function tailsOf(steps: NoteSteps | KitSteps): string[][] {
+    return steps instanceof KitSteps ? steps.tails : [steps.tail];
 }

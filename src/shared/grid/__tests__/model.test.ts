@@ -20,6 +20,7 @@ const rest: GridStep = { kind: 'rest' };
 function tab(voices: (GridStep[] | null)[], stepsPerCycle = 4): GridTab {
     return {
         flats: false,
+        ghosts: [],
         id: '$grid-1',
         lanes: 1,
         mode: 'kit',

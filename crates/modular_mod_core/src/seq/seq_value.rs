@@ -629,9 +629,8 @@ pub enum StepKindTag {
     StepPattern,
 }
 
-/// JSON payload for a `$grid`'s steps: mini-notation that plays as
-/// `<steps>*steps_per_cycle`, each comma voice looping at its own length.
-/// An empty `source` plays nothing.
+/// JSON payload for a `$grid`'s steps: mini-notation written as `<steps>*N`,
+/// played as written. An empty `source` plays nothing.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct StepPatternPayload {
     #[serde(rename = "__kind")]
@@ -639,7 +638,6 @@ pub struct StepPatternPayload {
     pub ast: MiniAST,
     pub source: String,
     pub all_spans: Vec<(usize, usize)>,
-    pub steps_per_cycle: u32,
 }
 
 /// Phantom discriminator matching the literal `"KitPattern"` string.

@@ -1,7 +1,7 @@
 /**
  * Step notation: the subset of mini-notation a `$grid` plays and a grid can
- * write. A step string at N steps per cycle plays as `<steps>*N`, each comma
- * voice (a kit lane) looping at its own length.
+ * write. A `$grid` string is `<steps>*N`, mini-notation that plays N steps to
+ * a cycle, each comma voice (a kit lane) looping at its own length.
  */
 import type { SourceSpan } from '@shoreline/lang';
 import type {
@@ -14,7 +14,7 @@ import type {
 import { collectLeafSpans } from './collectLeafSpans';
 import { DEFAULT_KIT, resolveKitAst } from './kit';
 import { MiniParseError, parseMini } from './parser';
-import { splitVoices } from '../../grid/stepLayout';
+import { readGridText, splitVoices } from '../../grid/stepLayout';
 
 export type GridMode = 'note' | 'kit';
 
@@ -40,13 +40,12 @@ interface StepPlace {
 
 const STEP: StepPlace = { loop: false, marks: new Set() };
 
-/** Wire shape of a `$grid`'s steps, which the engine plays as `<steps>*N`. */
+/** Wire shape of a `$grid`'s string, which the engine plays as written. */
 export interface StepPattern {
     __kind: 'StepPattern';
     ast: MiniAST;
     source: string;
     all_spans: Array<[number, number]>;
-    steps_per_cycle: number;
     argument_span?: SourceSpan;
 }
 
@@ -66,7 +65,6 @@ export interface KitStepPattern {
 export function gridPattern(
     source: string,
     mode: GridMode,
-    stepsPerCycle: number,
     argumentSpan?: SourceSpan,
 ): StepPattern | KitStepPattern {
     const steps: StepPattern = {
@@ -74,11 +72,10 @@ export function gridPattern(
         all_spans: [],
         ast: { Sequence: [] },
         source,
-        steps_per_cycle: stepsPerCycle,
     };
     if (source.trim() !== '') {
+        checkSteps(source, mode);
         const ast = parseMini(source);
-        new StepCheck(source, mode).steps(ast);
         steps.ast =
             mode === 'kit' ? resolveKitAst(ast, source, DEFAULT_KIT) : ast;
         steps.all_spans = collectLeafSpans(ast);
@@ -95,6 +92,43 @@ export function gridPattern(
         pattern: steps,
         symbols: [...DEFAULT_KIT],
     };
+}
+
+/** Check that `source` is `<steps>*N` with steps in step notation. */
+function checkSteps(source: string, mode: GridMode): void {
+    const text = readGridText(source);
+    const example = mode === 'kit' ? "'<bd - sd ->*16'" : "'<c3 - e3 ->*16'";
+    if (!text) {
+        throw new MiniParseError(
+            `write the steps as <steps>*N, N steps to a cycle, as in ${example}`,
+            0,
+            source.length,
+        );
+    }
+    if (text.stepsPerCycle < 1 || text.stepsPerCycle > MAX_STEPS_PER_CYCLE) {
+        const at = source.length - text.tail.length;
+        throw new MiniParseError(
+            `play 1 to ${MAX_STEPS_PER_CYCLE} steps to a cycle, not ${text.stepsPerCycle}`,
+            at,
+            source.length,
+        );
+    }
+    if (text.steps.trim() === '') {
+        return;
+    }
+    const offset = text.head.length;
+    try {
+        new StepCheck(text.steps, mode).steps(parseMini(text.steps));
+    } catch (error) {
+        if (error instanceof MiniParseError && error.start !== undefined) {
+            throw new MiniParseError(
+                error.message,
+                error.start + offset,
+                (error.end ?? error.start) + offset,
+            );
+        }
+        throw error;
+    }
 }
 
 /** The hits of `pulses` spread over `steps`, as mini-notation's `(p,s,r)`. */
@@ -138,7 +172,7 @@ function words(ast: unknown): string[] {
 }
 
 const SUBDIVIDE =
-    'give each note a step of its own, and raise `stepsPerCycle` for shorter steps';
+    'give each note a step of its own, and raise N in `<…>*N` for shorter steps';
 
 /** 1 for an opening bracket, -1 for a closing one, else 0. */
 function bracketStep(char: string): number {
@@ -284,7 +318,7 @@ class StepCheck {
             if (!RATCHETS.includes(constant(factor) ?? NaN)) {
                 throw this.refuse(
                     this.textOf(ast),
-                    'a ratchet is `*2`, `*3` or `*4`; for more steps, raise `stepsPerCycle`',
+                    'a ratchet is `*2`, `*3` or `*4`; for more steps, raise N in `<…>*N`',
                 );
             }
             this.step(inner, place);

@@ -122,6 +122,26 @@ export function setVoiceLength(
 }
 
 /**
+ * Make `voice` `length` steps long, lengthening it with `tail`, the steps a
+ * shortening dropped, then `rest`. Returns the new tail: the steps this drops,
+ * then those of `tail` it didn't bring back.
+ */
+export function resizeVoice(
+    voice: VoiceText,
+    length: number,
+    tail: readonly string[],
+    rest: string,
+): string[] {
+    const from = voice.tokens.length;
+    const dropped = setVoiceLength(
+        voice,
+        length,
+        (k) => tail[k - from] ?? rest,
+    );
+    return length < from ? [...dropped, ...tail] : tail.slice(length - from);
+}
+
+/**
  * The text before step `k` of `voice` as its lines space it: a voice
  * written over several lines breaks a line where its first line ended.
  */
@@ -134,6 +154,125 @@ function lineSpacing({ seps }: VoiceText): (k: number) => string {
     const firstLine = seps.slice(0, perLine);
     return (k) =>
         k % perLine === 0 ? lineBreak : (firstLine[k % perLine] ?? ' ');
+}
+
+/** The most steps a line of a steps string holds. */
+const LINE_STEPS = 16;
+
+/** The steps a line holds: a cycle, or the largest even part of one that
+ *  fits on a line. */
+export function stepsPerLine(stepsPerCycle: number): number {
+    if (stepsPerCycle <= LINE_STEPS) {
+        return stepsPerCycle;
+    }
+    for (let n = LINE_STEPS; n >= 4; n--) {
+        if (stepsPerCycle % n === 0) {
+            return n;
+        }
+    }
+    return LINE_STEPS;
+}
+
+/** The steps per cycle a `$grid` plays until its string says. */
+export const DEFAULT_STEPS_PER_CYCLE = 16;
+
+/**
+ * A `$grid`'s string, `<steps>*N`: the text up to and including the `<`, the
+ * steps, and the text from the `>` on, which names N.
+ */
+export interface GridText {
+    head: string;
+    steps: string;
+    tail: string;
+    stepsPerCycle: number;
+}
+
+/** `source` read as `<steps>*N`; an empty string has no steps at the
+ *  default speed. Null for anything else. */
+export function readGridText(source: string): GridText | null {
+    if (source.trim() === '') {
+        return {
+            head: '<',
+            steps: '',
+            stepsPerCycle: DEFAULT_STEPS_PER_CYCLE,
+            tail: `>*${DEFAULT_STEPS_PER_CYCLE}`,
+        };
+    }
+    const open = source.search(/\S/);
+    if (source[open] !== '<') {
+        return null;
+    }
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+        const char = source[i];
+        if ('[<{('.includes(char)) {
+            depth++;
+        } else if (']>})'.includes(char) && --depth === 0) {
+            const tail = source.slice(i);
+            const speed = /^>\*(\d+)\s*$/.exec(tail);
+            return speed
+                ? {
+                      head: source.slice(0, open + 1),
+                      steps: source.slice(open + 1, i),
+                      stepsPerCycle: Number(speed[1]),
+                      tail,
+                  }
+                : null;
+        }
+    }
+    return null;
+}
+
+/** The text of `text`, its steps replaced by `steps`. */
+export function writeGridText(text: GridText, steps: string): string {
+    return `${text.head}${steps}${text.tail}`;
+}
+
+/**
+ * The `$grid` string `source` with its steps on lines of `perLine`, each
+ * comma voice starting a line, its steps in columns, between `<` and `>*N`
+ * on lines of their own, the whole opening and closing on a line of its own.
+ * Steps already on several lines, or that fit on one, are kept as written.
+ */
+export function inLines(source: string, perLine: number): string {
+    const text = readGridText(source);
+    if (!text || text.steps.includes('\n')) {
+        return source;
+    }
+    const voices = splitVoices(text.steps).map(({ tokens }) => tokens);
+    if (voices.some((tokens) => tokens.length === 0)) {
+        return source;
+    }
+    const lines = voices.map((tokens) =>
+        Array.from({ length: Math.ceil(tokens.length / perLine) }, (_, l) =>
+            tokens.slice(l * perLine, (l + 1) * perLine),
+        ),
+    );
+    if (lines.flat().length <= 1) {
+        return source;
+    }
+    const widths = Array.from({ length: perLine }, (_, k) =>
+        Math.max(0, ...lines.flat().map((line) => line[k]?.length ?? 0)),
+    );
+    const voiceLines = lines.map((voice) =>
+        voice
+            .map(
+                (line) =>
+                    '    ' +
+                    line
+                        .map((token, k) =>
+                            k < line.length - 1
+                                ? token.padEnd(widths[k])
+                                : token,
+                        )
+                        .join(' '),
+            )
+            .join('\n'),
+    );
+    return writeGridText(
+        { ...text, head: '\n  <', tail: `  ${text.tail.trim()}\n` },
+        `\n${voiceLines.join(',\n')}\n`,
+    );
 }
 
 /** The rest the string spells its rests with: `~` if it has more than `-`. */

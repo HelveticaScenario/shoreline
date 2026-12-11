@@ -1,12 +1,15 @@
 /**
  * The steps of a note-mode `$grid`, edited by grid gestures and printed back
- * into its steps string with the string's layout and rest spelling kept.
+ * into its `<steps>*N` string with the string's layout and rest spelling kept.
  */
 import {
     joinVoices,
+    readGridText,
+    writeGridText,
+    type GridText,
     restOf,
     setToken,
-    setVoiceLength,
+    resizeVoice,
     splitVoices,
     type VoiceText,
 } from './stepLayout';
@@ -28,23 +31,32 @@ import {
 } from './stepToken';
 
 export class NoteSteps {
+    private readonly frame: GridText;
+    /** The string was empty: it stays empty until a step is written. */
+    private readonly blank: boolean;
     private readonly voice: VoiceText;
     private readonly rest: string;
     /** What each step held before it was turned off. */
     private readonly turnedOff = new Map<string, string>();
     /** The steps a shortening dropped, which lengthening brings back. */
-    private droppedTail: string[] = [];
+    tail: string[] = [];
 
-    constructor(
-        source: string,
-        private readonly stepsPerCycle: number,
-    ) {
-        [this.voice] = splitVoices(source);
-        this.rest = restOf(source);
+    /** Throws for a string that isn't `<steps>*N`. */
+    constructor(source: string) {
+        this.frame = gridText(source);
+        this.blank = source.trim() === '';
+        [this.voice] = splitVoices(this.frame.steps);
+        this.rest = restOf(this.frame.steps);
     }
 
     get text(): string {
-        return joinVoices([this.voice]);
+        return this.blank && this.length === 0
+            ? ''
+            : writeGridText(this.frame, joinVoices([this.voice]));
+    }
+
+    get stepsPerCycle(): number {
+        return this.frame.stepsPerCycle;
     }
 
     get length(): number {
@@ -54,6 +66,11 @@ export class NoteSteps {
     /** The steps as the grid's views draw them. */
     get gridSteps(): GridStep[] {
         return this.voice.tokens.map(gridStepOf);
+    }
+
+    /** The steps past the length that lengthening brings back. */
+    get gridGhosts(): GridStep[] {
+        return this.tail.map(gridStepOf);
     }
 
     /**
@@ -100,6 +117,14 @@ export class NoteSteps {
         loop = 0,
     ): void {
         for (const i of steps) {
+            if (notes.length === 0) {
+                if (
+                    isPlayed(loopEntry(this.voice.tokens[i] ?? this.rest, loop))
+                ) {
+                    this.toggle(i, null, velocity, loop);
+                }
+                continue;
+            }
             this.edit(i, loop, (step) =>
                 step.kind === 'played'
                     ? { ...step, notes }
@@ -146,9 +171,17 @@ export class NoteSteps {
     }
 
     /** Hold step `from` through step `to` with ties. */
-    tie(from: number, to: number): void {
-        if (to <= from || !isPlayed(this.voice.tokens[from] ?? this.rest)) {
+    tie(
+        from: number,
+        to: number,
+        note: string | null = null,
+        velocity = FULL_VELOCITY,
+    ): void {
+        if (to <= from) {
             return;
+        }
+        if (!isPlayed(this.voice.tokens[from] ?? this.rest)) {
+            this.toggle(from, note, velocity);
         }
         this.reach(to);
         for (let i = from + 1; i <= to; i++) {
@@ -161,16 +194,36 @@ export class NoteSteps {
      *  dropped last, less ties that no longer follow a note. */
     setLength(length: number): void {
         const from = this.length;
-        const tail = this.droppedTail;
-        const dropped = setVoiceLength(
-            this.voice,
-            length,
-            (k) => tail[k - from] ?? this.rest,
-        );
-        this.droppedTail =
-            length < from ? [...dropped, ...tail] : tail.slice(length - from);
+        this.tail = resizeVoice(this.voice, length, this.tail, this.rest);
         if (length > from && !isHeld(this.voice.tokens[from - 1])) {
             this.clearTies(from);
+        }
+    }
+
+    /** Copy step `from` onto step `to`, as written. */
+    paste(from: number, to: number): void {
+        this.pastePage(from, to, 1);
+    }
+
+    /** Copy `count` steps from step `from` on onto those from step `to` on.
+     *  Steps past the end copy as rests, and lengthen the sequence only to
+     *  hold the steps that play. */
+    pastePage(from: number, to: number, count: number): void {
+        const tokens = Array.from(
+            { length: count },
+            (_, k) => this.voice.tokens[from + k] ?? this.rest,
+        );
+        const last = tokens.findLastIndex((t) => t !== this.rest);
+        if (last < 0 && to >= this.length) {
+            return;
+        }
+        this.reach(Math.max(to + last, to));
+        tokens.forEach((token, k) => {
+            if (to + k < this.length) this.set(to + k, token);
+        });
+        const end = Math.min(to + count, this.length);
+        if (!isHeld(this.voice.tokens[end - 1])) {
+            this.clearTies(end);
         }
     }
 
@@ -210,4 +263,13 @@ export class NoteSteps {
 /** Whether a tie after `token` holds a note: it plays or is a tie itself. */
 function isHeld(token: string | undefined): boolean {
     return token !== undefined && token !== '-' && token !== '~';
+}
+
+/** `source` read as `<steps>*N`; throws for anything else. */
+export function gridText(source: string): GridText {
+    const text = readGridText(source);
+    if (!text) {
+        throw new Error(`not a $grid string: ${source}`);
+    }
+    return text;
 }

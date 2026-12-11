@@ -18,7 +18,8 @@ export type GridControl =
     | 'lens3'
     | 'lens4'
     | 'shift'
-    | 'undo';
+    | 'undo'
+    | 'copy';
 
 export interface GridLayout {
     cols: number;
@@ -44,7 +45,7 @@ const WIDE: (GridControl | null)[] = [
     'edit',
     'roll',
     'params',
-    null,
+    'copy',
     'pagePrev',
     'pageNext',
     'down',
@@ -84,7 +85,7 @@ export function gridLayout(cols: number, rows: number): GridLayout {
                     'lens3',
                     'lens4',
                     'undo',
-                    null,
+                    'copy',
                     null,
                     'shift',
                 ],
@@ -125,4 +126,40 @@ export function gridLayout(cols: number, rows: number): GridLayout {
 /** The steps a page shows: note mode one lane's, kit mode each lane's. */
 export function stepsPerPage(layout: GridLayout, kit: boolean): number {
     return kit ? layout.cols : layout.cols * layout.noteStepRows;
+}
+
+/** A keyboard octave's columns: seven white keys and a gap. */
+const OCTAVE_COLS = 8;
+/** The white keys' and, on the row above, black keys' semitones by column:
+ *  each black key sits above the white key to its right. */
+const WHITE_KEYS = [0, 2, 4, 5, 7, 9, 11];
+const BLACK_KEYS = [null, 1, 3, null, 6, 8, 10];
+
+/**
+ * The MIDI note of the key at column `x`, row `row` of the keyboard's
+ * `keyRows`, or null for a gap. The keyboard is laid out like a piano: each
+ * pair of rows holds octaves side by side, white keys below and black keys
+ * above, rising left to right and then up a pair; `low` is the C at the
+ * bottom left.
+ */
+export function keyAt(
+    layout: GridLayout,
+    low: number,
+    x: number,
+    row: number,
+): number | null {
+    const perPair = Math.floor(layout.cols / OCTAVE_COLS);
+    const fromBottom = layout.keyRows - 1 - row;
+    const octave =
+        Math.floor(fromBottom / 2) * perPair + Math.floor(x / OCTAVE_COLS);
+    const col = x % OCTAVE_COLS;
+    if (row < 0 || fromBottom < 0 || x >= perPair * OCTAVE_COLS) {
+        return null;
+    }
+    const semitone =
+        fromBottom % 2 === 0
+            ? (WHITE_KEYS[col] ?? null)
+            : (BLACK_KEYS[col] ?? null);
+    const midi = semitone === null ? null : low + octave * 12 + semitone;
+    return midi === null || midi > 127 ? null : midi;
 }

@@ -59,7 +59,7 @@ function harness(patch: string) {
 }
 
 const TWO_GRIDS =
-    "a: $sine($grid('c3 - - -', { stepsPerCycle: 4 }))\nb: $sine($grid('e3 - - -', { stepsPerCycle: 4 }))";
+    "a: $sine($grid('<c3 - - ->*4'))\nb: $sine($grid('<e3 - - ->*4'))";
 
 describe('the grid controller', () => {
     beforeEach(() => {
@@ -75,7 +75,7 @@ describe('the grid controller', () => {
         const grid = fakeSurface();
         controller.setSurface(grid.surface);
         grid.tap(2, 0);
-        expect(steps).toEqual([['$grid-1', 'c3 - c3 -']]);
+        expect(steps).toEqual([['$grid-1', '<c3 - c3 ->*4']]);
         grid.tap(1, gridLayout(16, 8).tabRow);
         expect(session.selected).toBe('$grid-2');
         controller.stop();

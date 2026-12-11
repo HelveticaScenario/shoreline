@@ -1,20 +1,19 @@
-//! `$grid` steps: a step string at N steps per cycle plays as `<steps>*N`,
-//! each comma voice looping at its own length, and note-mode steps sound no
-//! more notes at once than their lanes.
+//! `$grid` steps: a `<steps>*N` string plays as that mini-notation, each
+//! comma voice looping at its own length, and note-mode steps sound no more
+//! notes at once than their lanes.
 
 use modular_pattern::Fraction;
 use serde_json::json;
 
 use super::seq_value::{ParsedPatternPayload, SeqPatternParam, SeqPatternSource};
 
-fn steps(source: &str, steps_per_cycle: u32) -> SeqPatternParam {
+fn steps(source: &str) -> SeqPatternParam {
     let parsed = ParsedPatternPayload::parse_for_test(source);
     let wire = json!({
         "__kind": "StepPattern",
         "ast": parsed.ast,
         "source": parsed.source,
         "all_spans": parsed.all_spans,
-        "steps_per_cycle": steps_per_cycle,
     });
     let source: SeqPatternSource = serde_json::from_value(wire).expect("wire json parses");
     assert!(matches!(source, SeqPatternSource::Steps(_)));
@@ -46,35 +45,29 @@ fn haps(param: &SeqPatternParam, cycles: i64) -> Vec<(Fraction, Fraction, f64, b
 }
 
 #[test]
-fn steps_play_as_a_looped_alternation_sped_to_the_steps_per_cycle() {
-    for (source, looped) in [
-        ("c3 ~ e3 g3", "<c3 ~ e3 g3>"),
-        ("c3 <e3 g3> ~", "<c3 <e3 g3> ~>"),
-        ("c3@2 e3 ~", "<c3@2 e3 ~>"),
-        ("[c3,e3] ~ g3", "<[c3,e3] ~ g3>"),
-        ("c3", "<c3>"),
+fn steps_play_as_the_same_mini_notation_in_a_pattern() {
+    for source in [
+        "<c3 ~ e3 g3>*16",
+        "<c3 <e3 g3> ~>*3",
+        "<c3@2 e3 ~>*8",
+        "<[c3,e3] ~ g3>*16",
+        "<c3>*16",
     ] {
-        for n in [16, 8, 3] {
-            assert_eq!(
-                haps(&steps(source, n), 4),
-                haps(&plain(&format!("{looped}*{n}")), 4),
-                "{source} at {n} steps per cycle"
-            );
-        }
+        assert_eq!(haps(&steps(source), 4), haps(&plain(source), 4), "{source}");
     }
 }
 
 #[test]
 fn each_voice_loops_at_its_own_length() {
     assert_eq!(
-        haps(&steps("c3 ~ e3, g3 ~ ~ b3 ~", 16), 4),
+        haps(&steps("<c3 ~ e3, g3 ~ ~ b3 ~>*16"), 4),
         haps(&plain("[<c3 ~ e3>*16, <g3 ~ ~ b3 ~>*16]"), 4),
     );
 }
 
 #[test]
 fn a_tie_holds_its_note_through_the_next_step() {
-    let held = haps(&steps("c3@2 e3 ~", 4), 1);
+    let held = haps(&steps("<c3@2 e3 ~>*4"), 1);
     assert_eq!(
         (held[0].0.clone(), held[0].1.clone()),
         (Fraction::from_integer(0), Fraction::new(2, 4))
@@ -84,12 +77,12 @@ fn a_tie_holds_its_note_through_the_next_step() {
 #[test]
 fn empty_steps_play_nothing() {
     for source in ["", "  "] {
-        assert!(haps(&steps(source, 16), 4).is_empty(), "{source:?}");
+        assert!(haps(&steps(source), 4).is_empty(), "{source:?}");
     }
 }
 
 fn overflow(source: &str, lanes: usize) -> Option<String> {
-    let mut param = steps(source, 4);
+    let mut param = steps(&format!("<{source}>*4"));
     param.bake(0.0, 8.0);
     param.steps_overflow_err(lanes)
 }
@@ -99,7 +92,7 @@ fn note_steps_may_sound_no_more_notes_at_once_than_their_lanes() {
     assert_eq!(
         overflow("[c3,e3,g3] ~ c3 ~", 1).as_deref(),
         Some(
-            "3 notes sound at once in `[»c3«,»e3«,»g3«] ~ c3 ~`, but this `$grid` has 1 lane: \
+            "3 notes sound at once in `<[»c3«,»e3«,»g3«] ~ c3 ~>*»4«`, but this `$grid` has 1 lane: \
              set `{ lanes: 3 }`"
         )
     );
@@ -141,7 +134,7 @@ fn the_error_quotes_the_most_notes_sounding_together() {
     assert_eq!(
         overflow("[c3,e3] ~ [c3,e3,g3] ~", 1).as_deref(),
         Some(
-            "3 notes sound at once in `[c3,e3] ~ [»c3«,»e3«,»g3«] ~`, but this `$grid` has 1 lane: set `{ lanes: 3 }`"
+            "3 notes sound at once in `<[c3,e3] ~ [»c3«,»e3«,»g3«] ~>*»4«`, but this `$grid` has 1 lane: set `{ lanes: 3 }`"
         )
     );
 }

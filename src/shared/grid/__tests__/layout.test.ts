@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { gridLayout, stepsPerPage } from '../layout';
+import { gridLayout, keyAt, stepsPerPage } from '../layout';
 
 describe('gridLayout', () => {
     test('fits every row of each size', () => {
@@ -32,7 +32,7 @@ describe('gridLayout', () => {
         expect(all).toEqual(
             new Set(gridLayout(16, 8).controls[0].filter((c) => c !== null)),
         );
-        expect(all.size).toBe(13);
+        expect(all.size).toBe(14);
     });
 
     test('a 16-wide grid shows every control in one row', () => {
@@ -54,5 +54,31 @@ describe('stepsPerPage', () => {
         expect(stepsPerPage(gridLayout(16, 16), false)).toBe(128);
         expect(stepsPerPage(gridLayout(8, 8), true)).toBe(8);
         expect(stepsPerPage(gridLayout(16, 16), true)).toBe(16);
+    });
+});
+
+describe('keyAt', () => {
+    test('a 16-wide keyboard holds two octaves side by side, like a piano', () => {
+        const layout = gridLayout(16, 8);
+        const whites = [0, 1, 2, 3, 4, 5, 6].map((x) =>
+            keyAt(layout, 48, x, 1),
+        );
+        const blacks = [0, 1, 2, 3, 4, 5, 6, 7].map((x) =>
+            keyAt(layout, 48, x, 0),
+        );
+        expect(whites).toEqual([48, 50, 52, 53, 55, 57, 59]);
+        expect(blacks).toEqual([null, 49, 51, null, 54, 56, 58, null]);
+        expect(keyAt(layout, 48, 7, 1)).toBeNull();
+        expect(keyAt(layout, 48, 8, 1)).toBe(60);
+        expect(keyAt(layout, 48, 9, 0)).toBe(61);
+        expect(keyAt(layout, 48, 15, 1)).toBeNull();
+    });
+
+    test('pairs of rows rise by the octaves a pair holds', () => {
+        expect(keyAt(gridLayout(16, 16), 36, 0, 5)).toBe(36);
+        expect(keyAt(gridLayout(16, 16), 36, 0, 3)).toBe(60);
+        expect(keyAt(gridLayout(16, 16), 36, 8, 1)).toBe(96);
+        expect(keyAt(gridLayout(8, 8), 48, 0, 1)).toBe(48);
+        expect(keyAt(gridLayout(8, 8), 48, 8, 1)).toBeNull();
     });
 });

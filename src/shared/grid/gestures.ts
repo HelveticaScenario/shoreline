@@ -31,4 +31,16 @@ export type GridGesture =
       }
     /** Make a step play `count` steps in turn, one per loop of its lane
      *  (`<c3 e3>`); 1 makes it a plain step again. */
-    | { type: 'loops'; step: number; count: number; lane?: number };
+    | { type: 'loops'; step: number; count: number; lane?: number }
+    /** Copy step `from` onto step `to`: in kit mode from lane `fromLane`
+     *  onto lane `lane`, as that lane's hit. */
+    | {
+          type: 'paste';
+          from: number;
+          to: number;
+          fromLane?: number;
+          lane?: number;
+      }
+    /** Copy `count` steps from step `from` on onto those from step `to` on,
+     *  of every lane. */
+    | { type: 'pastePage'; from: number; to: number; count: number };

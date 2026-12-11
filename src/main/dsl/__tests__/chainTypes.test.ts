@@ -173,17 +173,18 @@ test('a kit-mode $grid types its lanes by symbol', async () => {
     expect(
         await errorsIn(
             patch(
-                `const drums = $grid('bd -, ch ch', { mode: 'kit' })`,
+                `const drums = $grid('<bd -, ch ch>*16', { mode: 'kit' })`,
                 `out: $perc(drums.k.ch._trig)`,
-                `out: $saw($grid('c3 e3', { lanes: 2, stepsPerCycle: 8 }))`,
+                `out: $saw($grid('<c3 e3>*8', { lanes: 2 }))`,
                 `out: $saw($grid())`,
             ),
         ),
     ).toEqual([]);
     for (const line of [
-        `$grid('c3').k`,
-        `$grid('bd', { mode: 'kit' }).k.tom`,
-        `$grid('bd', { mode: 'kit', lanes: 2 })`,
+        `$grid('<c3>*16').k`,
+        `$grid('<bd>*16', { mode: 'kit' }).k.tom`,
+        `$grid('<bd>*16', { mode: 'kit', lanes: 2 })`,
+        `$grid('<c3>*16', { stepsPerCycle: 8 })`,
     ]) {
         expect(await errorsIn(line), line).toHaveLength(1);
     }

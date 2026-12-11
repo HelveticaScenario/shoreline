@@ -37,6 +37,8 @@ export interface GridTab {
     /** Note mode: one lane. Kit mode: a lane per kit hit, null while it has
      *  no voice. */
     voices: (GridStep[] | null)[];
+    /** Each lane's steps past its length, which lengthening brings back. */
+    ghosts: GridStep[][];
 }
 
 /** The step each lane plays, and how many times it has looped, at playhead

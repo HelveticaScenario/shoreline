@@ -14,28 +14,59 @@ function written(source: string, text: string): string | null {
 
 describe('a $grid’s steps', () => {
     test.each([
-        ["a: $sine(|$grid('c3'))", 'e3 -', "a: $sine($grid('e3 -'))"],
-        ['a: $sine(|$grid(`c3`))', 'e3\n-', 'a: $sine($grid(`e3\n-`))'],
-        ["a: $sine(|$grid('c3'))", "c3'2", "a: $sine($grid(`c3'2`))"],
-        ["a: $sine(|$grid('c3'))", 'c3\nd3', 'a: $sine($grid(`c3\nd3`))'],
-        ['a: $sine(|$grid())', 'c3 -', 'a: $sine($grid(`c3 -`))'],
+        [
+            "a: $sine(|$grid('<c3>*16'))",
+            '<e3 ->*16',
+            "a: $sine($grid('<e3 ->*16'))",
+        ],
+        [
+            'a: $sine(|$grid(`<c3>*16`))',
+            '\n  <\n    e3,\n    g3\n  >*16\n',
+            'a: $sine($grid(`\n  <\n    e3,\n    g3\n  >*16\n`))',
+        ],
+        [
+            'a: $sine(|$grid(`\n  <\n    c3\n  >*16\n`))',
+            '\n  <\n    e3,\n    g3\n  >*16\n',
+            'a: $sine($grid(`\n  <\n    e3,\n    g3\n  >*16\n`))',
+        ],
+        [
+            "a: $sine(|$grid('<c3>*16'))",
+            "<c3'2>*16",
+            "a: $sine($grid(`<c3'2>*16`))",
+        ],
+        [
+            "  a: $sine(|$grid('<c3>*16'))",
+            '\n  <\n    bd -,\n    sd -\n  >*16\n',
+            '  a: $sine($grid(`\n    <\n      bd -,\n      sd -\n    >*16\n  `))',
+        ],
+        [
+            "  a: $sine(|$grid('<c3>*16'))",
+            '\n  <\n    bd -,\n\n    sd -\n  >*16\n',
+            '  a: $sine($grid(`\n    <\n      bd -,\n\n      sd -\n    >*16\n  `))',
+        ],
+        [
+            "  const d = |$grid('', { mode: 'kit' })",
+            '\n  <\n    bd -,\n    sd -\n  >*16\n',
+            "  const d = $grid(`\n    <\n      bd -,\n      sd -\n    >*16\n  `, { mode: 'kit' })",
+        ],
+        ['a: $sine(|$grid())', '<c3 ->*16', 'a: $sine($grid(`<c3 ->*16`))'],
         [
             "const d = |$grid('', { mode: 'kit' })",
-            'bd -',
-            "const d = $grid('bd -', { mode: 'kit' })",
+            '<bd ->*16',
+            "const d = $grid('<bd ->*16', { mode: 'kit' })",
         ],
     ])('%s takes %j', (source, text, result) => {
         expect(written(source, text)).toBe(result);
     });
 
     test('are written only into a $grid call with literal steps', () => {
-        expect(written("a: |$sine('c3')", 'e3')).toBeNull();
-        expect(written('a: |$grid(steps)', 'e3')).toBeNull();
-        expect(written("a: |$sine($grid('c3'))", 'e3')).toBeNull();
+        expect(written("a: |$sine('c3')", '<e3>*16')).toBeNull();
+        expect(written('a: |$grid(steps)', '<e3>*16')).toBeNull();
+        expect(written("a: |$sine($grid('<c3>*16'))", '<e3>*16')).toBeNull();
     });
 
     test('are read as the string they spell', () => {
-        expect(gridStepsAt("a: $grid('c3 - e3')", 3)).toBe('c3 - e3');
+        expect(gridStepsAt("a: $grid('<c3 - e3>*16')", 3)).toBe('<c3 - e3>*16');
         expect(gridStepsAt('a: $grid()', 3)).toBe('');
         expect(gridStepsAt('a: $grid(s)', 3)).toBeNull();
         expect(gridStepsAt('a: $sine(1)', 3)).toBeNull();
