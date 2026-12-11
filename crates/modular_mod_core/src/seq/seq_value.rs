@@ -1301,9 +1301,12 @@ mod tests {
                 .map(|h| (h.value.to_voltage().unwrap() * 12.0).round())
                 .collect()
         };
-        assert_eq!(degrees("c[maj7]"), [0.0, 4.0, 7.0, 11.0, 12.0, 16.0]);
+        assert_eq!(degrees("c:M7"), [0.0, 4.0, 7.0, 11.0, 12.0, 16.0]);
         // A 9th chord spans past the octave, so it repeats every two octaves.
-        assert_eq!(degrees("c[9]"), [0.0, 4.0, 7.0, 10.0, 14.0, 24.0]);
+        assert_eq!(degrees("c:9"), [0.0, 4.0, 7.0, 10.0, 14.0, 24.0]);
+        assert_eq!(degrees("c:m7b9"), [0.0, 3.0, 7.0, 10.0, 13.0, 24.0]);
+        // An inverted triad steps up from its lowest note.
+        assert_eq!(degrees("c:M^1"), [4.0, 7.0, 12.0, 16.0, 19.0, 24.0]);
     }
 
     #[test]

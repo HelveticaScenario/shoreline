@@ -3,10 +3,6 @@
     "plugins": ["react", "typescript", "import"],
     "jsPlugins": [
         {
-            "name": "stylistic",
-            "specifier": "./node_modules/@stylistic/eslint-plugin/dist/index.js"
-        },
-        {
             "name": "react-hooks-js",
             "specifier": "eslint-plugin-react-hooks"
         }
