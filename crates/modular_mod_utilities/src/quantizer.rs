@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn ties_resolve_to_the_lower_note() {
-        let mut q = quantizer(2.0 / 12.0, Some(spec_signal("C[0 4]")), None);
+        let mut q = quantizer(2.0 / 12.0, Some(spec_signal("C(0 4)")), None);
         q.update(48000.0);
         assert!(semis(&q).abs() < 1e-4, "got {}", semis(&q));
     }
@@ -440,7 +440,7 @@ mod tests {
         // C E G with only G gated on: everything snaps to G.
         let mut q = quantizer(
             0.9 / 12.0,
-            Some(spec_signal("C[maj]")),
+            Some(spec_signal("C:M")),
             Some(volts(&[0.0, 0.0, 5.0])),
         );
         q.update(48000.0);
@@ -452,7 +452,7 @@ mod tests {
         // Gate [high, low] over C E G → C and G active.
         let mut q = quantizer(
             5.0 / 12.0,
-            Some(spec_signal("C[maj]")),
+            Some(spec_signal("C:M")),
             Some(volts(&[5.0, 0.0])),
         );
         q.update(48000.0);
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn all_gates_low_holds_without_trig() {
-        let mut q = quantizer(4.0 / 12.0, Some(spec_signal("C[maj]")), Some(volts(&[5.0])));
+        let mut q = quantizer(4.0 / 12.0, Some(spec_signal("C:M")), Some(volts(&[5.0])));
         q.update(48000.0);
         assert!((semis(&q) - 4.0).abs() < 1e-4);
         for _ in 0..1000 {
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn passes_input_through_before_any_note_is_active() {
-        let mut q = quantizer(0.123, Some(spec_signal("C[maj]")), Some(volts(&[0.0])));
+        let mut q = quantizer(0.123, Some(spec_signal("C:M")), Some(volts(&[0.0])));
         q.update(48000.0);
         assert!((q.outputs.output.get(0) - 0.123).abs() < 1e-6);
         assert_eq!(q.outputs.trig.get(0), GATE_LOW_VOLTAGE);
@@ -504,10 +504,10 @@ mod tests {
 
     #[test]
     fn changing_scale_moves_the_note() {
-        let mut q = quantizer(3.0 / 12.0, Some(spec_signal("C[maj]")), None);
+        let mut q = quantizer(3.0 / 12.0, Some(spec_signal("C:M")), None);
         q.update(48000.0);
         assert!((semis(&q) - 4.0).abs() < 1e-4);
-        q.params.scale = Some(spec_signal("C[min]"));
+        q.params.scale = Some(spec_signal("C:m"));
         q.update(48000.0);
         assert!((semis(&q) - 3.0).abs() < 1e-4);
     }
@@ -539,7 +539,7 @@ mod tests {
         let q = make_quantizer(QuantizerParams {
             input: volts(&[0.0]),
             offset: None,
-            scale: Some(spec_signal("chromatic")),
+            scale: Some(spec_signal("c(chromatic)")),
             gate: Some(volts(&[5.0; 8])),
         });
         assert_eq!(q.lane_count(), 1);

@@ -13,7 +13,6 @@ pub mod amp;
 pub mod arithmetic;
 pub mod bars;
 pub mod buffer;
-pub use modular_dsp_common::chord_names;
 pub use modular_dsp_common::chord_naming;
 pub use modular_dsp_common::chord_symbol;
 pub mod clamp;
