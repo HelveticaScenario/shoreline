@@ -214,6 +214,9 @@ describe('script execution environment', () => {
     });
 
     test('scheduling APIs are not exposed to patch scripts', () => {
+        expect(() =>
+            execPatch("(Array as any)['from' + 'Async']([1])"),
+        ).toThrow(/is not a function/);
         for (const call of ['performance.now()', 'process.exit(0)']) {
             expect(() => execPatch(call)).toThrow(/is not defined/);
         }
@@ -222,9 +225,7 @@ describe('script execution environment', () => {
             'setInterval(() => {}, 0)',
             'queueMicrotask(() => {})',
         ]) {
-            expect(() => execPatch(call)).toThrow(
-                /A patch runs once, start to finish/,
-            );
+            expect(() => execPatch(call)).toThrow(/Shoreline does not support/);
         }
     });
 });

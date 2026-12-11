@@ -11,11 +11,12 @@ import { errorsIn } from './errorsIn';
 describe('what a patch cannot hold at its top level', () => {
     const returns =
         '`return` only works inside a function. To skip tracks, comment them out.';
-    const runsOnce = 'A patch runs once, start to finish, so it cannot use';
-    const awaits = `${runsOnce} \`await\`.`;
-    const asyncs = `${runsOnce} \`async\`.`;
+    const unsupported = (name: string) =>
+        `Shoreline does not support \`${name}\`.`;
+    const awaits = unsupported('await');
+    const asyncs = unsupported('async');
     const later = (name: string) =>
-        `${runsOnce} \`${name}\`. To play something over time, use a pattern.`;
+        `${unsupported(name)} To play something over time, use a pattern.`;
     const imports = 'A patch cannot import from other files.';
     const exports = 'A patch cannot use `export`, except inside a namespace.';
 
@@ -40,10 +41,15 @@ describe('what a patch cannot hold at its top level', () => {
         ['const t = setInterval(f, 100)', 'setInterval', later('setInterval')],
         ['queueMicrotask(f)', 'queueMicrotask', later('queueMicrotask')],
         ['globalThis.setTimeout(f)', 'setTimeout', later('setTimeout')],
-        ['const p = Promise.resolve(1)', 'Promise', `${runsOnce} \`Promise\`.`],
-        ['new Promise(() => {})', 'Promise', `${runsOnce} \`Promise\`.`],
-        ['let p: Promise<number>', 'Promise', `${runsOnce} \`Promise\`.`],
-        ['type A = Awaited<number>', 'Awaited', `${runsOnce} \`Awaited\`.`],
+        [
+            'const p = Array.fromAsync([1])',
+            'fromAsync',
+            unsupported('Array.fromAsync'),
+        ],
+        ['const p = Promise.resolve(1)', 'Promise', unsupported('Promise')],
+        ['new Promise(() => {})', 'Promise', unsupported('Promise')],
+        ['let p: Promise<number>', 'Promise', unsupported('Promise')],
+        ['type A = Awaited<number>', 'Awaited', unsupported('Awaited')],
         [
             "import { x } from 'y'\nkick: $saw(x)",
             "import { x } from 'y'",
@@ -109,6 +115,7 @@ describe('what a patch cannot hold at its top level', () => {
         'function f() { return 1 }',
         'const o = { async() {}, setTimeout: 1, Promise: 2 }',
         'o.setTimeout(1)\no.Promise',
+        'Array.from([1])\nconst Array = { fromAsync: 1 }\nArray.fromAsync',
         'const setTimeout = (f: () => void) => f()\nsetTimeout(() => {})',
         'function f(Promise) { return Promise }',
         'function* g() { yield 1 }',

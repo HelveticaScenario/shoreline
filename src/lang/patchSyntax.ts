@@ -12,9 +12,10 @@ type PlacedError = SourceSpan & { message: string };
 
 const RETURN_MESSAGE =
     '`return` only works inside a function. To skip tracks, comment them out.';
-const RUNS_ONCE = 'A patch runs once, start to finish, so it cannot use';
-const AWAIT_MESSAGE = `${RUNS_ONCE} \`await\`.`;
-const ASYNC_MESSAGE = `${RUNS_ONCE} \`async\`.`;
+const unsupported = (name: string) => `Shoreline does not support \`${name}\`.`;
+const AWAIT_MESSAGE = unsupported('await');
+const ASYNC_MESSAGE = unsupported('async');
+const PLAY_OVER_TIME = 'To play something over time, use a pattern.';
 const IMPORT_MESSAGE = 'A patch cannot import from other files.';
 const IMPORT_META_MESSAGE = 'A patch cannot use `import.meta`.';
 const EXPORT_MESSAGE =
@@ -44,15 +45,24 @@ const DEFERRING_GLOBALS: ReadonlyMap<string, string> = new Map(
     ]
         .map((name): [string, string] => [
             name,
-            `${RUNS_ONCE} \`${name}\`. To play something over time, use a pattern.`,
+            `${unsupported(name)} ${PLAY_OVER_TIME}`,
         ])
         .concat(
             ['Awaited', 'Promise', 'PromiseLike'].map((name) => [
                 name,
-                `${RUNS_ONCE} \`${name}\`.`,
+                unsupported(name),
             ]),
         ),
 );
+
+/** Members of globals that wait for something, by the global that holds them. */
+const DEFERRING_MEMBERS: ReadonlyMap<
+    string,
+    ReadonlyMap<string, string>
+> = new Map([
+    ['Array', new Map([['fromAsync', unsupported('Array.fromAsync')]])],
+    ['globalThis', DEFERRING_GLOBALS],
+]);
 
 /** What holds a method, whose `async` is written before its function. */
 const METHOD_TYPES = new Set(['MethodDefinition', 'Property']);
@@ -150,24 +160,23 @@ export function deferredError(
         const from = parent && METHOD_TYPES.has(parent.type) ? parent : node;
         return keyword(from, 'async', ASYNC_MESSAGE, source);
     }
-    const global = isIdentifier(node)
+    const [name, names] = isIdentifier(node)
         ? scopes.meaningOf(node) !== null && scopes.resolve(node) === null
-            ? node
-            : null
+            ? [node, DEFERRING_GLOBALS]
+            : []
         : node.type === 'MemberExpression' &&
             !node.computed &&
             isIdentifier(node.object) &&
-            node.object.name === 'globalThis' &&
             scopes.resolve(node.object) === null &&
             isIdentifier(node.property)
-          ? node.property
-          : null;
-    const message = global && DEFERRING_GLOBALS.get(global.name);
+          ? [node.property, DEFERRING_MEMBERS.get(node.object.name)]
+          : [];
+    const message = name && names?.get(name.name);
     return message
         ? {
-              end: writtenNameEnd(source, global.start),
+              end: writtenNameEnd(source, name.start),
               message,
-              start: global.start,
+              start: name.start,
           }
         : null;
 }
