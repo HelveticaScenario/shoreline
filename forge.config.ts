@@ -350,6 +350,10 @@ const config: ForgeConfig = {
             // The release workflow creates the draft and publishes it once
             // every platform has uploaded.
             draft: true,
+            // A rerun replaces what an earlier run uploaded, so a release never
+            // mixes files from two builds (Squirrel's RELEASES names the hash
+            // of the .nupkg beside it) or keeps an upload that broke off.
+            force: true,
         }),
     ],
     plugins: [
