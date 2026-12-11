@@ -35,8 +35,8 @@ export function gridStepsAt(source: string, callStart: number): string | null {
 /**
  * The edit that writes `text` as the steps of the `$grid` call at
  * `callStart`, keeping the literal's quotes unless `text` needs a template.
- * A call with no steps gains a template literal. Steps that first take
- * several lines are indented under the call.
+ * A call with no steps gains a template literal. Steps on several lines
+ * are indented under the call.
  * Null when there is no such call or its steps aren't a literal.
  */
 export function gridStepsEdit(
@@ -53,7 +53,7 @@ export function gridStepsEdit(
     if (current === null) {
         return null;
     }
-    if (text.includes('\n') && !current.includes('\n')) {
+    if (text.includes('\n')) {
         text = indented(source, callStart, text);
     }
     if (!steps) {

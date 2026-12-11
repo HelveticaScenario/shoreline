@@ -229,28 +229,29 @@ export function writeGridText(text: GridText, steps: string): string {
 }
 
 /**
- * The `$grid` string `source` with its steps on lines of `perLine`, each
- * comma voice starting a line, its steps in columns, between `<` and `>*N`
- * on lines of their own, the whole opening and closing on a line of its own.
- * Steps already on several lines, or that fit on one, are kept as written.
+ * The `$grid` string `source` laid out as the grid writes it, whatever its
+ * layout: on one line when it is one voice of at most `perLine` steps,
+ * otherwise each comma voice starting a line of at most `perLine` steps in
+ * columns, between `<` and `>*N` on lines of their own, the whole opening and
+ * closing on a line of its own.
  */
 export function inLines(source: string, perLine: number): string {
     const text = readGridText(source);
-    if (!text || text.steps.includes('\n')) {
+    if (!text || source.trim() === '') {
         return source;
     }
-    const voices = splitVoices(text.steps).map(({ tokens }) => tokens);
-    if (voices.some((tokens) => tokens.length === 0)) {
-        return source;
+    const tail = text.tail.trim();
+    const voices = splitVoices(text.steps)
+        .map(({ tokens }) => tokens)
+        .filter((tokens, v, all) => tokens.length > 0 || all.length === 1);
+    if (voices.length === 1 && voices[0].length <= perLine) {
+        return `<${voices[0].join(' ')}${tail}`;
     }
     const lines = voices.map((tokens) =>
         Array.from({ length: Math.ceil(tokens.length / perLine) }, (_, l) =>
             tokens.slice(l * perLine, (l + 1) * perLine),
         ),
     );
-    if (lines.flat().length <= 1) {
-        return source;
-    }
     const widths = Array.from({ length: perLine }, (_, k) =>
         Math.max(0, ...lines.flat().map((line) => line[k]?.length ?? 0)),
     );
@@ -269,10 +270,7 @@ export function inLines(source: string, perLine: number): string {
             )
             .join('\n'),
     );
-    return writeGridText(
-        { ...text, head: '\n  <', tail: `  ${text.tail.trim()}\n` },
-        `\n${voiceLines.join(',\n')}\n`,
-    );
+    return `\n  <\n${voiceLines.join(',\n')}\n  ${tail}\n`;
 }
 
 /** The rest the string spells its rests with: `~` if it has more than `-`. */

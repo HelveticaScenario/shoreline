@@ -347,7 +347,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **Lights:** onset brightness follows velocity (varibright 6–11). The keyboard lights the held step's notes.
 
 - **Copy [C]:** hold C and tap a step to copy it, then tap each step that takes it, as written (notes, velocity, ratchet, chance, `<…>`). C + ▶ / ◀ copies the page shown onto the next or previous page and turns to it, lengthening the sequence to its last note.
-- **Written in lines:** the first time the grid writes a one-line string that spans more than a line, it lays it out a line per cycle (or per 16 steps, the largest even part of a longer cycle), each kit lane starting a line, steps in columns, in a template literal that opens and closes on lines of its own, `<` and `>*N` each on a line, indented under the call. A string already on several lines keeps its layout.
+- **Layout:** every write lays the string out afresh, whatever layout it was typed in. One voice that fits a line stays on one line (`'<c3 - e3 ->*16'`). Anything longer, and any kit with more than one lane, goes a line per cycle (or per 16 steps, the largest even part of a longer cycle), each kit lane starting a line, steps in columns, in a template literal that opens and closes on lines of its own, `<` and `>*N` each on a line, indented under the call. A run that reads back the same steps in another layout keeps the tab's memory (turned-off notes, dropped steps).
 
 ### 5.3 Kit mode step editor (TR / Launchpad drum sequencer)
 

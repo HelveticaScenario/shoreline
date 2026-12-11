@@ -214,9 +214,17 @@ describe('steps laid out in lines', () => {
         );
     });
 
-    test('a string on several lines, or that fits one, keeps its layout', () => {
+    test('one voice that fits a line is written on one line', () => {
         expect(inLines('<c3 - e3 ->*4', 4)).toBe('<c3 - e3 ->*4');
-        expect(inLines('<bd -\n, sd ->*4', 4)).toBe('<bd -\n, sd ->*4');
+        expect(inLines('\n  <\n    c3  -\n  e3 ->*4\n', 4)).toBe(
+            '<c3 - e3 ->*4',
+        );
+    });
+
+    test('a layout written by hand is laid out afresh', () => {
+        expect(inLines('<bd -\n, sd ->*4', 4)).toBe(
+            '\n  <\n    bd -,\n    sd -\n  >*4\n',
+        );
     });
 });
 

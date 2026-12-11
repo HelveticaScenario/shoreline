@@ -360,7 +360,9 @@ describe('the grid session', () => {
             type: 'param',
             value: 4,
         });
-        expect(heard()).toBe('<bd - - -,\nsd sd*4 - ->*4');
+        expect(heard()).toBe(
+            '\n  <\n    bd -    - -,\n    sd sd*4 - -\n  >*4\n',
+        );
     });
 
     test('a loops gesture makes a step play steps in turn, and plain again', () => {

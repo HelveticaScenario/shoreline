@@ -129,14 +129,7 @@ export class GridSession {
         if (text === before) {
             return;
         }
-        // A string written on one line is laid out afresh, whatever lines the
-        // edit gave it; one the player laid out keeps its lines.
-        const lines = before.includes('\n')
-            ? text
-            : inLines(
-                  text.replace(/\s*\n\s*/g, ' '),
-                  stepsPerLine(tab.steps.stepsPerCycle),
-              );
+        const lines = inLines(text, stepsPerLine(tab.steps.stepsPerCycle));
         if (lines !== text) {
             tab.steps = stepsFor(tab.mode, lines, tailsOf(tab.steps));
             text = lines;
@@ -208,7 +201,9 @@ export class GridSession {
             if (!old || old.mode !== read.mode) {
                 return read;
             }
-            const same = old.steps.text === read.steps.text;
+            // The editor indents what the grid writes, so only the steps, not
+            // their layout, tell a hand edit apart.
+            const same = squashed(old.steps.text) === squashed(read.steps.text);
             return {
                 ...read,
                 note: old.note,
@@ -522,4 +517,9 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
 /** Each lane's dropped steps, as `stepsFor` takes them. */
 function tailsOf(steps: NoteSteps | KitSteps): string[][] {
     return steps instanceof KitSteps ? steps.tails : [steps.tail];
+}
+
+/** `text` with each run of whitespace one space. */
+function squashed(text: string): string {
+    return text.replace(/\s+/g, ' ').trim();
 }

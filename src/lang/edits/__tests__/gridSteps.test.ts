@@ -49,6 +49,11 @@ describe('a $grid’s steps', () => {
             '\n  <\n    bd -,\n    sd -\n  >*16\n',
             "  const d = $grid(`\n    <\n      bd -,\n      sd -\n    >*16\n  `, { mode: 'kit' })",
         ],
+        [
+            '  a: $sine(|$grid(`\n    <\n      bd -,\n      sd -\n    >*16\n  `))',
+            '\n  <\n    bd sd,\n    sd -\n  >*16\n',
+            '  a: $sine($grid(`\n    <\n      bd sd,\n      sd -\n    >*16\n  `))',
+        ],
         ['a: $sine(|$grid())', '<c3 ->*16', 'a: $sine($grid(`<c3 ->*16`))'],
         [
             "const d = |$grid('', { mode: 'kit' })",
