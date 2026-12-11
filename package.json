@@ -17,7 +17,6 @@
         "start:alloc": "pnpm build-native-alloc && pnpm build-syphon-bridge && concurrently --kill-others --handle-input --default-input-target app -n app,rust -c blue,yellow 'node scripts/start-dev.mjs' 'pnpm watch-native-alloc'",
         "package": "pnpm build-native-release && pnpm build-syphon-bridge --require && electron-forge package",
         "make": "pnpm build-native-release && pnpm build-syphon-bridge --require --universal && electron-forge make",
-        "forge-publish": "pnpm build-native-release && pnpm build-syphon-bridge --require --universal && electron-forge release",
         "build-syphon-bridge": "node scripts/build-syphon-bridge.mjs",
         "test": "pnpm test:unit",
         "test:unit": "vitest run",
