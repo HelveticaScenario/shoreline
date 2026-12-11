@@ -22,6 +22,9 @@ jobs:
         outputs:
             release: ${{ steps.draft.outputs.release }}
             version: ${{ steps.draft.outputs.version }}
+            # The commit the draft targets, which every platform builds so the
+            # release's assets all come from its tag. Empty outside a release.
+            sha: ${{ steps.draft.outputs.sha }}
         steps:
             - name: Checkout code
               uses: actions/checkout@v7
@@ -44,12 +47,21 @@ jobs:
                       echo "release=false" >> "$GITHUB_OUTPUT"
                       ;;
                     true)
+                      # A draft left by an earlier run keeps the commit it was
+                      # created at, whatever has landed on master since.
+                      TARGET=$(gh release view "v$VERSION" --json targetCommitish --jq .targetCommitish)
+                      if ! [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]; then
+                        echo "::error::Draft v$VERSION targets '$TARGET', not a commit SHA. Delete the draft so the next run recreates it at a commit."
+                        exit 1
+                      fi
+                      echo "sha=$TARGET" >> "$GITHUB_OUTPUT"
                       echo "release=true" >> "$GITHUB_OUTPUT"
                       ;;
                     missing)
                       tail -n +2 "$NOTES" > "$RUNNER_TEMP/notes.md"
                       gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
                         --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+                      echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
                       echo "release=true" >> "$GITHUB_OUTPUT"
                       ;;
                   esac
@@ -68,9 +80,11 @@ jobs:
                 os: [macos-latest, macos-15-intel, ubuntu-latest, windows-latest]
 
         steps:
+            # Empty outside a release, which checks out the run's own commit.
             - name: Checkout code
               uses: actions/checkout@v7
               with:
+                  ref: ${{ needs.draft.outputs.sha }}
                   submodules: recursive
                   lfs: true
 
@@ -172,15 +186,15 @@ jobs:
             - name: Run tests
               run: pnpm test
 
-            - name: Publish to draft release
+            # Notarization runs while packaging, whenever the APPLE_* variables
+            # are set (forge.config.ts), so only a release build gets them.
+            - name: Build distributables
               if: needs.draft.outputs.release == 'true'
-              run: pnpm forge-publish
+              run: pnpm make
               env:
                   NODE_OPTIONS: '--max-old-space-size=6144'
                   NO_COLOR: 1
                   CARGO_TERM_COLOR: never
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  # macOS signing and notarization
                   APPLE_ID: ${{ secrets.APPLE_ID }}
                   APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
                   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -195,10 +209,11 @@ jobs:
                   NO_COLOR: 1
                   CARGO_TERM_COLOR: never
 
-            # The publish job needs this one, so a package that fails its test
-            # stays a draft. Runners have no audio output, which the app needs to
-            # start: macOS and Linux get a virtual one, and Windows, which has
-            # none to install, checks the files alone.
+            # Nothing reaches the draft until its package passes these, and the
+            # publish job needs this one, so a failing package stays a draft.
+            # Runners have no audio output, which the app needs to start: macOS
+            # and Linux get a virtual one, and Windows, which has none to
+            # install, checks the files alone.
             - name: Test packaged app (macOS)
               if: runner.os == 'macOS'
               run: |
@@ -218,6 +233,15 @@ jobs:
             - name: Test packaged app (Windows)
               if: runner.os == 'Windows'
               run: node scripts/test-packaged.mjs --no-launch
+
+            # Uploads the distributables `make` built and the tests above
+            # passed, replacing any of the same name an earlier run left.
+            - name: Upload to draft release
+              if: needs.draft.outputs.release == 'true'
+              run: pnpm exec electron-forge release --from-make
+              env:
+                  NO_COLOR: 1
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
             # macOS-specific: Cleanup keychain
             - name: Cleanup Keychain

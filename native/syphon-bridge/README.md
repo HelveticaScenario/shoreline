@@ -54,15 +54,15 @@ pnpm build-syphon-bridge          # from the repo root
 This builds Syphon.framework (cached per-arch after the first run), compiles the
 helper, and stages `dist/MacOS/shoreline-syphon` + `dist/Frameworks/Syphon.framework`
 mirroring the packaged bundle layout. It also runs automatically as part of
-`pnpm start` (soft, host-arch), `pnpm package`, `pnpm make`, and `pnpm forge-publish`.
+`pnpm start` (soft, host-arch), `pnpm package`, and `pnpm make`.
 
 Flags:
 
 - `--universal` (or `UNIVERSAL=1`) builds a universal (arm64 + x86_64) helper for
   distribution; the default is the host arch for fast dev iteration. `pnpm make`
-  and `pnpm forge-publish` pass it automatically.
+  passes it automatically.
 - `--require` turns a missing Metal Toolchain into a hard error instead of a soft
-  skip (passed by `pnpm package`/`make`/`forge-publish` so a release never
+  skip (passed by `pnpm package`/`make` so a release never
   silently ships without the helper).
 - `SYPHON_SKIP=1` opts out of building/staging the helper entirely for a build.
 
