@@ -138,7 +138,7 @@
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-markdown": "^10.1.0",
-        "tinykeys": "^3.0.0",
+        "tinykeys": "^4.0.1",
         "typescript-7": "npm:typescript@7.1.0-beta",
         "vscode": "npm:@codingame/monaco-vscode-extension-api@37.6.1",
         "vscode-languageclient": "~10.1.2",
