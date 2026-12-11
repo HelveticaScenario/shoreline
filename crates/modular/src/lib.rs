@@ -1181,13 +1181,9 @@ impl Synthesizer {
         self.wav_cache.entries.keys().cloned().collect()
     }
 
-    /// Edit one module's params without a patch update: `ops` is a list of
-    /// `{ op: 'set' | 'insert' | 'remove', path, value }` operations (see
-    /// `ParamOp`). An edit can never add or retarget a cable, but removing a
-    /// list item or object key can drop one. The module is rebuilt on the main
-    /// thread from the params of each patch the edit reaches, with `ops`
-    /// applied, and swapped in on the audio thread, keeping the old module's
-    /// running state.
+    /// Change one module's params without a patch update, keeping its running
+    /// state. Each op is `{ op: 'set' | 'insert' | 'remove', path, value }`.
+    /// An edit cannot connect a cable, but removing an item can drop one.
     #[napi]
     pub fn set_module_param(
         &self,
