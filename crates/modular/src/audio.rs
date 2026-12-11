@@ -1483,6 +1483,9 @@ pub(crate) struct AudioState {
     /// Each built patch not yet superseded, so a module rebuilt on its own
     /// settles as the patch it lands in did and keeps that patch's wiring.
     patch_settlements: Mutex<Vec<SettledPatch>>,
+    /// The edits no patch update reflects yet, by their module's id in the
+    /// first of `patch_settlements`. Locked after it.
+    param_edits: Mutex<crate::param_edits::ParamEdits>,
     /// The last successfully built editor-state JSON, served when a poll loses
     /// the `module_states` try_lock race with the audio thread — so contention
     /// reads as an unchanged poll, never as "all modules removed". Shared via
@@ -1565,6 +1568,7 @@ impl AudioState {
             module_states: Arc::new(Mutex::new(HashMap::new())),
             module_state_meta: Mutex::new(ModuleStateMetaCache::default()),
             patch_settlements: Mutex::new(Vec::new()),
+            param_edits: Mutex::default(),
             module_states_snapshot: Mutex::new(Arc::new(HashMap::new())),
             midi_manager,
             transport_meter: Arc::new(TransportMeter::default()),
@@ -1579,14 +1583,19 @@ impl AudioState {
     /// one a module rebuilt now lands in, if any. The command queue delivers
     /// a rebuilt module after every update sent before it, so it lands in the
     /// newest update that applies at once, or else in the last applied one;
-    /// one waiting for a bar or beat has not taken over yet.
+    /// one waiting for a bar or beat has not taken over yet. Stored edits
+    /// follow each patch that takes over to its ids.
     fn prune_settlements(&self, patches: &mut Vec<SettledPatch>) -> bool {
         let applied = self.transport_meter.read_applied_update_id();
         let lands_in = patches
             .iter()
             .rposition(|patch| patch.immediate || patch.update_id <= applied);
-        if let Some(lands_in) = lands_in {
-            patches.drain(..lands_in);
+        if let Some(lands_in) = lands_in.filter(|&lands_in| lands_in > 0) {
+            let mut edits = self.param_edits.lock();
+            for patch in patches.drain(..lands_in).skip(1) {
+                edits.follow(&patch.remaps);
+            }
+            edits.follow(&patches[0].remaps);
         }
         lands_in.is_some()
     }
@@ -1672,6 +1681,30 @@ impl AudioState {
                 Some((id.clone(), params.clone()))
             })
             .collect()
+    }
+
+    /// Stamp a patch update the user asks for now.
+    pub(crate) fn begin_patch_update(&self) -> u64 {
+        self.param_edits.lock().begin_update()
+    }
+
+    /// Keep an edit made to module `id` of the patch a module rebuilt now
+    /// lands in, for patch updates stamped before it.
+    pub(crate) fn record_param_edit(
+        &self,
+        id: String,
+        module_type: String,
+        ops: Vec<crate::param_edits::ParamOp>,
+    ) {
+        self.param_edits.lock().record(id, module_type, ops);
+    }
+
+    /// Replay over `graph`, whose remaps start from the patch playing now,
+    /// the edits stamped after `stamp`.
+    pub(crate) fn apply_param_edits(&self, graph: &mut PatchGraph, stamp: u64) {
+        let mut patches = self.patch_settlements.lock();
+        self.prune_settlements(&mut patches);
+        self.param_edits.lock().apply_newer(graph, stamp);
     }
 
     /// True if the audio callback has caught a panic and is now emitting silence.
@@ -6858,6 +6891,74 @@ mod tests {
         };
         assert_eq!(targets("a"), [("a".to_string(), 1), ("c".to_string(), 2)]);
         assert_eq!(targets("b"), [("b".to_string(), 1), ("b".to_string(), 2)]);
+    }
+
+    #[test]
+    fn a_stored_edit_follows_a_queued_patch_that_renames_its_module_once_it_plays() {
+        let state = create_test_audio_state();
+        let signal = |id: &str, value: f64| {
+            module_spec(
+                id,
+                "$signal",
+                serde_json::json!({ "min": 0, "max": 5, "value": value }),
+            )
+        };
+        let graph = |modules, remaps| PatchGraph {
+            modules,
+            module_id_remaps: Some(remaps),
+            scopes: vec![],
+            vu_meters: vec![],
+        };
+        let submit = |graph, update_id, trigger| {
+            let errors = state.handle_set_patch(PatchSubmission {
+                graph,
+                sample_rate: 44_100.0,
+                trigger,
+                update_id,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+                reset_clock: false,
+            });
+            assert!(errors.is_empty());
+        };
+        submit(
+            graph(vec![signal("a", 1.0), signal("b", 1.0)], vec![]),
+            1,
+            QueuedTrigger::Immediate,
+        );
+        // Renames `a` to `c` and gives `a` to what was `b`.
+        submit(
+            graph(
+                vec![signal("a", 1.0), signal("c", 1.0)],
+                vec![
+                    ModuleIdRemap {
+                        from: "a".into(),
+                        to: "c".into(),
+                    },
+                    ModuleIdRemap {
+                        from: "b".into(),
+                        to: "a".into(),
+                    },
+                ],
+            ),
+            2,
+            QueuedTrigger::NextBar,
+        );
+        // A run compiling from here, edited before the queued patch plays.
+        let stamp = state.begin_patch_update();
+        let ops = crate::param_edits::ParamOp::parse_edit(serde_json::json!([
+            { "op": "set", "path": ["value"], "value": 3.0 },
+        ]))
+        .unwrap();
+        state.rebuild_module("a", "$signal", &ops, 44_100.0).unwrap();
+        state.record_param_edit("a".into(), "$signal".into(), ops);
+        state.transport_meter.write_applied_update_id(2);
+
+        let mut run = graph(vec![signal("a", 1.0), signal("c", 1.0)], vec![]);
+        state.apply_param_edits(&mut run, stamp);
+        let values: Vec<_> = run.modules.iter().map(|m| &m.params["value"]).collect();
+        assert_eq!(values, [&serde_json::json!(1.0), &serde_json::json!(3.0)]);
     }
 
     #[test]

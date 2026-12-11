@@ -13,7 +13,7 @@ import {
     type LiteralWrite,
 } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
-import { paramOps } from '../../shared/paramOps';
+import { applyParamOps, paramOps } from '../../shared/paramOps';
 import type { SetModuleParam } from '../electronAPI';
 import type { ChangePhase } from './gestures';
 import type { PanelDef } from './panelSetup';
@@ -160,10 +160,10 @@ export class PanelWriter<
     private sendEngine(ctx: PanelContext<P>, panel: P): void {
         const { moduleType } = this.kind;
         const ops = paramOps(panel.engineParams, panel.params);
-        panel.engineParams = structuredClone(panel.params);
         if (ops.length === 0) {
             return;
         }
+        panel.engineParams = applyParamOps(panel.engineParams, ops) as object;
         ctx.setModuleParam(panel.def.moduleId, moduleType, ops).catch((err) => {
             console.error(`${moduleType} panel update failed:`, err);
         });

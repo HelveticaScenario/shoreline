@@ -74,8 +74,8 @@ function listOps(
     path: ParamPath,
 ): ParamOp[] {
     if (before.length === after.length) {
-        return after.flatMap((item, i) =>
-            paramOps(before[i], item, [...path, i]),
+        return after.flatMap((item, j) =>
+            paramOps(before[j], item, [...path, j]),
         );
     }
     const i = firstDifference(before, after);
@@ -92,7 +92,22 @@ function listOps(
     ) {
         return [{ op: 'remove', path: [...path, i] }];
     }
-    return replaced(after, path);
+    if (path.length > 0 && !hasReference(after)) {
+        return replaced(after, path);
+    }
+    // Item by item, then the tail: added items up to the first that would
+    // carry a cable, or dropped items from the end.
+    const shared = Math.min(before.length, after.length);
+    const ops = after
+        .slice(0, shared)
+        .flatMap((item, j) => paramOps(before[j], item, [...path, j]));
+    for (let j = shared; j < after.length && !hasReference(after[j]); j++) {
+        ops.push({ op: 'insert', path: [...path, j], value: after[j] });
+    }
+    for (let j = before.length - 1; j >= shared; j--) {
+        ops.push({ op: 'remove', path: [...path, j] });
+    }
+    return ops;
 }
 
 function replaced(after: Json, path: ParamPath): ParamOp[] {
@@ -103,9 +118,9 @@ function replaced(after: Json, path: ParamPath): ParamOp[] {
 
 /**
  * The edit that turns params `before` into `after`: a `set` of each value
- * that changed, and an `insert` or `remove` where a list grew or shrank by
- * one item. Module references never change, so a change that would carry
- * one is left out.
+ * that changed, and an `insert` or `remove` of each item a list gained or
+ * lost. Module references never change, so a change that would carry one is
+ * left out, and `applyParamOps` gives what the edit leaves.
  */
 export function paramOps(
     before: Json,
@@ -130,4 +145,33 @@ export function paramOps(
         ];
     }
     return replaced(after, path);
+}
+
+/** `params` with `ops` applied as the engine applies them, skipping any op with no place in them. */
+export function applyParamOps(params: Json, ops: readonly ParamOp[]): Json {
+    const root = structuredClone(params);
+    for (const op of ops) {
+        const parent = op.path
+            .slice(0, -1)
+            .reduce(
+                (value, key) =>
+                    value == null
+                        ? undefined
+                        : (value as Record<string | number, Json>)[key],
+                root,
+            );
+        const key = op.path.at(-1);
+        if (Array.isArray(parent) && typeof key === 'number') {
+            if (op.op === 'set' && key < parent.length) parent[key] = op.value;
+            if (op.op === 'insert' && key <= parent.length) {
+                parent.splice(key, 0, op.value);
+            }
+            if (op.op === 'remove' && key < parent.length)
+                parent.splice(key, 1);
+        } else if (isObject(parent) && typeof key === 'string') {
+            if (op.op === 'set') parent[key] = op.value;
+            if (op.op === 'remove') delete parent[key];
+        }
+    }
+    return root;
 }

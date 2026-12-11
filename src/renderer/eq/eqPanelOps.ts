@@ -81,16 +81,16 @@ function quantizeChange(
 }
 
 /**
- * Apply a quantized change to section `index` of list `list`: into the
+ * Apply a quantized change to section `index` of the panel's lane: into the
  * engine params for a plain change, into the ghost for a code-only one.
  */
 function applyChange(
     panel: PanelRuntime,
-    list: number,
     index: number,
     q: EqSectionChange,
     codeOnly: boolean,
 ): void {
+    const list = panel.lane;
     const raw = sectionLists(panel.params)[list]?.[index];
     if (!raw) {
         return;
@@ -156,7 +156,7 @@ export function changeSection(
     const view = decodeSection(raw);
     const q = quantizeChange(view, change);
     if (hasKeys(q)) {
-        applyChange(panel, panel.lane, index, q, codeOnly);
+        applyChange(panel, index, q, codeOnly);
     }
     if (editable(ctx, panel)) {
         queueCode(

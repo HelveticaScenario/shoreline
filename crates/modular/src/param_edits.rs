@@ -154,6 +154,8 @@ impl ParamEdits {
         self.stamp
     }
 
+    /// Keep `ops`, made to module `module_id` of the patch a module rebuilt
+    /// now lands in, until a patch update reflects them.
     pub(crate) fn record(&mut self, module_id: String, module_type: String, ops: Vec<ParamOp>) {
         self.stamp += 1;
         let edits = self.edits.entry(module_id).or_insert_with(|| ModuleEdits {
@@ -165,49 +167,56 @@ impl ParamEdits {
             edits.ops.clear();
         }
         for op in ops {
-            // A drag sets one path over and over; only its newest value counts.
-            if let (ParamOp::Set { path, .. }, Some((_, ParamOp::Set { path: last, .. }))) =
-                (&op, edits.ops.last())
-                && path == last
-            {
-                edits.ops.pop();
+            // A drag sets the same paths over and over; only the newest value
+            // of each counts, as long as no list has shifted since.
+            if let ParamOp::Set { path, .. } = &op {
+                let since_shift = edits
+                    .ops
+                    .iter()
+                    .rposition(|(_, op)| !matches!(op, ParamOp::Set { .. }))
+                    .map_or(0, |shift| shift + 1);
+                if let Some(earlier) = edits.ops[since_shift..]
+                    .iter()
+                    .position(|(_, earlier)| earlier.path() == path.as_slice())
+                {
+                    edits.ops.remove(since_shift + earlier);
+                }
             }
             edits.ops.push((self.stamp, op));
         }
     }
 
+    /// Follow the patch that takes over from the one the edits' ids are in:
+    /// `remaps` are its renames.
+    pub(crate) fn follow(&mut self, remaps: &[ModuleIdRemap]) {
+        if remaps.is_empty() {
+            return;
+        }
+        self.edits = std::mem::take(&mut self.edits)
+            .into_iter()
+            .filter_map(|(id, edits)| Some((successor(remaps, &id)?.to_owned(), edits)))
+            .collect();
+    }
+
     /// Replay over each module of `graph` the edits stamped after `stamp`,
-    /// then forget the edits `graph` already reflects. A module a remap
-    /// renames takes the edits of the module it was; edits only land in a
-    /// module of the same type. `None` means the patch reflects every edit.
-    pub(crate) fn apply_newer(&mut self, graph: &mut PatchGraph, stamp: Option<u64>) {
-        let stamp = stamp.unwrap_or(self.stamp);
+    /// then forget the edits `graph` already reflects. An edit follows its
+    /// module through `graph`'s remaps and only lands in a module of the
+    /// same type.
+    pub(crate) fn apply_newer(&mut self, graph: &mut PatchGraph, stamp: u64) {
         self.edits.retain(|_, edits| {
             edits.ops.retain(|(op_stamp, _)| *op_stamp > stamp);
             !edits.ops.is_empty()
         });
-        if self.edits.is_empty() {
-            return;
-        }
         let remaps = graph.module_id_remaps.as_deref().unwrap_or_default();
-        for module in &mut graph.modules {
-            if let Some(edits) = predecessor(remaps, &module.id).and_then(|id| self.edits.get(id))
+        for (id, edits) in &self.edits {
+            if let Some(id) = successor(remaps, id)
+                && let Some(module) = graph.modules.iter_mut().find(|m| m.id == id)
                 && edits.module_type == module.module_type
                 && let Some(edited) = applied(&module.params, edits.ops.iter().map(|(_, op)| op))
             {
                 module.params = edited;
             }
         }
-    }
-}
-
-/// The id `id` had before `remaps`, or `None` when `id` names a module that
-/// replaced one renamed away.
-pub(crate) fn predecessor<'a>(remaps: &'a [ModuleIdRemap], id: &'a str) -> Option<&'a str> {
-    match remaps.iter().find(|remap| remap.to == id) {
-        Some(remap) => Some(&remap.from),
-        None if remaps.iter().any(|remap| remap.from == id) => None,
-        None => Some(id),
     }
 }
 
@@ -355,7 +364,7 @@ pub(crate) mod tests {
             ],
             vec![],
         );
-        edits.apply_newer(&mut patch, Some(stamp));
+        edits.apply_newer(&mut patch, stamp);
         assert_eq!(
             params(&patch),
             [&json!({ "value": 0.7, "max": 5 }), &json!({ "value": 0.3 })]
@@ -380,7 +389,7 @@ pub(crate) mod tests {
             )],
             vec![],
         );
-        edits.apply_newer(&mut patch, Some(stamp));
+        edits.apply_newer(&mut patch, stamp);
         assert_eq!(
             params(&patch),
             [&json!({ "sections": [[{ "gain": 0.8 }, { "gain": 3.0 }]] })]
@@ -396,21 +405,8 @@ pub(crate) mod tests {
             vec![module("s", "$signal", json!({ "value": 0.2 }))],
             vec![],
         );
-        edits.apply_newer(&mut patch, Some(stamp));
-        edits.apply_newer(&mut patch, Some(0));
-        assert_eq!(params(&patch), [&json!({ "value": 0.2 })]);
-    }
-
-    #[test]
-    fn a_patch_without_a_stamp_reflects_every_edit() {
-        let mut edits = ParamEdits::default();
-        edits.record("s".into(), "$signal".into(), set_value(0.7));
-        let mut patch = graph(
-            vec![module("s", "$signal", json!({ "value": 0.2 }))],
-            vec![],
-        );
-        edits.apply_newer(&mut patch, None);
-        edits.apply_newer(&mut patch, Some(0));
+        edits.apply_newer(&mut patch, stamp);
+        edits.apply_newer(&mut patch, 0);
         assert_eq!(params(&patch), [&json!({ "value": 0.2 })]);
     }
 
@@ -429,8 +425,49 @@ pub(crate) mod tests {
         );
         assert_eq!(edits.edits["m"].ops.len(), 2);
         let mut patch = graph(vec![module("m", "$eq", json!({ "list": [0.0] }))], vec![]);
-        edits.apply_newer(&mut patch, Some(stamp));
+        edits.apply_newer(&mut patch, stamp);
         assert_eq!(params(&patch), [&json!({ "list": [9.0, 2.0] })]);
+    }
+
+    #[test]
+    fn a_drag_of_several_paths_keeps_only_each_newest_value() {
+        let mut edits = ParamEdits::default();
+        let point = |freq: f64, gain: f64| {
+            ops(json!([
+                { "op": "set", "path": ["freq"], "value": freq },
+                { "op": "set", "path": ["gain"], "value": gain },
+            ]))
+        };
+        for frame in 0..100 {
+            edits.record("m".into(), "$eq".into(), point(frame.into(), 1.0));
+        }
+        assert_eq!(edits.edits["m"].ops.len(), 2);
+        let stamp = 0;
+        let mut patch = graph(vec![module("m", "$eq", json!({ "freq": 0.0, "gain": 0.0 }))], vec![]);
+        edits.apply_newer(&mut patch, stamp);
+        assert_eq!(params(&patch), [&json!({ "freq": 99.0, "gain": 1.0 })]);
+    }
+
+    #[test]
+    fn edits_follow_the_patch_that_takes_over() {
+        let mut edits = ParamEdits::default();
+        let stamp = edits.begin_update();
+        edits.record("a".into(), "$signal".into(), set_value(0.7));
+        edits.record("b".into(), "$signal".into(), set_value(0.9));
+        // A queued patch renamed `a` to `c` and gave `a` to what was `b`.
+        edits.follow(&[remap("a", "c"), remap("b", "a")]);
+        let mut patch = graph(
+            vec![
+                module("a", "$signal", json!({ "value": 0.2 })),
+                module("c", "$signal", json!({ "value": 0.3 })),
+            ],
+            vec![],
+        );
+        edits.apply_newer(&mut patch, stamp);
+        assert_eq!(
+            params(&patch),
+            [&json!({ "value": 0.9 }), &json!({ "value": 0.7 })]
+        );
     }
 
     #[test]
@@ -446,7 +483,7 @@ pub(crate) mod tests {
             ],
             vec![remap("a", "c"), remap("b", "d")],
         );
-        edits.apply_newer(&mut patch, Some(stamp));
+        edits.apply_newer(&mut patch, stamp);
         assert_eq!(
             params(&patch),
             [&json!({ "value": 0.2 }), &json!({ "value": 0.7 })]
@@ -462,18 +499,15 @@ pub(crate) mod tests {
             vec![module("s", "_smoothControl", json!({ "value": 0.2 }))],
             vec![],
         );
-        edits.apply_newer(&mut patch, Some(stamp));
+        edits.apply_newer(&mut patch, stamp);
         assert_eq!(params(&patch), [&json!({ "value": 0.2 })]);
     }
 
     #[test]
-    fn remaps_resolve_both_ways() {
+    fn a_remap_resolves_a_module_s_new_id() {
         let remaps = [remap("a", "c"), remap("b", "a")];
         assert_eq!(successor(&remaps, "a"), Some("c"));
         assert_eq!(successor(&remaps, "c"), None);
         assert_eq!(successor(&remaps, "x"), Some("x"));
-        assert_eq!(predecessor(&remaps, "c"), Some("a"));
-        assert_eq!(predecessor(&remaps, "b"), None);
-        assert_eq!(predecessor(&remaps, "x"), Some("x"));
     }
 }

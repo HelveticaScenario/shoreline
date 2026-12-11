@@ -45,6 +45,8 @@ export abstract class InlinePanelHost<
     protected readonly panels = new Map<string, P>();
     /** The setup a commit is fetching the engine's params for. */
     private committing: PanelSetup<P> | null = null;
+    /** Counts every edit sent, so a commit can tell its read missed one. */
+    private editsSent = 0;
     private editorSubs: { dispose(): void }[] = [];
     private readonly livePoller: LivePoller;
     editor: editor.IStandaloneCodeEditor | null = null;
@@ -72,7 +74,10 @@ export abstract class InlinePanelHost<
     protected abstract newPanel(def: P['def']): P;
 
     get setModuleParam(): SetModuleParam {
-        return this.hostDeps.setModuleParam;
+        return (...args) => {
+            this.editsSent++;
+            return this.hostDeps.setModuleParam(...args);
+        };
     }
 
     /** Formatting for inserted code (the user's Prettier options). */
@@ -152,17 +157,26 @@ export abstract class InlinePanelHost<
             params: P['params'],
         ) => void,
     ): Promise<void> {
-        // Sent before the read, so the engine's answer includes them.
-        this.settlePanels();
         this.committing = setup;
-        const engineParams = await this.hostDeps
-            .getModuleParams(setup.defs.map((def) => def.moduleId))
-            .catch(() => ({}) as Record<string, object>);
-        if (this.committing !== setup) {
-            return;
+        this.settlePanels();
+        let engineParams: Record<string, object>;
+        // The engine answers after every edit sent before the read, so read
+        // again until none was sent while waiting.
+        for (;;) {
+            const sent = this.editsSent;
+            engineParams = await this.hostDeps
+                .getModuleParams(setup.defs.map((def) => def.moduleId))
+                .catch(() => ({}) as Record<string, object>);
+            if (this.committing !== setup) {
+                disposeAnchors(setup);
+                return;
+            }
+            this.settlePanels();
+            if (this.editsSent === sent) {
+                break;
+            }
         }
         this.committing = null;
-        this.settlePanels();
         if (this.setup && this.setup !== setup) {
             disposeAnchors(this.setup);
         }

@@ -73,10 +73,9 @@ export declare class Synthesizer {
   beginPatchUpdate(): number
   /**
    * `stamp` is the update's `begin_patch_update` stamp: each module edited
-   * after it takes the edit's values over the patch's own. Left out, the
-   * patch is taken to reflect every edit.
+   * after it takes the edit's values over the patch's own.
    */
-  updatePatch(patch: PatchGraph, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, stamp?: number | undefined | null): PatchUpdateResult
+  updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number): PatchUpdateResult
   /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.

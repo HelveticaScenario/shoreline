@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editedValue, paramOps, setValue } from './paramOps';
+import { applyParamOps, editedValue, paramOps, setValue } from './paramOps';
 
 const cable = (module: string) => ({
     lane: 0,
@@ -69,6 +69,45 @@ describe('paramOps', () => {
         ]);
     });
 
+    it('edits a list holding cables item by item, dropping items from the end', () => {
+        const lfo = [cable('lfo'), 1];
+        expect(paramOps({ list: [lfo, 1, 2] }, { list: [lfo, 4] })).toEqual([
+            { op: 'set', path: ['list', 1], value: 4 },
+            { op: 'remove', path: ['list', 2] },
+        ]);
+    });
+
+    it('keeps the cables of a list several items grew by, sending what it can', () => {
+        const before = {
+            keyframes: [
+                [cable('lfo'), 0.25],
+                [1, 0.75],
+            ],
+        };
+        const after = {
+            keyframes: [
+                [cable('lfo'), 0.25],
+                [2, 0.4],
+                [3, 0.5],
+                [cable('env'), 0.6],
+                [1, 0.75],
+            ],
+        };
+        const ops = paramOps(before, after);
+        expect(ops).toEqual([
+            { op: 'set', path: ['keyframes', 1, 0], value: 2 },
+            { op: 'set', path: ['keyframes', 1, 1], value: 0.4 },
+            { op: 'insert', path: ['keyframes', 2], value: [3, 0.5] },
+        ]);
+        expect(applyParamOps(before, ops)).toEqual({
+            keyframes: [
+                [cable('lfo'), 0.25],
+                [2, 0.4],
+                [3, 0.5],
+            ],
+        });
+    });
+
     it('removes a key the params dropped and sets one they gained', () => {
         expect(paramOps({ a: 1, b: 2 }, { a: 1, c: 3 })).toEqual([
             { op: 'set', path: ['c'], value: 3 },
@@ -83,5 +122,21 @@ describe('paramOps', () => {
         expect(
             paramOps({ list: [1] }, { list: [1, { freq: cable('lfo') }] }),
         ).toEqual([]);
+    });
+});
+
+describe('applyParamOps', () => {
+    it('applies each op that has a place in the params', () => {
+        const params = { a: 1, list: [1, 2] };
+        expect(
+            applyParamOps(params, [
+                { op: 'set', path: ['a'], value: 2 },
+                { op: 'insert', path: ['list', 0], value: 0 },
+                { op: 'remove', path: ['list', 2] },
+                { op: 'set', path: ['list', 5], value: 9 },
+                { op: 'set', path: ['missing', 'x'], value: 9 },
+            ]),
+        ).toEqual({ a: 2, list: [0, 1] });
+        expect(params).toEqual({ a: 1, list: [1, 2] });
     });
 });

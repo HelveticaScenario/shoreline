@@ -808,7 +808,6 @@ pub struct Synthesizer {
     default_poll_host: Option<(String, cpal::Host)>,
     fallback_warning: Option<String>,
     next_update_id: u64,
-    param_edits: param_edits::ParamEdits,
     wav_cache: WavCache,
     drawing_cache: drawing_cache::DrawingCache,
 }
@@ -870,7 +869,6 @@ impl Synthesizer {
             default_poll_host: None,
             fallback_warning,
             next_update_id: 0,
-            param_edits: param_edits::ParamEdits::default(),
             wav_cache: WavCache::new(PathBuf::new()),
             drawing_cache: drawing_cache::DrawingCache::default(),
         })
@@ -1015,25 +1013,23 @@ impl Synthesizer {
     /// and pass it to `update_patch`.
     #[napi]
     pub fn begin_patch_update(&mut self) -> f64 {
-        self.param_edits.begin_update() as f64
+        self.state.begin_patch_update() as f64
     }
 
     /// `stamp` is the update's `begin_patch_update` stamp: each module edited
-    /// after it takes the edit's values over the patch's own. Left out, the
-    /// patch is taken to reflect every edit.
+    /// after it takes the edit's values over the patch's own.
     #[napi]
     pub fn update_patch(
         &mut self,
         mut patch: PatchGraph,
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
-        stamp: Option<f64>,
+        stamp: f64,
     ) -> PatchUpdateResult {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
 
-        self.param_edits
-            .apply_newer(&mut patch, stamp.map(|stamp| stamp as u64));
+        self.state.apply_param_edits(&mut patch, stamp as u64);
 
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
@@ -1202,7 +1198,8 @@ impl Synthesizer {
                 self.streams.sample_rate as f32,
             )
             .map_err(napi::Error::from_reason)?;
-        self.param_edits.record(module_id, module_type.clone(), ops);
+        self.state
+            .record_param_edit(module_id, module_type.clone(), ops);
 
         // Reconcile editor state to the new params (no-op for stateless types).
         let state_builder = modular_core::dsp::get_module_state_builders()
