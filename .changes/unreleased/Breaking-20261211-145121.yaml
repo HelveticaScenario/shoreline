@@ -1,0 +1,11 @@
+kind: Breaking
+body: |-
+    A chord in `[…]` (`$chord`, `$quantizer`, `.scale(...)`) now takes the same chord names as `c3:M7` in a pattern, so `C[m7b9]` and `C[h7]` work there too, and six names voice as they do in a pattern: `11` and `maj11` leave out the third, `13` and `maj13` the eleventh, and `add2` and `add4` add the note inside the octave. Write the intervals to keep the old voicing:
+
+    ```js
+    // before
+    $chord("C3[11]")
+    // after
+    $chord("C3[0 4 7 10 14 17]")
+    ```
+time: 2026-12-11T14:51:21.958422846Z
