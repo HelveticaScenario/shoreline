@@ -1,13 +1,11 @@
 kind: Breaking
 body: |-
-    A pattern's `.scale(...)` takes a chord or scale written as a signal literal is: chords after a colon, with the same symbols and voicings as `c3:M7` in a pattern, and scales in parentheses. The bracketed `c[…]` chords and the bare `'chromatic'` are gone:
+    `.scale(...)` takes chords as `c:M7` and scales as `c(major)`, the same as everywhere else. `c[…]` chords and the bare `'chromatic'` are gone:
 
     ```js
     // before
     $`0 1 2 3`.scale('c[maj7 inv1]')
-    $`0 1 2 3`.scale('chromatic')
     // after
     $`0 1 2 3`.scale('c:M7^1')
-    $`0 1 2 3`.scale('c(chromatic)')
     ```
 time: 2026-12-11T14:51:21.958422846Z
