@@ -109,7 +109,7 @@ pub fn reference_categories_json() -> String {
 /// `c3:M7` or `d(dorian)`, lowest first.
 #[napi]
 pub fn note_voltages(literal: String) -> Result<Vec<f64>> {
-    modular_core::dsp::utilities::ScaleSpec::note_literal(&literal)
+    modular_core::dsp::utilities::ScaleSpec::parse(&literal)
         .map(|spec| spec.note_voltages().collect())
         .map_err(|e| napi::Error::from_reason(format!("\"{literal}\": {e}")))
 }

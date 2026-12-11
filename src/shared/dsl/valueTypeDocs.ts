@@ -200,13 +200,13 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
             seeAlso: ['ConstantSignal', 'CollectionWithRange', 'Signal'],
         },
         ScaleSpec: {
-            definition: '`root(scale)` | `root[chord]` | "chromatic"',
+            definition: '`root(scale)` | `root:chord`',
             description:
-                "The scale or chord of a pattern's `.scale(...)`: a root note with an optional octave (default 4), then a scale in `()` or a chord in `[]`. " +
-                'A scale is a name (`major`, `dorian`, `pentatonic minor`, …), semitones such as `(0 3 7 10)`, or a tuning such as `(just)`; a chord is a name (`maj7`, `m9`, …) or semitones such as `[0 7 16]`, with `invN` to invert it.',
+                "The scale or chord of a pattern's `.scale(...)`, written as a signal literal is: a root note with an optional octave (default 4), then a scale in `()` or a colon and a chord symbol. " +
+                'A scale is a name (`major`, `dorian`, `pentatonic minor`, …), semitones such as `(0 3 7 10)`, or a tuning such as `(just)`; a chord is a symbol as in a pattern (`M7`, `m9`, `7b9`, …), with `^N` to invert it.',
             examples: [
                 "melody: $`0 2 4 7`.scale('d3(dorian)').saw()",
-                "pad: $`0 1 2 3`.scale('c[maj7 inv1]').saw()",
+                "pad: $`0 1 2 3`.scale('c:M7^1').saw()",
             ],
             name: 'ScaleSpec',
             seeAlso: ['Pattern', 'Scale', 'Chord'],

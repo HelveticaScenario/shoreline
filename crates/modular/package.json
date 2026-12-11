@@ -46,7 +46,6 @@
         "build": "node ../../scripts/build-native.mjs release",
         "build:debug": "node ../../scripts/build-native.mjs debug",
         "build:alloc": "node ../../scripts/build-native.mjs dev --features=alloc-detector",
-        "format": "run-p format:rs format:toml",
         "format:toml": "taplo format",
         "format:rs": "cargo fmt",
         "lint": "oxlint .",
@@ -56,16 +55,9 @@
         "version": "napi version"
     },
     "devDependencies": {
-        "@emnapi/core": "^1.11.3",
         "@emnapi/runtime": "^1.11.3",
         "@napi-rs/cli": "3.5.0",
-        "@taplo/cli": "^0.7.0",
-        "@tybys/wasm-util": "^0.10.5",
-        "chalk": "^6.0.1",
-        "lint-staged": "^17.6.2",
-        "npm-run-all2": "^9.1.0",
-        "oxlint": "1.58.0",
-        "typescript": "^5.9.2"
+        "@taplo/cli": "^0.7.0"
     },
     "lint-staged": {
         "*.@(js|ts|tsx)": [
