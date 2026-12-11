@@ -100,7 +100,7 @@
         "@codingame/monaco-vscode-api": "37.6.1",
         "@codingame/monaco-vscode-files-service-override": "37.6.1",
         "@codingame/monaco-vscode-standalone-json-language-features": "37.6.1",
-        "@codingame/monaco-vscode-standalone-languages": "37.6.1",
+        "@codingame/monaco-vscode-standalone-languages": "41.0.0",
         "@fontsource/anonymous-pro": "^5.3.0",
         "@fontsource/cascadia-code": "^5.3.0",
         "@fontsource/commit-mono": "^5.3.0",
