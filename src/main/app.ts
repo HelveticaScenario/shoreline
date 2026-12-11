@@ -122,6 +122,8 @@ import * as path from 'path';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
+import { GridController } from './grid/controller';
+import { devicesState, SerialOsc } from './grid/serialosc';
 import { GridSession } from './grid/session';
 import { installTestSurface } from './grid/testSurface';
 import { z } from 'zod';
@@ -1185,6 +1187,44 @@ installTestSurface(gridSession);
 registerIPCHandler('GRID_REVERTED', (moduleId, text) =>
     gridSession.reverted(moduleId, text),
 );
+
+const gridController = new GridController({
+    positions: (ids) => synth.getCyclePositions(ids),
+    session: gridSession,
+    undo: (moduleId) => sendToRenderer(IPC_CHANNELS.GRID_UNDO, moduleId),
+});
+
+/** serialosc's port; end-to-end tests point it at a fake serialosc. */
+const serialoscPort = Number(process.env.SHORELINE_SERIALOSC_PORT) || undefined;
+const serialosc = new SerialOsc({ serialoscPort });
+
+const chosenGrid = (): string | null => configStore.load().gridDevice ?? null;
+
+/** Plays on the chosen grid while it is connected, else on the first. */
+function pickGrid(): void {
+    const chosen = chosenGrid();
+    const device =
+        serialosc.devices.find(({ id }) => id === chosen) ??
+        serialosc.devices[0];
+    gridController.setSurface(device ? serialosc.surfaceFor(device.id) : null);
+    sendToRenderer(IPC_CHANNELS.GRID_DEVICES, devicesState(serialosc, chosen));
+}
+
+serialosc.onChange(pickGrid);
+registerIPCHandler('GRID_GET_DEVICES', () =>
+    devicesState(serialosc, chosenGrid()),
+);
+registerIPCHandler('GRID_SELECT_DEVICE', (id) => {
+    configStore.update((config) => {
+        if (id === null) {
+            delete config.gridDevice;
+        } else {
+            config.gridDevice = id;
+        }
+    });
+    pickGrid();
+});
+void serialosc.start();
 
 /**
  * Runs a compiled patch and gives it to the engine. `stamp` is what
@@ -2838,6 +2878,8 @@ app.on('ready', () => {
 });
 
 app.on('will-quit', () => {
+    gridController.stop();
+    serialosc.stop();
     lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();

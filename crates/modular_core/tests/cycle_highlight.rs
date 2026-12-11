@@ -221,3 +221,50 @@ fn seq_highlight_survives_state_transfer_from_single_to_multi_source() {
          valid, fast path); got {ctrl_spans}"
     );
 }
+
+// ─── Playhead position for `$grid` cursors ────────────────────────────────────
+
+/// The position a module's live state publishes.
+fn published_position(module: &dyn modular_core::types::Sampleable) -> Option<f64> {
+    let mut pod = modular_core::dsp::seq::SeqHighlightState::default();
+    module.write_module_state(&mut pod);
+    pod.position
+}
+
+#[test]
+fn cycle_publishes_the_playhead_it_last_played_at() {
+    // One bar = 240 samples at this tempo, so the playhead moves 1/240 of a
+    // cycle per sample.
+    let graph = make_graph(vec![
+        (
+            "ROOT_CLOCK",
+            "_clock",
+            json!({ "tempo": 48000.0, "numerator": 4, "denominator": 4 }),
+        ),
+        (
+            "seq",
+            "$cycle",
+            json!({ "pattern": mini_payload("0 1 2 3") }),
+        ),
+    ]);
+    let patch = from_graph(&graph, SAMPLE_RATE, TEST_BLOCK_SIZE, &HashMap::new())
+        .expect("from_graph failed");
+    let seq = || patch.sampleables.get("seq").unwrap().as_ref();
+    assert_eq!(published_position(seq()), None, "nothing has played yet");
+    for _ in 0..180 {
+        process_frame(&patch);
+    }
+    let position = published_position(seq()).expect("the cycle has played");
+    assert!(
+        (0.70..0.76).contains(&position),
+        "180 of 240 samples into the first cycle, got {position}"
+    );
+    for _ in 0..240 {
+        process_frame(&patch);
+    }
+    let later = published_position(seq()).expect("the cycle has played");
+    assert!(
+        (later - position - 1.0).abs() < 0.01,
+        "a cycle later, got {later}"
+    );
+}

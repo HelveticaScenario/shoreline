@@ -13,7 +13,20 @@ import {
     voiceText,
     type VoiceText,
 } from './stepLayout';
-import { FULL_VELOCITY, isPlayed, writeStep } from './stepToken';
+import type { StepParam } from '../../shared/grid/gestures';
+import type { GridStep } from '../../shared/grid/model';
+import {
+    FULL_VELOCITY,
+    gridStepOf,
+    isPlayed,
+    loopEntry,
+    readLoop,
+    readStep,
+    withLoopEntry,
+    withLoops,
+    withParam,
+    writeStep,
+} from './stepToken';
 
 export class KitSteps {
     private readonly voices: VoiceText[];
@@ -38,30 +51,66 @@ export class KitSteps {
         return this.voiceOf(lane)?.tokens.length ?? 0;
     }
 
-    /** Turn step `i` of lane `lane` on or off. */
-    toggle(lane: number, i: number, velocity = FULL_VELOCITY): void {
+    /** Each lane's steps as the grid's views draw them, null for a lane
+     *  with no voice. */
+    get gridVoices(): (GridStep[] | null)[] {
+        return DEFAULT_KIT.map(
+            (_, lane) => this.voiceOf(lane)?.tokens.map(gridStepOf) ?? null,
+        );
+    }
+
+    /** Turn step `i` of lane `lane` on or off; a `<…>` step turns the entry
+     *  loop `loop` plays. */
+    toggle(lane: number, i: number, velocity = FULL_VELOCITY, loop = 0): void {
         const voice = this.voiceOf(lane) ?? this.addVoice(lane);
         if (i >= voice.tokens.length) {
             setVoiceLength(voice, i + 1, () => this.rest);
         }
-        const key = `${lane}:${i}`;
-        const old = voice.tokens[i];
+        const token = voice.tokens[i];
+        const old = loopEntry(token, loop);
+        const loops = readLoop(token);
+        const key = loops
+            ? `${lane}:${i}:${loop % loops.length}`
+            : `${lane}:${i}`;
         if (isPlayed(old)) {
             this.turnedOff.set(key, old);
-            this.set(voice, i, this.rest);
+            this.set(voice, i, withLoopEntry(token, loop, this.rest));
             this.dropIfSilent(voice);
             return;
         }
-        this.set(
-            voice,
-            i,
+        const hit =
             this.turnedOff.get(key) ??
-                writeStep({
-                    marks: '',
-                    notes: [DEFAULT_KIT[lane]],
-                    velocity,
-                }),
-        );
+            writeStep({ marks: '', notes: [DEFAULT_KIT[lane]], velocity });
+        this.set(voice, i, withLoopEntry(token, loop, hit));
+    }
+
+    /** Set a hit's velocity, ratchet or chance. */
+    setParam(
+        lane: number,
+        i: number,
+        param: StepParam,
+        value: number | null,
+        loop = 0,
+    ): void {
+        const voice = this.voiceOf(lane);
+        const token = voice?.tokens[i];
+        if (!voice || token === undefined) {
+            return;
+        }
+        const step = readStep(loopEntry(token, loop));
+        if (step.kind === 'played') {
+            const hit = writeStep(withParam(step, param, value));
+            this.set(voice, i, withLoopEntry(token, loop, hit));
+        }
+    }
+
+    /** Make step `i` of lane `lane` play `count` steps in turn, one per loop. */
+    setLoops(lane: number, i: number, count: number): void {
+        const voice = this.voiceOf(lane);
+        const token = voice?.tokens[i];
+        if (voice && token !== undefined && isPlayed(token)) {
+            this.set(voice, i, withLoops(token, count));
+        }
     }
 
     /** Make lane `lane` loop over `length` steps. */

@@ -21,6 +21,7 @@ import {
     UpdateAvailableInfo,
 } from '../shared/ipcTypes';
 import type { LanguageStatus } from '../shared/languageTooling';
+import type { GridDevicesState } from '../shared/grid/devices';
 import type {
     AudioDeviceNotice,
     FileChange,
@@ -298,7 +299,15 @@ export interface ElectronAPI {
             callback: (moduleId: string, text: string) => void,
         ) => () => void;
         onSelected: (callback: (moduleId: string | null) => void) => () => void;
+        onUndo: (callback: (moduleId: string) => void) => () => void;
         reverted: Promisify<IPCHandlers[typeof IPC_CHANNELS.GRID_REVERTED]>;
+        onDevices: (callback: (state: GridDevicesState) => void) => () => void;
+        getDevices: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.GRID_GET_DEVICES]
+        >;
+        selectDevice: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.GRID_SELECT_DEVICE]
+        >;
     };
 
     // OS shell operations
@@ -585,8 +594,14 @@ const electronAPI: ElectronAPI = {
         onSelected: menuEventHandler<[string | null]>(
             IPC_CHANNELS.GRID_SELECTED,
         ),
+        onUndo: menuEventHandler<[string]>(IPC_CHANNELS.GRID_UNDO),
         reverted: (moduleId, text) =>
             invokeIPC('GRID_REVERTED', moduleId, text),
+        onDevices: menuEventHandler<[GridDevicesState]>(
+            IPC_CHANNELS.GRID_DEVICES,
+        ),
+        getDevices: () => invokeIPC('GRID_GET_DEVICES'),
+        selectDevice: (id) => invokeIPC('GRID_SELECT_DEVICE', id),
     },
 
     // OS shell operations

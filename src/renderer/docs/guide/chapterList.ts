@@ -40,6 +40,11 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
         title: 'Playing live',
     },
     {
+        id: 'grid',
+        lede: 'Step sequences you play from a monome grid, written back into your patch.',
+        title: 'Grid sequencing',
+    },
+    {
         id: 'scopes',
         lede: 'Oscilloscopes and piano rolls to see what your signals are doing.',
         title: 'Scopes & piano rolls',

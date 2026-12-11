@@ -1320,6 +1320,7 @@ impl modular_runtime::types::StatefulModule for Seq {
             return;
         };
         out.reset();
+        out.position = self.state.started.then_some(self.state.prev_logical);
         let num_lanes = self.lane_count().clamp(1, PORT_MAX_LANES);
         let num_sources = self.params.pattern.per_source().len().max(1);
 

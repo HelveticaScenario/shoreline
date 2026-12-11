@@ -1,0 +1,70 @@
+/**
+ * What a grid view draws: a `$grid`'s steps, read into cells, and where its
+ * lanes are playing. Main builds it from the patch; the guide's diagrams
+ * write it by hand, so both draw through the same views.
+ */
+
+export type GridMode = 'note' | 'kit';
+
+/** One step of a lane. */
+export type GridStep =
+    | { kind: 'rest' }
+    /** `_`: the step before holds through this one. */
+    | { kind: 'tie' }
+    | {
+          kind: 'played';
+          notes: string[];
+          /** 0–5. */
+          velocity: number;
+          /** Hits per step, 1–4. */
+          ratchet: number;
+          /** Chance to play, 0–1. */
+          chance: number;
+      }
+    /** `<…>`: the step each loop of the lane plays, in turn. */
+    | { kind: 'loop'; loops: GridStep[] }
+    /** A step the grid shows but doesn't take apart. */
+    | { kind: 'other' };
+
+export interface GridTab {
+    id: string;
+    mode: GridMode;
+    stepsPerCycle: number;
+    /** Note mode: the most notes a step plays at once. */
+    lanes: number;
+    /** The steps spell accidentals with flats, so keys write flats too. */
+    flats: boolean;
+    /** Note mode: one lane. Kit mode: a lane per kit hit, null while it has
+     *  no voice. */
+    voices: (GridStep[] | null)[];
+}
+
+/** The step each lane plays, and how many times it has looped, at playhead
+ *  `position` (cycles); null before it plays. */
+export function playingSteps(
+    tab: GridTab,
+    position: number | null,
+): ({ step: number; loop: number } | null)[] {
+    return tab.voices.map((voice) => {
+        if (position === null || !voice || voice.length === 0) {
+            return null;
+        }
+        const slot = Math.floor(position * tab.stepsPerCycle + 1e-9);
+        return {
+            loop: Math.floor(slot / voice.length),
+            step: ((slot % voice.length) + voice.length) % voice.length,
+        };
+    });
+}
+
+/** The step of `step` a loop plays: a `<…>` step's entry for `loop`. */
+export function stepInLoop(step: GridStep, loop: number): GridStep {
+    return step.kind === 'loop' && step.loops.length > 0
+        ? step.loops[loop % step.loops.length]
+        : step;
+}
+
+/** Whether `step` sounds a note at its start. */
+export function isOnset(step: GridStep): boolean {
+    return step.kind === 'played' || step.kind === 'other';
+}

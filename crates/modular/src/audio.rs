@@ -2184,6 +2184,24 @@ impl AudioState {
         out
     }
 
+    /// The grooved playhead each of `ids` last played at, as a `$cycle`
+    /// publishes it, or `None` for one that hasn't played or isn't a
+    /// `$cycle`. Also `None` throughout while the audio thread is writing.
+    pub(crate) fn cycle_positions(&self, ids: &[String]) -> Vec<Option<f64>> {
+        let Some(states) = self.module_states.try_lock() else {
+            return vec![None; ids.len()];
+        };
+        ids.iter()
+            .map(|id| {
+                states
+                    .get(id)?
+                    .as_any()
+                    .downcast_ref::<modular_core::dsp::seq::SeqHighlightState>()?
+                    .position
+            })
+            .collect()
+    }
+
     /// `set_module_param` swaps a module bypassing `apply_patch`'s promote path,
     /// so refresh its editor state here. `None` drops any existing state for `id`.
     pub(crate) fn refresh_single_module_state(

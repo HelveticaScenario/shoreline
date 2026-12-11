@@ -1,3 +1,3 @@
 kind: New
-body: 'New experimental `$grid`: a step sequencer whose steps a grid controller edits as it plays, writing each change back into the patch''s steps string (`$grid(''c3 - e3 _'')`, or `{ mode: ''kit'' }` for a voice per drum hit).'
+body: '``$grid(`c2 - eb2 _`)`` (experimental): a step sequencer you play live from a monome grid. Steps you light are heard at once and written back into the patch, in note mode or as a drum kit (`{ mode: ''kit'' }`), with a tab row to switch between every `$grid` in the patch, a piano roll, pages for velocity, ratchets, probability and per-loop steps, and a choice of grid in Settings. Grids connect through monome''s serialosc; the new Grid sequencing chapter of the guide shows how.'
 time: 2026-12-11T07:38:42.805593809Z

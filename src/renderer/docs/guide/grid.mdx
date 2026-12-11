@@ -1,0 +1,124 @@
+## A grid in your patch
+
+`$grid` is a step sequencer you play from a [monome grid](https://monome.org/docs/grid/).
+Its steps are a string in your patch. Each step you light on the grid is heard
+at once and written back into that string, so the patch always says what is
+playing. The patch doesn't run again, and you can undo a grid's edit in the
+editor like any other.
+
+```js
+const seq = $grid('c3 - eb3 _ g3 - - -', { stepsPerCycle: 8 })
+lead: $saw(seq).lpf('c6', 1).amp($perc(seq))
+```
+
+`$grid()` with no steps starts empty: press a step to start writing.
+
+## Connecting a grid
+
+Shoreline talks to grids through **serialosc**, monome's small background
+service. If you have used a grid with other software, you already have it;
+otherwise install it from [monome's serialosc page](https://monome.org/docs/serialosc/setup/).
+
+Plug the grid in and it lights up as soon as a patch with a `$grid` is
+running. With more than one grid connected, choose which one plays under
+**Grid** in Settings.
+
+## Note mode
+
+<GridDiagram name="notes" />
+
+The top four rows are 64 steps, 16 to a row. The two rows below them are a
+chromatic keyboard, an octave to a row.
+
+- **Tap a step** to turn it on or off. A new step plays the last key you
+  pressed.
+- **Hold a step and press keys** to set its notes. Hold several steps to set
+  them all at once. With `lanes: 3`, three keys make a chord, `[c3,eb3,g3]`.
+- **Hold a step and tap a later one** to hold the note through to it with `_`.
+- **Hold E and tap a step** to make it the last step: the sequence loops there.
+
+## Kit mode
+
+<GridDiagram name="kit" />
+
+With `mode: 'kit'`, each row is a drum lane, read in the patch through `.k`.
+Tap a step to add or remove a hit. Each lane can be its own length: **hold E
+and tap a step on a lane** to make it that lane's last step. Lanes of
+different lengths drift against each other and meet again later.
+
+```js
+const drums = $grid('bd - - -, - - sd -, ch ch ch ch', { mode: 'kit' })
+kick: $tr909.kick(drums.k.bd)
+snare: $tr909.snare(drums.k.sd)
+hats: $tr808.hiHat(drums.k.ch)
+```
+
+`−` and `+` scroll through the lanes when there are more than fit.
+
+## Controls and tabs
+
+<GridDiagram name="controls" />
+
+The second row from the bottom holds the controls:
+
+| Key     | Does                                                       |
+| ------- | ---------------------------------------------------------- |
+| E R P   | the step editor, Roll, and Params                          |
+| ‹ ›     | the page of steps before or after                          |
+| − +     | an octave down or up in note mode, the lanes in kit mode   |
+| 1 2 3 4 | the loop lens                                              |
+| ⇧       | shift: with a step, makes it change each loop              |
+| ↶       | undo, the same as the editor's                             |
+
+The bottom row has a tab for each `$grid` in the patch, in the order they
+appear. Tap one to play it. A tab you aren't on blinks when its sequence
+starts a step, so you can follow every `$grid` from one row. Hold ⇧ to reach
+tabs past the 16th.
+
+## Roll
+
+<GridDiagram name="roll" />
+
+R shows a note-mode `$grid` as a piano roll: a row per pitch and a column per
+step. Tap a cell to play that pitch on the step, or tap a lit one to rest.
+`−` and `+` move it an octave.
+
+## Params
+
+<GridDiagram name="params" />
+
+P turns each step into a bar. Hold P and tap one of the first four columns to
+choose a page:
+
+| Column | Page        | Bars, lowest to highest      | Writes   |
+| ------ | ----------- | ---------------------------- | -------- |
+| 1      | velocity    | 1.25 to 5                    | `c3'2.75` |
+| 2      | ratchet     | 1 to 4 hits                  | `c3*3`   |
+| 3      | probability | 1/6 to always                | `c3?0.5` |
+| 4      | loops       | 1 to 6 steps that take turns | `<c3 c3>` |
+
+Tap a height to set a step's value, and tap the top of its bar to put it back
+to the default. In kit mode the pages edit the lane you touched last. The
+loops page splits a step into copies that take turns: change each one through
+the loop lens.
+
+## The loop lens
+
+<GridDiagram name="lens" />
+
+A step like `<g3 f3>` plays `g3` the first time through and `f3` the next.
+The editor shows each such step as it plays this time through, and an edit
+changes only that loop. Tap 1–4 to pin the lens on a loop and edit it while
+the others play, then tap it again to follow the music. Hold ⇧ and tap a plain
+step to split it into two loops.
+
+## Other sizes
+
+<GridDiagram name="small" />
+
+An 8×8 grid shows 32 steps at a time and puts the controls on two layers:
+hold ⇧ for the loop lens and undo.
+
+<GridDiagram name="large" />
+
+A 16×16 grid shows 128 steps and six octaves of keys, and every lane of a kit.

@@ -15,26 +15,16 @@ import {
     type StepPattern,
 } from '../dsl/miniNotation/steps';
 import { DEFAULT_KIT } from '../dsl/miniNotation/kit';
+import type { GridGesture, StepParam } from '../../shared/grid/gestures';
+import type { GridTab } from '../../shared/grid/model';
+import { spellsFlats } from '../../shared/grid/pitch';
 import type { ParamOp } from '../../shared/paramOps';
 import { KitSteps } from './kitSteps';
 import { NoteSteps } from './noteSteps';
 import { FULL_VELOCITY } from './stepToken';
 import { gridNumber } from '../../shared/dsl/gridId';
 
-/** What a gesture on the selected tab does. */
-export type GridGesture =
-    /** Note mode: the key last pressed, which new steps take. */
-    | { type: 'key'; note: string }
-    /** The velocity new steps play at. */
-    | { type: 'velocity'; velocity: number }
-    /** Turn a step on or off: a note-mode step, or a step of a kit lane. */
-    | { type: 'toggle'; step: number; lane?: number }
-    /** Note mode: play `notes` together on each of `steps`. */
-    | { type: 'notes'; steps: number[]; notes: string[] }
-    /** Note mode: hold step `from` through step `to`. */
-    | { type: 'tie'; from: number; to: number }
-    /** The steps the sequence, or a kit lane, loops over. */
-    | { type: 'length'; length: number; lane?: number };
+export type { GridGesture };
 
 /** The most steps a sequence or kit lane is made to loop over. */
 export const MAX_GRID_STEPS = 256;
@@ -81,6 +71,12 @@ export class GridSession {
     get tabIds(): string[] {
         this.sync();
         return this.ids();
+    }
+
+    /** Each tab as the grid's views draw it, in call order. */
+    get gridTabs(): GridTab[] {
+        this.sync();
+        return this.tabs.map(gridTabOf);
     }
 
     /** The steps string of tab `id`. */
@@ -289,11 +285,18 @@ function stepsFor(
         : new NoteSteps(source, stepsPerCycle);
 }
 
+/** A loop index, where a gesture gives one. */
+const isLoop = (n: unknown): boolean =>
+    n === undefined || (Number.isInteger(n) && (n as number) >= 0);
+
 const isStep = (n: unknown): n is number =>
     Number.isInteger(n) && (n as number) >= 0 && (n as number) < MAX_GRID_STEPS;
 
 /** Whether `gesture` is one the tab can take, within its lanes and steps. */
 function accepts(tab: Tab, gesture: GridGesture): boolean {
+    if ('loop' in gesture && !isLoop(gesture.loop)) {
+        return false;
+    }
     const kit = tab.mode === 'kit';
     const lane = (l: number | undefined) =>
         kit
@@ -328,7 +331,64 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
                 gesture.length <= MAX_GRID_STEPS &&
                 lane(gesture.lane)
             );
+        case 'param':
+            return (
+                isStep(gesture.step) &&
+                lane(gesture.lane) &&
+                (gesture.value === null ||
+                    paramInRange(gesture.param, gesture.value))
+            );
+        case 'loops':
+            return (
+                isStep(gesture.step) &&
+                lane(gesture.lane) &&
+                Number.isInteger(gesture.count) &&
+                gesture.count >= 1 &&
+                gesture.count <= MAX_LOOPS
+            );
     }
+}
+
+/** The most steps a `<…>` step is made to play in turn. */
+const MAX_LOOPS = 8;
+
+function paramInRange(param: StepParam, value: number): boolean {
+    if (param === 'ratchet') {
+        return [1, 2, 3, 4].includes(value);
+    }
+    const top = param === 'velocity' ? FULL_VELOCITY : 1;
+    return Number.isFinite(value) && value > 0 && value <= top;
+}
+
+/** Each step model's tab, while its steps are unchanged: frames read the
+ *  tabs many times a second. */
+const drawn = new WeakMap<
+    NoteSteps | KitSteps,
+    { text: string; tab: GridTab }
+>();
+
+function gridTabOf(tab: Tab): GridTab {
+    const { steps } = tab;
+    const cached = drawn.get(steps);
+    if (cached?.text === steps.text && cached.tab.id === tab.id) {
+        return cached.tab;
+    }
+    const grid = readGridTab(tab);
+    drawn.set(steps, { tab: grid, text: steps.text });
+    return grid;
+}
+
+function readGridTab(tab: Tab): GridTab {
+    const { steps } = tab;
+    return {
+        flats: spellsFlats(steps.text),
+        id: tab.id,
+        lanes: tab.lanes,
+        mode: tab.mode,
+        stepsPerCycle: tab.stepsPerCycle,
+        voices:
+            steps instanceof KitSteps ? steps.gridVoices : [steps.gridSteps],
+    };
 }
 
 function applyGesture(tab: Tab, gesture: GridGesture): void {
@@ -342,14 +402,54 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
             return;
         case 'toggle':
             if (steps instanceof KitSteps) {
-                steps.toggle(gesture.lane ?? 0, gesture.step, tab.velocity);
+                steps.toggle(
+                    gesture.lane ?? 0,
+                    gesture.step,
+                    tab.velocity,
+                    gesture.loop,
+                );
             } else {
-                steps.toggle(gesture.step, tab.note, tab.velocity);
+                steps.toggle(
+                    gesture.step,
+                    tab.note,
+                    tab.velocity,
+                    gesture.loop,
+                );
             }
             return;
         case 'notes':
             if (steps instanceof NoteSteps) {
-                steps.setNotes(gesture.steps, gesture.notes, tab.velocity);
+                steps.setNotes(
+                    gesture.steps,
+                    gesture.notes,
+                    tab.velocity,
+                    gesture.loop,
+                );
+            }
+            return;
+        case 'param':
+            if (steps instanceof KitSteps) {
+                steps.setParam(
+                    gesture.lane ?? 0,
+                    gesture.step,
+                    gesture.param,
+                    gesture.value,
+                    gesture.loop,
+                );
+            } else {
+                steps.setParam(
+                    gesture.step,
+                    gesture.param,
+                    gesture.value,
+                    gesture.loop,
+                );
+            }
+            return;
+        case 'loops':
+            if (steps instanceof KitSteps) {
+                steps.setLoops(gesture.lane ?? 0, gesture.step, gesture.count);
+            } else {
+                steps.setLoops(gesture.step, gesture.count);
             }
             return;
         case 'tie':

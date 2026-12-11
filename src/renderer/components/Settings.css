@@ -215,3 +215,24 @@
 .action-spacer {
     flex: 1;
 }
+
+/* Grid controllers */
+.grid-devices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.grid-device {
+    padding: 4px 6px;
+    border-radius: 4px;
+}
+
+.grid-device.selected {
+    background: var(--bg-tertiary, #3c3c3c);
+}
+
+.grid-device input[type='radio'] {
+    accent-color: var(--accent-primary, #007acc);
+    cursor: pointer;
+}

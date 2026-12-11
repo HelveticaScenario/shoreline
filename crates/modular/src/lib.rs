@@ -1306,6 +1306,18 @@ impl Synthesizer {
         self.state.drain_garbage();
     }
 
+    /// The playhead, in cycles, each `$cycle` of `module_ids` last played at,
+    /// groove included; NaN for one that hasn't played yet, isn't playing or
+    /// isn't a `$cycle`. Cheap enough to poll every LED frame.
+    #[napi]
+    pub fn get_cycle_positions(&self, module_ids: Vec<String>) -> Vec<f64> {
+        self.state
+            .cycle_positions(&module_ids)
+            .into_iter()
+            .map(|p| p.unwrap_or(f64::NAN))
+            .collect()
+    }
+
     /// Serialized straight from the shared snapshot `Arc`, so the poll never
     /// deep-clones the per-module JSON map on the Rust side.
     #[napi(ts_return_type = "Record<string, any>")]

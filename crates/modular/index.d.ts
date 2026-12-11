@@ -133,6 +133,12 @@ export declare class Synthesizer {
    */
   drainGarbage(): void
   /**
+   * The playhead, in cycles, each `$cycle` of `module_ids` last played at,
+   * groove included; NaN for one that hasn't played yet, isn't playing or
+   * isn't a `$cycle`. Cheap enough to poll every LED frame.
+   */
+  getCyclePositions(moduleIds: Array<string>): Array<number>
+  /**
    * Serialized straight from the shared snapshot `Arc`, so the poll never
    * deep-clones the per-module JSON map on the Rust side.
    */

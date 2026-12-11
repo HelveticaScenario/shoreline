@@ -35,6 +35,10 @@ pub struct SeqHighlightState {
     pub span_counts: [u32; MAX_SEQ_SOURCES],
     /// `[start, end)` document offsets of active spans, per source.
     pub spans: [[(u32, u32); MAX_SEQ_HIGHLIGHT_SPANS]; MAX_SEQ_SOURCES],
+    /// The grooved playhead, in cycles of the pattern's own frame, as of the
+    /// last callback; `None` before the first step plays. A `$grid` reads its
+    /// playing step from it: step `floor(position * steps_per_cycle)`.
+    pub position: Option<f64>,
 }
 
 impl SeqHighlightState {

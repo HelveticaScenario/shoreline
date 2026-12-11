@@ -725,3 +725,19 @@
         border-bottom: 1px solid var(--border-subtle);
     }
 }
+
+.docs-panel .grid-diagram {
+    margin: 16px 0;
+}
+
+.docs-panel .grid-diagram svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
+.docs-panel .grid-diagram figcaption {
+    margin-top: 6px;
+    color: var(--text-muted);
+    font-size: 0.9em;
+}
