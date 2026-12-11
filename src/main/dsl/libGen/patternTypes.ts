@@ -133,20 +133,15 @@ interface Pattern extends PatternModule {
    *
    * | Form | Example | Meaning |
    * |------|---------|---------|
-   * | \`tonic(name)\` | \`"c(major)"\`, \`"d#(min)"\`, \`"f(dorian)"\` | Named scale type rooted at the tonic |
-   * | \`tonic<octave>(name)\` | \`"c3(major)"\`, \`"D#4(min)"\` | Same with an explicit octave (default 4 → root = C4 = 0 V) |
-   * | \`tonic(custom intervals)\` | \`"c(0 2 4 5 7 9 11)"\` | Custom semitone offsets from the tonic |
-   * | \`tonic(just)\` / \`tonic(pythagorean)\` | \`"c(just)"\`, \`"a(pythag)"\` | Non-equal 12-tone tunings |
-   * | \`tonic(chromatic)\` | \`"c(chromatic)"\` | All 12 semitones, 12-TET |
-   * | \`tonic:chord\` | \`"c:M7"\`, \`"a3:m9"\` | Chord tones; degrees step through the chord |
-   * | \`tonic:chord^N\` | \`"c:M^1"\` | Inverted chord; degree 0 is the lowest note |
+   * | \`tonic(scale)\` | \`"c(major)"\`, \`"d3(dorian)"\`, \`"c(just)"\` | A scale; degrees step through it |
+   * | \`tonic:chord\` | \`"c:M7"\`, \`"c:M^1"\` | A chord; degrees step through its notes |
    *
    * A semitone mark steps to the neighbouring note of the scale's 12-tone
    * tuning, so in \`"c(just)"\` it lands on a just-tuned note.
    *
    * Degrees wrap by an octave for scales. A chord wraps by its span rounded up
    * to whole octaves, so \`"c:9"\` repeats every two octaves. See
-   * {@link ScaleSpec} for the full list of scale and chord names.
+   * {@link ScaleSpec} for every form it takes.
    *
    * @param scale scale string, e.g. "c(major)", "D#3(min)", "a(just)"
    */

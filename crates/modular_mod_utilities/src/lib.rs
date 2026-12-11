@@ -14,7 +14,6 @@ pub mod arithmetic;
 pub mod bars;
 pub mod buffer;
 pub use modular_dsp_common::chord_naming;
-pub use modular_dsp_common::chord_symbol;
 pub mod clamp;
 pub mod clock_divider;
 pub mod coin_flip;

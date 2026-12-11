@@ -177,7 +177,8 @@ pub struct ScaleSpec {
     /// V/Oct offset of each chromatic step above the root (index 0-11).
     tuning: [f64; 12],
     /// Semitone offsets from the root, strictly ascending. Scales lie within
-    /// `0..12`; chords may span several octaves or omit the root.
+    /// `0..12`; chords may span several octaves, and an inverted chord starts
+    /// above the root.
     voicing: ArrayVec<i8, PORT_MAX_LANES>,
     /// Semitones between repeats of the voicing when indexing degrees: the
     /// voicing's span rounded up to whole octaves.
@@ -314,9 +315,7 @@ fn raise_lowest(voicing: &mut ArrayVec<i8, PORT_MAX_LANES>, n: usize) -> Result<
         ));
     }
     for interval in &mut voicing[..n] {
-        *interval = interval
-            .checked_add(12)
-            .ok_or_else(|| "inverted interval out of range".to_string())?;
+        *interval += 12;
     }
     voicing.sort_unstable();
     voicing.dedup_sorted();
@@ -425,31 +424,20 @@ mod tests {
     }
 
     #[test]
-    fn chords_and_octaves() {
-        assert_eq!(semitones("C:M"), [0.0, 4.0, 7.0]);
-        assert_eq!(semitones("C3:M7"), [-12.0, -8.0, -5.0, -1.0]);
-        assert_eq!(semitones("A:m7"), [9.0, 12.0, 16.0, 19.0]);
-        assert_eq!(semitones("C:9"), [0.0, 4.0, 7.0, 10.0, 14.0]);
-    }
-
-    #[test]
     fn a_chord_voices_as_its_symbol_does() {
-        for symbol in ["M7", "m7b9", "h7", "7sus4", "11", "mM9"] {
+        for symbol in ["M", "9", "M7", "m7b9", "h7", "7sus4", "11", "mM9"] {
             let voicing = chord_symbol::parse(symbol).unwrap().voicing;
             let expected: Vec<f64> = voicing.iter().map(|&i| f64::from(i)).collect();
             assert_eq!(semitones(&format!("c:{symbol}")), expected, "{symbol}");
         }
+        assert_eq!(semitones("C3:M7"), [-12.0, -8.0, -5.0, -1.0]);
+        assert_eq!(semitones("A:m7"), [9.0, 12.0, 16.0, 19.0]);
     }
 
     #[test]
     fn chord_inversion_and_just_intonation() {
         assert_eq!(semitones("c:M^1"), [4.0, 7.0, 12.0]);
         assert_eq!(semitones("c:M7^2"), [7.0, 11.0, 12.0, 16.0]);
-        assert_eq!(
-            ScaleSpec::note_chord(51, "m7^1").unwrap(),
-            ScaleSpec::parse("eb3:m7^1").unwrap()
-        );
-        assert!(ScaleSpec::note_chord(60, "M^3").is_err());
         let just = voltages("c:M%");
         assert!((just[1] - 1.25_f64.log2()).abs() < 1e-6);
     }

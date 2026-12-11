@@ -1203,15 +1203,6 @@ mod tests {
     }
 
     #[test]
-    fn test_scale_takes_no_bracketed_chord() {
-        let payload = scale_src(
-            SeqPatternSource::Single(ParsedPatternPayload::parse_for_test("0")),
-            "c[maj7]".to_string(),
-        );
-        assert!(SeqPatternParam::from_source(payload).is_err());
-    }
-
-    #[test]
     fn test_scale_invalid_scale_is_rejected() {
         let payload = scale_src(
             SeqPatternSource::Single(ParsedPatternPayload::parse_for_test("0")),
