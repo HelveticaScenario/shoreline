@@ -37,9 +37,6 @@ export interface PanelSetup<P extends WritablePanel> extends AnchoredSetup {
      * engine instance.
      */
     moduleIdRemap: Record<string, string>;
-    /** The panel edit sequence when the run was submitted; edits after it are
-     *  missing from this setup's params. */
-    stagedSeq: number;
 }
 
 /**
@@ -50,7 +47,6 @@ export function createPanelSetup<P extends WritablePanel>(
     result: DSLExecuteResult,
     defs: P['def'][],
     editorInstance: editor.IStandaloneCodeEditor | null,
-    stagedSeq: number,
     listKey: keyof P['params'],
 ): PanelSetup<P> {
     const params: PanelSetup<P>['params'] = new Map();
@@ -67,7 +63,6 @@ export function createPanelSetup<P extends WritablePanel>(
         defs,
         moduleIdRemap: result.moduleIdRemap ?? {},
         params,
-        stagedSeq,
         ...anchorPanels(result, defs, editorInstance),
     };
 }

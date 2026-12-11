@@ -1180,43 +1180,51 @@ impl Synthesizer {
         self.wav_cache.entries.keys().cloned().collect()
     }
 
-    /// Lightweight single-module param update. Constructs a new module on the main
-    /// thread and sends it to the audio thread for state-transfer + replacement.
-    /// Only the values of `params` count: each patch the edit lands in keeps
-    /// its own cables.
+    /// Edit one module's params without a patch update: `ops` is a list of
+    /// `{ op: 'set' | 'insert' | 'remove', path, value }` operations (see
+    /// `ParamOp`), which never carry a cable. The module is rebuilt on the
+    /// main thread for each patch the edit lands in, from that patch's params
+    /// with `ops` applied, and swapped in on the audio thread with its state.
     #[napi]
     pub fn set_module_param(
         &mut self,
         module_id: String,
         module_type: String,
-        params: serde_json::Value,
+        ops: serde_json::Value,
     ) -> Result<()> {
-        let refreshed_state = modular_core::dsp::get_module_state_builders()
-            .get(&module_type)
-            .map(|builder| builder(&params));
-
-        // Uncached: slider values would pollute the params cache.
+        let ops = param_edits::ParamOp::parse_edit(ops).map_err(napi::Error::from_reason)?;
         let rebuilt = self
             .state
             .rebuild_module(
                 &module_id,
                 &module_type,
-                params.clone(),
+                &ops,
                 self.streams.sample_rate as f32,
             )
             .map_err(napi::Error::from_reason)?;
-        self.param_edits
-            .record(module_id.clone(), module_type, params);
-
-        for (target_id, module, update_id) in rebuilt {
-            self.state.send_module_update(target_id, module, update_id);
-        }
+        self.param_edits.record(module_id, module_type.clone(), ops);
 
         // Reconcile editor state to the new params (no-op for stateless types).
-        if let Some(refreshed) = refreshed_state {
-            self.state.refresh_single_module_state(module_id, refreshed);
+        let state_builder = modular_core::dsp::get_module_state_builders()
+            .get(&module_type)
+            .copied();
+        if let (Some(builder), Some(landed)) = (state_builder, rebuilt.first()) {
+            self.state
+                .refresh_single_module_state(landed.id.clone(), builder(&landed.params));
+        }
+        for edited in rebuilt {
+            self.state
+                .send_module_update(edited.id, edited.module, edited.update_id);
         }
         Ok(())
+    }
+
+    /// The params of each of `module_ids` in the patch that is playing, or
+    /// that an update applying at once is about to play, with every edit
+    /// made since. Ids the patch has no module for are left out.
+    #[napi]
+    pub fn get_module_params(&self, module_ids: Vec<String>) -> HashMap<String, serde_json::Value> {
+        self.state.module_params(&module_ids)
     }
 
     /// Extract MIDI device names from patch modules and sync connections.

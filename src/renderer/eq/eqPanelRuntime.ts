@@ -16,7 +16,6 @@ import {
     type LiveSectionValues,
     type RawEqParams,
     decodeSection,
-    isPerLane,
     sectionIsModulated,
     sectionLists,
     withLive,
@@ -28,18 +27,6 @@ export type CodeGhost = EqSectionChange;
 
 /** Live values per list and section; a section may not have reported yet. */
 export type LiveValues = (LiveSectionValues | undefined)[][];
-
-/**
- * The latest change to one section from the panel, kept so a queued patch
- * run (compiled before the change) can be brought up to date on commit.
- */
-export interface LoggedChange {
-    seq: number;
-    list: number;
-    index: number;
-    change: EqSectionChange;
-    codeOnly: boolean;
-}
 
 export interface PanelCallbacks {
     /** Calls back after each new spectrum frame; returns an unsubscribe. */
@@ -81,11 +68,6 @@ export interface PanelRuntime extends WritablePanel {
     frameListeners: Set<() => void>;
     /** Keyed like ghosts. */
     pendingCode: Map<string, Partial<Record<EqField, FieldLiteral>>>;
-    /** Latest change per section and gesture kind, keyed
-     *  `list:index:codeOnly`. */
-    changeLog: Map<string, LoggedChange>;
-    /** Sequence number of the last add/remove of a section or list. */
-    structureSeq: number;
     callbacks: PanelCallbacks;
 }
 
@@ -99,7 +81,6 @@ export function emptyEqPanel(
     return {
         ...blankPanel(),
         callbacks,
-        changeLog: new Map(),
         def,
         frameListeners: new Set(),
         ghosts: new Map(),
@@ -111,7 +92,6 @@ export function emptyEqPanel(
         selected: null,
         spectrum: new SpectrumAnalyzer(),
         spectrumKeys: [],
-        structureSeq: 0,
     };
 }
 
@@ -193,10 +173,4 @@ export function paramsAreModulated(params: RawEqParams): boolean {
     return sectionLists(params).some((l) =>
         l.some((raw) => sectionIsModulated(decodeSection(raw))),
     );
-}
-
-/** Section counts per list, comparable across runs. */
-export function shapeOf(params: RawEqParams): string {
-    const lists = sectionLists(params).map((l) => l.length);
-    return `${isPerLane(params) ? 'per' : 'shared'}:${lists.join(',')}`;
 }

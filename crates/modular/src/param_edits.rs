@@ -3,26 +3,148 @@
 //! Every patch update and every edit takes a stamp from one counter when the
 //! main process receives it, which is the order the user made them in. A patch
 //! is built from source captured at its stamp, then compiled, so edits stamped
-//! after it may reach the engine first; the patch takes their values in place
-//! of its own. An edit never carries wiring: a module keeps the cables of
-//! whichever patch it is built for, and takes only the edit's values.
+//! after it may reach the engine first; the patch replays them over its own
+//! params. An edit is a list of operations on paths into a module's params,
+//! and an operation never carries a module reference, so wiring changes only
+//! with a patch update and everything an edit does not name stays as the patch
+//! has it.
 
 use std::collections::HashMap;
 
 use modular_core::types::{ModuleIdRemap, PatchGraph};
+use serde::Deserialize;
 use serde_json::Value;
 
-struct ParamEdit {
-    stamp: u64,
-    module_type: String,
-    params: Value,
+/// One step into a module's params: a list index or an object key.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub(crate) enum PathKey {
+    Index(usize),
+    Key(String),
 }
 
-/// The stamp counter and the newest edit of each module, by module id.
+/// An edit to the value at `path` in a module's params.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub(crate) enum ParamOp {
+    /// Put `value` at `path`: an object key, added if missing, or an
+    /// existing list item.
+    Set { path: Vec<PathKey>, value: Value },
+    /// Put `value` into the list `path` names, before the item at its last
+    /// index, or at its end.
+    Insert { path: Vec<PathKey>, value: Value },
+    /// Take the list item or object key at `path` out.
+    Remove { path: Vec<PathKey> },
+}
+
+impl ParamOp {
+    /// Read an edit's operations, refusing any that carries a module
+    /// reference.
+    pub(crate) fn parse_edit(ops: Value) -> Result<Vec<ParamOp>, String> {
+        let ops: Vec<ParamOp> =
+            serde_json::from_value(ops).map_err(|e| format!("Invalid param edit: {e}"))?;
+        for op in &ops {
+            if let ParamOp::Set { value, .. } | ParamOp::Insert { value, .. } = op
+                && has_reference(value)
+            {
+                return Err("A param edit cannot connect a cable; update the patch instead".into());
+            }
+            if op.path().is_empty() {
+                return Err("A param edit needs a path".into());
+            }
+        }
+        Ok(ops)
+    }
+
+    fn path(&self) -> &[PathKey] {
+        match self {
+            ParamOp::Set { path, .. } | ParamOp::Insert { path, .. } | ParamOp::Remove { path } => {
+                path
+            }
+        }
+    }
+
+    /// Apply to `params`. False, changing nothing, when `params` has no
+    /// place at `path`.
+    pub(crate) fn apply(&self, params: &mut Value) -> bool {
+        let Some((last, parent)) = self.path().split_last() else {
+            return false;
+        };
+        let Some(container) = parent.iter().try_fold(params, |value, key| match key {
+            PathKey::Index(index) => value.get_mut(*index),
+            PathKey::Key(key) => value.get_mut(key.as_str()),
+        }) else {
+            return false;
+        };
+        match (self, container, last) {
+            (ParamOp::Set { value, .. }, Value::Object(map), PathKey::Key(key)) => {
+                map.insert(key.clone(), value.clone());
+                true
+            }
+            (ParamOp::Set { value, .. }, Value::Array(items), PathKey::Index(index))
+                if *index < items.len() =>
+            {
+                items[*index] = value.clone();
+                true
+            }
+            (ParamOp::Insert { value, .. }, Value::Array(items), PathKey::Index(index))
+                if *index <= items.len() =>
+            {
+                items.insert(*index, value.clone());
+                true
+            }
+            (ParamOp::Remove { .. }, Value::Array(items), PathKey::Index(index))
+                if *index < items.len() =>
+            {
+                items.remove(*index);
+                true
+            }
+            (ParamOp::Remove { .. }, Value::Object(map), PathKey::Key(key)) => {
+                map.remove(key).is_some()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A cable or a buffer: an object that names a module.
+fn is_reference(value: &Value) -> bool {
+    value.get("module").is_some_and(Value::is_string)
+}
+
+fn has_reference(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => is_reference(value) || map.values().any(has_reference),
+        Value::Array(items) => items.iter().any(has_reference),
+        _ => false,
+    }
+}
+
+/// Apply `ops` in order to a copy of `params`. `None` when none applied.
+pub(crate) fn applied<'a>(
+    params: &Value,
+    ops: impl IntoIterator<Item = &'a ParamOp>,
+) -> Option<Value> {
+    let mut edited = params.clone();
+    let mut any = false;
+    for op in ops {
+        any |= op.apply(&mut edited);
+    }
+    any.then_some(edited)
+}
+
+struct ModuleEdits {
+    module_type: String,
+    /// In stamp order.
+    ops: Vec<(u64, ParamOp)>,
+}
+
+/// The stamp counter and the edits no patch update has reflected yet, by
+/// module id.
 #[derive(Default)]
 pub(crate) struct ParamEdits {
     stamp: u64,
-    edits: HashMap<String, ParamEdit>,
+    edits: HashMap<String, ModuleEdits>,
 }
 
 impl ParamEdits {
@@ -32,35 +154,48 @@ impl ParamEdits {
         self.stamp
     }
 
-    pub(crate) fn record(&mut self, module_id: String, module_type: String, params: Value) {
+    pub(crate) fn record(&mut self, module_id: String, module_type: String, ops: Vec<ParamOp>) {
         self.stamp += 1;
-        self.edits.insert(
-            module_id,
-            ParamEdit {
-                stamp: self.stamp,
-                module_type,
-                params,
-            },
-        );
+        let edits = self.edits.entry(module_id).or_insert_with(|| ModuleEdits {
+            module_type: module_type.clone(),
+            ops: Vec::new(),
+        });
+        if edits.module_type != module_type {
+            edits.module_type = module_type;
+            edits.ops.clear();
+        }
+        for op in ops {
+            // A drag sets one path over and over; only its newest value counts.
+            if let (ParamOp::Set { path, .. }, Some((_, ParamOp::Set { path: last, .. }))) =
+                (&op, edits.ops.last())
+                && path == last
+            {
+                edits.ops.pop();
+            }
+            edits.ops.push((self.stamp, op));
+        }
     }
 
-    /// Merge into each module of `graph` the newest edit stamped after
-    /// `stamp`, then forget the edits `graph` already reflects. A module a
-    /// remap renames takes the edits of the module it was; an edit only lands
-    /// in a module of the same type. `None` means the patch reflects every
-    /// edit.
+    /// Replay over each module of `graph` the edits stamped after `stamp`,
+    /// then forget the edits `graph` already reflects. A module a remap
+    /// renames takes the edits of the module it was; edits only land in a
+    /// module of the same type. `None` means the patch reflects every edit.
     pub(crate) fn apply_newer(&mut self, graph: &mut PatchGraph, stamp: Option<u64>) {
         let stamp = stamp.unwrap_or(self.stamp);
-        self.edits.retain(|_, edit| edit.stamp > stamp);
+        self.edits.retain(|_, edits| {
+            edits.ops.retain(|(op_stamp, _)| *op_stamp > stamp);
+            !edits.ops.is_empty()
+        });
         if self.edits.is_empty() {
             return;
         }
         let remaps = graph.module_id_remaps.as_deref().unwrap_or_default();
         for module in &mut graph.modules {
-            if let Some(edit) = predecessor(remaps, &module.id).and_then(|id| self.edits.get(id))
-                && edit.module_type == module.module_type
+            if let Some(edits) = predecessor(remaps, &module.id).and_then(|id| self.edits.get(id))
+                && edits.module_type == module.module_type
+                && let Some(edited) = applied(&module.params, edits.ops.iter().map(|(_, op)| op))
             {
-                module.params = merge(&edit.params, &module.params);
+                module.params = edited;
             }
         }
     }
@@ -86,68 +221,37 @@ pub(crate) fn successor<'a>(remaps: &'a [ModuleIdRemap], id: &'a str) -> Option<
     }
 }
 
-/// A module reference: a cable or a buffer, which name their module.
-fn is_reference(value: &Value) -> bool {
-    value.get("module").is_some_and(Value::is_string)
-}
-
-fn has_reference(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => is_reference(value) || map.values().any(has_reference),
-        Value::Array(items) => items.iter().any(has_reference),
-        _ => false,
-    }
-}
-
-/// `edit`'s values over `target`'s wiring: wherever either side holds a module
-/// reference, `target` wins; everywhere else, `edit` does.
-pub(crate) fn merge(edit: &Value, target: &Value) -> Value {
-    if is_reference(edit) || is_reference(target) {
-        return target.clone();
-    }
-    match (edit, target) {
-        (Value::Object(edit_map), Value::Object(target_map)) => {
-            let mut merged = serde_json::Map::new();
-            for (key, edit_value) in edit_map {
-                match target_map.get(key) {
-                    Some(target_value) => {
-                        merged.insert(key.clone(), merge(edit_value, target_value));
-                    }
-                    None if !has_reference(edit_value) => {
-                        merged.insert(key.clone(), edit_value.clone());
-                    }
-                    None => {}
-                }
-            }
-            for (key, target_value) in target_map {
-                if !edit_map.contains_key(key) && has_reference(target_value) {
-                    merged.insert(key.clone(), target_value.clone());
-                }
-            }
-            Value::Object(merged)
-        }
-        (Value::Array(edit_items), Value::Array(target_items))
-            if edit_items.len() == target_items.len() =>
-        {
-            edit_items
-                .iter()
-                .zip(target_items)
-                .map(|(edit_item, target_item)| merge(edit_item, target_item))
-                .collect()
-        }
-        _ if has_reference(edit) || has_reference(target) => target.clone(),
-        _ => edit.clone(),
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use modular_core::types::ModuleSpec;
     use serde_json::json;
 
+    /// `set` operations for every top-level param of `params` but its
+    /// module references.
+    pub(crate) fn sets(params: Value) -> Vec<ParamOp> {
+        let Value::Object(map) = params else {
+            panic!("params must be an object");
+        };
+        map.into_iter()
+            .filter(|(_, value)| !has_reference(value))
+            .map(|(key, value)| ParamOp::Set {
+                path: vec![PathKey::Key(key)],
+                value,
+            })
+            .collect()
+    }
+
     fn cable(module: &str) -> Value {
         json!({ "type": "cable", "module": module, "port": "output", "lane": 0 })
+    }
+
+    fn ops(value: Value) -> Vec<ParamOp> {
+        ParamOp::parse_edit(value).unwrap()
+    }
+
+    fn set_value(value: f64) -> Vec<ParamOp> {
+        ops(json!([{ "op": "set", "path": ["value"], "value": value }]))
     }
 
     fn module(id: &str, module_type: &str, params: Value) -> ModuleSpec {
@@ -181,13 +285,72 @@ mod tests {
     }
 
     #[test]
-    fn a_patch_takes_the_values_of_edits_made_after_it() {
+    fn an_edit_touches_only_its_path_and_keeps_every_cable() {
+        let mut params = json!({
+            "input": cable("osc"),
+            "sections": [[
+                { "freq": cable("lfo"), "gain": 0.0 },
+                { "freq": 2.0, "gain": 0.0 },
+            ]],
+        });
+        let edit = ops(json!([
+            { "op": "set", "path": ["sections", 0, 0, "gain"], "value": 0.5 },
+            { "op": "insert", "path": ["sections", 0, 1], "value": { "freq": 1.0, "gain": 0.2 } },
+            { "op": "remove", "path": ["sections", 0, 2] },
+        ]));
+        for op in &edit {
+            assert!(op.apply(&mut params));
+        }
+        assert_eq!(
+            params,
+            json!({
+                "input": cable("osc"),
+                "sections": [[
+                    { "freq": cable("lfo"), "gain": 0.5 },
+                    { "freq": 1.0, "gain": 0.2 },
+                ]],
+            })
+        );
+    }
+
+    #[test]
+    fn an_edit_with_no_place_in_the_params_changes_nothing() {
+        let mut params = json!({ "sections": [[{ "gain": 0.0 }]] });
+        let before = params.clone();
+        for op in ops(json!([
+            { "op": "set", "path": ["sections", 0, 3, "gain"], "value": 0.5 },
+            { "op": "insert", "path": ["sections", 0, 5], "value": 1.0 },
+            { "op": "remove", "path": ["sections", 2] },
+            { "op": "set", "path": ["missing", "gain"], "value": 0.5 },
+        ])) {
+            assert!(!op.apply(&mut params));
+        }
+        assert_eq!(params, before);
+    }
+
+    #[test]
+    fn an_edit_cannot_carry_a_cable() {
+        assert!(
+            ParamOp::parse_edit(json!([{ "op": "set", "path": ["input"], "value": cable("osc") }]))
+                .is_err()
+        );
+        assert!(
+            ParamOp::parse_edit(
+                json!([{ "op": "insert", "path": ["list", 0], "value": { "freq": cable("lfo") } }])
+            )
+            .is_err()
+        );
+        assert!(ParamOp::parse_edit(json!([{ "op": "set", "path": [], "value": 1.0 }])).is_err());
+    }
+
+    #[test]
+    fn a_patch_replays_the_edits_made_after_it() {
         let mut edits = ParamEdits::default();
         let stamp = edits.begin_update();
-        edits.record("s".into(), "$signal".into(), json!({ "value": 0.7 }));
+        edits.record("s".into(), "$signal".into(), set_value(0.7));
         let mut patch = graph(
             vec![
-                module("s", "$signal", json!({ "value": 0.2 })),
+                module("s", "$signal", json!({ "value": 0.2, "max": 5 })),
                 module("t", "$signal", json!({ "value": 0.3 })),
             ],
             vec![],
@@ -195,14 +358,39 @@ mod tests {
         edits.apply_newer(&mut patch, Some(stamp));
         assert_eq!(
             params(&patch),
-            [&json!({ "value": 0.7 }), &json!({ "value": 0.3 })]
+            [&json!({ "value": 0.7, "max": 5 }), &json!({ "value": 0.3 })]
         );
     }
 
     #[test]
-    fn a_patch_asked_for_after_an_edit_keeps_its_own_values_and_retires_it() {
+    fn a_patch_keeps_its_own_values_where_a_later_edit_names_nothing() {
         let mut edits = ParamEdits::default();
-        edits.record("s".into(), "$signal".into(), json!({ "value": 0.7 }));
+        let stamp = edits.begin_update();
+        edits.record(
+            "eq".into(),
+            "$eq".into(),
+            ops(json!([{ "op": "set", "path": ["sections", 0, 0, "gain"], "value": 0.8 }])),
+        );
+        // The patch's code changed the second section's gain.
+        let mut patch = graph(
+            vec![module(
+                "eq",
+                "$eq",
+                json!({ "sections": [[{ "gain": 0.0 }, { "gain": 3.0 }]] }),
+            )],
+            vec![],
+        );
+        edits.apply_newer(&mut patch, Some(stamp));
+        assert_eq!(
+            params(&patch),
+            [&json!({ "sections": [[{ "gain": 0.8 }, { "gain": 3.0 }]] })]
+        );
+    }
+
+    #[test]
+    fn a_patch_asked_for_after_an_edit_retires_it() {
+        let mut edits = ParamEdits::default();
+        edits.record("s".into(), "$signal".into(), set_value(0.7));
         let stamp = edits.begin_update();
         let mut patch = graph(
             vec![module("s", "$signal", json!({ "value": 0.2 }))],
@@ -216,7 +404,7 @@ mod tests {
     #[test]
     fn a_patch_without_a_stamp_reflects_every_edit() {
         let mut edits = ParamEdits::default();
-        edits.record("s".into(), "$signal".into(), json!({ "value": 0.7 }));
+        edits.record("s".into(), "$signal".into(), set_value(0.7));
         let mut patch = graph(
             vec![module("s", "$signal", json!({ "value": 0.2 }))],
             vec![],
@@ -227,11 +415,30 @@ mod tests {
     }
 
     #[test]
+    fn edits_replay_in_order_and_a_drag_keeps_only_its_newest_value() {
+        let mut edits = ParamEdits::default();
+        let stamp = edits.begin_update();
+        let set_gain =
+            |gain: f64| ops(json!([{ "op": "set", "path": ["list", 0], "value": gain }]));
+        edits.record("m".into(), "$eq".into(), set_gain(1.0));
+        edits.record("m".into(), "$eq".into(), set_gain(2.0));
+        edits.record(
+            "m".into(),
+            "$eq".into(),
+            ops(json!([{ "op": "insert", "path": ["list", 0], "value": 9.0 }])),
+        );
+        assert_eq!(edits.edits["m"].ops.len(), 2);
+        let mut patch = graph(vec![module("m", "$eq", json!({ "list": [0.0] }))], vec![]);
+        edits.apply_newer(&mut patch, Some(stamp));
+        assert_eq!(params(&patch), [&json!({ "list": [9.0, 2.0] })]);
+    }
+
+    #[test]
     fn an_edit_follows_its_module_through_a_remap() {
         let mut edits = ParamEdits::default();
         let stamp = edits.begin_update();
-        edits.record("a".into(), "$signal".into(), json!({ "value": 0.7 }));
-        edits.record("b".into(), "$signal".into(), json!({ "value": 0.9 }));
+        edits.record("a".into(), "$signal".into(), set_value(0.7));
+        edits.record("b".into(), "$signal".into(), set_value(0.9));
         let mut patch = graph(
             vec![
                 module("b", "$signal", json!({ "value": 0.2 })),
@@ -250,43 +457,13 @@ mod tests {
     fn an_edit_skips_a_module_of_another_type() {
         let mut edits = ParamEdits::default();
         let stamp = edits.begin_update();
-        edits.record("s".into(), "$signal".into(), json!({ "value": 0.7 }));
+        edits.record("s".into(), "$signal".into(), set_value(0.7));
         let mut patch = graph(
             vec![module("s", "_smoothControl", json!({ "value": 0.2 }))],
             vec![],
         );
         edits.apply_newer(&mut patch, Some(stamp));
         assert_eq!(params(&patch), [&json!({ "value": 0.2 })]);
-    }
-
-    #[test]
-    fn an_edit_keeps_the_patch_wiring() {
-        let edit = json!({ "input": cable("osc1"), "gain": 0.7, "mod": cable("lfo") });
-        let target = json!({ "input": cable("osc2"), "gain": 0.2, "mod": 1.0, "fm": cable("env") });
-        assert_eq!(
-            merge(&edit, &target),
-            json!({ "input": cable("osc2"), "gain": 0.7, "mod": 1.0, "fm": cable("env") })
-        );
-    }
-
-    #[test]
-    fn an_edit_sets_values_beside_cables_inside_lists() {
-        let edit = json!({ "bands": [{ "freq": 1.0, "gain": 0.5 }, { "freq": 2.0, "gain": 0.6 }] });
-        let target = json!({ "bands": [{ "freq": cable("lfo"), "gain": 0.0 }, { "freq": 3.0, "gain": 0.0 }] });
-        assert_eq!(
-            merge(&edit, &target),
-            json!({ "bands": [{ "freq": cable("lfo"), "gain": 0.5 }, { "freq": 2.0, "gain": 0.6 }] })
-        );
-    }
-
-    #[test]
-    fn an_edit_reshapes_a_list_only_where_no_cable_sits() {
-        let edit = json!({ "notes": [1.0, 2.0, 3.0], "lanes": [1.0, 2.0] });
-        let target = json!({ "notes": [1.0], "lanes": [cable("seq")] });
-        assert_eq!(
-            merge(&edit, &target),
-            json!({ "notes": [1.0, 2.0, 3.0], "lanes": [cable("seq")] })
-        );
     }
 
     #[test]

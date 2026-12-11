@@ -1,3 +1,3 @@
 kind: Fixed
-body: 'A slider, knob, button, mute or EQ, keyframes or piano-roll panel moved after you update the patch keeps its new value, whether the update is still starting or waiting for its bar. The patch no longer briefly plays the old value, and a panel keeps the inputs the new code gives its module.'
+body: 'A slider, knob, button, mute, EQ band or keyframe you move after updating the patch keeps its new value, whether the update is still starting or waiting for its bar, and the EQ and keyframes panels show it. Moving one EQ band or keyframe no longer undoes changes the update makes to the others, or to what feeds the module.'
 time: 2026-12-10T21:55:47.468632843Z

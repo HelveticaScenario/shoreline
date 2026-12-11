@@ -13,6 +13,7 @@ import {
     type LiteralWrite,
 } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
+import { paramOps } from '../../shared/paramOps';
 import type { SetModuleParam } from '../electronAPI';
 import type { ChangePhase } from './gestures';
 import type { PanelDef } from './panelSetup';
@@ -21,6 +22,8 @@ import type { AnchoredSetup, ZonedPanel } from './zoneHost';
 export interface WritablePanel extends ZonedPanel {
     def: PanelDef;
     params: object;
+    /** The params as the engine has them; each edit sends the difference. */
+    engineParams: object | null;
     notice: string | null;
     /** Values awaiting the next frame's write. */
     pendingCode: Map<unknown, unknown>;
@@ -36,6 +39,7 @@ export function blankPanel() {
     return {
         codeFrame: null,
         engineFrame: null,
+        engineParams: null,
         gesture: null,
         index: 0,
         notice: null,
@@ -50,8 +54,6 @@ export interface PanelContext<P> {
     readonly editor: editor.IStandaloneCodeEditor | null;
     setModuleParam: SetModuleParam;
     render(panel: P): void;
-    /** A fresh, increasing panel edit sequence number. */
-    nextEditSeq(): number;
 }
 
 /** Computes an edit of the panel's call, which is at `anchor`. */
@@ -80,7 +82,7 @@ interface PanelKind<P, W extends LiteralWrite> {
     /** Last edits of the open gesture. */
     finish?(ctx: PanelContext<P>, panel: P): void;
     /** The panel's list has another shape. */
-    restructured(ctx: PanelContext<P>, panel: P): void;
+    restructured?(ctx: PanelContext<P>, panel: P): void;
 }
 
 /** Whether the panel can write its call's code: the call is its own, and
@@ -92,8 +94,7 @@ export function editable<P extends WritablePanel>(
     return panel.def.sourceLocation !== undefined && ctx.setup?.model != null;
 }
 
-/** Drop scheduled work; a pending engine send is superseded by the patch
- *  being committed. */
+/** Drop scheduled work. */
 export function cancelFrames(panel: WritablePanel): void {
     cancelFrame(panel, 'codeFrame');
     cancelFrame(panel, 'engineFrame');
@@ -150,7 +151,6 @@ export class PanelWriter<
     constructor(private readonly kind: PanelKind<P, W>) {
         this.notices = {
             missing: 'call not found in the code — run to resync',
-            queued: 'edited while the patch was queued — run to resync',
             skipped: 'non-literal values stay live only',
             stale: 'code changed by hand — run to resync',
             unsupported: kind.unsupported,
@@ -159,11 +159,21 @@ export class PanelWriter<
 
     private sendEngine(ctx: PanelContext<P>, panel: P): void {
         const { moduleType } = this.kind;
-        ctx.setModuleParam(panel.def.moduleId, moduleType, panel.params).catch(
-            (err) => {
-                console.error(`${moduleType} panel update failed:`, err);
-            },
-        );
+        const ops = paramOps(panel.engineParams, panel.params);
+        panel.engineParams = structuredClone(panel.params);
+        if (ops.length === 0) {
+            return;
+        }
+        ctx.setModuleParam(panel.def.moduleId, moduleType, ops).catch((err) => {
+            console.error(`${moduleType} panel update failed:`, err);
+        });
+    }
+
+    /** Send the engine edit waiting for the next frame, if any. */
+    sendPendingEngine(ctx: PanelContext<P>, panel: P): void {
+        if (panel.engineFrame !== null) {
+            this.sendEngineNow(ctx, panel);
+        }
     }
 
     scheduleEngine(ctx: PanelContext<P>, panel: P): void {
@@ -251,7 +261,7 @@ export class PanelWriter<
         this.flush(ctx, panel, true);
         if (!editable(ctx, panel) || this.applyEdit(ctx, panel, compute)) {
             apply();
-            this.kind.restructured(ctx, panel);
+            this.kind.restructured?.(ctx, panel);
             this.sendEngineNow(ctx, panel);
         }
         ctx.render(panel);

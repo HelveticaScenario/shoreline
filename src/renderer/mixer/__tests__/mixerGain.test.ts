@@ -15,7 +15,11 @@ describe('a fader drag', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, [track('lead')]);
         mixer.gain.change('lead', -6.2, false);
         expect(calls).toEqual([
-            ['gain-lead', '_smoothControl', { max: 10, min: 0, value: 4.5 }],
+            [
+                'gain-lead',
+                '_smoothControl',
+                [{ op: 'set', path: ['value'], value: 4.5 }],
+            ],
         ]);
         expect(mixer.store.output('lead')?.gain.value).toBe(4.5);
         frames.next();
@@ -25,7 +29,7 @@ describe('a fader drag', () => {
     test('is silence at the floor of the scale', () => {
         const { mixer, calls } = mixerOn(SOURCE, [track('lead')]);
         mixer.gain.change('lead', -60, false);
-        expect(calls[0][2]).toMatchObject({ value: 0 });
+        expect(calls[0][2]).toEqual([{ op: 'set', path: ['value'], value: 0 }]);
     });
 
     test('sends nothing while the snapped gain is unchanged', () => {
@@ -135,7 +139,7 @@ describe('reset', () => {
         expect(calls.at(-1)).toEqual([
             'gain-lead',
             '_smoothControl',
-            { max: 10, min: 0, value: 5 },
+            [{ op: 'set', path: ['value'], value: 5 }],
         ]);
         expect(mixer.store.output('lead')?.gain.value).toBe(5);
         expect(text()).toBe(SOURCE);

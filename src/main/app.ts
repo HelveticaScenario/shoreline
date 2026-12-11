@@ -77,7 +77,6 @@ import {
     registerMediaScheme,
 } from './mediaProtocol';
 import {
-    controlParamValue,
     getVideoShader,
     isLiveVideoUpdate,
     pullVideo,
@@ -111,7 +110,7 @@ import type { CompileResult } from '@shoreline/lang';
 import { executePatchScript } from './dsl/executor';
 import { patchRefusal } from './dsl/patchRefusal';
 import { PatchRuns } from './dsl/patchRuns';
-import { videoCvParams } from '../shared/dsl/controlRanges';
+import { editedValue, setValue } from '../shared/paramOps';
 import { buildDeclarations } from './dsl/typescriptLibGen';
 import { LspSupervisor } from './languageService/supervisor';
 import * as fs from 'fs';
@@ -1274,9 +1273,9 @@ registerIPCHandler('VIDEO_CV_VALUES', (values, updateId) => {
         if (cvSent.values.get(id) === value) continue;
         try {
             if (kind === 'playhead') {
-                synth.setModuleParam(id, '_videoPlayhead', { value });
+                synth.setModuleParam(id, '_videoPlayhead', setValue(value));
             } else {
-                synth.setModuleParam(id, '$signal', videoCvParams(value));
+                synth.setModuleParam(id, '$signal', setValue(value));
             }
             cvSent.values.set(id, value);
         } catch {
@@ -1315,6 +1314,10 @@ registerIPCHandler('SYNTH_AUTO_SCALE_SCOPE', (keys) =>
 registerIPCHandler('SYNTH_GET_VU_METERS', () => synth.getVuMeters());
 
 registerIPCHandler('SYNTH_GET_MODULE_STATES', () => synth.getModuleStates());
+
+registerIPCHandler('SYNTH_GET_MODULE_PARAMS', (moduleIds) =>
+    synth.getModuleParams(moduleIds),
+);
 
 registerIPCHandler('SYNTH_START_RECORDING', (filePath) =>
     synth.startRecording(filePath),
@@ -1364,11 +1367,11 @@ registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
 
 registerIPCHandler('SYNTH_IS_STOPPED', () => synth.isStopped());
 
-registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, params) => {
+registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
     // A run waiting to compile keeps this edit in the engine on its own, but
     // its shader reads the control as its source had it.
-    synth.setModuleParam(moduleId, moduleType, params);
-    const value = controlParamValue(params);
+    synth.setModuleParam(moduleId, moduleType, ops);
+    const value = editedValue(ops);
     if (value !== undefined) {
         patchRuns.change(() => setVideoControl(moduleId, value));
     }

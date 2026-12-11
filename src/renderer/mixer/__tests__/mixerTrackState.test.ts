@@ -10,7 +10,11 @@ describe('a plain click', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('lead', 'mute', false);
         expect(calls).toEqual([
-            ['mute-lead', '$signal', { max: 5, min: 0, value: 0 }],
+            [
+                'mute-lead',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 0 }],
+            ],
         ]);
         expect(text()).toBe("_lead: $sine('c4')\nbass: $saw('c2')\n");
         expect(mixer.store.output('lead')?.mute).toBe(true);
@@ -24,7 +28,7 @@ describe('a plain click', () => {
         expect(calls.at(-1)).toEqual([
             'mute-lead',
             '$signal',
-            { max: 5, min: 0, value: 5 },
+            [{ op: 'set', path: ['value'], value: 5 }],
         ]);
         expect(text()).toBe(SOURCE);
     });
@@ -33,7 +37,11 @@ describe('a plain click', () => {
         const { mixer, calls, text } = mixerOn(SOURCE, tracks());
         mixer.tracks.toggle('bass', 'solo', false);
         expect(calls).toEqual([
-            ['mute-lead', '$signal', { max: 5, min: 0, value: 0 }],
+            [
+                'mute-lead',
+                '$signal',
+                [{ op: 'set', path: ['value'], value: 0 }],
+            ],
         ]);
         expect(text()).toBe("lead: $sine('c4')\nS_bass: $saw('c2')\n");
         expect(mixer.store.output('bass')?.solo).toBe(true);

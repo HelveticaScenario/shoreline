@@ -5,8 +5,8 @@ import {
     voltsToHz,
     voltsToNoteName,
 } from '../../shared/dsl/sliderUnits';
-import { controlParams } from '../../shared/dsl/controlRanges';
 import type { SliderUnit } from '../../shared/dsl/sliderUnits';
+import { setValue } from '../../shared/paramOps';
 import type { SetModuleParam } from '../electronAPI';
 import type { SliderView } from './controlBinding';
 import { writeControlLiteral } from './controlLiteral';
@@ -59,11 +59,7 @@ export function applySliderChange(
 
     const written = sliderLiteral(slider.unit, newValue, "'").volts;
     if (moduleId !== null) {
-        void setModuleParam(
-            moduleId,
-            '_smoothControl',
-            controlParams(slider, written),
-        );
+        void setModuleParam(moduleId, '_smoothControl', setValue(written));
     }
     return written;
 }

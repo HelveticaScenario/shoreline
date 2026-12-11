@@ -110,12 +110,19 @@ export declare class Synthesizer {
   /** Get the list of currently cached WAV file paths. */
   getWavCacheSnapshot(): Array<string>
   /**
-   * Lightweight single-module param update. Constructs a new module on the main
-   * thread and sends it to the audio thread for state-transfer + replacement.
-   * Only the values of `params` count: each patch the edit lands in keeps
-   * its own cables.
+   * Edit one module's params without a patch update: `ops` is a list of
+   * `{ op: 'set' | 'insert' | 'remove', path, value }` operations (see
+   * `ParamOp`), which never carry a cable. The module is rebuilt on the
+   * main thread for each patch the edit lands in, from that patch's params
+   * with `ops` applied, and swapped in on the audio thread with its state.
    */
-  setModuleParam(moduleId: string, moduleType: string, params: any): void
+  setModuleParam(moduleId: string, moduleType: string, ops: any): void
+  /**
+   * The params of each of `module_ids` in the patch that is playing, or
+   * that an update applying at once is about to play, with every edit
+   * made since. Ids the patch has no module for are left out.
+   */
+  getModuleParams(moduleIds: Array<string>): Record<string, any>
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean

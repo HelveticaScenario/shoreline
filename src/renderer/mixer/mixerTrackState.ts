@@ -1,4 +1,4 @@
-import { gateParams } from '../../shared/dsl/controlRanges';
+import { setValue } from '../../shared/paramOps';
 import { trackGates } from '../../shared/dsl/trackGates';
 import { computeTrackStateEdit, type TrackState } from '@shoreline/lang';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
@@ -67,7 +67,7 @@ export class MixerTrackState {
                 void engine.setModuleParam(
                     muteModuleId,
                     '$signal',
-                    gateParams(after.get(output.key) ? 5 : 0),
+                    setValue(after.get(output.key) ? 5 : 0),
                 );
             }
         }

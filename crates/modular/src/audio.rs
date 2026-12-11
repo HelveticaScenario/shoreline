@@ -1513,9 +1513,16 @@ pub(crate) struct AudioState {
     module_profiling_enable_count: Arc<AtomicU32>,
 }
 
-/// A module rebuilt on its own: its id in the patch it was settled for, the
-/// module, and that patch's update id.
-pub(crate) type RebuiltModule = (String, Box<dyn modular_core::types::Sampleable>, u64);
+/// A module rebuilt on its own for one patch.
+pub(crate) struct RebuiltModule {
+    /// Its id in that patch.
+    pub(crate) id: String,
+    pub(crate) module: Box<dyn modular_core::types::Sampleable>,
+    /// That patch's update id.
+    pub(crate) update_id: u64,
+    /// The params it was built from.
+    pub(crate) params: serde_json::Value,
+}
 
 /// A built patch, as a module rebuilt on its own for it must see it.
 pub(crate) struct SettledPatch {
@@ -1523,7 +1530,8 @@ pub(crate) struct SettledPatch {
     /// The patch applies at once rather than at a bar or a beat.
     pub(crate) immediate: bool,
     pub(crate) settlement: modular_core::patch::Settlement,
-    /// Each module's type and params as the patch built it, by id.
+    /// Each module's type and params, by id: as the patch built them, then
+    /// as each edit since left them.
     pub(crate) modules: HashMap<String, (String, serde_json::Value)>,
     /// The id renames the patch made from the one before it.
     pub(crate) remaps: Vec<ModuleIdRemap>,
@@ -1583,16 +1591,17 @@ impl AudioState {
         lands_in.is_some()
     }
 
-    /// Build module `id` on its own with the values of `params` for each patch
-    /// the edit belongs in: the one a module sent now lands in, whose ids `id`
-    /// is in, and the newest waiting for its bar or beat. Each keeps its own
-    /// wiring and settles as that patch did; a patch without a module of that
-    /// type there takes nothing. Main thread.
+    /// Build module `id` on its own with `ops` applied, for each patch the
+    /// edit belongs in: the one a module sent now lands in, whose ids `id` is
+    /// in, and the newest waiting for its bar or beat. Each starts from that
+    /// patch's params, keeps them as edited, and settles as that patch did; a
+    /// patch without a module of that type there, or with no place for any
+    /// of `ops`, takes nothing. Main thread.
     pub(crate) fn rebuild_module(
         &self,
         id: &str,
         module_type: &str,
-        params: serde_json::Value,
+        ops: &[crate::param_edits::ParamOp],
         sample_rate: f32,
     ) -> std::result::Result<Vec<RebuiltModule>, String> {
         let constructors = modular_core::dsp::get_constructors();
@@ -1621,18 +1630,48 @@ impl AudioState {
             if target_type != module_type {
                 continue;
             }
-            let merged = crate::param_edits::merge(&params, target_params);
+            let Some(params) = crate::param_edits::applied(target_params, ops) else {
+                continue;
+            };
             let mut deserialized =
-                crate::params_cache::deserialize_params(module_type, merged, false)
+                crate::params_cache::deserialize_params(module_type, params.clone(), false)
                     .map_err(|e| format!("Failed to deserialize params for {module_type}: {e}"))?;
             let mode =
                 modular_core::prepare_rebuilt(&patch.settlement, target_id, &mut deserialized)?;
             let module = constructor(target_id, sample_rate, deserialized, self.block_size, mode)
                 .map_err(|e| format!("Failed to create module {target_id}: {e}"))?;
             patch.settlement.settle_rebuilt(target_id, module.as_ref());
-            rebuilt.push((target_id.clone(), module, patch.update_id));
+            rebuilt.push(RebuiltModule {
+                id: target_id.clone(),
+                module,
+                update_id: patch.update_id,
+                params,
+            });
+        }
+        // Kept only once every patch built, so a failed edit leaves none changed.
+        for edited in &rebuilt {
+            if let Some(patch) = patches.iter_mut().find(|p| p.update_id == edited.update_id)
+                && let Some((_, params)) = patch.modules.get_mut(&edited.id)
+            {
+                *params = edited.params.clone();
+            }
         }
         Ok(rebuilt)
+    }
+
+    /// The params of each of `ids` in the patch a module rebuilt now lands
+    /// in, as edits have left them. Main thread.
+    pub(crate) fn module_params(&self, ids: &[String]) -> HashMap<String, serde_json::Value> {
+        let mut patches = self.patch_settlements.lock();
+        if !self.prune_settlements(&mut patches) {
+            return HashMap::new();
+        }
+        ids.iter()
+            .filter_map(|id| {
+                let (_, params) = patches[0].modules.get(id)?;
+                Some((id.clone(), params.clone()))
+            })
+            .collect()
     }
 
     /// True if the audio callback has caught a panic and is now emitting silence.
@@ -6535,11 +6574,16 @@ mod tests {
         // Nothing drains the queue, as while the output device is gone.
         for i in 0..COMMAND_QUEUE_CAPACITY {
             for id in ["a", "b"] {
-                for (_, rebuilt, update_id) in state
-                    .rebuild_module(id, "$signal", signal(i as f64), 44_100.0)
+                for edited in state
+                    .rebuild_module(
+                        id,
+                        "$signal",
+                        &crate::param_edits::tests::sets(signal(i as f64)),
+                        44_100.0,
+                    )
                     .unwrap()
                 {
-                    state.send_module_update(id.into(), rebuilt, update_id);
+                    state.send_module_update(edited.id, edited.module, edited.update_id);
                 }
             }
         }
@@ -6679,10 +6723,15 @@ mod tests {
         submit_filter_patch(&state, vec![], 1, QueuedTrigger::Immediate);
         let params = serde_json::json!({ "input": cable_to("src", "output"), "cutoff": 2.0 });
         let filter = state
-            .rebuild_module("filter", "$multimode", params, 44_100.0)
+            .rebuild_module(
+                "filter",
+                "$multimode",
+                &crate::param_edits::tests::sets(params),
+                44_100.0,
+            )
             .unwrap()
             .remove(0)
-            .1;
+            .module;
         let bits = |ports: &[&str]| {
             ports
                 .iter()
@@ -6692,27 +6741,37 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_keeps_the_wiring_of_the_patch_it_lands_in() {
+    fn an_edit_replays_over_each_patch_s_own_params() {
         let state = create_test_audio_state();
-        let reader = |port: &str, offset: f64| serde_json::json!({ "input": cable_to("filter", port), "offset": offset });
+        let reader = |offset: f64, port: &str| serde_json::json!({ "input": cable_to("filter", port), "offset": offset });
         submit_filter_patch(
             &state,
-            vec![module_spec("y", "$add", reader("hp", 1.0))],
+            vec![module_spec("y", "$add", reader(1.0, "hp"))],
             1,
             QueuedTrigger::Immediate,
         );
-        // The edit names `filter.lp`, which the patch leaves unread.
-        let (_, rebuilt, _) = state
-            .rebuild_module("y", "$add", reader("lp", 2.0), 44_100.0)
-            .unwrap()
-            .remove(0);
-        let patches = state.patch_settlements.lock();
-        assert!(
-            patches[0]
-                .settlement
-                .disconnected_read(rebuilt.as_ref())
-                .is_none()
+        // The queued patch's code reads another output and moves the offset.
+        submit_filter_patch(
+            &state,
+            vec![module_spec("y", "$add", reader(4.0, "bp"))],
+            2,
+            QueuedTrigger::NextBar,
         );
+        let edit = crate::param_edits::ParamOp::parse_edit(serde_json::json!([
+            { "op": "set", "path": ["offset"], "value": 2.0 }
+        ]))
+        .unwrap();
+        let rebuilt = state.rebuild_module("y", "$add", &edit, 44_100.0).unwrap();
+        assert_eq!(
+            rebuilt
+                .iter()
+                .map(|edited| (edited.update_id, edited.params.clone()))
+                .collect::<Vec<_>>(),
+            [(1, reader(2.0, "hp")), (2, reader(2.0, "bp"))]
+        );
+        assert_eq!(state.module_params(&["y".into()])["y"], reader(2.0, "hp"));
+        let patches = state.patch_settlements.lock();
+        assert_eq!(patches[1].modules["y"].1, reader(2.0, "bp"));
     }
 
     #[test]
@@ -6723,12 +6782,17 @@ mod tests {
         let queued = vec![module_spec("y", "$add", reader(1.0))];
         submit_filter_patch(&state, queued, 2, QueuedTrigger::NextBar);
         let rebuilt = state
-            .rebuild_module("y", "$add", reader(2.0), 44_100.0)
+            .rebuild_module(
+                "y",
+                "$add",
+                &crate::param_edits::tests::sets(reader(2.0)),
+                44_100.0,
+            )
             .unwrap();
         assert_eq!(
             rebuilt
                 .iter()
-                .map(|(_, _, update_id)| *update_id)
+                .map(|edited| edited.update_id)
                 .collect::<Vec<_>>(),
             [2]
         );
@@ -6782,12 +6846,14 @@ mod tests {
                 .rebuild_module(
                     id,
                     "$signal",
-                    serde_json::json!({ "min": 0, "max": 5, "value": 3.0 }),
+                    &crate::param_edits::tests::sets(
+                        serde_json::json!({ "min": 0, "max": 5, "value": 3.0 }),
+                    ),
                     44_100.0,
                 )
                 .unwrap()
                 .into_iter()
-                .map(|(target_id, _, update_id)| (target_id, update_id))
+                .map(|edited| (edited.id, edited.update_id))
                 .collect()
         };
         assert_eq!(targets("a"), [("a".to_string(), 1), ("c".to_string(), 2)]);
@@ -6840,12 +6906,14 @@ mod tests {
             .rebuild_module(
                 "sum",
                 "$add",
-                serde_json::json!({ "input": cable("st"), "offset": 2.0 }),
+                &crate::param_edits::tests::sets(
+                    serde_json::json!({ "input": cable("st"), "offset": 2.0 }),
+                ),
                 44_100.0,
             )
             .unwrap()
             .remove(0)
-            .1;
+            .module;
         assert_eq!(rebuilt.port_channels("output"), 2);
         assert_eq!(rebuilt.port_lanes("output"), 2);
     }
@@ -7009,12 +7077,14 @@ mod tests {
                 .rebuild_module(
                     id,
                     "$add",
-                    serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                    &crate::param_edits::tests::sets(
+                        serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                    ),
                     44_100.0,
                 )
                 .unwrap()
                 .remove(0)
-                .1;
+                .module;
             module.ensure_processed_to(1);
             module.get_bounds_at("output", 0, 0)
         };
@@ -7027,12 +7097,14 @@ mod tests {
             .rebuild_module(
                 "wander",
                 "$erratic",
-                serde_json::json!({ "input": cable("saw"), "amount": 2.0 }),
+                &crate::param_edits::tests::sets(
+                    serde_json::json!({ "input": cable("saw"), "amount": 2.0 }),
+                ),
                 44_100.0,
             )
             .unwrap()
             .remove(0)
-            .1;
+            .module;
         wander.ensure_processed_to(1);
         assert_eq!(
             wander.get_bounds_at("output", 0, 0),
@@ -7065,12 +7137,14 @@ mod tests {
             .rebuild_module(
                 "read",
                 "$add",
-                serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                &crate::param_edits::tests::sets(
+                    serde_json::json!({ "input": cable("saw"), "offset": 2.0 }),
+                ),
                 44_100.0,
             )
             .unwrap()
             .into_iter()
-            .map(|(_, _, update_id)| update_id)
+            .map(|edited| edited.update_id)
             .collect();
         assert_eq!(targets, [1, 2]);
         state.transport_meter.write_applied_update_id(2);

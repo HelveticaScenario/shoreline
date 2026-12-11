@@ -5,6 +5,7 @@
  * Shared between main and renderer processes.
  */
 
+import type { ParamOp } from './paramOps';
 import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
 import type { CursorStyle } from './cursorStyle';
@@ -402,6 +403,7 @@ export const IPC_CHANNELS = {
     SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE:
         'modular:synth:set-module-profiling-sample-rate',
     SYNTH_GET_MODULE_STATES: 'modular:synth:get-module-states',
+    SYNTH_GET_MODULE_PARAMS: 'modular:synth:get-module-params',
     SYNTH_STOP: 'modular:synth:stop',
     SYNTH_CANCEL_QUEUED_UPDATE: 'modular:synth:cancel-queued-update',
     SYNTH_IS_STOPPED: 'modular:synth:is-stopped',
@@ -569,6 +571,10 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_GET_MODULE_STATES]: typeof Synthesizer.prototype.getModuleStates;
 
+    [IPC_CHANNELS.SYNTH_GET_MODULE_PARAMS]: (
+        moduleIds: string[],
+    ) => Record<string, object>;
+
     [IPC_CHANNELS.SYNTH_STOP]: typeof Synthesizer.prototype.stop;
 
     [IPC_CHANNELS.SYNTH_CANCEL_QUEUED_UPDATE]: typeof Synthesizer.prototype.cancelQueuedUpdate;
@@ -578,7 +584,7 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SYNTH_SET_MODULE_PARAM]: (
         moduleId: string,
         moduleType: string,
-        params: object,
+        ops: ParamOp[],
     ) => void;
 
     [IPC_CHANNELS.SYNTH_GET_TRANSPORT_STATE]: typeof Synthesizer.prototype.getTransportState;

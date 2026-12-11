@@ -94,6 +94,9 @@ export interface ElectronAPI {
         getModuleStates: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_MODULE_STATES]
         >;
+        getModuleParams: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_MODULE_PARAMS]
+        >;
         startRecording: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_START_RECORDING]
         >;
@@ -365,6 +368,9 @@ const electronAPI: ElectronAPI = {
 
         getModuleStates: (...args) =>
             invokeIPC('SYNTH_GET_MODULE_STATES', ...args),
+
+        getModuleParams: (...args) =>
+            invokeIPC('SYNTH_GET_MODULE_PARAMS', ...args),
 
         getSampleRate: (...args) => invokeIPC('SYNTH_GET_SAMPLE_RATE', ...args),
 
