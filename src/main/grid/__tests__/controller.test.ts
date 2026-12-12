@@ -41,11 +41,12 @@ function fakeSurface() {
 /** A controller over a session playing `patch`, its playheads at `at`. */
 function harness(patch: string) {
     const steps: [string, string][] = [];
+    const lives: [string, number, boolean, boolean][] = [];
     const session = new GridSession({
         moduleParams: () => ({}),
         sendSelected: () => {},
         sendSteps: (id, { steps: text }) => steps.push([id, text]),
-        playLiveNote: () => {},
+        playLiveNote: (...note) => lives.push(note),
         setModuleParam: () => {},
         updates: () => ({ applied: 0, cancelled: 0 }),
     });
@@ -55,7 +56,7 @@ function harness(patch: string) {
         positions: (ids) => ids.map((_, t) => at.positions[t] ?? NaN),
         session,
     });
-    return { at, controller, session, steps };
+    return { at, controller, lives, session, steps };
 }
 
 const TWO_GRIDS =
@@ -82,6 +83,24 @@ describe('the grid controller', () => {
         grid.press(tx, ty, false);
         expect(session.selected).toBe('$grid-2');
         controller.stop();
+    });
+
+    test('a pad plays live through the session once live is on', () => {
+        for (const [patch, pad, kit] of [
+            ["a: $sine($grid('<c3 - - ->*4'))", [0, 7], false],
+            ["a: $sine($grid('<bd - - ->*4', { mode: 'kit' }))", [0, 7], true],
+        ] as const) {
+            const { controller, lives } = harness(patch);
+            const grid = fakeSurface();
+            controller.setSurface(grid.surface);
+            grid.tap(...BUTTONS.live);
+            grid.tap(...pad);
+            expect(lives.map(([id, , k, on]) => [id, k, on])).toEqual([
+                ['$grid-1', kit, true],
+                ['$grid-1', kit, false],
+            ]);
+            controller.stop();
+        }
     });
 
     test('a frame draws a level per key', () => {
