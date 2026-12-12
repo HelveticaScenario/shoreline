@@ -445,7 +445,8 @@ describe('levels', () => {
             playing: [[{ loop: 0, step: 1 }]],
         });
         expect(new Set(grid.levels())).toEqual(new Set([0, 4, 8, 12, 15]));
-        expect(levelOf({ kind: 'onset' })).toBe(8);
+        expect(levelOf({ kind: 'onset' })).toBe(12);
+        expect(levelOf({ kind: 'tail' })).toBe(8);
         expect(levelOf({ kind: 'cursor' })).toBe(15);
     });
 

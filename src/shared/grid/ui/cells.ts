@@ -65,13 +65,14 @@ export function levelOf({ kind }: GridCell): number {
         case 'option':
         case 'tab':
             return DIM;
-        case 'onset':
         case 'tail':
         case 'padLit':
         case 'drumPadHits':
         case 'keyInScale':
         case 'flash':
             return MEDIUM;
+        // A hit over the tie that holds it.
+        case 'onset':
         case 'padRoot':
         case 'buttonOn':
             return BRIGHT;

@@ -320,7 +320,7 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 ### 5.1 Steps (rows 0–3)
 
 - Steps 0–31, eight to a row; a sequence or kit lane is at most 32 steps.
-- Inside the length an empty step lights dim; a dropped step past the end is off, and comes back on lengthening; onsets and ties medium; the playhead and a held step full.
+- Inside the length an empty step lights dim; a dropped step past the end is off, and comes back on lengthening; ties medium, onsets bright; the playhead and a held step full.
 
 ### 5.2 Note mode
 
@@ -353,7 +353,7 @@ A key for each `$grid` in call order from the top left, up to 127. Selected full
 
 - **16×16:** plays the 16×8 layout on its top half.
 - **Mono-bright grids** (40h, series, arduinome) and **8×8:** not supported, and left out of the grids Settings lists, as arcs are.
-- **Levels:** off and four more, as ansible's firmware lights its grid: dim 4, medium 8, bright 12, full 15. Dim: empty steps, notes outside the key, empty drum pads, buttons, options, tabs. Medium: onsets and ties, notes in the key, drum pads with hits, the key's notes on the scale screen, a tab flashing. Bright: root pads, a button held. Full: the playhead, a held step, selected and sounding pads, the option and tab chosen.
+- **Levels:** off and four more, as ansible's firmware lights its grid: dim 4, medium 8, bright 12, full 15. Dim: empty steps, notes outside the key, empty drum pads, buttons, options, tabs. Medium: ties, notes in the key, drum pads with hits, the key's notes on the scale screen, a tab flashing. Bright: onsets, root pads, a button held. Full: the playhead, a held step, selected and sounding pads, the option and tab chosen.
 - **Rendering:** the grid is a React app (`src/shared/grid/ui/`) on a renderer of its own (`react-reconciler`) whose one host element is a key: `<Key x y lit onPress />`. `lit` is a cell _kind_ (onset, tail, cursor, pad, padRoot, padSounding…), which `levelOf` maps to a varibright level; of two keys at one place the later lights it and hears its presses. What the player chooses on the grid (held steps, the screen shown, each tab's pads and notes) is React state, and a press commits its updates before the next key or frame. The guide's diagrams render the same `GridApp`, pressing keys as a player would.
 
 ## 6. Device layer (`src/main/grid/`)
