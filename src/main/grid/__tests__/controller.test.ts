@@ -129,7 +129,7 @@ describe('the grid controller', () => {
         const [tx, ty] = BUTTONS.tabs;
         grid.press(tx, ty, true);
         expect(grid.level(0, 0)).toBe(15);
-        expect(grid.level(1, 0)).toBe(9);
+        expect(grid.level(1, 0)).toBe(8);
         vi.advanceTimersByTime(112);
         expect(grid.level(1, 0)).toBe(4);
         controller.stop();

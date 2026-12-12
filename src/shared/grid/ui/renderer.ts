@@ -32,8 +32,6 @@ export interface KeyProps {
     x: number;
     y: number;
     lit: CellKind;
-    /** `lit="onset"`: the step's velocity, 0–5. */
-    velocity?: number;
     /** Hears the key go down, and go up again if this key is still shown. */
     onPress?: (press: KeyPress) => void;
 }
@@ -232,10 +230,7 @@ export function createGridRoot(now: () => number = Date.now): GridRoot {
                 () => ({ kind: 'off' }),
             );
             for (const { props } of container.keys) {
-                cells[props.y * GRID_COLS + props.x] = {
-                    kind: props.lit,
-                    velocity: props.velocity,
-                };
+                cells[props.y * GRID_COLS + props.x] = { kind: props.lit };
             }
             return cells;
         },

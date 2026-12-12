@@ -238,7 +238,6 @@ describe('the steps', () => {
             'empty',
             'off',
         ]);
-        expect(grid.cell(...stepKey(0)).velocity).toBe(3);
     });
 
     test('the playhead and a held step are brightest', () => {
@@ -441,9 +440,12 @@ describe('the buttons and screens', () => {
 });
 
 describe('levels', () => {
-    test('light steps by velocity, between their neighbours', () => {
-        expect(levelOf({ kind: 'onset', velocity: 0 })).toBe(6);
-        expect(levelOf({ kind: 'onset', velocity: 5 })).toBe(11);
+    test('are off and four more', () => {
+        const grid = gridHarness([NOTES], {
+            playing: [[{ loop: 0, step: 1 }]],
+        });
+        expect(new Set(grid.levels())).toEqual(new Set([0, 4, 8, 12, 15]));
+        expect(levelOf({ kind: 'onset' })).toBe(8);
         expect(levelOf({ kind: 'cursor' })).toBe(15);
     });
 

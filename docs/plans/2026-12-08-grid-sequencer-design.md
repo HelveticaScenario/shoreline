@@ -247,9 +247,9 @@ One voice: one space-separated step per grid column.
 | `[c3,e3,g3]`        | notes together; more than `lanes` is an error                  | several pitches in one column |
 | `-`, `~`            | rest                                                           | empty                         |
 | `_`                 | tie: the previous step holds through this one                  | tail cell                     |
-| `c3'4`              | velocity, on each note (Part A): `[c3'4,e3'4]`, `<c3'4 ->`     | onset brightness; Params page |
-| `s*2`, `s*3`, `s*4` | ratchet                                                        | Params page                   |
-| `s?`, `s?0.25`      | probability                                                    | dim / flicker; Params page    |
+| `c3'4`              | velocity, on each note (Part A): `[c3'4,e3'4]`, `<c3'4 ->`     | kept as the grid edits it     |
+| `s*2`, `s*3`, `s*4` | ratchet                                                        | kept as the grid edits it     |
+| `s?`, `s?0.25`      | probability                                                    | kept as the grid edits it     |
 | `<s s …>`           | the step per loop: `<c3 ->` plays every other loop of the lane | per-loop step; loop lens      |
 
 Numbers typed by hand (`0`, `60`) play as `$cycle` plays them, and the grid shows them at that pitch. The grid itself writes notes.
@@ -320,7 +320,7 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 ### 5.1 Steps (rows 0–3)
 
 - Steps 0–31, eight to a row; a sequence or kit lane is at most 32 steps.
-- Inside the length an empty step lights dimly (2); a dropped step past the end faintly (3) and comes back on lengthening; onsets 6–11 by velocity; ties 5; the playhead and a held step 15.
+- Inside the length an empty step lights dim; a dropped step past the end is off, and comes back on lengthening; onsets and ties medium; the playhead and a held step full.
 
 ### 5.2 Note mode
 
@@ -336,23 +336,24 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 - **Pads:** the 16 hits of `DEFAULT_KIT` as a 4×4 at the bottom left, `bd` bottom left, lane = row·4 + column counting from the bottom.
 - **Tap a pad:** select its lane; the steps show it. **Tap a step:** toggle a hit there. Like every key that can be held, a step or pad acts only on a tap, released within 300 ms; a pad held while a step sets its lane's length does nothing as it comes up.
 - **Hold a pad:** the steps show its lane. **+ press a step:** that lane's length (each lane loops on its own, §3). A lane with no hits has no voice to write it in, so the session keeps its length, and a lane whose last hit goes keeps its own, until the lane's first hit writes it; until then its steps light to that length.
-- **Pad lights:** an empty lane 3, a lane with hits 6, the selected 11, sounding 15: brighter than the note pads, as every drum pad is a lane to play.
+- **Pad lights:** an empty lane dim, a lane with hits medium, the selected and the sounding full.
 
 ### 5.4 Scale (hold S, note mode)
 
-- Rows 0–1: the twelve roots as a piano keyboard, the white keys C–B on row 1 (columns 0–6), the black keys above them (columns 1, 2, 4, 5, 6): the key's root lit 15, its other notes 8, the rest 4. Beside it on row 1, columns 9 and 10: In key, then Chromatic. Rows 2–: the scales (`GRID_SCALES`: major, minor, the modes, harmonic and melodic minor, the pentatonics, blues, whole tone).
+- Rows 0–1: the twelve roots as a piano keyboard, the white keys C–B on row 1 (columns 0–6), the black keys above them (columns 1, 2, 4, 5, 6): the key's root full, its other notes medium, the rest dim. Beside it on row 1, columns 9 and 10: In key, then Chromatic. Rows 2–: the scales (`GRID_SCALES`: major, minor, the modes, harmonic and melodic minor, the pentatonics, blues, whole tone).
 - **In key** writes `{ scale: 'c(minor)' }` into the `$grid`'s options, in `.scale(...)`'s syntax, and the steps are degrees of it (`0`, `4+`), wrapped in a `ScalePattern`. A new root or scale rewrites only the scale, so every step moves into the new key.
 - **Switching** between In key and Chromatic rewrites the steps to sound as they did: degrees become notes in the old key, and notes (a chord symbol's tones each) become degrees of the new key, raised with `+` outside the scale.
 - **Chromatic:** no scale in the patch; the key only chooses which pads light, kept per tab across runs.
 
 ### 5.5 Tabs (hold T)
 
-A key for each `$grid` in call order from the top left, up to 127. Selected 15, others 4, flashing 9 as their sequence starts a step. Tap one to select it; the view switches to it at once, and each tab keeps its pads, notes and lane.
+A key for each `$grid` in call order from the top left, up to 127. Selected full, others dim, flashing medium as their sequence starts a step. Tap one to select it; the view switches to it at once, and each tab keeps its pads, notes and lane.
 
 ### 5.6 Other sizes and devices
 
 - **16×16:** plays the 16×8 layout on its top half.
 - **Mono-bright grids** (40h, series, arduinome) and **8×8:** not supported, and left out of the grids Settings lists, as arcs are.
+- **Levels:** off and four more, as ansible's firmware lights its grid: dim 4, medium 8, bright 12, full 15. Dim: empty steps, notes outside the key, empty drum pads, buttons, options, tabs. Medium: onsets and ties, notes in the key, drum pads with hits, the key's notes on the scale screen, a tab flashing. Bright: root pads, a button held. Full: the playhead, a held step, selected and sounding pads, the option and tab chosen.
 - **Rendering:** the grid is a React app (`src/shared/grid/ui/`) on a renderer of its own (`react-reconciler`) whose one host element is a key: `<Key x y lit onPress />`. `lit` is a cell _kind_ (onset, tail, cursor, pad, padRoot, padSounding…), which `levelOf` maps to a varibright level; of two keys at one place the later lights it and hears its presses. What the player chooses on the grid (held steps, the screen shown, each tab's pads and notes) is React state, and a press commits its updates before the next key or frame. The guide's diagrams render the same `GridApp`, pressing keys as a player would.
 
 ## 6. Device layer (`src/main/grid/`)

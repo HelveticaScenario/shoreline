@@ -42,50 +42,46 @@ export type CellKind =
 
 export interface GridCell {
     kind: CellKind;
-    /** `onset`: the step's velocity, 0–5. */
-    velocity?: number;
 }
 
+/** The four levels the grid lights at, besides off. */
+export const DIM = 4;
+export const MEDIUM = 8;
+export const BRIGHT = 12;
+export const FULL = 15;
+
 /** The level the grid lights `cell` at. */
-export function levelOf(cell: GridCell): number {
-    switch (cell.kind) {
+export function levelOf({ kind }: GridCell): number {
+    switch (kind) {
         case 'off':
+        // Past the length: off, and back when the lane lengthens.
+        case 'ghost':
             return 0;
-        case 'pad':
-            return 1;
         // Dim, but clear of off: the steps a lane loops over show its length.
         case 'empty':
-            return 2;
-        case 'ghost':
+        case 'pad':
         case 'drumPad':
-            return 3;
-        case 'padLit':
         case 'button':
         case 'option':
         case 'tab':
-            return 4;
-        case 'tail':
-            return 5;
-        case 'drumPadHits':
-            return 6;
+            return DIM;
         case 'onset':
-            return 6 + Math.round(cell.velocity ?? 5);
-        case 'padRoot':
-            return 7;
+        case 'tail':
+        case 'padLit':
+        case 'drumPadHits':
         case 'keyInScale':
-            return 8;
         case 'flash':
-            return 9;
-        case 'padSelected':
-        case 'padStep':
-            return 11;
+            return MEDIUM;
+        case 'padRoot':
         case 'buttonOn':
-            return 12;
+            return BRIGHT;
         case 'cursor':
         case 'held':
-        case 'optionOn':
+        case 'padSelected':
+        case 'padStep':
         case 'padSounding':
+        case 'optionOn':
         case 'tabSelected':
-            return 15;
+            return FULL;
     }
 }

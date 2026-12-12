@@ -292,7 +292,6 @@ function Steps({
                 key={i}
                 lit={lit}
                 onPress={(press) => onPress(i, press)}
-                velocity={step?.kind === 'played' ? step.velocity : undefined}
                 x={x}
                 y={y}
             />,
