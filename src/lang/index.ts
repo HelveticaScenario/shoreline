@@ -1,5 +1,6 @@
 export * from './ast';
 export * from './walk';
+export { declaresName, UNSUPPORTED_NAMES } from './patchSyntax';
 export * from './lineIndex';
 export { bindingNameAt, bindingReadAt } from './bindingNames';
 export {
