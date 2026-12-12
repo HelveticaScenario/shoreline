@@ -56,7 +56,7 @@
     },
     "devDependencies": {
         "@emnapi/runtime": "^1.11.3",
-        "@napi-rs/cli": "3.5.0",
+        "@napi-rs/cli": "3.12.0",
         "@taplo/cli": "^0.7.0"
     },
     "lint-staged": {
