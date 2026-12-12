@@ -741,12 +741,12 @@ export interface IPCHandlers {
     [IPC_CHANNELS.UPDATE_ERROR]: (message: string) => void;
 
     // Grid controllers
-    /** The steps and scale the grid wrote into a `$grid`, for the editor to
-     *  write. */
+    /** The steps, scale and struct the grid wrote into a `$grid`, for the
+     *  editor to write. */
     [IPC_CHANNELS.GRID_STEPS]: (moduleId: string, write: GridWrite) => void;
     /** The `$grid` the grid controls. */
     [IPC_CHANNELS.GRID_SELECTED]: (moduleId: string | null) => void;
-    /** An editor undo changed a `$grid`'s steps and scale to `write`. */
+    /** An editor undo changed what a `$grid` plays to `write`. */
     [IPC_CHANNELS.GRID_REVERTED]: (moduleId: string, write: GridWrite) => void;
     /** The connected grids, sent whenever they or the choice change. */
     [IPC_CHANNELS.GRID_DEVICES]: (state: GridDevicesState) => void;

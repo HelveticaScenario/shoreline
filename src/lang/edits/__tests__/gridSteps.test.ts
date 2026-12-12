@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-    gridScaleAt,
-    gridScaleEdit,
+    gridOptionAt,
+    gridOptionEdit,
     gridStepsAt,
     gridStepsEdit,
 } from '../gridSteps';
@@ -96,7 +96,7 @@ const STYLE = {
 function scaled(source: string, scale: string | null): string | null {
     const at = source.indexOf('|');
     const plain = source.slice(0, at) + source.slice(at + 1);
-    const edit = gridScaleEdit(plain, at, scale, STYLE);
+    const edit = gridOptionEdit(plain, at, 'scale', scale, STYLE);
     return (
         edit && plain.slice(0, edit.start) + edit.text + plain.slice(edit.end)
     );
@@ -140,13 +140,50 @@ describe('a $grid’s scale', () => {
 
     test('reads the scale written', () => {
         const source = "a: $sine($grid('<0>*16', { scale: 'c(minor)' }))";
-        expect(gridScaleAt(source, source.indexOf('$grid'))).toBe('c(minor)');
-        expect(gridScaleAt("$grid('<c3>*16')", 0)).toBeNull();
+        expect(gridOptionAt(source, source.indexOf('$grid'), 'scale')).toBe(
+            'c(minor)',
+        );
+        expect(gridOptionAt("$grid('<c3>*16')", 0, 'scale')).toBeNull();
     });
 
     test('leaves a scale already written', () => {
         expect(
             scaled("|$grid('<0>*16', { scale: 'c(minor)' })", 'c(minor)'),
         ).toBeNull();
+    });
+});
+
+describe('a $grid’s struct', () => {
+    const structured = (source: string, struct: string | null) => {
+        const at = source.indexOf('|');
+        const plain = source.slice(0, at) + source.slice(at + 1);
+        const edit = gridOptionEdit(plain, at, 'struct', struct, STYLE);
+        return (
+            edit &&
+            plain.slice(0, edit.start) + edit.text + plain.slice(edit.end)
+        );
+    };
+
+    test('is written beside the scale, and taken out', () => {
+        expect(
+            structured(
+                "a: $sine(|$grid('<0>*16', { scale: 'c(minor)' }))",
+                '<x - x x>*8',
+            ),
+        ).toBe(
+            "a: $sine($grid('<0>*16', { scale: 'c(minor)', struct: '<x - x x>*8' }))",
+        );
+        expect(
+            structured(
+                "a: $sine(|$grid('<c3>*16', { struct: '<x>*4' }))",
+                null,
+            ),
+        ).toBe("a: $sine($grid('<c3>*16'))");
+    });
+
+    test('reads the struct written', () => {
+        const source = "$grid('<c3>*16', { struct: '<x ->*2' })";
+        expect(gridOptionAt(source, 0, 'struct')).toBe('<x ->*2');
+        expect(gridOptionAt("$grid('<c3>*16')", 0, 'struct')).toBeNull();
     });
 });

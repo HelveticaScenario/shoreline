@@ -854,8 +854,8 @@ pub struct SeqPatternParam {
     kit_symbols: Option<Arc<[String]>>,
 
     /// Whether the pattern is a `$grid`'s note-mode steps, as written or as
-    /// degrees of its scale, which may sound no more notes at once than its
-    /// lanes.
+    /// degrees of its scale, either sampled by its struct, which may sound no
+    /// more notes at once than its lanes.
     note_steps: bool,
 
     /// The parsed pattern.
@@ -896,6 +896,19 @@ impl JsonSchema for SeqPatternParam {
     }
 }
 
+/// Whether `source` is a `$grid`'s note-mode steps: as written or as degrees
+/// of its scale, and either sampled by its struct.
+fn is_note_steps(source: &SeqPatternSource) -> bool {
+    match source {
+        SeqPatternSource::Steps(_) => true,
+        SeqPatternSource::Scale(p) => matches!(*p.pattern, SeqPatternSource::Steps(_)),
+        SeqPatternSource::Struct(p) => {
+            !matches!(*p.pattern, SeqPatternSource::Struct(_)) && is_note_steps(&p.pattern)
+        }
+        _ => false,
+    }
+}
+
 impl SeqPatternParam {
     /// A parsed pattern with nothing baked yet. `Seq`'s `validate` hook bakes
     /// the ribbon window once both `pattern` and `ribbon` are known.
@@ -929,11 +942,7 @@ impl SeqPatternParam {
             return Err(kit_words_err(&words));
         }
         let kit_symbols = source.kit_symbols().map(Arc::from);
-        let note_steps = match &source {
-            SeqPatternSource::Steps(_) => true,
-            SeqPatternSource::Scale(p) => matches!(*p.pattern, SeqPatternSource::Steps(_)),
-            _ => false,
-        };
+        let note_steps = is_note_steps(&source);
         let (pattern, per_source) = super::lower::lower_source(source)?;
         Ok(Self {
             kit_symbols,

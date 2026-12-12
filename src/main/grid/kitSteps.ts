@@ -11,6 +11,7 @@ import {
     restOf,
     splitVoices,
     resizeVoice,
+    setStepsPerCycle,
 } from './stepLayout';
 import type { GridStep } from '../../shared/grid/model';
 import {
@@ -56,6 +57,12 @@ export class KitSteps {
 
     get stepsPerCycle(): number {
         return this.frame.stepsPerCycle;
+    }
+
+    /** Play `stepsPerCycle` steps to a cycle. An empty string has no voice to
+     *  write it on, so it plays the speed once a lane has a hit. */
+    setStepsPerCycle(stepsPerCycle: number): void {
+        setStepsPerCycle(this.frame, stepsPerCycle);
     }
 
     /** Each lane's steps as the grid's views draw them, null for a lane

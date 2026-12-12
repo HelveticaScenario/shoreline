@@ -21,7 +21,8 @@ const PAD_ROWS = 4;
 const KIT_COLS = 4;
 
 /** A button, by what it does. */
-export type GridButton = 'octaveUp' | 'octaveDown' | 'shift' | 'scale' | 'tabs';
+export type GridButton =
+    'octaveUp' | 'octaveDown' | 'shift' | 'scale' | 'struct' | 'speed' | 'tabs';
 
 /** Each button's key. Octave buttons sit beside the pads; the held buttons
  *  run up the bottom right corner. */
@@ -30,6 +31,8 @@ export const BUTTONS: Record<GridButton, readonly [number, number]> = {
     octaveUp: [8, 6],
     scale: [15, 6],
     shift: [15, 5],
+    speed: [15, 3],
+    struct: [15, 4],
     tabs: [15, 7],
 };
 
@@ -134,3 +137,9 @@ export const KEY_MODE_KEYS = {
 } as const;
 /** The scale screen: the scales from the third row, sixteen to a row. */
 export const SCALE_ROW = 2;
+
+/** The speed screen: the steps per cycle it offers, from the left. */
+export const SPEEDS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+
+/** The speed screen: the row of the steps' speeds, and of the struct's. */
+export const SPEED_ROWS = { steps: 0, struct: 1 } as const;

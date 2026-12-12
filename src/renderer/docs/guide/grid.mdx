@@ -38,6 +38,8 @@ eight to a row, above four rows of pads. The right half holds a few buttons:
 | + − | beside the pads: move the note pads an octave up or down    |
 | ⇧   | shift: with + or −, move the pads one note                  |
 | S   | hold for the scale screen, below                            |
+| X   | hold for the struct screen, below                           |
+| ×   | hold for the speed screen, below                            |
 | T   | hold for the tab screen, below                              |
 
 A step that plays a note lights bright, and the steps a tie holds it through
@@ -96,6 +98,30 @@ as notes, and they sound as they did. The rows below hold the scales. In key,
 a new root or scale moves the steps; chromatic, it only changes which pads
 are lit. Let go of S to play again.
 
+## Struct and speed
+
+<GridDiagram name="struct" />
+
+A struct picks which moments of the melody play, as `.struct(...)` does: the
+`$grid` plays the note sounding at each `x` of the struct, and nothing between.
+Hold X to see the struct's own 32 steps in place of the melody's, and tap a
+step to turn its `x` on or off; with ⇧, tap a step to make it the struct's
+last. The struct is written into the patch beside the steps:
+
+```js
+const seq = $grid('<c3 eb3 g3 bb3 c4 g3>*8', {
+  struct: '<x - x x - x x ->*8',
+})
+lead: $saw(seq).lpf('c6', 1).amp($perc(seq))
+```
+
+A melody of 6 steps under a struct of 8 makes a new phrase every time round.
+Turn off its last `x` and the `$grid` plays every step again.
+
+Hold × to set the speed, the steps played to a cycle: the top row for the
+steps, from 1 to 32, and the row below for the struct. The speed is the N of
+`<…>*N`, so the steps and the struct can each run at their own.
+
 ## Kit mode
 
 <GridDiagram name="kit" />
@@ -110,6 +136,7 @@ hit plays.
 - **Hold a pad and tap a step** to make it that lane's last step. Each lane
   can be its own length, and lanes of different lengths drift against each
   other and meet again later.
+- **Hold ×** to set the speed of every lane.
 
 ```js
 const drums = $grid(

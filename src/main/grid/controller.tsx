@@ -5,6 +5,7 @@
  */
 import {
     playingSteps,
+    playingStruct,
     stepInLoop,
     type GridTab,
 } from '../../shared/grid/model';
@@ -16,8 +17,9 @@ import type { GridSurface } from './surface';
 /** A frame every 16 ms: 60 fps at most. */
 const FRAME_MS = 16;
 
-/** How long a tab or lane stays lit after it starts a step. */
-const FLASH_MS = 90;
+/** How long a tab or lane stays lit after it starts a step, at most: it goes
+ *  dark halfway through the step, so steps played back to back still blink. */
+const FLASH_MS = 60;
 
 export interface GridControllerHost {
     session: GridSession;
@@ -36,6 +38,8 @@ export class GridController {
     private readonly flashes = new Map<string, number>();
     private tabs: GridTab[] = [];
     private playing: ({ step: number; loop: number } | null)[][] = [];
+    /** The playhead of each tab, in cycles. */
+    private positions: (number | null)[] = [];
 
     constructor(private readonly host: GridControllerHost) {}
 
@@ -75,9 +79,11 @@ export class GridController {
     /** Read the tabs and where they play now. */
     private refresh(): void {
         this.tabs = this.host.session.gridTabs;
-        const positions = this.host.positions(this.tabs.map(({ id }) => id));
+        this.positions = this.host
+            .positions(this.tabs.map(({ id }) => id))
+            .map((position) => (Number.isNaN(position) ? null : position));
         this.playing = this.tabs.map((tab, t) =>
-            playingSteps(tab, Number.isNaN(positions[t]) ? null : positions[t]),
+            playingSteps(tab, this.positions[t]),
         );
     }
 
@@ -99,17 +105,27 @@ export class GridController {
         );
         const selected = this.selectedIndex();
         const selectedTab = this.tabs[selected];
+        /** Whether tab `t` is in the first half of its step. */
+        const early = (t: number) => {
+            const position = this.positions[t];
+            if (position === null || position === undefined) return false;
+            const slot = position * this.tabs[t].stepsPerCycle;
+            return slot - Math.floor(slot) < 0.5;
+        };
         const flashing = {
             lanes: new Set(
                 (selectedTab?.voices ?? []).flatMap((_, lane) =>
-                    (this.flashes.get(`${selectedTab.id}:${lane}`) ?? 0) > now
+                    (this.flashes.get(`${selectedTab.id}:${lane}`) ?? 0) >
+                        now && early(selected)
                         ? [lane]
                         : [],
                 ),
             ),
             tabs: new Set(
                 this.tabs.flatMap((tab, t) =>
-                    (this.flashes.get(tab.id) ?? 0) > now ? [t] : [],
+                    (this.flashes.get(tab.id) ?? 0) > now && early(t)
+                        ? [t]
+                        : [],
                 ),
             ),
         };
@@ -124,6 +140,10 @@ export class GridController {
                 }}
                 playing={this.playing}
                 selected={selected}
+                structPlaying={
+                    selectedTab &&
+                    playingStruct(selectedTab, this.positions[selected] ?? null)
+                }
                 tabs={this.tabs}
             />,
         );

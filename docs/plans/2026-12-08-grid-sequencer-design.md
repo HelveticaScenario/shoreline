@@ -196,6 +196,7 @@ $grid(steps?: string, options?: {
     mode?: 'note' | 'kit';   // default 'note'; changes only by evaluating
     lanes?: number;          // note mode: most notes sounding at once (1–64), default 1. Changes only by evaluating
     scale?: string;          // note mode: the steps are degrees of this scale ('c(minor)'); the grid writes it (§5.4)
+    struct?: string;         // note mode: '<x - x x>*N', which samples the steps as `.struct` does; the grid writes it (§5.5)
 }): Collection
 ```
 
@@ -209,6 +210,7 @@ The steps are written `<steps>*N`, N steps to a cycle (1–256), and play exactl
 
     These match `$tr808` and `$tr909` voices. The kit is `DEFAULT_KIT` in `src/shared/grid/kit.ts`, so the factory, the session, the type declarations and `.kit()` with no arguments (Part B) share one list. It lands in PR 2, with `.kit()`. `lanes` is an error in kit mode, because the kit fixes the count at 16.
 
+- **Struct:** in note mode, `struct` is step notation of `x` and rests, at its own N and length, wrapping the steps (or their `ScalePattern`) in a `StructPattern`, so the `$grid` plays the note sounding at each `x`, exactly as `.struct(...)` does. Its span is the struct's highlight source, after the steps'. `$cycle` counts the lanes of struct-sampled steps as of the steps themselves. An empty struct samples nothing, and the `$grid` plays every step.
 - **Empty:** `$grid()` and ` $grid(`) `are valid and play nothing. Options with no steps yet take an empty string:` $grid(`, { mode: 'kit' }) `.
 - **Literals only:** `steps` is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
 - **Too many notes:** in note mode, a string that sounds more notes at once than `lanes` is refused at evaluation by Rust's `$cycle` param validator. It sweeps the baked haps as `seq_derive_lane_count` does, across every loop of `<…>` steps, counting a chord symbol's tones (`c3:M7` needs 4). The error is on the step's span: "`[c3,e3,g3]` plays 3 notes at once but this `$grid` has 1 lane: set `{ lanes: 3 }`". The grid never writes such a string, so it only comes from text typed by hand or a lowered `lanes`.
@@ -313,6 +315,8 @@ rows 0–3  32 steps, 8 a row          |
 rows 4–7  pads (note: 8×4 keyboard;  | (8,6) +   (15,5) ⇧ shift
           kit: 4×4 drum pads)        | (8,7) −   (15,6) S scale (hold)
                                      |           (15,7) T tabs (hold)
+                                     |           (15,4) X struct (hold)
+                                     |           (15,3) × speed (hold)
 ```
 
 Pressing a pad never sounds: the `$grid` plays only its steps, and the pads light as their notes or hits play.
@@ -345,15 +349,21 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 - **Switching** between In key and Chromatic rewrites the steps to sound as they did: degrees become notes in the old key, and notes (a chord symbol's tones each) become degrees of the new key, raised with `+` outside the scale.
 - **Chromatic:** no scale in the patch; the key only chooses which pads light, kept per tab across runs.
 
-### 5.5 Tabs (hold T)
+### 5.5 Struct (hold X, note mode) and speed (hold ×)
+
+- **Struct:** while X is held, the struct's steps take the place of the tab's on rows 0–3, lit and edited as kit steps are: a tap turns an `x` on or off, ⇧ and a step sets the struct's length, and its playhead runs at its own speed. A `$grid` with no struct shows a cycle of rests at the steps' speed. The struct is written into the options only while one of its steps plays, so turning off its last `x` takes it out.
+- **Speed:** while × is held, row 0 offers the steps' N (1, 2, 3, 4, 6, 8, 12, 16, 24, 32) and, in note mode, row 1 the struct's; the one playing is lit. A speed rewrites only the `*N`.
+- Screens held together show the last one pressed, so × over X sets the struct's speed and lets go back to the struct.
+
+### 5.6 Tabs (hold T)
 
 A key for each `$grid` in call order from the top left, up to 127. Selected full, others dim, flashing medium as their sequence starts a step. Tap one to select it; the view switches to it at once, and each tab keeps its pads, notes and lane.
 
-### 5.6 Other sizes and devices
+### 5.7 Other sizes and devices
 
 - **16×16:** plays the 16×8 layout on its top half.
 - **Mono-bright grids** (40h, series, arduinome) and **8×8:** not supported, and left out of the grids Settings lists, as arcs are.
-- **Levels:** off and four more, as ansible's firmware lights its grid: dim 4, medium 8, bright 12, full 15. Dim: empty steps, notes outside the key, empty drum pads, buttons, options, tabs. Medium: ties, notes in the key, drum pads with hits, the key's notes on the scale screen, a tab flashing. Bright: onsets, root pads, a button held. Full: the playhead, a held step, selected and sounding pads, the option and tab chosen.
+- **Levels:** off and four more, as ansible's firmware lights its grid: dim 4, medium 8, bright 12, full 15. Dim: empty steps, notes outside the key, empty drum pads, buttons, options, tabs. Medium: ties, notes in the key, drum pads with hits, the key's notes on the scale screen, a tab flashing until halfway through its step (60 ms at most), so steps played back to back blink. Bright: onsets, root pads, a button held. Full: the playhead, a held step, selected and sounding pads, the option and tab chosen.
 - **Rendering:** the grid is a React app (`src/shared/grid/ui/`) on a renderer of its own (`react-reconciler`) whose one host element is a key: `<Key x y lit onPress />`. `lit` is a cell _kind_ (onset, tail, cursor, pad, padRoot, padSounding…), which `levelOf` maps to a varibright level; of two keys at one place the later lights it and hears its presses. What the player chooses on the grid (held steps, the screen shown, each tab's pads and notes) is React state, and a press commits its updates before the next key or frame. The guide's diagrams render the same `GridApp`, pressing keys as a player would.
 
 ## 6. Device layer (`src/main/grid/`)
@@ -363,12 +373,12 @@ A key for each `$grid` in call order from the top left, up to 127. Selected full
 - **`session.ts`:** the tabs and the selected `$grid`, a step model per tab (note or kit), gestures → steps.
 - **`controller.tsx`:** renders `GridApp` on the surface each LED frame and on each key, from the session's tabs and the playheads.
 - **Settings:** "Grid" shows the serialosc state and, with several grids connected, which one plays (stored as `gridDevice` in the app config). serialosc is a separate install from monome; Settings links to it.
-- **Undo:** the editor's undo history holds every grid write, steps and scale as one step.
+- **Undo:** the editor's undo history holds every grid write, steps, scale and struct as one step.
 - **IPC:**
     - `GRID_DEVICES` (main → renderer).
     - `GRID_SELECTED {moduleId}` (main → renderer: moves the badge).
-    - `GRID_STEPS {moduleId, {steps, scale}}` (main → renderer).
-    - `GRID_REVERTED {moduleId, {steps, scale}}` (renderer → main, after an editor undo).
+    - `GRID_STEPS {moduleId, {steps, scale, struct}}` (main → renderer).
+    - `GRID_REVERTED {moduleId, {steps, scale, struct}}` (renderer → main, after an editor undo).
 
     Main knows every `$grid` and its mode from the applied patch graph.
 

@@ -6,6 +6,8 @@ import {
     kitPadKey,
     octaveKey,
     rootKey,
+    SPEED_ROWS,
+    SPEEDS,
     stepKey,
 } from '../../layout';
 import type { GridTab } from '../../model';
@@ -433,6 +435,85 @@ describe('the buttons and screens', () => {
             { scale: 'dorian', type: 'key' },
         ]);
         expect(grid.at(0, 0)).toBe('empty');
+    });
+
+    test('holding struct shows the struct’s steps, where a tap turns one on and shift sets the length', () => {
+        const grid = gridHarness(
+            [
+                noteTab([played('c3')], {
+                    struct: {
+                        ghosts: [],
+                        stepsPerCycle: 4,
+                        steps: [played('x'), rest, played('x'), rest],
+                    },
+                }),
+            ],
+            { structPlaying: { loop: 0, step: 2 } },
+        );
+        expect(grid.at(...BUTTONS.struct)).toBe('button');
+        grid.button('struct', true);
+        expect(grid.at(...BUTTONS.struct)).toBe('buttonOn');
+        expect([0, 1, 2, 3, 4].map((i) => grid.at(...grid.step(i)))).toEqual([
+            'onset',
+            'empty',
+            'cursor',
+            'empty',
+            'off',
+        ]);
+        expect(grid.at(...grid.pad(0, 0))).toBe('off');
+        grid.tap(...grid.step(1));
+        grid.button('shift', true);
+        grid.tap(...grid.step(5));
+        grid.button('shift', false);
+        grid.button('struct', false);
+        expect(grid.gestures).toEqual([
+            { loop: 0, step: 1, struct: true, type: 'toggle' },
+            { length: 6, struct: true, type: 'length' },
+        ]);
+        expect(grid.at(...grid.step(0))).toBe('onset');
+    });
+
+    test('a kit has no struct', () => {
+        const grid = gridHarness([KIT]);
+        expect(grid.at(...BUTTONS.struct)).toBe('off');
+    });
+
+    test('holding speed sets the steps’ speed and the struct’s', () => {
+        const grid = gridHarness([
+            noteTab([played('c3')], {
+                stepsPerCycle: 16,
+                struct: { ghosts: [], stepsPerCycle: 4, steps: [] },
+            }),
+        ]);
+        grid.button('speed', true);
+        const lit = (row: number) =>
+            SPEEDS.flatMap((speed, x) =>
+                grid.at(x, row) === 'optionOn' ? [speed] : [],
+            );
+        expect(lit(SPEED_ROWS.steps)).toEqual([16]);
+        expect(lit(SPEED_ROWS.struct)).toEqual([4]);
+        grid.tap(SPEEDS.indexOf(8), SPEED_ROWS.steps);
+        grid.tap(SPEEDS.indexOf(32), SPEED_ROWS.struct);
+        grid.button('speed', false);
+        expect(grid.gestures).toEqual([
+            { stepsPerCycle: 8, type: 'speed' },
+            { stepsPerCycle: 32, struct: true, type: 'speed' },
+        ]);
+    });
+
+    test('speed held over struct shows its screen until let go', () => {
+        const grid = gridHarness([
+            noteTab([], {
+                struct: { ghosts: [], stepsPerCycle: 8, steps: [] },
+            }),
+        ]);
+        grid.button('struct', true);
+        grid.button('speed', true);
+        expect(grid.at(SPEEDS.indexOf(8), SPEED_ROWS.struct)).toBe('optionOn');
+        grid.button('speed', false);
+        expect(grid.at(...BUTTONS.struct)).toBe('buttonOn');
+        expect(grid.at(SPEEDS.indexOf(8), SPEED_ROWS.struct)).toBe('off');
+        expect(grid.at(...grid.step(0))).toBe('empty');
     });
 
     test('a screen lets go of the steps held', () => {

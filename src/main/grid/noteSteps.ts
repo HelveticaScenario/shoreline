@@ -9,6 +9,7 @@ import {
     type GridText,
     restOf,
     resizeVoice,
+    setStepsPerCycle,
     splitVoices,
 } from './stepLayout';
 import type { GridStep } from '../../shared/grid/model';
@@ -28,8 +29,9 @@ import {
 
 export class NoteSteps {
     private readonly frame: GridText;
-    /** The string was empty: it stays empty until a step is written. */
-    private readonly blank: boolean;
+    /** The string was empty: it stays empty until a step or speed is
+     *  written. */
+    private blank: boolean;
     private readonly voice: string[];
     private readonly rest: string;
     /** What each step held before it was turned off. */
@@ -57,6 +59,21 @@ export class NoteSteps {
 
     get length(): number {
         return this.voice.length;
+    }
+
+    /** Whether any step plays. */
+    get plays(): boolean {
+        return this.voice.some((token) => isPlayed(token));
+    }
+
+    /** Play `stepsPerCycle` steps to a cycle; an empty sequence takes a cycle
+     *  of rests to write it on. */
+    setStepsPerCycle(stepsPerCycle: number): void {
+        setStepsPerCycle(this.frame, stepsPerCycle);
+        this.blank = false;
+        if (this.length === 0) {
+            this.setLength(stepsPerCycle);
+        }
     }
 
     /** The steps as the grid's views draw them. */

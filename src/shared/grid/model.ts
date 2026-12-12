@@ -42,6 +42,16 @@ export interface GridTab {
     /** Note mode: the steps are degrees of `key`, as in `2` and `4+`; else
      *  they are notes. */
     inKey: boolean;
+    /** Note mode: the struct that samples the steps, whose steps are `x` or
+     *  rests; none plays every step. */
+    struct?: GridStruct;
+}
+
+/** A struct's steps, with their own length and speed. */
+export interface GridStruct {
+    steps: GridStep[];
+    ghosts: GridStep[];
+    stepsPerCycle: number;
 }
 
 /** The step each lane plays, and how many times it has looped, at playhead
@@ -62,6 +72,25 @@ export function playingSteps(
     });
 }
 
+/** The struct step playing at playhead `position` (cycles); null before
+ *  it plays or with no struct. */
+export function playingStruct(
+    tab: GridTab,
+    position: number | null,
+): { step: number; loop: number } | null {
+    const struct = tab.struct;
+    if (position === null || !struct) {
+        return null;
+    }
+    const length =
+        struct.steps.length === 0 ? struct.stepsPerCycle : struct.steps.length;
+    const slot = Math.floor(position * struct.stepsPerCycle + 1e-9);
+    return {
+        loop: Math.floor(slot / length),
+        step: ((slot % length) + length) % length,
+    };
+}
+
 /** The step of `step` a loop plays: a `<…>` step's entry for `loop`. */
 export function stepInLoop(step: GridStep, loop: number): GridStep {
     return step.kind === 'loop' && step.loops.length > 0
@@ -74,9 +103,11 @@ export function isOnset(step: GridStep): boolean {
     return step.kind === 'played' || step.kind === 'other';
 }
 
-/** What the grid writes into a `$grid`'s call: its steps string, and the
- *  scale its steps are degrees of, null for none. */
+/** What the grid writes into a `$grid`'s call: its steps string, the scale
+ *  its steps are degrees of, and the struct that samples them, null for
+ *  none. */
 export interface GridWrite {
     steps: string;
     scale: string | null;
+    struct: string | null;
 }

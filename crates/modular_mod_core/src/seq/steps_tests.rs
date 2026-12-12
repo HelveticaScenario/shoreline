@@ -35,6 +35,18 @@ fn scaled_steps(source: &str, scale: &str) -> SeqPatternParam {
     SeqPatternParam::from_source(source).expect("scaled steps lower")
 }
 
+/// Steps sampled at the onsets of `structure`, as a `$grid` with a struct
+/// plays them.
+fn structured_steps(source: &str, structure: &str) -> SeqPatternParam {
+    let wire = json!({
+        "__kind": "StructPattern",
+        "pattern": steps_wire(source),
+        "bool_pattern": ParsedPatternPayload::parse_for_test(structure),
+    });
+    let source: SeqPatternSource = serde_json::from_value(wire).expect("wire json parses");
+    SeqPatternParam::from_source(source).expect("structured steps lower")
+}
+
 fn plain(source: &str) -> SeqPatternParam {
     SeqPatternParam::from_source(SeqPatternSource::Single(
         ParsedPatternPayload::parse_for_test(source),
@@ -173,4 +185,16 @@ fn more_notes_than_a_grid_plays_ask_for_fewer() {
         message.ends_with("a `$grid` plays at most 64, so play fewer notes together"),
         "{message}"
     );
+}
+
+#[test]
+fn a_struct_samples_the_steps_at_its_onsets_and_checks_their_lanes() {
+    assert_eq!(
+        haps(&structured_steps("<c3 e3 g3 b3>*4", "<x ~ x ~>*4"), 1),
+        haps(&plain("c3 ~ g3 ~"), 1),
+    );
+    let mut param = structured_steps("<[c3,e3] ~>*2", "<x x>*4");
+    param.bake(0.0, 4.0);
+    assert!(param.steps_overflow_err(1).is_some());
+    assert_eq!(param.steps_overflow_err(2), None);
 }

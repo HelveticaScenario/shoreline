@@ -1,26 +1,16 @@
 /**
  * The whole grid: the selected tab's steps and pads and the buttons, or,
- * while the tab or scale button is held, its screen over the grid.
+ * while a screen's button is held, its screen over the grid: the last one
+ * pressed of those held.
  */
 import { useState } from 'react';
 
 import type { GridGesture } from '../gestures';
-import {
-    BUTTONS,
-    GRID_COLS,
-    KEY_MODE_KEYS,
-    KEY_OCTAVES,
-    MAX_TABS,
-    octaveKey,
-    rootKey,
-    SCALE_ROW,
-    type GridButton,
-} from '../layout';
+import { BUTTONS, type GridButton } from '../layout';
 import type { GridTab } from '../model';
 import { movedPads } from '../pads';
-import { GRID_SCALES, inScale } from '../scales';
-import type { CellKind } from './cells';
 import { Key, type KeyPress } from './renderer';
+import { ScaleScreen, SpeedScreen, StructScreen, TabScreen } from './screens';
 import {
     defaultChoices,
     TabView,
@@ -29,13 +19,15 @@ import {
 } from './TabView';
 
 /** A screen shown while its button is held. */
-type Screen = 'tabs' | 'scale';
+type Screen = 'tabs' | 'scale' | 'struct' | 'speed';
 
 export interface GridAppProps {
     tabs: GridTab[];
     selected: number;
     /** Per tab, per lane. */
     playing: Playing[][];
+    /** Where the selected tab's struct is playing. */
+    structPlaying?: Playing;
     /** Tabs, and lanes of the selected tab, that started a step just now. */
     flashing: { tabs: ReadonlySet<number>; lanes: ReadonlySet<number> };
     onGesture: (gesture: GridGesture) => void;
@@ -46,11 +38,14 @@ export function GridApp({
     tabs,
     selected,
     playing,
+    structPlaying = null,
     flashing,
     onGesture,
     onSelect,
 }: GridAppProps) {
-    const [screen, setScreen] = useState<Screen | null>(null);
+    /** The screens whose buttons are down, in the order pressed. */
+    const [held, setHeld] = useState<Screen[]>([]);
+    const screen = held.at(-1) ?? null;
     const [shift, setShift] = useState(false);
     const [choices, setChoices] = useState<ReadonlyMap<string, TabChoices>>(
         new Map(),
@@ -70,9 +65,10 @@ export function GridApp({
     const hold =
         (button: Screen) =>
         ({ down }: KeyPress) =>
-            setScreen((shown) =>
-                down ? button : shown === button ? null : shown,
-            );
+            setHeld((screens) => [
+                ...screens.filter((s) => s !== button),
+                ...(down ? [button] : []),
+            ]);
 
     const button = (
         name: GridButton,
@@ -99,6 +95,15 @@ export function GridApp({
             />
         ) : !tab || !tabChoices ? null : screen === 'scale' && isNote ? (
             <ScaleScreen onGesture={onGesture} tab={tab} />
+        ) : screen === 'struct' && isNote ? (
+            <StructScreen
+                onGesture={onGesture}
+                playing={structPlaying}
+                shift={shift}
+                tab={tab}
+            />
+        ) : screen === 'speed' ? (
+            <SpeedScreen onGesture={onGesture} tab={tab} />
         ) : (
             <TabView
                 choices={tabChoices}
@@ -128,6 +133,10 @@ export function GridApp({
                 button('scale', screen === 'scale', hold('scale'))}
             {buttons &&
                 isNote &&
+                button('struct', screen === 'struct', hold('struct'))}
+            {buttons && button('speed', screen === 'speed', hold('speed'))}
+            {buttons &&
+                isNote &&
                 screen === null &&
                 (['octaveUp', 'octaveDown'] as const).map((name) => {
                     const by = name === 'octaveUp' ? 1 : -1;
@@ -141,109 +150,4 @@ export function GridApp({
                 })}
         </>
     );
-}
-
-/** The tab screen: a key for each `$grid`, from the top left. */
-function TabScreen({
-    tabs,
-    selected,
-    flashing,
-    onSelect,
-}: {
-    tabs: GridTab[];
-    selected: number;
-    flashing: ReadonlySet<number>;
-    onSelect: (index: number) => void;
-}) {
-    return tabs.slice(0, MAX_TABS).map((_, t) => (
-        <Key
-            key={t}
-            lit={
-                t === selected
-                    ? 'tabSelected'
-                    : flashing.has(t)
-                      ? 'flash'
-                      : 'tab'
-            }
-            onPress={({ down }) => {
-                if (down) onSelect(t);
-            }}
-            x={t % GRID_COLS}
-            y={Math.floor(t / GRID_COLS)}
-        />
-    ));
-}
-
-/** The scale screen: the twelve roots as a keyboard, the root's octave, In
- *  key and Chromatic, and the scales, the tab's own lit. The keyboard lights
- *  the key's root brightest and its other notes over the rest. */
-function ScaleScreen({
-    tab: { inKey, key },
-    onGesture,
-}: {
-    tab: GridTab;
-    onGesture: (gesture: GridGesture) => void;
-}) {
-    const option = (
-        id: string,
-        x: number,
-        y: number,
-        on: boolean,
-        gesture: GridGesture,
-        off: CellKind = 'option',
-    ) => (
-        <Key
-            key={id}
-            lit={on ? 'optionOn' : off}
-            onPress={({ down }) => {
-                if (down) onGesture(gesture);
-            }}
-            x={x}
-            y={y}
-        />
-    );
-    return (
-        <>
-            {Array.from({ length: 12 }, (_, root) =>
-                option(
-                    `root${root}`,
-                    ...rootKey(root),
-                    root === key.root,
-                    { root, type: 'key' },
-                    inScale(key, root) ? 'keyInScale' : 'option',
-                ),
-            )}
-            {KEY_OCTAVES.map((octave) =>
-                option(
-                    `octave${octave}`,
-                    ...octaveKey(octave),
-                    octave === (key.octave ?? 4),
-                    { octave, type: 'key' },
-                ),
-            )}
-            {option('inKey', ...KEY_MODE_KEYS.inKey, inKey, {
-                inKey: true,
-                type: 'key',
-            })}
-            {option('chromatic', ...KEY_MODE_KEYS.chromatic, !inKey, {
-                inKey: false,
-                type: 'key',
-            })}
-            {GRID_SCALES.map((scale, i) =>
-                option(
-                    scale,
-                    i % GRID_COLS,
-                    SCALE_ROW + Math.floor(i / GRID_COLS),
-                    sameScale(scale, key.scale),
-                    { scale, type: 'key' },
-                ),
-            )}
-        </>
-    );
-}
-
-/** Whether scale names `a` and `b` are the same, as the engine reads them. */
-function sameScale(a: string, b: string): boolean {
-    const words = (name: string) => name.trim().toLowerCase().split(/\s+/);
-    return words(a).join(' ') === words(b).join(' ');
 }

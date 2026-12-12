@@ -1,5 +1,5 @@
 import React from 'react';
-import { playingSteps } from '../../shared/grid/model';
+import { playingSteps, playingStruct } from '../../shared/grid/model';
 import { GRID_COLS, GRID_ROWS } from '../../shared/grid/layout';
 import { GridApp } from '../../shared/grid/ui/GridApp';
 import { createGridRoot } from '../../shared/grid/ui/renderer';
@@ -28,6 +28,10 @@ function diagramLevels(spec: GridDiagramSpec): Uint8Array {
                     playingSteps(tab, spec.positions[i] ?? null),
                 )}
                 selected={spec.selected}
+                structPlaying={playingStruct(
+                    spec.tabs[spec.selected],
+                    spec.positions[spec.selected] ?? null,
+                )}
                 tabs={spec.tabs}
             />,
         );

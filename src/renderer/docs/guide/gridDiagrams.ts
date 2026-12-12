@@ -35,6 +35,8 @@ const BUTTON_LABELS: Record<GridButton, string> = {
     octaveUp: '+',
     scale: 'S',
     shift: '⇧',
+    speed: '×',
+    struct: 'X',
     tabs: 'T',
 };
 
@@ -114,6 +116,16 @@ const DRUMS = tab('kit', [
 
 const BASS = tab('note', ['c2 _ _ - c2 _ eb2 -']);
 
+const STRUCTURED = {
+    ...tab('note', ['c3 eb3 g3 bb3 c4 g3']),
+    stepsPerCycle: 8,
+    struct: {
+        ghosts: [],
+        steps: steps('x - x x - x x -'),
+        stepsPerCycle: 8,
+    },
+};
+
 /** The note pad at column `col`, row `row` from the bottom. */
 const pad = (col: number, row: number): GridKeyAt => [col, 7 - row];
 
@@ -161,6 +173,15 @@ export const GRID_DIAGRAMS = {
         selected: 0,
         tabs: [DEGREES],
         holds: [BUTTONS.scale],
+    },
+    struct: {
+        bands: [{ label: 'struct', row: 0 }],
+        caption:
+            'Holding X: the struct’s 8 steps, its `x`s bright, the playhead on the sixth.',
+        positions: [0.66],
+        selected: 0,
+        tabs: [STRUCTURED],
+        holds: [BUTTONS.struct],
     },
     tabs: {
         bands: [{ label: 'tabs', row: 0 }],

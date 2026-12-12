@@ -106,10 +106,11 @@ function KitView({
     return (
         <>
             <Steps
-                lane={lane}
+                ghosts={tab.ghosts[lane]}
                 onPress={pressStep}
                 playing={playing[lane]}
-                tab={tab}
+                stepsPerCycle={tab.stepsPerCycle}
+                voice={tab.voices[lane]}
             />
             {tab.voices.map((voice, pad) => {
                 const [x, y] = kitPadKey(pad);
@@ -221,11 +222,12 @@ function NoteView({
     return (
         <>
             <Steps
+                ghosts={tab.ghosts[0]}
                 held={held}
-                lane={0}
                 onPress={pressStep}
                 playing={playing[0]}
-                tab={tab}
+                stepsPerCycle={tab.stepsPerCycle}
+                voice={tab.voices[0]}
             />
             {notePadKeys().map(({ col, row, x, y }) => {
                 const midi = padMidi(tab, choices, col, row);
@@ -255,27 +257,30 @@ function NoteView({
     );
 }
 
-/** A lane's steps, lit by what they play, with its length and playhead. */
-function Steps({
-    tab,
-    lane,
+/** A lane's steps, lit by what they play, with its length and playhead. A
+ *  lane with no steps loops over a cycle. */
+export function Steps({
+    voice: steps,
+    ghosts = [],
+    stepsPerCycle,
     playing,
     held = null,
     onPress,
 }: {
-    tab: GridTab;
-    lane: number;
+    voice: GridStep[] | null | undefined;
+    ghosts?: GridStep[];
+    stepsPerCycle: number;
     playing: Playing | undefined;
     held?: number | null;
     onPress: (step: number, press: KeyPress) => void;
 }) {
-    const voice = tab.voices[lane] ?? [];
-    const length = voice.length === 0 ? tab.stepsPerCycle : voice.length;
+    const voice = steps ?? [];
+    const length = voice.length === 0 ? stepsPerCycle : voice.length;
     const loop = playing?.loop ?? 0;
     const keys = [];
     for (let i = 0; i < MAX_STEPS; i++) {
         const [x, y] = stepKey(i);
-        const ghost = tab.ghosts[lane]?.[i - voice.length];
+        const ghost = ghosts[i - voice.length];
         const step = voice[i] && stepInLoop(voice[i], loop);
         const lit: CellKind =
             i === held

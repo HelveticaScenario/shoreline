@@ -237,6 +237,18 @@ describe('$grid', () => {
         });
     });
 
+    test('a $grid with a struct samples its steps at each x', () => {
+        const patch = execPatch(
+            "a: $sine($grid('<0 2 4+>*8', { scale: 'c(minor)', struct: '<x - x x>*4' }))",
+        );
+        const [cycle] = findModules(patch, '$cycle');
+        expect(cycle.params.pattern).toMatchObject({
+            __kind: 'StructPattern',
+            bool_pattern: { source: '<x - x x>*4' },
+            pattern: { __kind: 'ScalePattern', scale: 'c(minor)' },
+        });
+    });
+
     test.each(["$grid('')", '$grid()', "$grid('', { mode: 'kit' })"])(
         '%s plays nothing',
         (call) => {
@@ -279,6 +291,16 @@ describe('$grid', () => {
             'this call already made a $grid',
         ],
         ["a: $sine($grid('<[c3,e3]>*16'))", 'set `{ lanes: 2 }`'],
+        [
+            "$grid('<bd>*16', { mode: 'kit', struct: '<x>*4' })",
+            'leave out struct',
+        ],
+        ["$grid('<c3>*16', { struct: '<c3 x>*4' })", "isn't a struct step"],
+        ["$grid('<c3>*16', { struct: 'x x' })", "as in '<x - x x>*16'"],
+        [
+            "const s = '<x>*4'\na: $sine($grid('<c3>*16', { struct: s }))",
+            'write struct as a string',
+        ],
     ])('refuses %s', (call, message) => {
         const source = call.includes(':') ? call : `a: $sine(${call})`;
         expect(() => execPatch(source)).toThrow(message);

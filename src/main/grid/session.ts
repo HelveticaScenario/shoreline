@@ -1,15 +1,17 @@
 /**
  * The grid session: the `$grid`s of the playing patch as tabs, one selected,
  * each with a step model the grid's gestures edit. An edit is heard at once,
- * as a `setModuleParam` edit of the `$grid`'s `$cycle`, and its steps string
- * and scale are sent to the editor to write into the patch, which doesn't
- * run. The engine applies the edit again over a patch still compiling, so
- * the session reads each patch's steps from the engine once it plays.
+ * as a `setModuleParam` edit of the `$grid`'s `$cycle`, and its steps
+ * string, scale and struct are sent to the editor to write into the patch,
+ * which doesn't run. The engine applies the edit again over a patch still
+ * compiling, so the session reads each patch's steps from the engine once it
+ * plays.
  */
 import { noteVoltages, type PatchGraph } from '@modular/core';
 
 import {
     gridPattern,
+    MAX_STEPS_PER_CYCLE,
     type GridMode,
     type GridPattern,
 } from '../dsl/miniNotation/steps';
@@ -44,8 +46,8 @@ export interface GridSessionHost {
     /** The last update the engine applied, and the last queued update it
      *  cancelled. */
     updates(): { applied: number; cancelled: number };
-    /** The steps string and scale the editor writes into the `$grid`'s
-     *  call. */
+    /** The steps string, scale and struct the editor writes into the
+     *  `$grid`'s call. */
     sendSteps(moduleId: string, write: GridWrite): void;
     sendSelected(moduleId: string | null): void;
 }
@@ -56,6 +58,9 @@ interface Tab {
     /** Note mode: the notes a step can play together. */
     lanes: number;
     steps: NoteSteps | KitSteps;
+    /** Note mode: the struct's steps, written into the call only while
+     *  one of them plays. */
+    struct: NoteSteps | null;
     key: GridKey;
     inKey: boolean;
 }
@@ -138,20 +143,26 @@ export class GridSession {
             this.rekey(tab, gesture);
             return;
         }
-        const before = tab.steps.text;
+        const before = writeOf(tab);
         const tails = tailsOf(tab.steps).map((tail) => [...tail]);
+        const structTail = [...(tab.struct?.tail ?? [])];
+        const structText = tab.struct?.text ?? '';
         applyGesture(tab, gesture);
         // A gesture can change what the grid draws and leave the text as it
         // was, as a length given to an empty kit lane does.
         drawn.delete(tab.steps);
-        const text = tab.steps.text;
-        if (text === before) {
+        const after = writeOf(tab);
+        if (sameWrite(after, before)) {
             return;
         }
-        if (this.play(tab, text, tab.inKey ? keySpec(tab.key) : null)) {
-            this.host.sendSteps(tab.id, writeOf(tab));
+        if (this.play(tab, after, after.struct !== before.struct)) {
+            this.host.sendSteps(tab.id, after);
         } else {
-            tab.steps = stepsFor(tab.mode, before, tails);
+            tab.steps = stepsFor(tab.mode, before.steps, tails);
+            if (tab.struct) {
+                tab.struct = structFor(structText, before.steps);
+                tab.struct.tail = structTail;
+            }
         }
     }
 
@@ -196,7 +207,12 @@ export class GridSession {
                       },
             );
         }
-        if (this.play(tab, steps.text, inKey ? keySpec(key) : null, true)) {
+        const write = {
+            ...writeOf(tab),
+            scale: inKey ? keySpec(key) : null,
+            steps: steps.text,
+        };
+        if (this.play(tab, write, true)) {
             Object.assign(tab, { inKey, key, steps });
             this.host.sendSteps(tab.id, writeOf(tab));
         }
@@ -204,23 +220,22 @@ export class GridSession {
 
     /** The editor undid or redid a grid's edit back to `write`: play it, and
      *  edit from it. */
-    reverted(id: string, { scale, steps }: GridWrite): void {
+    reverted(id: string, write: GridWrite): void {
         this.sync();
         const tab = this.tab(id);
         const current = tab && writeOf(tab);
-        if (
-            !tab ||
-            !current ||
-            (current.steps === steps && current.scale === scale)
-        ) {
+        if (!tab || !current || sameWrite(current, write)) {
             return;
         }
+        const { scale, steps, struct } = write;
         const key = scale === null ? tab.key : keyOf(scale);
-        if (key && this.play(tab, steps, scale, scale !== current.scale)) {
+        const whole = scale !== current.scale || struct !== current.struct;
+        if (key && this.play(tab, write, whole)) {
             Object.assign(tab, {
                 inKey: scale !== null,
                 key,
                 steps: stepsFor(tab.mode, steps),
+                struct: tab.struct && structFor(struct ?? '', steps),
             });
         }
     }
@@ -280,11 +295,15 @@ export class GridSession {
             const same =
                 old.inKey === read.inKey &&
                 squashed(old.steps.text) === squashed(read.steps.text);
+            const sameStruct =
+                squashed(writtenStruct(old) ?? '') ===
+                squashed(writtenStruct(read) ?? '');
             return {
                 ...read,
                 // Chromatic steps keep the key the pads light.
                 key: read.inKey ? read.key : old.key,
                 steps: same ? old.steps : read.steps,
+                struct: sameStruct ? old.struct : read.struct,
             };
         });
         const ids = this.ids();
@@ -300,23 +319,16 @@ export class GridSession {
         this.setSelected(next);
     }
 
-    /** Swap `text`, degrees of `scale` unless null, into the tab's `$cycle`;
-     *  the whole pattern when `whole`, as when the scale changes. False when
-     *  the engine would refuse it. */
-    private play(
-        tab: Tab,
-        text: string,
-        scale: string | null,
-        whole = false,
-    ): boolean {
+    /** Swap `write` into the tab's `$cycle`; the whole pattern when
+     *  `whole`, as when the scale or struct changes. False when the engine
+     *  would refuse it. */
+    private play(tab: Tab, write: GridWrite, whole = false): boolean {
         let ops: ParamOp[];
         try {
-            const pattern = gridPattern(
-                text,
-                tab.mode,
-                undefined,
-                scale ?? undefined,
-            );
+            const pattern = gridPattern(write.steps, tab.mode, {
+                scale: write.scale ?? undefined,
+                struct: write.struct ?? undefined,
+            });
             ops = whole
                 ? [{ op: 'set', path: ['pattern'], value: pattern }]
                 : stepOps(pattern);
@@ -346,10 +358,12 @@ export class GridSession {
  * `$grid`'s mode it plays nothing, and the patch's steps per cycle stand.
  */
 function stepOps(pattern: GridPattern): ParamOp[] {
-    const [steps, at] =
-        pattern.__kind === 'StepPattern'
-            ? [pattern, ['pattern']]
-            : [pattern.pattern, ['pattern', 'pattern']];
+    const at = ['pattern'];
+    let steps: GridPattern = pattern;
+    while (steps.__kind !== 'StepPattern') {
+        steps = steps.pattern;
+        at.push('pattern');
+    }
     return (['ast', 'source', 'all_spans'] as const).map((key) => ({
         op: 'set',
         path: [...at, key],
@@ -358,7 +372,10 @@ function stepOps(pattern: GridPattern): ParamOp[] {
 }
 
 function readTab(id: string, params: Record<string, unknown>): Tab {
-    const pattern = params.pattern as GridPattern;
+    const played = params.pattern as GridPattern;
+    const struct =
+        played.__kind === 'StructPattern' ? played.bool_pattern.source : '';
+    const pattern = played.__kind === 'StructPattern' ? played.pattern : played;
     const mode: GridMode = pattern.__kind === 'KitPattern' ? 'kit' : 'note';
     const steps = pattern.__kind === 'StepPattern' ? pattern : pattern.pattern;
     const key = pattern.__kind === 'ScalePattern' ? keyOf(pattern.scale) : null;
@@ -369,7 +386,18 @@ function readTab(id: string, params: Record<string, unknown>): Tab {
         lanes: typeof params.lanes === 'number' ? params.lanes : 1,
         mode,
         steps: stepsFor(mode, steps.source),
+        struct: mode === 'note' ? structFor(struct, steps.source) : null,
     };
+}
+
+/** The struct `source` writes; with none, a cycle of rests at the speed of
+ *  `steps`, which play every step until one is turned on. */
+function structFor(source: string, steps: string): NoteSteps {
+    const struct = new NoteSteps(source);
+    if (source.trim() === '') {
+        struct.setStepsPerCycle(new NoteSteps(steps).stepsPerCycle);
+    }
+    return struct;
 }
 
 /** The key scale spec `spec` names, or null for one the grid can't read. */
@@ -399,7 +427,17 @@ function writeOf(tab: Tab): GridWrite {
     return {
         scale: tab.inKey ? keySpec(tab.key) : null,
         steps: tab.steps.text,
+        struct: writtenStruct(tab),
     };
+}
+
+/** The struct a tab writes: none until one of its steps plays. */
+function writtenStruct(tab: Tab): string | null {
+    return tab.struct?.plays ? tab.struct.text : null;
+}
+
+function sameWrite(a: GridWrite, b: GridWrite): boolean {
+    return a.steps === b.steps && a.scale === b.scale && a.struct === b.struct;
 }
 
 /** The steps `source` writes, bringing back `tails` (from `tailsOf`) when
@@ -417,6 +455,9 @@ function stepsFor(
     }
     return steps;
 }
+
+/** What a struct step plays. */
+const STRUCT_HIT = 'x';
 
 /** A loop index, where a gesture gives one. */
 const isLoop = (n: unknown): boolean =>
@@ -437,6 +478,9 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
               (l ?? 0) >= 0 &&
               (l ?? 0) < DEFAULT_KIT.length
             : l === undefined;
+    if ('struct' in gesture && gesture.struct && (kit || 'lane' in gesture)) {
+        return false;
+    }
     switch (gesture.type) {
         case 'toggle':
             return isStep(gesture.step) && lane(gesture.lane);
@@ -455,6 +499,12 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
                 gesture.length >= 1 &&
                 gesture.length <= MAX_STEPS &&
                 lane(gesture.lane)
+            );
+        case 'speed':
+            return (
+                Number.isInteger(gesture.stepsPerCycle) &&
+                gesture.stepsPerCycle >= 1 &&
+                gesture.stepsPerCycle <= MAX_STEPS_PER_CYCLE
             );
         case 'key':
             return (
@@ -479,14 +529,16 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
  *  tabs many times a second. A gesture clears its tab's. */
 const drawn = new WeakMap<
     NoteSteps | KitSteps,
-    { text: string; tab: GridTab }
+    { text: string; struct: string; tab: GridTab }
 >();
 
 function gridTabOf(tab: Tab): GridTab {
     const { steps } = tab;
     const cached = drawn.get(steps);
+    const struct = tab.struct?.text ?? '';
     if (
         cached?.text === steps.text &&
+        cached.struct === struct &&
         cached.tab.id === tab.id &&
         cached.tab.key === tab.key &&
         cached.tab.inKey === tab.inKey
@@ -494,7 +546,7 @@ function gridTabOf(tab: Tab): GridTab {
         return cached.tab;
     }
     const grid = readGridTab(tab);
-    drawn.set(steps, { tab: grid, text: steps.text });
+    drawn.set(steps, { struct, tab: grid, text: steps.text });
     return grid;
 }
 
@@ -512,11 +564,22 @@ function readGridTab(tab: Tab): GridTab {
             steps instanceof KitSteps ? steps.gridGhosts : [steps.gridGhosts],
         voices:
             steps instanceof KitSteps ? steps.gridVoices : [steps.gridSteps],
+        ...(tab.struct && {
+            struct: {
+                ghosts: tab.struct.gridGhosts,
+                steps: tab.struct.gridSteps,
+                stepsPerCycle: tab.struct.stepsPerCycle,
+            },
+        }),
     };
 }
 
 function applyGesture(tab: Tab, gesture: GridGesture): void {
-    const { steps } = tab;
+    const { steps, struct } = tab;
+    if ('struct' in gesture && gesture.struct && struct) {
+        applyStructGesture(struct, gesture);
+        return;
+    }
     switch (gesture.type) {
         case 'toggle':
             if (steps instanceof KitSteps) {
@@ -558,7 +621,30 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
                 steps.setLength(gesture.length);
             }
             return;
+        case 'speed':
+            steps.setStepsPerCycle(gesture.stepsPerCycle);
+            return;
         case 'key':
+    }
+}
+
+/** Apply a struct gesture to the struct's steps, which start at the
+ *  sequence's speed. */
+function applyStructGesture(struct: NoteSteps, gesture: GridGesture): void {
+    switch (gesture.type) {
+        case 'toggle':
+            struct.toggle(
+                gesture.step,
+                STRUCT_HIT,
+                FULL_VELOCITY,
+                gesture.loop,
+            );
+            return;
+        case 'length':
+            struct.setLength(gesture.length);
+            return;
+        case 'speed':
+            struct.setStepsPerCycle(gesture.stepsPerCycle);
     }
 }
 

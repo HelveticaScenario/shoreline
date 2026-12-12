@@ -11,8 +11,14 @@ export function gridHarness(
     {
         selected: initial = 0,
         playing = [],
+        structPlaying,
         flashing = { lanes: new Set(), tabs: new Set() },
-    }: Partial<Pick<GridAppProps, 'selected' | 'playing' | 'flashing'>> = {},
+    }: Partial<
+        Pick<
+            GridAppProps,
+            'selected' | 'playing' | 'structPlaying' | 'flashing'
+        >
+    > = {},
 ) {
     const gestures: GridGesture[] = [];
     let selected = initial;
@@ -28,6 +34,7 @@ export function gridHarness(
                 }}
                 playing={playing}
                 selected={selected}
+                structPlaying={structPlaying}
                 tabs={tabs}
             />,
         );

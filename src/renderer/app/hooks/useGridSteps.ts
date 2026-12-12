@@ -1,16 +1,16 @@
 /**
- * Writes what a grid plays into the patch: each steps string and scale the
- * grid session sends replaces its `$grid`'s, one undo step at a time, without
- * running the patch. An undo or redo that takes a `$grid` back to steps and a
- * scale it has played since the run tells the session, which plays them
- * again; steps written by hand and never run stay unheard. The `$grid` the
- * grid plays shows a badge in the gutter.
+ * Writes what a grid plays into the patch: each steps string, scale and
+ * struct the grid session sends replaces its `$grid`'s, one undo step at a
+ * time, without running the patch. An undo or redo that takes a `$grid` back
+ * to steps, a scale and a struct it has played since the run tells the
+ * session, which plays them again; steps written by hand and never run stay
+ * unheard. The `$grid` the grid plays shows a badge in the gutter.
  */
 import { useEffect } from 'react';
 import {
     codeStyleFromPrettier,
-    gridScaleAt,
-    gridScaleEdit,
+    gridOptionAt,
+    gridOptionEdit,
     gridStepsAt,
     gridStepsEdit,
     type SourceEdit,
@@ -28,8 +28,8 @@ const CODE_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
 let lastSelected: string | null = null;
 
 /** A write as one string, to compare writes by. */
-const keyOf = ({ scale, steps }: GridWrite): string =>
-    JSON.stringify([steps, scale]);
+const keyOf = ({ scale, steps, struct }: GridWrite): string =>
+    JSON.stringify([steps, scale, struct]);
 
 export function useGridSteps({
     controlAnchors: anchors,
@@ -48,10 +48,11 @@ export function useGridSteps({
             }
             const source = model.getValue();
             const steps = gridStepsAt(source, offset);
-            const scale = gridScaleAt(source, offset);
-            return steps === null || scale === undefined
+            const scale = gridOptionAt(source, offset, 'scale');
+            const struct = gridOptionAt(source, offset, 'struct');
+            return steps === null || scale === undefined || struct === undefined
                 ? null
-                : { scale, steps };
+                : { scale, steps, struct };
         };
         const keyAt = (moduleId: string): string | null => {
             const write = writeOf(moduleId);
@@ -77,9 +78,17 @@ export function useGridSteps({
             }
             model.pushStackElement();
             apply((source) => gridStepsEdit(source, offset, write.steps));
-            apply((source) =>
-                gridScaleEdit(source, offset, write.scale, CODE_STYLE),
-            );
+            for (const name of ['scale', 'struct'] as const) {
+                apply((source) =>
+                    gridOptionEdit(
+                        source,
+                        offset,
+                        name,
+                        write[name],
+                        CODE_STYLE,
+                    ),
+                );
+            }
             model.pushStackElement();
             // The editor may indent the steps, so what it holds is what played.
             const written = keyAt(moduleId) ?? keyOf(write);

@@ -117,6 +117,12 @@ export function readGridText(source: string): GridText | null {
     return null;
 }
 
+/** Make `frame` play `stepsPerCycle` steps to a cycle. */
+export function setStepsPerCycle(frame: GridText, stepsPerCycle: number): void {
+    frame.stepsPerCycle = stepsPerCycle;
+    frame.tail = frame.tail.replace(/\d+/, String(stepsPerCycle));
+}
+
 /** The `$grid` string of `frame` playing `voices`, laid out by `inLines`. */
 export function printGridText(frame: GridText, voices: string[][]): string {
     const steps = voices.map((tokens) => tokens.join(' ')).join(', ');

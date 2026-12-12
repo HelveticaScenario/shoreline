@@ -235,14 +235,22 @@ describe('the grid session', () => {
     test('an undo in the editor plays the reverted steps', () => {
         const { heard, session } = harness("a: $sine($grid('<c3 ->*16'))");
         session.gesture({ step: 1, type: 'toggle' });
-        session.reverted('$grid-1', { scale: null, steps: '<c3 ->*16' });
+        session.reverted('$grid-1', {
+            scale: null,
+            steps: '<c3 ->*16',
+            struct: null,
+        });
         expect(heard()).toBe('<c3 ->*16');
         expect(session.stepsOf('$grid-1')).toBe('<c3 ->*16');
     });
 
     test('an undo to steps the engine refuses keeps what plays', () => {
         const { heard, session } = harness("a: $sine($grid('<c3 ->*16'))");
-        session.reverted('$grid-1', { scale: null, steps: '<c3 . e3>*16' });
+        session.reverted('$grid-1', {
+            scale: null,
+            steps: '<c3 . e3>*16',
+            struct: null,
+        });
         expect(heard()).toBe('<c3 ->*16');
         expect(session.stepsOf('$grid-1')).toBe('<c3 ->*16');
     });
@@ -459,6 +467,7 @@ describe('the grid session’s key', () => {
         expect(session.writeOf('$grid-1')).toEqual({
             scale: 'd(dorian)',
             steps: '<0 2>*16',
+            struct: null,
         });
     });
 
@@ -468,7 +477,10 @@ describe('the grid session’s key', () => {
         );
         session.gesture({ notes: ['4+'], steps: [2], type: 'notes' });
         expect(calls.writes).toEqual([
-            ['$grid-1', { scale: 'c(minor)', steps: '<0 - 4+ ->*16' }],
+            [
+                '$grid-1',
+                { scale: 'c(minor)', steps: '<0 - 4+ ->*16', struct: null },
+            ],
         ]);
         expect(pattern()).toMatchObject({
             __kind: 'ScalePattern',
@@ -484,7 +496,7 @@ describe('the grid session’s key', () => {
         session.gesture({ octave: 3, type: 'key' });
         session.gesture({ octave: 9, type: 'key' });
         expect(calls.writes.map(([, write]) => write)).toEqual([
-            { scale: 'c3(minor)', steps: '<0 2>*16' },
+            { scale: 'c3(minor)', steps: '<0 2>*16', struct: null },
         ]);
         expect(pattern()).toMatchObject({ scale: 'c3(minor)' });
         expect(session.gridTabs[0].key.octave).toBe(3);
@@ -497,8 +509,8 @@ describe('the grid session’s key', () => {
         session.gesture({ root: 2, type: 'key' });
         session.gesture({ scale: 'dorian', type: 'key' });
         expect(calls.writes.map(([, write]) => write)).toEqual([
-            { scale: 'd(minor)', steps: '<0 2>*16' },
-            { scale: 'd(dorian)', steps: '<0 2>*16' },
+            { scale: 'd(minor)', steps: '<0 2>*16', struct: null },
+            { scale: 'd(dorian)', steps: '<0 2>*16', struct: null },
         ]);
         expect(pattern()).toMatchObject({ scale: 'd(dorian)' });
     });
@@ -512,8 +524,8 @@ describe('the grid session’s key', () => {
         session.gesture({ inKey: true, type: 'key' });
         session.gesture({ inKey: false, type: 'key' });
         expect(calls.writes.map(([, write]) => write)).toEqual([
-            { scale: 'c(minor)', steps: '<0 - [2,4] 2+>*16' },
-            { scale: null, steps: '<c4 - [eb4,g4] e4>*16' },
+            { scale: 'c(minor)', steps: '<0 - [2,4] 2+>*16', struct: null },
+            { scale: null, steps: '<c4 - [eb4,g4] e4>*16', struct: null },
         ]);
         expect(heard()).toBe('<c4 - [eb4,g4] e4>*16');
     });
@@ -535,7 +547,11 @@ describe('the grid session’s key', () => {
             "a: $sine($grid('<0 2>*16', { scale: 'c(minor)' }))",
         );
         session.gesture({ root: 2, type: 'key' });
-        session.reverted('$grid-1', { scale: 'c(minor)', steps: '<0 2>*16' });
+        session.reverted('$grid-1', {
+            scale: 'c(minor)',
+            steps: '<0 2>*16',
+            struct: null,
+        });
         expect(pattern()).toMatchObject({ scale: 'c(minor)' });
         expect(session.gridTabs[0].key.root).toBe(0);
     });
@@ -548,5 +564,87 @@ describe('the grid session’s key', () => {
             root: 9,
             scale: 'minor',
         });
+    });
+});
+
+describe('the grid session’s struct and speed', () => {
+    const struct = { struct: true } as const;
+
+    test('a $grid with no struct plays every step until one is on', () => {
+        const { calls, pattern, session } = harness(
+            "a: $sine($grid('<c3 e3>*8'))",
+        );
+        expect(session.gridTabs[0].struct).toMatchObject({
+            stepsPerCycle: 8,
+        });
+        expect(session.gridTabs[0].struct?.steps).toHaveLength(8);
+        session.gesture({ step: 0, type: 'toggle', ...struct });
+        expect(pattern()).toMatchObject({
+            __kind: 'StructPattern',
+            bool_pattern: { source: '<x - - - - - - ->*8' },
+        });
+        expect(calls.writes.at(-1)?.[1]).toEqual({
+            scale: null,
+            steps: '<c3 e3>*8',
+            struct: '<x - - - - - - ->*8',
+        });
+        session.gesture({ step: 0, type: 'toggle', ...struct });
+        expect(pattern()).toMatchObject({ __kind: 'StepPattern' });
+        expect(calls.writes.at(-1)?.[1].struct).toBeNull();
+    });
+
+    test('reads the struct written, and edits the steps under it', () => {
+        const { heard, pattern, session } = harness(
+            "a: $sine($grid('<c3 e3>*8', { struct: '<x - x x>*4' }))",
+        );
+        expect(session.gridTabs[0].struct).toMatchObject({ stepsPerCycle: 4 });
+        session.gesture({ step: 1, type: 'toggle' });
+        expect(heard()).toBe('<c3 ->*8');
+        expect(pattern()).toMatchObject({
+            bool_pattern: { source: '<x - x x>*4' },
+        });
+    });
+
+    test('the struct takes its own length and speed', () => {
+        const { calls, session } = harness(
+            "a: $sine($grid('<c3>*16', { struct: '<x - x x>*4' }))",
+        );
+        session.gesture({ length: 2, type: 'length', ...struct });
+        expect(calls.writes.at(-1)?.[1].struct).toBe('<x ->*4');
+        session.gesture({ stepsPerCycle: 8, type: 'speed', ...struct });
+        expect(calls.writes.at(-1)?.[1]).toEqual({
+            scale: null,
+            steps: '<c3>*16',
+            struct: '<x ->*8',
+        });
+    });
+
+    test('the speed sets the steps per cycle', () => {
+        const { heard, session } = harness("a: $sine($grid('<c3 e3>*16'))");
+        session.gesture({ stepsPerCycle: 12, type: 'speed' });
+        expect(heard()).toBe('<c3 e3>*12');
+        expect(session.gridTabs[0].stepsPerCycle).toBe(12);
+    });
+
+    test('a kit takes a speed but no struct', () => {
+        const { heard, session } = harness(
+            "a: $sine($grid('<bd ->*16', { mode: 'kit' }))",
+        );
+        session.gesture({ step: 1, type: 'toggle', ...struct });
+        expect(heard()).toBe('<bd ->*16');
+        session.gesture({ stepsPerCycle: 8, type: 'speed' });
+        expect(heard()).toBe('<bd ->*8');
+    });
+
+    test('an undo of a struct plays without it', () => {
+        const { pattern, session } = harness("a: $sine($grid('<c3 e3>*8'))");
+        session.gesture({ step: 0, type: 'toggle', ...struct });
+        session.reverted('$grid-1', {
+            scale: null,
+            steps: '<c3 e3>*8',
+            struct: null,
+        });
+        expect(pattern()).toMatchObject({ __kind: 'StepPattern' });
+        expect(session.writeOf('$grid-1')?.struct).toBeNull();
     });
 });

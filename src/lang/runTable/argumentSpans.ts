@@ -3,7 +3,7 @@ import { isIdentifier, type ShorelineNode, type SourceSpan } from '../ast';
 import { callArguments, isPatternTag, stringLiteral } from '../astLiterals';
 import { beforeSpread, elementsOf, forEachArgument } from '../edits/nodeLists';
 import { calledModule, schemasByName } from '../moduleNames';
-import { unwrapAssertions } from '../nodeQueries';
+import { propertyName, unwrapAssertions } from '../nodeQueries';
 import type { ScopeIndex } from '../scope';
 import { spanOf } from '../spans';
 import {
@@ -64,10 +64,14 @@ export class ArgumentSpans {
         if (isIdentifier(callee) && callee.name === '$grid') {
             // Only a literal with nothing interpolated, so the grid can
             // always write its steps back.
-            const [steps] = beforeSpread(callArguments(call));
+            const [steps, options] = beforeSpread(callArguments(call));
             const literal = steps && unwrapAssertions(steps);
             if (literal && stringLiteral(literal) !== null) {
                 spans.set('steps', spanOf(literal));
+            }
+            const struct = options && gridStructLiteral(options);
+            if (struct) {
+                spans.set('struct', spanOf(struct));
             }
             return 'pattern';
         }
@@ -127,4 +131,20 @@ export class ArgumentSpans {
             this.found.set(`${span.start}:${span.end}`, { parts, span });
         }
     }
+}
+
+/** The struct of a `$grid`'s options, when it is a literal with nothing
+ *  interpolated. */
+function gridStructLiteral(options: ShorelineNode): ShorelineNode | null {
+    const object = unwrapAssertions(options);
+    if (object.type !== 'ObjectExpression') {
+        return null;
+    }
+    for (const field of object.properties) {
+        if (field.type === 'Property' && propertyName(field) === 'struct') {
+            const value = unwrapAssertions(field.value);
+            return stringLiteral(value) === null ? null : value;
+        }
+    }
+    return null;
 }

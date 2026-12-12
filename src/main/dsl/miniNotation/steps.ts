@@ -66,18 +66,46 @@ export interface ScaleStepPattern {
     argument_spans: SourceSpan[];
 }
 
-export type GridPattern = StepPattern | KitStepPattern | ScaleStepPattern;
+/** Wire shape of a note-mode `$grid` with a struct: its steps, sampled at
+ *  each `x` of `bool_pattern`. */
+export interface StructStepPattern {
+    __kind: 'StructPattern';
+    pattern: StepPattern | ScaleStepPattern;
+    bool_pattern: {
+        ast: MiniAST;
+        source: string;
+        all_spans: Array<[number, number]>;
+    };
+    argument_spans: SourceSpan[];
+}
+
+export type GridPattern =
+    StepPattern | KitStepPattern | ScaleStepPattern | StructStepPattern;
+
+export interface GridPatternOptions {
+    /** Where the steps string is written. */
+    span?: SourceSpan;
+    /** Note mode: the scale the steps are degrees of. */
+    scale?: string;
+    /** Note mode: the `<x - x x>*N` struct that samples the steps; an empty
+     *  one samples nothing, so every step plays. */
+    struct?: string;
+    /** Where the struct string is written. */
+    structSpan?: SourceSpan;
+}
+
+/** The span of a source the caller gave no span for. */
+const NOWHERE: SourceSpan = { end: 0, start: 0 };
 
 /**
- * The wire payload of a `$grid` playing `source` in `mode`, its steps degrees
- * of `scale` when given. Throws a `MiniParseError` naming the step-notation
- * way to write anything outside step notation.
+ * The wire payload of a `$grid` playing `source` in `mode`. Throws a
+ * `MiniParseError` naming the step-notation way to write anything outside
+ * step notation.
  */
 export function gridPattern(
     source: string,
     mode: GridMode,
-    argumentSpan?: SourceSpan,
-    scale?: string,
+    { scale, span: argumentSpan, struct, structSpan }: GridPatternOptions = {},
 ): GridPattern {
     const steps: StepPattern = {
         __kind: 'StepPattern',
@@ -86,7 +114,7 @@ export function gridPattern(
         source,
     };
     if (source.trim() !== '') {
-        checkSteps(source, mode, scale !== undefined);
+        checkSteps(source, mode, scale === undefined ? 'notes' : 'degrees');
         const ast = parseMini(source);
         steps.ast =
             mode === 'kit' ? resolveKitAst(ast, source, DEFAULT_KIT) : ast;
@@ -96,28 +124,53 @@ export function gridPattern(
         steps.argument_span = argumentSpan;
     }
     if (mode === 'note') {
-        return scale === undefined
-            ? steps
-            : {
-                  __kind: 'ScalePattern',
-                  argument_spans: [argumentSpan ?? { end: 0, start: 0 }],
-                  pattern: steps,
-                  scale,
-              };
+        const notes: StepPattern | ScaleStepPattern =
+            scale === undefined
+                ? steps
+                : {
+                      __kind: 'ScalePattern',
+                      argument_spans: [argumentSpan ?? NOWHERE],
+                      pattern: steps,
+                      scale,
+                  };
+        if (struct === undefined || struct.trim() === '') {
+            return notes;
+        }
+        checkSteps(struct, mode, 'struct');
+        const ast = parseMini(struct);
+        return {
+            __kind: 'StructPattern',
+            argument_spans: [argumentSpan ?? NOWHERE, structSpan ?? NOWHERE],
+            bool_pattern: {
+                all_spans: collectLeafSpans(ast),
+                ast,
+                source: struct,
+            },
+            pattern: notes,
+        };
     }
     return {
         __kind: 'KitPattern',
-        argument_spans: [argumentSpan ?? { end: 0, start: 0 }],
+        argument_spans: [argumentSpan ?? NOWHERE],
         pattern: steps,
         symbols: [...DEFAULT_KIT],
     };
 }
 
-/** Check that `source` is `<steps>*N` with steps in step notation, its
- *  notes degrees when `scaled`. */
-function checkSteps(source: string, mode: GridMode, scaled: boolean): void {
+/** What a note-mode step plays: notes, degrees of a scale, or a struct's
+ *  `x`. */
+type StepAtoms = 'notes' | 'degrees' | 'struct';
+
+/** Check that `source` is `<steps>*N` with steps in step notation, playing
+ *  `atoms` in note mode. */
+function checkSteps(source: string, mode: GridMode, atoms: StepAtoms): void {
     const text = readGridText(source);
-    const example = mode === 'kit' ? "'<bd - sd ->*16'" : "'<c3 - e3 ->*16'";
+    const example =
+        mode === 'kit'
+            ? "'<bd - sd ->*16'"
+            : atoms === 'struct'
+              ? "'<x - x x>*16'"
+              : "'<c3 - e3 ->*16'";
     if (!text) {
         throw new MiniParseError(
             `write the steps as <steps>*N, N steps to a cycle, as in ${example}`,
@@ -138,7 +191,7 @@ function checkSteps(source: string, mode: GridMode, scaled: boolean): void {
     }
     const offset = text.head.length;
     try {
-        new StepCheck(text.steps, mode, scaled).steps(parseMini(text.steps));
+        new StepCheck(text.steps, mode, atoms).steps(parseMini(text.steps));
     } catch (error) {
         if (error instanceof MiniParseError && error.start !== undefined) {
             throw new MiniParseError(
@@ -221,7 +274,7 @@ class StepCheck {
     constructor(
         private readonly source: string,
         private readonly mode: GridMode,
-        private readonly scaled = false,
+        private readonly atoms: StepAtoms = 'notes',
     ) {}
 
     /** Check a whole steps string: its voices and their steps. */
@@ -405,7 +458,15 @@ class StepCheck {
     private atom(atom: AtomValue, ast: MiniAST): void {
         const isWord = atom !== 'Truthy' && 'Word' in atom;
         const text = this.textOf(ast);
-        if (this.scaled) {
+        if (this.atoms === 'struct') {
+            if (atom !== 'Truthy') {
+                throw new MiniParseError(
+                    `\`${text}\` isn't a struct step: a struct step is \`x\` or a rest`,
+                );
+            }
+            return;
+        }
+        if (this.atoms === 'degrees') {
             if (atom !== 'Truthy' && !('Number' in atom || 'Altered' in atom)) {
                 throw new MiniParseError(
                     `\`${text}\` isn't a degree: with a scale, a step is a degree of it, such as \`0\`, \`2\` or \`4+\``,

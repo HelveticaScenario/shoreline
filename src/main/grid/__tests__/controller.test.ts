@@ -134,4 +134,20 @@ describe('the grid controller', () => {
         expect(grid.level(1, 0)).toBe(4);
         controller.stop();
     });
+
+    test('a flash ends halfway through its step, so steps back to back blink', () => {
+        const { at, controller } = harness(TWO_GRIDS);
+        const grid = fakeSurface();
+        controller.setSurface(grid.surface);
+        const [tx, ty] = BUTTONS.tabs;
+        grid.press(tx, ty, true);
+        // The second grid plays 4 steps to a cycle; it starts a step at 0.
+        at.positions = [0, 0.01];
+        vi.advanceTimersByTime(16);
+        expect(grid.level(1, 0)).toBe(8);
+        at.positions = [0, 0.15];
+        vi.advanceTimersByTime(16);
+        expect(grid.level(1, 0)).toBe(4);
+        controller.stop();
+    });
 });
