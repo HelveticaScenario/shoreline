@@ -225,6 +225,22 @@ describe('$grid', () => {
         expect(cycle.params.pattern).toMatchObject({ __kind: 'KitPattern' });
     });
 
+    test('a kit-mode $grid plays a lane at its own speed in a <steps>*N of its own', () => {
+        expect(() =>
+            gridPattern('<bd - - -, - sd>*16, <ch ch ch>*12', 'kit'),
+        ).not.toThrow();
+        const source = '<bd - - ->*16, <ch ch>*300';
+        expect(gridError(source, 'kit')).toBe(
+            'play 1 to 256 steps to a cycle, not 300',
+        );
+        expect(gridError('<bd - - ->*16, ch ch', 'kit')).toMatch(
+            /^write the steps as <steps>\*N/,
+        );
+        expect(gridError('<c3>*16, <e3>*8')).toMatch(
+            /^write the steps as <steps>\*N/,
+        );
+    });
+
     test('a $grid with a scale plays its steps as degrees of it', () => {
         const patch = execPatch(
             "a: $sine($grid('<0 2 4+>*8', { scale: 'd(dorian)' }))",

@@ -37,6 +37,24 @@ describe('playingSteps', () => {
         expect(playingSteps(t, 0)).toEqual([{ loop: 0, step: 0 }, null, null]);
     });
 
+    test('a kit lane steps at its own speed', () => {
+        const t = {
+            ...tab([
+                [rest, rest, rest, rest],
+                [rest, rest, rest],
+            ]),
+            laneSpeeds: [4, 3],
+        };
+        expect(playingSteps(t, 0.5)).toEqual([
+            { loop: 0, step: 2 },
+            { loop: 0, step: 1 },
+        ]);
+        expect(playingSteps(t, 1.4)).toEqual([
+            { loop: 1, step: 1 },
+            { loop: 1, step: 1 },
+        ]);
+    });
+
     test('each lane loops at its own length, counting its loops', () => {
         const t = tab([
             [rest, rest, rest, rest],

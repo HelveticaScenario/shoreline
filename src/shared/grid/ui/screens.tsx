@@ -15,7 +15,7 @@ import {
     SPEED_ROWS,
     SPEEDS,
 } from '../layout';
-import type { GridTab } from '../model';
+import { laneSpeed, type GridTab } from '../model';
 import { GRID_SCALES, inScale } from '../scales';
 import type { CellKind } from './cells';
 import { Key, type KeyPress } from './renderer';
@@ -179,12 +179,19 @@ export function StructScreen({
  *  and, in note mode, the struct's on its second. */
 export function SpeedScreen({
     tab,
+    lane,
+    shift,
     onGesture,
 }: {
     tab: GridTab;
+    /** Kit mode: the lane whose speed the steps row shows and sets; with
+     *  shift held, it sets every lane's. */
+    lane: number;
+    shift: boolean;
     onGesture: (gesture: GridGesture) => void;
 }) {
     const option = optionKey(onGesture);
+    const kitLane = tab.mode === 'kit' && !shift ? { lane } : {};
     const row = (
         name: keyof typeof SPEED_ROWS,
         current: number,
@@ -198,12 +205,16 @@ export function SpeedScreen({
                 stepsPerCycle === current,
                 struct
                     ? { stepsPerCycle, struct, type: 'speed' }
-                    : { stepsPerCycle, type: 'speed' },
+                    : { ...kitLane, stepsPerCycle, type: 'speed' },
             ),
         );
     return (
         <>
-            {row('steps', tab.stepsPerCycle, false)}
+            {row(
+                'steps',
+                tab.mode === 'kit' ? laneSpeed(tab, lane) : tab.stepsPerCycle,
+                false,
+            )}
             {tab.struct && row('struct', tab.struct.stepsPerCycle, true)}
         </>
     );

@@ -183,3 +183,62 @@ export function restOf(source: string): string {
     const dashes = source.match(/(?<![\w.])-(?![\d.])/g)?.length ?? 0;
     return tildes > dashes ? '~' : '-';
 }
+
+/** A part of a kit's steps string: a `<steps>*N` and where it starts. */
+export interface GridGroup {
+    text: GridText;
+    offset: number;
+}
+
+/**
+ * A kit's steps string read as `<steps>*N` parts between top-level commas,
+ * each playing its lanes at its own N; an empty string is one part with no
+ * steps. Null when a part isn't `<steps>*N`.
+ */
+export function readGridGroups(source: string): GridGroup[] | null {
+    if (source.trim() === '') {
+        return [{ offset: 0, text: readGridText('')! }];
+    }
+    const groups: GridGroup[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i <= source.length; i++) {
+        const char = source[i];
+        if (char !== undefined && '[<{('.includes(char)) {
+            depth++;
+        } else if (char !== undefined && ']>})'.includes(char)) {
+            depth--;
+        } else if (char === undefined || (char === ',' && depth === 0)) {
+            const text = readGridText(source.slice(start, i));
+            if (!text || source.slice(start, i).trim() === '') {
+                return null;
+            }
+            groups.push({ offset: start, text });
+            start = i + 1;
+        }
+    }
+    return groups;
+}
+
+/**
+ * The kit steps string playing each of `groups`' voices at its steps per
+ * cycle: one `<steps>*N` per speed, each laid out by `inLines`, on lines of
+ * their own when there are several.
+ */
+export function printGridGroups(
+    groups: { stepsPerCycle: number; voices: string[][] }[],
+): string {
+    const parts = groups.map(({ stepsPerCycle, voices }) =>
+        inLines(
+            `<${voices.map((tokens) => tokens.join(' ')).join(', ')}>*${stepsPerCycle}`,
+            stepsPerLine(stepsPerCycle),
+        ),
+    );
+    if (parts.length === 1) {
+        return parts[0];
+    }
+    const lines = parts.map((part) =>
+        part.includes('\n') ? part.slice(1, -1) : `  ${part}`,
+    );
+    return `\n${lines.join(',\n')}\n`;
+}

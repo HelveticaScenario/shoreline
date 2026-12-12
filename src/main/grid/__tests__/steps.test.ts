@@ -211,3 +211,52 @@ describe('kit steps', () => {
         expect(inner(steps)).toBe('bd - -,\n- sd - - -');
     });
 });
+
+describe('kit lane speeds', () => {
+    test('a lane at its own speed is written as a <steps>*N of its own', () => {
+        const steps = kit('bd - - -,\nch ch ch', 4);
+        steps.setStepsPerCycle(3, 2);
+        expect(steps.text).toBe('\n  <bd - - ->*4,\n  <ch ch ch>*3\n');
+        expect(() => gridPattern(steps.text, 'kit')).not.toThrow();
+        expect(steps.laneSpeeds.slice(0, 3)).toEqual([4, 4, 3]);
+        const read = new KitSteps(steps.text);
+        expect(read.laneSpeeds.slice(0, 3)).toEqual([4, 4, 3]);
+        expect(read.text).toBe(steps.text);
+    });
+
+    test('every lane at one speed is one <steps>*N again', () => {
+        const steps = new KitSteps('<bd - - ->*4, <ch ch ch ch>*3');
+        steps.setStepsPerCycle(8);
+        expect(steps.text).toBe(
+            '\n  <\n    bd -  -  -,\n    ch ch ch ch\n  >*8\n',
+        );
+    });
+
+    test('lanes keep kit order, and new lanes take the speed most lanes play', () => {
+        const steps = new KitSteps('<ch ch ch>*3, <bd - - -, - - sd ->*4');
+        expect(steps.stepsPerCycle).toBe(4);
+        steps.toggle(1, 0);
+        expect(steps.text).toBe(
+            '\n  <\n    bd - -  -,\n    sd - sd -\n  >*4,\n  <ch ch ch>*3\n',
+        );
+    });
+
+    test('an empty lane keeps the speed it is given, and its first hit takes it', () => {
+        const steps = kit('bd - - -', 4);
+        steps.setStepsPerCycle(6, 1);
+        expect(steps.text).toBe('<bd - - ->*4');
+        expect(steps.laneSpeeds[1]).toBe(6);
+        steps.toggle(1, 0);
+        expect(steps.text).toBe('\n  <bd - - ->*4,\n  <sd - - - - ->*6\n');
+    });
+
+    test('groups too long for a line are laid out a voice to a line', () => {
+        const steps = kit('bd - - - - - - - - - - - - - - -', 16);
+        steps.setStepsPerCycle(12, 2);
+        steps.toggle(2, 0);
+        expect(steps.text).toBe(
+            '\n  <bd - - - - - - - - - - - - - - ->*16,\n  <ch - - - - - - - - - - ->*12\n',
+        );
+        expect(new KitSteps(steps.text).laneSpeeds[2]).toBe(12);
+    });
+});

@@ -521,7 +521,8 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
             return (
                 Number.isInteger(gesture.stepsPerCycle) &&
                 gesture.stepsPerCycle >= 1 &&
-                gesture.stepsPerCycle <= MAX_STEPS_PER_CYCLE
+                gesture.stepsPerCycle <= MAX_STEPS_PER_CYCLE &&
+                lane(gesture.lane)
             );
         case 'key':
             return (
@@ -577,6 +578,7 @@ function readGridTab(tab: Tab): GridTab {
         lanes: tab.lanes,
         mode: tab.mode,
         stepsPerCycle: steps.stepsPerCycle,
+        ...(steps instanceof KitSteps && { laneSpeeds: steps.laneSpeeds }),
         ghosts:
             steps instanceof KitSteps ? steps.gridGhosts : [steps.gridGhosts],
         voices:
@@ -639,7 +641,11 @@ function applyGesture(tab: Tab, gesture: GridGesture): void {
             }
             return;
         case 'speed':
-            steps.setStepsPerCycle(gesture.stepsPerCycle);
+            if (steps instanceof KitSteps) {
+                steps.setStepsPerCycle(gesture.stepsPerCycle, gesture.lane);
+            } else {
+                steps.setStepsPerCycle(gesture.stepsPerCycle);
+            }
             return;
         case 'key':
     }

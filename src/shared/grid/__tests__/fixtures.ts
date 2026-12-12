@@ -35,7 +35,10 @@ export function noteTab(
     };
 }
 
-export function kitTab(voices: (GridStep[] | null)[]): GridTab {
+export function kitTab(
+    voices: (GridStep[] | null)[],
+    changes: Partial<GridTab> = {},
+): GridTab {
     return {
         flats: false,
         ghosts: [],
@@ -46,5 +49,6 @@ export function kitTab(voices: (GridStep[] | null)[]): GridTab {
         mode: 'kit',
         stepsPerCycle: 4,
         voices: [...voices, ...Array<null>(16 - voices.length).fill(null)],
+        ...changes,
     };
 }

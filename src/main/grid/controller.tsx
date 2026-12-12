@@ -4,6 +4,7 @@
  * playheads the engine publishes.
  */
 import {
+    laneSpeed,
     playingSteps,
     playingStruct,
     stepInLoop,
@@ -105,18 +106,18 @@ export class GridController {
         );
         const selected = this.selectedIndex();
         const selectedTab = this.tabs[selected];
-        /** Whether tab `t` is in the first half of its step. */
-        const early = (t: number) => {
+        /** Whether lane `lane` of tab `t` is in the first half of its step. */
+        const early = (t: number, lane = 0) => {
             const position = this.positions[t];
             if (position === null || position === undefined) return false;
-            const slot = position * this.tabs[t].stepsPerCycle;
+            const slot = position * laneSpeed(this.tabs[t], lane);
             return slot - Math.floor(slot) < 0.5;
         };
         const flashing = {
             lanes: new Set(
                 (selectedTab?.voices ?? []).flatMap((_, lane) =>
                     (this.flashes.get(`${selectedTab.id}:${lane}`) ?? 0) >
-                        now && early(selected)
+                        now && early(selected, lane)
                         ? [lane]
                         : [],
                 ),

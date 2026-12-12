@@ -517,6 +517,26 @@ describe('the buttons and screens', () => {
         ]);
     });
 
+    test('a kit’s speed screen sets the chosen lane’s speed, or with shift every lane’s', () => {
+        const grid = gridHarness([
+            kitTab([[played('bd')], [played('sd')]], {
+                laneSpeeds: [4, 12, ...Array<number>(14).fill(4)],
+            }),
+        ]);
+        grid.tap(...kitPadKey(1));
+        grid.button('speed', true);
+        expect(grid.at(SPEEDS.indexOf(12), SPEED_ROWS.steps)).toBe('optionOn');
+        grid.tap(SPEEDS.indexOf(6), SPEED_ROWS.steps);
+        grid.button('shift', true);
+        grid.tap(SPEEDS.indexOf(8), SPEED_ROWS.steps);
+        grid.button('shift', false);
+        grid.button('speed', false);
+        expect(grid.gestures).toEqual([
+            { lane: 1, stepsPerCycle: 6, type: 'speed' },
+            { stepsPerCycle: 8, type: 'speed' },
+        ]);
+    });
+
     test('speed held over struct shows its screen until let go', () => {
         const grid = gridHarness([
             noteTab([], {

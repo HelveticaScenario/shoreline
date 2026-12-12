@@ -353,7 +353,7 @@ Pressing a pad sounds only while live is on (L toggles it): the pad's note, or i
 ### 5.5 Struct (hold X, note mode) and speed (hold ×)
 
 - **Struct:** while X is held, the struct's steps take the place of the tab's on rows 0–3, lit and edited as kit steps are: a tap turns an `x` on or off, ⇧ and a step sets the struct's length, and its playhead runs at its own speed. A `$grid` with no struct shows a cycle of rests at the steps' speed. The struct is written into the options only while one of its steps plays, so turning off its last `x` takes it out.
-- **Speed:** while × is held, row 0 offers the steps' N (1, 2, 3, 4, 6, 8, 12, 16, 24, 32) and, in note mode, row 1 the struct's; the one playing is lit. A speed rewrites only the `*N`.
+- **Speed:** while × is held, row 0 offers the steps' N (1, 2, 3, 4, 6, 8, 12, 16, 24, 32) and, in note mode, row 1 the struct's; the one playing is lit. A speed rewrites only the `*N`. In kit mode, row 0 shows and sets the chosen lane's N, or with ⇧ every lane's; the string then holds a `<steps>*N` per speed between top-level commas (`<bd - - -, - sd>*16, <ch ch ch>*12`), lanes in kit order and each lane in its speed's group, and a lane with no voice keeps the speed it was given until its first hit takes it.
 - Screens held together show the last one pressed, so × over X sets the struct's speed and lets go back to the struct.
 
 ### 5.6 Tabs (hold T)

@@ -139,7 +139,12 @@ export function GridApp({
                 tab={tab}
             />
         ) : screen === 'speed' ? (
-            <SpeedScreen onGesture={onGesture} tab={tab} />
+            <SpeedScreen
+                lane={tabChoices.lane}
+                onGesture={onGesture}
+                shift={shift}
+                tab={tab}
+            />
         ) : (
             <TabView
                 choices={tabChoices}

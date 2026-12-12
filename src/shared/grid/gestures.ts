@@ -22,8 +22,9 @@ export type GridGesture =
     | { type: 'tie'; from: number; to: number }
     /** The steps the sequence, a kit lane, or the struct loops over. */
     | { type: 'length'; length: number; lane?: number; struct?: boolean }
-    /** The steps the sequence, or the struct, plays to a cycle. */
-    | { type: 'speed'; stepsPerCycle: number; struct?: boolean }
+    /** The steps the sequence, the struct, a kit lane, or with no lane
+     *  every kit lane, plays to a cycle. */
+    | { type: 'speed'; stepsPerCycle: number; lane?: number; struct?: boolean }
     /** Note mode: the key's root (a pitch class), the root's octave, the
      *  scale, and whether the steps are degrees of it. */
     | {

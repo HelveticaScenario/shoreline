@@ -27,7 +27,11 @@ export type GridStep =
 export interface GridTab {
     id: string;
     mode: GridMode;
+    /** The steps played to a cycle; in kit mode, by a lane until it is given
+     *  its own. */
     stepsPerCycle: number;
+    /** Kit mode: each lane's steps per cycle. */
+    laneSpeeds?: number[];
     /** Note mode: the most notes a step plays at once. */
     lanes: number;
     /** The steps spell accidentals with flats, so keys write flats too. */
@@ -60,16 +64,21 @@ export function playingSteps(
     tab: GridTab,
     position: number | null,
 ): ({ step: number; loop: number } | null)[] {
-    return tab.voices.map((voice) => {
+    return tab.voices.map((voice, lane) => {
         if (position === null || !voice || voice.length === 0) {
             return null;
         }
-        const slot = Math.floor(position * tab.stepsPerCycle + 1e-9);
+        const slot = Math.floor(position * laneSpeed(tab, lane) + 1e-9);
         return {
             loop: Math.floor(slot / voice.length),
             step: ((slot % voice.length) + voice.length) % voice.length,
         };
     });
+}
+
+/** The steps lane `lane` plays to a cycle. */
+export function laneSpeed(tab: GridTab, lane: number): number {
+    return tab.laneSpeeds?.[lane] ?? tab.stepsPerCycle;
 }
 
 /** The struct step playing at playhead `position` (cycles); null before

@@ -19,7 +19,13 @@ import { useRef, useState } from 'react';
 
 import type { GridGesture } from '../gestures';
 import { kitPadKey, MAX_STEPS, notePadKeys, stepKey } from '../layout';
-import { isOnset, stepInLoop, type GridStep, type GridTab } from '../model';
+import {
+    isOnset,
+    laneSpeed,
+    stepInLoop,
+    type GridStep,
+    type GridTab,
+} from '../model';
 import { noteMidi, noteText, padMidi, type PadOrigin } from '../pads';
 import { inScale, isRoot } from '../scales';
 import type { CellKind } from './cells';
@@ -114,7 +120,7 @@ function KitView({
                 ghosts={tab.ghosts[lane]}
                 onPress={pressStep}
                 playing={playing[lane]}
-                stepsPerCycle={tab.stepsPerCycle}
+                stepsPerCycle={laneSpeed(tab, lane)}
                 voice={tab.voices[lane]}
             />
             {tab.voices.map((voice, pad) => {

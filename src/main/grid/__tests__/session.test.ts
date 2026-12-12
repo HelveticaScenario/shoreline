@@ -638,6 +638,25 @@ describe('the grid session’s struct and speed', () => {
         expect(heard()).toBe('<bd ->*8');
     });
 
+    test('a kit lane takes a speed of its own', () => {
+        const { heard, session } = harness(
+            "a: $sine($grid('<bd -, - sd>*16', { mode: 'kit' }))",
+        );
+        session.gesture({ lane: 1, stepsPerCycle: 12, type: 'speed' });
+        expect(squashed(heard() ?? '')).toBe('<bd ->*16, <- sd>*12');
+        expect(session.gridTabs[0].laneSpeeds?.slice(0, 3)).toEqual([
+            16, 12, 16,
+        ]);
+        session.gesture({ stepsPerCycle: 8, type: 'speed' });
+        expect(squashed(heard() ?? '')).toBe('< bd -, - sd >*8');
+    });
+
+    test('a note-mode $grid takes no lane speed', () => {
+        const { heard, session } = harness("a: $sine($grid('<c3 e3>*16'))");
+        session.gesture({ lane: 0, stepsPerCycle: 8, type: 'speed' });
+        expect(heard()).toBe('<c3 e3>*16');
+    });
+
     test('an undo of a struct plays without it', () => {
         const { pattern, session } = harness("a: $sine($grid('<c3 e3>*8'))");
         session.gesture({ step: 0, type: 'toggle', ...struct });
@@ -688,3 +707,8 @@ describe('the grid session’s live notes', () => {
         expect(sent).toEqual([['grid-1', 60, false, true]]);
     });
 });
+
+/** `text` with each run of whitespace one space. */
+function squashed(text: string): string {
+    return text.replace(/\s+/g, ' ').trim();
+}

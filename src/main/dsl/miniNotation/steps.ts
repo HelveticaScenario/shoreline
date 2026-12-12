@@ -14,7 +14,12 @@ import type {
 import { collectLeafSpans } from './collectLeafSpans';
 import { DEFAULT_KIT, resolveKitAst } from './kit';
 import { MiniParseError, parseMini } from './parser';
-import { readGridText, splitVoices } from '../../grid/stepLayout';
+import {
+    readGridGroups,
+    readGridText,
+    splitVoices,
+    type GridGroup,
+} from '../../grid/stepLayout';
 import { leadingTiesAsRests, wrapLeadingTies } from './wrappedTie';
 
 export type GridMode = 'note' | 'kit';
@@ -191,34 +196,49 @@ function heldIntoStart(
 type StepAtoms = 'notes' | 'degrees' | 'struct';
 
 /** Check that `source` is `<steps>*N` with steps in step notation, playing
- *  `atoms` in note mode. */
+ *  `atoms` in note mode; in kit mode, one `<steps>*N` or more between
+ *  commas, each playing its lanes at its own N. */
 function checkSteps(source: string, mode: GridMode, atoms: StepAtoms): void {
     const text = readGridText(source);
+    const groups =
+        mode === 'kit' ? readGridGroups(source) : text && [{ offset: 0, text }];
     const example =
         mode === 'kit'
-            ? "'<bd - sd ->*16'"
+            ? "'<bd - sd ->*16' or '<bd - sd ->*16, <ch ch ch>*12'"
             : atoms === 'struct'
               ? "'<x - x x>*16'"
               : "'<c3 - e3 ->*16'";
-    if (!text) {
+    if (!groups) {
         throw new MiniParseError(
             `write the steps as <steps>*N, N steps to a cycle, as in ${example}`,
             0,
             source.length,
         );
     }
+    for (const group of groups) {
+        checkGroup(source, group, mode, atoms);
+    }
+}
+
+/** Check one `<steps>*N` of `source`. */
+function checkGroup(
+    source: string,
+    { offset: start, text }: GridGroup,
+    mode: GridMode,
+    atoms: StepAtoms,
+): void {
     if (text.stepsPerCycle < 1 || text.stepsPerCycle > MAX_STEPS_PER_CYCLE) {
-        const at = source.length - text.tail.length;
+        const end = start + text.head.length + text.steps.length;
         throw new MiniParseError(
             `play 1 to ${MAX_STEPS_PER_CYCLE} steps to a cycle, not ${text.stepsPerCycle}`,
-            at,
-            source.length,
+            end,
+            end + text.tail.trimEnd().length,
         );
     }
     if (text.steps.trim() === '') {
         return;
     }
-    const offset = text.head.length;
+    const offset = start + text.head.length;
     try {
         const steps =
             mode === 'note' && atoms !== 'struct'
