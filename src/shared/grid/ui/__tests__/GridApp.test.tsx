@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'vitest';
 
-import { BUTTONS, kitPadKey, stepKey } from '../../layout';
+import {
+    BUTTONS,
+    KEY_MODE_KEYS,
+    kitPadKey,
+    rootKey,
+    stepKey,
+} from '../../layout';
 import type { GridTab } from '../../model';
 import {
     C_MINOR,
@@ -366,20 +372,39 @@ describe('the buttons and screens', () => {
         expect(grid.gestures).toEqual([]);
     });
 
-    test('holding scale lights the key chosen, and picks the root, in key and the scale', () => {
+    test('holding scale shows the roots as a keyboard, and picks the root, in key and the scale', () => {
         const grid = gridHarness([noteTab([], { key: C_MINOR })]);
         grid.button('scale', true);
-        expect([grid.at(0, 0), grid.at(1, 0)]).toEqual(['optionOn', 'option']);
-        expect([grid.at(0, 1), grid.at(1, 1)]).toEqual(['option', 'optionOn']);
+        // White keys C to B on the second row, black keys above.
+        expect([0, 1, 2, 3, 4, 5, 6].map((x) => grid.at(x, 1))).toEqual([
+            'optionOn',
+            ...Array<string>(6).fill('option'),
+        ]);
+        expect([0, 1, 2, 3, 4, 5, 6].map((x) => grid.at(x, 0))).toEqual([
+            'off',
+            'blackKey',
+            'blackKey',
+            'off',
+            'blackKey',
+            'blackKey',
+            'blackKey',
+        ]);
+        expect([
+            grid.at(...KEY_MODE_KEYS.inKey),
+            grid.at(...KEY_MODE_KEYS.chromatic),
+        ]).toEqual(['option', 'optionOn']);
         expect([grid.at(0, 2), grid.at(1, 2)]).toEqual(['option', 'optionOn']);
-        grid.tap(2, 0);
-        grid.tap(0, 1);
-        grid.tap(1, 1);
+        grid.tap(...rootKey(3));
+        grid.tap(...KEY_MODE_KEYS.inKey);
+        grid.tap(...KEY_MODE_KEYS.chromatic);
         grid.tap(2, 2);
         grid.tap(0, 4);
+        grid.tap(0, 0);
         grid.button('scale', false);
+        expect(rootKey(3)).toEqual([2, 0]);
+        expect(rootKey(11)).toEqual([6, 1]);
         expect(grid.gestures).toEqual([
-            { root: 2, type: 'key' },
+            { root: 3, type: 'key' },
             { inKey: true, type: 'key' },
             { inKey: false, type: 'key' },
             { scale: 'dorian', type: 'key' },

@@ -106,9 +106,22 @@ export function tabAt(x: number, y: number): number | null {
     return tab < MAX_TABS ? tab : null;
 }
 
-/** The scale screen: the twelve roots on the top row, C first. */
-export const ROOT_ROW = 0;
-/** The scale screen: In key, then Chromatic, on the second row. */
-export const KEY_MODE_ROW = 1;
+/** The scale screen: the twelve roots as a piano keyboard over the top two
+ *  rows, the white keys C to B on the second row and the black keys above
+ *  them, none above C or F. */
+const WHITE_KEYS = [0, 2, 4, 5, 7, 9, 11];
+const BLACK_KEYS = [null, 1, 3, null, 6, 8, 10];
+
+/** The key of root `root` (a pitch class) on the scale screen. */
+export function rootKey(root: number): [number, number] {
+    const white = WHITE_KEYS.indexOf(root);
+    return white >= 0 ? [white, 1] : [BLACK_KEYS.indexOf(root), 0];
+}
+
+/** The scale screen: In key and Chromatic, right of the keyboard. */
+export const KEY_MODE_KEYS = {
+    chromatic: [10, 1],
+    inKey: [9, 1],
+} as const;
 /** The scale screen: the scales from the third row, sixteen to a row. */
 export const SCALE_ROW = 2;

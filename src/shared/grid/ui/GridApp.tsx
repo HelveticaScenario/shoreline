@@ -8,15 +8,16 @@ import type { GridGesture } from '../gestures';
 import {
     BUTTONS,
     GRID_COLS,
-    KEY_MODE_ROW,
+    KEY_MODE_KEYS,
     MAX_TABS,
-    ROOT_ROW,
+    rootKey,
     SCALE_ROW,
     type GridButton,
 } from '../layout';
 import type { GridTab } from '../model';
 import { movedPads } from '../pads';
 import { GRID_SCALES } from '../scales';
+import type { CellKind } from './cells';
 import { Key, type KeyPress } from './renderer';
 import {
     defaultChoices,
@@ -171,8 +172,8 @@ function TabScreen({
     ));
 }
 
-/** The scale screen: the twelve roots, In key and Chromatic, and the
- *  scales, the tab's own lit. */
+/** The scale screen: the twelve roots as a keyboard, In key and
+ *  Chromatic, and the scales, the tab's own lit. */
 function ScaleScreen({
     tab: { inKey, key },
     onGesture,
@@ -186,10 +187,11 @@ function ScaleScreen({
         y: number,
         on: boolean,
         gesture: GridGesture,
+        off: CellKind = 'option',
     ) => (
         <Key
             key={id}
-            lit={on ? 'optionOn' : 'option'}
+            lit={on ? 'optionOn' : off}
             onPress={({ down }) => {
                 if (down) onGesture(gesture);
             }}
@@ -200,16 +202,19 @@ function ScaleScreen({
     return (
         <>
             {Array.from({ length: 12 }, (_, root) =>
-                option(`root${root}`, root, ROOT_ROW, root === key.root, {
-                    root,
-                    type: 'key',
-                }),
+                option(
+                    `root${root}`,
+                    ...rootKey(root),
+                    root === key.root,
+                    { root, type: 'key' },
+                    rootKey(root)[1] === 0 ? 'blackKey' : 'option',
+                ),
             )}
-            {option('inKey', 0, KEY_MODE_ROW, inKey, {
+            {option('inKey', ...KEY_MODE_KEYS.inKey, inKey, {
                 inKey: true,
                 type: 'key',
             })}
-            {option('chromatic', 1, KEY_MODE_ROW, !inKey, {
+            {option('chromatic', ...KEY_MODE_KEYS.chromatic, !inKey, {
                 inKey: false,
                 type: 'key',
             })}
