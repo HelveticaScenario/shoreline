@@ -142,6 +142,8 @@ export interface AppConfig {
     performanceScrollSpeed?: number;
     /** Theme id for the code's colors in the performance window; absent follows the editor's theme. */
     performanceTheme?: string;
+    /** Whether the performance window draws the code over a key color for capture by another Shoreline, in place of the picture. Default false. */
+    performanceCaptureKey?: boolean;
     /** Which side of the window the sidebar sits on. Default 'right'. */
     sidebarSide?: 'left' | 'right';
     /** Where the docs open: a panel under the editor or a sidebar tab. Default 'bottom'. */

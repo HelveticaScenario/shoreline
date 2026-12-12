@@ -196,6 +196,54 @@ describe('PerformanceOutput', () => {
         expect(code.render).not.toHaveBeenCalled();
     });
 
+    it('draws the key and the strip in place of the picture in capture key mode', () => {
+        const output = new PerformanceOutput();
+        const code = {
+            canvas: document.createElement('canvas'),
+            render: vi.fn(() => false),
+        };
+        output.setCode(code as never);
+        output.setCodeOpacity(1);
+        output.open();
+        const source = document.createElement('canvas');
+        source.width = 1400;
+        source.height = 800;
+        output.show(source);
+        output.setCaptureKey('#0a0a0a');
+        const context = made.child.document
+            .querySelector('canvas')!
+            .getContext('2d') as unknown as {
+            fillRect: ReturnType<typeof vi.fn>;
+        };
+        const fills: string[] = [];
+        context.fillRect.mockImplementation(() =>
+            fills.push((context as unknown as { fillStyle: string }).fillStyle),
+        );
+        tick(0);
+        expect(made.draw).not.toHaveBeenCalledWith(
+            expect.any(HTMLCanvasElement),
+            0,
+            0,
+            1400,
+            800,
+        );
+        expect(made.draw).toHaveBeenCalledWith(code.canvas, 0, 0);
+        expect(fills[0]).toBe('rgb(0, 255, 0)');
+        expect(fills).toContain('#0a0a0a');
+
+        made.draw.mockClear();
+        output.setCaptureKey(null);
+        output.show(source);
+        tick(16);
+        expect(made.draw).toHaveBeenCalledWith(
+            expect.any(HTMLCanvasElement),
+            0,
+            0,
+            1400,
+            800,
+        );
+    });
+
     it('opens at the code opacity rather than fading to it', () => {
         const output = new PerformanceOutput();
         const code = {

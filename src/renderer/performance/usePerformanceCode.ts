@@ -60,5 +60,11 @@ export function usePerformanceCode(
         );
     }, [settings.codeVisible, settings.codeOpacity]);
 
+    const backing = settings.captureKey ? theme.colors.bgPrimary : null;
+    useEffect(() => {
+        performanceOutput.setCaptureKey(backing);
+        return () => performanceOutput.setCaptureKey(null);
+    }, [backing]);
+
     return (offset: number) => codeRef.current?.reveal(offset);
 }

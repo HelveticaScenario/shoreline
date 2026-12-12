@@ -1,5 +1,6 @@
 import { PERFORMANCE_WINDOW_NAME } from '../../shared/video/performanceWindowName';
 import type { PerformanceCode } from '../performance/PerformanceCode';
+import { CAPTURE_KEY_CSS, drawCaptureStrip } from './captureStrip';
 
 /** The pixel size of the performance window's picture. */
 export interface OutputSize {
@@ -38,6 +39,8 @@ export class PerformanceOutput {
         (canvas: HTMLCanvasElement) => void
     >();
     private scale = 1;
+    /** The code's backing color while capture key mode is on, else null. */
+    private captureBacking: string | null = null;
 
     constructor() {
         this.video.width = 0;
@@ -81,6 +84,18 @@ export class PerformanceOutput {
      */
     setCodeOpacity(opacity: number): void {
         this.codeTarget = opacity;
+        this.stale = true;
+    }
+
+    /**
+     * Turns capture key mode on, with `backing` the color behind the code, or
+     * off with null. While it is on the window shows the key color in place of
+     * the picture, with the code over it and the calibration strip in the
+     * bottom-left corner (see `shared/video/captureKey`).
+     */
+    setCaptureKey(backing: string | null): void {
+        if (backing === this.captureBacking) return;
+        this.captureBacking = backing;
         this.stale = true;
     }
 
@@ -197,15 +212,25 @@ export class PerformanceOutput {
         }
         if (!changed) return;
 
-        context.fillStyle = '#000';
+        const backing = this.captureBacking;
+        context.fillStyle = backing === null ? '#000' : CAPTURE_KEY_CSS;
         context.fillRect(0, 0, size.width, size.height);
-        if (this.video.width > 0 && this.video.height > 0) {
+        if (backing === null && this.video.width > 0 && this.video.height > 0) {
             context.drawImage(this.video, 0, 0, size.width, size.height);
         }
         if (showCode) {
             context.globalAlpha = this.codeAlpha;
             context.drawImage(code.canvas, 0, 0);
             context.globalAlpha = 1;
+        }
+        if (backing !== null) {
+            drawCaptureStrip(
+                context,
+                size.width,
+                size.height,
+                backing,
+                showCode ? this.codeAlpha : 0,
+            );
         }
         for (const listener of this.compositeListeners) listener(canvas);
     };

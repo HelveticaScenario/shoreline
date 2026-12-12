@@ -139,6 +139,7 @@ const FORWARDED = [
     'shift',
     'swiz',
     'thresh',
+    'unkey',
     'vignette',
     'warp',
     'wrap',

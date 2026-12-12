@@ -45,6 +45,10 @@ const fakes = vi.hoisted(() => {
                 shared.output.code = code;
             },
             setCodeOpacity() {},
+            captureBacking: null as string | null,
+            setCaptureKey(backing: string | null) {
+                shared.output.captureBacking = backing;
+            },
         },
     };
     return shared;
@@ -64,10 +68,12 @@ import { usePerformanceCode } from './usePerformanceCode';
 
 const EDITOR = {} as editor.IStandaloneCodeEditor;
 const SETTINGS = {
+    captureKey: false,
     codeOpacity: 1,
     codeVisible: true,
 } as PerformanceViewSettings;
-const THEME = {} as AppTheme;
+const THEME = { colors: { bgPrimary: '#0a0a0a' } } as AppTheme;
+const probe = { settings: SETTINGS };
 
 const CONTROLS: never[] = [];
 const hook = { reveal: (_offset: number): void => {} };
@@ -76,7 +82,7 @@ function Probe({ bufferPath }: { bufferPath: string | null }) {
     const reveal = usePerformanceCode(
         EDITOR,
         bufferPath,
-        SETTINGS,
+        probe.settings,
         THEME,
         CONTROLS,
     );
@@ -94,6 +100,8 @@ const render = (bufferPath: string | null) =>
 beforeEach(() => {
     fakes.created.length = 0;
     fakes.output.code = null;
+    fakes.output.captureBacking = null;
+    probe.settings = SETTINGS;
 });
 
 test('the instance in use under StrictMode is live and holds the arguments', () => {
@@ -124,4 +132,16 @@ test('unmounting disposes every instance and clears the output', () => {
     expect(fakes.created.length).toBeGreaterThan(0);
     expect(fakes.created.every((created) => created.disposed)).toBe(true);
     expect(fakes.output.code).toBeNull();
+});
+
+test('capture key mode gives the output the backing color until it ends', () => {
+    render(null);
+    expect(fakes.output.captureBacking).toBeNull();
+
+    probe.settings = { ...SETTINGS, captureKey: true };
+    render(null);
+    expect(fakes.output.captureBacking).toBe('#0a0a0a');
+
+    unmount();
+    expect(fakes.output.captureBacking).toBeNull();
 });

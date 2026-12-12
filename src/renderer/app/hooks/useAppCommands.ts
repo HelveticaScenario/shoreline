@@ -35,6 +35,14 @@ const togglePerformanceCode = () => {
     );
 };
 
+const togglePerformanceCaptureKey = () => {
+    void electronAPI.config.read().then((config) =>
+        electronAPI.config.write({
+            performanceCaptureKey: !(config.performanceCaptureKey ?? false),
+        }),
+    );
+};
+
 /** Menu items that run a registered command. */
 const MENU_COMMANDS = [
     [electronAPI.onMenuNewFile, 'shoreline.newFile'],
@@ -144,6 +152,14 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
                 'shoreline.togglePerformanceCode',
                 togglePerformanceCode,
                 { category: 'View', label: 'Toggle Performance Code' },
+            ],
+            [
+                'shoreline.togglePerformanceCaptureKey',
+                togglePerformanceCaptureKey,
+                {
+                    category: 'View',
+                    label: 'Toggle Performance Capture Key',
+                },
             ],
         ];
         for (const [id, handler, metadata] of commands) {

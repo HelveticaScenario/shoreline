@@ -19,10 +19,13 @@ export interface PerformanceViewSettings {
     themeId: string | null;
     /** How quickly the view scrolls to where it should be, 0 to 1; see {@link scrollEaseMs}. */
     scrollSpeed: number;
+    /** Whether the code is drawn over the capture key color in place of the picture. */
+    captureKey: boolean;
 }
 
 export const DEFAULT_PERFORMANCE_VIEW: PerformanceViewSettings = {
     backing: 0.6,
+    captureKey: false,
     codeOpacity: 1,
     codeVisible: true,
     font: 'Fira Code',
@@ -57,6 +60,7 @@ export function performanceViewSettings(
     const d = DEFAULT_PERFORMANCE_VIEW;
     return {
         backing: config.performanceCodeBacking ?? d.backing,
+        captureKey: config.performanceCaptureKey ?? d.captureKey,
         codeOpacity: config.performanceCodeOpacity ?? d.codeOpacity,
         codeVisible: config.performanceCodeVisible ?? d.codeVisible,
         font: config.performanceFont ?? d.font,

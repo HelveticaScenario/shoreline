@@ -886,6 +886,24 @@ export const VIDEO_DOCS: VideoDoc[] = [
         ],
     },
     {
+        name: 'unkey',
+        group: 'Compositing',
+        description:
+            "The code of another performer, captured from their screen, with their key taken out, to lay over your own picture with `layer`. The other performer turns on Capture Key in the Perform tab, which draws their performance window's code over green with a small calibration strip in its bottom-left corner, and sends that window to a capture card that `$v.camera` reads here. The backing behind each line comes back at the opacity it was drawn with, the text opaque, and the green and the strip transparent. The strip tells `unkey` the colors as the capture card delivers them, so limited-range video, color shifts and the code's opacity need no setting.\n\nThe strip is read at fixed places in the captured picture, so pass the capture straight to `unkey`, filling the frame as the other performer's window does (`fit: 'stretch'` when the two shapes differ), and move or scale the result afterwards.",
+        params: [
+            {
+                name: 'capture',
+                description:
+                    "The other performer's performance window, as the capture card delivers it",
+            },
+        ],
+        examples: [
+            "$v.osc(8).hsv().layer($v.camera({ device: 'USB Video' }).unkey()).out()",
+            "$v.noise(3, $v.time)\n    .hsv(0.6)\n    .layer(\n        $v\n            .camera({ device: 'USB Video', fit: 'stretch' })\n            .unkey()\n            .warp({ zoom: 0.5, shiftX: 0.25 }),\n    )\n    .out()",
+        ],
+        declarations: ['unkey(capture: VideoValue): VideoSignal;'],
+    },
+    {
         name: 'layer',
         group: 'Compositing',
         description:
@@ -1957,6 +1975,12 @@ export const VIDEO_CHAIN: VideoChainDoc[] = [
         declarations: [
             'key(background: VideoValue, mask: VideoValue): VideoSignal;',
         ],
+    },
+    {
+        name: 'unkey',
+        description:
+            'The code of a performer captured in capture key mode, with the key taken out.',
+        declarations: ['unkey(): VideoSignal;'],
     },
     {
         name: 'layer',

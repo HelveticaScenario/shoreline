@@ -41,6 +41,7 @@ export const AppConfigSchema = z.object({
     performanceLineNumbers: z.boolean().optional(),
     performanceScrollSpeed: z.number().min(0).max(1).optional(),
     performanceTheme: z.string().optional(),
+    performanceCaptureKey: z.boolean().optional(),
     sidebarSide: z.enum(['left', 'right']).optional(),
     bottomPanel: z.enum(['mixer', 'docs']).optional(),
     docsLocation: z.enum(['bottom', 'sidebar']).optional(),

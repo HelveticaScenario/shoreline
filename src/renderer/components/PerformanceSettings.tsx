@@ -62,6 +62,14 @@ export function PerformanceSettings({
             </SelectSetting>
 
             <ToggleSetting
+                label="Capture Key"
+                description="Draw the code over a green key, with a calibration strip in the bottom-left corner, in place of the picture, so another Shoreline capturing this window can lay the code over its own picture with $v.unkey."
+                checked={config.performanceCaptureKey ?? d.captureKey}
+                onChange={(performanceCaptureKey) =>
+                    onConfigChange({ performanceCaptureKey })
+                }
+            />
+            <ToggleSetting
                 label="Show Code"
                 checked={config.performanceCodeVisible ?? d.codeVisible}
                 onChange={(performanceCodeVisible) =>
