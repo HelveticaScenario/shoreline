@@ -335,7 +335,7 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 
 - **Pads:** the 16 hits of `DEFAULT_KIT` as a 4×4 at the bottom left, `bd` bottom left, lane = row·4 + column counting from the bottom.
 - **Tap a pad:** select its lane; the steps show it. **Tap a step:** toggle a hit there. Like every key that can be held, a step or pad acts only on a tap, released within 300 ms; a pad held while a step sets its lane's length does nothing as it comes up.
-- **Hold a pad:** the steps show its lane. **+ press a step:** that lane's length (each lane loops on its own, §3).
+- **Hold a pad:** the steps show its lane. **+ press a step:** that lane's length (each lane loops on its own, §3). A lane with no hits has no voice to write it in, so the session keeps its length, and a lane whose last hit goes keeps its own, until the lane's first hit writes it; until then its steps light to that length.
 - **Pad lights:** an empty lane 3, a lane with hits 6, the selected 11, sounding 15: brighter than the note pads, as every drum pad is a lane to play.
 
 ### 5.4 Scale (hold S, note mode)

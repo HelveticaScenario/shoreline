@@ -177,4 +177,21 @@ describe('kit steps', () => {
         steps.setLaneLength(2, 3);
         expect(checked(steps, 'kit')).toBe('bd - - -,\nch ch -');
     });
+
+    test('an empty lane keeps the length it is given, and its first hit takes it', () => {
+        const steps = kit('bd - - -', 16);
+        steps.setLaneLength(1, 6);
+        expect(inner(steps)).toBe('bd - - -');
+        expect(steps.gridVoices[1]).toHaveLength(6);
+        steps.toggle(1, 2);
+        expect(checked(steps, 'kit')).toBe('bd - - -,\n- - sd - - -');
+    });
+
+    test('a lane whose last hit goes keeps its length', () => {
+        const steps = kit('bd - -,\nsd - - - -', 16);
+        steps.toggle(1, 0);
+        expect(steps.gridVoices[1]).toHaveLength(5);
+        steps.toggle(1, 1);
+        expect(inner(steps)).toBe('bd - -,\n- sd - - -');
+    });
 });

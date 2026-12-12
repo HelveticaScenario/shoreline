@@ -33,6 +33,10 @@ export class KitSteps {
     /** Each lane's steps a shortening dropped, which lengthening brings
      *  back. */
     tails: string[][] = DEFAULT_KIT.map(() => []);
+    /** The length each lane with no voice loops over, which its first hit
+     *  takes; a steps string has no way to write a lane that plays nothing.
+     *  Unset, a cycle. */
+    private readonly emptyLengths = new Map<number, number>();
 
     /** Throws for a string that isn't `<steps>*N`. */
     constructor(source: string) {
@@ -57,9 +61,14 @@ export class KitSteps {
     /** Each lane's steps as the grid's views draw them, null for a lane
      *  with no voice. */
     get gridVoices(): (GridStep[] | null)[] {
-        return DEFAULT_KIT.map(
-            (_, lane) => this.voiceOf(lane)?.map(gridStepOf) ?? null,
-        );
+        return DEFAULT_KIT.map((_, lane) => {
+            const voice = this.voiceOf(lane);
+            if (voice) return voice.map(gridStepOf);
+            const length = this.emptyLengths.get(lane);
+            return length === undefined
+                ? null
+                : Array.from({ length }, () => ({ kind: 'rest' }) as const);
+        });
     }
 
     /** Each lane's steps past its length that lengthening brings back. */
@@ -83,7 +92,7 @@ export class KitSteps {
         if (isPlayed(old)) {
             this.turnedOff.set(key, old);
             this.set(voice, i, withLoopEntry(token, loop, this.rest));
-            this.dropIfSilent(voice);
+            this.dropIfSilent(lane, voice);
             return;
         }
         const hit =
@@ -97,7 +106,9 @@ export class KitSteps {
         const voice = this.voiceOf(lane);
         if (voice) {
             this.resize(lane, voice, length);
-            this.dropIfSilent(voice);
+            this.dropIfSilent(lane, voice);
+        } else {
+            this.emptyLengths.set(lane, length);
         }
     }
 
@@ -118,18 +129,21 @@ export class KitSteps {
         return this.voices.find((voice) => laneOf(voice) === lane);
     }
 
-    /** A voice of a cycle of rests for `lane`, in kit order. */
+    /** A voice of rests for `lane` at its length, in kit order. */
     private addVoice(lane: number): string[] {
         const at = this.voices.findIndex((voice) => laneOf(voice) > lane);
-        const voice = Array<string>(this.stepsPerCycle).fill(this.rest);
+        const length = this.emptyLengths.get(lane) ?? this.stepsPerCycle;
+        this.emptyLengths.delete(lane);
+        const voice = Array<string>(length).fill(this.rest);
         this.voices.splice(at < 0 ? this.voices.length : at, 0, voice);
         return voice;
     }
 
-    /** Drop a voice that no longer plays a step. */
-    private dropIfSilent(voice: string[]): void {
+    /** Drop a voice that no longer plays a step, keeping its length. */
+    private dropIfSilent(lane: number, voice: string[]): void {
         if (!voice.some(isPlayed)) {
             this.voices.splice(this.voices.indexOf(voice), 1);
+            this.emptyLengths.set(lane, voice.length);
         }
     }
 }

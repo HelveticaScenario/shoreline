@@ -413,6 +413,16 @@ describe('the grid session’s chords and ghosts', () => {
         ]);
     });
 
+    test('an empty kit lane takes a length, which its first hit plays', () => {
+        const { heard, session } = harness(
+            "const d = $grid('<bd - bd ->*16', { mode: 'kit' })",
+        );
+        session.gesture({ lane: 1, length: 3, type: 'length' });
+        expect(session.gridTabs[0].voices[1]).toHaveLength(3);
+        session.gesture({ lane: 1, step: 0, type: 'toggle' });
+        expect(heard()).toContain('sd - -');
+    });
+
     test('a refused shortening keeps no ghosts', () => {
         const { engine, session } = harness(
             "const d = $grid('<bd - bd ->*16', { mode: 'kit' })",
