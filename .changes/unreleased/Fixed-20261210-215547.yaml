@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'A slider, knob, button, mute, solo, EQ band or keyframe you move while a patch update is still compiling or waiting for its bar keeps its new value once the update plays, and the mixer, EQ and keyframes panels show it. Moving one EQ band or keyframe no longer undoes the update''s changes to the other bands or keyframes, or to the cables patched into the module.'
-time: 2026-12-10T21:55:47.468632843Z
