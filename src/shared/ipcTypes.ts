@@ -12,6 +12,8 @@ import type { CursorStyle } from './cursorStyle';
 import type { LanguageStatus } from './languageTooling';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
+import type { GridDevicesState } from './grid/devices';
+import type { GridWrite } from './grid/model';
 import type {
     ApplyPatchError,
     AudioConfigOptions,
@@ -505,6 +507,9 @@ export const IPC_CHANNELS = {
     GRID_STEPS: 'modular:grid:steps',
     GRID_SELECTED: 'modular:grid:selected',
     GRID_REVERTED: 'modular:grid:reverted',
+    GRID_DEVICES: 'modular:grid:devices',
+    GRID_GET_DEVICES: 'modular:grid:get-devices',
+    GRID_SELECT_DEVICE: 'modular:grid:select-device',
 
     // Release notes
     RELEASE_NOTES_WHATS_NEW: 'modular:release-notes:whats-new',
@@ -736,12 +741,18 @@ export interface IPCHandlers {
     [IPC_CHANNELS.UPDATE_ERROR]: (message: string) => void;
 
     // Grid controllers
-    /** The steps string the grid wrote into a `$grid`, for the editor to write. */
-    [IPC_CHANNELS.GRID_STEPS]: (moduleId: string, text: string) => void;
+    /** The steps, scale and struct the grid wrote into a `$grid`, for the
+     *  editor to write. */
+    [IPC_CHANNELS.GRID_STEPS]: (moduleId: string, write: GridWrite) => void;
     /** The `$grid` the grid controls. */
     [IPC_CHANNELS.GRID_SELECTED]: (moduleId: string | null) => void;
-    /** An editor undo changed a `$grid`'s steps string to `text`. */
-    [IPC_CHANNELS.GRID_REVERTED]: (moduleId: string, text: string) => void;
+    /** An editor undo changed what a `$grid` plays to `write`. */
+    [IPC_CHANNELS.GRID_REVERTED]: (moduleId: string, write: GridWrite) => void;
+    /** The connected grids, sent whenever they or the choice change. */
+    [IPC_CHANNELS.GRID_DEVICES]: (state: GridDevicesState) => void;
+    [IPC_CHANNELS.GRID_GET_DEVICES]: () => GridDevicesState;
+    /** Chooses the grid that plays; null plays the first one. */
+    [IPC_CHANNELS.GRID_SELECT_DEVICE]: (id: string | null) => void;
 
     /**
      * Notes for releases since the last launch, from the bundled changelog.

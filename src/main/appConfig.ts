@@ -21,6 +21,8 @@ export const AppConfigSchema = z.object({
     font: MonospaceFontSchema.optional(),
     fontLigatures: z.boolean().optional(),
     fontSize: z.number().min(8).max(72).optional(),
+    /** The serialosc id of the grid that plays; unset plays the first one. */
+    gridDevice: z.string().optional(),
     lastOpenedFolder: z.string().optional(),
     lastSeenVersion: z.string().optional(),
     prettier: z.record(z.string(), z.unknown()).optional(),

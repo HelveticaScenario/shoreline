@@ -1,55 +1,117 @@
 /**
  * The steps of a note-mode `$grid`, edited by grid gestures and printed back
- * into its steps string with the string's layout and rest spelling kept.
+ * into its `<steps>*N` string, laid out by `inLines` with its rest spelling
+ * kept.
  */
 import {
-    joinVoices,
+    printGridText,
+    readGridText,
+    type GridText,
     restOf,
-    setToken,
-    setVoiceLength,
+    resizeVoice,
+    setStepsPerCycle,
     splitVoices,
-    type VoiceText,
 } from './stepLayout';
-import { FULL_VELOCITY, isPlayed, readStep, writeStep } from './stepToken';
+import type { GridStep } from '../../shared/grid/model';
+import {
+    FULL_VELOCITY,
+    gridStepOf,
+    isPlayed,
+    loopEntry,
+    readLoop,
+    readStep,
+    withLoopEntry,
+    writeLoop,
+    writeStep,
+    type PlayedStep,
+    type Step,
+} from './stepToken';
 
 export class NoteSteps {
-    private readonly voice: VoiceText;
+    private readonly frame: GridText;
+    /** The string was empty: it stays empty until a step or speed is
+     *  written. */
+    private blank: boolean;
+    private readonly voice: string[];
     private readonly rest: string;
     /** What each step held before it was turned off. */
-    private readonly turnedOff = new Map<number, string>();
+    private readonly turnedOff = new Map<string, string>();
     /** The steps a shortening dropped, which lengthening brings back. */
-    private droppedTail: string[] = [];
+    tail: string[] = [];
 
-    constructor(
-        source: string,
-        private readonly stepsPerCycle: number,
-    ) {
-        [this.voice] = splitVoices(source);
-        this.rest = restOf(source);
+    /** Throws for a string that isn't `<steps>*N`. */
+    constructor(source: string) {
+        this.frame = gridText(source);
+        this.blank = source.trim() === '';
+        [this.voice] = splitVoices(this.frame.steps);
+        this.rest = restOf(this.frame.steps);
     }
 
     get text(): string {
-        return joinVoices([this.voice]);
+        return this.blank && this.length === 0
+            ? ''
+            : printGridText(this.frame, [this.voice]);
+    }
+
+    get stepsPerCycle(): number {
+        return this.frame.stepsPerCycle;
     }
 
     get length(): number {
-        return this.voice.tokens.length;
+        return this.voice.length;
+    }
+
+    /** Whether any step plays. */
+    get plays(): boolean {
+        return this.voice.some((token) => isPlayed(token));
+    }
+
+    /** Play `stepsPerCycle` steps to a cycle; an empty sequence takes a cycle
+     *  of rests to write it on. */
+    setStepsPerCycle(stepsPerCycle: number): void {
+        setStepsPerCycle(this.frame, stepsPerCycle);
+        this.blank = false;
+        if (this.length === 0) {
+            this.setLength(stepsPerCycle);
+        }
+    }
+
+    /** The steps as the grid's views draw them. */
+    get gridSteps(): GridStep[] {
+        return this.voice.map(gridStepOf);
+    }
+
+    /** The steps past the length that lengthening brings back. */
+    get gridGhosts(): GridStep[] {
+        return this.tail.map(gridStepOf);
     }
 
     /**
      * Turn step `i` off, or on with `note` (the last key pressed), else what it
-     * held before, else the nearest note to its left.
+     * held before, else the nearest note to its left. A `<…>` step turns the
+     * entry loop `loop` plays on or off.
      */
-    toggle(i: number, note: string | null, velocity = FULL_VELOCITY): void {
+    toggle(
+        i: number,
+        note: string | null,
+        velocity = FULL_VELOCITY,
+        loop = 0,
+    ): void {
         this.reach(i);
-        const old = this.voice.tokens[i];
+        const token = this.voice[i];
+        const old = loopEntry(token, loop);
+        const loops = readLoop(token);
+        const key = loops ? `${i}:${loop % loops.length}` : String(i);
         if (isPlayed(old)) {
-            this.turnedOff.set(i, old);
-            this.set(i, this.rest);
-            this.clearTies(i + 1);
+            this.turnedOff.set(key, old);
+            this.set(i, withLoopEntry(token, loop, this.rest));
+            if (!isPlayed(this.voice[i])) {
+                this.clearTies(i + 1);
+                this.clearUnheldStart();
+            }
             return;
         }
-        const remembered = this.turnedOff.get(i);
+        const remembered = this.turnedOff.get(key);
         const text =
             note === null && remembered !== undefined
                 ? remembered
@@ -58,33 +120,87 @@ export class NoteSteps {
                       notes: [note ?? this.noteLeftOf(i)],
                       velocity,
                   });
-        this.set(i, text);
+        this.set(i, withLoopEntry(token, loop, text));
     }
 
     /** Play `notes` together on each of `steps`, keeping their other parts. */
-    setNotes(steps: number[], notes: string[], velocity = FULL_VELOCITY): void {
+    setNotes(
+        steps: number[],
+        notes: string[],
+        velocity = FULL_VELOCITY,
+        loop = 0,
+    ): void {
         for (const i of steps) {
-            this.reach(i);
-            const step = readStep(this.voice.tokens[i]);
-            this.set(
-                i,
-                writeStep(
-                    step.kind === 'played'
-                        ? { ...step, notes }
-                        : { marks: '', notes, velocity },
-                ),
+            if (notes.length === 0) {
+                if (isPlayed(loopEntry(this.voice[i] ?? this.rest, loop))) {
+                    this.toggle(i, null, velocity, loop);
+                }
+                continue;
+            }
+            this.edit(i, loop, (step) =>
+                step.kind === 'played'
+                    ? { ...step, notes }
+                    : { marks: '', notes, velocity },
             );
         }
     }
 
-    /** Hold step `from` through step `to` with ties. */
-    tie(from: number, to: number): void {
-        if (to <= from || !isPlayed(this.voice.tokens[from] ?? this.rest)) {
+    /** Rewrite every note the steps play, dropped steps included, with
+     *  `map`, keeping velocities, marks, rests and ties. */
+    mapNotes(map: (note: string) => string[]): void {
+        const token = (text: string): string => {
+            const loops = readLoop(text);
+            if (loops) {
+                return writeLoop(loops.map(token));
+            }
+            const step = readStep(text);
+            return step.kind === 'played'
+                ? writeStep({ ...step, notes: step.notes.flatMap(map) })
+                : text;
+        };
+        this.voice.splice(0, this.voice.length, ...this.voice.map(token));
+        this.tail = this.tail.map(token);
+        this.turnedOff.clear();
+    }
+
+    /** Rewrite the entry loop `loop` plays of step `i` with `change`, which
+     *  gives null to leave it. */
+    private edit(
+        i: number,
+        loop: number,
+        change: (step: Step) => PlayedStep | null,
+    ): void {
+        this.reach(i);
+        const token = this.voice[i];
+        const changed = change(readStep(loopEntry(token, loop)));
+        if (changed) {
+            this.set(i, withLoopEntry(token, loop, writeStep(changed)));
+        }
+    }
+
+    /** Hold step `from` through step `to` with ties; through the last step
+     *  into the first when `to` is before `from`. */
+    tie(
+        from: number,
+        to: number,
+        note: string | null = null,
+        velocity = FULL_VELOCITY,
+    ): void {
+        if (to === from) {
             return;
         }
-        this.reach(to);
-        for (let i = from + 1; i <= to; i++) {
+        if (!isPlayed(this.voice[from] ?? this.rest)) {
+            this.toggle(from, note, velocity);
+        }
+        this.reach(Math.max(from, to));
+        const wraps = to < from;
+        for (let i = from + 1; i < (wraps ? this.length : to + 1); i++) {
             this.set(i, '_');
+        }
+        if (wraps) {
+            for (let i = 0; i <= to; i++) {
+                this.set(i, '_');
+            }
         }
         this.clearTies(to + 1);
     }
@@ -93,17 +209,11 @@ export class NoteSteps {
      *  dropped last, less ties that no longer follow a note. */
     setLength(length: number): void {
         const from = this.length;
-        const tail = this.droppedTail;
-        const dropped = setVoiceLength(
-            this.voice,
-            length,
-            (k) => tail[k - from] ?? this.rest,
-        );
-        this.droppedTail =
-            length < from ? [...dropped, ...tail] : tail.slice(length - from);
-        if (length > from && !isHeld(this.voice.tokens[from - 1])) {
+        this.tail = resizeVoice(this.voice, length, this.tail, this.rest);
+        if (length > from && !isHeld(this.voice[from - 1])) {
             this.clearTies(from);
         }
+        this.clearUnheldStart();
     }
 
     /** Extend the steps through step `i`, or to a cycle for an empty string. */
@@ -118,19 +228,31 @@ export class NoteSteps {
     }
 
     private set(i: number, text: string): void {
-        setToken(this.voice, i, text, false);
+        this.voice[i] = text;
+    }
+
+    /** Turn the ties the steps start with into rests unless the last step
+     *  holds a note into them. */
+    private clearUnheldStart(): void {
+        let k = this.length - 1;
+        while (k > 0 && this.voice[k] === '_') {
+            k--;
+        }
+        if (k === 0 || !isPlayed(this.voice[k] ?? this.rest)) {
+            this.clearTies(0);
+        }
     }
 
     /** Turn the ties from step `i` on into rests. */
     private clearTies(i: number): void {
-        for (let k = i; this.voice.tokens[k] === '_'; k++) {
+        for (let k = i; this.voice[k] === '_'; k++) {
             this.set(k, this.rest);
         }
     }
 
     private noteLeftOf(i: number): string {
         for (let k = i - 1; k >= 0; k--) {
-            const step = readStep(this.voice.tokens[k]);
+            const step = readStep(this.voice[k]);
             if (step.kind === 'played') {
                 return step.notes[0];
             }
@@ -142,4 +264,13 @@ export class NoteSteps {
 /** Whether a tie after `token` holds a note: it plays or is a tie itself. */
 function isHeld(token: string | undefined): boolean {
     return token !== undefined && token !== '-' && token !== '~';
+}
+
+/** `source` read as `<steps>*N`; throws for anything else. */
+export function gridText(source: string): GridText {
+    const text = readGridText(source);
+    if (!text) {
+        throw new Error(`not a $grid string: ${source}`);
+    }
+    return text;
 }

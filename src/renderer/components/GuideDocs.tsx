@@ -4,6 +4,7 @@ import { GUIDE_PAGES } from '../docs/guide/chapters';
 import { sectionId } from '../docs/guide/chapterList';
 import { CodeExample } from './CodeExample';
 import { ColorizedCode } from './ColorizedCode';
+import { GridDiagram } from './GridDiagram';
 import { CommandKeyChips } from './KeyChips';
 import { useQuoteExample } from '../hooks/useQuoteExample';
 
@@ -52,6 +53,7 @@ const BlockCode: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
 // editors, across renders. Headings sit one level down, so the page title is
 // the `h2` the other pages use.
 const COMPONENTS: MDXComponents = {
+    GridDiagram,
     // The guide's `<Key command="…" />`: a command's current shortcut.
     Key: CommandKeyChips,
     Tip,

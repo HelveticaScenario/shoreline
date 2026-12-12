@@ -28,6 +28,8 @@ const electronBin = require('electron') as unknown as string;
 const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.cjs');
 
 export type TestFixtures = {
+    /** Extra environment for the launched app; a test file overrides it. */
+    appEnv: Record<string, string>;
     electronApp: ElectronApplication;
     window: Page;
 };
@@ -40,9 +42,9 @@ export type TestFixtures = {
  *   test('my test', async ({ window }) => { ... });
  */
 export const test = base.extend<TestFixtures>({
-    // Playwright requires an object-destructured first parameter for fixtures.
-    // oxlint-disable-next-line no-empty-pattern
-    electronApp: async ({}, provide) => {
+    appEnv: [{}, { option: true }],
+
+    electronApp: async ({ appEnv }, provide) => {
         // Create a temp workspace directory so the app doesn't show the
         // "Open Folder" empty-state screen during tests.
         const tmpWorkspace = fs.mkdtempSync(
@@ -80,6 +82,7 @@ export const test = base.extend<TestFixtures>({
                 ELECTRON_DISABLE_GPU: '1',
                 // Prevent the app from trying to restore window positions
                 NODE_ENV: 'test',
+                ...appEnv,
             },
         });
 

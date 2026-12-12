@@ -101,3 +101,10 @@ body {
     color: var(--accent-secondary) !important;
     font-weight: 600;
 }
+
+/* The `$grid` a monome grid plays. */
+.grid-selected-badge::before {
+    content: '▦';
+    color: var(--accent-primary);
+    font-size: 0.9em;
+}

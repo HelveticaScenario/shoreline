@@ -28,13 +28,15 @@ export function patchText(window: Page): Promise<string> {
     );
 }
 
-/** Runs the editor's action `id`. */
+/** Runs the editor's action `id`. The editor takes focus first: commands
+ *  such as `undo` act only on the focused editor. */
 export async function trigger(window: Page, id: string): Promise<void> {
     await window.evaluate((action) => {
-        window.monaco.editor
+        const editor = window.monaco.editor
             .getEditors()
-            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
-            .trigger('e2e', action, {});
+            .find((e) => e.getModel()?.getLanguageId() === 'typescript')!;
+        editor.focus();
+        editor.trigger('e2e', action, {});
     }, id);
 }
 

@@ -27,6 +27,7 @@ use modular_runtime::reference_category::ReferenceCategory;
 
 use super::glide::{GlideRamp, GlideTracker, GlideVoice, Playhead};
 use super::groove::{GrooveHold, before_first_step, fill_groove_inputs};
+use super::live::{LaneUse, LiveVoice, live_lane};
 use super::seq_value::{HAP_MATCH_EPS, SeqCycleHap, SeqCycleStorage, SeqPatternParam, SeqValue};
 
 /// Cached hap copied into voice state as scalars. Voices can hold these
@@ -622,6 +623,8 @@ struct SeqLane {
     /// holds it until its next onset or claim, so a pattern swap mid-ramp
     /// never snaps back to the old pitch.
     glide_hold: Option<f32>,
+    /// A note a grid plays live on this lane, sounding over the pattern's.
+    live: Option<LiveVoice>,
 }
 
 impl SeqLane {
@@ -688,6 +691,13 @@ struct SeqState {
     assign: Box<AssignScratch>,
     /// Glide windows the playhead is inside that no voice has claimed yet.
     glides: GlideTracker,
+    /// Live notes started so far, which ages each one.
+    live_notes: u64,
+    /// The shortest gate, in samples, at the rate `update` last ran at.
+    hold: u32,
+    /// The velocity a note starting now plays at, as `update` last read it:
+    /// a live note starts between updates, where a patched input reads 0.
+    velocity: f32,
 }
 
 impl Default for SeqState {
@@ -701,6 +711,9 @@ impl Default for SeqState {
             events_to_process: ArrayVec::new(),
             assign: Box::new(AssignScratch::default()),
             glides: GlideTracker::default(),
+            live_notes: 0,
+            hold: min_gate_samples(48_000.0),
+            velocity: GATE_HIGH_VOLTAGE,
         }
     }
 }
@@ -754,6 +767,8 @@ impl Seq {
         let waiting = before_first_step(straight, raw);
         let velocity = self.params.velocity.value_or(GATE_HIGH_VOLTAGE);
         let hold = min_gate_samples(sample_rate);
+        self.state.hold = hold;
+        self.state.velocity = velocity;
         let num_lanes = self.lane_count();
 
         let (offset, length) = self.params.ribbon; // length > 0 (validated)
@@ -957,7 +972,8 @@ impl Seq {
             // Tier 1: free voices.
             let mut free: ArrayVec<usize, PORT_MAX_LANES> = ArrayVec::new();
             for i in 0..num_lanes {
-                if !self.lane_state[i].voice.active && !claimed(&self.lane_state[i]) {
+                let lane = &self.lane_state[i];
+                if !lane.voice.active && !claimed(lane) && lane.live.is_none() {
                     free.push(i);
                 }
             }
@@ -1119,13 +1135,75 @@ impl Seq {
                 Some(ramp) => ramp.value_at(raw),
                 None => lane.glide_hold.unwrap_or(lane.last_cv),
             };
+            let mut gate = lane.voice.gate.process();
+            let mut trig = lane.voice.trigger.process();
+            let (cv, velocity) = match &mut lane.live {
+                Some(live) => {
+                    gate = live.gate.process();
+                    trig = live.trigger.process();
+                    (live.cv, live.velocity)
+                }
+                None => (cv, lane.velocity),
+            };
             self.outputs.cv.set(lane_index, cv);
-            self.outputs.gate.set(lane_index, lane.voice.gate.process());
-            self.outputs
-                .trig
-                .set(lane_index, lane.voice.trigger.process());
-            self.outputs.velocity.set(lane_index, lane.velocity);
+            self.outputs.gate.set(lane_index, gate);
+            self.outputs.trig.set(lane_index, trig);
+            self.outputs.velocity.set(lane_index, velocity);
         }
+    }
+
+    /// Start or stop a note a grid plays live. A note takes a lane by
+    /// [`live_lane`]; a kit hit plays its own lane. A stopped note's lane
+    /// holds its pitch until the pattern plays the next.
+    fn on_live_note(
+        &mut self,
+        note: &modular_runtime::types::LiveNote,
+    ) -> modular_runtime::napi::Result<()> {
+        let num_lanes = self.lane_count();
+        if !note.on {
+            for lane in &mut self.lane_state[..num_lanes] {
+                if let Some(live) = lane.live.filter(|live| live.key == note.key) {
+                    lane.last_cv = live.cv;
+                    lane.velocity = live.velocity;
+                    lane.live = None;
+                }
+            }
+            return Ok(());
+        }
+        let index = if note.kit {
+            Some(note.key as usize).filter(|&lane| lane < num_lanes)
+        } else {
+            let mut lanes = [LaneUse {
+                live: None,
+                playing: false,
+            }; PORT_MAX_LANES];
+            for (use_, lane) in lanes.iter_mut().zip(&self.lane_state[..num_lanes]) {
+                *use_ = LaneUse {
+                    live: lane.live.map(|live| (live.key, live.age)),
+                    playing: lane.voice.active,
+                };
+            }
+            live_lane(&lanes[..num_lanes], note.key)
+        };
+        let Some(index) = index else {
+            return Ok(());
+        };
+        let lane = &mut self.lane_state[index];
+        let cv = if note.kit {
+            lane.last_cv
+        } else {
+            (note.key as f32 - 60.0) / 12.0
+        };
+        let velocity = self.state.velocity;
+        self.state.live_notes += 1;
+        lane.live = Some(LiveVoice::start(
+            note.key,
+            cv,
+            velocity,
+            self.state.live_notes,
+            self.state.hold,
+        ));
+        Ok(())
     }
 }
 
@@ -1320,6 +1398,7 @@ impl modular_runtime::types::StatefulModule for Seq {
             return;
         };
         out.reset();
+        out.position = self.state.started.then_some(self.state.prev_logical);
         let num_lanes = self.lane_count().clamp(1, PORT_MAX_LANES);
         let num_sources = self.params.pattern.per_source().len().max(1);
 
@@ -1351,7 +1430,9 @@ impl modular_runtime::types::PatchUpdateHandler for Seq {
     }
 }
 
-message_handlers!(impl Seq {});
+message_handlers!(impl Seq {
+    LiveNote(note) => Seq::on_live_note,
+});
 
 #[cfg(test)]
 mod tests {

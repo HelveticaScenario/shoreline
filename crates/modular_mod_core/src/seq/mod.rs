@@ -20,6 +20,7 @@ pub mod groove;
 pub mod highlight;
 pub use modular_pattern::interval_value;
 pub mod keyframes;
+mod live;
 mod lower;
 pub mod pianoroll;
 #[expect(

@@ -122,6 +122,9 @@ import * as path from 'path';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
+import { GridController } from './grid/controller';
+import { devicesState, SerialOsc } from './grid/serialosc';
+import { playingGrid } from '../shared/grid/devices';
 import { GridSession } from './grid/session';
 import { installTestSurface } from './grid/testSurface';
 import { z } from 'zod';
@@ -1165,10 +1168,12 @@ const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
 const gridSession = new GridSession({
     moduleParams: (ids) => synth.getModuleParams(ids),
+    playLiveNote: (moduleId, key, kit, on) =>
+        synth.playLiveNote(moduleId, key, kit, on),
     sendSelected: (moduleId) =>
         sendToRenderer(IPC_CHANNELS.GRID_SELECTED, moduleId),
-    sendSteps: (moduleId, text) =>
-        sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, text),
+    sendSteps: (moduleId, write) =>
+        sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, write),
     setModuleParam: (moduleId, moduleType, ops) =>
         synth.setModuleParam(moduleId, moduleType, ops),
     updates: () => {
@@ -1182,9 +1187,44 @@ const gridSession = new GridSession({
 });
 installTestSurface(gridSession);
 
-registerIPCHandler('GRID_REVERTED', (moduleId, text) =>
-    gridSession.reverted(moduleId, text),
+registerIPCHandler('GRID_REVERTED', (moduleId, write) =>
+    gridSession.reverted(moduleId, write),
 );
+
+const gridController = new GridController({
+    positions: (ids) => synth.getCyclePositions(ids),
+    session: gridSession,
+});
+
+/** serialosc's port; end-to-end tests point it at a fake serialosc. */
+const serialoscPort = Number(process.env.SHORELINE_SERIALOSC_PORT) || undefined;
+const serialosc = new SerialOsc({ serialoscPort });
+
+const chosenGrid = (): string | null => configStore.load().gridDevice ?? null;
+
+/** Plays on the chosen grid while it is connected, else on the first. */
+function pickGrid(): void {
+    const state = devicesState(serialosc, chosenGrid());
+    const device = playingGrid(state);
+    gridController.setSurface(device ? serialosc.surfaceFor(device.id) : null);
+    sendToRenderer(IPC_CHANNELS.GRID_DEVICES, state);
+}
+
+serialosc.onChange(pickGrid);
+registerIPCHandler('GRID_GET_DEVICES', () =>
+    devicesState(serialosc, chosenGrid()),
+);
+registerIPCHandler('GRID_SELECT_DEVICE', (id) => {
+    configStore.update((config) => {
+        if (id === null) {
+            delete config.gridDevice;
+        } else {
+            config.gridDevice = id;
+        }
+    });
+    pickGrid();
+});
+void serialosc.start();
 
 /**
  * Runs a compiled patch and gives it to the engine. `stamp` is what
@@ -2838,6 +2878,8 @@ app.on('ready', () => {
 });
 
 app.on('will-quit', () => {
+    gridController.stop();
+    serialosc.stop();
     lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();

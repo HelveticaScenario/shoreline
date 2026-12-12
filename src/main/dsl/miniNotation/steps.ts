@@ -1,7 +1,7 @@
 /**
  * Step notation: the subset of mini-notation a `$grid` plays and a grid can
- * write. A step string at N steps per cycle plays as `<steps>*N`, each comma
- * voice (a kit lane) looping at its own length.
+ * write. A `$grid` string is `<steps>*N`, mini-notation that plays N steps to
+ * a cycle, each comma voice (a kit lane) looping at its own length.
  */
 import type { SourceSpan } from '@shoreline/lang';
 import type {
@@ -14,7 +14,13 @@ import type {
 import { collectLeafSpans } from './collectLeafSpans';
 import { DEFAULT_KIT, resolveKitAst } from './kit';
 import { MiniParseError, parseMini } from './parser';
-import { splitVoices } from '../../grid/stepLayout';
+import {
+    readGridGroups,
+    readGridText,
+    splitVoices,
+    type GridGroup,
+} from '../../grid/stepLayout';
+import { leadingTiesAsRests, wrapLeadingTies } from './wrappedTie';
 
 export type GridMode = 'note' | 'kit';
 
@@ -40,14 +46,16 @@ interface StepPlace {
 
 const STEP: StepPlace = { loop: false, marks: new Set() };
 
-/** Wire shape of a `$grid`'s steps, which the engine plays as `<steps>*N`. */
+/** Wire shape of a `$grid`'s string, which the engine plays as written. */
 export interface StepPattern {
     __kind: 'StepPattern';
     ast: MiniAST;
     source: string;
     all_spans: Array<[number, number]>;
-    steps_per_cycle: number;
     argument_span?: SourceSpan;
+    /** Cycles `ast` plays late, as numerator and denominator: steps that
+     *  start with `_` play from the note held into them. */
+    late?: [number, number];
 }
 
 /** Wire shape of a kit-mode `$grid`: its steps, played in the default kit. */
@@ -58,6 +66,46 @@ export interface KitStepPattern {
     argument_spans: SourceSpan[];
 }
 
+/** Wire shape of a note-mode `$grid` with a scale: its steps, read as
+ *  degrees of `scale`. */
+export interface ScaleStepPattern {
+    __kind: 'ScalePattern';
+    pattern: StepPattern;
+    scale: string;
+    argument_spans: SourceSpan[];
+}
+
+/** Wire shape of a note-mode `$grid` with a struct: its steps, sampled at
+ *  each `x` of `bool_pattern`. */
+export interface StructStepPattern {
+    __kind: 'StructPattern';
+    pattern: StepPattern | ScaleStepPattern;
+    bool_pattern: {
+        ast: MiniAST;
+        source: string;
+        all_spans: Array<[number, number]>;
+    };
+    argument_spans: SourceSpan[];
+}
+
+export type GridPattern =
+    StepPattern | KitStepPattern | ScaleStepPattern | StructStepPattern;
+
+export interface GridPatternOptions {
+    /** Where the steps string is written. */
+    span?: SourceSpan;
+    /** Note mode: the scale the steps are degrees of. */
+    scale?: string;
+    /** Note mode: the `<x - x x>*N` struct that samples the steps; an empty
+     *  one samples nothing, so every step plays. */
+    struct?: string;
+    /** Where the struct string is written. */
+    structSpan?: SourceSpan;
+}
+
+/** The span of a source the caller gave no span for. */
+const NOWHERE: SourceSpan = { end: 0, start: 0 };
+
 /**
  * The wire payload of a `$grid` playing `source` in `mode`. Throws a
  * `MiniParseError` naming the step-notation way to write anything outside
@@ -66,35 +114,147 @@ export interface KitStepPattern {
 export function gridPattern(
     source: string,
     mode: GridMode,
-    stepsPerCycle: number,
-    argumentSpan?: SourceSpan,
-): StepPattern | KitStepPattern {
+    { scale, span: argumentSpan, struct, structSpan }: GridPatternOptions = {},
+): GridPattern {
     const steps: StepPattern = {
         __kind: 'StepPattern',
         all_spans: [],
         ast: { Sequence: [] },
         source,
-        steps_per_cycle: stepsPerCycle,
     };
     if (source.trim() !== '') {
-        const ast = parseMini(source);
-        new StepCheck(source, mode).steps(ast);
+        checkSteps(source, mode, scale === undefined ? 'notes' : 'degrees');
+        const { held, ties } = heldIntoStart(source, mode);
+        const ast = parseMini(held);
         steps.ast =
             mode === 'kit' ? resolveKitAst(ast, source, DEFAULT_KIT) : ast;
         steps.all_spans = collectLeafSpans(ast);
+        if (ties > 0) {
+            const text = readGridText(source);
+            const wrapped = wrapLeadingTies(
+                ast,
+                ties,
+                text?.stepsPerCycle ?? 1,
+            );
+            steps.ast = wrapped.ast;
+            steps.late = wrapped.late;
+        }
     }
     if (argumentSpan) {
         steps.argument_span = argumentSpan;
     }
     if (mode === 'note') {
-        return steps;
+        const notes: StepPattern | ScaleStepPattern =
+            scale === undefined
+                ? steps
+                : {
+                      __kind: 'ScalePattern',
+                      argument_spans: [argumentSpan ?? NOWHERE],
+                      pattern: steps,
+                      scale,
+                  };
+        if (struct === undefined || struct.trim() === '') {
+            return notes;
+        }
+        checkSteps(struct, mode, 'struct');
+        const ast = parseMini(struct);
+        return {
+            __kind: 'StructPattern',
+            argument_spans: [argumentSpan ?? NOWHERE, structSpan ?? NOWHERE],
+            bool_pattern: {
+                all_spans: collectLeafSpans(ast),
+                ast,
+                source: struct,
+            },
+            pattern: notes,
+        };
     }
     return {
         __kind: 'KitPattern',
-        argument_spans: [argumentSpan ?? { end: 0, start: 0 }],
+        argument_spans: [argumentSpan ?? NOWHERE],
         pattern: steps,
         symbols: [...DEFAULT_KIT],
     };
+}
+
+/** Note mode: `source` with the `_` steps it starts with written as rests,
+ *  which `wrapLeadingTies` holds the last note through, and how many. */
+function heldIntoStart(
+    source: string,
+    mode: GridMode,
+): { held: string; ties: number } {
+    const text = readGridText(source);
+    if (mode !== 'note' || !text) {
+        return { held: source, ties: 0 };
+    }
+    const { text: steps, ties } = leadingTiesAsRests(text.steps);
+    return { held: text.head + steps + text.tail, ties };
+}
+
+/** What a note-mode step plays: notes, degrees of a scale, or a struct's
+ *  `x`. */
+type StepAtoms = 'notes' | 'degrees' | 'struct';
+
+/** Check that `source` is `<steps>*N` with steps in step notation, playing
+ *  `atoms` in note mode; in kit mode, one `<steps>*N` or more between
+ *  commas, each playing its lanes at its own N. */
+function checkSteps(source: string, mode: GridMode, atoms: StepAtoms): void {
+    const text = readGridText(source);
+    const groups =
+        mode === 'kit' ? readGridGroups(source) : text && [{ offset: 0, text }];
+    const example =
+        mode === 'kit'
+            ? "'<bd - sd ->*16' or '<bd - sd ->*16, <ch ch ch>*12'"
+            : atoms === 'struct'
+              ? "'<x - x x>*16'"
+              : "'<c3 - e3 ->*16'";
+    if (!groups) {
+        throw new MiniParseError(
+            `write the steps as <steps>*N, N steps to a cycle, as in ${example}`,
+            0,
+            source.length,
+        );
+    }
+    for (const group of groups) {
+        checkGroup(source, group, mode, atoms);
+    }
+}
+
+/** Check one `<steps>*N` of `source`. */
+function checkGroup(
+    source: string,
+    { offset: start, text }: GridGroup,
+    mode: GridMode,
+    atoms: StepAtoms,
+): void {
+    if (text.stepsPerCycle < 1 || text.stepsPerCycle > MAX_STEPS_PER_CYCLE) {
+        const end = start + text.head.length + text.steps.length;
+        throw new MiniParseError(
+            `play 1 to ${MAX_STEPS_PER_CYCLE} steps to a cycle, not ${text.stepsPerCycle}`,
+            end,
+            end + text.tail.trimEnd().length,
+        );
+    }
+    if (text.steps.trim() === '') {
+        return;
+    }
+    const offset = start + text.head.length;
+    try {
+        const steps =
+            mode === 'note' && atoms !== 'struct'
+                ? leadingTiesAsRests(text.steps).text
+                : text.steps;
+        new StepCheck(text.steps, mode, atoms).steps(parseMini(steps));
+    } catch (error) {
+        if (error instanceof MiniParseError && error.start !== undefined) {
+            throw new MiniParseError(
+                error.message,
+                error.start + offset,
+                (error.end ?? error.start) + offset,
+            );
+        }
+        throw error;
+    }
 }
 
 /** The hits of `pulses` spread over `steps`, as mini-notation's `(p,s,r)`. */
@@ -138,7 +298,7 @@ function words(ast: unknown): string[] {
 }
 
 const SUBDIVIDE =
-    'give each note a step of its own, and raise `stepsPerCycle` for shorter steps';
+    'give each note a step of its own, and raise N in `<…>*N` for shorter steps';
 
 /** 1 for an opening bracket, -1 for a closing one, else 0. */
 function bracketStep(char: string): number {
@@ -167,6 +327,7 @@ class StepCheck {
     constructor(
         private readonly source: string,
         private readonly mode: GridMode,
+        private readonly atoms: StepAtoms = 'notes',
     ) {}
 
     /** Check a whole steps string: its voices and their steps. */
@@ -220,7 +381,7 @@ class StepCheck {
                 "a `,` inside brackets isn't a voice of its own: write the voices side by side, as in `bd - -, - sd -`",
             );
         }
-        voices.forEach(({ tokens }, v) => {
+        voices.forEach((tokens, v) => {
             if (tokens.length !== lengths[v]) {
                 throw this.refuse(
                     tokens.join(' '),
@@ -284,7 +445,7 @@ class StepCheck {
             if (!RATCHETS.includes(constant(factor) ?? NaN)) {
                 throw this.refuse(
                     this.textOf(ast),
-                    'a ratchet is `*2`, `*3` or `*4`; for more steps, raise `stepsPerCycle`',
+                    'a ratchet is `*2`, `*3` or `*4`; for more steps, raise N in `<…>*N`',
                 );
             }
             this.step(inner, place);
@@ -349,13 +510,29 @@ class StepCheck {
 
     private atom(atom: AtomValue, ast: MiniAST): void {
         const isWord = atom !== 'Truthy' && 'Word' in atom;
+        const text = this.textOf(ast);
+        if (this.atoms === 'struct') {
+            if (atom !== 'Truthy') {
+                throw new MiniParseError(
+                    `\`${text}\` isn't a struct step: a struct step is \`x\` or a rest`,
+                );
+            }
+            return;
+        }
+        if (this.atoms === 'degrees') {
+            if (atom !== 'Truthy' && !('Number' in atom || 'Altered' in atom)) {
+                throw new MiniParseError(
+                    `\`${text}\` isn't a degree: with a scale, a step is a degree of it, such as \`0\`, \`2\` or \`4+\``,
+                );
+            }
+            return;
+        }
         const isNote =
             atom === 'Truthy' ||
             'Number' in atom ||
             'Hz' in atom ||
             'Note' in atom ||
             'Chord' in atom;
-        const text = this.textOf(ast);
         if (this.mode === 'note' && !isNote) {
             throw new MiniParseError(
                 isWord

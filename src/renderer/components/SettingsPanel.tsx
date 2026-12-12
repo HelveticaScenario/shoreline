@@ -3,6 +3,7 @@ import { useTheme } from '../themes/ThemeContext';
 import { AudioSettingsTab } from './AudioSettings';
 import { EditorSettingsTab } from './EditorSettingsTab';
 import { FormatterSettingsTab } from './FormatterSettingsTab';
+import { GridSettings } from './GridSettings';
 import { bindSettingsVisible } from '../keybindings/contextKeyBootstrap';
 import type { AppConfig } from '../../shared/ipcTypes';
 import './Settings.css';
@@ -57,7 +58,10 @@ export function SettingsPanel({
                     />
                 )}
                 {activeTab === 'audio' && (
-                    <AudioSettingsTab isActive={!hidden} />
+                    <>
+                        <AudioSettingsTab isActive={!hidden} />
+                        <GridSettings />
+                    </>
                 )}
                 {activeTab === 'formatter' && (
                     <FormatterSettingsTab

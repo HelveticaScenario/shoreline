@@ -5,7 +5,7 @@
 
 use modular_core::patch::Patch;
 use modular_core::profiling::ModuleProfileAccum;
-use modular_core::types::{ModuleIdRemap, PreviousIds, Sampleable};
+use modular_core::types::{Message, ModuleIdRemap, PreviousIds, Sampleable};
 use napi::Error;
 use napi_derive::napi;
 use rtrb::PushError;
@@ -170,6 +170,10 @@ pub(crate) enum GraphCommand {
         update_id: u64,
     },
 
+    /// Hand `message` to the module `module_id` of the playing patch alone.
+    /// The id goes back through the garbage queue to drop on the main thread.
+    ModuleMessage { module_id: String, message: Message },
+
     /// Transport control: start playback
     Start,
 
@@ -317,6 +321,8 @@ pub(crate) enum GarbageItem {
     /// A module replaced by `SingleModuleUpdate`, paired with the command's id
     /// string so both heap owners drop together on the main thread.
     Module((String, Box<dyn Sampleable>)),
+    /// The id a `ModuleMessage` carried.
+    Id(String),
     /// A patch update after it is applied (carrying everything it displaced:
     /// old patch, order ids, scope map, evicted profiler
     /// maps) or one superseded by a newer update before it was applied.

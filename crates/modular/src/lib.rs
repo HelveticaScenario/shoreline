@@ -114,6 +114,14 @@ pub fn note_voltages(literal: String) -> Result<Vec<f64>> {
         .map_err(|e| napi::Error::from_reason(format!("\"{literal}\": {e}")))
 }
 
+/// The notes `midi` sound (60 is `c4`, any order, repeats ignored) named as
+/// mini-notation writes them: a note, a chord symbol with its voicing, or the
+/// notes joined by commas. `None` for no notes.
+#[napi]
+pub fn name_notes(midi: Vec<i32>) -> Option<String> {
+    modular_core::dsp::chord_naming::name_notes(&midi)
+}
+
 /// Whether this CPU has every x86 extension the addon was compiled to assume
 /// (`target-cpu` in `.cargo/config.toml`). Compiled code may use those
 /// instructions anywhere, so the app calls this only from a probe child
@@ -1228,6 +1236,21 @@ impl Synthesizer {
         Ok(())
     }
 
+    /// Play a key of a grid live on the `$cycle` `module_id` of the patch
+    /// that is playing: the MIDI note `key`, or on a kit the lane `key`, from
+    /// when the key goes down (`on`) until it comes up.
+    #[napi]
+    pub fn play_live_note(&self, module_id: String, key: u8, kit: bool, on: bool) -> Result<()> {
+        self.state.send_command(GraphCommand::ModuleMessage {
+            module_id,
+            message: modular_core::types::Message::LiveNote(modular_core::types::LiveNote {
+                key,
+                kit,
+                on,
+            }),
+        })
+    }
+
     /// The params of each of `module_ids` in the patch that is playing, or
     /// that an update applying at once is about to play, with every edit
     /// made since. Ids the patch has no module for are left out.
@@ -1304,6 +1327,18 @@ impl Synthesizer {
     #[napi]
     pub fn drain_garbage(&self) {
         self.state.drain_garbage();
+    }
+
+    /// The playhead, in cycles, each `$cycle` of `module_ids` last played at,
+    /// groove included; NaN for one that hasn't played yet, isn't playing or
+    /// isn't a `$cycle`. Cheap enough to poll every LED frame.
+    #[napi]
+    pub fn get_cycle_positions(&self, module_ids: Vec<String>) -> Vec<f64> {
+        self.state
+            .cycle_positions(&module_ids)
+            .into_iter()
+            .map(|p| p.unwrap_or(f64::NAN))
+            .collect()
     }
 
     /// Serialized straight from the shared snapshot `Arc`, so the poll never

@@ -3993,6 +3993,19 @@ pub enum Message {
     /// swap; `None` when that update no longer closes it. Sent by the engine
     /// to that gate alone, never broadcast.
     CloseGate(Option<u32>),
+    /// A key of a grid playing a `$cycle` live went down or up. Sent by the
+    /// engine to that `$cycle` alone, never broadcast.
+    LiveNote(LiveNote),
+}
+
+/// A note or kit hit a grid plays on a `$cycle` while its key is down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveNote {
+    /// The MIDI note it plays, or, on a kit, the lane of its hit.
+    pub key: u8,
+    pub kit: bool,
+    /// Whether the key went down.
+    pub on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -4007,6 +4020,7 @@ pub enum MessageTag {
     MidiPolyPressure,
     MidiPanic,
     CloseGate,
+    LiveNote,
 }
 
 impl Message {
@@ -4023,6 +4037,7 @@ impl Message {
             Self::MidiPolyPressure(..) => MessageTag::MidiPolyPressure,
             Self::MidiPanic => MessageTag::MidiPanic,
             Self::CloseGate(..) => MessageTag::CloseGate,
+            Self::LiveNote(..) => MessageTag::LiveNote,
         }
     }
 }

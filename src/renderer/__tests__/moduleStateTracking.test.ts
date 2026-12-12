@@ -182,6 +182,51 @@ describe('a pattern', () => {
         stop();
     });
 
+    test('highlights steps written as a new literal in place of the old', async () => {
+        const song = realTextModel(SONG);
+        let state = playing(LITERAL, '0 1 4', [[0, 1]], STEPS);
+        const { poll, stop } = track(song, () => state);
+        await poll();
+        // A grid writes steps that break across lines as a template.
+        song.type(LITERAL.start, '`0 1\n4 7`', LITERAL.end);
+        state = playing(
+            LITERAL,
+            '0 1\n4 7',
+            [[6, 7]],
+            [
+                [0, 1],
+                [2, 3],
+                [4, 5],
+                [6, 7],
+            ],
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([[14, '7']]);
+        stop();
+    });
+
+    test('highlights steps the editor indents under their call', async () => {
+        const song = realTextModel(SONG);
+        let state = playing(LITERAL, '0 1 4', [[0, 1]], STEPS);
+        const { poll, stop } = track(song, () => state);
+        await poll();
+        song.type(LITERAL.start, '`0 1\n    4 7\n  `', LITERAL.end);
+        state = playing(
+            LITERAL,
+            '0 1\n4 7\n',
+            [[6, 7]],
+            [
+                [0, 1],
+                [2, 3],
+                [4, 5],
+                [6, 7],
+            ],
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([[18, '7']]);
+        stop();
+    });
+
     test('highlights steps written into an empty literal moved since the patch ran', async () => {
         const song = realTextModel("$cycle('')");
         let state = playing({ end: 9, start: 7 }, '', [], []);

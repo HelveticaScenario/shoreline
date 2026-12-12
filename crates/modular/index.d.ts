@@ -117,6 +117,12 @@ export declare class Synthesizer {
    */
   setModuleParam(moduleId: string, moduleType: string, ops: any): void
   /**
+   * Play a key of a grid live on the `$cycle` `module_id` of the patch
+   * that is playing: the MIDI note `key`, or on a kit the lane `key`, from
+   * when the key goes down (`on`) until it comes up.
+   */
+  playLiveNote(moduleId: string, key: number, kit: boolean, on: boolean): void
+  /**
    * The params of each of `module_ids` in the patch that is playing, or
    * that an update applying at once is about to play, with every edit
    * made since. Ids the patch has no module for are left out.
@@ -132,6 +138,12 @@ export declare class Synthesizer {
    * garbage queue. Call this periodically from the main thread to drop them.
    */
   drainGarbage(): void
+  /**
+   * The playhead, in cycles, each `$cycle` of `module_ids` last played at,
+   * groove included; NaN for one that hasn't played yet, isn't playing or
+   * isn't a `$cycle`. Cheap enough to poll every LED frame.
+   */
+  getCyclePositions(moduleIds: Array<string>): Array<number>
   /**
    * Serialized straight from the shared snapshot `Arc`, so the poll never
    * deep-clones the per-module JSON map on the Rust side.
@@ -497,6 +509,13 @@ export interface ModuleProfileSample {
    */
   mode: string
 }
+
+/**
+ * The notes `midi` sound (60 is `c4`, any order, repeats ignored) named as
+ * mini-notation writes them: a note, a chord symbol with its voicing, or the
+ * notes joined by commas. `None` for no notes.
+ */
+export declare function nameNotes(midi: Array<number>): string | null
 
 /**
  * The V/Oct voltage of each note of a chord or scale signal literal like

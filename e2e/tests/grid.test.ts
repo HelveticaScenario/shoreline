@@ -59,7 +59,7 @@ test.describe('$grid', () => {
         electronApp,
         window,
     }) => {
-        await runCode(window, "a: $sine($grid('c3 - - -'))");
+        await runCode(window, "a: $sine($grid('<c3 - - ->*16'))");
         await expect.poll(() => tabs(electronApp)).toEqual(['$grid-1']);
         const ran = await countRuns(window);
         // Edits the patch hasn't run yet: one elsewhere, one by hand in the
@@ -82,7 +82,7 @@ test.describe('$grid', () => {
                 null,
                 [
                     {
-                        range: { ...at(19), endColumn: at(20).endColumn },
+                        range: { ...at(20), endColumn: at(21).endColumn },
                         text: 'e3',
                     },
                     { range: at(0), text: '// edited\n' },
@@ -90,11 +90,10 @@ test.describe('$grid', () => {
                 () => null,
             );
         });
-        await press(electronApp, { note: 'g3', type: 'key' });
-        await press(electronApp, { step: 3, type: 'toggle' });
+        await press(electronApp, { notes: ['g3'], steps: [3], type: 'notes' });
         await expect
             .poll(() => patchText(window))
-            .toBe("// edited\na: $sine($grid('c3 - - g3'))");
+            .toBe("// edited\na: $sine($grid('<c3 - - g3>*16'))");
         expect(await ran()).toBe(false);
     });
 
@@ -110,7 +109,7 @@ test.describe('$grid', () => {
         await press(electronApp, { lane: 0, step: 0, type: 'toggle' });
         await expect
             .poll(() => patchText(window))
-            .toContain("$grid('bd - - - - - - - - - - - - - - -'");
+            .toContain("$grid('<bd - - - - - - - - - - - - - - ->*16'");
         await trigger(window, 'undo');
         await expect
             .poll(() => patchText(window))
@@ -119,21 +118,21 @@ test.describe('$grid', () => {
         await press(electronApp, { lane: 1, step: 1, type: 'toggle' });
         await expect
             .poll(() => patchText(window))
-            .toContain("$grid('- sd - - - - - - - - - - - - - -'");
+            .toContain("$grid('<- sd - - - - - - - - - - - - - ->*16'");
     });
 
     test('undoing steps written by hand and never run plays nothing', async ({
         electronApp,
         window,
     }) => {
-        await runCode(window, "a: $sine($grid('c3 -'))");
+        await runCode(window, "a: $sine($grid('<c3 ->*16'))");
         await expect.poll(() => tabs(electronApp)).toEqual(['$grid-1']);
         await window.evaluate(() => {
             const model = window.monaco.editor
                 .getEditors()
                 .find((e) => e.getModel()?.getLanguageId() === 'typescript')!
                 .getModel()!;
-            const note = model.getPositionAt(16);
+            const note = model.getPositionAt(17);
             for (const text of ['g3', 'a3']) {
                 model.pushStackElement();
                 model.pushEditOperations(
@@ -156,14 +155,34 @@ test.describe('$grid', () => {
         });
         await expect
             .poll(() => patchText(window))
-            .toBe("a: $sine($grid('a3 -'))");
+            .toBe("a: $sine($grid('<a3 ->*16'))");
         await trigger(window, 'undo');
         await expect
             .poll(() => patchText(window))
-            .toBe("a: $sine($grid('g3 -'))");
+            .toBe("a: $sine($grid('<g3 ->*16'))");
         // Long enough for an undo the session is told of to reach it.
         await window.waitForTimeout(300);
-        expect(await heard(electronApp)).toBe('c3 -');
+        expect(await heard(electronApp)).toBe('<c3 ->*16');
+    });
+
+    test('a new key writes the scale, and undo takes it back', async ({
+        electronApp,
+        window,
+    }) => {
+        await runCode(window, "a: $sine($grid('<c4 - e4 ->*16'))");
+        await expect.poll(() => tabs(electronApp)).toEqual(['$grid-1']);
+        await press(electronApp, { inKey: true, type: 'key' });
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('<0 - 2 ->*16', { scale: 'c(major)' }))");
+        await press(electronApp, { root: 2, scale: 'dorian', type: 'key' });
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('<0 - 2 ->*16', { scale: 'd(dorian)' }))");
+        await trigger(window, 'undo');
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('<0 - 2 ->*16', { scale: 'c(major)' }))");
     });
 
     test('$grid() gains a template literal', async ({
@@ -175,6 +194,6 @@ test.describe('$grid', () => {
         await press(electronApp, { step: 0, type: 'toggle' });
         await expect
             .poll(() => patchText(window))
-            .toBe('a: $sine($grid(`c3 - - - - - - - - - - - - - - -`))');
+            .toBe('a: $sine($grid(`<c3 - - - - - - - - - - - - - - ->*16`))');
     });
 });

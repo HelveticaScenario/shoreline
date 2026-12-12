@@ -629,9 +629,8 @@ pub enum StepKindTag {
     StepPattern,
 }
 
-/// JSON payload for a `$grid`'s steps: mini-notation that plays as
-/// `<steps>*steps_per_cycle`, each comma voice looping at its own length.
-/// An empty `source` plays nothing.
+/// JSON payload for a `$grid`'s steps: mini-notation written as `<steps>*N`,
+/// played as written. An empty `source` plays nothing.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct StepPatternPayload {
     #[serde(rename = "__kind")]
@@ -639,7 +638,10 @@ pub struct StepPatternPayload {
     pub ast: MiniAST,
     pub source: String,
     pub all_spans: Vec<(usize, usize)>,
-    pub steps_per_cycle: u32,
+    /// Cycles `ast` plays late, as `(numerator, denominator)`: steps whose
+    /// last note is tied into their start play from that note, this late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<(i64, i64)>,
 }
 
 /// Phantom discriminator matching the literal `"KitPattern"` string.
@@ -855,8 +857,9 @@ pub struct SeqPatternParam {
     /// The symbols of the kit the pattern plays, one lane each.
     kit_symbols: Option<Arc<[String]>>,
 
-    /// Whether the pattern is a `$grid`'s note-mode steps, which may sound
-    /// no more notes at once than its lanes.
+    /// Whether the pattern is a `$grid`'s note-mode steps, as written or as
+    /// degrees of its scale, either sampled by its struct, which may sound no
+    /// more notes at once than its lanes.
     note_steps: bool,
 
     /// The parsed pattern.
@@ -897,6 +900,19 @@ impl JsonSchema for SeqPatternParam {
     }
 }
 
+/// Whether `source` is a `$grid`'s note-mode steps: as written or as degrees
+/// of its scale, and either sampled by its struct.
+fn is_note_steps(source: &SeqPatternSource) -> bool {
+    match source {
+        SeqPatternSource::Steps(_) => true,
+        SeqPatternSource::Scale(p) => matches!(*p.pattern, SeqPatternSource::Steps(_)),
+        SeqPatternSource::Struct(p) => {
+            !matches!(*p.pattern, SeqPatternSource::Struct(_)) && is_note_steps(&p.pattern)
+        }
+        _ => false,
+    }
+}
+
 impl SeqPatternParam {
     /// A parsed pattern with nothing baked yet. `Seq`'s `validate` hook bakes
     /// the ribbon window once both `pattern` and `ribbon` are known.
@@ -930,7 +946,7 @@ impl SeqPatternParam {
             return Err(kit_words_err(&words));
         }
         let kit_symbols = source.kit_symbols().map(Arc::from);
-        let note_steps = matches!(source, SeqPatternSource::Steps(_));
+        let note_steps = is_note_steps(&source);
         let (pattern, per_source) = super::lower::lower_source(source)?;
         Ok(Self {
             kit_symbols,

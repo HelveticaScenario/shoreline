@@ -36,7 +36,7 @@ describe('.kit', () => {
         ]);
     });
 
-    test('.kit() with no symbols plays bd sd ch oh cp rs lt ht', () => {
+    test('.kit() with no symbols plays bd sd ch oh cp rs lt ht mt cr rd cb sh ma cl pc', () => {
         expect(DEFAULT_KIT).toEqual([
             'bd',
             'sd',
@@ -46,6 +46,14 @@ describe('.kit', () => {
             'rs',
             'lt',
             'ht',
+            'mt',
+            'cr',
+            'rd',
+            'cb',
+            'sh',
+            'ma',
+            'cl',
+            'pc',
         ]);
         expect(kitAtoms($('ht lt bd').kit())).toEqual([
             { Kit: 7 },
@@ -176,7 +184,7 @@ describe('a kit in $cycle', () => {
         execPatch(`
             const drums = $("bd").kit(['bd', 'sd', 'ch'])
             if (drums.length !== 3) throw new Error(String(drums.length))
-            if ($("bd").kit().length !== 8) throw new Error('default kit')
+            if ($("bd").kit().length !== 16) throw new Error('default kit')
             out: drums
         `);
     });

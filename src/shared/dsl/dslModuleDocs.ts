@@ -47,26 +47,26 @@ const DELAY: FunctionDoc = {
 
 const GRID: FunctionDoc = {
     declarations: [
-        "$grid(steps?: string, options?: { mode?: 'note'; lanes?: number; stepsPerCycle?: number }): CycleOutputs",
-        "$grid(steps: string, options: { mode: 'kit'; stepsPerCycle?: number }): KitOutputs<DefaultKit>",
+        "$grid(steps?: string, options?: { mode?: 'note'; lanes?: number; scale?: string; struct?: string }): CycleOutputs",
+        "$grid(steps: string, options: { mode: 'kit' }): KitOutputs<DefaultKit>",
     ],
     docs: {
         categories: ['sequencer'],
         description:
-            "A step sequencer for a grid controller: it plays its steps one per step, `stepsPerCycle` to a cycle, and a step written on the grid is written back into the patch. In `mode: 'kit'` each comma voice plays one hit of the default kit, read through `.k` (`drums.k.bd`), and loops at its own length.",
+            "A step sequencer for a grid controller, playing mini-notation written as `<steps>*N`: N steps to a cycle, so it plays exactly as it would in `` $`…` ``. A step written on the grid is written back into the patch. In `mode: 'kit'` each comma voice plays one hit of the default kit, read through `.k` (`drums.k.bd`), and loops at its own length.",
         examples: [
             {
-                code: "const seq = $grid('c3 - e3 _ g3 - <b3 c4> -', {\n  stepsPerCycle: 8,\n})\nlead: $saw(seq).amp($perc(seq))",
+                code: "const seq = $grid('<c3 - e3 _ g3 - <b3 c4> ->*8')\nlead: $saw(seq).amp($perc(seq))",
                 title: 'A melody',
             },
             {
-                code: "const drums = $grid('bd - - -, - - sd -, ch ch? ch*2', {\n  mode: 'kit',\n})\nkick: $tr909.kick(drums.k.bd)\nsnare: $tr909.snare(drums.k.sd)\nhats: $tr808.hiHat(drums.k.ch)",
+                code: "const drums = $grid(\n  `<\n  bd - - -,\n  -  - sd -,\n  ch ch? ch*2\n>*16`,\n  { mode: 'kit' },\n)\nkick: $tr909.kick(drums.k.bd)\nsnare: $tr909.snare(drums.k.sd)\nhats: $tr808.hiHat(drums.k.ch)",
                 title: 'A drum kit',
             },
         ],
         sections: [
             {
-                body: "Each step is a note (`c3`, `c3:M7`, `x`), notes played together (`[c3,e3]`) or a rest (`-`, `~`); `_` holds the step before it. A step takes a velocity (`c3'4`), a ratchet (`c3*2`, `*3`, `*4`) and a chance (`c3?`, `c3?0.3`), and `<c3 e3>` plays one of its steps per loop. Anything else is refused with the way to write it as steps.",
+                body: "The steps sit between `<` and `>*N`. Each step is a note (`c3`, `c3:M7`, `x`), notes played together (`[c3,e3]`) or a rest (`-`, `~`); `_` holds the step before it. A step takes a velocity (`c3'4`), a ratchet (`c3*2`, `*3`, `*4`) and a chance (`c3?`, `c3?0.3`), and `<c3 e3>` plays one of its steps per loop. N is 1 to 256, 16 when the grid writes the first steps. Anything else is refused with the way to write it as steps.",
                 examples: [],
                 title: 'Steps',
             },
@@ -76,8 +76,8 @@ const GRID: FunctionDoc = {
     experimental: true,
     params: {
         options:
-            "`mode`: `'note'` or `'kit'` (default `'note'`); `lanes`: how many notes can sound at once in note mode, 1 to 64 (default 1); `stepsPerCycle`: steps to a cycle, 1 to 256 (default 16)",
-        steps: 'The steps, as a string the grid can write back',
+            "`mode`: `'note'` or `'kit'` (default `'note'`); `lanes`: how many notes can sound at once in note mode, 1 to 64 (default 1); `scale`: in note mode, a scale (`'c(minor)'`) whose degrees the steps are, as in `.scale(...)`, so changing it moves every step into the new scale; `struct`: in note mode, steps of `x` and rests written as `<steps>*N` (`'<x - x x>*8'`) that play the note sounding at each `x`, as in `.struct(...)`",
+        steps: 'The steps, as `<steps>*N`: a string the grid can write back',
     },
     returns: {
         description:

@@ -1,0 +1,181 @@
+## A grid in your patch
+
+`$grid` is a step sequencer you play from a [monome grid](https://monome.org/docs/grid/).
+Its steps are a string in your patch. Each step you light on the grid is heard
+at once and written back into that string, so the patch always says what is
+playing. The patch doesn't run again, and you can undo a grid's edit in the
+editor like any other.
+
+```js
+const seq = $grid('<c3 - eb3 _ g3 - - ->*8')
+lead: $saw(seq).lpf('c6', 1).amp($perc(seq))
+```
+
+The steps are mini-notation, written `<steps>*N` to play N steps to a cycle,
+so the same string plays the same in `` $`…` ``. `$grid()` with no steps
+starts empty, 16 steps to a cycle: tap a step to start writing. Each time
+the grid writes, it lays the string out its own way, whatever layout you
+typed: one short voice on one line, anything longer a cycle to a line with
+the steps in columns.
+
+## Connecting a grid
+
+Shoreline talks to grids through **serialosc**, monome's small background
+service. If you have used a grid with other software, you already have it;
+otherwise install it from [monome's serialosc page](https://monome.org/docs/serialosc/setup/).
+
+Plug the grid in and it lights up as soon as a patch with a `$grid` is
+running. With more than one grid connected, choose which one plays under
+**Grid** in Settings.
+
+## The layout
+
+The left half of the grid works like the pads of a Push: four rows of steps,
+eight to a row, above four rows of pads. The right half holds a few buttons:
+
+| Key | Does                                                        |
+| --- | ----------------------------------------------------------- |
+| + − | beside the pads: move the note pads an octave up or down    |
+| ⇧   | shift: with + or −, move the pads one note                  |
+| S   | hold for the scale screen, below                            |
+| X   | hold for the struct screen, below                           |
+| ×   | hold for the speed screen, below                            |
+| L   | turn live on or off, below                                  |
+| T   | hold for the tab screen, below                              |
+
+A step that plays a note lights bright, and the steps a tie holds it through
+light less. The steps the sequence loops over light dimly even when they play
+nothing, so you can see its length, up to 32 steps. Steps past the end, left there when you
+shortened it, go dark and play again when you lengthen it. The step playing
+now is the brightest.
+
+Pressing a pad plays no sound until you turn live on with L: then each pad
+plays its note, or its drum, through the `$grid` for as long as you hold it,
+over whatever the steps play. A note takes a lane that is free, or else one
+the steps are playing, or else the lane of the oldest note you are still
+holding. The pads light as their notes or hits play, and live or not, a pad
+still picks notes and lanes as below.
+
+## Note mode
+
+<GridDiagram name="notes" />
+
+The pads are a keyboard laid out as a Push lays one: each pad to the right is
+the next note and each row up is a fourth higher, so every note is in reach
+and a chord shape plays the same anywhere. Chromatic, the notes of the key
+are lit and its root brighter.
+
+- **Tap a pad** to choose the note new steps take. **Press pads together** for
+  a chord: with `lanes: 3` a step plays up to three notes, and notes that make
+  a chord are written as one, `c3:m` for C, E♭ and G.
+- **Tap a step** to write those notes there, or to clear a step that plays.
+- **Hold a step** to see its notes on the pads, and press a pad to add its
+  note to the step or take it off.
+- **Hold a step and tap a later one** to hold the note through to it with `_`.
+  Tap an earlier one to hold it past the last step into the first: the steps
+  then start with `_`, as in `<_ - e3 _>*4`, and the last note plays on into
+  the next time round.
+- **Hold ⇧ and tap a step** to make it the last step: the sequence loops there.
+
+## In key
+
+<GridDiagram name="inKey" />
+
+In key, every pad is a note of the scale: each pad to the right is the next
+note of the scale, each row a fourth up. The `$grid` writes its scale into the
+patch, and its steps are degrees of it, as in `.scale(...)`:
+
+```js
+const seq = $grid('<0 - 2 _ 4 - - ->*8', { scale: 'c(minor)' })
+lead: $saw(seq).lpf('c6', 1).amp($perc(seq))
+```
+
+Change the key and every step moves into it, so the same melody plays in
+D dorian or E♭ major. A note outside the scale is a degree raised with `+`,
+as in `4+`.
+
+## The scale screen
+
+<GridDiagram name="scale" />
+
+Hold S to choose the key. The top two rows are the twelve roots, laid out as
+a keyboard with C at the bottom left, the key's root brightest and its scale's
+notes lit. Right of the keyboard, the top row picks the root's octave, from 1
+to 8, as in `c3(major)`; below it are **In key**, then **Chromatic**: switching rewrites the steps as degrees or
+as notes, and they sound as they did. The rows below hold the scales. In key,
+a new root or scale moves the steps; chromatic, it only changes which pads
+are lit. Let go of S to play again.
+
+## Struct and speed
+
+<GridDiagram name="struct" />
+
+A struct picks which moments of the melody play, as `.struct(...)` does: the
+`$grid` plays the note sounding at each `x` of the struct, and nothing between.
+Hold X to see the struct's own 32 steps in place of the melody's, and tap a
+step to turn its `x` on or off; with ⇧, tap a step to make it the struct's
+last. The struct is written into the patch beside the steps:
+
+```js
+const seq = $grid('<c3 eb3 g3 bb3 c4 g3>*8', {
+  struct: '<x - x x - x x ->*8',
+})
+lead: $saw(seq).lpf('c6', 1).amp($perc(seq))
+```
+
+A melody of 6 steps under a struct of 8 makes a new phrase every time round.
+Turn off its last `x` and the `$grid` plays every step again.
+
+Hold × to set the speed, the steps played to a cycle: the top row for the
+steps, from 1 to 32, and the row below for the struct. The speed is the N of
+`<…>*N`, so the steps and the struct can each run at their own.
+
+## Kit mode
+
+<GridDiagram name="kit" />
+
+With `mode: 'kit'`, the bottom-left 4×4 pads are the 16 hits of the kit,
+`bd` at the bottom left, read in the patch through `.k`. A pad lights as its
+hit plays.
+
+- **Tap a pad** to choose a lane: the steps show its hits. While you hold a
+  pad, the steps show its lane.
+- **Tap a step** to add or remove a hit.
+- **Hold a pad and tap a step** to make it that lane's last step. Each lane
+  can be its own length, and lanes of different lengths drift against each
+  other and meet again later.
+- **Hold ×** to set the chosen lane's speed, or, holding ⇧ too, every
+  lane's. A lane at its own speed is written as a `<steps>*N` of its own,
+  as in `'<bd - - -, - - sd ->*16, <ch ch ch>*12'`, so the hats play three
+  steps to every four of the kick.
+
+```js
+const drums = $grid(
+  `
+  <
+    bd - - -,
+    -  - sd -,
+    ch ch ch ch
+  >*16
+`,
+  { mode: 'kit' },
+)
+kick: $tr909.kick(drums.k.bd)
+snare: $tr909.snare(drums.k.sd)
+hats: $tr808.hiHat(drums.k.ch)
+```
+
+## Tabs
+
+<GridDiagram name="tabs" />
+
+Hold T to see a key for each `$grid` in the patch, in the order they appear,
+from the top left: up to 127 of them. Tap one to play it. A tab you aren't on
+blinks when its sequence starts a step, so you can follow every `$grid` at a
+glance.
+
+## Other grids
+
+`$grid` plays on a 16×8 varibright grid, the 128. A 16×16 plays as a 16×8 on
+its top half. 8×8 grids, and grids whose lights are only on or off, like the
+40h and series grids, aren't supported, and Settings doesn't list them.
