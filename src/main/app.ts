@@ -122,6 +122,8 @@ import * as path from 'path';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
+import { GridSession } from './grid/session';
+import { installTestSurface } from './grid/testSurface';
 import { z } from 'zod';
 
 // Enable Node's source-map support so production stack traces (panics, errors)
@@ -401,7 +403,7 @@ const supportsAutoUpdater =
  */
 let latestReleaseUrl: string | null = null;
 
-function sendUpdateEvent(channel: string, ...args: unknown[]) {
+function sendToRenderer(channel: string, ...args: unknown[]): void {
     if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(channel, ...args);
     }
@@ -450,7 +452,7 @@ async function checkForUpdateAvailability(): Promise<void> {
             supportsInAppUpdate: supportsAutoUpdater,
             version: latestVersion,
         };
-        sendUpdateEvent(IPC_CHANNELS.UPDATE_AVAILABLE, info);
+        sendToRenderer(IPC_CHANNELS.UPDATE_AVAILABLE, info);
     } catch (err) {
         console.warn('[update] Version check failed:', err);
     }
@@ -492,7 +494,7 @@ function initAutoUpdater(): void {
 
     autoUpdater.on('update-downloaded', () => {
         updateDownloadActive = false;
-        sendUpdateEvent(IPC_CHANNELS.UPDATE_DOWNLOADED);
+        sendToRenderer(IPC_CHANNELS.UPDATE_DOWNLOADED);
     });
 
     autoUpdater.on('update-not-available', () => {
@@ -505,7 +507,7 @@ function initAutoUpdater(): void {
         }
         if (updateFeedRetries < UPDATE_FEED_MAX_RETRIES) {
             updateFeedRetries += 1;
-            sendUpdateEvent(IPC_CHANNELS.UPDATE_PREPARING);
+            sendToRenderer(IPC_CHANNELS.UPDATE_PREPARING);
             updateRetryTimer = setTimeout(() => {
                 if (updateDownloadActive) {
                     autoUpdater.checkForUpdates();
@@ -514,7 +516,7 @@ function initAutoUpdater(): void {
             return;
         }
         updateDownloadActive = false;
-        sendUpdateEvent(
+        sendToRenderer(
             IPC_CHANNELS.UPDATE_ERROR,
             'The new release is still propagating from the update service and is not downloadable yet. Try again in a few minutes.',
         );
@@ -523,7 +525,7 @@ function initAutoUpdater(): void {
     autoUpdater.on('error', (err: Error) => {
         updateDownloadActive = false;
         console.error('[update] autoUpdater error:', err.message);
-        sendUpdateEvent(IPC_CHANNELS.UPDATE_ERROR, err.message);
+        sendToRenderer(IPC_CHANNELS.UPDATE_ERROR, err.message);
     });
 }
 
@@ -729,6 +731,7 @@ setInterval(() => {
     }
     if (polled.engineReset) {
         cvSent.values.clear();
+        gridSession.clear();
     }
     const notice = audioDeviceNotice(polled.report, polled.stoppedPlayback);
     console.log('Audio devices:', notice.message);
@@ -1120,6 +1123,7 @@ function submitPatchUpdate(
         const after = synth.getTransportState();
         const applied = after.lastAppliedUpdateId;
         const waiting = waitsForBar(trigger, resetClock, after.linkEnabled);
+        gridSession.patchSubmitted(patch, updateId, waiting);
         const staleAfterSend =
             applied !== transport.lastAppliedUpdateId && applied !== updateId;
         if (staleAfterSend && attempt < MAX_BASELINE_RETRIES) {
@@ -1158,6 +1162,29 @@ const syxVoiceNames = createSyxVoiceNames(
 );
 
 const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
+
+const gridSession = new GridSession({
+    moduleParams: (ids) => synth.getModuleParams(ids),
+    sendSelected: (moduleId) =>
+        sendToRenderer(IPC_CHANNELS.GRID_SELECTED, moduleId),
+    sendSteps: (moduleId, text) =>
+        sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, text),
+    setModuleParam: (moduleId, moduleType, ops) =>
+        synth.setModuleParam(moduleId, moduleType, ops),
+    updates: () => {
+        const { lastAppliedUpdateId, lastCancelledUpdateId } =
+            synth.getTransportState();
+        return {
+            applied: lastAppliedUpdateId,
+            cancelled: lastCancelledUpdateId,
+        };
+    },
+});
+installTestSurface(gridSession);
+
+registerIPCHandler('GRID_REVERTED', (moduleId, text) =>
+    gridSession.reverted(moduleId, text),
+);
 
 /**
  * Runs a compiled patch and gives it to the engine. `stamp` is what
@@ -1379,6 +1406,7 @@ registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
     synth.stop();
     appliedPatch.clear();
+    gridSession.clear();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1462,6 +1490,7 @@ registerIPCHandler(
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
             appliedPatch.clear();
+            gridSession.clear();
             cvSent.values.clear();
         }
         const state = synth.getCurrentAudioState();
@@ -2172,7 +2201,7 @@ ipcMain.handle(IPC_CHANNELS.UPDATE_DOWNLOAD, () => {
     }
     updateDownloadActive = true;
     updateFeedRetries = 0;
-    sendUpdateEvent(IPC_CHANNELS.UPDATE_DOWNLOADING);
+    sendToRenderer(IPC_CHANNELS.UPDATE_DOWNLOADING);
     autoUpdater.checkForUpdates();
 });
 

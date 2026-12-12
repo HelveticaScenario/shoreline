@@ -177,6 +177,8 @@ export interface FunctionDoc {
     docs: DocContent;
     /** Also a chain method, `sig.name(...)` passing `sig` as the first argument. */
     chainable?: boolean;
+    /** Its sound and params may still change between releases. */
+    experimental?: boolean;
 }
 
 /** The name `fn` is called by, as its first declaration gives it. */
@@ -238,6 +240,7 @@ export function functionToReferenceEntry(fn: FunctionDoc): ReferenceEntry {
     };
     return {
         docs: fn.docs,
+        experimental: fn.experimental,
         name: first.name,
         params,
         returns,

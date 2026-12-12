@@ -229,6 +229,14 @@ fn seq_bake_ribbon(
     }
     fill_groove_inputs(&params.playhead, &mut params.groove, &mut params.velocity);
     params.pattern.bake(offset, length);
+    if let Some(msg) = params
+        .lanes
+        .and_then(|lanes| params.pattern.steps_overflow_err(lanes))
+    {
+        let mut err = ModuleParamErrors::default();
+        err.add("pattern".to_string(), msg);
+        return Err(err);
+    }
     if let Some(msg) = params.pattern.stacked_kit_hit_err() {
         let mut err = ModuleParamErrors::default();
         err.add("pattern".to_string(), msg);
@@ -251,44 +259,13 @@ pub fn seq_derive_lane_count(params: &SeqParams) -> usize {
         return lanes.clamp(1, PORT_MAX_LANES);
     }
 
-    // Otherwise, analyze pattern polyphony using cached haps
-    let cached = params.pattern.cached_haps();
-    if cached.is_empty() {
+    if params.pattern.cached_haps().is_empty() {
         return default_lanes();
     }
-
-    const MAX_POLYPHONY: usize = 16;
-
-    // A baked hap's part never leaves its cycle, so each cycle is swept on its
-    // own. Starts come from the haps, which are sorted by `part_begin`; a part
-    // ending exactly where another starts does not overlap it. Zero-length
-    // parts never sound, so they are skipped; every counted end then belongs
-    // to a hap that started earlier.
-    let mut starts: Vec<f64> = Vec::new();
-    let mut ends: Vec<f64> = Vec::new();
-    let mut max_simultaneous: usize = 0;
-    for cycle_storage in cached {
-        starts.clear();
-        ends.clear();
-        for hap in &cycle_storage.haps {
-            if !hap.value.is_rest() && hap.part_end > hap.part_begin {
-                starts.push(hap.part_begin);
-                ends.push(hap.part_end);
-            }
-        }
-        ends.sort_by(f64::total_cmp);
-        let mut ended = 0;
-        for (started, &begin) in starts.iter().enumerate() {
-            while ended < ends.len() && ends[ended] <= begin {
-                ended += 1;
-            }
-            max_simultaneous = max_simultaneous.max(started + 1 - ended);
-            if max_simultaneous >= MAX_POLYPHONY {
-                return MAX_POLYPHONY;
-            }
-        }
-    }
-    max_simultaneous.max(1)
+    params
+        .pattern
+        .widest_sounding()
+        .map_or(1, |(_, sounding)| sounding.len().clamp(1, PORT_MAX_LANES))
 }
 
 #[derive(Outputs, JsonSchema)]

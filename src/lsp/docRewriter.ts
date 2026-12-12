@@ -2,6 +2,8 @@ import type { ModuleSchema } from '@modular/core';
 import { isGeneratedName, LineIndex } from '@shoreline/lang';
 import type { QuoteStyle } from '@shoreline/prettier-plugin';
 import { requoteMarkdown } from '../lang/requote';
+import { dslModules } from '../shared/dsl/dslModuleDocs';
+import { functionName } from '../shared/dsl/referenceDocs';
 import {
     lookupDocsTargetAtPosition,
     lookupDocsTargetByName,
@@ -79,15 +81,18 @@ export class DocRewriter {
         }
         if (params.schemas !== undefined) {
             this.experimentalNames = new Set(
-                params.schemas
-                    .filter((s) => s.experimental)
-                    .flatMap((s) => {
-                        const leaf = s.name.split('.').pop() ?? s.name;
-                        const withoutDollar = leaf.startsWith('$')
-                            ? leaf.slice(1)
-                            : leaf;
-                        return [s.name, leaf, withoutDollar];
-                    }),
+                [
+                    ...params.schemas.filter((s) => s.experimental),
+                    ...dslModules(params.schemas)
+                        .filter((fn) => fn.experimental)
+                        .map((fn) => ({ name: functionName(fn) })),
+                ].flatMap(({ name }) => {
+                    const leaf = name.split('.').pop() ?? name;
+                    const withoutDollar = leaf.startsWith('$')
+                        ? leaf.slice(1)
+                        : leaf;
+                    return [name, leaf, withoutDollar];
+                }),
             );
         }
     }

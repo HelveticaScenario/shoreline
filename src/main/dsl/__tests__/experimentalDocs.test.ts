@@ -2,7 +2,12 @@ import { describe, expect, test } from 'vitest';
 import schemas from '@modular/core/schemas.json';
 import { buildDeclarations } from '../typescriptLibGen';
 import { EXPERIMENTAL_NOTICE } from '../../../shared/dsl/experimental';
-import { moduleToReferenceEntry } from '../../../shared/dsl/referenceDocs';
+import { dslModules } from '../../../shared/dsl/dslModuleDocs';
+import {
+    functionName,
+    functionToReferenceEntry,
+    moduleToReferenceEntry,
+} from '../../../shared/dsl/referenceDocs';
 import type { Schema } from '../../../shared/dsl/schemaTypeResolver';
 
 /** The JSDoc block directly above the declaration matching `declaration`. */
@@ -33,6 +38,12 @@ describe('experimental module docs', () => {
         expect(doc).toMatch(/\* @experimental\n/);
     });
 
+    test('an experimental DSL-built module carries both', () => {
+        const doc = jsDocAbove(source, /function \$grid\(/);
+        expect(doc.split('\n')[1].trim()).toBe(`* ${EXPERIMENTAL_NOTICE}`);
+        expect(doc).toMatch(/\* @experimental\n/);
+    });
+
     test('a stable module has neither', () => {
         const doc = jsDocAbove(source, /export function \$sine\(/);
         expect(doc).not.toContain(EXPERIMENTAL_NOTICE);
@@ -46,5 +57,9 @@ describe('experimental module docs', () => {
             );
         expect(entry('$comp').experimental).toBe(true);
         expect(entry('$sine').experimental).toBe(false);
+        const grid = dslModules(schemas).find(
+            (fn) => functionName(fn) === '$grid',
+        );
+        expect(functionToReferenceEntry(grid!).experimental).toBe(true);
     });
 });

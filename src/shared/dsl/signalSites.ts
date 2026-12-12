@@ -83,6 +83,16 @@ export const SUPER_SITE: BuiltSiteInfo = {
     stereo: 'stereo',
 };
 
+/** `$grid(steps, options)`: a `$cycle` playing its steps, which takes no signal. */
+export const GRID_SITE: BuiltSiteInfo = {
+    buffers: [],
+    folds: [],
+    inputs: {},
+    monoOutputs: [],
+    positional: ['steps', 'options'],
+    stereo: 'mono',
+};
+
 /** `$cross(count, playhead, range)`: keyframes of constants, played by `playhead`. */
 export const CROSS_SITE: ModuleSiteInfo = {
     buffers: [],

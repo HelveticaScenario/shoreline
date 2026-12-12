@@ -11,6 +11,7 @@ import type { editor, IRange, Range } from 'monaco-editor';
 export const Stickiness = {
     AlwaysGrows: 0,
     NeverGrows: 1,
+    GrowsOnlyAfter: 3,
 } as const;
 
 /** Ranges in a text model that follow the user's edits. */

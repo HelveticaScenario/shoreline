@@ -194,7 +194,7 @@ A `` $`…` `` literal becomes a JavaScript pattern object, which `const`s, patt
 ```ts
 $grid(steps?: string, options?: {
     mode?: 'note' | 'kit';   // default 'note'; changes only by evaluating
-    lanes?: number;          // note mode: most notes sounding at once (1–16), default 1. Changes only by evaluating
+    lanes?: number;          // note mode: most notes sounding at once (1–64), default 1. Changes only by evaluating
     stepsPerCycle?: number;  // default 16: 16 steps make one cycle, 32 play over two, 8 loop twice per cycle
 }): Collection
 ```

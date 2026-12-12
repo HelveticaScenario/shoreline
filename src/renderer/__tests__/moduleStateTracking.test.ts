@@ -137,6 +137,72 @@ describe('a pattern', () => {
         stop();
     });
 
+    test('highlights steps written into a literal moved since the patch ran', async () => {
+        const song = realTextModel(SONG);
+        let state = playing(LITERAL, '0 1 4', [[0, 1]], STEPS);
+        const { poll, stop } = track(song, () => state);
+        await poll();
+        song.type(0, 'x\n');
+        // The engine plays what a grid wrote; the patch hasn't run since.
+        song.type(10, '0 33', 15);
+        state = playing(
+            LITERAL,
+            '0 33',
+            [[2, 4]],
+            [
+                [0, 1],
+                [2, 4],
+            ],
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([[12, '33']]);
+        stop();
+    });
+
+    test('anchors steps the engine plays before the editor writes them once they are written', async () => {
+        const song = realTextModel(SONG);
+        let state = playing(LITERAL, '0 1 4', [[0, 1]], STEPS);
+        const { poll, stop } = track(song, () => state);
+        await poll();
+        // The engine takes a grid's steps before the editor writes them.
+        state = playing(
+            LITERAL,
+            '0 33',
+            [[2, 4]],
+            [
+                [0, 1],
+                [2, 4],
+            ],
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([]);
+        song.type(8, '0 33', 13);
+        await poll();
+        expect(highlights(song.model)).toEqual([[10, '33']]);
+        stop();
+    });
+
+    test('highlights steps written into an empty literal moved since the patch ran', async () => {
+        const song = realTextModel("$cycle('')");
+        let state = playing({ end: 9, start: 7 }, '', [], []);
+        const { poll, stop } = track(song, () => state);
+        await poll();
+        song.type(0, 'x\n');
+        song.type(10, '0 1');
+        state = playing(
+            { end: 9, start: 7 },
+            '0 1',
+            [[2, 3]],
+            [
+                [0, 1],
+                [2, 3],
+            ],
+        );
+        await poll();
+        expect(highlights(song.model)).toEqual([[12, '1']]);
+        stop();
+    });
+
     test('highlights a pattern cut and pasted elsewhere once it runs again', async () => {
         const song = realTextModel(SONG);
         let literal = LITERAL;
@@ -159,7 +225,8 @@ describe('a pattern', () => {
         );
         await poll();
         const first = anchors(song.model);
-        expect(first).toHaveLength(3);
+        // One per step, and one on the literal.
+        expect(first).toHaveLength(4);
         active = [[2, 3]];
         await poll();
         active = [[4, 5]];

@@ -1,6 +1,6 @@
 import type { ModuleSchema } from '@modular/core';
 import { isIdentifier, type ShorelineNode, type SourceSpan } from '../ast';
-import { callArguments, isPatternTag } from '../astLiterals';
+import { callArguments, isPatternTag, stringLiteral } from '../astLiterals';
 import { beforeSpread, elementsOf, forEachArgument } from '../edits/nodeLists';
 import { calledModule, schemasByName } from '../moduleNames';
 import { unwrapAssertions } from '../nodeQueries';
@@ -61,6 +61,16 @@ export class ArgumentSpans {
             return 'other';
         }
         const { callee } = call;
+        if (isIdentifier(callee) && callee.name === '$grid') {
+            // Only a literal with nothing interpolated, so the grid can
+            // always write its steps back.
+            const [steps] = beforeSpread(callArguments(call));
+            const literal = steps && unwrapAssertions(steps);
+            if (literal && stringLiteral(literal) !== null) {
+                spans.set('steps', spanOf(literal));
+            }
+            return 'pattern';
+        }
         const patternArgs =
             isIdentifier(callee) && callee.name === '$'
                 ? ['source']

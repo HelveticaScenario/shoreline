@@ -90,7 +90,7 @@ export function resolveKit(
         case 'ParsedPattern':
             return {
                 ...pattern,
-                ast: resolveAst(pattern.ast, pattern.source, symbols),
+                ast: resolveKitAst(pattern.ast, pattern.source, symbols),
             };
         case 'FastPattern':
         case 'SlowPattern':
@@ -123,10 +123,14 @@ export function resolveKit(
  * `ast` with each value atom replaced by its symbol's kit atom. A number
  * leaf is a modifier argument (`*2`, `(3,8)`) and stays.
  */
-function resolveAst<T>(ast: T, source: string, symbols: readonly string[]): T {
+export function resolveKitAst<T>(
+    ast: T,
+    source: string,
+    symbols: readonly string[],
+): T {
     if (Array.isArray(ast)) {
         return ast.map((child: unknown) =>
-            resolveAst(child, source, symbols),
+            resolveKitAst(child, source, symbols),
         ) as T;
     }
     if (typeof ast !== 'object' || ast === null) {
@@ -163,7 +167,7 @@ function resolveAst<T>(ast: T, source: string, symbols: readonly string[]): T {
     return Object.fromEntries(
         Object.entries(ast).map(([key, child]) => [
             key,
-            resolveAst(child, source, symbols),
+            resolveKitAst(child, source, symbols),
         ]),
     ) as T;
 }

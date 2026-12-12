@@ -1,3 +1,4 @@
+import { EXPERIMENTAL_NOTICE } from '../../../shared/dsl/experimental';
 import { GLOBAL_ENTRIES } from '../../../shared/dsl/globalDocs';
 import { withMeta } from '../../../shared/dsl/paramRange';
 import {
@@ -37,6 +38,7 @@ export function functionJsDoc(
         fn.returns && withMeta(fn.returns.description, fn.returns.meta);
     return jsDocComment(
         [
+            ...(fn.experimental ? [EXPERIMENTAL_NOTICE, ''] : []),
             ...lead,
             ...renderDocContentJsDoc(fn.docs, name),
             ...params
@@ -49,6 +51,7 @@ export function functionJsDoc(
                     return `@param ${p.name} ${withMeta(description, meta)}`;
                 }),
             ...(returns ? [`@returns ${returns}`] : []),
+            ...(fn.experimental ? ['@experimental'] : []),
         ],
         indent,
     );
