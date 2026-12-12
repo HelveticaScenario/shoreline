@@ -1,20 +1,35 @@
 /**
- * Writes what a grid plays into the patch: each steps string the grid session
- * sends replaces its `$grid`'s steps, one undo step at a time, without running
- * the patch. An undo or redo that takes a `$grid`'s steps back to steps it
- * has played since the run tells the session, which plays them again; steps
- * written by hand and never run stay unheard. The grid's undo key undoes the
- * editor, and the `$grid` the grid plays shows a badge in the gutter.
+ * Writes what a grid plays into the patch: each steps string and scale the
+ * grid session sends replaces its `$grid`'s, one undo step at a time, without
+ * running the patch. An undo or redo that takes a `$grid` back to steps and a
+ * scale it has played since the run tells the session, which plays them
+ * again; steps written by hand and never run stay unheard. The `$grid` the
+ * grid plays shows a badge in the gutter.
  */
 import { useEffect } from 'react';
-import { gridStepsAt, gridStepsEdit } from '@shoreline/lang';
+import {
+    codeStyleFromPrettier,
+    gridScaleAt,
+    gridScaleEdit,
+    gridStepsAt,
+    gridStepsEdit,
+    type SourceEdit,
+} from '@shoreline/lang';
 import electronAPI from '../../electronAPI';
 import { rangeOfSpan } from '../../components/monaco/positions';
+import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
+import type { GridWrite } from '../../../shared/grid/model';
 import type { RunningPatchUi } from '../patchUi';
+
+const CODE_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
 
 /** The `$grid` the grid plays, as the session last said, kept across runs:
  *  the session says so only when it changes. */
 let lastSelected: string | null = null;
+
+/** A write as one string, to compare writes by. */
+const keyOf = ({ scale, steps }: GridWrite): string =>
+    JSON.stringify([steps, scale]);
 
 export function useGridSteps({
     controlAnchors: anchors,
@@ -25,34 +40,49 @@ export function useGridSteps({
             return;
         }
         const { model } = anchors;
-        const stepsOf = (moduleId: string): string | null => {
+        /** What the `$grid` holds, or null when the grid can't write it. */
+        const writeOf = (moduleId: string): GridWrite | null => {
             const offset = anchors.offsetOf(moduleId);
-            return offset === null
+            if (offset === null) {
+                return null;
+            }
+            const source = model.getValue();
+            const steps = gridStepsAt(source, offset);
+            const scale = gridScaleAt(source, offset);
+            return steps === null || scale === undefined
                 ? null
-                : gridStepsAt(model.getValue(), offset);
+                : { scale, steps };
         };
-        const played = new Map(gridIds.map((id) => [id, stepsOf(id)]));
-        const heard = new Map(
-            gridIds.map((id) => [id, new Set([stepsOf(id)])]),
-        );
-        const stopSteps = electronAPI.grid.onSteps((moduleId, text) => {
+        const keyAt = (moduleId: string): string | null => {
+            const write = writeOf(moduleId);
+            return write && keyOf(write);
+        };
+        const played = new Map(gridIds.map((id) => [id, keyAt(id)]));
+        const heard = new Map(gridIds.map((id) => [id, new Set([keyAt(id)])]));
+        /** Apply the edit `next` makes of the source, if any. */
+        const apply = (next: (source: string) => SourceEdit | null): void => {
+            const edit = next(model.getValue());
+            if (edit) {
+                model.pushEditOperations(
+                    null,
+                    [{ range: rangeOfSpan(model, edit), text: edit.text }],
+                    () => null,
+                );
+            }
+        };
+        const stopSteps = electronAPI.grid.onSteps((moduleId, write) => {
             const offset = anchors.offsetOf(moduleId);
-            const edit =
-                offset === null || model.isDisposed()
-                    ? null
-                    : gridStepsEdit(model.getValue(), offset, text);
-            if (!edit) {
+            if (offset === null || model.isDisposed() || !writeOf(moduleId)) {
                 return;
             }
             model.pushStackElement();
-            model.pushEditOperations(
-                null,
-                [{ range: rangeOfSpan(model, edit), text: edit.text }],
-                () => null,
+            apply((source) => gridStepsEdit(source, offset, write.steps));
+            apply((source) =>
+                gridScaleEdit(source, offset, write.scale, CODE_STYLE),
             );
             model.pushStackElement();
             // The editor may indent the steps, so what it holds is what played.
-            const written = stepsOf(moduleId) ?? text;
+            const written = keyAt(moduleId) ?? keyOf(write);
             played.set(moduleId, written);
             heard.get(moduleId)?.add(written);
         });
@@ -61,20 +91,16 @@ export function useGridSteps({
                 return;
             }
             for (const moduleId of gridIds) {
-                const steps = stepsOf(moduleId);
+                const write = writeOf(moduleId);
+                const key = write && keyOf(write);
                 if (
-                    steps !== null &&
-                    steps !== played.get(moduleId) &&
-                    heard.get(moduleId)?.has(steps)
+                    write &&
+                    key !== played.get(moduleId) &&
+                    heard.get(moduleId)?.has(key)
                 ) {
-                    played.set(moduleId, steps);
-                    void electronAPI.grid.reverted(moduleId, steps);
+                    played.set(moduleId, key);
+                    void electronAPI.grid.reverted(moduleId, write);
                 }
-            }
-        });
-        const stopUndo = electronAPI.grid.onUndo((moduleId) => {
-            if (gridIds.includes(moduleId) && !model.isDisposed()) {
-                void model.undo();
             }
         });
         let selected = gridIds.includes(lastSelected ?? '')
@@ -122,7 +148,6 @@ export function useGridSteps({
         drawBadge();
         return () => {
             stopSteps();
-            stopUndo();
             stopSelected();
             undone.dispose();
             moved.dispose();

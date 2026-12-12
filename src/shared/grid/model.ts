@@ -4,6 +4,8 @@
  * write it by hand, so both draw through the same views.
  */
 
+import type { GridKey } from './scales';
+
 export type GridMode = 'note' | 'kit';
 
 /** One step of a lane. */
@@ -16,10 +18,6 @@ export type GridStep =
           notes: string[];
           /** 0–5. */
           velocity: number;
-          /** Hits per step, 1–4. */
-          ratchet: number;
-          /** Chance to play, 0–1. */
-          chance: number;
       }
     /** `<…>`: the step each loop of the lane plays, in turn. */
     | { kind: 'loop'; loops: GridStep[] }
@@ -39,6 +37,11 @@ export interface GridTab {
     voices: (GridStep[] | null)[];
     /** Each lane's steps past its length, which lengthening brings back. */
     ghosts: GridStep[][];
+    /** Note mode: the key the pads light. */
+    key: GridKey;
+    /** Note mode: the steps are degrees of `key`, as in `2` and `4+`; else
+     *  they are notes. */
+    inKey: boolean;
 }
 
 /** The step each lane plays, and how many times it has looped, at playhead
@@ -69,4 +72,11 @@ export function stepInLoop(step: GridStep, loop: number): GridStep {
 /** Whether `step` sounds a note at its start. */
 export function isOnset(step: GridStep): boolean {
     return step.kind === 'played' || step.kind === 'other';
+}
+
+/** What the grid writes into a `$grid`'s call: its steps string, and the
+ *  scale its steps are degrees of, null for none. */
+export interface GridWrite {
+    steps: string;
+    scale: string | null;
 }

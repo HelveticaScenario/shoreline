@@ -1170,8 +1170,8 @@ const gridSession = new GridSession({
     moduleParams: (ids) => synth.getModuleParams(ids),
     sendSelected: (moduleId) =>
         sendToRenderer(IPC_CHANNELS.GRID_SELECTED, moduleId),
-    sendSteps: (moduleId, text) =>
-        sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, text),
+    sendSteps: (moduleId, write) =>
+        sendToRenderer(IPC_CHANNELS.GRID_STEPS, moduleId, write),
     setModuleParam: (moduleId, moduleType, ops) =>
         synth.setModuleParam(moduleId, moduleType, ops),
     updates: () => {
@@ -1185,14 +1185,13 @@ const gridSession = new GridSession({
 });
 installTestSurface(gridSession);
 
-registerIPCHandler('GRID_REVERTED', (moduleId, text) =>
-    gridSession.reverted(moduleId, text),
+registerIPCHandler('GRID_REVERTED', (moduleId, write) =>
+    gridSession.reverted(moduleId, write),
 );
 
 const gridController = new GridController({
     positions: (ids) => synth.getCyclePositions(ids),
     session: gridSession,
-    undo: (moduleId) => sendToRenderer(IPC_CHANNELS.GRID_UNDO, moduleId),
 });
 
 /** serialosc's port; end-to-end tests point it at a fake serialosc. */

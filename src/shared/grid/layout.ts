@@ -1,107 +1,114 @@
 /**
- * Where each part of the grid's views sits on a 16×8 grid, the one size
- * Shoreline plays: the view above, a row of controls and a row of tabs below.
+ * Where everything sits on the 16×8 grid Shoreline plays. The left half works
+ * like a Push's pads: four rows of steps above four rows of pads. The right
+ * half holds a few buttons, and, while one is held, screens over the whole
+ * grid.
  */
 
-/** A control, by what it does. */
-export type GridControl =
-    | 'edit'
-    | 'params'
-    | 'pagePrev'
-    | 'pageNext'
-    | 'down'
-    | 'up'
-    | 'lens1'
-    | 'lens2'
-    | 'lens3'
-    | 'lens4'
-    | 'shift'
-    | 'undo'
-    | 'copy';
+export const GRID_COLS = 16;
+export const GRID_ROWS = 8;
 
-interface GridLayout {
-    cols: number;
-    rows: number;
-    /** Note mode: the rows of steps, `cols` steps to a row. */
-    noteStepRows: number;
-    /** Note mode: the keyboard's rows below the steps, laid out by `keyAt`. */
-    keyRows: number;
-    /** Kit mode: the lanes shown at once, one to a row. */
-    kitLanes: number;
-    /** Params: the rows of a bar. */
-    barRows: number;
-    /** The row of controls. */
-    controlRow: number;
-    /** The row of tabs. */
-    tabRow: number;
-    /** The control at each column of the control row. */
-    controls: readonly (GridControl | null)[];
-}
+/** The steps: the left half's top four rows, eight to a row. */
+const STEP_COLS = 8;
+const STEP_ROWS = 4;
+/** The most steps a sequence or kit lane loops over. */
+export const MAX_STEPS = STEP_COLS * STEP_ROWS;
 
-const CONTROLS: (GridControl | null)[] = [
-    'edit',
-    'params',
-    'copy',
-    'pagePrev',
-    'pageNext',
-    'down',
-    'up',
-    'lens1',
-    'lens2',
-    'lens3',
-    'lens4',
-    'shift',
-    'undo',
-    null,
-    null,
-    null,
-];
+/** The pads: the left half's bottom four rows. */
+const PAD_TOP = STEP_ROWS;
+const PAD_ROWS = 4;
+/** Kit mode: the 4×4 drum pads, at the bottom left. */
+const KIT_COLS = 4;
 
-export const GRID_LAYOUT: GridLayout = {
-    barRows: 6,
-    cols: 16,
-    controlRow: 6,
-    controls: CONTROLS,
-    keyRows: 2,
-    kitLanes: 6,
-    noteStepRows: 4,
-    rows: 8,
-    tabRow: 7,
+/** A button, by what it does. */
+export type GridButton = 'octaveUp' | 'octaveDown' | 'shift' | 'scale' | 'tabs';
+
+/** Each button's key. Octave buttons sit beside the pads; the held buttons
+ *  run up the bottom right corner. */
+export const BUTTONS: Record<GridButton, readonly [number, number]> = {
+    octaveDown: [8, 7],
+    octaveUp: [8, 6],
+    scale: [15, 6],
+    shift: [15, 5],
+    tabs: [15, 7],
 };
 
-/** The steps a page shows: note mode one lane's, kit mode each lane's. */
-export function stepsPerPage(kit: boolean): number {
-    const { cols, noteStepRows } = GRID_LAYOUT;
-    return kit ? cols : cols * noteStepRows;
+/** The button at key (x, y), or null. */
+export function buttonAt(x: number, y: number): GridButton | null {
+    for (const [button, [bx, by]] of Object.entries(BUTTONS)) {
+        if (bx === x && by === y) {
+            return button as GridButton;
+        }
+    }
+    return null;
 }
 
-/** A keyboard octave's columns: seven white keys and a gap. */
-const OCTAVE_COLS = 8;
-/** The white keys' and, on the row above, black keys' semitones by column:
- *  each black key sits above the white key to its right. */
-const WHITE_KEYS = [0, 2, 4, 5, 7, 9, 11];
-const BLACK_KEYS = [null, 1, 3, null, 6, 8, 10];
-
-/**
- * The MIDI note of the key at column `x`, row `row` of the keyboard, or null
- * for a gap. The keyboard is laid out like a piano: octaves side by side,
- * white keys on row 1 and black keys on row 0; `low` is the C at the bottom
- * left.
- */
-export function keyAt(low: number, x: number, row: number): number | null {
-    if (x < 0 || x >= GRID_LAYOUT.cols) {
-        return null;
-    }
-    const col = x % OCTAVE_COLS;
-    const semitone =
-        row === 1
-            ? (WHITE_KEYS[col] ?? null)
-            : row === 0
-              ? (BLACK_KEYS[col] ?? null)
-              : null;
-    if (semitone === null) {
-        return null;
-    }
-    const midi = low + Math.floor(x / OCTAVE_COLS) * 12 + semitone;
-    return midi > 127 ? null : midi;
+/** The step at key (x, y), or null off the steps. */
+export function stepAt(x: number, y: number): number | null {
+    return x >= 0 && x < STEP_COLS && y >= 0 && y < STEP_ROWS
+        ? y * STEP_COLS + x
+        : null;
 }
+
+/** The key of step `step`. */
+export function stepKey(step: number): [number, number] {
+    return [step % STEP_COLS, Math.floor(step / STEP_COLS)];
+}
+
+/** Note mode: the column and row (0 at the bottom) of the pad at key
+ *  (x, y), or null off the pads. */
+export function notePadAt(
+    x: number,
+    y: number,
+): { col: number; row: number } | null {
+    return x >= 0 && x < STEP_COLS && y >= PAD_TOP && y < PAD_TOP + PAD_ROWS
+        ? { col: x, row: PAD_TOP + PAD_ROWS - 1 - y }
+        : null;
+}
+
+/** The note pads' keys, bottom row first. */
+export function notePadKeys(): {
+    x: number;
+    y: number;
+    col: number;
+    row: number;
+}[] {
+    const keys = [];
+    for (let row = 0; row < PAD_ROWS; row++) {
+        for (let col = 0; col < STEP_COLS; col++) {
+            keys.push({ col, row, x: col, y: PAD_TOP + PAD_ROWS - 1 - row });
+        }
+    }
+    return keys;
+}
+
+/** Kit mode: the lane of the drum pad at key (x, y), the first lane at the
+ *  bottom left, or null off the pads. */
+export function kitPadAt(x: number, y: number): number | null {
+    const pad = notePadAt(x, y);
+    return pad && x < KIT_COLS ? pad.row * KIT_COLS + pad.col : null;
+}
+
+/** The key of lane `lane`'s drum pad. */
+export function kitPadKey(lane: number): [number, number] {
+    return [
+        lane % KIT_COLS,
+        PAD_TOP + PAD_ROWS - 1 - Math.floor(lane / KIT_COLS),
+    ];
+}
+
+/** The most tabs the tab screen shows: every key but the tab button's. */
+export const MAX_TABS = GRID_COLS * GRID_ROWS - 1;
+
+/** The tab at key (x, y) on the tab screen, counted from the top left. */
+export function tabAt(x: number, y: number): number | null {
+    const tab = y * GRID_COLS + x;
+    return tab < MAX_TABS ? tab : null;
+}
+
+/** The scale screen: the twelve roots on the top row, C first. */
+export const ROOT_ROW = 0;
+/** The scale screen: In key, then Chromatic, on the second row. */
+export const KEY_MODE_ROW = 1;
+/** The scale screen: the scales from the third row, sixteen to a row. */
+export const SCALE_ROW = 2;

@@ -5,7 +5,6 @@
  * (`c3'3.5*2?0.5`), and gives each note of a stack the velocity
  * (`[c3'4,e3'4]`).
  */
-import type { StepParam } from '../../shared/grid/gestures';
 import type { GridStep } from '../../shared/grid/model';
 import type { MiniAST } from '../dsl/miniNotation/ast';
 import { parseMini } from '../dsl/miniNotation/parser';
@@ -152,52 +151,6 @@ export function withLoopEntry(
     return writeLoop(loops);
 }
 
-/** `text` as a step playing `count` steps in turn, one per loop, from its
- *  own; 1 makes it the step its first loop plays. */
-export function withLoops(text: string, count: number): string {
-    const loops = readLoop(text) ?? [text];
-    return count <= 1
-        ? loops[0]
-        : writeLoop(
-              Array.from({ length: count }, (_, k) => loops[k % loops.length]),
-          );
-}
-
-/** A step's ratchet (1–4) and chance (0–1) from its marks. */
-export function marksOf(marks: string): { ratchet: number; chance: number } {
-    const ratchet = /\*([234])/.exec(marks)?.[1];
-    const chance = /\?(\d*\.?\d+)?/.exec(marks);
-    return {
-        chance: chance ? Number(chance[1] ?? 0.5) : 1,
-        ratchet: ratchet ? Number(ratchet) : 1,
-    };
-}
-
-function writeMarks(ratchet: number, chance: number): string {
-    return (
-        (ratchet > 1 ? `*${ratchet}` : '') +
-        (chance < 1 ? `?${round(chance)}` : '')
-    );
-}
-
-/** `step` with `param` set to `value`, or back to its default for null. */
-export function withParam(
-    step: PlayedStep,
-    param: StepParam,
-    value: number | null,
-): PlayedStep {
-    if (param === 'velocity') {
-        return { ...step, velocity: value ?? FULL_VELOCITY };
-    }
-    const marks = marksOf(step.marks);
-    if (param === 'ratchet') {
-        marks.ratchet = value ?? 1;
-    } else {
-        marks.chance = value ?? 1;
-    }
-    return { ...step, marks: writeMarks(marks.ratchet, marks.chance) };
-}
-
 /** `text` as the grid's views draw it. */
 export function gridStepOf(text: string): GridStep {
     const loops = readLoop(text);
@@ -212,7 +165,6 @@ export function gridStepOf(text: string): GridStep {
         kind: 'played',
         notes: step.notes.flatMap(tonesNamed),
         velocity: step.velocity,
-        ...marksOf(step.marks),
     };
 }
 

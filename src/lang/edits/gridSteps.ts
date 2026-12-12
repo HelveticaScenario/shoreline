@@ -1,15 +1,28 @@
 /**
- * The steps string of a `$grid` call, which the grid writes as it is played.
+ * The steps string and scale of a `$grid` call, which the grid writes as it
+ * is played.
  */
-import { isIdentifier, type CallExpression } from '../ast';
+import { isIdentifier, type CallExpression, type ShorelineNode } from '../ast';
 import { callArguments, stringLiteral } from '../astLiterals';
 import { parseShoreline } from '../parser';
 import type { SourceEdit } from '../textEdit';
 import { nodesAt } from '../walk';
+import { addConfigProperty, configOf } from './callEdits';
+import type { CodeStyle } from './listEdits';
+import { propertyName } from '../nodeQueries';
+import {
+    argumentList,
+    objectList,
+    propertiesOf,
+    removalSpan,
+} from './nodeLists';
 
 /** The `$grid` call whose callee starts at `callStart`. */
-function gridCallAt(source: string, callStart: number): CallExpression | null {
-    const { program } = parseShoreline(source);
+function gridCallAt(
+    source: string,
+    callStart: number,
+    { program } = parseShoreline(source),
+): CallExpression | null {
     return (
         nodesAt(program, callStart).findLast(
             (node): node is CallExpression =>
@@ -86,4 +99,99 @@ function indented(source: string, callStart: number, text: string): string {
 
 function template(text: string): string {
     return `\`${text}\``;
+}
+
+/** The `scale` field of the `$grid` call's options, if any. */
+function scaleField(
+    call: CallExpression,
+): { options: ShorelineNode; field: ShorelineNode; index: number } | null {
+    const options = configOf(call, 1);
+    if (!options) {
+        return null;
+    }
+    const fields = propertiesOf(options);
+    const index = fields.findIndex(
+        (field) => field.type === 'Property' && propertyName(field) === 'scale',
+    );
+    return index === -1 ? null : { field: fields[index], index, options };
+}
+
+/** The scale of the `$grid` call at `callStart`: null when it has none,
+ *  undefined when there is no such call or its scale isn't a literal. */
+export function gridScaleAt(
+    source: string,
+    callStart: number,
+): string | null | undefined {
+    const call = gridCallAt(source, callStart);
+    if (!call) {
+        return undefined;
+    }
+    const found = scaleField(call);
+    if (!found) {
+        return null;
+    }
+    return 'value' in found.field
+        ? (stringLiteral(found.field.value as ShorelineNode) ?? undefined)
+        : undefined;
+}
+
+/**
+ * The edit that sets the scale of the `$grid` call at `callStart` to `scale`,
+ * or takes it out for null, dropping options left empty. Null when nothing
+ * changes or the call can't take it.
+ */
+export function gridScaleEdit(
+    source: string,
+    callStart: number,
+    scale: string | null,
+    layout: CodeStyle,
+): SourceEdit | null {
+    const call = gridCallAt(source, callStart);
+    if (!call || gridScaleAt(source, callStart) === scale) {
+        return null;
+    }
+    const found = scaleField(call);
+    const quote = layout.quote === '"' ? '"' : "'";
+    if (found && scale !== null) {
+        const value = (found.field as { value: ShorelineNode }).value;
+        return {
+            end: value.end,
+            start: value.start,
+            text: quote + scale + quote,
+        };
+    }
+    if (found) {
+        const single = propertiesOf(found.options).length === 1;
+        const list = single
+            ? argumentList(call, source)
+            : objectList(found.options, source);
+        return list
+            ? {
+                  ...removalSpan(source, list, single ? 1 : found.index),
+                  text: '',
+              }
+            : null;
+    }
+    if (scale === null) {
+        return null;
+    }
+    if (callArguments(call).length === 0) {
+        const open = source.indexOf('(', call.callee.end);
+        return {
+            end: open + 1,
+            start: open + 1,
+            text: `${template('')}, { scale: ${quote}${scale}${quote} }`,
+        };
+    }
+    const parsed = parseShoreline(source);
+    const inParsed = gridCallAt(source, callStart, parsed);
+    return inParsed
+        ? addConfigProperty(
+              parsed,
+              inParsed,
+              1,
+              `scale: ${quote}${scale}${quote}`,
+              layout,
+          )
+        : null;
 }

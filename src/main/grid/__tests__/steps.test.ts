@@ -176,6 +176,5 @@ describe('kit steps', () => {
         const steps = kit('bd - - -,\nch ch', 16);
         steps.setLaneLength(2, 3);
         expect(checked(steps, 'kit')).toBe('bd - - -,\nch ch -');
-        expect(steps.laneLength(2)).toBe(3);
     });
 });

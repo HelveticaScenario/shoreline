@@ -7,12 +7,11 @@ import {
     type GridStep,
     type GridTab,
 } from '../model';
+import { DEFAULT_KEY } from '../scales';
 
 const played = (note: string): GridStep => ({
-    chance: 1,
     kind: 'played',
     notes: [note],
-    ratchet: 1,
     velocity: 5,
 });
 const rest: GridStep = { kind: 'rest' };
@@ -22,6 +21,8 @@ function tab(voices: (GridStep[] | null)[], stepsPerCycle = 4): GridTab {
         flats: false,
         ghosts: [],
         id: '$grid-1',
+        inKey: false,
+        key: DEFAULT_KEY,
         lanes: 1,
         mode: 'kit',
         stepsPerCycle,

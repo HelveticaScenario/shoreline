@@ -12,7 +12,6 @@ import {
     splitVoices,
     resizeVoice,
 } from './stepLayout';
-import type { StepParam } from '../../shared/grid/gestures';
 import type { GridStep } from '../../shared/grid/model';
 import {
     FULL_VELOCITY,
@@ -20,10 +19,7 @@ import {
     isPlayed,
     loopEntry,
     readLoop,
-    readStep,
     withLoopEntry,
-    withLoops,
-    withParam,
     writeStep,
 } from './stepToken';
 
@@ -56,11 +52,6 @@ export class KitSteps {
 
     get stepsPerCycle(): number {
         return this.frame.stepsPerCycle;
-    }
-
-    /** The steps lane `lane` loops over: 0 while it has no voice. */
-    laneLength(lane: number): number {
-        return this.voiceOf(lane)?.length ?? 0;
     }
 
     /** Each lane's steps as the grid's views draw them, null for a lane
@@ -99,68 +90,6 @@ export class KitSteps {
             this.turnedOff.get(key) ??
             writeStep({ marks: '', notes: [DEFAULT_KIT[lane]], velocity });
         this.set(voice, i, withLoopEntry(token, loop, hit));
-    }
-
-    /** Set a hit's velocity, ratchet or chance. */
-    setParam(
-        lane: number,
-        i: number,
-        param: StepParam,
-        value: number | null,
-        loop = 0,
-    ): void {
-        const voice = this.voiceOf(lane);
-        const token = voice?.[i];
-        if (!voice || token === undefined) {
-            return;
-        }
-        const step = readStep(loopEntry(token, loop));
-        if (step.kind === 'played') {
-            const hit = writeStep(withParam(step, param, value));
-            this.set(voice, i, withLoopEntry(token, loop, hit));
-        }
-    }
-
-    /** Make step `i` of lane `lane` play `count` steps in turn, one per loop. */
-    setLoops(lane: number, i: number, count: number): void {
-        const voice = this.voiceOf(lane);
-        const token = voice?.[i];
-        if (voice && token !== undefined && isPlayed(token)) {
-            this.set(voice, i, withLoops(token, count));
-        }
-    }
-
-    /** Copy step `from` of lane `fromLane` onto step `to` of lane `lane`,
-     *  its hits played by `lane`. */
-    paste(fromLane: number, from: number, lane: number, to: number): void {
-        const token = this.voiceOf(fromLane)?.[from] ?? this.rest;
-        const hit = token.replace(
-            new RegExp(`\\b${DEFAULT_KIT[fromLane]}\\b`, 'g'),
-            DEFAULT_KIT[lane],
-        );
-        const voice =
-            this.voiceOf(lane) ?? (isPlayed(hit) ? this.addVoice(lane) : null);
-        if (!voice || (to >= voice.length && !isPlayed(hit))) {
-            return;
-        }
-        if (to >= voice.length) {
-            this.resize(lane, voice, to + 1);
-        }
-        this.set(voice, to, hit);
-        this.dropIfSilent(voice);
-    }
-
-    /** Copy `count` steps of every lane from step `from` on onto those from
-     *  step `to` on. A lane shorter than the steps copied keeps looping. */
-    pastePage(from: number, to: number, count: number): void {
-        for (const lane of this.voices.map(laneOf)) {
-            if (this.laneLength(lane) < from + count) {
-                continue;
-            }
-            for (let k = 0; k < count; k++) {
-                this.paste(lane, from + k, lane, to + k);
-            }
-        }
     }
 
     /** Make lane `lane` loop over `length` steps. */

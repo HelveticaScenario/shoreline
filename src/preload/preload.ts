@@ -22,6 +22,7 @@ import {
 } from '../shared/ipcTypes';
 import type { LanguageStatus } from '../shared/languageTooling';
 import type { GridDevicesState } from '../shared/grid/devices';
+import type { GridWrite } from '../shared/grid/model';
 import type {
     AudioDeviceNotice,
     FileChange,
@@ -296,10 +297,9 @@ export interface ElectronAPI {
     // Grid controllers
     grid: {
         onSteps: (
-            callback: (moduleId: string, text: string) => void,
+            callback: (moduleId: string, write: GridWrite) => void,
         ) => () => void;
         onSelected: (callback: (moduleId: string | null) => void) => () => void;
-        onUndo: (callback: (moduleId: string) => void) => () => void;
         reverted: Promisify<IPCHandlers[typeof IPC_CHANNELS.GRID_REVERTED]>;
         onDevices: (callback: (state: GridDevicesState) => void) => () => void;
         getDevices: Promisify<
@@ -590,13 +590,12 @@ const electronAPI: ElectronAPI = {
     onMainLog: menuEventHandler(IPC_CHANNELS.MAIN_LOG),
 
     grid: {
-        onSteps: menuEventHandler<[string, string]>(IPC_CHANNELS.GRID_STEPS),
+        onSteps: menuEventHandler<[string, GridWrite]>(IPC_CHANNELS.GRID_STEPS),
         onSelected: menuEventHandler<[string | null]>(
             IPC_CHANNELS.GRID_SELECTED,
         ),
-        onUndo: menuEventHandler<[string]>(IPC_CHANNELS.GRID_UNDO),
-        reverted: (moduleId, text) =>
-            invokeIPC('GRID_REVERTED', moduleId, text),
+        reverted: (moduleId, write) =>
+            invokeIPC('GRID_REVERTED', moduleId, write),
         onDevices: menuEventHandler<[GridDevicesState]>(
             IPC_CHANNELS.GRID_DEVICES,
         ),

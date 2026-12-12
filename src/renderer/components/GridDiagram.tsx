@@ -1,9 +1,9 @@
 import React from 'react';
 import { playingSteps } from '../../shared/grid/model';
-import { GRID_LAYOUT } from '../../shared/grid/layout';
+import { GRID_COLS, GRID_ROWS } from '../../shared/grid/layout';
 import { frameLevels, renderFrame } from '../../shared/grid/render';
 import {
-    controlLabels,
+    buttonLabels,
     GRID_DIAGRAMS,
     type GridDiagramName,
 } from '../docs/guide/gridDiagrams';
@@ -14,10 +14,10 @@ const PAD = 10;
 const LABELS = 70;
 
 /** The guide's `<GridDiagram name="…" />`: a monome grid lit as the app
- *  lights it, with its rows labelled. */
+ *  lights it, with its buttons and rows labelled. */
 export const GridDiagram: React.FC<{ name: GridDiagramName }> = ({ name }) => {
     const spec = GRID_DIAGRAMS[name];
-    const { cols, rows } = GRID_LAYOUT;
+    const [cols, rows] = [GRID_COLS, GRID_ROWS];
     const levels = frameLevels(
         renderFrame({
             flashing: { lanes: new Set(), tabs: new Set() },
@@ -29,8 +29,7 @@ export const GridDiagram: React.FC<{ name: GridDiagramName }> = ({ name }) => {
             ui: spec.ui,
         }),
     );
-    const labels = controlLabels();
-    const controlRow = spec.bands.find((b) => b.label === 'controls')?.row;
+    const labels = buttonLabels();
     const pitch = CELL + GAP;
     const width = PAD * 2 + cols * pitch - GAP + LABELS;
     const height = PAD * 2 + rows * pitch - GAP;
@@ -51,10 +50,7 @@ export const GridDiagram: React.FC<{ name: GridDiagramName }> = ({ name }) => {
                 {Array.from(levels, (level, i) => {
                     const x = PAD + (i % cols) * pitch;
                     const y = PAD + Math.floor(i / cols) * pitch;
-                    const label =
-                        Math.floor(i / cols) === controlRow
-                            ? labels[i % cols]
-                            : null;
+                    const label = level > 0 ? labels.get(i) : undefined;
                     return (
                         <g key={i}>
                             <rect

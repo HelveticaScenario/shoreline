@@ -7,17 +7,32 @@ use serde_json::json;
 
 use super::seq_value::{ParsedPatternPayload, SeqPatternParam, SeqPatternSource};
 
-fn steps(source: &str) -> SeqPatternParam {
+fn steps_wire(source: &str) -> serde_json::Value {
     let parsed = ParsedPatternPayload::parse_for_test(source);
-    let wire = json!({
+    json!({
         "__kind": "StepPattern",
         "ast": parsed.ast,
         "source": parsed.source,
         "all_spans": parsed.all_spans,
-    });
-    let source: SeqPatternSource = serde_json::from_value(wire).expect("wire json parses");
+    })
+}
+
+fn steps(source: &str) -> SeqPatternParam {
+    let source: SeqPatternSource =
+        serde_json::from_value(steps_wire(source)).expect("wire json parses");
     assert!(matches!(source, SeqPatternSource::Steps(_)));
     SeqPatternParam::from_source(source).expect("steps lower")
+}
+
+/// Steps read as degrees of `scale`, as a `$grid` with a scale plays them.
+fn scaled_steps(source: &str, scale: &str) -> SeqPatternParam {
+    let wire = json!({
+        "__kind": "ScalePattern",
+        "pattern": steps_wire(source),
+        "scale": scale,
+    });
+    let source: SeqPatternSource = serde_json::from_value(wire).expect("wire json parses");
+    SeqPatternParam::from_source(source).expect("scaled steps lower")
 }
 
 fn plain(source: &str) -> SeqPatternParam {
@@ -114,6 +129,18 @@ fn a_chord_counts_its_tones_in_every_loop() {
         overflow("c3 <~ [c3,e3]> ~", 1).is_some(),
         "the stack plays on the second loop"
     );
+}
+
+#[test]
+fn steps_in_a_scale_play_its_degrees_and_check_their_lanes() {
+    assert_eq!(
+        haps(&scaled_steps("<0 2 4 1+>*4", "c(minor)"), 1),
+        haps(&plain("<c4 eb4 g4 eb4>*4"), 1),
+    );
+    let mut param = scaled_steps("<[0,2,4] ~>*4", "c(minor)");
+    param.bake(0.0, 8.0);
+    assert!(param.steps_overflow_err(1).is_some());
+    assert_eq!(param.steps_overflow_err(3), None);
 }
 
 #[test]

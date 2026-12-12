@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { GRID_LAYOUT } from '../../../shared/grid/layout';
+import { BUTTONS } from '../../../shared/grid/layout';
 import { execPatch } from '../../dsl/__tests__/patchQueries';
 import { GridController } from '../controller';
 import { GridSession } from '../session';
@@ -30,6 +30,7 @@ function fakeSurface() {
         level: (x: number, y: number) => frames.at(-1)![y * cols + x],
         stopped: () => stopped,
         surface,
+        press: (x: number, y: number, down: boolean) => onKey!(x, y, down),
         tap: (x: number, y: number) => {
             onKey!(x, y, true);
             onKey!(x, y, false);
@@ -40,11 +41,10 @@ function fakeSurface() {
 /** A controller over a session playing `patch`, its playheads at `at`. */
 function harness(patch: string) {
     const steps: [string, string][] = [];
-    const undos: string[] = [];
     const session = new GridSession({
         moduleParams: () => ({}),
         sendSelected: () => {},
-        sendSteps: (id, text) => steps.push([id, text]),
+        sendSteps: (id, { steps: text }) => steps.push([id, text]),
         setModuleParam: () => {},
         updates: () => ({ applied: 0, cancelled: 0 }),
     });
@@ -53,9 +53,8 @@ function harness(patch: string) {
     const controller = new GridController({
         positions: (ids) => ids.map((_, t) => at.positions[t] ?? NaN),
         session,
-        undo: (id) => undos.push(id),
     });
-    return { at, controller, session, steps, undos };
+    return { at, controller, session, steps };
 }
 
 const TWO_GRIDS =
@@ -76,18 +75,11 @@ describe('the grid controller', () => {
         controller.setSurface(grid.surface);
         grid.tap(2, 0);
         expect(steps).toEqual([['$grid-1', '<c3 - c3 ->*4']]);
-        grid.tap(1, GRID_LAYOUT.tabRow);
+        const [tx, ty] = BUTTONS.tabs;
+        grid.press(tx, ty, true);
+        grid.tap(1, 0);
+        grid.press(tx, ty, false);
         expect(session.selected).toBe('$grid-2');
-        controller.stop();
-    });
-
-    test('undo undoes the selected grid’s steps', () => {
-        const { controller, undos } = harness(TWO_GRIDS);
-        const grid = fakeSurface();
-        controller.setSurface(grid.surface);
-        const { controlRow, controls } = GRID_LAYOUT;
-        grid.tap(controls.indexOf('undo'), controlRow);
-        expect(undos).toEqual(['$grid-1']);
         controller.stop();
     });
 
@@ -130,15 +122,16 @@ describe('the grid controller', () => {
     test('lights the playhead, and flashes a tab as it starts a step', () => {
         const { at, controller } = harness(TWO_GRIDS);
         const grid = fakeSurface();
-        const { tabRow } = GRID_LAYOUT;
         controller.setSurface(grid.surface);
         at.positions = [0.5, 0];
         vi.advanceTimersByTime(16);
         expect(grid.level(2, 0)).toBe(15);
-        expect(grid.level(0, tabRow)).toBe(15);
-        expect(grid.level(1, tabRow)).toBe(9);
+        const [tx, ty] = BUTTONS.tabs;
+        grid.press(tx, ty, true);
+        expect(grid.level(0, 0)).toBe(15);
+        expect(grid.level(1, 0)).toBe(9);
         vi.advanceTimersByTime(112);
-        expect(grid.level(1, tabRow)).toBe(4);
+        expect(grid.level(1, 0)).toBe(4);
         controller.stop();
     });
 });

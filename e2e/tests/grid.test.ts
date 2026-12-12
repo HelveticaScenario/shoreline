@@ -90,8 +90,7 @@ test.describe('$grid', () => {
                 () => null,
             );
         });
-        await press(electronApp, { note: 'g3', type: 'key' });
-        await press(electronApp, { step: 3, type: 'toggle' });
+        await press(electronApp, { notes: ['g3'], steps: [3], type: 'notes' });
         await expect
             .poll(() => patchText(window))
             .toBe("// edited\na: $sine($grid('<c3 - - g3>*16'))");
@@ -164,6 +163,26 @@ test.describe('$grid', () => {
         // Long enough for an undo the session is told of to reach it.
         await window.waitForTimeout(300);
         expect(await heard(electronApp)).toBe('<c3 ->*16');
+    });
+
+    test('a new key writes the scale, and undo takes it back', async ({
+        electronApp,
+        window,
+    }) => {
+        await runCode(window, "a: $sine($grid('<c4 - e4 ->*16'))");
+        await expect.poll(() => tabs(electronApp)).toEqual(['$grid-1']);
+        await press(electronApp, { inKey: true, type: 'key' });
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('<0 - 2 ->*16', { scale: 'c(major)' }))");
+        await press(electronApp, { root: 2, scale: 'dorian', type: 'key' });
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('<0 - 2 ->*16', { scale: 'd(dorian)' }))");
+        await trigger(window, 'undo');
+        await expect
+            .poll(() => patchText(window))
+            .toBe("a: $sine($grid('<0 - 2 ->*16', { scale: 'c(major)' }))");
     });
 
     test('$grid() gains a template literal', async ({

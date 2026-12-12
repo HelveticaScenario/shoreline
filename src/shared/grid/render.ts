@@ -1,11 +1,25 @@
 /**
- * Draws a frame of the grid: the selected tab's view, the controls and the
- * tabs. A frame is a cell kind per key, which `levelOf` lights.
+ * Draws a frame of the grid: the selected tab's steps and pads and the
+ * buttons, or, while the tab or scale button is held, its screen. A frame is
+ * a cell kind per key, which `levelOf` lights.
  */
-import { GRID_LAYOUT, keyAt, stepsPerPage, type GridControl } from './layout';
+import {
+    BUTTONS,
+    GRID_COLS,
+    GRID_ROWS,
+    KEY_MODE_ROW,
+    kitPadKey,
+    MAX_STEPS,
+    MAX_TABS,
+    notePadKeys,
+    ROOT_ROW,
+    SCALE_ROW,
+    stepKey,
+    type GridButton,
+} from './layout';
 import { isOnset, stepInLoop, type GridStep, type GridTab } from './model';
-import { isBlackKey, midiOf } from './pitch';
-import { barValueIndex, PARAM_PAGES, type ParamPage } from './params';
+import { movedPads, noteMidi, padMidi, type PadOrigin } from './pads';
+import { GRID_SCALES, inScale, isRoot } from './scales';
 
 export type CellKind =
     | 'off'
@@ -16,20 +30,29 @@ export type CellKind =
     | 'onset'
     /** A step a tie holds. */
     | 'tail'
+    /** The step playing now. */
     | 'cursor'
     | 'held'
-    | 'key'
-    | 'blackKey'
-    /** A key the current note or a held step plays. */
-    | 'keyLit'
-    | 'control'
-    | 'controlOn'
+    /** A note outside the key, or a kit pad whose lane plays nothing. */
+    | 'pad'
+    /** A note in the key, or a kit pad whose lane plays. */
+    | 'padLit'
+    | 'padRoot'
+    /** The notes new steps take, or the kit lane selected. */
+    | 'padSelected'
+    /** The notes of the step held. */
+    | 'padStep'
+    /** A note, or a kit lane, sounding now. */
+    | 'padSounding'
+    | 'button'
+    | 'buttonOn'
+    /** A choice on the scale screen, and the one chosen. */
+    | 'option'
+    | 'optionOn'
     | 'tab'
     | 'tabSelected'
-    /** A tab, or the edge of a kit lane, playing a step now. */
-    | 'flash'
-    | 'bar'
-    | 'barTop';
+    /** A tab that started a step just now. */
+    | 'flash';
 
 export interface GridCell {
     kind: CellKind;
@@ -37,31 +60,19 @@ export interface GridCell {
     velocity?: number;
 }
 
-export type GridView = 'edit' | 'params';
+/** A screen shown while its button is held. */
+export type GridScreen = 'tabs' | 'scale';
 
 /** What the player has chosen on the grid, per selected tab. */
-export interface GridUiState {
-    view: GridView;
-    /** The page of steps shown. */
-    page: number;
-    /** Note mode: the MIDI note of the keyboard's bottom left key, a C. */
-    low: number;
-    /** Kit mode: the first lane shown. */
-    firstLane: number;
-    /** Kit mode: the lane the Params page edits. */
+export interface GridUiState extends PadOrigin {
+    /** Kit mode: the lane steps edit. */
     lane: number;
-    paramPage: ParamPage;
-    /** The loop the editor shows of `<…>` steps; null follows the playing
-     *  loop. */
-    lens: number | null;
+    /** Note mode: the notes new steps take, as MIDI notes. */
+    notes: number[];
+    /** The steps held down. */
+    held: number[];
+    screen: GridScreen | null;
     shift: boolean;
-    /** Copy is held: a step tapped is copied, and the steps tapped after it
-     *  take it. */
-    copying: boolean;
-    /** The steps held down, as `lane:step` in kit mode or the step. */
-    held: string[];
-    /** Note mode: the key last pressed. */
-    note: string | null;
 }
 
 export interface GridFrameInput {
@@ -74,236 +85,179 @@ export interface GridFrameInput {
     flashing: { tabs: ReadonlySet<number>; lanes: ReadonlySet<number> };
 }
 
+type Put = (x: number, y: number, cell: GridCell) => void;
+
 export function renderFrame(input: GridFrameInput): GridCell[] {
     const cells: GridCell[] = Array.from(
-        { length: GRID_LAYOUT.cols * GRID_LAYOUT.rows },
+        { length: GRID_COLS * GRID_ROWS },
         () => ({ kind: 'off' }),
     );
-    const set = (x: number, y: number, cell: GridCell) => {
-        if (x >= 0 && x < GRID_LAYOUT.cols && y >= 0 && y < GRID_LAYOUT.rows) {
-            cells[y * GRID_LAYOUT.cols + x] = cell;
-        }
+    const set: Put = (x, y, cell) => {
+        cells[y * GRID_COLS + x] = cell;
     };
+    const { ui } = input;
     const tab = input.tabs[input.selected];
-    if (tab) {
-        const playing = input.playing[input.selected] ?? [];
-        const view = new ViewDraw(tab, input.ui, playing, set);
-        if (input.ui.view === 'params') {
-            view.params();
-        } else if (tab.mode === 'kit') {
-            view.kit(input.flashing.lanes);
+    if (ui.screen === 'tabs') {
+        drawTabs(input, set);
+    } else if (ui.screen === 'scale' && tab?.mode === 'note') {
+        drawScales(tab, set);
+    } else if (tab) {
+        const draw = new TabDraw(tab, ui, input.playing[input.selected] ?? []);
+        draw.steps(set);
+        if (tab.mode === 'kit') {
+            draw.kitPads(input.flashing.lanes, set);
         } else {
-            view.notes();
+            draw.notePads(set);
         }
     }
-    drawControls(tab, input.ui, set);
-    drawTabs(input, set);
+    drawButtons(tab, ui, input.tabs.length > 0, set);
     return cells;
 }
 
-type Set = (x: number, y: number, cell: GridCell) => void;
-
-class ViewDraw {
+class TabDraw {
     constructor(
         private readonly tab: GridTab,
         private readonly ui: GridUiState,
         private readonly playing: ({ step: number; loop: number } | null)[],
-        private readonly set: Set,
     ) {}
 
-    /** The steps of lane `lane`, and how many a lane with none shows. */
-    private lane(lane: number): { voice: GridStep[]; shown: number } {
-        const voice = this.tab.voices[lane] ?? [];
-        return {
-            shown: voice.length === 0 ? this.tab.stepsPerCycle : voice.length,
-            voice,
-        };
+    /** The lane the steps show. */
+    private get lane(): number {
+        return this.tab.mode === 'kit' ? this.ui.lane : 0;
     }
 
-    /** Step `i` of lane `lane` as the lens shows it. */
-    private stepAt(lane: number, i: number): GridStep | undefined {
-        const step = this.tab.voices[lane]?.[i];
-        if (!step) {
-            return undefined;
-        }
-        const loop = this.ui.lens ?? this.playing[lane]?.loop ?? 0;
-        return stepInLoop(step, loop);
+    /** Step `i` of the lane shown, as the loop playing now plays it. */
+    private stepAt(i: number): GridStep | undefined {
+        const step = this.tab.voices[this.lane]?.[i];
+        return step && stepInLoop(step, this.playing[this.lane]?.loop ?? 0);
     }
 
-    /** Step `i` of lane `lane` as a cell, `shown` the steps it loops over. */
-    private cellAt(lane: number, i: number, shown: number): GridCell {
-        const voice = this.tab.voices[lane];
-        if (voice && voice.length > 0 && i >= voice.length) {
-            const ghost = this.tab.ghosts[lane]?.[i - voice.length];
-            return ghost && ghost.kind !== 'rest'
-                ? { kind: 'ghost' }
-                : { kind: 'off' };
-        }
-        return this.stepCell(this.stepAt(lane, i), i < shown);
-    }
-
-    private stepCell(step: GridStep | undefined, inLength: boolean): GridCell {
-        if (!step) {
-            return { kind: inLength ? 'empty' : 'off' };
-        }
-        if (step.kind === 'tie') {
-            return { kind: 'tail' };
-        }
-        if (step.kind === 'played') {
-            return { kind: 'onset', velocity: step.velocity };
-        }
-        return isOnset(step) || step.kind === 'loop'
-            ? { kind: 'onset', velocity: 5 }
-            : { kind: 'empty' };
-    }
-
-    notes(): void {
-        const { cols, noteStepRows } = GRID_LAYOUT;
-        const perPage = stepsPerPage(false);
-        const { shown } = this.lane(0);
-        const cursor = this.playing[0]?.step;
-        for (let k = 0; k < perPage; k++) {
-            const i = this.ui.page * perPage + k;
-            const [x, y] = [k % cols, Math.floor(k / cols)];
-            const cell = this.ui.held.includes(String(i))
-                ? { kind: 'held' as const }
-                : i === cursor
-                  ? { kind: 'cursor' as const }
-                  : this.cellAt(0, i, shown);
-            this.set(x, y, cell);
-        }
-        this.keyboard(noteStepRows);
-    }
-
-    /** The keyboard from row `top`, laid out by `keyAt`. */
-    private keyboard(top: number): void {
-        const { cols, keyRows } = GRID_LAYOUT;
-        const lit = new Set<number>();
-        const current = this.ui.note === null ? null : midiOf(this.ui.note);
-        if (current !== null) {
-            lit.add(current);
-        }
-        for (const held of this.ui.held) {
-            const step = this.stepAt(0, Number(held));
-            if (step?.kind === 'played') {
-                for (const note of step.notes) {
-                    const midi = midiOf(note);
-                    if (midi !== null) lit.add(midi);
-                }
-            }
-        }
-        for (let r = 0; r < keyRows; r++) {
-            for (let x = 0; x < cols; x++) {
-                const midi = keyAt(this.ui.low, x, r);
-                if (midi === null) continue;
-                this.set(x, top + r, {
-                    kind: lit.has(midi)
-                        ? 'keyLit'
-                        : isBlackKey(midi)
-                          ? 'blackKey'
-                          : 'key',
-                });
-            }
-        }
-    }
-
-    kit(flashing: ReadonlySet<number>): void {
-        const { cols, kitLanes } = GRID_LAYOUT;
-        for (let r = 0; r < kitLanes; r++) {
-            const lane = this.ui.firstLane + r;
-            if (lane >= this.tab.voices.length) {
-                break;
-            }
-            const { shown } = this.lane(lane);
-            const cursor = this.playing[lane]?.step;
-            for (let x = 0; x < cols; x++) {
-                const i = this.ui.page * cols + x;
-                const cell = this.ui.held.includes(`${lane}:${i}`)
-                    ? { kind: 'held' as const }
+    steps(set: Put): void {
+        const voice = this.tab.voices[this.lane] ?? [];
+        const length =
+            voice.length === 0 ? this.tab.stepsPerCycle : voice.length;
+        const cursor = this.playing[this.lane]?.step;
+        for (let i = 0; i < MAX_STEPS; i++) {
+            const [x, y] = stepKey(i);
+            set(
+                x,
+                y,
+                this.ui.held.includes(i)
+                    ? { kind: 'held' }
                     : i === cursor
-                      ? { kind: 'cursor' as const }
-                      : x === 0 && flashing.has(lane)
-                        ? { kind: 'flash' as const }
-                        : this.cellAt(lane, i, shown);
-                this.set(x, r, cell);
-            }
+                      ? { kind: 'cursor' }
+                      : i >= length
+                        ? this.ghostAt(i - voice.length)
+                        : stepCell(this.stepAt(i)),
+            );
         }
     }
 
-    /** A bar per step of the selected lane, its height the setting. */
-    params(): void {
-        const { barRows, cols } = GRID_LAYOUT;
-        const lane = this.tab.mode === 'kit' ? this.ui.lane : 0;
-        const page = PARAM_PAGES[this.ui.paramPage];
-        const bottom = barRows - 1;
-        for (let x = 0; x < cols; x++) {
-            const i = this.ui.page * cols + x;
-            const raw = this.tab.voices[lane]?.[i];
-            const height = raw
-                ? barValueIndex(
-                      this.ui.paramPage,
-                      raw,
-                      this.ui.lens ?? this.playing[lane]?.loop ?? 0,
-                  )
-                : null;
-            if (height === null) {
+    private ghostAt(i: number): GridCell {
+        const ghost = this.tab.ghosts[this.lane]?.[i];
+        return ghost && ghost.kind !== 'rest'
+            ? { kind: 'ghost' }
+            : { kind: 'off' };
+    }
+
+    /** The MIDI notes step `i` plays, following a tie back to its note. */
+    private notesOf(i: number | undefined): Set<number> {
+        let step = i === undefined ? undefined : this.stepAt(i);
+        for (let k = i ?? 0; step?.kind === 'tie' && k > 0;) {
+            step = this.stepAt(--k);
+        }
+        const notes = step?.kind === 'played' ? step.notes : [];
+        return new Set(notes.flatMap((note) => noteMidi(this.tab, note) ?? []));
+    }
+
+    notePads(set: Put): void {
+        const { key } = this.tab;
+        const sounding = this.notesOf(this.playing[0]?.step);
+        const held = this.ui.held.length > 0;
+        const marked = held
+            ? this.notesOf(this.ui.held[0])
+            : new Set(this.ui.notes);
+        for (const { col, row, x, y } of notePadKeys()) {
+            const midi = padMidi(this.tab, this.ui, col, row);
+            if (midi === null) {
                 continue;
             }
-            for (let h = 0; h <= height && h < page.values.length; h++) {
-                this.set(x, bottom - h, {
-                    kind: h === height ? 'barTop' : 'bar',
-                });
-            }
+            set(x, y, {
+                kind: sounding.has(midi)
+                    ? 'padSounding'
+                    : marked.has(midi)
+                      ? held
+                          ? 'padStep'
+                          : 'padSelected'
+                      : isRoot(key, midi)
+                        ? 'padRoot'
+                        : inScale(key, midi)
+                          ? 'padLit'
+                          : 'pad',
+            });
         }
     }
-}
 
-/** Whether `control` shows as on. */
-function controlOn(control: GridControl, ui: GridUiState): boolean {
-    switch (control) {
-        case 'edit':
-        case 'params':
-            return ui.view === control;
-        case 'shift':
-            return ui.shift;
-        case 'copy':
-            return ui.copying;
-        case 'lens1':
-        case 'lens2':
-        case 'lens3':
-        case 'lens4':
-            return ui.lens === Number(control.slice(4)) - 1;
-        default:
-            return false;
-    }
-}
-
-function drawControls(
-    tab: GridTab | undefined,
-    ui: GridUiState,
-    set: Set,
-): void {
-    GRID_LAYOUT.controls.forEach((control, x) => {
-        if (control === null) {
-            return;
-        }
-        set(x, GRID_LAYOUT.controlRow, {
-            kind: controlOn(control, ui) ? 'controlOn' : 'control',
+    kitPads(flashing: ReadonlySet<number>, set: Put): void {
+        this.tab.voices.forEach((voice, lane) => {
+            const [x, y] = kitPadKey(lane);
+            set(x, y, {
+                kind: flashing.has(lane)
+                    ? 'padSounding'
+                    : lane === this.ui.lane
+                      ? 'padSelected'
+                      : voice?.some(isOnset)
+                        ? 'padLit'
+                        : 'pad',
+            });
         });
+    }
+}
+
+function stepCell(step: GridStep | undefined): GridCell {
+    if (!step || step.kind === 'rest') {
+        return { kind: 'empty' };
+    }
+    if (step.kind === 'tie') {
+        return { kind: 'tail' };
+    }
+    return {
+        kind: 'onset',
+        velocity: step.kind === 'played' ? step.velocity : 5,
+    };
+}
+
+/** The scale screen: the roots, In key and Chromatic, and the scales. */
+function drawScales({ inKey, key }: GridTab, set: Put): void {
+    const option = (on: boolean): GridCell => ({
+        kind: on ? 'optionOn' : 'option',
+    });
+    for (let root = 0; root < 12; root++) {
+        set(root, ROOT_ROW, option(root === key.root));
+    }
+    set(0, KEY_MODE_ROW, option(inKey));
+    set(1, KEY_MODE_ROW, option(!inKey));
+    GRID_SCALES.forEach((scale, i) => {
+        set(
+            i % GRID_COLS,
+            SCALE_ROW + Math.floor(i / GRID_COLS),
+            option(sameScale(scale, key.scale)),
+        );
     });
 }
 
+/** Whether scale names `a` and `b` are the same, as the engine reads them. */
+function sameScale(a: string, b: string): boolean {
+    const words = (name: string) => name.trim().toLowerCase().split(/\s+/);
+    return words(a).join(' ') === words(b).join(' ');
+}
+
 function drawTabs(
-    { flashing, selected, tabs, ui }: GridFrameInput,
-    set: Set,
+    { flashing, selected, tabs }: GridFrameInput,
+    set: Put,
 ): void {
-    const first = ui.shift ? GRID_LAYOUT.cols : 0;
-    for (let x = 0; x < GRID_LAYOUT.cols; x++) {
-        const t = first + x;
-        if (t >= tabs.length) {
-            break;
-        }
-        set(x, GRID_LAYOUT.tabRow, {
+    for (let t = 0; t < Math.min(tabs.length, MAX_TABS); t++) {
+        set(t % GRID_COLS, Math.floor(t / GRID_COLS), {
             kind:
                 t === selected
                     ? 'tabSelected'
@@ -314,36 +268,73 @@ function drawTabs(
     }
 }
 
+function drawButtons(
+    tab: GridTab | undefined,
+    ui: GridUiState,
+    hasTabs: boolean,
+    set: Put,
+): void {
+    const draw = (button: GridButton, on: boolean) => {
+        const [x, y] = BUTTONS[button];
+        set(x, y, { kind: on ? 'buttonOn' : 'button' });
+    };
+    if (hasTabs) {
+        draw('tabs', ui.screen === 'tabs');
+    }
+    if (ui.screen === 'tabs' || !tab) {
+        return;
+    }
+    draw('shift', ui.shift);
+    if (tab.mode !== 'note') {
+        return;
+    }
+    draw('scale', ui.screen === 'scale');
+    if (ui.screen === null) {
+        for (const [button, by] of [
+            ['octaveUp', 1],
+            ['octaveDown', -1],
+        ] as const) {
+            if (movedPads(tab, ui, by, ui.shift)) {
+                draw(button, false);
+            }
+        }
+    }
+}
+
 /** The level the grid lights `cell` at. */
 export function levelOf(cell: GridCell): number {
     switch (cell.kind) {
         case 'off':
             return 0;
+        case 'pad':
+            return 1;
         // Dim, but clear of off: the steps a lane loops over show its length.
         case 'empty':
-        case 'blackKey':
             return 2;
-        case 'control':
         case 'ghost':
             return 3;
-        case 'key':
+        case 'padLit':
+        case 'button':
+        case 'option':
         case 'tab':
             return 4;
         case 'tail':
             return 5;
         case 'onset':
             return 6 + Math.round(cell.velocity ?? 5);
-        case 'bar':
-            return 6;
+        case 'padRoot':
+            return 7;
         case 'flash':
             return 9;
-        case 'keyLit':
-            return 10;
-        case 'controlOn':
-        case 'barTop':
+        case 'padSelected':
+        case 'padStep':
+            return 11;
+        case 'buttonOn':
             return 12;
         case 'cursor':
         case 'held':
+        case 'optionOn':
+        case 'padSounding':
         case 'tabSelected':
             return 15;
     }

@@ -57,16 +57,28 @@ export interface KitStepPattern {
     argument_spans: SourceSpan[];
 }
 
+/** Wire shape of a note-mode `$grid` with a scale: its steps, read as
+ *  degrees of `scale`. */
+export interface ScaleStepPattern {
+    __kind: 'ScalePattern';
+    pattern: StepPattern;
+    scale: string;
+    argument_spans: SourceSpan[];
+}
+
+export type GridPattern = StepPattern | KitStepPattern | ScaleStepPattern;
+
 /**
- * The wire payload of a `$grid` playing `source` in `mode`. Throws a
- * `MiniParseError` naming the step-notation way to write anything outside
- * step notation.
+ * The wire payload of a `$grid` playing `source` in `mode`, its steps degrees
+ * of `scale` when given. Throws a `MiniParseError` naming the step-notation
+ * way to write anything outside step notation.
  */
 export function gridPattern(
     source: string,
     mode: GridMode,
     argumentSpan?: SourceSpan,
-): StepPattern | KitStepPattern {
+    scale?: string,
+): GridPattern {
     const steps: StepPattern = {
         __kind: 'StepPattern',
         all_spans: [],
@@ -74,7 +86,7 @@ export function gridPattern(
         source,
     };
     if (source.trim() !== '') {
-        checkSteps(source, mode);
+        checkSteps(source, mode, scale !== undefined);
         const ast = parseMini(source);
         steps.ast =
             mode === 'kit' ? resolveKitAst(ast, source, DEFAULT_KIT) : ast;
@@ -84,7 +96,14 @@ export function gridPattern(
         steps.argument_span = argumentSpan;
     }
     if (mode === 'note') {
-        return steps;
+        return scale === undefined
+            ? steps
+            : {
+                  __kind: 'ScalePattern',
+                  argument_spans: [argumentSpan ?? { end: 0, start: 0 }],
+                  pattern: steps,
+                  scale,
+              };
     }
     return {
         __kind: 'KitPattern',
@@ -94,8 +113,9 @@ export function gridPattern(
     };
 }
 
-/** Check that `source` is `<steps>*N` with steps in step notation. */
-function checkSteps(source: string, mode: GridMode): void {
+/** Check that `source` is `<steps>*N` with steps in step notation, its
+ *  notes degrees when `scaled`. */
+function checkSteps(source: string, mode: GridMode, scaled: boolean): void {
     const text = readGridText(source);
     const example = mode === 'kit' ? "'<bd - sd ->*16'" : "'<c3 - e3 ->*16'";
     if (!text) {
@@ -118,7 +138,7 @@ function checkSteps(source: string, mode: GridMode): void {
     }
     const offset = text.head.length;
     try {
-        new StepCheck(text.steps, mode).steps(parseMini(text.steps));
+        new StepCheck(text.steps, mode, scaled).steps(parseMini(text.steps));
     } catch (error) {
         if (error instanceof MiniParseError && error.start !== undefined) {
             throw new MiniParseError(
@@ -201,6 +221,7 @@ class StepCheck {
     constructor(
         private readonly source: string,
         private readonly mode: GridMode,
+        private readonly scaled = false,
     ) {}
 
     /** Check a whole steps string: its voices and their steps. */
@@ -383,13 +404,21 @@ class StepCheck {
 
     private atom(atom: AtomValue, ast: MiniAST): void {
         const isWord = atom !== 'Truthy' && 'Word' in atom;
+        const text = this.textOf(ast);
+        if (this.scaled) {
+            if (atom !== 'Truthy' && !('Number' in atom || 'Altered' in atom)) {
+                throw new MiniParseError(
+                    `\`${text}\` isn't a degree: with a scale, a step is a degree of it, such as \`0\`, \`2\` or \`4+\``,
+                );
+            }
+            return;
+        }
         const isNote =
             atom === 'Truthy' ||
             'Number' in atom ||
             'Hz' in atom ||
             'Note' in atom ||
             'Chord' in atom;
-        const text = this.textOf(ast);
         if (this.mode === 'note' && !isNote) {
             throw new MiniParseError(
                 isWord

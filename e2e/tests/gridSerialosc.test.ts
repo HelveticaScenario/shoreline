@@ -9,11 +9,9 @@ import {
     startFakeSerialosc,
     type FakeSerialosc,
 } from '../../src/main/grid/__tests__/fakeSerialosc';
-import { GRID_LAYOUT } from '../../src/shared/grid/layout';
+import { BUTTONS, GRID_COLS } from '../../src/shared/grid/layout';
 import { expect, openUntitledBuffer, test as base } from '../fixtures';
 import { patchText, runPatch } from '../patchEditor';
-
-const layout = GRID_LAYOUT;
 
 const test = base.extend<{ grid: FakeSerialosc }>({
     // Playwright requires an object-destructured first parameter for fixtures.
@@ -35,7 +33,7 @@ async function runCode(window: Page, code: string): Promise<void> {
 
 /** The level of the key at `x`, `y`. */
 const level = (grid: FakeSerialosc, x: number, y: number) =>
-    grid.levels()[y * layout.cols + x];
+    grid.levels()[y * GRID_COLS + x];
 
 /** A press and release, the gap between them long enough to read as a tap. */
 async function tap(
@@ -63,14 +61,18 @@ test.describe('$grid on a monome grid', () => {
             ].join('\n'),
         );
 
-        // Two tabs, the first selected and the brighter.
+        // Holding the tab button shows two tabs, the first selected.
+        const [tx, ty] = BUTTONS.tabs;
+        await expect.poll(() => level(grid, tx, ty)).toBe(4);
+        grid.press(tx, ty, true);
         await expect
             .poll(() => [
-                level(grid, 0, layout.tabRow),
-                level(grid, 1, layout.tabRow),
-                level(grid, 2, layout.tabRow),
+                level(grid, 0, 0),
+                level(grid, 1, 0),
+                level(grid, 2, 0),
             ])
             .toEqual([15, 4, 0]);
+        grid.press(tx, ty, false);
         expect(
             grid.deviceMessages.some(
                 (m) => m.address === '/shoreline/grid/led/level/map',
@@ -86,13 +88,12 @@ test.describe('$grid on a monome grid', () => {
 
         // The second tab selects the kit `$grid`, whose first lane takes the
         // next press.
-        await tap(window, grid, 1, layout.tabRow);
+        grid.press(tx, ty, true);
+        await tap(window, grid, 1, 0);
         await expect
-            .poll(() => [
-                level(grid, 0, layout.tabRow),
-                level(grid, 1, layout.tabRow),
-            ])
+            .poll(() => [level(grid, 0, 0), level(grid, 1, 0)])
             .toEqual([4, 15]);
+        grid.press(tx, ty, false);
         await tap(window, grid, 2, 0);
         await expect
             .poll(() => patchText(window))

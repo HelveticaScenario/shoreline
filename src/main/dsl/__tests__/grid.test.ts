@@ -225,6 +225,18 @@ describe('$grid', () => {
         expect(cycle.params.pattern).toMatchObject({ __kind: 'KitPattern' });
     });
 
+    test('a $grid with a scale plays its steps as degrees of it', () => {
+        const patch = execPatch(
+            "a: $sine($grid('<0 2 4+>*8', { scale: 'd(dorian)' }))",
+        );
+        const [cycle] = findModules(patch, '$cycle');
+        expect(cycle.params.pattern).toMatchObject({
+            __kind: 'ScalePattern',
+            pattern: { __kind: 'StepPattern', source: '<0 2 4+>*8' },
+            scale: 'd(dorian)',
+        });
+    });
+
     test.each(["$grid('')", '$grid()', "$grid('', { mode: 'kit' })"])(
         '%s plays nothing',
         (call) => {
@@ -245,6 +257,13 @@ describe('$grid', () => {
         ["$grid('<c3>*0')", 'play 1 to 256 steps to a cycle, not 0'],
         ["$grid('<c3>*300')", 'play 1 to 256 steps to a cycle, not 300'],
         ["$grid('<c3>*16', { mode: 'drums' })", "mode is 'note' or 'kit'"],
+        [
+            "$grid('<bd>*16', { mode: 'kit', scale: 'c(major)' })",
+            'leave out scale',
+        ],
+        ["$grid('<0>*16', { scale: 'c3:M7' })", "as in { scale: 'c(minor)' }"],
+        ["$grid('<0>*16', { scale: 'c(nope)' })", 'unknown scale'],
+        ["$grid('<c3>*16', { scale: 'c(major)' })", "`c3` isn't a degree"],
         [
             "const s = '<c3>*16'\na: $sine($grid(s))",
             'write its steps as a string',

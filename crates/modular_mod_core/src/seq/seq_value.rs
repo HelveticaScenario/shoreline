@@ -853,8 +853,9 @@ pub struct SeqPatternParam {
     /// The symbols of the kit the pattern plays, one lane each.
     kit_symbols: Option<Arc<[String]>>,
 
-    /// Whether the pattern is a `$grid`'s note-mode steps, which may sound
-    /// no more notes at once than its lanes.
+    /// Whether the pattern is a `$grid`'s note-mode steps, as written or as
+    /// degrees of its scale, which may sound no more notes at once than its
+    /// lanes.
     note_steps: bool,
 
     /// The parsed pattern.
@@ -928,7 +929,11 @@ impl SeqPatternParam {
             return Err(kit_words_err(&words));
         }
         let kit_symbols = source.kit_symbols().map(Arc::from);
-        let note_steps = matches!(source, SeqPatternSource::Steps(_));
+        let note_steps = match &source {
+            SeqPatternSource::Steps(_) => true,
+            SeqPatternSource::Scale(p) => matches!(*p.pattern, SeqPatternSource::Steps(_)),
+            _ => false,
+        };
         let (pattern, per_source) = super::lower::lower_source(source)?;
         Ok(Self {
             kit_symbols,

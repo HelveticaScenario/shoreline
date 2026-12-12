@@ -11,7 +11,6 @@ import {
     resizeVoice,
     splitVoices,
 } from './stepLayout';
-import type { StepParam } from '../../shared/grid/gestures';
 import type { GridStep } from '../../shared/grid/model';
 import {
     FULL_VELOCITY,
@@ -21,8 +20,7 @@ import {
     readLoop,
     readStep,
     withLoopEntry,
-    withLoops,
-    withParam,
+    writeLoop,
     writeStep,
     type PlayedStep,
     type Step,
@@ -129,26 +127,22 @@ export class NoteSteps {
         }
     }
 
-    /** Set a played step's velocity, ratchet or chance. */
-    setParam(
-        i: number,
-        param: StepParam,
-        value: number | null,
-        loop = 0,
-    ): void {
-        if (i < this.length) {
-            this.edit(i, loop, (step) =>
-                step.kind === 'played' ? withParam(step, param, value) : null,
-            );
-        }
-    }
-
-    /** Make step `i` play `count` steps in turn, one per loop. */
-    setLoops(i: number, count: number): void {
-        const token = this.voice[i];
-        if (token !== undefined && token !== '_' && isPlayed(token)) {
-            this.set(i, withLoops(token, count));
-        }
+    /** Rewrite every note the steps play, dropped steps included, with
+     *  `map`, keeping velocities, marks, rests and ties. */
+    mapNotes(map: (note: string) => string[]): void {
+        const token = (text: string): string => {
+            const loops = readLoop(text);
+            if (loops) {
+                return writeLoop(loops.map(token));
+            }
+            const step = readStep(text);
+            return step.kind === 'played'
+                ? writeStep({ ...step, notes: step.notes.flatMap(map) })
+                : text;
+        };
+        this.voice.splice(0, this.voice.length, ...this.voice.map(token));
+        this.tail = this.tail.map(token);
+        this.turnedOff.clear();
     }
 
     /** Rewrite the entry loop `loop` plays of step `i` with `change`, which
@@ -193,33 +187,6 @@ export class NoteSteps {
         this.tail = resizeVoice(this.voice, length, this.tail, this.rest);
         if (length > from && !isHeld(this.voice[from - 1])) {
             this.clearTies(from);
-        }
-    }
-
-    /** Copy step `from` onto step `to`, as written. */
-    paste(from: number, to: number): void {
-        this.pastePage(from, to, 1);
-    }
-
-    /** Copy `count` steps from step `from` on onto those from step `to` on.
-     *  Steps past the end copy as rests, and lengthen the sequence only to
-     *  hold the steps that play. */
-    pastePage(from: number, to: number, count: number): void {
-        const tokens = Array.from(
-            { length: count },
-            (_, k) => this.voice[from + k] ?? this.rest,
-        );
-        const last = tokens.findLastIndex((t) => t !== this.rest);
-        if (last < 0 && to >= this.length) {
-            return;
-        }
-        this.reach(Math.max(to + last, to));
-        tokens.forEach((token, k) => {
-            if (to + k < this.length) this.set(to + k, token);
-        });
-        const end = Math.min(to + count, this.length);
-        if (!isHeld(this.voice[end - 1])) {
-            this.clearTies(end);
         }
     }
 

@@ -28,37 +28,84 @@ Plug the grid in and it lights up as soon as a patch with a `$grid` is
 running. With more than one grid connected, choose which one plays under
 **Grid** in Settings.
 
+## The layout
+
+The left half of the grid works like the pads of a Push: four rows of steps,
+eight to a row, above four rows of pads. The right half holds a few buttons:
+
+| Key | Does                                                        |
+| --- | ----------------------------------------------------------- |
+| + − | beside the pads: move the note pads an octave up or down    |
+| ⇧   | shift: with + or −, move the pads one note                  |
+| S   | hold for the scale screen, below                            |
+| T   | hold for the tab screen, below                              |
+
+The steps the sequence loops over light dimly even when they play nothing, so
+you can see its length, up to 32 steps. Steps past the end, left there when you
+shortened it, light faintly and play again when you lengthen it. The step
+playing now is the brightest.
+
+Pressing a pad never plays a sound: the `$grid` plays only its steps, and the
+pads light as their notes or hits play.
+
 ## Note mode
 
 <GridDiagram name="notes" />
 
-The top four rows are 64 steps, 16 to a row. The steps the sequence loops over
-light dimly even when they play nothing, so you can see its length. Notes past
-the end, left there when you shortened it, light faintly and play again when
-you lengthen it. The two
-rows below are a keyboard laid out like a piano: two octaves side by side,
-white keys on the lower row and black keys above them.
+The pads are a keyboard laid out as a Push lays one: each pad to the right is
+the next note and each row up is a fourth higher, so every note is in reach
+and a chord shape plays the same anywhere. Chromatic, the notes of the key
+are lit and its root brighter.
 
-- **Tap a step** to turn it on or off. A new step plays the last key you
-  pressed. Only a quick tap turns a step on or off: hold one instead to see
-  its notes on the keys, or to change it.
-- **Hold a step and press keys** to set its notes: a key adds its note, and a
-  key the step already plays takes it off. Hold several steps to set them all
-  at once. With `lanes: 3` a step plays up to three notes, and notes that make
+- **Tap a pad** to choose the note new steps take. **Press pads together** for
+  a chord: with `lanes: 3` a step plays up to three notes, and notes that make
   a chord are written as one, `c3:m` for C, E♭ and G.
+- **Tap a step** to write those notes there, or to clear a step that plays.
+- **Hold a step** to see its notes on the pads, and press a pad to add its
+  note to the step or take it off.
 - **Hold a step and tap a later one** to hold the note through to it with `_`.
-  An empty step takes the last key you pressed first.
-- **Hold E and tap a step** to make it the last step: the sequence loops there.
+- **Hold ⇧ and tap a step** to make it the last step: the sequence loops there.
+
+## In key
+
+<GridDiagram name="inKey" />
+
+In key, every pad is a note of the scale: each pad to the right is the next
+note of the scale, each row a fourth up. The `$grid` writes its scale into the
+patch, and its steps are degrees of it, as in `.scale(...)`:
+
+```js
+const seq = $grid('<0 - 2 _ 4 - - ->*8', { scale: 'c(minor)' })
+lead: $saw(seq).lpf('c6', 1).amp($perc(seq))
+```
+
+Change the key and every step moves into it, so the same melody plays in
+D dorian or E♭ major. A note outside the scale is a degree raised with `+`,
+as in `4+`.
+
+## The scale screen
+
+<GridDiagram name="scale" />
+
+Hold S to choose the key. The top row is the twelve roots, from C. Below it
+are **In key**, then **Chromatic**: switching rewrites the steps as degrees or
+as notes, and they sound as they did. The rows below hold the scales. In key,
+a new root or scale moves the steps; chromatic, it only changes which pads
+are lit. Let go of S to play again.
 
 ## Kit mode
 
 <GridDiagram name="kit" />
 
-With `mode: 'kit'`, each row is a drum lane, read in the patch through `.k`.
-Tap a step to add or remove a hit; holding one changes nothing. Each lane can
-be its own length: **hold E and tap a step on a lane** to make it that lane's
-last step, and its steps light dimly up to there. Lanes of different lengths
-drift against each other and meet again later.
+With `mode: 'kit'`, the bottom-left 4×4 pads are the 16 hits of the kit,
+`bd` at the bottom left, read in the patch through `.k`. A pad lights as its
+hit plays.
+
+- **Tap a pad** to choose a lane: the steps show its hits.
+- **Tap a step** to add or remove a hit.
+- **Hold a pad and tap a step** to make it that lane's last step. Each lane
+  can be its own length, and lanes of different lengths drift against each
+  other and meet again later.
 
 ```js
 const drums = $grid(
@@ -76,68 +123,14 @@ snare: $tr909.snare(drums.k.sd)
 hats: $tr808.hiHat(drums.k.ch)
 ```
 
-`−` and `+` scroll through the lanes when there are more than fit.
+## Tabs
 
-## Controls and tabs
+<GridDiagram name="tabs" />
 
-<GridDiagram name="controls" />
-
-The second row from the bottom holds the controls:
-
-| Key     | Does                                                       |
-| ------- | ---------------------------------------------------------- |
-| E P     | the step editor and Params                                 |
-| ‹ ›     | the page of steps before or after                          |
-| − +     | the keyboard an octave, or the kit's lanes                 |
-| 1 2 3 4 | the loop lens                                              |
-| C       | copy and paste, below                                      |
-| ⇧       | shift: with a step, makes it change each loop              |
-| ↶       | undo, the same as the editor's                             |
-
-The bottom row has a tab for each `$grid` in the patch, in the order they
-appear. Tap one to play it. A tab you aren't on blinks when its sequence
-starts a step, so you can follow every `$grid` from one row. Hold ⇧ to reach
-tabs past the 16th.
-
-## Copy and paste
-
-Hold C and tap a step to copy it, then, still holding C, tap each step that
-should take it: its notes, velocity, ratchet and chance come along. In kit
-mode a hit can go to another lane, where that lane's drum plays it.
-
-Hold C and press › to copy the whole page onto the next one and turn to it,
-the quick way to build a longer sequence from a bar you like. ‹ copies it
-back a page. In kit mode every lane at least a page long is copied; shorter
-lanes keep looping as they are.
-
-## Params
-
-<GridDiagram name="params" />
-
-P turns each step into a bar. Hold P and tap one of the first four columns to
-choose a page:
-
-| Column | Page        | Bars, lowest to highest      | Writes   |
-| ------ | ----------- | ---------------------------- | -------- |
-| 1      | velocity    | 1.25 to 5                    | `c3'2.75` |
-| 2      | ratchet     | 1 to 4 hits                  | `c3*3`   |
-| 3      | probability | 1/6 to always                | `c3?0.5` |
-| 4      | loops       | 1 to 6 steps that take turns | `<c3 c3>` |
-
-Tap a height to set a step's value, and tap the top of its bar to put it back
-to the default. In kit mode the pages edit the lane you touched last. The
-loops page splits a step into copies that take turns: change each one through
-the loop lens.
-
-## The loop lens
-
-<GridDiagram name="lens" />
-
-A step like `<g3 f3>` plays `g3` the first time through and `f3` the next.
-The editor shows each such step as it plays this time through, and an edit
-changes only that loop. Tap 1–4 to pin the lens on a loop and edit it while
-the others play, then tap it again to follow the music. Hold ⇧ and tap a plain
-step to split it into two loops.
+Hold T to see a key for each `$grid` in the patch, in the order they appear,
+from the top left: up to 127 of them. Tap one to play it. A tab you aren't on
+blinks when its sequence starts a step, so you can follow every `$grid` at a
+glance.
 
 ## Other grids
 

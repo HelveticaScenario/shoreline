@@ -2,469 +2,241 @@ import { describe, expect, test } from 'vitest';
 
 import type { GridGesture } from '../gestures';
 import { GridInput, TAP_MS, type GridInputHost } from '../input';
-import { GRID_LAYOUT, type GridControl } from '../layout';
-import type { GridStep, GridTab } from '../model';
-import { PARAM_PAGE_ORDER, PARAM_PAGES } from '../params';
+import { BUTTONS, kitPadKey, stepKey, type GridButton } from '../layout';
+import type { GridTab } from '../model';
+import { C_MINOR, kitTab, noteTab, played, rest } from './fixtures';
 
-const played = (note: string, velocity = 5): GridStep => ({
-    chance: 1,
-    kind: 'played',
-    notes: [note],
-    ratchet: 1,
-    velocity,
-});
-const rest: GridStep = { kind: 'rest' };
-
-const noteTab: GridTab = {
-    flats: false,
-    ghosts: [],
-    id: '$grid-1',
-    lanes: 2,
-    mode: 'note',
-    stepsPerCycle: 8,
-    voices: [[played('c3'), rest, rest, played('e3', 2), rest, rest, rest]],
-};
-
-const kitTab: GridTab = {
-    flats: false,
-    ghosts: [],
-    id: '$grid-2',
-    lanes: 1,
-    mode: 'kit',
-    stepsPerCycle: 4,
-    voices: [
-        [played('bd'), rest, rest, rest],
-        [rest, played('sd')],
-    ],
-};
+const NOTES = noteTab([played('c3'), rest, rest, played('e3,g3', 2), rest]);
+const KIT = kitTab([
+    [played('bd'), rest, rest, rest],
+    [rest, played('sd')],
+]);
 
 /** A grid over a host that records what it asks for. */
-function harness(tabs = [noteTab, kitTab]) {
+function harness(tabs: GridTab[] = [NOTES, KIT]) {
     const gestures: GridGesture[] = [];
-    const selects: number[] = [];
-    let undos = 0;
     let selected = 0;
     const host: GridInputHost = {
         gesture: (g) => gestures.push(g),
         playingLoop: () => null,
         select: (index) => {
-            selects.push(index);
             selected = index;
         },
         selected: () => selected,
         tabs: () => tabs,
-        undo: () => undos++,
     };
     let now = 0;
     const input = new GridInput(host, () => now);
-    const layout = GRID_LAYOUT;
     const press = (x: number, y: number) => input.key(x, y, true);
     const release = (x: number, y: number) => input.key(x, y, false);
     const tap = (x: number, y: number) => {
         press(x, y);
         release(x, y);
     };
-    const col = (control: GridControl) => layout.controls.indexOf(control);
-    const pressControl = (control: GridControl) =>
-        press(col(control), layout.controlRow);
-    const releaseControl = (control: GridControl) =>
-        release(col(control), layout.controlRow);
-    const tapControl = (control: GridControl) => {
-        pressControl(control);
-        releaseControl(control);
-    };
+    const button = (name: GridButton, down: boolean) =>
+        input.key(...BUTTONS[name], down);
+    /** The note pad at column `col`, row `row` from the bottom. */
+    const pad = (col: number, row: number): [number, number] => [col, 7 - row];
     return {
-        col,
+        button,
         gestures,
-        /** Let `ms` pass. */
+        input,
+        pad,
+        press,
+        release,
+        selected: () => selected,
+        step: (i: number) => stepKey(i),
+        tap,
+        tapButton: (name: GridButton) => {
+            button(name, true);
+            button(name, false);
+        },
         wait: (ms: number) => {
             now += ms;
         },
-        input,
-        layout,
-        press,
-        pressControl,
-        release,
-        releaseControl,
-        selects,
-        tap,
-        tapControl,
-        undos: () => undos,
     };
 }
 
 describe('note mode', () => {
-    test('a step toggles on release', () => {
-        const { gestures, press, release } = harness();
-        press(2, 1);
-        expect(gestures).toEqual([]);
-        release(2, 1);
-        expect(gestures).toEqual([{ loop: 0, step: 18, type: 'toggle' }]);
+    test('a pad picks the note new steps take, and plays nothing', () => {
+        const grid = harness();
+        grid.tap(...grid.pad(4, 0));
+        expect(grid.gestures).toEqual([]);
+        expect(grid.input.ui().notes).toEqual([52]);
     });
 
-    test('holding a step and letting go leaves it as it was', () => {
-        const { gestures, press, release, wait } = harness();
-        press(2, 1);
-        wait(TAP_MS + 1);
-        release(2, 1);
-        expect(gestures).toEqual([]);
+    test('pads pressed together pick a chord, up to the lanes', () => {
+        const grid = harness();
+        grid.press(...grid.pad(0, 0));
+        grid.press(...grid.pad(4, 0));
+        grid.press(...grid.pad(2, 1));
+        expect(grid.input.ui().notes).toEqual([52, 55]);
+        grid.release(...grid.pad(0, 0));
+        grid.release(...grid.pad(4, 0));
+        grid.release(...grid.pad(2, 1));
+        grid.tap(...grid.pad(0, 0));
+        expect(grid.input.ui().notes).toEqual([48]);
     });
 
-    test('a step toggles the loop the lens shows', () => {
-        const { gestures, tap, tapControl } = harness();
-        tapControl('lens3');
-        tap(0, 0);
-        expect(gestures).toEqual([{ loop: 2, step: 0, type: 'toggle' }]);
-    });
-
-    test('a key with no step held picks the note new steps take', () => {
-        const { gestures, input, layout, tap } = harness();
-        // The lowest row holds the white keys up from C3.
-        tap(2, layout.noteStepRows + layout.keyRows - 1);
-        expect(gestures).toEqual([{ note: 'e3', type: 'key' }]);
-        expect(input.ui().note).toBe('e3');
-    });
-
-    test('a key pressed while a step is held adds its note to the step, and the step doesn’t toggle', () => {
-        const { gestures, layout, press, release, tap } = harness();
-        const bottom = layout.noteStepRows + layout.keyRows - 1;
-        press(0, 0);
-        tap(4, bottom);
-        release(0, 0);
-        expect(gestures).toEqual([
-            { loop: 0, notes: ['c3', 'g3'], steps: [0], type: 'notes' },
-        ]);
-    });
-    test('a key a held step already plays takes that note off it', () => {
-        const { gestures, layout, press, tap } = harness();
-        const bottom = layout.noteStepRows + layout.keyRows - 1;
-        press(0, 0);
-        tap(0, bottom);
-        expect(gestures).toEqual([
-            { loop: 0, notes: [], steps: [0], type: 'notes' },
-        ]);
-    });
-    test('a key pressed while an empty step is held plays that note there', () => {
-        const { gestures, layout, press, tap } = harness();
-        const bottom = layout.noteStepRows + layout.keyRows - 1;
-        press(1, 0);
-        tap(4, bottom);
-        expect(gestures).toEqual([
-            { loop: 0, notes: ['g3'], steps: [1], type: 'notes' },
-        ]);
-    });
-    test('a held step keeps only as many notes as the tab has lanes', () => {
-        const chord: GridTab = {
-            ...noteTab,
-            voices: [
-                [
-                    {
-                        chance: 1,
-                        kind: 'played',
-                        notes: ['c3', 'e3'],
-                        ratchet: 1,
-                        velocity: 5,
-                    },
-                ],
-            ],
-        };
-        const { gestures, layout, press, tap } = harness([chord]);
-        const bottom = layout.noteStepRows + layout.keyRows - 1;
-        press(0, 0);
-        tap(4, bottom);
-        expect(gestures.at(-1)).toEqual({
-            loop: 0,
-            notes: ['e3', 'g3'],
-            steps: [0],
-            type: 'notes',
-        });
-    });
-
-    test('the later step ties whichever step is let go first', () => {
-        const { gestures, press, release } = harness();
-        press(1, 0);
-        press(5, 0);
-        release(1, 0);
-        release(5, 0);
-        expect(gestures).toEqual([{ from: 1, to: 5, type: 'tie' }]);
-    });
-
-    test('keys pressed while two steps are held set the notes of both', () => {
-        const { gestures, layout, press, release, tap } = harness();
-        const bottom = layout.noteStepRows + layout.keyRows - 1;
-        press(1, 0);
-        press(5, 0);
-        tap(2, bottom);
-        release(5, 0);
-        release(1, 0);
-        expect(gestures).toEqual([
-            { loop: 0, notes: ['e3'], steps: [1, 5], type: 'notes' },
+    test('a tapped step takes the chosen notes, lowest first', () => {
+        const grid = harness();
+        grid.press(...grid.pad(4, 0));
+        grid.press(...grid.pad(0, 0));
+        grid.release(...grid.pad(4, 0));
+        grid.release(...grid.pad(0, 0));
+        grid.tap(...grid.step(1));
+        expect(grid.gestures).toEqual([
+            { loop: 0, notes: ['c3', 'e3'], steps: [1], type: 'notes' },
         ]);
     });
 
-    test('holding a step and tapping a later one ties them', () => {
-        const { gestures, press, release, tap } = harness();
-        press(0, 0);
-        tap(3, 0);
-        release(0, 0);
-        press(4, 0);
-        tap(2, 1);
-        release(4, 0);
-        expect(gestures).toEqual([
-            { from: 0, to: 3, type: 'tie' },
-            { from: 4, to: 18, type: 'tie' },
+    test('a tapped step that plays turns off, as does one with no notes chosen', () => {
+        const grid = harness();
+        grid.tap(...grid.step(0));
+        grid.tap(...grid.step(2));
+        expect(grid.gestures).toEqual([
+            { loop: 0, step: 0, type: 'toggle' },
+            { loop: 0, step: 2, type: 'toggle' },
         ]);
     });
 
-    test('holding edit and tapping a step sets the length', () => {
-        const { gestures, input, pressControl, releaseControl, tap } =
-            harness();
-        input.ui().view = 'params';
-        pressControl('edit');
-        tap(5, 1);
-        releaseControl('edit');
-        expect(gestures).toEqual([{ length: 22, type: 'length' }]);
-        expect(input.ui().view).toBe('edit');
-        tap(5, 1);
-        expect(gestures.at(-1)).toEqual({ loop: 0, step: 21, type: 'toggle' });
+    test('a step held past a tap changes nothing', () => {
+        const grid = harness();
+        grid.tap(...grid.pad(0, 0));
+        grid.press(...grid.step(1));
+        grid.wait(TAP_MS + 1);
+        grid.release(...grid.step(1));
+        expect(grid.gestures).toEqual([]);
     });
 
-    test('shift and a step make it loop two steps', () => {
-        const { gestures, pressControl, releaseControl, tap } = harness();
-        pressControl('shift');
-        tap(3, 0);
-        releaseControl('shift');
-        expect(gestures).toEqual([{ count: 2, step: 3, type: 'loops' }]);
+    test('a pad pressed while a step is held adds its note or takes it off', () => {
+        const grid = harness();
+        grid.press(...grid.step(3));
+        grid.tap(...grid.pad(4, 0));
+        grid.tap(...grid.pad(0, 0));
+        grid.release(...grid.step(3));
+        expect(grid.gestures).toEqual([
+            { loop: 0, notes: ['g3'], steps: [3], type: 'notes' },
+            // Two lanes: the newest notes stay.
+            { loop: 0, notes: ['c3', 'g3'], steps: [3], type: 'notes' },
+        ]);
     });
 
-    test('a step held while the tab changes is let go', () => {
-        const { gestures, press, release, tap, layout } = harness();
-        press(3, 0);
-        tap(1, layout.tabRow);
-        release(3, 0);
-        tap(0, layout.tabRow);
-        tap(5, 0);
-        expect(gestures).toEqual([{ loop: 0, step: 5, type: 'toggle' }]);
+    test('a later step pressed while one is held ties it through', () => {
+        const grid = harness();
+        grid.press(...grid.step(0));
+        grid.tap(...grid.step(2));
+        grid.press(...grid.step(4));
+        grid.release(...grid.step(0));
+        expect(grid.gestures).toEqual([
+            { from: 0, to: 2, type: 'tie' },
+            { from: 0, to: 4, type: 'tie' },
+        ]);
+    });
+
+    test('shift and a step set the length', () => {
+        const grid = harness();
+        grid.button('shift', true);
+        grid.tap(...grid.step(11));
+        expect(grid.gestures).toEqual([{ length: 12, type: 'length' }]);
+    });
+
+    test('the octave buttons move the pads, and shift by a note', () => {
+        const grid = harness();
+        grid.tapButton('octaveUp');
+        expect(grid.input.ui().low).toBe(60);
+        grid.button('shift', true);
+        grid.tapButton('octaveDown');
+        expect(grid.input.ui().low).toBe(59);
+    });
+
+    test('in key, pads are notes of the scale and steps take degrees', () => {
+        const grid = harness([
+            noteTab([rest, rest], { inKey: true, key: C_MINOR, lanes: 1 }),
+        ]);
+        expect(grid.input.ui().lowDegree).toBe(-7);
+        grid.tap(...grid.pad(2, 1));
+        expect(grid.input.ui().notes).toEqual([56]);
+        grid.tap(...grid.step(0));
+        expect(grid.gestures).toEqual([
+            { loop: 0, notes: ['-2'], steps: [0], type: 'notes' },
+        ]);
+        grid.tapButton('octaveUp');
+        expect(grid.input.ui().lowDegree).toBe(0);
     });
 });
 
 describe('kit mode', () => {
-    function kit() {
-        const h = harness();
-        h.tap(1, h.layout.tabRow);
-        return h;
-    }
+    const kit = () => harness([KIT]);
 
-    test('holding a step of a lane and letting go leaves it as it was', () => {
-        const { gestures, press, release, wait } = kit();
-        press(2, 1);
-        wait(TAP_MS + 1);
-        release(2, 1);
-        expect(gestures).toEqual([]);
-    });
-
-    test('a step of a lane toggles on release', () => {
-        const { gestures, tap } = kit();
-        tap(2, 1);
-        expect(gestures).toEqual([
+    test('a pad picks the lane, and a step press toggles its hit', () => {
+        const grid = kit();
+        grid.tap(...kitPadKey(1));
+        expect(grid.input.ui().lane).toBe(1);
+        grid.press(...grid.step(2));
+        expect(grid.gestures).toEqual([
             { lane: 1, loop: 0, step: 2, type: 'toggle' },
         ]);
     });
 
-    test('holding edit and tapping a step sets that lane’s length', () => {
-        const { gestures, pressControl, releaseControl, tap } = kit();
-        pressControl('edit');
-        tap(5, 1);
-        releaseControl('edit');
-        expect(gestures).toEqual([{ lane: 1, length: 6, type: 'length' }]);
+    test('a pad held and a step set that lane’s length', () => {
+        const grid = kit();
+        grid.press(...kitPadKey(0));
+        grid.tap(...grid.step(5));
+        expect(grid.gestures).toEqual([{ lane: 0, length: 6, type: 'length' }]);
     });
 
-    test('shift and a step make it loop two steps', () => {
-        const { gestures, pressControl, tap } = kit();
-        pressControl('shift');
-        tap(0, 0);
-        expect(gestures).toEqual([
-            { count: 2, lane: 0, step: 0, type: 'loops' },
+    test('the keys right of the kit pads do nothing', () => {
+        const grid = kit();
+        grid.tap(5, 7);
+        grid.press(...grid.step(0));
+        expect(grid.input.ui().lane).toBe(0);
+        expect(grid.gestures).toEqual([
+            { lane: 0, loop: 0, step: 0, type: 'toggle' },
         ]);
     });
 });
 
-describe('tabs', () => {
-    test('a press on the tab row selects that tab', () => {
-        const { input, layout, selects, tap } = harness();
-        input.ui().page = 1;
-        tap(1, layout.tabRow);
-        tap(5, layout.tabRow);
-        expect(selects).toEqual([1]);
-        // Each tab keeps its own view state.
-        expect(input.ui().page).toBe(0);
-        tap(0, layout.tabRow);
-        expect(input.ui().page).toBe(1);
+describe('the held screens', () => {
+    test('holding tabs shows them, and a tap there selects one', () => {
+        const grid = harness();
+        grid.button('tabs', true);
+        expect(grid.input.ui().screen).toBe('tabs');
+        grid.tap(1, 0);
+        grid.tap(5, 0);
+        grid.button('tabs', false);
+        expect(grid.selected()).toBe(1);
+        expect(grid.input.ui().screen).toBeNull();
+        expect(grid.gestures).toEqual([]);
     });
 
-    test('shift reaches the tabs past the first row', () => {
-        const tabs = Array.from({ length: 20 }, (_, k) => ({
-            ...noteTab,
-            id: `$grid-${k + 1}`,
-        }));
-        const { layout, pressControl, selects, tap } = harness(tabs);
-        pressControl('shift');
-        tap(3, layout.tabRow);
-        tap(5, layout.tabRow);
-        expect(selects).toEqual([19]);
-    });
-});
-
-describe('params', () => {
-    test('holding P and tapping a column picks the page', () => {
-        const { input, pressControl, releaseControl, tap } = harness();
-        pressControl('params');
-        tap(2, 0);
-        releaseControl('params');
-        expect(input.ui().view).toBe('params');
-        expect(input.ui().paramPage).toBe(PARAM_PAGE_ORDER[2]);
-    });
-
-    test('tapping a bar sets a step’s setting, and sets new steps’ velocity', () => {
-        const { gestures, layout, tap, tapControl } = harness();
-        tapControl('params');
-        tap(0, layout.barRows - 2);
-        expect(gestures).toEqual([
-            {
-                lane: undefined,
-                loop: 0,
-                param: 'velocity',
-                step: 0,
-                type: 'param',
-                value: PARAM_PAGES.velocity.values[1],
-            },
-            { type: 'velocity', velocity: PARAM_PAGES.velocity.values[1] },
+    test('holding scale picks the root, in key and the scale', () => {
+        const grid = harness();
+        grid.button('scale', true);
+        grid.tap(2, 0);
+        grid.tap(0, 1);
+        grid.tap(1, 1);
+        grid.tap(2, 2);
+        grid.tap(0, 4);
+        grid.button('scale', false);
+        expect(grid.gestures).toEqual([
+            { root: 2, type: 'key' },
+            { inKey: true, type: 'key' },
+            { inKey: false, type: 'key' },
+            { scale: 'dorian', type: 'key' },
         ]);
     });
 
-    test('tapping a step’s own bar takes its setting off', () => {
-        const { gestures, layout, tap, tapControl } = harness();
-        tapControl('params');
-        // Step 3 plays at velocity 2, the second bar.
-        tap(3, layout.barRows - 2);
-        expect(gestures[0]).toMatchObject({ step: 3, value: null });
-        expect(gestures[1]).toEqual({ type: 'velocity', velocity: 5 });
+    test('a kit has no scale screen', () => {
+        const grid = harness([KIT]);
+        grid.button('scale', true);
+        expect(grid.input.ui().screen).toBeNull();
     });
 
-    test('a rest, or a bar past the page’s values, sets nothing', () => {
-        const { gestures, input, layout, pressControl, releaseControl, tap } =
-            harness();
-        tap(1, 0);
-        gestures.length = 0;
-        pressControl('params');
-        tap(1, 0);
-        releaseControl('params');
-        expect(input.ui().paramPage).toBe('ratchet');
-        tap(1, layout.barRows - 1);
-        tap(0, 0);
-        expect(gestures).toEqual([]);
-    });
-
-    test('the loops page sets how many steps a step loops', () => {
-        const { gestures, layout, pressControl, releaseControl, tap } =
-            harness();
-        pressControl('params');
-        tap(PARAM_PAGE_ORDER.indexOf('loops'), 0);
-        releaseControl('params');
-        tap(0, layout.barRows - 3);
-        tap(0, layout.barRows - 1);
-        expect(gestures).toEqual([
-            { count: 3, lane: undefined, step: 0, type: 'loops' },
-            { count: 1, lane: undefined, step: 0, type: 'loops' },
-        ]);
-    });
-
-    test('a kit edits the lane last pressed', () => {
-        const h = harness();
-        h.tap(1, h.layout.tabRow);
-        h.press(1, 1);
-        h.tapControl('params');
-        h.release(1, 1);
-        h.gestures.length = 0;
-        h.tap(1, h.layout.barRows - 1);
-        expect(h.gestures[0]).toEqual({
-            lane: 1,
-            loop: 0,
-            param: 'velocity',
-            step: 1,
-            type: 'param',
-            value: PARAM_PAGES.velocity.values[0],
-        });
-    });
-});
-
-describe('controls', () => {
-    test('undo asks the host to undo', () => {
-        const { tapControl, undos } = harness();
-        tapControl('undo');
-        expect(undos()).toBe(1);
-    });
-
-    test('pages move within the steps, and octaves within the keyboard', () => {
-        const { input, tapControl } = harness();
-        tapControl('pagePrev');
-        expect(input.ui().page).toBe(0);
-        tapControl('pageNext');
-        tapControl('pageNext');
-        // Eight steps fit the first page of 64.
-        expect(input.ui().page).toBe(0);
-        tapControl('up');
-        expect(input.ui().low).toBe(60);
-        tapControl('down');
-        tapControl('down');
-        expect(input.ui().low).toBe(36);
-    });
-
-    test('a lens control picks a loop, and again follows the playing loop', () => {
-        const { input, tapControl } = harness();
-        tapControl('lens2');
-        expect(input.ui().lens).toBe(1);
-        tapControl('lens2');
-        expect(input.ui().lens).toBeNull();
-    });
-});
-
-describe('copy', () => {
-    test('holding copy, the first step tapped is copied onto the steps after it', () => {
-        const { gestures, input, pressControl, releaseControl, tap } =
-            harness();
-        pressControl('copy');
-        tap(1, 0);
-        expect(input.ui().held).toEqual(['1']);
-        tap(5, 0);
-        tap(6, 0);
-        releaseControl('copy');
-        expect(gestures).toEqual([
-            { from: 1, to: 5, type: 'paste' },
-            { from: 1, to: 6, type: 'paste' },
-        ]);
-        expect(input.ui().held).toEqual([]);
-        expect(input.ui().copying).toBe(false);
-    });
-
-    test('a kit step is copied onto any lane', () => {
-        const { gestures, layout, pressControl, tap } = harness();
-        tap(1, layout.tabRow);
-        pressControl('copy');
-        tap(2, 0);
-        tap(4, 1);
-        expect(gestures).toEqual([
-            { from: 2, fromLane: 0, lane: 1, to: 4, type: 'paste' },
-        ]);
-    });
-
-    test('copy and a page key copy the page onto that page, and show it', () => {
-        const { gestures, input, pressControl, tapControl } = harness();
-        pressControl('copy');
-        tapControl('pageNext');
-        expect(gestures).toEqual([
-            { count: 64, from: 0, to: 64, type: 'pastePage' },
-        ]);
-        expect(input.ui().page).toBe(1);
+    test('a screen lets go of the steps held', () => {
+        const grid = harness();
+        grid.press(...grid.step(0));
+        grid.button('tabs', true);
+        expect(grid.input.ui().held).toEqual([]);
     });
 });

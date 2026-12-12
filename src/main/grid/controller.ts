@@ -23,8 +23,6 @@ export interface GridControllerHost {
     session: GridSession;
     /** The playhead each `$cycle` of `ids` last played at; NaN for none. */
     positions(ids: string[]): number[];
-    /** Undo the editor's last change to `$grid` `id`'s steps. */
-    undo(id: string): void;
 }
 
 export class GridController {
@@ -50,10 +48,6 @@ export class GridController {
             },
             selected: () => this.selectedIndex(),
             tabs: () => this.tabs,
-            undo: () => {
-                const id = host.session.selected;
-                if (id !== null) host.undo(id);
-            },
         });
     }
 

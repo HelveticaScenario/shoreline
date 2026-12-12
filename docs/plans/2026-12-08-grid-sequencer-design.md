@@ -195,6 +195,7 @@ A `` $`…` `` literal becomes a JavaScript pattern object, which `const`s, patt
 $grid(steps?: string, options?: {
     mode?: 'note' | 'kit';   // default 'note'; changes only by evaluating
     lanes?: number;          // note mode: most notes sounding at once (1–64), default 1. Changes only by evaluating
+    scale?: string;          // note mode: the steps are degrees of this scale ('c(minor)'); the grid writes it (§5.4)
 }): Collection
 ```
 
@@ -204,12 +205,9 @@ The steps are written `<steps>*N`, N steps to a cycle (1–256), and play exactl
 - **Modes:** `mode` decides what the steps mean and how the grid's step editor looks (§5.2, §5.3). It changes the lane count, so, like `lanes`, it changes only by evaluating, never from the grid.
 - **Kit mode** plays the default kit, in this lane order:
 
-    | Lane   | 0         | 1     | 2          | 3        | 4    | 5        | 6       | 7        |
-    | ------ | --------- | ----- | ---------- | -------- | ---- | -------- | ------- | -------- |
-    | Symbol | `bd`      | `sd`  | `ch`       | `oh`     | `cp` | `rs`     | `lt`    | `ht`     |
-    | Hit    | bass drum | snare | closed hat | open hat | clap | rim shot | low tom | high tom |
+    `bd sd ch oh cp rs lt ht mt cr rd cb sh ma cl pc`: bass drum, snare, closed and open hat, clap, rim shot, low and high tom, then mid tom, crash, ride, cowbell, shaker, maracas, claves and percussion.
 
-    These match `$tr808` and `$tr909` voices. The kit is `DEFAULT_KIT` in `src/shared/grid/kit.ts`, so the factory, the session, the type declarations and `.kit()` with no arguments (Part B) share one list. It lands in PR 2, with `.kit()`. `lanes` is an error in kit mode, because the kit fixes the count at 8.
+    These match `$tr808` and `$tr909` voices. The kit is `DEFAULT_KIT` in `src/shared/grid/kit.ts`, so the factory, the session, the type declarations and `.kit()` with no arguments (Part B) share one list. It lands in PR 2, with `.kit()`. `lanes` is an error in kit mode, because the kit fixes the count at 16.
 
 - **Empty:** `$grid()` and ` $grid(`) `are valid and play nothing. Options with no steps yet take an empty string:` $grid(`, { mode: 'kit' }) `.
 - **Literals only:** `steps` is a string literal or a template with no interpolation, and `options` is an object literal of literals. At evaluation the factory compares the value with the source text at the argument's span and rejects anything else with an error on the argument, so the grid can always write back.
@@ -226,7 +224,7 @@ pub struct StepPatternPayload {
     pub source: String,
     pub all_spans: Vec<(usize, usize)>,
     pub steps_per_cycle: u32,
-    pub kit_size: Option<u32>, // Some(8) in kit mode
+    pub kit_size: Option<u32>, // Some(16) in kit mode
 }
 ```
 
@@ -307,74 +305,54 @@ After a run, every tab re-reads its steps from the patch: what the grid last wro
 
 ## 5. On the grid (monome 128, 16×8)
 
-The bottom two rows are the same on every view: controls on row 6 and tabs on row 7.
+The left half works like a Push's pads; the right half holds a few buttons, and, while a held button is down, a screen over the whole grid.
 
 ```
-rows 0–5  step editor (note: steps + keyboard; kit: lanes) or Params
-row 6:  [E][P][C] [◀][▶][−][+]  [l1][l2][l3][l4]  [⇧][↶][ ][ ][ ]
-        views copy  page  oct/lanes  loop lens     shift undo
-row 7:  [$grid-0][$grid-1][$grid-2] …                  tabs, one per $grid in call order
+x:      0 1 2 3 4 5 6 7 | 8           …  15
+rows 0–3  32 steps, 8 a row          |
+rows 4–7  pads (note: 8×4 keyboard;  | (8,6) +   (15,5) ⇧ shift
+          kit: 4×4 drum pads)        | (8,7) −   (15,6) S scale (hold)
+                                     |           (15,7) T tabs (hold)
 ```
 
-E is the step editor, whose look depends on the tab's `mode`, and P is Params.
+Pressing a pad never sounds: the `$grid` plays only its steps, and the pads light as their notes or hits play.
 
-### 5.1 Tabs (row 7)
+### 5.1 Steps (rows 0–3)
 
-One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. One tab is always selected while the patch has a `$grid`.
+- Steps 0–31, eight to a row; a sequence or kit lane is at most 32 steps.
+- Inside the length an empty step lights dimly (2); a dropped step past the end faintly (3) and comes back on lengthening; onsets 6–11 by velocity; ties 5; the playhead and a held step 15.
 
-- **Selecting:** tap a tab to control that `$grid`. The view switches to it at once. The held step, current note, current velocity, selected lane and recall memory are kept per tab.
-- **More than 16 `$grid`s:** hold ⇧ and the tab row shows tabs 17–32 (and so on).
-- **Editor:** the selected `$grid`'s call shows a "▦" badge in the gutter.
+### 5.2 Note mode
 
-| Tab state                             | Level         |
-| ------------------------------------- | ------------- |
-| Selected                              | 15            |
-| Not selected                          | 4             |
-| Not selected, on each of its triggers | flashes 4 → 9 |
-| No `$grid` at this position           | 0             |
+- **Pads (Push's 4ths layout):** each pad to the right is the next note, each row up a fourth. Chromatic, a pad is a semitone and a row five; the key's notes light 4, its root 7, the rest 1. In key, a pad is the next degree and a row climbs the degrees below a fourth (3 in a seven-note scale), so every pad is in the scale. + and − move the pads an octave (a scale's length in key); with ⇧ one note.
+- **Choosing notes:** a tap picks a pad's note for new steps; pads pressed together pick a chord, up to `lanes` (the newest kept).
+- **Tap a step:** a step that plays turns off; otherwise it takes the chosen notes, or, with none chosen, what it held before, else the note to its left. Only a tap toggles: a press over 300 ms, or one with another key pressed meanwhile, changes nothing.
+- **Hold a step:** its notes light on the pads; a pad adds its note or takes it off, as `[c3,e3]` up to `lanes`. Chromatic, notes that make a chord are written as one (`c3:M`), named by `nameNotes`.
+- **Hold a step + press a later step:** tie through it with `_`.
+- **⇧ + a step:** the sequence's length.
 
-### 5.2 Note mode step editor (Circuit / Push)
+### 5.3 Kit mode
 
-- **Layout:** rows 0–3 hold 64 steps, 16 per row; the steps inside the length light dimly (varibright 2) when they play nothing, so a length change shows. Rows 4–5 are a piano keyboard: two octaves side by side, each seven white keys on row 5 with its black keys on row 4, each over the white key to its right (Circuit / Launchpad), and a dark column between the octaves. `−`/`+` move it by an octave.
-- **Tap a step:** toggle it. Only a tap toggles: a press longer than 300 ms, or one with another key pressed while it was down, leaves the step as it was, so holding a step can show it or edit it. A new step gets the _current note_ at the _current velocity_.
-    - The current note is the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
-    - The current velocity is the last one set on the Params page, otherwise 5.
-- **Hold step(s) + key(s):** a key adds its note to the notes the first held step plays, and a key that step already plays takes its note off; taking the last off rests the step. Every held step takes the result. Several notes make `[c3,e3,g3]`, up to `lanes`; past that, a new note replaces the oldest. With `lanes: 1`, the default, a key swaps the note.
-- **Chords:** notes that make a chord are written as that chord, named by the engine's `name_notes` (N-API `nameNotes`), as the scope and piano roll name it: C, E and G write `c3:M`, E, G and C above write `c3:M^1`, C and G write `c3:5`. A chord step lights each of its tones on the keys.
-- **Hold step + tap a later step:** tie through it with `_`. The later step joins the held steps, and the tie is made when it is let go with no key pressed meanwhile, whichever step is let go first; a key pressed instead sets the notes of every held step. A tie from an empty step first gives it the current note.
-- **Hold [E] + tap the new last step:** set the sequence length, as kria's loop key does. Steps dropped from the end are remembered for the session: they light faintly past the end (varibright 3), and lengthening brings them back.
-- **Empty `$grid`:** shows 16 empty steps. The first press writes the whole page (`-` for the other steps), so the length is in the text.
-- **Lights:** onset brightness follows velocity (varibright 6–11). The keyboard lights the held step's notes.
+- **Pads:** the 16 hits of `DEFAULT_KIT` as a 4×4 at the bottom left, `bd` bottom left, lane = row·4 + column counting from the bottom. A pad lights 4 when its lane has hits, 11 when selected, 15 as its hit plays.
+- **Tap a pad:** select its lane; the steps show it. **Press a step:** toggle a hit there (no hold behaviour, so it acts on the press).
+- **Hold a pad + press a step:** that lane's length (each lane loops on its own, §3).
 
-- **Copy [C]:** hold C and tap a step to copy it, then tap each step that takes it, as written (notes, velocity, ratchet, chance, `<…>`). C + ▶ / ◀ copies the page shown onto the next or previous page and turns to it, lengthening the sequence to its last note.
-- **Layout:** every write lays the string out afresh, whatever layout it was typed in. One voice that fits a line stays on one line (`'<c3 - e3 ->*16'`). Anything longer, and any kit with more than one lane, goes a line per cycle (or per 16 steps, the largest even part of a longer cycle), each kit lane starting a line, steps in columns, in a template literal that opens and closes on lines of its own, `<` and `>*N` each on a line, indented under the call. A run that reads back the same steps in another layout keeps the tab's memory (turned-off notes, dropped steps).
+### 5.4 Scale (hold S, note mode)
 
-### 5.3 Kit mode step editor (TR / Launchpad drum sequencer)
+- Row 0: the twelve roots, C first. Row 1: In key, then Chromatic. Rows 2–: the scales (`GRID_SCALES`: major, minor, the modes, harmonic and melodic minor, the pentatonics, blues, whole tone).
+- **In key** writes `{ scale: 'c(minor)' }` into the `$grid`'s options, in `.scale(...)`'s syntax, and the steps are degrees of it (`0`, `4+`), wrapped in a `ScalePattern`. A new root or scale rewrites only the scale, so every step moves into the new key.
+- **Switching** between In key and Chromatic rewrites the steps to sound as they did: degrees become notes in the old key, and notes (a chord symbol's tones each) become degrees of the new key, raised with `+` outside the scale.
+- **Chromatic:** no scale in the patch; the key only chooses which pads light, kept per tab across runs.
 
-- **Layout:** rows 0–5 are six lanes of `DEFAULT_KIT`, 16 steps each, lane 0 (`bd`) at the top. `−`/`+` scroll through the eight lanes.
-- **Tap a step:** toggle a hit on that lane at the current velocity; holding a step changes nothing. Copy works as in note mode; a hit pasted onto another lane plays that lane's drum, and a page copy skips lanes shorter than the page, which keep looping. The lane you touched last is the _selected lane_, which Params pages edit.
-- **Hold [E] + tap a step on a lane:** set that lane's length (its own loop, §3). A lane's first hit gives it N steps. Hits a shortening drops light faintly past the lane's end and come back when it is lengthened.
-- **Lights:** each lane has its own cursor, since lane lengths differ. Hit brightness follows velocity. A lane flashes its leftmost cell when it triggers, so you can follow a lane scrolled out of view.
+### 5.5 Tabs (hold T)
 
-### 5.4 Other views
+A key for each `$grid` in call order from the top left, up to 127. Selected 15, others 4, flashing 9 as their sequence starts a step. Tap one to select it; the view switches to it at once, and each tab keeps its pads, notes and lane.
 
-- **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5, for the selected `$grid` (note mode) or the selected lane (kit mode). Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
-
-    | Page           | Bar rows (bottom → top)          | Default |
-    | -------------- | -------------------------------- | ------- |
-    | Velocity       | 1.25 · 2 · 2.75 · 3.5 · 4.25 · 5 | 5       |
-    | Ratchet        | 1 · 2 · 3 · 4                    | 1       |
-    | Probability    | 1/6 … 6/6                        | 6/6     |
-    | Per-loop count | 1–6 (`<…>` length)               | 1       |
-
-- **Loop lens [l1–l4]:** shows and edits one loop of `<…>` steps: what the lane plays on its first, second, third… time through. It follows the playing loop by default; tap a loop to pin it. ⇧ + a press on a plain step makes it per-loop. In kit mode each lane counts its own loops, so the lens follows the selected lane.
-
-### 5.5 Other sizes and devices
+### 5.6 Other sizes and devices
 
 - **16×16:** plays the 16×8 layout on its top half.
-- **Mono-bright grids** (40h, series, arduinome): not supported, and left out of the grids Settings lists, as arcs are.
-- **8×8:** not supported, and left out of the grids Settings lists.
-- **Rendering:** views produce cell _states_ (playing, onset, tail, held, dim, hint). Each device maps them to its palette: varibright levels, and later RGB on Launchpad and Push over MIDI through the same `GridSurface` interface.
+- **Mono-bright grids** (40h, series, arduinome) and **8×8:** not supported, and left out of the grids Settings lists, as arcs are.
+- **Rendering:** views produce cell _kinds_ (onset, tail, cursor, pad, padRoot, padSounding…), which `levelOf` maps to varibright levels.
 
 ## 6. Device layer (`src/main/grid/`)
 
@@ -383,12 +361,12 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 - **`surface.ts`:** the `GridSurface` interface (size, palette, control layout, keys in, states out).
 - **`session.ts`:** the tabs and the selected `$grid`, a step model per tab (note or kit), gestures → steps, the LED frame loop.
 - **Settings:** "Grid" shows the serialosc state and, with several grids connected, which one plays (stored as `gridDevice` in the app config). serialosc is a separate install from monome; Settings links to it.
-- **Undo:** the grid's ↶ asks the editor to undo (`GRID_UNDO`), so grid edits and typing share one undo history.
+- **Undo:** the editor's undo history holds every grid write, steps and scale as one step.
 - **IPC:**
     - `GRID_DEVICES` (main → renderer).
     - `GRID_SELECTED {moduleId}` (main → renderer: moves the badge).
-    - `GRID_STEPS {moduleId, text}` (main → renderer).
-    - `GRID_REVERTED {moduleId, text}` (renderer → main, after an editor undo).
+    - `GRID_STEPS {moduleId, {steps, scale}}` (main → renderer).
+    - `GRID_REVERTED {moduleId, {steps, scale}}` (renderer → main, after an editor undo).
 
     Main knows every `$grid` and its mode from the applied patch graph.
 
@@ -417,16 +395,15 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ## 8. Experimental
 
-`$grid` ships experimental: its options, step notation, standard kit and grid layout aren't settled, and scale mode is still to come. It's a module the DSL builds, so the flag goes on its docs entry in `src/shared/dsl/dslModuleDocs.ts`: `FunctionDoc` gains `experimental`, passed through to the `ReferenceEntry` field that the hover, completion and Docs panel already read. Changes to its API or sound after release are changelog kind `Breaking`, and it shows in `pnpm experimental:report`.
+`$grid` ships experimental: its options, step notation, standard kit and grid layout aren't settled. It's a module the DSL builds, so the flag goes on its docs entry in `src/shared/dsl/dslModuleDocs.ts`: `FunctionDoc` gains `experimental`, passed through to the `ReferenceEntry` field that the hover, completion and Docs panel already read. Changes to its API or sound after release are changelog kind `Breaking`, and it shows in `pnpm experimental:report`.
 
 ## 9. Phases
 
 1. **PR 1:** velocity `'` (Part A).
 2. **PR 2:** kit mode (Part B). `.k` and its types can follow as **PR 2b** if they turn out larger than the rest.
 3. **`$grid` core:** the `Steps` pattern source in both modes, the factory, `DEFAULT_KIT`, and the live write path driven from a test surface.
-4. **monome:** the serialosc driver, both step editors, the tab row, `$cycle` playhead live state.
-5. **Depth:** Params, loop lens.
+4. **monome:** the serialosc driver, the Push-style step editors, the held tab and scale screens, `$cycle` playhead live state.
 
-Later updates: scale mode (degrees and an in-key keyboard), "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
+Later updates: per-step velocity, ratchet and probability on the grid, "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
 
 Release note when phase 4 ships (kind `New`): "``$grid(`c2 - eb2 _`)`` (experimental): a step sequencer you play live from a monome grid, for notes or, with `{ mode: 'kit' }`, drums. Presses are heard at once and written into the patch, without re-running it."

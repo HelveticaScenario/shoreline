@@ -1,9 +1,8 @@
 /**
  * Note names as mini-notation writes them (`c3`, `eb`, `f#2`, `cs4`), as MIDI
- * note numbers the keyboard lays out. An octave left out is 4.
+ * note numbers the pads lay out. An octave left out is 4.
  */
 import {
-    isBlackKey as isBlackSemitone,
     pitchClass,
     tryParseSliderValue,
     voltsToNoteName,
@@ -32,9 +31,4 @@ export function noteName(midi: number, flats = false): string {
 /** Whether a steps string spells its accidentals with flats. */
 export function spellsFlats(source: string): boolean {
     return /(?<![a-z])[a-g]b(?=-?\d|[\s,\]>'*?:]|$)/i.test(source);
-}
-
-/** Whether MIDI note `midi` is a black key. */
-export function isBlackKey(midi: number): boolean {
-    return isBlackSemitone(midi - 60);
 }

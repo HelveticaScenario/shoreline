@@ -3,9 +3,14 @@
  * they play, drawn through the same views as a monome grid.
  */
 import { defaultUi } from '../../../shared/grid/input';
-import { GRID_LAYOUT, type GridControl } from '../../../shared/grid/layout';
+import {
+    BUTTONS,
+    GRID_COLS,
+    type GridButton,
+} from '../../../shared/grid/layout';
 import type { GridMode, GridStep, GridTab } from '../../../shared/grid/model';
 import type { GridUiState } from '../../../shared/grid/render';
+import { DEFAULT_KEY, type GridKey } from '../../../shared/grid/scales';
 
 export interface GridDiagramSpec {
     tabs: GridTab[];
@@ -18,159 +23,151 @@ export interface GridDiagramSpec {
     caption: string;
 }
 
-/** The letter each control shows in a diagram. */
-export const CONTROL_LABELS: Record<GridControl, string> = {
-    down: '−',
-    copy: 'C',
-    edit: 'E',
-    lens1: '1',
-    lens2: '2',
-    lens3: '3',
-    lens4: '4',
-    pageNext: '›',
-    pagePrev: '‹',
-    params: 'P',
+/** The letter each button shows in a diagram. */
+const BUTTON_LABELS: Record<GridButton, string> = {
+    octaveDown: '−',
+    octaveUp: '+',
+    scale: 'S',
     shift: '⇧',
-    undo: '↶',
-    up: '+',
+    tabs: 'T',
 };
 
-/**
- * A step written as the patch writes it, for the steps diagrams show: notes,
- * `-`, `_`, `<…>`, a velocity `'v`, a ratchet `*n` and a chance `?p`.
- */
+/** The label of each key, by index, where it has one. */
+export function buttonLabels(): Map<number, string> {
+    return new Map(
+        Object.entries(BUTTONS).map(([button, [x, y]]) => [
+            y * GRID_COLS + x,
+            BUTTON_LABELS[button as GridButton],
+        ]),
+    );
+}
+
+/** A step written as the patch writes it, for the steps diagrams show:
+ *  notes, `-`, `_` and a velocity `'v`. */
 function step(token: string): GridStep {
     if (token === '-') return { kind: 'rest' };
     if (token === '_') return { kind: 'tie' };
-    if (token.startsWith('<')) {
-        return { kind: 'loop', loops: token.slice(1, -1).split('|').map(step) };
-    }
-    const match = /^([^'*?]+)(?:'([\d.]+))?(?:\*(\d))?(?:\?([\d.]+))?$/.exec(
-        token,
-    );
-    if (!match) return { kind: 'other' };
-    const [, notes, velocity, ratchet, chance] = match;
+    const [notes, velocity] = token.split("'");
     return {
-        chance: chance === undefined ? 1 : Number(chance),
         kind: 'played',
         notes: notes.replace(/^\[|\]$/g, '').split(','),
-        ratchet: ratchet === undefined ? 1 : Number(ratchet),
         velocity: velocity === undefined ? 5 : Number(velocity),
     };
 }
 
-/** Steps separated by spaces; a `<…>` step separates its loops with `|`. */
+/** Steps separated by spaces. */
 const steps = (text: string): GridStep[] => text.trim().split(/\s+/).map(step);
 
 function tab(
     mode: GridMode,
     voices: (string | null)[],
-    stepsPerCycle = 16,
+    { inKey = false, key = DEFAULT_KEY } = {},
 ): GridTab {
     return {
-        flats: false,
-        id: `${mode}${voices.length}`,
-        lanes: 1,
-        mode,
-        stepsPerCycle,
+        flats: true,
         ghosts: [],
+        id: `${mode}${voices.length}`,
+        inKey,
+        key,
+        lanes: 3,
+        mode,
+        stepsPerCycle: 16,
         voices: voices.map((v) => (v === null ? null : steps(v))),
     };
 }
 
-const ui = (changes: Partial<GridUiState> = {}): GridUiState => ({
-    ...defaultUi(),
-    ...changes,
-});
+const C_MINOR: GridKey = {
+    intervals: [0, 2, 3, 5, 7, 8, 10],
+    octave: null,
+    root: 0,
+    scale: 'minor',
+};
 
-const MELODY = tab('note', [
-    "c3 - eb3 _ g3 - c3'2.75 bb2 c3 _ _ - <g3|f3> - eb3*2 -",
-]);
+const MELODY = tab(
+    'note',
+    ["c3 - eb3 _ g3 - c3'2.75 bb2 [c3,eb3,g3] _ _ - f3 - eb3 -"],
+    { key: C_MINOR },
+);
+
+const DEGREES = tab(
+    'note',
+    ["-7 - -5 _ -3 - -7'2.75 -8 [-7,-5,-3] _ _ - -4 - -5 -"],
+    {
+        inKey: true,
+        key: C_MINOR,
+    },
+);
 
 const DRUMS = tab('kit', [
     'bd - - - bd - - - bd - - - bd - bd -',
     "- - - - sd - - - - - - - sd - - sd'2",
-    'ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch?0.5',
+    'ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch ch',
     null,
     'cp - - - - - - - - - - - - - - - - - - - - - - -',
 ]);
 
 const BASS = tab('note', ['c2 _ _ - c2 _ eb2 -']);
 
-/** Rows and their labels on a 16×8 grid. */
-const NOTE_BANDS = [
-    { label: 'steps', row: 0 },
-    { label: 'keys', row: 4 },
-    { label: 'controls', row: 6 },
-    { label: 'tabs', row: 7 },
-];
+const ui = (of: GridTab, changes: Partial<GridUiState> = {}): GridUiState => ({
+    ...defaultUi(of),
+    ...changes,
+});
 
-const KIT_BANDS = [
-    { label: 'lanes', row: 0 },
-    { label: 'controls', row: 6 },
-    { label: 'tabs', row: 7 },
+const PAD_BANDS = [
+    { label: 'steps', row: 0 },
+    { label: 'pads', row: 4 },
 ];
 
 export const GRID_DIAGRAMS = {
-    controls: {
-        bands: [
-            { label: 'controls', row: 6 },
-            { label: 'tabs', row: 7 },
-        ],
-        caption:
-            'The bottom two rows. Controls, left to right: E edit, P params, C copy, ‹ › pages, − + octave or lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
-        positions: [0.3, 0.1, 0.4],
-        selected: 1,
-        tabs: [MELODY, DRUMS, BASS],
-        ui: ui({ low: 48 }),
-    },
     kit: {
-        bands: KIT_BANDS,
+        bands: PAD_BANDS,
         caption:
-            'Kit mode: a lane per drum, `bd` at the top, each with its own playhead. The clap lane is 24 steps long, so it loops against the others.',
+            'Kit mode, the snare selected: its steps on top, a pad for each of the 16 hits below, `bd` at the bottom left. The kick and hi-hat pads are lit, as they have hits; the playhead is the brightest step.',
         positions: [1.3, 1.3],
         selected: 1,
         tabs: [MELODY, DRUMS],
-        ui: ui(),
-    },
-    lens: {
-        bands: NOTE_BANDS,
-        caption:
-            'The loop lens on its second loop: the `<g3 f3>` step shows `f3`, and an edit there changes only what the second loop plays.',
-        positions: [1.2],
-        selected: 0,
-        tabs: [MELODY],
-        ui: ui({ lens: 1, low: 48 }),
+        ui: ui(DRUMS, { lane: 1 }),
     },
     notes: {
-        bands: NOTE_BANDS,
+        bands: PAD_BANDS,
         caption:
-            'Note mode on a 16×8 grid. Steps light by velocity, ties dimmer; the held step and the playhead are brightest. The keys light the notes of the held step, `eb3`.',
+            'Note mode, chromatic: each pad to the right a semitone up, each row up a fourth. Notes of C minor are lit, C brighter; the chord the third step holds is picked out on the pads.',
         positions: [0.3],
         selected: 0,
         tabs: [MELODY, DRUMS],
-        ui: ui({ held: ['2'], low: 48 }),
+        ui: ui(MELODY, { held: [8] }),
     },
-    params: {
+    inKey: {
+        bands: PAD_BANDS,
+        caption:
+            'In key, every pad is a note of C minor: each pad to the right the next note of the scale, each row a fourth up. The steps are degrees, so a new key moves them all.',
+        positions: [0.1],
+        selected: 0,
+        tabs: [DEGREES],
+        ui: ui(DEGREES, { notes: [48, 51, 55] }),
+    },
+    scale: {
         bands: [
-            { label: 'values', row: 0 },
-            { label: 'controls', row: 6 },
-            { label: 'tabs', row: 7 },
+            { label: 'roots', row: 0 },
+            { label: 'in key', row: 1 },
+            { label: 'scales', row: 2 },
         ],
         caption:
-            'Params on the velocity page: a bar per step, taller for louder. The seventh step is softer than the rest.',
-        positions: [0.3],
+            'Holding S: the twelve roots, In key and Chromatic, and the scales. This `$grid` is in C minor, in key.',
+        positions: [null],
         selected: 0,
-        tabs: [MELODY, DRUMS],
-        ui: ui({ low: 48, paramPage: 'velocity', view: 'params' }),
+        tabs: [DEGREES],
+        ui: ui(DEGREES, { screen: 'scale' }),
+    },
+    tabs: {
+        bands: [{ label: 'tabs', row: 0 }],
+        caption:
+            'Holding T: a key for each `$grid` in the patch, from the top left. The second of three is selected.',
+        positions: [0.3, 0.1, 0.4],
+        selected: 1,
+        tabs: [MELODY, DRUMS, BASS],
+        ui: ui(DRUMS, { screen: 'tabs' }),
     },
 } satisfies Record<string, GridDiagramSpec>;
 
 export type GridDiagramName = keyof typeof GRID_DIAGRAMS;
-
-/** The label of each control, by column. */
-export function controlLabels(): (string | null)[] {
-    return GRID_LAYOUT.controls.map((c) =>
-        c === null ? null : CONTROL_LABELS[c],
-    );
-}

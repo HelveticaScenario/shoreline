@@ -47,7 +47,7 @@ const DELAY: FunctionDoc = {
 
 const GRID: FunctionDoc = {
     declarations: [
-        "$grid(steps?: string, options?: { mode?: 'note'; lanes?: number }): CycleOutputs",
+        "$grid(steps?: string, options?: { mode?: 'note'; lanes?: number; scale?: string }): CycleOutputs",
         "$grid(steps: string, options: { mode: 'kit' }): KitOutputs<DefaultKit>",
     ],
     docs: {
@@ -76,7 +76,7 @@ const GRID: FunctionDoc = {
     experimental: true,
     params: {
         options:
-            "`mode`: `'note'` or `'kit'` (default `'note'`); `lanes`: how many notes can sound at once in note mode, 1 to 64 (default 1)",
+            "`mode`: `'note'` or `'kit'` (default `'note'`); `lanes`: how many notes can sound at once in note mode, 1 to 64 (default 1); `scale`: in note mode, a scale (`'c(minor)'`) whose degrees the steps are, as in `.scale(...)`, so changing it moves every step into the new scale",
         steps: 'The steps, as `<steps>*N`: a string the grid can write back',
     },
     returns: {

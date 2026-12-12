@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { isBlackKey, midiOf, noteName, spellsFlats } from '../pitch';
+import { midiOf, noteName, spellsFlats } from '../pitch';
 
 describe('midiOf', () => {
     test('reads a note with its octave, 4 when left out', () => {
@@ -60,16 +60,5 @@ describe('spellsFlats', () => {
         expect(spellsFlats('c#3 f#3')).toBe(false);
         expect(spellsFlats('bd sd')).toBe(false);
         expect(spellsFlats('b3')).toBe(false);
-    });
-});
-
-describe('isBlackKey', () => {
-    test('picks the five black keys of each octave', () => {
-        const black = Array.from({ length: 12 }, (_, k) => k).filter((k) =>
-            isBlackKey(60 + k),
-        );
-        expect(black).toEqual([1, 3, 6, 8, 10]);
-        expect(isBlackKey(-11)).toBe(true);
-        expect(isBlackKey(-12)).toBe(false);
     });
 });
