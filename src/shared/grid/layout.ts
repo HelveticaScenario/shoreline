@@ -118,6 +118,15 @@ export function rootKey(root: number): [number, number] {
     return white >= 0 ? [white, 1] : [BLACK_KEYS.indexOf(root), 0];
 }
 
+/** The scale screen: the octaves the root can take, lowest first, along the
+ *  top row right of the keyboard. */
+export const KEY_OCTAVES = [1, 2, 3, 4, 5, 6, 7, 8];
+
+/** The key of octave `octave` on the scale screen. */
+export function octaveKey(octave: number): [number, number] {
+    return [octave + 7, 0];
+}
+
 /** The scale screen: In key and Chromatic, right of the keyboard. */
 export const KEY_MODE_KEYS = {
     chromatic: [10, 1],

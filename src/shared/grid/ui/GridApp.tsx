@@ -9,7 +9,9 @@ import {
     BUTTONS,
     GRID_COLS,
     KEY_MODE_KEYS,
+    KEY_OCTAVES,
     MAX_TABS,
+    octaveKey,
     rootKey,
     SCALE_ROW,
     type GridButton,
@@ -172,9 +174,9 @@ function TabScreen({
     ));
 }
 
-/** The scale screen: the twelve roots as a keyboard, In key and
- *  Chromatic, and the scales, the tab's own lit. The keyboard lights the
- *  key's root brightest and its other notes over the rest. */
+/** The scale screen: the twelve roots as a keyboard, the root's octave, In
+ *  key and Chromatic, and the scales, the tab's own lit. The keyboard lights
+ *  the key's root brightest and its other notes over the rest. */
 function ScaleScreen({
     tab: { inKey, key },
     onGesture,
@@ -209,6 +211,14 @@ function ScaleScreen({
                     root === key.root,
                     { root, type: 'key' },
                     inScale(key, root) ? 'keyInScale' : 'option',
+                ),
+            )}
+            {KEY_OCTAVES.map((octave) =>
+                option(
+                    `octave${octave}`,
+                    ...octaveKey(octave),
+                    octave === (key.octave ?? 4),
+                    { octave, type: 'key' },
                 ),
             )}
             {option('inKey', ...KEY_MODE_KEYS.inKey, inKey, {

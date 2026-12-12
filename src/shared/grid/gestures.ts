@@ -14,6 +14,12 @@ export type GridGesture =
     | { type: 'tie'; from: number; to: number }
     /** The steps the sequence, or a kit lane, loops over. */
     | { type: 'length'; length: number; lane?: number }
-    /** Note mode: the key's root (a pitch class) and scale, and whether the
-     *  steps are degrees of it. */
-    | { type: 'key'; root?: number; scale?: string; inKey?: boolean };
+    /** Note mode: the key's root (a pitch class), the root's octave, the
+     *  scale, and whether the steps are degrees of it. */
+    | {
+          type: 'key';
+          root?: number;
+          octave?: number;
+          scale?: string;
+          inKey?: boolean;
+      };

@@ -156,7 +156,7 @@ export const GRID_DIAGRAMS = {
             { label: 'scales', row: 2 },
         ],
         caption:
-            'Holding S: the twelve roots as a keyboard, In key and Chromatic beside it, and the scales. This `$grid` is in C minor, in key.',
+            'Holding S: the twelve roots as a keyboard, the octave beside it, In key and Chromatic, and the scales. This `$grid` is in C minor, in key.',
         positions: [null],
         selected: 0,
         tabs: [DEGREES],

@@ -477,6 +477,19 @@ describe('the grid session’s key', () => {
         });
     });
 
+    test('an octave writes the root’s, and the degrees move with it', () => {
+        const { calls, pattern, session } = harness(
+            "a: $sine($grid('<0 2>*16', { scale: 'c(minor)' }))",
+        );
+        session.gesture({ octave: 3, type: 'key' });
+        session.gesture({ octave: 9, type: 'key' });
+        expect(calls.writes.map(([, write]) => write)).toEqual([
+            { scale: 'c3(minor)', steps: '<0 2>*16' },
+        ]);
+        expect(pattern()).toMatchObject({ scale: 'c3(minor)' });
+        expect(session.gridTabs[0].key.octave).toBe(3);
+    });
+
     test('a new key in key keeps the degrees, which move into it', () => {
         const { calls, pattern, session } = harness(
             "a: $sine($grid('<0 2>*16', { scale: 'c(minor)' }))",

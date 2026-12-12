@@ -4,6 +4,7 @@ import {
     BUTTONS,
     KEY_MODE_KEYS,
     kitPadKey,
+    octaveKey,
     rootKey,
     stepKey,
 } from '../../layout';
@@ -399,6 +400,22 @@ describe('the buttons and screens', () => {
             grid.at(...KEY_MODE_KEYS.chromatic),
         ]).toEqual(['option', 'optionOn']);
         expect([grid.at(0, 2), grid.at(1, 2)]).toEqual(['option', 'optionOn']);
+        // Octaves 1 to 8 right of the keyboard, 4 when the key gives none.
+        expect(Array.from({ length: 9 }, (_, i) => grid.at(7 + i, 0))).toEqual([
+            'off',
+            'option',
+            'option',
+            'option',
+            'optionOn',
+            'option',
+            'option',
+            'option',
+            'option',
+        ]);
+        expect([1, 2, 3].map((x) => levelOf({ kind: grid.at(x, 1) }))).toEqual([
+            12, 4, 12,
+        ]);
+        grid.tap(...octaveKey(2));
         grid.tap(...rootKey(3));
         grid.tap(...KEY_MODE_KEYS.inKey);
         grid.tap(...KEY_MODE_KEYS.chromatic);
@@ -409,6 +426,7 @@ describe('the buttons and screens', () => {
         expect(rootKey(3)).toEqual([2, 0]);
         expect(rootKey(11)).toEqual([6, 1]);
         expect(grid.gestures).toEqual([
+            { octave: 2, type: 'key' },
             { root: 3, type: 'key' },
             { inKey: true, type: 'key' },
             { inKey: false, type: 'key' },

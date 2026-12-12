@@ -15,7 +15,7 @@ import {
 } from '../dsl/miniNotation/steps';
 import { DEFAULT_KIT } from '../dsl/miniNotation/kit';
 import type { GridGesture } from '../../shared/grid/gestures';
-import { MAX_STEPS } from '../../shared/grid/layout';
+import { KEY_OCTAVES, MAX_STEPS } from '../../shared/grid/layout';
 import type { GridTab, GridWrite } from '../../shared/grid/model';
 import { noteName, spellsFlats } from '../../shared/grid/pitch';
 import {
@@ -157,7 +157,7 @@ export class GridSession {
 
     /**
      * Change a note-mode tab's key, and whether its steps are degrees of it.
-     * Degrees stay degrees, so a new key moves every step into it; steps
+     * Degrees stay degrees, so a new key or octave moves every step into it; steps
      * moving between notes and degrees are rewritten to sound as they did.
      * Chromatic steps keep their notes, so a new key only relights the pads.
      */
@@ -166,14 +166,16 @@ export class GridSession {
         {
             inKey = tab.inKey,
             root = tab.key.root,
+            octave = tab.key.octave,
             scale = tab.key.scale,
         }: {
             inKey?: boolean;
             root?: number;
+            octave?: number | null;
             scale?: string;
         },
     ): void {
-        const key = keyOf(keySpec({ ...tab.key, root, scale }));
+        const key = keyOf(keySpec({ ...tab.key, octave, root, scale }));
         if (!key) {
             return;
         }
@@ -461,6 +463,8 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
                     (Number.isInteger(gesture.root) &&
                         gesture.root >= 0 &&
                         gesture.root < 12)) &&
+                (gesture.octave === undefined ||
+                    KEY_OCTAVES.includes(gesture.octave)) &&
                 (gesture.scale === undefined ||
                     (GRID_SCALES as readonly string[]).includes(
                         gesture.scale,

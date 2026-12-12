@@ -340,7 +340,7 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 
 ### 5.4 Scale (hold S, note mode)
 
-- Rows 0–1: the twelve roots as a piano keyboard, the white keys C–B on row 1 (columns 0–6), the black keys above them (columns 1, 2, 4, 5, 6): the key's root full, its other notes medium, the rest dim. Beside it on row 1, columns 9 and 10: In key, then Chromatic. Rows 2–: the scales (`GRID_SCALES`: major, minor, the modes, harmonic and melodic minor, the pentatonics, blues, whole tone).
+- Rows 0–1: the twelve roots as a piano keyboard, the white keys C–B on row 1 (columns 0–6), the black keys above them (columns 1, 2, 4, 5, 6): the key's root full, its other notes bright, the rest dim. Right of it on row 0, columns 8–15: the root's octave, 1 to 8, written into the spec (`c3(major)`; 4 lit for a spec with none). On row 1, columns 9 and 10: In key, then Chromatic. Rows 2–: the scales (`GRID_SCALES`: major, minor, the modes, harmonic and melodic minor, the pentatonics, blues, whole tone).
 - **In key** writes `{ scale: 'c(minor)' }` into the `$grid`'s options, in `.scale(...)`'s syntax, and the steps are degrees of it (`0`, `4+`), wrapped in a `ScalePattern`. A new root or scale rewrites only the scale, so every step moves into the new key.
 - **Switching** between In key and Chromatic rewrites the steps to sound as they did: degrees become notes in the old key, and notes (a chord symbol's tones each) become degrees of the new key, raised with `+` outside the scale.
 - **Chromatic:** no scale in the patch; the key only chooses which pads light, kept per tab across runs.
