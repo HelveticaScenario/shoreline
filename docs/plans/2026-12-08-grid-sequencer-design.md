@@ -317,9 +317,10 @@ rows 4–7  pads (note: 8×4 keyboard;  | (8,6) +   (15,5) ⇧ shift
                                      |           (15,7) T tabs (hold)
                                      |           (15,4) X struct (hold)
                                      |           (15,3) × speed (hold)
+                                     |           (15,2) L live (toggle)
 ```
 
-Pressing a pad never sounds: the `$grid` plays only its steps, and the pads light as their notes or hits play.
+Pressing a pad sounds only while live is on (L toggles it): the pad's note, or its kit lane's hit, plays through the `$cycle` from press to release, over the steps. The grid sends `playLiveNote(id, key, kit, on)`, which reaches the module on the audio thread as a message, not a patch update. A note takes the lane already playing it, else a free lane, else one the steps play, else the oldest live note's; a kit hit plays its own lane. A pad lets go of the note it started, and turning live off or holding a screen lets go of every note.
 
 ### 5.1 Steps (rows 0–3)
 

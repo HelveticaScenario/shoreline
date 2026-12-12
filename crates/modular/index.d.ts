@@ -117,6 +117,12 @@ export declare class Synthesizer {
    */
   setModuleParam(moduleId: string, moduleType: string, ops: any): void
   /**
+   * Play a key of a grid live on the `$cycle` `module_id` of the patch
+   * that is playing: the MIDI note `key`, or on a kit the lane `key`, from
+   * when the key goes down (`on`) until it comes up.
+   */
+  playLiveNote(moduleId: string, key: number, kit: boolean, on: boolean): void
+  /**
    * The params of each of `module_ids` in the patch that is playing, or
    * that an update applying at once is about to play, with every edit
    * made since. Ids the patch has no module for are left out.

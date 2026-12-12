@@ -40,6 +40,7 @@ eight to a row, above four rows of pads. The right half holds a few buttons:
 | S   | hold for the scale screen, below                            |
 | X   | hold for the struct screen, below                           |
 | ×   | hold for the speed screen, below                            |
+| L   | turn live on or off, below                                  |
 | T   | hold for the tab screen, below                              |
 
 A step that plays a note lights bright, and the steps a tie holds it through
@@ -48,8 +49,12 @@ nothing, so you can see its length, up to 32 steps. Steps past the end, left the
 shortened it, go dark and play again when you lengthen it. The step playing
 now is the brightest.
 
-Pressing a pad never plays a sound: the `$grid` plays only its steps, and the
-pads light as their notes or hits play.
+Pressing a pad plays no sound until you turn live on with L: then each pad
+plays its note, or its drum, through the `$grid` for as long as you hold it,
+over whatever the steps play. A note takes a lane that is free, or else one
+the steps are playing, or else the lane of the oldest note you are still
+holding. The pads light as their notes or hits play, and live or not, a pad
+still picks notes and lanes as below.
 
 ## Note mode
 

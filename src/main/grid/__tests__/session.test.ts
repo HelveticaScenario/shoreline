@@ -56,6 +56,7 @@ function harness(patch: string) {
             calls.steps.push([id, write.steps]);
             calls.writes.push([id, write]);
         },
+        playLiveNote: () => {},
         setModuleParam: (id, type, ops) => {
             const params = playing.get(id);
             if (!params || engine.refuses) throw new Error(`refused ${id}`);
@@ -661,5 +662,29 @@ describe('a tie through the end of the loop', () => {
         session.gesture({ step: 2, type: 'toggle' });
         expect(heard()).toBe('<- - - ->*4');
         expect(pattern()).toMatchObject({ late: null });
+    });
+});
+
+describe('the grid session’s live notes', () => {
+    test('a live note goes to the engine, and one it refuses changes nothing', () => {
+        const sent: unknown[] = [];
+        let refuses = false;
+        const session = new GridSession({
+            moduleParams: () => ({}),
+            playLiveNote: (...note) => {
+                if (refuses) throw new Error('no such module');
+                sent.push(note);
+            },
+            sendSelected: () => {},
+            sendSteps: () => {},
+            setModuleParam: () => {},
+            updates: () => ({ applied: 0, cancelled: 0 }),
+        });
+        session.playLive({ id: 'grid-1', key: 60, kit: false, on: true });
+        refuses = true;
+        expect(() =>
+            session.playLive({ id: 'grid-1', key: 60, kit: false, on: false }),
+        ).not.toThrow();
+        expect(sent).toEqual([['grid-1', 60, false, true]]);
     });
 });

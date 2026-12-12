@@ -1,4 +1,4 @@
-import type { GridGesture } from '../../gestures';
+import type { GridGesture, LiveNote } from '../../gestures';
 import { BUTTONS, GRID_COLS, stepKey, type GridButton } from '../../layout';
 import type { GridTab } from '../../model';
 import { GridApp, type GridAppProps } from '../GridApp';
@@ -21,6 +21,7 @@ export function gridHarness(
     > = {},
 ) {
     const gestures: GridGesture[] = [];
+    const lives: LiveNote[] = [];
     let selected = initial;
     let now = 0;
     const root = createGridRoot(() => now);
@@ -29,6 +30,7 @@ export function gridHarness(
             <GridApp
                 flashing={flashing}
                 onGesture={(g) => gestures.push(g)}
+                onLive={(note) => lives.push(note)}
                 onSelect={(index) => {
                     selected = index;
                 }}
@@ -54,6 +56,7 @@ export function gridHarness(
         cell,
         gestures,
         levels: () => root.levels(),
+        lives,
         /** The note pad at column `col`, row `row` from the bottom. */
         pad: (col: number, row: number): [number, number] => [col, 7 - row],
         press,

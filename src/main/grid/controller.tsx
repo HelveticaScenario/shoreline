@@ -134,6 +134,7 @@ export class GridController {
             <GridApp
                 flashing={flashing}
                 onGesture={(gesture) => session.gesture(gesture)}
+                onLive={(note) => session.playLive(note)}
                 onSelect={(index) => {
                     const id = session.tabIds[index];
                     if (id !== undefined) session.select(id);

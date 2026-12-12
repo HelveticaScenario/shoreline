@@ -1236,6 +1236,21 @@ impl Synthesizer {
         Ok(())
     }
 
+    /// Play a key of a grid live on the `$cycle` `module_id` of the patch
+    /// that is playing: the MIDI note `key`, or on a kit the lane `key`, from
+    /// when the key goes down (`on`) until it comes up.
+    #[napi]
+    pub fn play_live_note(&self, module_id: String, key: u8, kit: bool, on: bool) -> Result<()> {
+        self.state.send_command(GraphCommand::ModuleMessage {
+            module_id,
+            message: modular_core::types::Message::LiveNote(modular_core::types::LiveNote {
+                key,
+                kit,
+                on,
+            }),
+        })
+    }
+
     /// The params of each of `module_ids` in the patch that is playing, or
     /// that an update applying at once is about to play, with every edit
     /// made since. Ids the patch has no module for are left out.

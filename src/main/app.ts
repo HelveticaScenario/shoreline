@@ -1168,6 +1168,8 @@ const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
 
 const gridSession = new GridSession({
     moduleParams: (ids) => synth.getModuleParams(ids),
+    playLiveNote: (moduleId, key, kit, on) =>
+        synth.playLiveNote(moduleId, key, kit, on),
     sendSelected: (moduleId) =>
         sendToRenderer(IPC_CHANNELS.GRID_SELECTED, moduleId),
     sendSteps: (moduleId, write) =>

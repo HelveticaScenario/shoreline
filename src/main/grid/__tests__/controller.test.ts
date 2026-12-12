@@ -45,6 +45,7 @@ function harness(patch: string) {
         moduleParams: () => ({}),
         sendSelected: () => {},
         sendSteps: (id, { steps: text }) => steps.push([id, text]),
+        playLiveNote: () => {},
         setModuleParam: () => {},
         updates: () => ({ applied: 0, cancelled: 0 }),
     });

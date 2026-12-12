@@ -33,3 +33,12 @@ export type GridGesture =
           scale?: string;
           inKey?: boolean;
       };
+
+/** A key played live on tab `id`: the MIDI note `key`, or on a kit the lane
+ *  `key`, sounding from its press (`on`) until its release. */
+export interface LiveNote {
+    id: string;
+    key: number;
+    kit: boolean;
+    on: boolean;
+}

@@ -16,7 +16,7 @@ import {
     type GridPattern,
 } from '../dsl/miniNotation/steps';
 import { DEFAULT_KIT } from '../dsl/miniNotation/kit';
-import type { GridGesture } from '../../shared/grid/gestures';
+import type { GridGesture, LiveNote } from '../../shared/grid/gestures';
 import { KEY_OCTAVES, MAX_STEPS } from '../../shared/grid/layout';
 import type { GridTab, GridWrite } from '../../shared/grid/model';
 import { noteName, spellsFlats } from '../../shared/grid/pitch';
@@ -50,6 +50,14 @@ export interface GridSessionHost {
      *  `$grid`'s call. */
     sendSteps(moduleId: string, write: GridWrite): void;
     sendSelected(moduleId: string | null): void;
+    /** Sound a key of the grid on the `$cycle` `moduleId`, from its press
+     *  until its release. */
+    playLiveNote(
+        moduleId: string,
+        key: number,
+        kit: boolean,
+        on: boolean,
+    ): void;
 }
 
 interface Tab {
@@ -128,6 +136,15 @@ export class GridSession {
         this.sync();
         if (this.tab(id)) {
             this.setSelected(id);
+        }
+    }
+
+    /** Start or stop a key played live on a tab. */
+    playLive({ id, key, kit, on }: LiveNote): void {
+        try {
+            this.host.playLiveNote(id, key, kit, on);
+        } catch (error) {
+            console.warn(`[grid] ${id}: ${(error as Error).message}`);
         }
     }
 

@@ -31,6 +31,7 @@ export interface GridDiagramSpec {
 
 /** The letter each button shows in a diagram. */
 const BUTTON_LABELS: Record<GridButton, string> = {
+    live: 'L',
     octaveDown: '−',
     octaveUp: '+',
     scale: 'S',

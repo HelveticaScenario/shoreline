@@ -2992,6 +2992,12 @@ impl AudioProcessor {
                         self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
                     }
                 }
+                GraphCommand::ModuleMessage { module_id, message } => {
+                    if let Some(module) = self.patch.sampleables.get(&module_id) {
+                        let _ = module.handle_message(&message);
+                    }
+                    self.try_push_garbage_item(GarbageItem::Id(module_id));
+                }
                 GraphCommand::Start => {
                     if self.link.is_active() {
                         // With Link: keep `stopped=true` and arm a pending start.

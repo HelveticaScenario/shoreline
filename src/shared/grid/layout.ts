@@ -22,11 +22,19 @@ const KIT_COLS = 4;
 
 /** A button, by what it does. */
 export type GridButton =
-    'octaveUp' | 'octaveDown' | 'shift' | 'scale' | 'struct' | 'speed' | 'tabs';
+    | 'octaveUp'
+    | 'octaveDown'
+    | 'shift'
+    | 'scale'
+    | 'struct'
+    | 'speed'
+    | 'live'
+    | 'tabs';
 
 /** Each button's key. Octave buttons sit beside the pads; the held buttons
  *  run up the bottom right corner. */
 export const BUTTONS: Record<GridButton, readonly [number, number]> = {
+    live: [15, 2],
     octaveDown: [8, 7],
     octaveUp: [8, 6],
     scale: [15, 6],

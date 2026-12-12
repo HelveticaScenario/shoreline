@@ -59,6 +59,9 @@ export interface TabViewProps {
     flashing: ReadonlySet<number>;
     shift: boolean;
     onGesture: (gesture: GridGesture) => void;
+    /** Sound pad `pad`'s note, or kit lane, from its press until its
+     *  release; absent while live is off. */
+    onLive?: (pad: string, key: number, down: boolean) => void;
 }
 
 export function TabView(props: TabViewProps) {
@@ -77,6 +80,7 @@ function KitView({
     flashing,
     shift,
     onGesture,
+    onLive,
 }: TabViewProps) {
     /** The lanes whose pads are down, in the order pressed. */
     const [heldLanes, setHeldLanes] = useState<number[]>([]);
@@ -95,6 +99,7 @@ function KitView({
         }
     };
     const pressPad = (pad: number, { down, tap }: KeyPress) => {
+        onLive?.(`${pad}`, pad, down);
         setHeldLanes((held) => [
             ...held.filter((l) => l !== pad),
             ...(down ? [pad] : []),
@@ -142,6 +147,7 @@ function NoteView({
     playing,
     shift,
     onGesture,
+    onLive,
 }: TabViewProps) {
     /** The step held down, whose notes the pads show and edit. */
     const [held, setHeld] = useState<number | null>(null);
@@ -183,7 +189,8 @@ function NoteView({
         }
     };
 
-    const pressPad = (midi: number, { down }: KeyPress) => {
+    const pressPad = (pad: string, midi: number, { down }: KeyPress) => {
+        onLive?.(pad, midi, down);
         if (!down) {
             heldNotes.current.delete(midi);
             return;
@@ -247,7 +254,9 @@ function NoteView({
                     <Key
                         key={`${col},${row}`}
                         lit={lit}
-                        onPress={(press) => pressPad(midi, press)}
+                        onPress={(press) =>
+                            pressPad(`${col},${row}`, midi, press)
+                        }
                         x={x}
                         y={y}
                     />

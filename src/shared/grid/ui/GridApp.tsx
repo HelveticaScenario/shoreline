@@ -3,9 +3,9 @@
  * while a screen's button is held, its screen over the grid: the last one
  * pressed of those held.
  */
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { GridGesture } from '../gestures';
+import type { GridGesture, LiveNote } from '../gestures';
 import { BUTTONS, type GridButton } from '../layout';
 import type { GridTab } from '../model';
 import { movedPads } from '../pads';
@@ -31,6 +31,8 @@ export interface GridAppProps {
     /** Tabs, and lanes of the selected tab, that started a step just now. */
     flashing: { tabs: ReadonlySet<number>; lanes: ReadonlySet<number> };
     onGesture: (gesture: GridGesture) => void;
+    /** A pad pressed or let go while live is on. */
+    onLive?: (note: LiveNote) => void;
     onSelect: (index: number) => void;
 }
 
@@ -41,12 +43,32 @@ export function GridApp({
     structPlaying = null,
     flashing,
     onGesture,
+    onLive,
     onSelect,
 }: GridAppProps) {
     /** The screens whose buttons are down, in the order pressed. */
     const [held, setHeld] = useState<Screen[]>([]);
     const screen = held.at(-1) ?? null;
     const [shift, setShift] = useState(false);
+    const [live, setLive] = useState(false);
+    /** The notes sounding live, by the pad that holds each. A pad lets go of
+     *  the note it started, whatever it plays by the time it is let go. */
+    const sounding = useRef(new Map<string, LiveNote>());
+    const sendLive = useRef(onLive);
+    useEffect(() => {
+        sendLive.current = onLive;
+    });
+    const stopAll = useCallback(() => {
+        for (const note of sounding.current.values()) {
+            sendLive.current?.({ ...note, on: false });
+        }
+        sounding.current.clear();
+    }, []);
+    useEffect(() => stopAll, [stopAll]);
+    // A screen hides the pads, so none can be let go while it shows.
+    useEffect(() => {
+        if (screen !== null) stopAll();
+    }, [screen, stopAll]);
     const [choices, setChoices] = useState<ReadonlyMap<string, TabChoices>>(
         new Map(),
     );
@@ -85,6 +107,20 @@ export function GridApp({
     );
 
     const isNote = tab?.mode === 'note';
+    const playLive =
+        live && tab
+            ? (pad: string, key: number, down: boolean) => {
+                  const started = sounding.current.get(pad);
+                  if (started) {
+                      sounding.current.delete(pad);
+                      onLive?.({ ...started, on: false });
+                  }
+                  if (!down) return;
+                  const note = { id: tab.id, key, kit: !isNote, on: true };
+                  sounding.current.set(pad, note);
+                  onLive?.(note);
+              }
+            : undefined;
     const shown =
         screen === 'tabs' ? (
             <TabScreen
@@ -111,6 +147,7 @@ export function GridApp({
                 flashing={flashing.lanes}
                 key={tab.id}
                 onGesture={onGesture}
+                onLive={playLive}
                 playing={playing[selected] ?? []}
                 shift={shift}
                 tab={tab}
@@ -135,6 +172,19 @@ export function GridApp({
                 isNote &&
                 button('struct', screen === 'struct', hold('struct'))}
             {buttons && button('speed', screen === 'speed', hold('speed'))}
+            {buttons && (
+                <Key
+                    key="live"
+                    lit={live ? 'buttonOn' : 'button'}
+                    onPress={({ down }) => {
+                        if (!down) return;
+                        if (live) stopAll();
+                        setLive(!live);
+                    }}
+                    x={BUTTONS.live[0]}
+                    y={BUTTONS.live[1]}
+                />
+            )}
             {buttons &&
                 isNote &&
                 screen === null &&
