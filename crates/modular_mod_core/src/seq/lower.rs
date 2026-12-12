@@ -365,11 +365,17 @@ fn lower_steps<V: Domain>(payload: StepPatternPayload) -> Lowered<V> {
         }];
         return Ok((modular_pattern::constructors::silence(), per_source));
     }
-    V::leaf(ParsedPatternPayload {
+    let (pattern, per_source) = V::leaf(ParsedPatternPayload {
         ast: payload.ast,
         source: payload.source,
         all_spans: payload.all_spans,
-    })
+    })?;
+    let pattern = match payload.late {
+        Some((_, 0)) => return Err("a `$grid`'s steps can't play late by a fraction over 0".into()),
+        Some((num, den)) => pattern.late(Fraction::new(num, den)),
+        None => pattern,
+    };
+    Ok((pattern, per_source))
 }
 
 /// Parse one mini-notation source into a pattern of `T` and its one metadata

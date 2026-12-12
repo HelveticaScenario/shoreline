@@ -638,6 +638,10 @@ pub struct StepPatternPayload {
     pub ast: MiniAST,
     pub source: String,
     pub all_spans: Vec<(usize, usize)>,
+    /// Cycles `ast` plays late, as `(numerator, denominator)`: steps whose
+    /// last note is tied into their start play from that note, this late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<(i64, i64)>,
 }
 
 /// Phantom discriminator matching the literal `"KitPattern"` string.

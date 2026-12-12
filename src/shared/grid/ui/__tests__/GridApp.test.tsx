@@ -134,6 +134,14 @@ describe('note mode', () => {
         ]);
     });
 
+    test('an earlier step pressed while one is held ties it through the end', () => {
+        const grid = gridHarness([NOTES]);
+        grid.press(...grid.step(3));
+        grid.tap(...grid.step(1));
+        grid.release(...grid.step(3));
+        expect(grid.gestures).toEqual([{ from: 3, to: 1, type: 'tie' }]);
+    });
+
     test('shift and a step set the length', () => {
         const grid = gridHarness([NOTES]);
         grid.button('shift', true);
@@ -289,6 +297,14 @@ describe('note pads', () => {
         });
         expect(grid.at(...grid.pad(0, 0))).toBe('padSounding');
         expect(grid.at(...grid.pad(3, 0))).toBe('padLit');
+    });
+
+    test('light the note held into the start from the loop before', () => {
+        const held = noteTab([tie, rest, played('e3'), played('c3', 3)]);
+        const grid = gridHarness([held], {
+            playing: [[{ loop: 1, step: 0 }]],
+        });
+        expect(grid.at(...grid.pad(0, 0))).toBe('padSounding');
     });
 
     test('in key, every pad is a note of the scale', () => {

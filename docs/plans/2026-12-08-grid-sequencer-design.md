@@ -332,7 +332,7 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 - **Choosing notes:** a tap picks a pad's note for new steps; pads pressed together pick a chord, up to `lanes` (the newest kept).
 - **Tap a step:** a step that plays turns off; otherwise it takes the chosen notes, or, with none chosen, what it held before, else the note to its left. Only a tap toggles: a release within 300 ms of the press, acted on at the release. A longer press, or a step held to tie or change its notes, changes nothing as it comes up.
 - **Hold a step:** its notes light on the pads; a pad adds its note or takes it off, as `[c3,e3]` up to `lanes`. Chromatic, notes that make a chord are written as one (`c3:M`), named by `nameNotes`.
-- **Hold a step + press a later step:** tie through it with `_`.
+- **Hold a step + press another step:** tie through it with `_`; an earlier step ties through the last step into the first, so the steps start with `_` (`<_ - e3 _>*4`). Mini-notation has no step before the first to hold, so such steps play from the held note with the steps after it rotated before it, `late` by the steps before that note (`StepPatternPayload.late`, `Pattern::late`); the source and its spans stay as written, and a `<…>` step moved past the loop's start plays from its next entry so each loop sounds as written. A leading `_` goes when the last step stops holding a note.
 - **⇧ + a step:** the sequence's length.
 
 ### 5.3 Kit mode

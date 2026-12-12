@@ -15,6 +15,7 @@ import { collectLeafSpans } from './collectLeafSpans';
 import { DEFAULT_KIT, resolveKitAst } from './kit';
 import { MiniParseError, parseMini } from './parser';
 import { readGridText, splitVoices } from '../../grid/stepLayout';
+import { leadingTiesAsRests, wrapLeadingTies } from './wrappedTie';
 
 export type GridMode = 'note' | 'kit';
 
@@ -47,6 +48,9 @@ export interface StepPattern {
     source: string;
     all_spans: Array<[number, number]>;
     argument_span?: SourceSpan;
+    /** Cycles `ast` plays late, as numerator and denominator: steps that
+     *  start with `_` play from the note held into them. */
+    late?: [number, number];
 }
 
 /** Wire shape of a kit-mode `$grid`: its steps, played in the default kit. */
@@ -115,10 +119,21 @@ export function gridPattern(
     };
     if (source.trim() !== '') {
         checkSteps(source, mode, scale === undefined ? 'notes' : 'degrees');
-        const ast = parseMini(source);
+        const { held, ties } = heldIntoStart(source, mode);
+        const ast = parseMini(held);
         steps.ast =
             mode === 'kit' ? resolveKitAst(ast, source, DEFAULT_KIT) : ast;
         steps.all_spans = collectLeafSpans(ast);
+        if (ties > 0) {
+            const text = readGridText(source);
+            const wrapped = wrapLeadingTies(
+                ast,
+                ties,
+                text?.stepsPerCycle ?? 1,
+            );
+            steps.ast = wrapped.ast;
+            steps.late = wrapped.late;
+        }
     }
     if (argumentSpan) {
         steps.argument_span = argumentSpan;
@@ -157,6 +172,20 @@ export function gridPattern(
     };
 }
 
+/** Note mode: `source` with the `_` steps it starts with written as rests,
+ *  which `wrapLeadingTies` holds the last note through, and how many. */
+function heldIntoStart(
+    source: string,
+    mode: GridMode,
+): { held: string; ties: number } {
+    const text = readGridText(source);
+    if (mode !== 'note' || !text) {
+        return { held: source, ties: 0 };
+    }
+    const { text: steps, ties } = leadingTiesAsRests(text.steps);
+    return { held: text.head + steps + text.tail, ties };
+}
+
 /** What a note-mode step plays: notes, degrees of a scale, or a struct's
  *  `x`. */
 type StepAtoms = 'notes' | 'degrees' | 'struct';
@@ -191,7 +220,11 @@ function checkSteps(source: string, mode: GridMode, atoms: StepAtoms): void {
     }
     const offset = text.head.length;
     try {
-        new StepCheck(text.steps, mode, atoms).steps(parseMini(text.steps));
+        const steps =
+            mode === 'note' && atoms !== 'struct'
+                ? leadingTiesAsRests(text.steps).text
+                : text.steps;
+        new StepCheck(text.steps, mode, atoms).steps(parseMini(steps));
     } catch (error) {
         if (error instanceof MiniParseError && error.start !== undefined) {
             throw new MiniParseError(

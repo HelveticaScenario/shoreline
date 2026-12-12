@@ -107,6 +107,7 @@ export class NoteSteps {
             this.set(i, withLoopEntry(token, loop, this.rest));
             if (!isPlayed(this.voice[i])) {
                 this.clearTies(i + 1);
+                this.clearUnheldStart();
             }
             return;
         }
@@ -177,22 +178,29 @@ export class NoteSteps {
         }
     }
 
-    /** Hold step `from` through step `to` with ties. */
+    /** Hold step `from` through step `to` with ties; through the last step
+     *  into the first when `to` is before `from`. */
     tie(
         from: number,
         to: number,
         note: string | null = null,
         velocity = FULL_VELOCITY,
     ): void {
-        if (to <= from) {
+        if (to === from) {
             return;
         }
         if (!isPlayed(this.voice[from] ?? this.rest)) {
             this.toggle(from, note, velocity);
         }
-        this.reach(to);
-        for (let i = from + 1; i <= to; i++) {
+        this.reach(Math.max(from, to));
+        const wraps = to < from;
+        for (let i = from + 1; i < (wraps ? this.length : to + 1); i++) {
             this.set(i, '_');
+        }
+        if (wraps) {
+            for (let i = 0; i <= to; i++) {
+                this.set(i, '_');
+            }
         }
         this.clearTies(to + 1);
     }
@@ -205,6 +213,7 @@ export class NoteSteps {
         if (length > from && !isHeld(this.voice[from - 1])) {
             this.clearTies(from);
         }
+        this.clearUnheldStart();
     }
 
     /** Extend the steps through step `i`, or to a cycle for an empty string. */
@@ -220,6 +229,18 @@ export class NoteSteps {
 
     private set(i: number, text: string): void {
         this.voice[i] = text;
+    }
+
+    /** Turn the ties the steps start with into rests unless the last step
+     *  holds a note into them. */
+    private clearUnheldStart(): void {
+        let k = this.length - 1;
+        while (k > 0 && this.voice[k] === '_') {
+            k--;
+        }
+        if (k === 0 || !isPlayed(this.voice[k] ?? this.rest)) {
+            this.clearTies(0);
+        }
     }
 
     /** Turn the ties from step `i` on into rests. */

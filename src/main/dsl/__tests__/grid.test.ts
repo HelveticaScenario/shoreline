@@ -237,6 +237,23 @@ describe('$grid', () => {
         });
     });
 
+    test('steps that start with `_` hold the last note into the start', () => {
+        const patch = execPatch("a: $sine($grid('<_ e3 - c3>*4'))");
+        const [cycle] = findModules(patch, '$cycle');
+        const steps = cycle.params.pattern as {
+            ast: { Fast: [{ SlowCat: [unknown, number | null][] }] };
+            late: [number, number];
+            source: string;
+        };
+        expect(steps.source).toBe('<_ e3 - c3>*4');
+        expect(steps.late).toEqual([3, 4]);
+        expect(steps.ast.Fast[0].SlowCat.map(([, weight]) => weight)).toEqual([
+            2,
+            null,
+            null,
+        ]);
+    });
+
     test('a $grid with a struct samples its steps at each x', () => {
         const patch = execPatch(
             "a: $sine($grid('<0 2 4+>*8', { scale: 'c(minor)', struct: '<x - x x>*4' }))",
@@ -297,6 +314,7 @@ describe('$grid', () => {
         ],
         ["$grid('<c3>*16', { struct: '<c3 x>*4' })", "isn't a struct step"],
         ["$grid('<c3>*16', { struct: 'x x' })", "as in '<x - x x>*16'"],
+        ["$grid('<_ e3 c3 ->*4')", 'the last step plays nothing'],
         [
             "const s = '<x>*4'\na: $sine($grid('<c3>*16', { struct: s }))",
             'write struct as a string',

@@ -198,3 +198,23 @@ fn a_struct_samples_the_steps_at_its_onsets_and_checks_their_lanes() {
     assert!(param.steps_overflow_err(1).is_some());
     assert_eq!(param.steps_overflow_err(2), None);
 }
+
+#[test]
+fn steps_played_late_hold_their_last_note_into_the_start() {
+    let mut wire = steps_wire("<c3@2 e3 ~>*4");
+    wire["late"] = json!([3, 4]);
+    let source: SeqPatternSource = serde_json::from_value(wire).expect("wire json parses");
+    let param = SeqPatternParam::from_source(source).expect("steps lower");
+    let quarter = |n| Fraction::new(n, 4);
+    let c3 = plain("c3");
+    let c3_volts = haps(&c3, 1)[0].2;
+    let played: Vec<_> = haps(&param, 1);
+    assert_eq!(
+        played,
+        vec![
+            (quarter(0), quarter(1), c3_volts, false),
+            (quarter(1), quarter(2), haps(&plain("e3"), 1)[0].2, true),
+            (quarter(3), quarter(4), c3_volts, true),
+        ]
+    );
+}

@@ -165,6 +165,7 @@ describe('the grid session', () => {
             ['pattern', 'ast'],
             ['pattern', 'source'],
             ['pattern', 'all_spans'],
+            ['pattern', 'late'],
         ]);
         // What the grid wrote runs as a patch too.
         execPatch(
@@ -646,5 +647,19 @@ describe('the grid session’s struct and speed', () => {
         });
         expect(pattern()).toMatchObject({ __kind: 'StepPattern' });
         expect(session.writeOf('$grid-1')?.struct).toBeNull();
+    });
+});
+
+describe('a tie through the end of the loop', () => {
+    test('plays the last note held into the start, and writes it', () => {
+        const { heard, pattern, session } = harness(
+            "a: $sine($grid('<c3 - e3 ->*4'))",
+        );
+        session.gesture({ from: 2, to: 0, type: 'tie' });
+        expect(heard()).toBe('<_ - e3 _>*4');
+        expect(pattern()).toMatchObject({ late: [2, 4] });
+        session.gesture({ step: 2, type: 'toggle' });
+        expect(heard()).toBe('<- - - ->*4');
+        expect(pattern()).toMatchObject({ late: null });
     });
 });

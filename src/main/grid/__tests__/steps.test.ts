@@ -105,6 +105,22 @@ describe('note steps', () => {
         expect(inner(steps)).toBe('- - - - e3');
     });
 
+    test('a tie to an earlier step holds the note through the last step into the first', () => {
+        const steps = notes('c3 - - e3 - -', 16);
+        steps.tie(3, 1);
+        expect(checked(steps, 'note')).toBe('_ _ - e3 _ _');
+        steps.tie(3, 0);
+        expect(inner(steps)).toBe('_ - - e3 _ _');
+        steps.toggle(3, null);
+        expect(inner(steps)).toBe('- - - - - -');
+    });
+
+    test('a tie held into the start goes when the last step stops holding it', () => {
+        const steps = notes('_ c3 e3 _', 16);
+        steps.setLength(5);
+        expect(checked(steps, 'note')).toBe('- c3 e3 _ -');
+    });
+
     test('shortening remembers the steps it drops', () => {
         const steps = notes('c3 d3 e3 f3', 16);
         steps.setLength(2);

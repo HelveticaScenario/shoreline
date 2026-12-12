@@ -364,10 +364,10 @@ function stepOps(pattern: GridPattern): ParamOp[] {
         steps = steps.pattern;
         at.push('pattern');
     }
-    return (['ast', 'source', 'all_spans'] as const).map((key) => ({
+    return (['ast', 'source', 'all_spans', 'late'] as const).map((key) => ({
         op: 'set',
         path: [...at, key],
-        value: steps[key],
+        value: steps[key] ?? null,
     }));
 }
 

@@ -12,8 +12,8 @@
  *
  * Note mode: pads pressed together pick the notes new steps take. A step
  * toggles on a tap, writing those notes; held, it shows its notes on the pads,
- * where a press adds or takes one, and a later step pressed meanwhile ties it
- * through. Shift and a step sets the sequence's length.
+ * where a press adds or takes one, and another step pressed meanwhile ties it
+ * through to that one, past the last step into the first for an earlier one. Shift and a step sets the sequence's length.
  */
 import { useRef, useState } from 'react';
 
@@ -162,7 +162,7 @@ function NoteView({
             } else if (held === null) {
                 setHeld(step);
                 heldActed.current = false;
-            } else if (step > held) {
+            } else if (step !== held) {
                 onGesture({ from: held, to: step, type: 'tie' });
                 heldActed.current = true;
             }
@@ -321,15 +321,20 @@ function stepNotes(tab: GridTab, step: number, loop: number): number[] | null {
         : null;
 }
 
-/** The MIDI notes sounding at `at`, following a tie back to its note. */
+/** The MIDI notes sounding at `at`, following a tie back to its note,
+ *  into the loop before from the first step. */
 function soundingNotes(tab: GridTab, at: Playing | undefined): number[] {
     if (!at) return [];
     const voice = tab.voices[0] ?? [];
-    let k = at.step;
-    let step = voice[k] && stepInLoop(voice[k], at.loop);
-    while (step?.kind === 'tie' && k > 0) {
+    let { loop, step: k } = at;
+    let step = voice[k] && stepInLoop(voice[k], loop);
+    for (let back = 0; step?.kind === 'tie' && back < voice.length; back++) {
+        if (k === 0) {
+            k = voice.length;
+            loop--;
+        }
         k--;
-        step = voice[k] && stepInLoop(voice[k], at.loop);
+        step = voice[k] && stepInLoop(voice[k], Math.max(loop, 0));
     }
     return step?.kind === 'played'
         ? step.notes.flatMap((note) => noteMidi(tab, note) ?? [])

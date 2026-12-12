@@ -313,6 +313,33 @@ impl<T: Clone + Send + Sync + 'static> Pattern<T> {
         })
     }
 
+    /// The pattern shifted `offset` cycles later in time.
+    pub fn late(&self, offset: Fraction) -> Pattern<T> {
+        if offset.is_zero() {
+            return self.clone();
+        }
+        let pat = self.clone();
+        let steps = self.steps().cloned();
+        let shifted = Pattern::new_into(move |state, bump, out| {
+            let span = state.span.with_time(|t| t - &offset);
+            let mut scratch: BumpVec<'_, ArenaHap<'_, T>> = BumpVec::new_in(bump);
+            pat.query_into(&State::new(span), bump, &mut scratch);
+            out.reserve(scratch.len());
+            for hap in scratch {
+                out.push(crate::ArenaHap {
+                    whole: hap.whole.as_ref().map(|w| w.with_time(|t| t + &offset)),
+                    part: hap.part.with_time(|t| t + &offset),
+                    value: hap.value,
+                    context: hap.context,
+                });
+            }
+        });
+        match steps {
+            Some(steps) => shifted.with_steps(steps),
+            None => shifted,
+        }
+    }
+
     /// Internal constant-factor slow (no pattern overhead).
     pub(crate) fn _slow(&self, factor: Fraction) -> Pattern<T> {
         if factor.is_zero() {
@@ -365,6 +392,7 @@ fn gcd(a: &Fraction, b: &Fraction) -> Fraction {
 mod tests {
     use super::*;
     use crate::constructors::pure;
+    use crate::timespan::TimeSpan;
 
     #[test]
     fn test_stack() {
@@ -382,6 +410,28 @@ mod tests {
         let pat: Pattern<i32> = stack(vec![]);
         let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
         assert!(haps.is_empty());
+    }
+
+    #[test]
+    fn late_shifts_every_hap_and_keeps_a_whole_across_the_cycle() {
+        let quarter = Fraction::new(1, 4);
+        let pat = fastcat(vec![pure(0), pure(1)]).late(quarter.clone());
+        let haps = pat.query_arc(Fraction::from_integer(0), Fraction::from_integer(1));
+        let spans: Vec<_> = haps
+            .iter()
+            .map(|h| (h.value, h.whole.clone().unwrap(), h.part.clone()))
+            .collect();
+        assert_eq!(spans.len(), 3);
+        assert!(spans.contains(&(
+            1,
+            TimeSpan::new(Fraction::new(-1, 4), quarter.clone()),
+            TimeSpan::new(Fraction::from_integer(0), quarter.clone()),
+        )));
+        assert!(spans.contains(&(
+            0,
+            TimeSpan::new(quarter.clone(), Fraction::new(3, 4)),
+            TimeSpan::new(quarter, Fraction::new(3, 4)),
+        )));
     }
 
     #[test]
