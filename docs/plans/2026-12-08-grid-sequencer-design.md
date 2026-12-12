@@ -333,9 +333,10 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 
 ### 5.3 Kit mode
 
-- **Pads:** the 16 hits of `DEFAULT_KIT` as a 4×4 at the bottom left, `bd` bottom left, lane = row·4 + column counting from the bottom. A pad lights 4 when its lane has hits, 11 when selected, 15 as its hit plays.
-- **Tap a pad:** select its lane; the steps show it. **Press a step:** toggle a hit there (no hold behaviour, so it acts on the press).
-- **Hold a pad + press a step:** that lane's length (each lane loops on its own, §3).
+- **Pads:** the 16 hits of `DEFAULT_KIT` as a 4×4 at the bottom left, `bd` bottom left, lane = row·4 + column counting from the bottom.
+- **Tap a pad:** select its lane; the steps show it. **Tap a step:** toggle a hit there. Like every key that can be held, a step or pad acts only on a tap: a press over 300 ms, or one with another key down at any point, changes nothing on release.
+- **Hold a pad:** the steps show its lane. **+ press a step:** that lane's length (each lane loops on its own, §3).
+- **Pad lights:** an empty lane 3, a lane with hits 6, the selected 11, sounding 15: brighter than the note pads, as every drum pad is a lane to play.
 
 ### 5.4 Scale (hold S, note mode)
 

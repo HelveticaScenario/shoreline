@@ -67,6 +67,14 @@ describe('note mode', () => {
         ]);
     });
 
+    test('a step pressed while another key is down is no tap', () => {
+        const grid = gridHarness([NOTES]);
+        grid.tap(...grid.pad(0, 0));
+        grid.press(...grid.pad(4, 0));
+        grid.tap(...grid.step(1));
+        expect(grid.gestures).toEqual([]);
+    });
+
     test('a step held past a tap changes nothing', () => {
         const grid = gridHarness([NOTES]);
         grid.tap(...grid.pad(0, 0));
@@ -105,6 +113,7 @@ describe('note mode', () => {
         const grid = gridHarness([NOTES]);
         grid.button('shift', true);
         grid.tap(...grid.step(11));
+        grid.button('shift', false);
         expect(grid.gestures).toEqual([{ length: 12, type: 'length' }]);
     });
 
@@ -140,27 +149,51 @@ describe('note mode', () => {
 });
 
 describe('kit mode', () => {
-    test('a pad picks the lane, and a step press toggles its hit', () => {
+    test('a tapped pad picks the lane, and a tapped step toggles its hit', () => {
         const grid = gridHarness([KIT]);
         grid.tap(...kitPadKey(1));
         expect(grid.at(...kitPadKey(1))).toBe('padSelected');
-        grid.press(...grid.step(2));
+        grid.tap(...grid.step(2));
         expect(grid.gestures).toEqual([
             { lane: 1, loop: 0, step: 2, type: 'toggle' },
         ]);
     });
 
-    test('a pad held and a step set that lane’s length', () => {
+    test('a step held past a tap changes nothing', () => {
         const grid = gridHarness([KIT]);
-        grid.press(...kitPadKey(0));
+        grid.press(...grid.step(2));
+        expect(grid.gestures).toEqual([]);
+        grid.wait(TAP_MS + 1);
+        grid.release(...grid.step(2));
+        expect(grid.gestures).toEqual([]);
+    });
+
+    test('a pad held shows its lane, and a step pressed meanwhile sets its length', () => {
+        const grid = gridHarness([KIT]);
+        grid.press(...kitPadKey(2));
+        expect(grid.at(...grid.step(1))).toBe('onset');
+        expect(grid.at(...kitPadKey(2))).toBe('padSelected');
         grid.tap(...grid.step(5));
-        expect(grid.gestures).toEqual([{ lane: 0, length: 6, type: 'length' }]);
+        grid.wait(TAP_MS + 1);
+        grid.release(...kitPadKey(2));
+        expect(grid.gestures).toEqual([{ lane: 2, length: 6, type: 'length' }]);
+        // Held past a tap, the pad leaves the lane chosen as it was.
+        expect(grid.at(...kitPadKey(0))).toBe('padSelected');
+        expect(grid.at(...grid.step(0))).toBe('onset');
+    });
+
+    test('shift and a step set the chosen lane’s length, and toggle nothing', () => {
+        const grid = gridHarness([KIT]);
+        grid.button('shift', true);
+        grid.tap(...grid.step(3));
+        grid.button('shift', false);
+        expect(grid.gestures).toEqual([{ lane: 0, length: 4, type: 'length' }]);
     });
 
     test('the keys right of the kit pads do nothing', () => {
         const grid = gridHarness([KIT]);
         grid.tap(5, 7);
-        grid.press(...grid.step(0));
+        grid.tap(...grid.step(0));
         expect(grid.gestures).toEqual([
             { lane: 0, loop: 0, step: 0, type: 'toggle' },
         ]);
@@ -266,10 +299,10 @@ describe('kit pads', () => {
             flashing: { lanes: new Set([2]), tabs: new Set() },
         });
         expect([0, 1, 2, 3].map((lane) => grid.at(...kitPadKey(lane)))).toEqual(
-            ['padSelected', 'pad', 'padSounding', 'pad'],
+            ['padSelected', 'drumPad', 'padSounding', 'drumPad'],
         );
         grid.tap(...kitPadKey(1));
-        expect(grid.at(...kitPadKey(0))).toBe('padLit');
+        expect(grid.at(...kitPadKey(0))).toBe('drumPadHits');
     });
 });
 

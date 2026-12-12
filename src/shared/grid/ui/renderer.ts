@@ -24,8 +24,7 @@ import { levelOf, type CellKind, type GridCell } from './cells';
 /** A key going down or up. */
 export interface KeyPress {
     down: boolean;
-    /** On the way up: the key was down briefly, and no other key went down
-     *  meanwhile. */
+    /** On the way up: the key was down briefly, and alone. */
     tap: boolean;
 }
 
@@ -159,7 +158,7 @@ const reconciler = Reconciler({
 interface Down {
     key: KeyInstance;
     at: number;
-    /** Another key went down while this one was down. */
+    /** Another key was down while this one was. */
     used: boolean;
 }
 
@@ -253,7 +252,7 @@ export function createGridRoot(now: () => number = Date.now): GridRoot {
                 downs.delete(index);
                 return;
             }
-            downs.set(index, { at: now(), key, used: false });
+            downs.set(index, { at: now(), key, used: downs.size > 0 });
             dispatch(key, { down: true, tap: false });
         },
         levels() {

@@ -3,8 +3,9 @@
  * its pads below. Pressing a pad plays nothing: the `$grid` sounds as its
  * steps play, and its pads light as they sound.
  *
- * Kit mode: a pad picks the lane the steps edit, and a step press turns its
- * hit on or off; holding a pad and pressing a step sets that lane's length.
+ * Kit mode: a tapped pad picks the lane the steps edit, and a tapped step
+ * turns its hit on or off; holding a pad shows its lane, and a step pressed
+ * meanwhile sets that lane's length.
  *
  * Note mode: pads pressed together pick the notes new steps take. A step
  * toggles on a tap, writing those notes; held, it shows its notes on the pads,
@@ -76,23 +77,22 @@ function KitView({
 }: TabViewProps) {
     /** The lanes whose pads are down, in the order pressed. */
     const [heldLanes, setHeldLanes] = useState<number[]>([]);
-    const { lane } = choices;
-    const pressStep = (step: number, { down }: KeyPress) => {
-        if (!down) return;
-        const held = heldLanes.at(-1);
-        if (held !== undefined || shift) {
-            onGesture({ lane: held ?? lane, length: step + 1, type: 'length' });
-        } else {
+    /** The lane the steps show and edit: the pad held, else the chosen. */
+    const lane = heldLanes.at(-1) ?? choices.lane;
+    const pressStep = (step: number, { down, tap }: KeyPress) => {
+        if (down && (heldLanes.length > 0 || shift)) {
+            onGesture({ lane, length: step + 1, type: 'length' });
+        } else if (tap) {
             const loop = playing[lane]?.loop ?? 0;
             onGesture({ lane, loop, step, type: 'toggle' });
         }
     };
-    const pressPad = (pad: number, { down }: KeyPress) => {
+    const pressPad = (pad: number, { down, tap }: KeyPress) => {
         setHeldLanes((held) => [
             ...held.filter((l) => l !== pad),
             ...(down ? [pad] : []),
         ]);
-        if (down) choose({ lane: pad });
+        if (tap) choose({ lane: pad });
     };
     return (
         <>
@@ -109,8 +109,8 @@ function KitView({
                     : pad === lane
                       ? 'padSelected'
                       : voice?.some(isOnset)
-                        ? 'padLit'
-                        : 'pad';
+                        ? 'drumPadHits'
+                        : 'drumPad';
                 return (
                     <Key
                         key={pad}

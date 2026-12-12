@@ -12,10 +12,14 @@ export type CellKind =
     /** The step playing now. */
     | 'cursor'
     | 'held'
-    /** A note outside the key, or a kit pad whose lane plays nothing. */
+    /** A note outside the key. */
     | 'pad'
-    /** A note in the key, or a kit pad whose lane plays. */
+    /** A note in the key. */
     | 'padLit'
+    /** A kit pad whose lane plays nothing. */
+    | 'drumPad'
+    /** A kit pad whose lane plays. */
+    | 'drumPadHits'
     | 'padRoot'
     /** The notes new steps take, or the kit lane selected. */
     | 'padSelected'
@@ -50,6 +54,7 @@ export function levelOf(cell: GridCell): number {
         case 'empty':
             return 2;
         case 'ghost':
+        case 'drumPad':
             return 3;
         case 'padLit':
         case 'button':
@@ -58,6 +63,8 @@ export function levelOf(cell: GridCell): number {
             return 4;
         case 'tail':
             return 5;
+        case 'drumPadHits':
+            return 6;
         case 'onset':
             return 6 + Math.round(cell.velocity ?? 5);
         case 'padRoot':
