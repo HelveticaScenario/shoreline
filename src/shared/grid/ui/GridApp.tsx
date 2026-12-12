@@ -16,7 +16,7 @@ import {
 } from '../layout';
 import type { GridTab } from '../model';
 import { movedPads } from '../pads';
-import { GRID_SCALES } from '../scales';
+import { GRID_SCALES, inScale } from '../scales';
 import type { CellKind } from './cells';
 import { Key, type KeyPress } from './renderer';
 import {
@@ -173,7 +173,8 @@ function TabScreen({
 }
 
 /** The scale screen: the twelve roots as a keyboard, In key and
- *  Chromatic, and the scales, the tab's own lit. */
+ *  Chromatic, and the scales, the tab's own lit. The keyboard lights the
+ *  key's root brightest and its other notes over the rest. */
 function ScaleScreen({
     tab: { inKey, key },
     onGesture,
@@ -207,7 +208,7 @@ function ScaleScreen({
                     ...rootKey(root),
                     root === key.root,
                     { root, type: 'key' },
-                    rootKey(root)[1] === 0 ? 'blackKey' : 'option',
+                    inScale(key, root) ? 'keyInScale' : 'option',
                 ),
             )}
             {option('inKey', ...KEY_MODE_KEYS.inKey, inKey, {

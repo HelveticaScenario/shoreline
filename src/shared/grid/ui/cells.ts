@@ -31,8 +31,9 @@ export type CellKind =
     | 'buttonOn'
     /** A choice on the scale screen, and the one chosen. */
     | 'option'
-    /** A black key of the scale screen's keyboard, not chosen. */
-    | 'blackKey'
+    /** A note of the chosen scale on the scale screen's keyboard, not its
+     *  root. */
+    | 'keyInScale'
     | 'optionOn'
     | 'tab'
     | 'tabSelected'
@@ -54,7 +55,6 @@ export function levelOf(cell: GridCell): number {
             return 1;
         // Dim, but clear of off: the steps a lane loops over show its length.
         case 'empty':
-        case 'blackKey':
             return 2;
         case 'ghost':
         case 'drumPad':
@@ -72,6 +72,8 @@ export function levelOf(cell: GridCell): number {
             return 6 + Math.round(cell.velocity ?? 5);
         case 'padRoot':
             return 7;
+        case 'keyInScale':
+            return 8;
         case 'flash':
             return 9;
         case 'padSelected':

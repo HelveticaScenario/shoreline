@@ -375,19 +375,25 @@ describe('the buttons and screens', () => {
     test('holding scale shows the roots as a keyboard, and picks the root, in key and the scale', () => {
         const grid = gridHarness([noteTab([], { key: C_MINOR })]);
         grid.button('scale', true);
-        // White keys C to B on the second row, black keys above.
+        // White keys C to B on the second row, black keys above; C minor's
+        // notes lit over the rest, C brightest.
         expect([0, 1, 2, 3, 4, 5, 6].map((x) => grid.at(x, 1))).toEqual([
             'optionOn',
-            ...Array<string>(6).fill('option'),
+            'keyInScale',
+            'option',
+            'keyInScale',
+            'keyInScale',
+            'option',
+            'option',
         ]);
         expect([0, 1, 2, 3, 4, 5, 6].map((x) => grid.at(x, 0))).toEqual([
             'off',
-            'blackKey',
-            'blackKey',
+            'option',
+            'keyInScale',
             'off',
-            'blackKey',
-            'blackKey',
-            'blackKey',
+            'option',
+            'keyInScale',
+            'keyInScale',
         ]);
         expect([
             grid.at(...KEY_MODE_KEYS.inKey),
