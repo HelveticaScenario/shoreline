@@ -231,13 +231,7 @@ describe('Shoreline errors', () => {
         [
             'an await outside a function',
             'await 1',
-            [
-                [
-                    'SL1004',
-                    'await',
-                    '`await` only works inside an async function.',
-                ],
-            ],
+            [['SL1004', 'await', 'Shoreline does not support `await`.']],
         ],
         [
             'an export',

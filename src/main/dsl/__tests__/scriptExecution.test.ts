@@ -214,14 +214,23 @@ describe('script execution environment', () => {
     });
 
     test('scheduling APIs are not exposed to patch scripts', () => {
-        for (const call of [
-            'setTimeout(() => {}, 0)',
-            'setInterval(() => {}, 0)',
-            'queueMicrotask(() => {})',
-            'performance.now()',
-            'process.exit(0)',
-        ]) {
+        expect(() =>
+            execPatch("(Array as any)['from' + 'Async']([1])"),
+        ).toThrow(/is not a function/);
+        for (const call of ['performance.now()', 'process.exit(0)']) {
             expect(() => execPatch(call)).toThrow(/is not defined/);
+        }
+        for (const name of ['setTimeout', 'setInterval', 'queueMicrotask']) {
+            expect(() => execPatch(`${name}(() => {})`)).toThrow(
+                /Shoreline does not support/,
+            );
+            // Read by a name the editor cannot see, it is still not there.
+            const [head, tail] = [name.slice(0, 3), name.slice(3)];
+            expect(() =>
+                execPatch(
+                    `(globalThis as any)['${head}' + '${tail}'](() => {})`,
+                ),
+            ).toThrow(/is not a function/);
         }
     });
 });

@@ -31,6 +31,7 @@ import {
 } from './hoistAnalysis';
 import type { ParseResult } from './parser';
 import {
+    deferredError,
     exportError,
     functionOnlyError,
     generatedNameError,
@@ -361,6 +362,7 @@ function checkNodes(
             importError(node, parent) ||
             (parent === program && exportError(node, source)) ||
             (misplaced && !inFunction() ? misplaced : null) ||
+            deferredError(node, program, source) ||
             namedValueError(node, source);
         if (error) {
             report('PATCH_SYNTAX', error, error.message);

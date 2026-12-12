@@ -1084,6 +1084,9 @@ ${jsCode}
             sandbox,
             { filename: 'dsl-pipe-installer.js' },
         );
+        // A patch runs once, start to finish, so the sandbox's Array has no
+        // `fromAsync`, which returns a promise.
+        vm.runInContext('delete Array.fromAsync;', sandbox);
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
         assertControlsPlaced(runTable.controls, [
             ...controls.sliders,

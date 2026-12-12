@@ -147,9 +147,9 @@ describe('a lowered patch runs with the values it means', () => {
             [1, 2],
         ],
         [
-            'an async arrow',
-            'const f = async () => (a := await 1)\nlog(typeof f().then)',
-            ['function'],
+            'a generator arrow',
+            'const g = function* () { yield (a := 1) }\nlog([...g()][0])',
+            [1],
         ],
         ['a typed arrow', 'log(((n: number): number => (a := n))(2))', [2]],
         [
