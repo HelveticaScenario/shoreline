@@ -141,6 +141,9 @@ export class GridSession {
         const before = tab.steps.text;
         const tails = tailsOf(tab.steps).map((tail) => [...tail]);
         applyGesture(tab, gesture);
+        // A gesture can change what the grid draws and leave the text as it
+        // was, as a length given to an empty kit lane does.
+        drawn.delete(tab.steps);
         const text = tab.steps.text;
         if (text === before) {
             return;
@@ -469,7 +472,7 @@ function accepts(tab: Tab, gesture: GridGesture): boolean {
 }
 
 /** Each step model's tab, while its steps are unchanged: frames read the
- *  tabs many times a second. */
+ *  tabs many times a second. A gesture clears its tab's. */
 const drawn = new WeakMap<
     NoteSteps | KitSteps,
     { text: string; tab: GridTab }

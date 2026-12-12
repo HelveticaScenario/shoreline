@@ -417,6 +417,7 @@ describe('the grid session’s chords and ghosts', () => {
         const { heard, session } = harness(
             "const d = $grid('<bd - bd ->*16', { mode: 'kit' })",
         );
+        expect(session.gridTabs[0].voices[1]).toBeNull();
         session.gesture({ lane: 1, length: 3, type: 'length' });
         expect(session.gridTabs[0].voices[1]).toHaveLength(3);
         session.gesture({ lane: 1, step: 0, type: 'toggle' });
