@@ -695,6 +695,9 @@ struct SeqState {
     live_notes: u64,
     /// The shortest gate, in samples, at the rate `update` last ran at.
     hold: u32,
+    /// The velocity a note starting now plays at, as `update` last read it:
+    /// a live note starts between updates, where a patched input reads 0.
+    velocity: f32,
 }
 
 impl Default for SeqState {
@@ -710,6 +713,7 @@ impl Default for SeqState {
             glides: GlideTracker::default(),
             live_notes: 0,
             hold: min_gate_samples(48_000.0),
+            velocity: GATE_HIGH_VOLTAGE,
         }
     }
 }
@@ -764,6 +768,7 @@ impl Seq {
         let velocity = self.params.velocity.value_or(GATE_HIGH_VOLTAGE);
         let hold = min_gate_samples(sample_rate);
         self.state.hold = hold;
+        self.state.velocity = velocity;
         let num_lanes = self.lane_count();
 
         let (offset, length) = self.params.ribbon; // length > 0 (validated)
@@ -1189,7 +1194,7 @@ impl Seq {
         } else {
             (note.key as f32 - 60.0) / 12.0
         };
-        let velocity = self.params.velocity.value_or(GATE_HIGH_VOLTAGE);
+        let velocity = self.state.velocity;
         self.state.live_notes += 1;
         lane.live = Some(LiveVoice::start(
             note.key,

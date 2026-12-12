@@ -152,6 +152,11 @@ fn a_live_note_sounds_over_the_pattern_until_let_go() {
     };
     assert_eq!((cv, trig), (1.0, true), "the note starts with a trigger");
     assert_eq!(after(&patch, 1, 40)[0], (1.0, true, false));
+    assert_eq!(
+        seq_val(&patch, "velocity", 0),
+        5.0,
+        "it plays at the groove's velocity"
+    );
     live(&patch, 72, false);
     assert_eq!(after(&patch, 1, 1)[0].0, -1.0, "the pattern plays again");
 }
