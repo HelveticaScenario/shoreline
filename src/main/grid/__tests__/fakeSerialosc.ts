@@ -3,14 +3,7 @@
  * serialosc, another as the grid, which keeps the levels it was last sent.
  */
 import dgram from 'node:dgram';
-import {
-    decodeOsc,
-    encodeOsc,
-    oscInt,
-    oscString,
-    type OscArg,
-    type OscMessage,
-} from '../osc';
+import { decodeOsc, encodeOsc, type OscMessage, type OscValue } from '../osc';
 
 export interface FakeSerialoscOptions {
     id?: string;
@@ -49,9 +42,8 @@ function bound(socket: dgram.Socket): Promise<number> {
     );
 }
 
-const num = (arg: OscArg | undefined) =>
-    arg && arg.type !== 's' ? arg.value : 0;
-const str = (arg: OscArg | undefined) => (arg?.type === 's' ? arg.value : '');
+const num = (arg: OscValue | undefined) => (typeof arg === 'number' ? arg : 0);
+const str = (arg: OscValue | undefined) => (typeof arg === 'string' ? arg : '');
 
 export async function startFakeSerialosc(
     options: FakeSerialoscOptions = {},
@@ -78,13 +70,9 @@ export async function startFakeSerialosc(
         from: dgram.Socket,
         to: number,
         address: string,
-        args: OscArg[],
+        args: OscValue[],
     ) => from.send(encodeOsc(address, args), to, HOST);
-    const deviceArgs = () => [
-        oscString(id),
-        oscString(type),
-        oscInt(devicePort),
-    ];
+    const deviceArgs = () => [id, type, devicePort];
 
     serialosc.on('message', (buf) => {
         const message = decodeOsc(buf);
@@ -111,8 +99,8 @@ export async function startFakeSerialosc(
         else if (address === '/sys/prefix') prefix = str(args[0]);
         else if (address === '/sys/info') {
             const to = num(args[1]);
-            send(device, to, '/sys/id', [oscString(id)]);
-            send(device, to, '/sys/size', [oscInt(cols), oscInt(rows)]);
+            send(device, to, '/sys/id', [id]);
+            send(device, to, '/sys/size', [cols, rows]);
         } else if (address === `${prefix}/grid/led/level/all`) {
             levels.fill(num(args[0]));
         } else if (address === `${prefix}/grid/led/level/map`) {
@@ -141,11 +129,7 @@ export async function startFakeSerialosc(
         serialoscMessages,
         levels: () => levels.slice(),
         press: (x, y, down) =>
-            send(device, appPort, `${prefix}/grid/key`, [
-                oscInt(x),
-                oscInt(y),
-                oscInt(down ? 1 : 0),
-            ]),
+            send(device, appPort, `${prefix}/grid/key`, [x, y, down ? 1 : 0]),
         plug: () => {
             plugged = true;
             notify('/serialosc/add');

@@ -54,10 +54,7 @@ describe('SerialOsc', () => {
             '/sys/prefix',
             '/sys/info',
         ]);
-        expect(fake.deviceMessages[2].args[0]).toEqual({
-            type: 's',
-            value: '/shoreline',
-        });
+        expect(fake.deviceMessages[2].args[0]).toBe('/shoreline');
         const surface = client.surfaceFor('m1000123');
         expect([surface?.cols, surface?.rows]).toEqual([16, 8]);
     });
@@ -182,7 +179,7 @@ describe('SerialOsc', () => {
         await settle();
         const maps = levelMaps(fake.deviceMessages);
         expect(maps.length).toBe(3);
-        expect(maps[2].args.slice(0, 2).map((a) => a.value)).toEqual([8, 0]);
+        expect(maps[2].args.slice(0, 2)).toEqual([8, 0]);
         expect(fake.levels()).toEqual(levels);
 
         fake.unplug();

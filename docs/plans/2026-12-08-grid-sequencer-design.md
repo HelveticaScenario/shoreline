@@ -352,14 +352,15 @@ A key for each `$grid` in call order from the top left, up to 127. Selected 15, 
 
 - **16×16:** plays the 16×8 layout on its top half.
 - **Mono-bright grids** (40h, series, arduinome) and **8×8:** not supported, and left out of the grids Settings lists, as arcs are.
-- **Rendering:** views produce cell _kinds_ (onset, tail, cursor, pad, padRoot, padSounding…), which `levelOf` maps to varibright levels.
+- **Rendering:** the grid is a React app (`src/shared/grid/ui/`) on a renderer of its own (`react-reconciler`) whose one host element is a key: `<Key x y lit onPress />`. `lit` is a cell _kind_ (onset, tail, cursor, pad, padRoot, padSounding…), which `levelOf` maps to a varibright level; of two keys at one place the later lights it and hears its presses. What the player chooses on the grid (held steps, the screen shown, each tab's pads and notes) is React state, and a press commits its updates before the next key or frame. The guide's diagrams render the same `GridApp`, pressing keys as a player would.
 
 ## 6. Device layer (`src/main/grid/`)
 
-- **`osc.ts`:** a minimal OSC 1.0 encoder and decoder, hand-written with no dependency.
+- **`osc.ts`:** OSC messages through `node-osc`'s encoder and decoder, read as plain numbers and strings.
 - **`serialosc.ts`:** discovery on UDP `127.0.0.1:12002` (`/serialosc/list`, `/serialosc/notify`), `/sys/prefix /shoreline`, `/sys/size`, keys from `/shoreline/grid/key`. LEDs go out as `/grid/led/level/map` per changed 8×8 quad.
 - **`surface.ts`:** the `GridSurface` interface (size, palette, control layout, keys in, states out).
-- **`session.ts`:** the tabs and the selected `$grid`, a step model per tab (note or kit), gestures → steps, the LED frame loop.
+- **`session.ts`:** the tabs and the selected `$grid`, a step model per tab (note or kit), gestures → steps.
+- **`controller.tsx`:** renders `GridApp` on the surface each LED frame and on each key, from the session's tabs and the playheads.
 - **Settings:** "Grid" shows the serialosc state and, with several grids connected, which one plays (stored as `gridDevice` in the app config). serialosc is a separate install from monome; Settings links to it.
 - **Undo:** the editor's undo history holds every grid write, steps and scale as one step.
 - **IPC:**

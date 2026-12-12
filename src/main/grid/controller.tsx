@@ -1,15 +1,15 @@
 /**
- * Plays the grid session on a grid controller: keys become gestures through
- * `GridInput`, and a frame loop lights the selected tab's view, its playing
- * steps and the tabs, from the playheads the engine publishes.
+ * Plays the grid session on a grid controller: `GridApp` turns its keys into
+ * gestures, and a frame loop renders it from the session's tabs and the
+ * playheads the engine publishes.
  */
-import { GridInput } from '../../shared/grid/input';
 import {
     playingSteps,
     stepInLoop,
     type GridTab,
 } from '../../shared/grid/model';
-import { frameLevels, renderFrame } from '../../shared/grid/render';
+import { GridApp } from '../../shared/grid/ui/GridApp';
+import { createGridRoot } from '../../shared/grid/ui/renderer';
 import type { GridSession } from './session';
 import type { GridSurface } from './surface';
 
@@ -29,7 +29,7 @@ export class GridController {
     private surface: GridSurface | null = null;
     private stopKeys: (() => void) | null = null;
     private timer: ReturnType<typeof setInterval> | null = null;
-    private readonly input: GridInput;
+    private readonly root = createGridRoot();
     /** Per tab, per lane: the step it played in the last frame. */
     private readonly lastSteps = new Map<string, (string | null)[]>();
     /** Until when each tab (by id) and lane (`id:lane`) flashes. */
@@ -37,19 +37,7 @@ export class GridController {
     private tabs: GridTab[] = [];
     private playing: ({ step: number; loop: number } | null)[][] = [];
 
-    constructor(private readonly host: GridControllerHost) {
-        this.input = new GridInput({
-            gesture: (gesture) => host.session.gesture(gesture),
-            playingLoop: (lane) =>
-                this.playing[this.selectedIndex()]?.[lane]?.loop ?? null,
-            select: (index) => {
-                const id = host.session.tabIds[index];
-                if (id !== undefined) host.session.select(id);
-            },
-            selected: () => this.selectedIndex(),
-            tabs: () => this.tabs,
-        });
-    }
+    constructor(private readonly host: GridControllerHost) {}
 
     /** Play on `surface`, or on no grid. */
     setSurface(surface: GridSurface | null): void {
@@ -58,6 +46,7 @@ export class GridController {
         }
         this.stopKeys?.();
         this.stopKeys = null;
+        this.root.releaseAll();
         this.surface = surface;
         if (this.timer) {
             clearInterval(this.timer);
@@ -66,11 +55,9 @@ export class GridController {
         if (!surface) {
             return;
         }
-        this.input.reset();
-        this.refresh();
         this.stopKeys = surface.keys((x, y, down) => {
-            this.refresh();
-            this.input.key(x, y, down);
+            this.render();
+            this.root.key(x, y, down);
             this.frame();
         });
         this.timer = setInterval(() => this.frame(), FRAME_MS);
@@ -94,13 +81,17 @@ export class GridController {
         );
     }
 
-    /** Light the grid. A tab, or a lane of the selected tab, that has just
-     *  started a step flashes. */
+    /** Light the grid. */
     frame(): void {
-        const surface = this.surface;
-        if (!surface) {
-            return;
+        if (this.surface) {
+            this.render();
+            this.surface.draw(this.root.levels());
         }
+    }
+
+    /** Render the grid from the tabs as they play now. A tab, or a lane of
+     *  the selected tab, that has just started a step flashes. */
+    private render(): void {
         this.refresh();
         const now = Date.now();
         this.tabs.forEach((tab, t) =>
@@ -122,14 +113,20 @@ export class GridController {
                 ),
             ),
         };
-        const cells = renderFrame({
-            flashing,
-            playing: this.playing,
-            selected,
-            tabs: this.tabs,
-            ui: this.input.ui(),
-        });
-        surface.draw(frameLevels(cells));
+        const { session } = this.host;
+        this.root.render(
+            <GridApp
+                flashing={flashing}
+                onGesture={(gesture) => session.gesture(gesture)}
+                onSelect={(index) => {
+                    const id = session.tabIds[index];
+                    if (id !== undefined) session.select(id);
+                }}
+                playing={this.playing}
+                selected={selected}
+                tabs={this.tabs}
+            />,
+        );
     }
 
     private noteStarts(

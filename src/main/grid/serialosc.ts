@@ -4,14 +4,7 @@
  * socket; a grid's messages are told apart by the port they come from.
  */
 import dgram from 'node:dgram';
-import {
-    decodeOsc,
-    encodeOsc,
-    oscInt,
-    oscString,
-    type OscArg,
-    type OscMessage,
-} from './osc';
+import { decodeOsc, encodeOsc, type OscMessage, type OscValue } from './osc';
 import type { GridSurface } from './surface';
 import type {
     GridDeviceInfo,
@@ -49,23 +42,20 @@ const isVaribrightGrid = (type: string) =>
     !/\barc\b|40h|series|arduinome/i.test(type);
 
 /** The `ssi` arguments of `/serialosc/device`, `add` and `remove`. */
-function deviceArgs(args: OscArg[]): [string, string, number] | null {
+function deviceArgs(args: OscValue[]): [string, string, number] | null {
     const [id, type, port] = args;
-    if (id?.type !== 's' || type?.type !== 's' || port?.type !== 'i') {
-        return null;
-    }
-    return [id.value, type.value, port.value];
+    return typeof id === 'string' &&
+        typeof type === 'string' &&
+        typeof port === 'number'
+        ? [id, type, port]
+        : null;
 }
 
-function ints(args: OscArg[], count: number): number[] | null {
-    if (args.length < count) return null;
-    const out: number[] = [];
-    for (let i = 0; i < count; i++) {
-        const arg = args[i];
-        if (arg.type === 's') return null;
-        out.push(Math.trunc(arg.value));
-    }
-    return out;
+function ints(args: OscValue[], count: number): number[] | null {
+    const out = args.slice(0, count);
+    return out.length === count && out.every((arg) => typeof arg === 'number')
+        ? out.map(Math.trunc)
+        : null;
 }
 
 /**
@@ -84,13 +74,13 @@ class SerialOscSurface implements GridSurface {
 
     constructor(
         readonly device: Device,
-        private readonly send: (address: string, args: OscArg[]) => void,
+        private readonly send: (address: string, args: OscValue[]) => void,
     ) {
         this.cols = device.cols;
         this.rows = device.rows;
         const quads = Math.ceil(this.cols / QUAD) * Math.ceil(this.rows / QUAD);
         this.sent = new Array<number[] | null>(quads).fill(null);
-        this.send(`${PREFIX}/grid/led/level/all`, [oscInt(0)]);
+        this.send(`${PREFIX}/grid/led/level/all`, [0]);
     }
 
     draw(levels: Uint8Array): void {
@@ -102,11 +92,7 @@ class SerialOscSurface implements GridSurface {
             const payload = this.quadPayload(levels, x0, y0);
             if (last && payload.every((v, i) => v === last[i])) return;
             this.sent[q] = payload;
-            this.send(`${PREFIX}/grid/led/level/map`, [
-                oscInt(x0),
-                oscInt(y0),
-                ...payload.map(oscInt),
-            ]);
+            this.send(`${PREFIX}/grid/led/level/map`, [x0, y0, ...payload]);
         });
     }
 
@@ -229,17 +215,14 @@ export class SerialOsc {
         this.socket = null;
     }
 
-    private send(port: number, address: string, args: OscArg[]): void {
+    private send(port: number, address: string, args: OscValue[]): void {
         this.socket?.send(encodeOsc(address, args), port, HOST, (err) => {
             if (err) this.warn(err);
         });
     }
 
     private askSerialosc(address: string): void {
-        this.send(this.serialoscPort, address, [
-            oscString(HOST),
-            oscInt(this.ourPort),
-        ]);
+        this.send(this.serialoscPort, address, [HOST, this.ourPort]);
     }
 
     private warn(err: Error): void {
@@ -311,10 +294,10 @@ export class SerialOsc {
     }
 
     private setUp(port: number): void {
-        this.send(port, '/sys/port', [oscInt(this.ourPort)]);
-        this.send(port, '/sys/host', [oscString(HOST)]);
-        this.send(port, '/sys/prefix', [oscString(PREFIX)]);
-        this.send(port, '/sys/info', [oscString(HOST), oscInt(this.ourPort)]);
+        this.send(port, '/sys/port', [this.ourPort]);
+        this.send(port, '/sys/host', [HOST]);
+        this.send(port, '/sys/prefix', [PREFIX]);
+        this.send(port, '/sys/info', [HOST, this.ourPort]);
     }
 
     private receiveDevice(device: Device, { address, args }: OscMessage) {

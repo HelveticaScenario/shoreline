@@ -1,21 +1,27 @@
 /**
- * The grid chapter's diagrams: each is a grid, a `$grid` or two and where
- * they play, drawn through the same views as a monome grid.
+ * The grid chapter's diagrams: each is a grid, a `$grid` or two, where they
+ * play and the keys a player presses, drawn by the same `GridApp` as a monome
+ * grid.
  */
-import { defaultUi } from '../../../shared/grid/input';
 import {
     BUTTONS,
     GRID_COLS,
+    kitPadKey,
+    stepKey,
     type GridButton,
 } from '../../../shared/grid/layout';
 import type { GridMode, GridStep, GridTab } from '../../../shared/grid/model';
-import type { GridUiState } from '../../../shared/grid/render';
 import { DEFAULT_KEY, type GridKey } from '../../../shared/grid/scales';
+
+type GridKeyAt = readonly [number, number];
 
 export interface GridDiagramSpec {
     tabs: GridTab[];
     selected: number;
-    ui: GridUiState;
+    /** Keys pressed and let go, in turn. */
+    taps?: GridKeyAt[];
+    /** Keys then pressed and held down, in turn. */
+    holds?: GridKeyAt[];
     /** The playhead of each tab, in cycles. */
     positions: (number | null)[];
     /** A label beside each band of rows, from its first row. */
@@ -108,10 +114,8 @@ const DRUMS = tab('kit', [
 
 const BASS = tab('note', ['c2 _ _ - c2 _ eb2 -']);
 
-const ui = (of: GridTab, changes: Partial<GridUiState> = {}): GridUiState => ({
-    ...defaultUi(of),
-    ...changes,
-});
+/** The note pad at column `col`, row `row` from the bottom. */
+const pad = (col: number, row: number): GridKeyAt => [col, 7 - row];
 
 const PAD_BANDS = [
     { label: 'steps', row: 0 },
@@ -126,7 +130,7 @@ export const GRID_DIAGRAMS = {
         positions: [1.3, 1.3],
         selected: 1,
         tabs: [MELODY, DRUMS],
-        ui: ui(DRUMS, { lane: 1 }),
+        taps: [kitPadKey(1)],
     },
     notes: {
         bands: PAD_BANDS,
@@ -135,7 +139,7 @@ export const GRID_DIAGRAMS = {
         positions: [0.3],
         selected: 0,
         tabs: [MELODY, DRUMS],
-        ui: ui(MELODY, { held: [8] }),
+        holds: [stepKey(8)],
     },
     inKey: {
         bands: PAD_BANDS,
@@ -144,7 +148,7 @@ export const GRID_DIAGRAMS = {
         positions: [0.1],
         selected: 0,
         tabs: [DEGREES],
-        ui: ui(DEGREES, { notes: [48, 51, 55] }),
+        holds: [pad(0, 0), pad(2, 0), pad(4, 0)],
     },
     scale: {
         bands: [
@@ -157,7 +161,7 @@ export const GRID_DIAGRAMS = {
         positions: [null],
         selected: 0,
         tabs: [DEGREES],
-        ui: ui(DEGREES, { screen: 'scale' }),
+        holds: [BUTTONS.scale],
     },
     tabs: {
         bands: [{ label: 'tabs', row: 0 }],
@@ -166,7 +170,7 @@ export const GRID_DIAGRAMS = {
         positions: [0.3, 0.1, 0.4],
         selected: 1,
         tabs: [MELODY, DRUMS, BASS],
-        ui: ui(DRUMS, { screen: 'tabs' }),
+        holds: [BUTTONS.tabs],
     },
 } satisfies Record<string, GridDiagramSpec>;
 
