@@ -181,6 +181,21 @@ describe('a $grid’s struct', () => {
         ).toBe("a: $sine($grid('<c3>*16'))");
     });
 
+    test('on several lines is a template, indented under the call', () => {
+        const lines = '<x - x x\n - x - x>*8';
+        const source = "  a: $sine(|$grid('<0>*16', { struct: '<x>*4' }))";
+        const rewritten = structured(source, lines);
+        expect(rewritten).toBe(
+            "  a: $sine($grid('<0>*16', { struct: `<x - x x\n   - x - x>*8` }))",
+        );
+        expect(
+            structured(rewritten!.replace('$grid', '|$grid'), lines),
+        ).toBeNull();
+        expect(structured("|$grid('<0>*16')", lines)).toBe(
+            "$grid('<0>*16', { struct: `<x - x x\n - x - x>*8` })",
+        );
+    });
+
     test('reads the struct written', () => {
         const source = "$grid('<c3>*16', { struct: '<x ->*2' })";
         expect(gridOptionAt(source, 0, 'struct')).toBe('<x ->*2');

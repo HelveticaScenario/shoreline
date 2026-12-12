@@ -142,8 +142,9 @@ export function gridOptionAt(
 
 /**
  * The edit that sets option `name` of the `$grid` call at `callStart` to
- * `value`, or takes it out for null, dropping options left empty. Null when
- * nothing changes or the call can't take it.
+ * `value`, or takes it out for null, dropping options left empty. A value on
+ * several lines is a template, indented under the call. Null when nothing
+ * changes or the call can't take it.
  */
 export function gridOptionEdit(
     source: string,
@@ -153,12 +154,17 @@ export function gridOptionEdit(
     layout: CodeStyle,
 ): SourceEdit | null {
     const call = gridCallAt(source, callStart);
+    if (value?.includes('\n')) {
+        value = indented(source, callStart, value);
+    }
     if (!call || gridOptionAt(source, callStart, name) === value) {
         return null;
     }
     const found = optionField(call, name);
     const quote = layout.quote === '"' ? '"' : "'";
-    const written = quote + (value ?? '') + quote;
+    const written = value?.includes('\n')
+        ? template(value)
+        : quote + (value ?? '') + quote;
     if (found && value !== null) {
         const node = (found.field as { value: ShorelineNode }).value;
         return { end: node.end, start: node.start, text: written };

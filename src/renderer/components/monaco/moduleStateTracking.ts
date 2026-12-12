@@ -122,11 +122,48 @@ function spanOfRange(
         : null;
 }
 
-/** Whether the quoted `literal` reads as `source`. One with interpolations or
- *  escapes can't be compared, so it counts as holding it. */
+/** Whether the quoted `literal` reads as `source`, but for the spaces the
+ *  editor indents its lines with. One with interpolations or escapes can't
+ *  be compared, so it counts as holding it. */
 function literalHolds(literal: string, source: string): boolean {
     const content = literal.slice(1, -1);
-    return /\\|\$\{/.test(content) || content === source;
+    return (
+        /\\|\$\{/.test(content) ||
+        content === source ||
+        indentedOffsets(content, source) !== null
+    );
+}
+
+/**
+ * Each offset of `source` in `content`, which holds it with more spaces
+ * where `source` has some (a grid's steps, indented under their call by the
+ * editor); null when it doesn't.
+ */
+function indentedOffsets(content: string, source: string): number[] | null {
+    const offsets: number[] = [];
+    let j = 0;
+    for (let i = 0; i < source.length; i++) {
+        while (
+            j < content.length &&
+            content[j] !== source[i] &&
+            /\s/.test(content[j]) &&
+            /\s/.test(source[i - 1] ?? source[i])
+        ) {
+            j++;
+        }
+        if (content[j] !== source[i]) {
+            return null;
+        }
+        offsets.push(j++);
+    }
+    while (j < content.length && /\s/.test(content[j])) {
+        j++;
+    }
+    if (j !== content.length) {
+        return null;
+    }
+    offsets.push(j);
+    return offsets;
 }
 
 /**
@@ -308,14 +345,24 @@ export function startModuleStatePolling({
                             (literalSpan !== null &&
                                 literalHolds(textIn(literalSpan), source)))
                     ) {
-                        const locate = spanLocator(
-                            literalSpan ?? argumentSpan,
+                        const within = literalSpan ?? argumentSpan;
+                        const indented = indentedOffsets(
+                            textIn(within).slice(1, -1),
                             source,
-                            interpolationResolutions?.[
-                                `${argumentSpan.start}:${argumentSpan.end}`
-                            ] ?? [],
-                            textIn,
                         );
+                        const locate = indented
+                            ? (start: number, end: number) => ({
+                                  end: within.start + 1 + indented[end],
+                                  start: within.start + 1 + indented[start],
+                              })
+                            : spanLocator(
+                                  within,
+                                  source,
+                                  interpolationResolutions?.[
+                                      `${argumentSpan.start}:${argumentSpan.end}`
+                                  ] ?? [],
+                                  textIn,
+                              );
                         paramCache.anchors = createModelRanges(
                             model,
                             allSpans.map(([start, end]) => {
