@@ -67,12 +67,28 @@ describe('note mode', () => {
         ]);
     });
 
-    test('a step pressed while another key is down is no tap', () => {
+    test('a tap is a release within the tap time, whatever else is down', () => {
         const grid = gridHarness([NOTES]);
         grid.tap(...grid.pad(0, 0));
         grid.press(...grid.pad(4, 0));
         grid.tap(...grid.step(1));
-        expect(grid.gestures).toEqual([]);
+        expect(grid.gestures).toEqual([
+            { loop: 0, notes: ['e3'], steps: [1], type: 'notes' },
+        ]);
+    });
+
+    test('a step that tied or changed notes while held does nothing on release', () => {
+        const grid = gridHarness([NOTES]);
+        grid.press(...grid.step(0));
+        grid.tap(...grid.step(2));
+        grid.release(...grid.step(0));
+        grid.press(...grid.step(3));
+        grid.tap(...grid.pad(0, 0));
+        grid.release(...grid.step(3));
+        expect(grid.gestures).toEqual([
+            { from: 0, to: 2, type: 'tie' },
+            { loop: 0, notes: ['c3', 'g3'], steps: [3], type: 'notes' },
+        ]);
     });
 
     test('a step held past a tap changes nothing', () => {
@@ -174,10 +190,9 @@ describe('kit mode', () => {
         expect(grid.at(...grid.step(1))).toBe('onset');
         expect(grid.at(...kitPadKey(2))).toBe('padSelected');
         grid.tap(...grid.step(5));
-        grid.wait(TAP_MS + 1);
         grid.release(...kitPadKey(2));
         expect(grid.gestures).toEqual([{ lane: 2, length: 6, type: 'length' }]);
-        // Held past a tap, the pad leaves the lane chosen as it was.
+        // Having set a length, the pad leaves the lane chosen as it was.
         expect(grid.at(...kitPadKey(0))).toBe('padSelected');
         expect(grid.at(...grid.step(0))).toBe('onset');
     });

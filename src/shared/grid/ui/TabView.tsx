@@ -3,6 +3,9 @@
  * its pads below. Pressing a pad plays nothing: the `$grid` sounds as its
  * steps play, and its pads light as they sound.
  *
+ * A key that can be held acts on a tap: let go within `TAP_MS`. A key that
+ * did something while it was down does nothing when it comes up.
+ *
  * Kit mode: a tapped pad picks the lane the steps edit, and a tapped step
  * turns its hit on or off; holding a pad shows its lane, and a step pressed
  * meanwhile sets that lane's length.
@@ -79,10 +82,14 @@ function KitView({
     const [heldLanes, setHeldLanes] = useState<number[]>([]);
     /** The lane the steps show and edit: the pad held, else the chosen. */
     const lane = heldLanes.at(-1) ?? choices.lane;
+    /** The steps and pads down that set a length, by `step:i` and `pad:i`. */
+    const acted = useRef(new Set<string>());
     const pressStep = (step: number, { down, tap }: KeyPress) => {
         if (down && (heldLanes.length > 0 || shift)) {
             onGesture({ lane, length: step + 1, type: 'length' });
-        } else if (tap) {
+            acted.current.add(`step:${step}`);
+            for (const held of heldLanes) acted.current.add(`pad:${held}`);
+        } else if (!down && !acted.current.delete(`step:${step}`) && tap) {
             const loop = playing[lane]?.loop ?? 0;
             onGesture({ lane, loop, step, type: 'toggle' });
         }
@@ -92,7 +99,9 @@ function KitView({
             ...held.filter((l) => l !== pad),
             ...(down ? [pad] : []),
         ]);
-        if (tap) choose({ lane: pad });
+        if (!down && !acted.current.delete(`pad:${pad}`) && tap) {
+            choose({ lane: pad });
+        }
     };
     return (
         <>
@@ -135,6 +144,9 @@ function NoteView({
 }: TabViewProps) {
     /** The step held down, whose notes the pads show and edit. */
     const [held, setHeld] = useState<number | null>(null);
+    /** The step held has tied or changed notes, so letting it go does
+     *  nothing. */
+    const heldActed = useRef(false);
     /** The notes whose pads are down. */
     const heldNotes = useRef(new Set<number>());
     const loop = playing[0]?.loop ?? 0;
@@ -148,14 +160,16 @@ function NoteView({
                 onGesture({ length: step + 1, type: 'length' });
             } else if (held === null) {
                 setHeld(step);
+                heldActed.current = false;
             } else if (step > held) {
                 onGesture({ from: held, to: step, type: 'tie' });
+                heldActed.current = true;
             }
             return;
         }
         if (held !== step) return;
         setHeld(null);
-        if (!tap) return;
+        if (!tap || heldActed.current) return;
         if (stepNotes(tab, step, loop) !== null || choices.notes.length === 0) {
             onGesture({ loop, step, type: 'toggle' });
         } else {
@@ -184,6 +198,7 @@ function NoteView({
                 steps: [held],
                 type: 'notes',
             });
+            heldActed.current = true;
             return;
         }
         choose({

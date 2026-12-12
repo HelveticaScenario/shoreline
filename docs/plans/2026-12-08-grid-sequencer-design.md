@@ -326,7 +326,7 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 
 - **Pads (Push's 4ths layout):** each pad to the right is the next note, each row up a fourth. Chromatic, a pad is a semitone and a row five; the key's notes light 4, its root 7, the rest 1. In key, a pad is the next degree and a row climbs the degrees below a fourth (3 in a seven-note scale), so every pad is in the scale. + and − move the pads an octave (a scale's length in key); with ⇧ one note.
 - **Choosing notes:** a tap picks a pad's note for new steps; pads pressed together pick a chord, up to `lanes` (the newest kept).
-- **Tap a step:** a step that plays turns off; otherwise it takes the chosen notes, or, with none chosen, what it held before, else the note to its left. Only a tap toggles: a press over 300 ms, or one with another key pressed meanwhile, changes nothing.
+- **Tap a step:** a step that plays turns off; otherwise it takes the chosen notes, or, with none chosen, what it held before, else the note to its left. Only a tap toggles: a release within 300 ms of the press, acted on at the release. A longer press, or a step held to tie or change its notes, changes nothing as it comes up.
 - **Hold a step:** its notes light on the pads; a pad adds its note or takes it off, as `[c3,e3]` up to `lanes`. Chromatic, notes that make a chord are written as one (`c3:M`), named by `nameNotes`.
 - **Hold a step + press a later step:** tie through it with `_`.
 - **⇧ + a step:** the sequence's length.
@@ -334,7 +334,7 @@ Pressing a pad never sounds: the `$grid` plays only its steps, and the pads ligh
 ### 5.3 Kit mode
 
 - **Pads:** the 16 hits of `DEFAULT_KIT` as a 4×4 at the bottom left, `bd` bottom left, lane = row·4 + column counting from the bottom.
-- **Tap a pad:** select its lane; the steps show it. **Tap a step:** toggle a hit there. Like every key that can be held, a step or pad acts only on a tap: a press over 300 ms, or one with another key down at any point, changes nothing on release.
+- **Tap a pad:** select its lane; the steps show it. **Tap a step:** toggle a hit there. Like every key that can be held, a step or pad acts only on a tap, released within 300 ms; a pad held while a step sets its lane's length does nothing as it comes up.
 - **Hold a pad:** the steps show its lane. **+ press a step:** that lane's length (each lane loops on its own, §3).
 - **Pad lights:** an empty lane 3, a lane with hits 6, the selected 11, sounding 15: brighter than the note pads, as every drum pad is a lane to play.
 

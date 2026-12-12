@@ -24,7 +24,7 @@ import { levelOf, type CellKind, type GridCell } from './cells';
 /** A key going down or up. */
 export interface KeyPress {
     down: boolean;
-    /** On the way up: the key was down briefly, and alone. */
+    /** On the way up: the key came up within `TAP_MS` of going down. */
     tap: boolean;
 }
 
@@ -54,6 +54,9 @@ interface Container {
 }
 
 let updatePriority: number = NoEventPriority;
+
+/** Keys need no context from their parents, but React wants one. */
+const HOST_CONTEXT = {};
 
 const unsupported = (what: string) => () => {
     throw new Error(`A grid view cannot ${what}.`);
@@ -101,12 +104,12 @@ const reconciler = Reconciler({
     createTextInstance: unsupported('show text'),
     detachDeletedInstance() {},
     finalizeInitialChildren: () => false,
-    getChildHostContext: (context: null) => context,
+    getChildHostContext: (context: object) => context,
     getCurrentUpdatePriority: () => updatePriority,
     getInstanceFromNode: () => null,
     getInstanceFromScope: () => null,
     getPublicInstance: (key: KeyInstance) => key,
-    getRootHostContext: () => null,
+    getRootHostContext: () => HOST_CONTEXT,
     HostTransitionContext: createContext(null),
     insertBefore: unsupported('put anything inside a key'),
     insertInContainerBefore(
@@ -158,8 +161,6 @@ const reconciler = Reconciler({
 interface Down {
     key: KeyInstance;
     at: number;
-    /** Another key was down while this one was. */
-    used: boolean;
 }
 
 export interface GridRoot {
@@ -213,13 +214,13 @@ export function createGridRoot(now: () => number = Date.now): GridRoot {
         reconciler.flushSyncWork();
     };
 
-    const up = (index: number) => {
+    const up = (index: number, canTap: boolean) => {
         const down = downs.get(index);
         downs.delete(index);
         if (down && container.keys.includes(down.key)) {
             dispatch(down.key, {
                 down: false,
-                tap: !down.used && now() - down.at <= TAP_MS,
+                tap: canTap && now() - down.at <= TAP_MS,
             });
         }
     };
@@ -241,26 +242,22 @@ export function createGridRoot(now: () => number = Date.now): GridRoot {
         key(x, y, isDown) {
             const index = y * GRID_COLS + x;
             if (!isDown) {
-                up(index);
+                up(index, true);
                 return;
-            }
-            for (const down of downs.values()) {
-                down.used = true;
             }
             const key = keyAt(x, y);
             if (!key) {
                 downs.delete(index);
                 return;
             }
-            downs.set(index, { at: now(), key, used: downs.size > 0 });
+            downs.set(index, { at: now(), key });
             dispatch(key, { down: true, tap: false });
         },
         levels() {
             return Uint8Array.from(this.cells(), levelOf);
         },
         releaseAll() {
-            for (const down of downs.values()) down.used = true;
-            for (const index of [...downs.keys()]) up(index);
+            for (const index of [...downs.keys()]) up(index, false);
         },
         render(element) {
             reconciler.updateContainerSync(element, root, null, null);
