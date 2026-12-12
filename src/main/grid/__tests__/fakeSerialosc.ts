@@ -2,8 +2,9 @@
  * A stand-in for serialosc with one grid plugged in: one UDP socket answers as
  * serialosc, another as the grid, which keeps the levels it was last sent.
  */
-import dgram from 'node:dgram';
-import { decodeOsc, encodeOsc, type OscMessage, type OscValue } from '../osc';
+import { Server } from 'node-osc';
+
+import type { OscMessage, OscValue } from '../serialosc';
 
 export interface FakeSerialoscOptions {
     id?: string;
@@ -36,10 +37,20 @@ export interface FakeSerialosc {
 
 const HOST = '127.0.0.1';
 
-function bound(socket: dgram.Socket): Promise<number> {
-    return new Promise((resolve) =>
-        socket.bind(0, HOST, () => resolve(socket.address().port)),
-    );
+/** A server on a free port, recording each message it hears in `heard`
+ *  and handing it to `onMessage`. */
+function listen(
+    heard: OscMessage[],
+    onMessage: (message: OscMessage) => void,
+): Promise<Server> {
+    return new Promise((resolve) => {
+        const server: Server = new Server(0, HOST, () => resolve(server));
+        server.on('message', ([address, ...args]: [string, ...OscValue[]]) => {
+            const message = { address, args };
+            heard.push(message);
+            onMessage(message);
+        });
+    });
 }
 
 const num = (arg: OscValue | undefined) => (typeof arg === 'number' ? arg : 0);
@@ -54,11 +65,6 @@ export async function startFakeSerialosc(
     const rows = options.rows ?? 8;
     let plugged = options.plugged ?? true;
 
-    const serialosc = dgram.createSocket('udp4');
-    const device = dgram.createSocket('udp4');
-    const port = await bound(serialosc);
-    const devicePort = await bound(device);
-
     const levels = new Uint8Array(cols * rows);
     const deviceMessages: OscMessage[] = [];
     const serialoscMessages: OscMessage[] = [];
@@ -67,17 +73,14 @@ export async function startFakeSerialosc(
     let prefix = '/monome';
 
     const send = (
-        from: dgram.Socket,
+        from: Server,
         to: number,
         address: string,
         args: OscValue[],
-    ) => from.send(encodeOsc(address, args), to, HOST);
-    const deviceArgs = () => [id, type, devicePort];
+    ) => void from.send([address, ...args], to, HOST);
+    const deviceArgs = () => [id, type, device.port];
 
-    serialosc.on('message', (buf) => {
-        const message = decodeOsc(buf);
-        if (!message) return;
-        serialoscMessages.push(message);
+    const serialosc = await listen(serialoscMessages, (message) => {
         const replyPort = num(message.args[1]);
         if (message.address === '/serialosc/list' && plugged) {
             send(serialosc, replyPort, '/serialosc/device', deviceArgs());
@@ -90,11 +93,7 @@ export async function startFakeSerialosc(
         if (x < cols && y < rows) levels[y * cols + x] = level;
     };
 
-    device.on('message', (buf) => {
-        const message = decodeOsc(buf);
-        if (!message) return;
-        deviceMessages.push(message);
-        const { address, args } = message;
+    const device = await listen(deviceMessages, ({ address, args }) => {
         if (address === '/sys/port') appPort = num(args[0]);
         else if (address === '/sys/prefix') prefix = str(args[0]);
         else if (address === '/sys/info') {
@@ -122,8 +121,8 @@ export async function startFakeSerialosc(
     };
 
     return {
-        port,
-        devicePort,
+        port: serialosc.port,
+        devicePort: device.port,
         id,
         deviceMessages,
         serialoscMessages,
@@ -142,8 +141,8 @@ export async function startFakeSerialosc(
             notifyTargets = [];
         },
         close: () => {
-            serialosc.close();
-            device.close();
+            void serialosc.close(() => {});
+            void device.close(() => {});
         },
     };
 }

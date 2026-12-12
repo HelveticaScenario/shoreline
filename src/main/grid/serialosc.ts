@@ -3,8 +3,8 @@
  * its own port. Every reply, from serialosc or a grid, arrives on one local
  * socket; a grid's messages are told apart by the port they come from.
  */
-import dgram from 'node:dgram';
-import { decodeOsc, encodeOsc, type OscMessage, type OscValue } from './osc';
+import type { RemoteInfo } from 'node:dgram';
+import { Server } from 'node-osc';
 import type { GridSurface } from './surface';
 import type {
     GridDeviceInfo,
@@ -16,6 +16,14 @@ const PREFIX = '/shoreline';
 const DEFAULT_SERIALOSC_PORT = 12002;
 const DEFAULT_POLL_MS = 2000;
 const QUAD = 8;
+
+/** An OSC argument as serialosc sends it: an int32 or a string. */
+export type OscValue = number | string;
+
+export interface OscMessage {
+    address: string;
+    args: OscValue[];
+}
 
 export interface SerialOscOptions {
     serialoscPort?: number;
@@ -129,7 +137,7 @@ class SerialOscSurface implements GridSurface {
 export class SerialOsc {
     private readonly serialoscPort: number;
     private readonly pollMs: number;
-    private socket: dgram.Socket | null = null;
+    private server: Server | null = null;
     private poll: NodeJS.Timeout | null = null;
     private ourPort = 0;
     private answered = false;
@@ -176,17 +184,10 @@ export class SerialOsc {
     }
 
     start(): Promise<void> {
-        if (this.socket) return Promise.resolve();
-        const socket = dgram.createSocket('udp4');
-        this.socket = socket;
-        socket.on('error', (err) => this.warn(err));
-        socket.on('message', (buf, rinfo) => {
-            const message = decodeOsc(buf);
-            if (message) this.receive(message, rinfo.port);
-        });
+        if (this.server) return Promise.resolve();
         return new Promise((resolve) => {
-            socket.bind(0, HOST, () => {
-                this.ourPort = socket.address().port;
+            const server = new Server(0, HOST, () => {
+                this.ourPort = server.port;
                 this.askSerialosc('/serialosc/list');
                 this.askSerialosc('/serialosc/notify');
                 this.poll = setInterval(() => {
@@ -196,6 +197,18 @@ export class SerialOsc {
                 this.poll.unref();
                 resolve();
             });
+            this.server = server;
+            // A malformed message comes with where it came from, and is dropped.
+            server.on('error', (err: Error, from?: RemoteInfo) => {
+                if (!from) this.warn(err);
+            });
+            server.on(
+                'message',
+                (
+                    [address, ...args]: [string, ...OscValue[]],
+                    from: RemoteInfo,
+                ) => this.receive({ address, args }, from.port),
+            );
         });
     }
 
@@ -208,17 +221,22 @@ export class SerialOsc {
         this.listed.clear();
         this.answered = false;
         try {
-            this.socket?.close();
+            void this.server?.close(() => {});
         } catch {
             // Already closed by a socket error.
         }
-        this.socket = null;
+        this.server = null;
     }
 
     private send(port: number, address: string, args: OscValue[]): void {
-        this.socket?.send(encodeOsc(address, args), port, HOST, (err) => {
-            if (err) this.warn(err);
-        });
+        void this.server?.send(
+            [address, ...args],
+            port,
+            HOST,
+            (err?: Error) => {
+                if (err) this.warn(err);
+            },
+        );
     }
 
     private askSerialosc(address: string): void {

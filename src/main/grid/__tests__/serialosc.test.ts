@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { SerialOsc, devicesState } from '../serialosc';
 import { startFakeSerialosc, type FakeSerialosc } from './fakeSerialosc';
-import type { OscMessage } from '../osc';
+import type { OscMessage } from '../serialosc';
 
 async function until(check: () => boolean, ms = 2000): Promise<void> {
     const end = Date.now() + ms;

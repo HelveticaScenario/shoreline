@@ -356,8 +356,7 @@ A key for each `$grid` in call order from the top left, up to 127. Selected 15, 
 
 ## 6. Device layer (`src/main/grid/`)
 
-- **`osc.ts`:** OSC messages through `node-osc`'s encoder and decoder, read as plain numbers and strings.
-- **`serialosc.ts`:** discovery on UDP `127.0.0.1:12002` (`/serialosc/list`, `/serialosc/notify`), `/sys/prefix /shoreline`, `/sys/size`, keys from `/shoreline/grid/key`. LEDs go out as `/grid/led/level/map` per changed 8×8 quad.
+- **`serialosc.ts`:** one `node-osc` server, which hears serialosc and every grid and sends to them; discovery on UDP `127.0.0.1:12002` (`/serialosc/list`, `/serialosc/notify`), `/sys/prefix /shoreline`, `/sys/size`, keys from `/shoreline/grid/key`. LEDs go out as `/grid/led/level/map` per changed 8×8 quad.
 - **`surface.ts`:** the `GridSurface` interface (size, palette, control layout, keys in, states out).
 - **`session.ts`:** the tabs and the selected `$grid`, a step model per tab (note or kit), gestures → steps.
 - **`controller.tsx`:** renders `GridApp` on the surface each LED frame and on each key, from the session's tabs and the playheads.
