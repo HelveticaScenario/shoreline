@@ -319,7 +319,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
+                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht mt cr rd cb sh ma cl pc`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
                 example: "$`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
                 name: 'kit',
                 signature: 'kit(symbols?: string[]): KitPattern',

@@ -124,7 +124,9 @@ pub const ALTERED_OUTSIDE_SCALE_ERR: &str = "'+' or '-' straight after a number 
 
 /// The hits `.kit()` plays when given no symbols; `DEFAULT_KIT` in the DSL
 /// lists the same ones.
-pub const DEFAULT_KIT: [&str; 8] = ["bd", "sd", "ch", "oh", "cp", "rs", "lt", "ht"];
+pub const DEFAULT_KIT: [&str; 16] = [
+    "bd", "sd", "ch", "oh", "cp", "rs", "lt", "ht", "mt", "cr", "rd", "cb", "sh", "ma", "cl", "pc",
+];
 
 /// The error for a pattern that plays `words` (at least one) outside a kit,
 /// pointing at the kit that plays them all: `.kit()` when the defaults hold

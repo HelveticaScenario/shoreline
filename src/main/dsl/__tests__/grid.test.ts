@@ -157,9 +157,12 @@ describe('step notation', () => {
         ],
         [
             'c3',
-            "a kit step is its voice's hit (bd sd ch oh cp rs lt ht) or a rest, not `c3`",
+            "a kit step is its voice's hit (bd sd ch oh cp rs lt ht mt cr rd cb sh ma cl pc) or a rest, not `c3`",
         ],
-        ['tom', "`tom` isn't in the kit: bd sd ch oh cp rs lt ht"],
+        [
+            'tom',
+            "`tom` isn't in the kit: bd sd ch oh cp rs lt ht mt cr rd cb sh ma cl pc",
+        ],
         [
             '<bd, sd>',
             "a `,` inside brackets isn't a voice of its own: write the voices side by side, as in `bd - -, - sd -`",

@@ -11,7 +11,24 @@ import { MiniParseError } from './parser';
 import type { PatternPayload } from './index';
 
 /** The kit `.kit()` plays when given no symbols; `DEFAULT_KIT` in the pattern crate lists the same hits. */
-export const DEFAULT_KIT = ['bd', 'sd', 'ch', 'oh', 'cp', 'rs', 'lt', 'ht'];
+export const DEFAULT_KIT = [
+    'bd',
+    'sd',
+    'ch',
+    'oh',
+    'cp',
+    'rs',
+    'lt',
+    'ht',
+    'mt',
+    'cr',
+    'rd',
+    'cb',
+    'sh',
+    'ma',
+    'cl',
+    'pc',
+];
 
 /** The most symbols a kit holds. */
 const MAX_KIT_SYMBOLS = 16;

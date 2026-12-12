@@ -207,7 +207,7 @@ interface Pattern extends PatternModule {
    * Play this pattern's words as hits of a kit: each symbol has a lane of
    * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
    * by position (\`drums[1]\`). With no symbols, it plays the default kit,
-   * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
+   * \`bd sd ch oh cp rs lt ht mt cr rd cb sh ma cl pc\`. A kit has no pitch, so its CV
    * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
    *
    * \`\`\`js
