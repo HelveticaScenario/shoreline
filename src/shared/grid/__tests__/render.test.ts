@@ -92,33 +92,6 @@ describe('renderFrame', () => {
         expect(at(10, 0).kind).toBe('off');
         expect(levelOf(at(9, 0))).toBeLessThan(levelOf(at(3, 0)));
         expect(levelOf(at(9, 0))).toBeGreaterThan(levelOf(at(1, 0)));
-        const roll = frame({
-            tabs: [ghosted, kitTab],
-            ui: { rollLow: 50, view: 'roll' },
-        });
-        const { barRows } = GRID_LAYOUT;
-        expect(roll.at(9, barRows - 1 - (55 - 50)).kind).toBe('ghost');
-        expect(roll.at(9, barRows - 1).kind).toBe('off');
-    });
-
-    test('roll’s empty steps light its rows as a keyboard on its side', () => {
-        const { at } = frame({
-            playing: [[{ loop: 0, step: 2 }]],
-            ui: { rollLow: 48, view: 'roll' },
-        });
-        const { barRows } = GRID_LAYOUT;
-        const row = (midi: number) => barRows - 1 - (midi - 48);
-        expect(at(1, row(48)).kind).toBe('cRow');
-        expect(at(1, row(49)).kind).toBe('off');
-        expect(at(1, row(50)).kind).toBe('whiteRow');
-        expect(at(2, row(49)).kind).toBe('playhead');
-        expect(at(10, row(48)).kind).toBe('off');
-        expect(levelOf({ kind: 'whiteRow' })).toBeLessThan(
-            levelOf({ kind: 'cRow' }),
-        );
-        expect(levelOf({ kind: 'cRow' })).toBeLessThan(
-            levelOf({ kind: 'playhead' }),
-        );
     });
 
     test('the playhead lights the step it plays', () => {
@@ -168,15 +141,13 @@ describe('renderFrame', () => {
         expect(at(3, tabRow).kind).toBe('off');
     });
 
-    test('the controls light the view and shift; Roll only in note mode', () => {
+    test('the controls light the view and shift', () => {
         const { controlRow, controls } = GRID_LAYOUT;
         const col = (c: string) => controls.indexOf(c as never);
         const note = frame({ ui: { view: 'params' } });
         expect(note.at(col('params'), controlRow).kind).toBe('controlOn');
         expect(note.at(col('edit'), controlRow).kind).toBe('control');
-        expect(note.at(col('roll'), controlRow).kind).toBe('control');
         const kit = frame({ selected: 1 });
-        expect(kit.at(col('roll'), controlRow).kind).toBe('off');
         expect(kit.at(col('edit'), controlRow).kind).toBe('controlOn');
     });
 

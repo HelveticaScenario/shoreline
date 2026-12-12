@@ -1,6 +1,6 @@
 /**
  * Chord symbols as the grid reads and writes them, named by the engine as
- * the scope and piano roll name them: a step's `c3:M7` lights its four notes,
+ * the scope and the editor's piano roll name them: a step's `c3:M7` lights its four notes,
  * and notes held together that make a chord are written as that chord.
  */
 import { nameNotes, noteVoltages } from '@modular/core';

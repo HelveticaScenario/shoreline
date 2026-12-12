@@ -6,7 +6,6 @@
 /** A control, by what it does. */
 export type GridControl =
     | 'edit'
-    | 'roll'
     | 'params'
     | 'pagePrev'
     | 'pageNext'
@@ -29,7 +28,7 @@ interface GridLayout {
     keyRows: number;
     /** Kit mode: the lanes shown at once, one to a row. */
     kitLanes: number;
-    /** Roll and Params: the rows of pitches or of a bar. */
+    /** Params: the rows of a bar. */
     barRows: number;
     /** The row of controls. */
     controlRow: number;
@@ -41,7 +40,6 @@ interface GridLayout {
 
 const CONTROLS: (GridControl | null)[] = [
     'edit',
-    'roll',
     'params',
     'copy',
     'pagePrev',
@@ -54,6 +52,7 @@ const CONTROLS: (GridControl | null)[] = [
     'lens4',
     'shift',
     'undo',
+    null,
     null,
     null,
 ];

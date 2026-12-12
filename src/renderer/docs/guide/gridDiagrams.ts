@@ -30,7 +30,6 @@ export const CONTROL_LABELS: Record<GridControl, string> = {
     pageNext: '›',
     pagePrev: '‹',
     params: 'P',
-    roll: 'R',
     shift: '⇧',
     undo: '↶',
     up: '+',
@@ -119,7 +118,7 @@ export const GRID_DIAGRAMS = {
             { label: 'tabs', row: 7 },
         ],
         caption:
-            'The bottom two rows. Controls, left to right: E edit, R roll, P params, C copy, ‹ › pages, − + move the keys, Roll or the lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
+            'The bottom two rows. Controls, left to right: E edit, P params, C copy, ‹ › pages, − + octave or lanes, 1–4 the loop lens, ⇧ shift, ↶ undo. Below them, a tab for each `$grid`: here the second of three is selected.',
         positions: [0.3, 0.1, 0.4],
         selected: 1,
         tabs: [MELODY, DRUMS, BASS],
@@ -164,19 +163,6 @@ export const GRID_DIAGRAMS = {
         selected: 0,
         tabs: [MELODY, DRUMS],
         ui: ui({ low: 48, paramPage: 'velocity', view: 'params' }),
-    },
-    roll: {
-        bands: [
-            { label: 'pitches', row: 0 },
-            { label: 'controls', row: 6 },
-            { label: 'tabs', row: 7 },
-        ],
-        caption:
-            'Roll: a row per pitch, highest at the top, with ties drawn as tails.',
-        positions: [0.3],
-        selected: 0,
-        tabs: [MELODY, DRUMS],
-        ui: ui({ rollLow: 48, view: 'roll' }),
     },
 } satisfies Record<string, GridDiagramSpec>;
 

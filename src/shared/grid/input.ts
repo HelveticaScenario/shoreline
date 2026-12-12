@@ -34,7 +34,6 @@ export function defaultUi(): GridUiState {
         lane: 0,
         lens: null,
         low: DEFAULT_LOW,
-        rollLow: DEFAULT_LOW,
         note: null,
         page: 0,
         paramPage: 'velocity',
@@ -175,9 +174,6 @@ export class GridInput {
             case 'params':
                 ui.view = control;
                 return;
-            case 'roll':
-                if (tab?.mode === 'note') ui.view = 'roll';
-                return;
             case 'pagePrev':
             case 'pageNext': {
                 const by = control === 'pageNext' ? 1 : -1;
@@ -248,8 +244,8 @@ export class GridInput {
         return true;
     }
 
-    /** −/+: the lanes shown in kit mode, Roll's pitches a screen at a time, or
-     *  the keyboard's octave. */
+    /** −/+: the lanes shown in kit mode, the keyboard's octave in note
+     *  mode. */
     private move(by: number): void {
         const ui = this.ui();
         if (this.tab()?.mode === 'kit') {
@@ -258,12 +254,6 @@ export class GridInput {
                 (this.tab()?.voices.length ?? 0) - GRID_LAYOUT.kitLanes,
             );
             ui.firstLane = Math.min(last, Math.max(0, ui.firstLane + by));
-        } else if (ui.view === 'roll') {
-            const rows = GRID_LAYOUT.barRows;
-            ui.rollLow = Math.min(
-                127 - rows + 1,
-                Math.max(0, ui.rollLow + rows * by),
-            );
         } else {
             ui.low = Math.min(108, Math.max(0, ui.low + 12 * by));
         }
@@ -294,8 +284,6 @@ export class GridInput {
         const ui = this.ui();
         if (ui.view === 'params') {
             if (isDown) this.pressParams(tab, ui, x, y);
-        } else if (ui.view === 'roll' && tab.mode === 'note') {
-            if (isDown) this.pressRoll(tab, ui, x, y);
         } else if (tab.mode === 'kit') {
             this.pressKit(ui, x, y, isDown, held);
         } else {
@@ -458,36 +446,6 @@ export class GridInput {
                 });
             }
         }
-    }
-
-    /** A cell of Roll: play that pitch on the step, or rest if it already
-     *  plays only that. */
-    private pressRoll(
-        tab: GridTab,
-        ui: GridUiState,
-        x: number,
-        y: number,
-    ): void {
-        if (y >= GRID_LAYOUT.barRows) return;
-        const step = ui.page * GRID_LAYOUT.cols + x;
-        const midi = ui.rollLow + (GRID_LAYOUT.barRows - 1 - y);
-        const loop = this.loopFor(0);
-        const current = tab.voices[0]?.[step];
-        const shown = current && stepInLoop(current, loop);
-        if (
-            shown?.kind === 'played' &&
-            shown.notes.length === 1 &&
-            midiOf(shown.notes[0]) === midi
-        ) {
-            this.host.gesture({ loop, step, type: 'toggle' });
-            return;
-        }
-        this.host.gesture({
-            loop,
-            notes: [noteName(midi, tab.flats)],
-            steps: [step],
-            type: 'notes',
-        });
     }
 
     private pressParams(

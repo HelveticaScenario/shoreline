@@ -13,12 +13,6 @@ export type CellKind =
     | 'empty'
     /** A step past the lane's length that lengthening brings back. */
     | 'ghost'
-    /** Roll: a step inside the length that plays nothing on a white-key
-     *  row, and on a C row. Black-key rows stay dark. */
-    | 'whiteRow'
-    | 'cRow'
-    /** Roll: the playing step's cells that play nothing. */
-    | 'playhead'
     | 'onset'
     /** A step a tie holds. */
     | 'tail'
@@ -43,7 +37,7 @@ export interface GridCell {
     velocity?: number;
 }
 
-export type GridView = 'edit' | 'roll' | 'params';
+export type GridView = 'edit' | 'params';
 
 /** What the player has chosen on the grid, per selected tab. */
 export interface GridUiState {
@@ -52,8 +46,6 @@ export interface GridUiState {
     page: number;
     /** Note mode: the MIDI note of the keyboard's bottom left key, a C. */
     low: number;
-    /** Note mode: the MIDI note of Roll's bottom row. */
-    rollLow: number;
     /** Kit mode: the first lane shown. */
     firstLane: number;
     /** Kit mode: the lane the Params page edits. */
@@ -98,8 +90,6 @@ export function renderFrame(input: GridFrameInput): GridCell[] {
         const view = new ViewDraw(tab, input.ui, playing, set);
         if (input.ui.view === 'params') {
             view.params();
-        } else if (input.ui.view === 'roll' && tab.mode === 'note') {
-            view.roll();
         } else if (tab.mode === 'kit') {
             view.kit(input.flashing.lanes);
         } else {
@@ -240,65 +230,6 @@ class ViewDraw {
         }
     }
 
-    /** Pitches up the rows, steps across; a held note shows its ties. */
-    roll(): void {
-        const { barRows, cols } = GRID_LAYOUT;
-        const { voice, shown } = this.lane(0);
-        const cursor = this.playing[0]?.step;
-        let sounding: number[] = [];
-        for (let i = 0; i < this.ui.page * cols; i++) {
-            sounding = this.rollNotes(i, sounding);
-        }
-        for (let x = 0; x < cols; x++) {
-            const i = this.ui.page * cols + x;
-            const step = this.stepAt(0, i);
-            sounding = this.rollNotes(i, sounding);
-            const ghost =
-                voice.length > 0 && i >= voice.length
-                    ? this.tab.ghosts[0]?.[i - voice.length]
-                    : undefined;
-            for (let r = 0; r < barRows; r++) {
-                const midi = this.ui.rollLow + (barRows - 1 - r);
-                const plays = sounding.includes(midi);
-                const kind: CellKind = ghost
-                    ? ghost.kind === 'played' &&
-                      ghost.notes.some((n) => midiOf(n) === midi)
-                        ? 'ghost'
-                        : 'off'
-                    : plays
-                      ? step?.kind === 'tie'
-                          ? 'tail'
-                          : i === cursor
-                            ? 'cursor'
-                            : 'onset'
-                      : i >= shown
-                        ? 'off'
-                        : i === cursor
-                          ? 'playhead'
-                          : pitchRow(midi);
-                this.set(x, r, {
-                    kind,
-                    velocity: step?.kind === 'played' ? step.velocity : 5,
-                });
-            }
-        }
-    }
-
-    /** The notes sounding at step `i`, given those at the step before. */
-    private rollNotes(i: number, before: number[]): number[] {
-        const step = this.stepAt(0, i);
-        if (step?.kind === 'tie') {
-            return before;
-        }
-        if (step?.kind !== 'played') {
-            return [];
-        }
-        return step.notes.flatMap((n) => {
-            const midi = midiOf(n);
-            return midi === null ? [] : [midi];
-        });
-    }
-
     /** A bar per step of the selected lane, its height the setting. */
     params(): void {
         const { barRows, cols } = GRID_LAYOUT;
@@ -331,7 +262,6 @@ class ViewDraw {
 function controlOn(control: GridControl, ui: GridUiState): boolean {
     switch (control) {
         case 'edit':
-        case 'roll':
         case 'params':
             return ui.view === control;
         case 'shift':
@@ -354,7 +284,7 @@ function drawControls(
     set: Set,
 ): void {
     GRID_LAYOUT.controls.forEach((control, x) => {
-        if (control === null || (control === 'roll' && tab?.mode !== 'note')) {
+        if (control === null) {
             return;
         }
         set(x, GRID_LAYOUT.controlRow, {
@@ -384,31 +314,20 @@ function drawTabs(
     }
 }
 
-/** Roll's background for an empty step on the row of `midi`, so the rows
- *  read as a keyboard on its side. */
-function pitchRow(midi: number): CellKind {
-    if (isBlackKey(midi)) return 'off';
-    return midi % 12 === 0 ? 'cRow' : 'whiteRow';
-}
-
 /** The level the grid lights `cell` at. */
 export function levelOf(cell: GridCell): number {
     switch (cell.kind) {
         case 'off':
             return 0;
-        case 'whiteRow':
-            return 1;
         // Dim, but clear of off: the steps a lane loops over show its length.
         case 'empty':
         case 'blackKey':
-        case 'cRow':
             return 2;
         case 'control':
         case 'ghost':
             return 3;
         case 'key':
         case 'tab':
-        case 'playhead':
             return 4;
         case 'tail':
             return 5;

@@ -1,6 +1,6 @@
 /**
  * Note names as mini-notation writes them (`c3`, `eb`, `f#2`, `cs4`), as MIDI
- * note numbers the keyboard and Roll lay out. An octave left out is 4.
+ * note numbers the keyboard lays out. An octave left out is 4.
  */
 import {
     isBlackKey as isBlackSemitone,

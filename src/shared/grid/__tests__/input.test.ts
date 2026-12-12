@@ -219,7 +219,7 @@ describe('note mode', () => {
     test('holding edit and tapping a step sets the length', () => {
         const { gestures, input, pressControl, releaseControl, tap } =
             harness();
-        input.ui().view = 'roll';
+        input.ui().view = 'params';
         pressControl('edit');
         tap(5, 1);
         releaseControl('edit');
@@ -235,30 +235,6 @@ describe('note mode', () => {
         tap(3, 0);
         releaseControl('shift');
         expect(gestures).toEqual([{ count: 2, step: 3, type: 'loops' }]);
-    });
-
-    test('roll plays a pitch on a step, or rests a step playing only that', () => {
-        const { gestures, layout, tap, tapControl } = harness();
-        tapControl('roll');
-        const row = (midi: number) => layout.barRows - 1 - (midi - 48);
-        tap(1, row(50));
-        tap(0, row(48));
-        expect(gestures).toEqual([
-            { loop: 0, notes: ['d3'], steps: [1], type: 'notes' },
-            { loop: 0, step: 0, type: 'toggle' },
-        ]);
-    });
-
-    test('roll moves a screen of pitches at a time', () => {
-        const { gestures, input, layout, tap, tapControl } = harness();
-        tapControl('roll');
-        tapControl('up');
-        expect(input.ui().rollLow).toBe(48 + layout.barRows);
-        expect(input.ui().low).toBe(48);
-        tap(1, layout.barRows - 1);
-        expect(gestures).toEqual([
-            { loop: 0, notes: ['f#3'], steps: [1], type: 'notes' },
-        ]);
     });
 
     test('a step held while the tab changes is let go', () => {
@@ -310,12 +286,6 @@ describe('kit mode', () => {
         expect(gestures).toEqual([
             { count: 2, lane: 0, step: 0, type: 'loops' },
         ]);
-    });
-
-    test('roll is no view of a kit', () => {
-        const { input, tapControl } = kit();
-        tapControl('roll');
-        expect(input.ui().view).toBe('edit');
     });
 });
 

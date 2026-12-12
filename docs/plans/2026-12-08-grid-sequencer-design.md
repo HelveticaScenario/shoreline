@@ -310,13 +310,13 @@ After a run, every tab re-reads its steps from the patch: what the grid last wro
 The bottom two rows are the same on every view: controls on row 6 and tabs on row 7.
 
 ```
-rows 0–5  step editor (note: steps + keyboard; kit: lanes) or Roll / Params
-row 6:  [E][R][P][C] [◀][▶][−][+]  [l1][l2][l3][l4]  [⇧][↶][ ][ ]
-         views   copy   page  oct/lanes  loop lens     shift undo
+rows 0–5  step editor (note: steps + keyboard; kit: lanes) or Params
+row 6:  [E][P][C] [◀][▶][−][+]  [l1][l2][l3][l4]  [⇧][↶][ ][ ][ ]
+        views copy  page  oct/lanes  loop lens     shift undo
 row 7:  [$grid-0][$grid-1][$grid-2] …                  tabs, one per $grid in call order
 ```
 
-E is the step editor, whose look depends on the tab's `mode`. R (Roll) is note mode only, and P is Params.
+E is the step editor, whose look depends on the tab's `mode`, and P is Params.
 
 ### 5.1 Tabs (row 7)
 
@@ -340,9 +340,9 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
     - The current note is the last key pressed, otherwise what this step held before it was turned off (remembered for the session), otherwise the nearest note to its left.
     - The current velocity is the last one set on the Params page, otherwise 5.
 - **Hold step(s) + key(s):** a key adds its note to the notes the first held step plays, and a key that step already plays takes its note off; taking the last off rests the step. Every held step takes the result. Several notes make `[c3,e3,g3]`, up to `lanes`; past that, a new note replaces the oldest. With `lanes: 1`, the default, a key swaps the note.
-- **Chords:** notes that make a chord are written as that chord, named by the engine's `name_notes` (N-API `nameNotes`), as the scope and piano roll name it: C, E and G write `c3:M`, E, G and C above write `c3:M^1`, C and G write `c3:5`. A chord step lights each of its tones on the keys and in Roll.
+- **Chords:** notes that make a chord are written as that chord, named by the engine's `name_notes` (N-API `nameNotes`), as the scope and piano roll name it: C, E and G write `c3:M`, E, G and C above write `c3:M^1`, C and G write `c3:5`. A chord step lights each of its tones on the keys.
 - **Hold step + tap a later step:** tie through it with `_`. The later step joins the held steps, and the tie is made when it is let go with no key pressed meanwhile, whichever step is let go first; a key pressed instead sets the notes of every held step. A tie from an empty step first gives it the current note.
-- **Hold [E] + tap the new last step:** set the sequence length, as kria's loop key does. Steps dropped from the end are remembered for the session: they light faintly past the end (varibright 3), in Roll too, and lengthening brings them back.
+- **Hold [E] + tap the new last step:** set the sequence length, as kria's loop key does. Steps dropped from the end are remembered for the session: they light faintly past the end (varibright 3), and lengthening brings them back.
 - **Empty `$grid`:** shows 16 empty steps. The first press writes the whole page (`-` for the other steps), so the length is in the text.
 - **Lights:** onset brightness follows velocity (varibright 6–11). The keyboard lights the held step's notes.
 
@@ -358,7 +358,6 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 
 ### 5.4 Other views
 
-- **Roll [R]** (note mode; Launchpad / Push melodic): rows 0–5 are pitches and columns are steps. Notes show with their ties. Inside the length, empty white-key rows light at varibright 1 and C rows at 2, black-key rows stay dark, so the rows read as a keyboard. `−`/`+` move it by as many pitches as it shows.
 - **Params [P]** (kria-style pages): hold P and tap a column to choose a page. Each step's column becomes a bar on rows 0–5, for the selected `$grid` (note mode) or the selected lane (kit mode). Tapping a row sets the value; tapping the lit top of a bar resets it to the default, which writes no suffix.
 
     | Page           | Bar rows (bottom → top)          | Default |
@@ -426,7 +425,7 @@ One tab per `$grid` in the running patch, in call order, so tab n is `$grid-n`. 
 2. **PR 2:** kit mode (Part B). `.k` and its types can follow as **PR 2b** if they turn out larger than the rest.
 3. **`$grid` core:** the `Steps` pattern source in both modes, the factory, `DEFAULT_KIT`, and the live write path driven from a test surface.
 4. **monome:** the serialosc driver, both step editors, the tab row, `$cycle` playhead live state.
-5. **Depth:** Roll, Params, loop lens.
+5. **Depth:** Params, loop lens.
 
 Later updates: scale mode (degrees and an in-key keyboard), "Convert to `$grid`" for existing patterns, an optional read-only lock on the selected string, and Launchpad and Push over MIDI.
 
