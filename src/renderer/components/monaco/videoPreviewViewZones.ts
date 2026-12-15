@@ -52,7 +52,7 @@ export function createVideoPreviewViewZones({
         canvas.className = 'video-preview-canvas';
         canvas.style.height = `${height - PANEL_PADDING}px`;
         canvas.style.background = tokens.color.bg.canvas;
-        canvas.style.border = `1px solid ${tokens.color.viz.previewBorder}`;
+        canvas.style.border = '1px solid rgba(255, 255, 255, 0.15)';
         canvas.style.boxSizing = 'border-box';
 
         const container = document.createElement('div');

@@ -96,7 +96,7 @@
 
 .audio-panic-restart-btn {
     background: var(--color-error);
-    color: var(--text-bright);
+    color: var(--text-inverse);
     border: none;
     padding: 10px var(--space-5);
     border-radius: var(--radius-md);

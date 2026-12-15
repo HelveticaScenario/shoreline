@@ -1,10 +1,37 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFINED_CSS_TOKEN_NAMES, renderTokensCss } from './cssTokens';
+import { tokens } from './tokens';
 
 const RENDERER_DIR = path.resolve(import.meta.dirname, '..');
 const TOKENS_CSS_PATH = path.resolve(import.meta.dirname, 'tokens.css');
+
+/** Tokens shared between TS (`tokens.ts`) and CSS (`tokens.css`). */
+const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
+    '--accent-muted': tokens.color.accent.muted,
+    '--accent-primary': tokens.color.accent.primary,
+    '--accent-secondary': tokens.color.accent.secondary,
+    '--bg-active': tokens.color.bg.active,
+    '--bg-canvas': tokens.color.bg.canvas,
+    '--bg-hover': tokens.color.bg.hover,
+    '--bg-primary': tokens.color.bg.primary,
+    '--bg-secondary': tokens.color.bg.secondary,
+    '--bg-tertiary': tokens.color.bg.tertiary,
+    '--border-default': tokens.color.border.default,
+    '--border-subtle': tokens.color.border.subtle,
+    '--color-error': tokens.color.status.error,
+    '--color-info': tokens.color.status.info,
+    '--color-success': tokens.color.status.success,
+    '--color-warning': tokens.color.status.warning,
+    '--editor-active-seq-step': tokens.color.editor.activeSeqStep,
+    '--font-mono': tokens.font.mono,
+    '--text-bright': tokens.color.text.bright,
+    '--text-muted': tokens.color.text.muted,
+    '--text-primary': tokens.color.text.primary,
+    '--text-secondary': tokens.color.text.secondary,
+    '--viz-scope-lane-r': tokens.color.viz.scopeLanes[0],
+    '--viz-scope-trigger': tokens.color.viz.scopeTrigger,
+};
 
 /** CSS custom properties set dynamically on elements by JS/CSS layout code. */
 const RUNTIME_CSS_VARS = new Set([
@@ -29,20 +56,43 @@ function collectCssFiles(dir: string): string[] {
     return out.sort();
 }
 
+function readNormalized(file: string): string {
+    return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+}
+
 function stripCssComments(source: string): string {
-    return source.replace(/\/\*[\s\S]*?\*\//g, '');
+    return source.replace(/\/\*[\s\S]*?\*\//g, (match) =>
+        match.replace(/[^\n]/g, ''),
+    );
+}
+
+function parseRootCustomProperties(source: string): Map<string, string> {
+    const props = new Map<string, string>();
+    for (const match of stripCssComments(source).matchAll(
+        /(--[a-zA-Z0-9-]+)\s*:\s*([^;]+);/g,
+    )) {
+        props.set(match[1], match[2].trim());
+    }
+    return props;
 }
 
 describe('design tokens', () => {
-    it('keeps tokens.css in sync with tokens.ts', () => {
-        const onDisk = fs.readFileSync(TOKENS_CSS_PATH, 'utf8');
-        expect(onDisk).toBe(renderTokensCss());
+    it('keeps shared tokens in sync between tokens.ts and tokens.css', () => {
+        const cssProps = parseRootCustomProperties(
+            readNormalized(TOKENS_CSS_PATH),
+        );
+        for (const [name, expected] of Object.entries(SHARED_CSS_TOKENS)) {
+            expect(cssProps.get(name), name).toBe(expected);
+        }
     });
 
     it('uses only defined CSS custom properties across renderer stylesheets', () => {
+        const defined = parseRootCustomProperties(
+            readNormalized(TOKENS_CSS_PATH),
+        );
         const unknown: string[] = [];
         for (const file of collectCssFiles(RENDERER_DIR)) {
-            const source = stripCssComments(fs.readFileSync(file, 'utf8'));
+            const source = stripCssComments(readNormalized(file));
             const localDefs = new Set<string>();
             for (const match of source.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) {
                 localDefs.add(match[1]);
@@ -50,7 +100,7 @@ describe('design tokens', () => {
             for (const match of source.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
                 const name = match[1];
                 if (
-                    !DEFINED_CSS_TOKEN_NAMES.has(name) &&
+                    !defined.has(name) &&
                     !RUNTIME_CSS_VARS.has(name) &&
                     !localDefs.has(name)
                 ) {
@@ -66,17 +116,20 @@ describe('design tokens', () => {
     it('forbids raw color literals outside tokens.css', () => {
         const violations: string[] = [];
         const rawColorPattern =
-            /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab)\s*\(/g;
+            /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\s*\(/g;
         for (const file of collectCssFiles(RENDERER_DIR)) {
             if (file === TOKENS_CSS_PATH) continue;
             const rel = path.relative(RENDERER_DIR, file);
-            const lines = stripCssComments(fs.readFileSync(file, 'utf8')).split(
-                '\n',
-            );
-            lines.forEach((line, index) => {
-                // Skip url(...) data URIs or font paths if any
-                if (line.includes('url(')) return;
-                for (const match of line.matchAll(rawColorPattern)) {
+            const lines = stripCssComments(readNormalized(file)).split('\n');
+            lines.forEach((rawLine, index) => {
+                // Only inspect property values (after `:`) so `#id` selectors are ignored,
+                // and strip `url(...)` substrings without skipping the rest of the line.
+                const colon = rawLine.indexOf(':');
+                if (colon === -1) return;
+                const value = rawLine
+                    .slice(colon + 1)
+                    .replace(/url\([^)]*\)/g, '');
+                for (const match of value.matchAll(rawColorPattern)) {
                     violations.push(`${rel}:${index + 1}: ${match[0]}`);
                 }
             });

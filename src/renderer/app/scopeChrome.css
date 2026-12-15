@@ -1,6 +1,6 @@
 .scope-group-bar {
     position: relative;
-    z-index: var(--z-chrome-bar);
+    z-index: 12;
     pointer-events: auto;
     flex: 0 0 auto;
     width: 100%;
@@ -74,7 +74,7 @@
 
 .scope-canvas-wrap {
     position: relative;
-    z-index: var(--z-chrome);
+    z-index: 10;
     pointer-events: auto;
     min-width: 0;
     display: flex;
@@ -179,7 +179,7 @@
     height: 14px;
     transform: translateY(-50%);
     cursor: ns-resize;
-    z-index: var(--z-chrome-top);
+    z-index: 25;
     display: flex;
     align-items: center;
     pointer-events: auto;
@@ -199,7 +199,7 @@
 
 .scope-trigger-arrow {
     position: relative;
-    z-index: var(--z-overlay);
+    z-index: 2;
     width: 0;
     height: 0;
     border-top: 4.5px solid transparent;
@@ -213,7 +213,7 @@
 
 .scope-trigger-tag {
     position: relative;
-    z-index: var(--z-overlay);
+    z-index: 2;
     margin-left: var(--space-1);
     padding: 1px var(--space-1);
     border-radius: var(--radius-sm);
@@ -618,7 +618,7 @@
     height: 5px;
     cursor: ns-resize;
     pointer-events: auto;
-    z-index: var(--z-sash);
+    z-index: 20;
     display: flex;
     align-items: flex-end;
     justify-content: center;

@@ -17,24 +17,6 @@ import {
     type SpectrumAnalyzer,
 } from './eqSpectrum';
 
-export interface EqColors {
-    bg: string;
-    grid: string;
-    text: string;
-    curve: string;
-    spectrum: string;
-    font: string;
-}
-
-export const EQ_COLORS: EqColors = {
-    bg: tokens.color.bg.primary,
-    curve: tokens.color.text.primary,
-    font: tokens.font.mono,
-    grid: tokens.color.border.subtle,
-    spectrum: tokens.color.text.muted,
-    text: tokens.color.text.muted,
-};
-
 /** A section's node as drawn: live values plus its code-side ghost. */
 const FREQ_LABELS: [number, string][] = [
     [50, '50'],
@@ -47,11 +29,7 @@ const FREQ_LABELS: [number, string][] = [
     [10000, '10k'],
 ];
 
-export function drawGrid(
-    ctx: CanvasRenderingContext2D,
-    g: EqGeometry,
-    colors: EqColors,
-): void {
+export function drawGrid(ctx: CanvasRenderingContext2D, g: EqGeometry): void {
     const columns: number[] = [];
     for (let decade = 10; decade <= 10000; decade *= 10) {
         for (let m = 1; m < 10; m++) {
@@ -62,7 +40,7 @@ export function drawGrid(
         }
     }
     const rows = [-18, -12, -6, 6, 12, 18].map((db) => gainToY(g, db));
-    drawGridLines(ctx, { ...g, columns, rows, zeroY: gainToY(g, 0) }, colors);
+    drawGridLines(ctx, { ...g, columns, rows, zeroY: gainToY(g, 0) });
 
     ctx.textBaseline = 'top';
     ctx.textAlign = 'center';
@@ -86,7 +64,6 @@ export function drawSpectrum(
     ctx: CanvasRenderingContext2D,
     g: EqGeometry,
     spectrum: SpectrumAnalyzer,
-    colors: EqColors,
     scratch: Float64Array,
 ): void {
     spectrum.sample(g.freqs, scratch);
@@ -104,7 +81,7 @@ export function drawSpectrum(
     }
     ctx.lineTo(g.left + g.freqs.length - 1, g.bottom);
     ctx.closePath();
-    ctx.fillStyle = colors.spectrum;
+    ctx.fillStyle = tokens.color.text.muted;
     ctx.globalAlpha = 0.18;
     ctx.fill();
     ctx.globalAlpha = 1;
@@ -121,7 +98,6 @@ export function drawNode(
         modulated: boolean;
         ghost: boolean;
     },
-    colors: EqColors,
 ): void {
     const color = SECTION_COLORS[index % SECTION_COLORS.length];
     const r = NODE_RADIUS + (opts.hovered || opts.selected ? 1.5 : 0);
@@ -141,17 +117,17 @@ export function drawNode(
     ctx.fill();
     if (opts.modulated) {
         ctx.setLineDash([3, 2]);
-        ctx.strokeStyle = colors.curve;
+        ctx.strokeStyle = tokens.color.text.primary;
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.setLineDash([]);
     } else if (opts.selected) {
-        ctx.strokeStyle = colors.curve;
+        ctx.strokeStyle = tokens.color.text.primary;
         ctx.lineWidth = 2;
         ctx.stroke();
     }
     ctx.fillStyle = tokens.color.bg.secondary;
-    ctx.font = `bold 9px ${colors.font}`;
+    ctx.font = `bold 9px ${tokens.font.mono}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(index + 1), x, y + 0.5);

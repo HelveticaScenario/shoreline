@@ -31,6 +31,7 @@ import './index.css';
 import { Component, StrictMode } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import App from './App';
+import { applyMonacoTheme } from './components/monaco/theme';
 import { tokens } from './design';
 
 /** What the renderer shows when it cannot go on: the error and a way out. */
@@ -156,6 +157,7 @@ const monaco = await startMonaco().catch((error: unknown) => {
 // dispose, which otherwise throws "InstantiationService has been disposed" on
 // the next suggest/hover. monaco-editor#4612.
 installHoverDelegateAnchor(monaco);
+applyMonacoTheme(monaco);
 
 // Set up main process log forwarding to renderer console
 // This allows viewing main process logs in the renderer's DevTools

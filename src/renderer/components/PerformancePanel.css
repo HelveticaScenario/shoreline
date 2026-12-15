@@ -12,10 +12,6 @@
     font-size: calc(var(--font-size) - 2px);
 }
 
-.performance-panel .device-select {
-    width: 100%;
-}
-
 .performance-panel-toggle {
     width: 100%;
     margin-bottom: var(--sp-1);

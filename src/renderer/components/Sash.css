@@ -2,7 +2,7 @@
    the editor's scrollbar alone. Each panel places it on its own edge. */
 .app-sash {
     position: absolute;
-    z-index: var(--z-sash);
+    z-index: 20;
     touch-action: none;
 }
 

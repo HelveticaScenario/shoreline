@@ -5,7 +5,7 @@ import type {
 } from '../../../shared/dsl/pianorollTypes';
 import type { TransportSnapshot } from '../../../shared/ipcTypes';
 import type { ScopeView } from '../../types/editor';
-import { ROLL_COLORS, drawPianoroll } from './drawPianoroll';
+import { drawPianoroll } from './drawPianoroll';
 import { chromeOf } from './pianorollChrome';
 import { type RollFrame, patternFrame, signalFrame } from './pianorollFrame';
 
@@ -21,7 +21,7 @@ export class PianorollCanvases {
     private readonly canvases = new Map<string, HTMLCanvasElement>();
     /** The piano rolls among the views, by canvas key. */
     private pianorolls = new Map<string, PianorollDef>();
-    /** Each roll's last frame, so a roll redraws on resize, tab switch, or theme change while stopped. */
+    /** Each roll's last frame, so a roll redraws on resize or tab switch while stopped. */
     private readonly lastPianorolls = new Map<string, LastPianoroll>();
 
     /** Take the running patch's piano rolls, dropping last frames of rolls that changed. */
@@ -142,7 +142,6 @@ export class PianorollCanvases {
             drawPianoroll(canvas, frame, {
                 beatsPerBar,
                 color: def.color,
-                colors: ROLL_COLORS,
             });
         }
     }
@@ -157,7 +156,6 @@ export class PianorollCanvases {
         drawPianoroll(canvas, last.frame, {
             beatsPerBar: last.beatsPerBar,
             color: last.color,
-            colors: ROLL_COLORS,
         });
     }
 }

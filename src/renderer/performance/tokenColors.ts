@@ -22,7 +22,7 @@ import {
 import { ColorScheme } from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/theme';
 import type { IColorTheme } from '@codingame/monaco-vscode-api/vscode/vs/platform/theme/common/themeService';
 import type * as MonacoNamespace from 'monaco-editor';
-import { monacoThemeData } from '../components/monaco/theme';
+import { MONACO_THEME_DATA } from '../components/monaco/theme';
 
 /** How a token is drawn: its color and whether it is bold or italic. */
 export interface TokenStyle {
@@ -58,10 +58,9 @@ export class TokenColors {
     private readonly unexpectedBracket: string | undefined;
 
     constructor(
-        data: MonacoNamespace.editor.IStandaloneThemeData = monacoThemeData(),
+        data: MonacoNamespace.editor.IStandaloneThemeData = MONACO_THEME_DATA,
     ) {
-        const base =
-            data.base === 'vs' ? builtinThemes.vs : builtinThemes.vs_dark;
+        const base = builtinThemes.vs_dark;
         const rules: ITokenThemeRule[] = [...base.rules];
         const foreground = data.colors['editor.foreground'];
         const background = data.colors['editor.background'];
@@ -88,7 +87,7 @@ export class TokenColors {
                     ? Color.fromHex(hex)
                     : registry.resolveDefaultColor(id, colorTheme);
             },
-            type: data.base === 'vs' ? ColorScheme.LIGHT : ColorScheme.DARK,
+            type: ColorScheme.DARK,
         } as IColorTheme;
         this.brackets = BRACKET_LEVEL_COLORS.flatMap((id) => {
             const color = colorTheme.getColor(id);

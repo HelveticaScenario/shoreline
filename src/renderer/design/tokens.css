@@ -1,5 +1,8 @@
-/* Generated from src/renderer/design/tokens.ts via src/renderer/design/cssTokens.ts. */
-/* Do not edit by hand; update tokens.ts and run `pnpm generate-tokens`. */
+/*
+ * Shoreline's Modular Dark CSS design tokens.
+ * Shared colors and `--font-mono` stay in lockstep with `tokens.ts` (enforced
+ * by `tokens.test.ts`); CSS-only scales live here directly.
+ */
 :root {
     /* Typography */
     --font-mono: 'Fira Code', 'SF Mono', 'Monaco', 'Inconsolata', monospace;
@@ -68,7 +71,6 @@
     --viz-meter-solo: #4a7fd4;
 
     /* Radii */
-    --radius-none: 0;
     --radius-xs: 2px;
     --radius-sm: 3px;
     --radius-md: 4px;
@@ -81,20 +83,9 @@
     --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
     --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.55);
 
-    /* Z-index layers */
-    --z-backdrop: -1;
-    --z-base: 0;
-    --z-raised: 1;
-    --z-overlay: 2;
-    --z-sticky: 5;
-    --z-chrome: 10;
-    --z-chrome-bar: 12;
-    --z-sash: 20;
-    --z-chrome-top: 25;
+    /* App-wide overlay z-index layers */
     --z-popover: 1000;
     --z-modal: 2000;
-    --z-modal-top: 2001;
-    --z-conflict: 9998;
     --z-toast: 9999;
     --z-dialog-top: 10000;
 

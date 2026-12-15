@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
-import { applyMonacoTheme } from '../monaco/theme';
 import { configureJsonBuffers } from '../monaco/jsonBuffers';
 import { registerDocsPageText } from '../monaco/languageServer/docsPageText';
 import { setupPatchLanguage } from '../monaco/monacoLanguage';
@@ -15,21 +14,14 @@ interface MonacoRegistrationsParams {
 }
 
 /**
- * Owns everything registered on the shared Monaco instance: theme, JSON
- * schemas, keybindings.json completion and diagnostics, the patch language
- * with its language client, and the text of docs pages.
+ * Owns everything registered on the shared Monaco instance: JSON schemas,
+ * keybindings.json completion and diagnostics, the patch language with its
+ * language client, and the text of docs pages.
  */
 export function useMonacoRegistrations({
     monaco,
     schemas,
 }: MonacoRegistrationsParams) {
-    useEffect(() => {
-        if (!monaco) {
-            return;
-        }
-        applyMonacoTheme(monaco);
-    }, [monaco]);
-
     useEffect(() => {
         if (!monaco) {
             return;

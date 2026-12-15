@@ -238,6 +238,7 @@
 
 .button-toggle.active {
     background: var(--accent-muted);
+    color: var(--text-bright);
     border-style: solid;
     border-color: var(--accent-primary);
 }

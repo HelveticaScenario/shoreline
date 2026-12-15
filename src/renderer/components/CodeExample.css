@@ -32,7 +32,7 @@
 
 .code-example-copy {
     position: absolute;
-    z-index: var(--z-raised);
+    z-index: 1;
     top: 6px;
     right: 6px;
     display: flex;

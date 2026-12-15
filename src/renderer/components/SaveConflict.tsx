@@ -3,7 +3,7 @@ import { DiffEditor } from '@monaco-editor/react';
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { useOverlayPanel } from '../hooks/useOverlayPanel';
 import { useSettings } from '../settings/SettingsContext';
-import { applyMonacoTheme, MONACO_THEME_ID } from './monaco/theme';
+import { MONACO_THEME_ID } from './monaco/theme';
 import './SaveConflict.css';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
@@ -130,9 +130,6 @@ export function SaveConflictDiff({
                             filePath.endsWith('.json') ? 'json' : PATCH_LANGUAGE
                         }
                         theme={MONACO_THEME_ID}
-                        beforeMount={(monaco) => {
-                            applyMonacoTheme(monaco);
-                        }}
                         options={{
                             readOnly: true,
                             renderSideBySide: true,

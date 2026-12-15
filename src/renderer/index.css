@@ -47,7 +47,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
     background: var(--border-default);
-    border-radius: var(--radius-none);
+    border-radius: 0;
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -60,7 +60,7 @@ body {
 
 .active-seq-step {
     background-color: var(--editor-active-seq-step);
-    border-radius: var(--radius-none);
+    border-radius: 0;
     color: var(--accent-secondary) !important;
     font-weight: 600;
 }

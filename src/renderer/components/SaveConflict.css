@@ -2,7 +2,7 @@
     position: fixed;
     right: var(--space-4);
     bottom: 48px;
-    z-index: var(--z-conflict);
+    z-index: calc(var(--z-toast) - 1);
     width: min(440px, calc(100vw - 32px));
     box-sizing: border-box;
     padding: var(--space-3) 14px;

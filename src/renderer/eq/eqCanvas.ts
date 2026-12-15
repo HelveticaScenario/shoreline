@@ -3,6 +3,7 @@
  * code's when it diverges) and Q handles over the painted layers. Geometry
  * is in CSS pixels; drawing scales by devicePixelRatio.
  */
+import { tokens } from '../design';
 import { sectionResponseDb } from './eqMath';
 import type { EqSectionView } from './eqPanelModel';
 import { sectionIsModulated } from './eqPanelModel';
@@ -14,12 +15,7 @@ import {
     nodePosition,
     qHandles,
 } from './eqGeometry';
-import {
-    type EqColors,
-    drawGrid,
-    drawNode,
-    drawSpectrum,
-} from './eqCanvasLayers';
+import { drawGrid, drawNode, drawSpectrum } from './eqCanvasLayers';
 import type { SpectrumAnalyzer } from './eqSpectrum';
 
 export interface DrawSection {
@@ -132,7 +128,6 @@ export function drawEq(
     g: EqGeometry,
     scratch: EqScratch,
     state: EqDrawState,
-    colors: EqColors,
 ): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -141,10 +136,10 @@ export function drawEq(
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.width, g.height);
-    ctx.fillStyle = colors.bg;
+    ctx.fillStyle = tokens.color.bg.primary;
     ctx.fillRect(0, 0, g.width, g.height);
 
-    drawGrid(ctx, g, colors);
+    drawGrid(ctx, g);
 
     ctx.save();
     ctx.beginPath();
@@ -152,13 +147,13 @@ export function drawEq(
     ctx.clip();
 
     if (state.spectrum) {
-        drawSpectrum(ctx, g, state.spectrum, colors, scratch.spectrum);
+        drawSpectrum(ctx, g, state.spectrum, scratch.spectrum);
     }
 
     for (const list of state.background) {
         sumResponse(list, state, g, scratch);
         strokeCurve(ctx, g, scratch.sum);
-        ctx.strokeStyle = colors.curve;
+        ctx.strokeStyle = tokens.color.text.primary;
         ctx.globalAlpha = 0.25;
         ctx.lineWidth = 1;
         ctx.stroke();
@@ -180,12 +175,12 @@ export function drawEq(
     });
 
     fillToZero(ctx, g, scratch.sum);
-    ctx.fillStyle = colors.curve;
+    ctx.fillStyle = tokens.color.text.primary;
     ctx.globalAlpha = 0.06;
     ctx.fill();
     ctx.globalAlpha = 1;
     strokeCurve(ctx, g, scratch.sum);
-    ctx.strokeStyle = colors.curve;
+    ctx.strokeStyle = tokens.color.text.primary;
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -199,7 +194,7 @@ export function drawEq(
         );
         strokeCurve(ctx, g, scratch.sum);
         ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = colors.curve;
+        ctx.strokeStyle = tokens.color.text.primary;
         ctx.globalAlpha = 0.6;
         ctx.lineWidth = 1.5;
         ctx.stroke();
@@ -230,19 +225,12 @@ export function drawEq(
             ctx.setLineDash([]);
             ctx.globalAlpha = 1;
         }
-        drawNode(
-            ctx,
-            gp.x,
-            gp.y,
-            i,
-            {
-                ghost: true,
-                hovered: false,
-                modulated: false,
-                selected: false,
-            },
-            colors,
-        );
+        drawNode(ctx, gp.x, gp.y, i, {
+            ghost: true,
+            hovered: false,
+            modulated: false,
+            selected: false,
+        });
     });
 
     const sel =
@@ -289,18 +277,11 @@ export function drawEq(
         if (!p) {
             return;
         }
-        drawNode(
-            ctx,
-            p.x,
-            p.y,
-            i,
-            {
-                ghost: false,
-                hovered: i === state.hovered,
-                modulated: sectionIsModulated(view),
-                selected: i === state.selected,
-            },
-            colors,
-        );
+        drawNode(ctx, p.x, p.y, i, {
+            ghost: false,
+            hovered: i === state.hovered,
+            modulated: sectionIsModulated(view),
+            selected: i === state.selected,
+        });
     });
 }

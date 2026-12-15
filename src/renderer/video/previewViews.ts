@@ -19,7 +19,7 @@ const luma = (data: Uint8Array, i: number): number =>
  * What shows behind a preview picture, so transparent parts read as such. It
  * stops at the content box, so the canvas's translucent border stays plain.
  */
-const CHECKERBOARD = `repeating-conic-gradient(${tokens.color.viz.checkerDark} 0% 25%, ${tokens.color.viz.checkerLight} 0% 50%) 50% / 12px 12px content-box`;
+const CHECKERBOARD = `repeating-conic-gradient(${tokens.color.text.muted} 0% 25%, ${tokens.color.text.secondary} 0% 50%) 50% / 12px 12px content-box`;
 
 /**
  * Writes green phosphor into a black RGBA image. Every plotted sample shows at
@@ -129,7 +129,7 @@ export function drawPreview(
     canvas.style.aspectRatio = `${width} / ${height}`;
     ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
 
-    ctx.strokeStyle = tokens.color.viz.previewGuide;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     if (view === 'waveform') {

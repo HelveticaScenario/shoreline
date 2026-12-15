@@ -1,5 +1,3 @@
-import { mixHex } from './colorUtils';
-
 const palette = {
     black: '#000000',
     gray950: '#0a0a0a',
@@ -9,7 +7,6 @@ const palette = {
     gray800: '#1a1a1a',
     gray750: '#222222',
     gray700: '#2a2a2a',
-    gray650: '#3a3a3a',
     gray500: '#555555',
     gray400: '#888888',
     gray200: '#cccccc',
@@ -18,7 +15,6 @@ const palette = {
 
     teal900: '#1f3a3a',
     teal700: '#2d6b5f',
-    teal600: '#3d7b6f',
     teal400: '#4ec9b0',
     cyan300: '#5ce1e6',
 
@@ -27,17 +23,14 @@ const palette = {
     amber350: '#e5b567',
     red400: '#e05561',
     blue400: '#61afef',
-    blue500: '#4a7fd4',
-    purple400: '#c678dd',
 } as const;
 
 /**
- * Single source of truth for Shoreline's Modular Dark design system.
+ * Canonical Modular Dark design tokens for non-DOM surfaces (Monaco, Canvas 2D
+ * renderers, Performance Window, video previews).
  *
- * Non-DOM surfaces (Monaco, Canvas 2D renderers, Performance Window, video
- * previews) import `tokens` directly. DOM stylesheets consume the matching CSS
- * custom properties generated into `tokens.css` (kept in lockstep by
- * `tokens.test.ts`).
+ * Shared values (colors and `--font-mono`) are mirrored in `tokens.css` and
+ * kept in lockstep by `tokens.test.ts`.
  */
 export const tokens = {
     color: {
@@ -49,25 +42,21 @@ export const tokens = {
             tertiary: palette.gray850,
             hover: palette.gray800,
             active: palette.teal900,
-            surface: palette.gray700,
         },
         border: {
             subtle: palette.gray750,
             default: palette.gray700,
-            strong: palette.gray650,
         },
         text: {
             primary: palette.gray200,
             secondary: palette.gray400,
             muted: palette.gray500,
             bright: palette.white,
-            inverse: palette.gray950,
         },
         accent: {
             primary: palette.teal400,
             secondary: palette.cyan300,
             muted: palette.teal700,
-            mutedHover: palette.teal600,
         },
         status: {
             success: palette.green400,
@@ -85,7 +74,6 @@ export const tokens = {
             type: palette.teal400,
             punctuation: palette.gray400,
             constant: palette.cyan300,
-            magenta: palette.purple400,
         },
         editor: {
             foreground: palette.gray200,
@@ -98,10 +86,6 @@ export const tokens = {
             lineNumber: palette.gray500,
             lineNumberActive: palette.gray400,
             activeSeqStep: 'rgba(78, 201, 176, 0.25)',
-            transparent: '#00000000',
-        },
-        overlay: {
-            scrim: 'rgba(0, 0, 0, 0.55)',
         },
         viz: {
             /** Trigger threshold line and trigger-mode amber accent on oscilloscopes. */
@@ -144,85 +128,14 @@ export const tokens = {
                 mid: palette.amber400,
                 hot: palette.red400,
                 peak: palette.gray150,
-                solo: palette.blue500,
-                clipLow: mixHex(palette.red400, palette.black, 0.45),
-                clipMid: mixHex(palette.red400, palette.black, 0.2),
-                clipPeak: mixHex(palette.red400, palette.white, 0.55),
+                /** Shades of `hot` for clipping bars (45% black, 20% black, 55% white). */
+                clipLow: '#7b2f35',
+                clipMid: '#b3444e',
+                clipPeak: '#f1b3b8',
             },
-            traceOverlay: '#ff5ab4',
-            traceBeam: '#5aff8c',
-            previewBorder: 'rgba(255, 255, 255, 0.15)',
-            previewGuide: 'rgba(255, 255, 255, 0.18)',
-            checkerLight: palette.gray400,
-            checkerDark: palette.gray500,
         },
     },
     font: {
         mono: "'Fira Code', 'SF Mono', 'Monaco', 'Inconsolata', monospace",
-        sizeBase: '18px',
-        lineHeight: 1.6,
-        size: {
-            '2xs': '9px',
-            xs: '10px',
-            sm: '11px',
-            md: '12px',
-            base: '13px',
-            lg: '14px',
-            xl: '16px',
-            '2xl': '18px',
-            '3xl': '20px',
-        },
-    },
-    space: {
-        /** Character-width rhythm units (`1ch ≈ font-size * 0.6`). */
-        ch: {
-            half: '0.5ch',
-            1: '1ch',
-            2: '2ch',
-        },
-        /** Pixel spacing scale for compact controls and overlays. */
-        px: {
-            1: '4px',
-            2: '8px',
-            3: '12px',
-            4: '16px',
-            5: '20px',
-            6: '24px',
-        },
-    },
-    radius: {
-        none: '0',
-        xs: '2px',
-        sm: '3px',
-        md: '4px',
-        lg: '6px',
-        xl: '8px',
-        pill: '999px',
-        full: '50%',
-    },
-    shadow: {
-        md: '0 4px 16px rgba(0, 0, 0, 0.45)',
-        lg: '0 12px 40px rgba(0, 0, 0, 0.55)',
-    },
-    zIndex: {
-        backdrop: -1,
-        base: 0,
-        raised: 1,
-        overlay: 2,
-        sticky: 5,
-        chrome: 10,
-        chromeBar: 12,
-        sash: 20,
-        chromeTop: 25,
-        popover: 1000,
-        modal: 2000,
-        modalTop: 2001,
-        conflict: 9998,
-        toast: 9999,
-        dialogTop: 10000,
-    },
-    transition: {
-        fast: '0.1s ease',
-        normal: '0.15s ease',
     },
 } as const;

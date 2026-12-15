@@ -10,7 +10,6 @@ import {
     updateBallistics,
     voltsToDb,
 } from '../app/vuMeter';
-import { VU_METER_COLORS } from '../app/vuMeterColors';
 import { type KnobRange, paintKnob } from './knobPaint';
 import { type KnobId, knobControl } from './mixerKnobId';
 import type { MixerStore } from './mixerStore';
@@ -230,7 +229,6 @@ export class MixerMeters {
         drawVuMeter(
             canvas,
             channels,
-            VU_METER_COLORS,
             gainDb,
             output?.gain.locked === true,
             ghostGain !== undefined ? outGainToDb(ghostGain) : null,

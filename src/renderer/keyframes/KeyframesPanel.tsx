@@ -7,7 +7,6 @@ import { selectionCommands } from '../inlinePanel/selectionCommands';
 import { usePanelGraph } from '../inlinePanel/usePanelGraph';
 import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import {
-    KEYFRAMES_COLORS,
     type KeyframesGeometry,
     drawKeyframes,
     makeGeometry,
@@ -75,23 +74,18 @@ export function KeyframesPanelView(
             return;
         }
         fitCanvas(canvas, geometry.width, geometry.height);
-        drawKeyframes(
-            canvas,
-            geometry,
-            {
-                activeHandle,
-                grid: props.grid,
-                handles,
-                hovered,
-                lane,
-                lanes,
-                output: props.output,
-                playhead: props.playhead,
-                selected,
-                wrap: props.wrap,
-            },
-            KEYFRAMES_COLORS,
-        );
+        drawKeyframes(canvas, geometry, {
+            activeHandle,
+            grid: props.grid,
+            handles,
+            hovered,
+            lane,
+            lanes,
+            output: props.output,
+            playhead: props.playhead,
+            selected,
+            wrap: props.wrap,
+        });
     }, [
         activeHandle,
         canvasRef,

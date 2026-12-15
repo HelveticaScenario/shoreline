@@ -1,15 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
-import { applyMonacoTheme } from './monaco/theme';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
 /** Colorized HTML by source, so code scrolled or opened back into view keeps
  *  its colours without a flash of plain text. */
 const colorized = new Map<string, string>();
-
-/** Whether Modular Dark has been registered on Monaco yet; code can be
- *  colorized while no editor is mounted to have registered it. */
-let themeApplied = false;
 
 interface ColorizedCodeProps {
     code: string;
@@ -34,10 +29,6 @@ export const ColorizedCode: React.FC<ColorizedCodeProps> = ({
         }
         let live = true;
         const timer = setTimeout(() => {
-            if (!themeApplied) {
-                applyMonacoTheme(monaco);
-                themeApplied = true;
-            }
             monaco.editor
                 .colorize(code, PATCH_LANGUAGE, { tabSize: 2 })
                 .then((result) => {

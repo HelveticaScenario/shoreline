@@ -39,23 +39,6 @@ function smallestDivisorAtLeast(n: number, min: number): number {
 
 const RAINBOW = tokens.color.viz.pianorollRainbow;
 
-export interface RollColors {
-    blackKey: string;
-    line: string;
-    barLine: string;
-    accent: string;
-    trace: string;
-}
-
-/** The Modular Dark colours for rolls. */
-export const ROLL_COLORS: RollColors = {
-    accent: tokens.color.accent.primary,
-    barLine: tokens.color.border.default,
-    blackKey: tokens.color.bg.secondary,
-    line: tokens.color.border.subtle,
-    trace: tokens.color.text.bright,
-};
-
 function noteOpacity(time: RollTime): number {
     return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
 }
@@ -64,7 +47,7 @@ function noteOpacity(time: RollTime): number {
 export function drawPianoroll(
     canvas: HTMLCanvasElement,
     frame: RollFrame,
-    options: { color: PianorollColor; colors: RollColors; beatsPerBar: number },
+    options: { color: PianorollColor; beatsPerBar: number },
 ): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -77,7 +60,7 @@ export function drawPianoroll(
     if (w <= 0 || h <= 0 || !(length > 0)) {
         return;
     }
-    const { colors } = options;
+    const { bg, border, accent, text } = tokens.color;
     const px = (n: number) => n * dpr;
     ctx.clearRect(0, 0, w, h);
 
@@ -88,11 +71,11 @@ export function drawPianoroll(
     // Black-key lanes, and a line under each C.
     for (let s = low; s <= high; s++) {
         if (isBlackKey(s)) {
-            ctx.fillStyle = colors.blackKey;
+            ctx.fillStyle = bg.secondary;
             ctx.fillRect(0, yOf(s), w, rowHeight);
         }
         if (pitchClass(s) === 0) {
-            ctx.fillStyle = colors.barLine;
+            ctx.fillStyle = border.default;
             ctx.fillRect(0, yOf(s) + rowHeight - px(1), w, px(1));
         }
     }
@@ -119,7 +102,7 @@ export function drawPianoroll(
                 : rulerEvery
             : rulerEvery;
         const barStep = smallestDivisorAtLeast(rulerStep, rawStep);
-        ctx.fillStyle = colors.barLine;
+        ctx.fillStyle = border.default;
         if (uniform) {
             const firstBar = Math.ceil(frame.from / barStep) * barStep;
             for (let bar = firstBar; bar - frame.from <= length;) {
@@ -161,7 +144,7 @@ export function drawPianoroll(
             if (at < 0) {
                 continue;
             }
-            ctx.fillStyle = k % beats === 0 ? colors.barLine : colors.line;
+            ctx.fillStyle = k % beats === 0 ? border.default : border.subtle;
             ctx.fillRect(Math.round(xOf(at)), 0, px(1), h);
         }
     }
@@ -175,7 +158,7 @@ export function drawPianoroll(
         const color =
             options.color === 'rainbow'
                 ? RAINBOW[note.lane % RAINBOW.length]
-                : colors.accent;
+                : accent.primary;
         let y = yOf(note.semitone) + (rowHeight - noteHeight) / 2;
         let height = noteHeight;
         if (note.semitone > high) {
@@ -210,7 +193,7 @@ export function drawPianoroll(
     const pitchY = (semitone: number) =>
         Math.min(h, Math.max(0, (high - semitone + 0.5) * rowHeight));
     const thickness = px(1.5);
-    ctx.fillStyle = colors.trace;
+    ctx.fillStyle = text.bright;
     ctx.globalAlpha = 0.85;
     for (const trace of frame.trace) {
         const binWidth = Math.max(px(1), xOf(trace.width));
@@ -239,7 +222,7 @@ export function drawPianoroll(
     ctx.globalAlpha = 1;
 
     if (frame.playhead !== null) {
-        ctx.fillStyle = colors.accent;
+        ctx.fillStyle = accent.primary;
         ctx.fillRect(Math.round(xOf(frame.playhead)), 0, px(1), h);
     }
 }
