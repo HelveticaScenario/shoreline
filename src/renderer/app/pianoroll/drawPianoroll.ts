@@ -1,6 +1,6 @@
 import type { PianorollColor } from '../../../shared/dsl/pianorollTypes';
 import { isBlackKey, pitchClass } from '../../../shared/dsl/sliderUnits';
-import { readCssColor } from '../../inlinePanel/canvas';
+import { tokens } from '../../design';
 import type { RollFrame, RollTime } from './pianorollFrame';
 
 /** Bar width (CSS px) from which beats get lines of their own. */
@@ -37,18 +37,7 @@ function smallestDivisorAtLeast(n: number, min: number): number {
     return upper;
 }
 
-/**
- * One hue per voice for `color: 'rainbow'`: alike in lightness and chroma, so
- * no voice stands out, and light enough to read on every theme's ground.
- */
-const RAINBOW = [
-    'oklch(0.80 0.12 175)',
-    'oklch(0.76 0.13 245)',
-    'oklch(0.74 0.15 305)',
-    'oklch(0.72 0.16 20)',
-    'oklch(0.85 0.13 88)',
-    'oklch(0.78 0.14 140)',
-];
+const RAINBOW = tokens.color.viz.pianorollRainbow;
 
 export interface RollColors {
     blackKey: string;
@@ -58,17 +47,14 @@ export interface RollColors {
     trace: string;
 }
 
-/** The theme's colours for rolls, read once per frame. */
-export function readRollColors(): RollColors {
-    const styles = getComputedStyle(document.documentElement);
-    return {
-        accent: readCssColor(styles, '--accent-primary', '#4ec9b0'),
-        barLine: readCssColor(styles, '--border-default', '#2a2a2a'),
-        blackKey: readCssColor(styles, '--bg-secondary', '#111111'),
-        line: readCssColor(styles, '--border-subtle', '#222222'),
-        trace: readCssColor(styles, '--text-bright', '#ffffff'),
-    };
-}
+/** The Modular Dark colours for rolls. */
+export const ROLL_COLORS: RollColors = {
+    accent: tokens.color.accent.primary,
+    barLine: tokens.color.border.default,
+    blackKey: tokens.color.bg.secondary,
+    line: tokens.color.border.subtle,
+    trace: tokens.color.text.bright,
+};
 
 function noteOpacity(time: RollTime): number {
     return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;

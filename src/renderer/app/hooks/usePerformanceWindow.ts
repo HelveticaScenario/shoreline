@@ -3,7 +3,7 @@ import type { editor } from 'monaco-editor';
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import { formatPath } from '../../components/monaco/monacoHelpers';
 import { usePerformanceCode } from '../../performance/usePerformanceCode';
-import { useTheme } from '../../themes/ThemeContext';
+import { useSettings } from '../../settings/SettingsContext';
 import type { EditorBuffer } from '../../types/editor';
 import { performanceOutput } from '../../video/PerformanceOutput';
 import { getBufferId } from '../buffers';
@@ -43,7 +43,7 @@ export function usePerformanceWindow({
     buttonDefs: ButtonDefinition[];
     editorInstance: editor.IStandaloneCodeEditor | null;
 }): (offset: number) => void {
-    const { performanceView, theme, themes } = useTheme();
+    const { performanceView } = useSettings();
     const [source, setSource] = useState<{
         id: string | null;
         closed: boolean;
@@ -90,7 +90,6 @@ export function usePerformanceWindow({
         editorInstance,
         bufferPath,
         performanceView,
-        themes.find((t) => t.id === performanceView.themeId) ?? theme,
         performanceControls(views.sliders, views.buttons, buttonDefs),
     );
 

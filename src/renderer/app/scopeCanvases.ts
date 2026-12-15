@@ -61,7 +61,7 @@ export class ScopeCanvases {
         return this.pianorolls.hasMountedRecorded();
     }
 
-    /** Redraw every mounted pianoroll from its last frame with current theme colors. */
+    /** Redraw every mounted pianoroll from its last frame. */
     redrawPianorolls(): void {
         this.pianorolls.redraw();
     }

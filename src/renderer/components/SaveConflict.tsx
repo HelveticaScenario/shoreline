@@ -2,8 +2,8 @@ import { DiffEditor } from '@monaco-editor/react';
 
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { useOverlayPanel } from '../hooks/useOverlayPanel';
-import { useTheme } from '../themes/ThemeContext';
-import { applyMonacoTheme } from './monaco/theme';
+import { useSettings } from '../settings/SettingsContext';
+import { applyMonacoTheme, MONACO_THEME_ID } from './monaco/theme';
 import './SaveConflict.css';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
@@ -75,8 +75,7 @@ export function SaveConflictDiff({
     onClose,
 }: DiffProps) {
     const panelRef = useOverlayPanel(true, onClose);
-    const { theme: appTheme, font, fontLigatures, fontSize } = useTheme();
-    const monacoThemeId = `theme-${appTheme.id}`;
+    const { font, fontLigatures, fontSize } = useSettings();
     const name = baseName(filePath);
 
     return (
@@ -130,9 +129,9 @@ export function SaveConflictDiff({
                         language={
                             filePath.endsWith('.json') ? 'json' : PATCH_LANGUAGE
                         }
-                        theme={monacoThemeId}
+                        theme={MONACO_THEME_ID}
                         beforeMount={(monaco) => {
-                            applyMonacoTheme(monaco, appTheme, monacoThemeId);
+                            applyMonacoTheme(monaco);
                         }}
                         options={{
                             readOnly: true,

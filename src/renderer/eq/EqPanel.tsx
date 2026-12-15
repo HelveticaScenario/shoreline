@@ -6,7 +6,7 @@ import {
     type EqScratch,
     makeScratch,
 } from './eqCanvas';
-import { readEqColors } from './eqCanvasLayers';
+import { EQ_COLORS } from './eqCanvasLayers';
 import { type EqGeometry, makeGeometry } from './eqGeometry';
 import { fitCanvas } from '../inlinePanel/canvas';
 import { PanelBadges } from '../inlinePanel/PanelBadges';
@@ -60,7 +60,7 @@ function paint(canvas: HTMLCanvasElement | null, scene: EqScene | null): void {
         return;
     }
     fitCanvas(canvas, scene.geometry.width, scene.geometry.height);
-    drawEq(canvas, scene.geometry, scene.scratch, scene.state, readEqColors());
+    drawEq(canvas, scene.geometry, scene.scratch, scene.state, EQ_COLORS);
 }
 
 export function EqPanel(props: EqPanelProps): React.ReactElement {

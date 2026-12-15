@@ -1,5 +1,4 @@
 import type { AppConfig, MonospaceFont } from '../../shared/ipcTypes';
-import type { AppTheme } from '../themes/types';
 import type { SidebarSide } from './sidebarLayout';
 import {
     CURSOR_STYLES,
@@ -12,31 +11,17 @@ import { RangeSetting, SelectSetting, ToggleSetting } from './SettingsControls';
 
 interface EditorSettingsTabProps {
     config: AppConfig;
-    themes: AppTheme[];
     onConfigChange: (partial: Partial<AppConfig>) => void;
 }
 
 export function EditorSettingsTab({
     config,
-    themes,
     onConfigChange,
 }: EditorSettingsTabProps) {
     const availableSystemFonts = useInstalledSystemFonts();
 
     return (
         <div className="settings-tab-content">
-            <SelectSetting
-                label="Color Theme"
-                value={config.theme || 'modular-dark'}
-                onChange={(value) => onConfigChange({ theme: value })}
-            >
-                {themes.map((t) => (
-                    <option key={t.id} value={t.id}>
-                        {t.name}
-                    </option>
-                ))}
-            </SelectSetting>
-
             <SelectSetting
                 label="Font"
                 value={config.font || 'Fira Code'}

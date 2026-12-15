@@ -58,15 +58,6 @@ export function drawGridLines(
     ctx.font = `10px ${colors.font}`;
 }
 
-/** A theme variable's value, or `fallback` when it is unset. */
-export function readCssColor(
-    style: CSSStyleDeclaration,
-    name: string,
-    fallback: string,
-): string {
-    return style.getPropertyValue(name).trim() || fallback;
-}
-
 /** Where a pointer event is on the canvas in `ref`. */
 export function pointOn(
     ref: React.RefObject<HTMLCanvasElement | null>,

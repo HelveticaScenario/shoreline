@@ -1,4 +1,5 @@
 import type { ScopeStats } from '@modular/core';
+import { tokens } from '../design';
 
 export interface ScopeColors {
     bg: string;
@@ -7,27 +8,16 @@ export interface ScopeColors {
     accent: string;
 }
 
-export function readScopeColors(): ScopeColors {
-    const styles = getComputedStyle(document.documentElement);
-    return {
-        accent: styles.getPropertyValue('--accent-primary').trim() || '#4ec9b0',
-        bg: styles.getPropertyValue('--bg-primary').trim() || '#0a0a0a',
-        border: styles.getPropertyValue('--border-subtle').trim() || '#222222',
-        muted: styles.getPropertyValue('--text-muted').trim() || '#555555',
-    };
-}
+export const SCOPE_COLORS: ScopeColors = {
+    accent: tokens.color.accent.primary,
+    bg: tokens.color.bg.primary,
+    border: tokens.color.border.subtle,
+    muted: tokens.color.text.muted,
+};
 
-/** Complementary tints for additional overlaid lanes (stereo R or poly voices). */
-const EXTRA_LANE_COLORS = [
-    '#f0a45d',
-    '#b48ead',
-    '#6cb6ff',
-    '#e06c75',
-    '#8fbcbb',
-    '#e5c07b',
-];
+const EXTRA_LANE_COLORS = tokens.color.viz.scopeLanes;
 
-const TRIGGER_LINE_COLOR = '#e5b567';
+const TRIGGER_LINE_COLOR = tokens.color.viz.scopeTrigger;
 
 /** Vertical padding (CSS px) shared between the canvas plot and the left HTML voltage gutter. */
 export const SCOPE_PLOT_PAD_Y_CSS = 6;

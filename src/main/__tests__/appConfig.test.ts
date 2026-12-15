@@ -20,21 +20,23 @@ describe('parseConfig', () => {
         const config = parseConfig({
             fontSize: 7, // below the schema minimum of 8
             lastOpenedFolder: '/Users/me/patches',
-            theme: 'modular-dark',
+            font: 'Fira Code',
         });
         expect(config).toEqual({
+            font: 'Fira Code',
             lastOpenedFolder: '/Users/me/patches',
-            theme: 'modular-dark',
         });
     });
 
-    test('passes unknown fields through untouched', () => {
+    test('passes unknown and legacy theme fields through silently', () => {
         const config = parseConfig({
             futureSetting: { nested: true },
+            performanceTheme: 'dracula',
             theme: 'modular-dark',
         });
         expect(config).toEqual({
             futureSetting: { nested: true },
+            performanceTheme: 'dracula',
             theme: 'modular-dark',
         });
     });
@@ -64,7 +66,7 @@ describe('parseConfig', () => {
     test('returns null for a non-object root', () => {
         expect(parseConfig(null)).toBeNull();
         expect(parseConfig([1, 2])).toBeNull();
-        expect(parseConfig('theme')).toBeNull();
+        expect(parseConfig('invalid')).toBeNull();
     });
 });
 
@@ -87,10 +89,10 @@ describe('createConfigStore', () => {
         fs.writeFileSync(
             configFile,
             JSON.stringify({
+                font: 'Fira Code',
                 fontSize: 7,
                 lastOpenedFolder: '/Users/me/patches',
                 skippedUpdateVersion: '1.2.3',
-                theme: 'modular-dark',
             }),
         );
         const store = createConfigStore(configFile);
@@ -102,9 +104,9 @@ describe('createConfigStore', () => {
         const onDisk = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
         expect(onDisk).toEqual({
             audioConfig: { hostId: 'coreaudio', sampleRate: 48000 },
+            font: 'Fira Code',
             lastOpenedFolder: '/Users/me/patches',
             skippedUpdateVersion: '1.2.3',
-            theme: 'modular-dark',
         });
     });
 
@@ -113,7 +115,7 @@ describe('createConfigStore', () => {
         store.ensureExists();
         expect(store.load().prettier).toEqual({ quotes: 'backtick' });
 
-        fs.writeFileSync(configFile, JSON.stringify({ theme: 'modular-dark' }));
+        fs.writeFileSync(configFile, JSON.stringify({ font: 'Fira Code' }));
         store.ensureExists();
         expect(store.load().prettier).toBeUndefined();
     });
@@ -124,7 +126,7 @@ describe('createConfigStore', () => {
 
         expect(store.load()).toEqual({});
         store.update((config) => {
-            config.theme = 'modular-dark';
+            config.fontSize = 18;
         });
 
         expect(fs.readFileSync(configFile, 'utf-8')).toBe('{ not json');
@@ -133,10 +135,10 @@ describe('createConfigStore', () => {
     test('update on a missing file creates it', () => {
         const store = createConfigStore(configFile);
         store.update((config) => {
-            config.theme = 'modular-dark';
+            config.fontSize = 18;
         });
         expect(JSON.parse(fs.readFileSync(configFile, 'utf-8'))).toEqual({
-            theme: 'modular-dark',
+            fontSize: 18,
         });
     });
 

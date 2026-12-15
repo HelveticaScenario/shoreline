@@ -1,6 +1,5 @@
 import type * as MonacoNamespace from 'monaco-editor';
 import { fontFamilyWithFallback, ITALIC_FONTS } from '../../shared/fonts';
-import type { AppTheme } from '../themes/types';
 import {
     codeLayout,
     drawCode,
@@ -27,16 +26,6 @@ type Model = MonacoNamespace.editor.ITextModel;
 /** The decoration class the editor gives a pattern step while it plays. */
 const PATTERN_STEP_CLASS = 'active-seq-step';
 
-/** The background the editor's stylesheet gives a playing pattern step. */
-function stepBackground(): string {
-    const probe = document.createElement('div');
-    probe.className = PATTERN_STEP_CLASS;
-    probe.style.display = 'none';
-    document.body.append(probe);
-    const { backgroundColor } = getComputedStyle(probe);
-    probe.remove();
-    return backgroundColor;
-}
 /** The decoration classes of the editor's bracket pair colorization. */
 const BRACKET_LEVEL_CLASS = /^bracket-highlighting-(\d+)$/;
 const UNEXPECTED_BRACKET_CLASS = 'unexpected-closing-bracket';
@@ -102,9 +91,7 @@ export class PerformanceCode {
      */
     private revealed: string | null = null;
     private settings: PerformanceViewSettings | null = null;
-    private theme: AppTheme | null = null;
-    private colors: TokenColors | null = null;
-    private stepBackground = '';
+    private readonly colors = new TokenColors();
     private pixelRatio = 0;
     private charWidth = 0;
 
@@ -197,14 +184,9 @@ export class PerformanceCode {
         this.dirty = true;
     }
 
-    /** Sets the look; `theme` gives the colors. */
-    setLook(settings: PerformanceViewSettings, theme: AppTheme): void {
-        if (theme !== this.theme) {
-            this.theme = theme;
-            this.colors = new TokenColors(theme);
-        }
+    /** Sets the look for the performance code overlay. */
+    setLook(settings: PerformanceViewSettings): void {
         this.settings = settings;
-        this.stepBackground = stepBackground();
         this.charWidth = 0;
         this.dirty = true;
     }
@@ -219,8 +201,8 @@ export class PerformanceCode {
         pixelRatio: number,
         nowMs: number,
     ): boolean {
-        const { context, settings, theme, colors } = this;
-        if (context === null || settings === null || theme === null) {
+        const { context, settings, colors } = this;
+        if (context === null || settings === null) {
             return false;
         }
         if (
@@ -254,15 +236,13 @@ export class PerformanceCode {
         const look: CodeLook = {
             backing: settings.backing,
             charWidth: this.charWidth,
-            colors: colors!,
+            colors,
             font: settings.font,
             fontPx,
             italicFace: ITALIC_FONTS.has(settings.font),
             ligatures: settings.ligatures,
             lineHeightPx: Math.round(fontPx * settings.lineHeight),
             lineNumbers: settings.lineNumbers,
-            stepBackground: this.stepBackground,
-            theme,
         };
         if (this.linesStale) {
             this.lines = this.model?.getLinesContent() ?? [];

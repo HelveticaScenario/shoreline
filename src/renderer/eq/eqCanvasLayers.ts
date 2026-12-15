@@ -1,8 +1,9 @@
 /**
- * The EQ graph's painted layers that don't depend on the response: theme
- * colors, the frequency/gain grid, the spectrum fill, and section nodes.
+ * The EQ graph's painted layers that don't depend on the response: colors,
+ * the frequency/gain grid, the spectrum fill, and section nodes.
  */
-import { readCssColor, drawGridLines } from '../inlinePanel/canvas';
+import { tokens } from '../design';
+import { drawGridLines } from '../inlinePanel/canvas';
 import {
     type EqGeometry,
     NODE_RADIUS,
@@ -25,19 +26,14 @@ export interface EqColors {
     font: string;
 }
 
-export function readEqColors(): EqColors {
-    const s = getComputedStyle(document.documentElement);
-    const v = (name: string, fallback: string) =>
-        readCssColor(s, name, fallback);
-    return {
-        bg: v('--bg-primary', '#0a0a0a'),
-        curve: v('--text-primary', '#e6e6e6'),
-        font: v('--font-mono', 'monospace'),
-        grid: v('--border-subtle', '#222222'),
-        spectrum: v('--text-muted', '#8a8a8a'),
-        text: v('--text-muted', '#8a8a8a'),
-    };
-}
+export const EQ_COLORS: EqColors = {
+    bg: tokens.color.bg.primary,
+    curve: tokens.color.text.primary,
+    font: tokens.font.mono,
+    grid: tokens.color.border.subtle,
+    spectrum: tokens.color.text.muted,
+    text: tokens.color.text.muted,
+};
 
 /** A section's node as drawn: live values plus its code-side ghost. */
 const FREQ_LABELS: [number, string][] = [
@@ -154,7 +150,7 @@ export function drawNode(
         ctx.lineWidth = 2;
         ctx.stroke();
     }
-    ctx.fillStyle = '#111111';
+    ctx.fillStyle = tokens.color.bg.secondary;
     ctx.font = `bold 9px ${colors.font}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

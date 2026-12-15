@@ -1,20 +1,17 @@
 .module-profile-overlay {
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.5);
+    inset: 0;
+    background: var(--overlay-scrim);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 1000;
+    z-index: var(--z-popover);
 }
 
 .module-profile-panel {
     background: var(--bg-primary);
     border: 1px solid var(--border-default);
-    border-radius: 8px;
+    border-radius: var(--radius-xl);
     width: 820px;
     max-width: 95vw;
     max-height: 85vh;
@@ -27,13 +24,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 20px;
+    padding: var(--space-4) var(--space-5);
     border-bottom: 1px solid var(--border-default);
 }
 
 .module-profile-header h2 {
     margin: 0;
-    font-size: 16px;
+    font-size: var(--text-xl);
     font-weight: 600;
     color: var(--text-primary);
 }
@@ -41,30 +38,30 @@
 .module-profile-controls {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: var(--space-4);
 }
 
 .module-profile-rate-label {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: var(--text-md);
     color: var(--text-muted);
 }
 
 .module-profile-rate-select {
-    background: var(--bg-secondary, rgba(255, 255, 255, 0.05));
+    background: var(--bg-secondary);
     color: var(--text-primary);
     border: 1px solid var(--border-default);
-    border-radius: 4px;
+    border-radius: var(--radius-md);
     padding: 2px 6px;
-    font-size: 12px;
+    font-size: var(--text-md);
 }
 
 .module-profile-unit-toggle {
     display: inline-flex;
     border: 1px solid var(--border-default);
-    border-radius: 4px;
+    border-radius: var(--radius-md);
     overflow: hidden;
 }
 
@@ -73,7 +70,7 @@
     color: var(--text-muted);
     border: none;
     padding: 2px 10px;
-    font-size: 12px;
+    font-size: var(--text-md);
     cursor: pointer;
     font-variant-numeric: tabular-nums;
 }
@@ -83,8 +80,8 @@
 }
 
 .module-profile-unit-toggle button.active {
-    background: var(--accent, #3b82f6);
-    color: white;
+    background: var(--accent-primary);
+    color: var(--text-inverse);
 }
 
 .module-profile-unit-toggle button:hover:not(.active) {
@@ -96,9 +93,9 @@
     border: none;
     color: var(--text-muted);
     cursor: pointer;
-    font-size: 20px;
+    font-size: var(--text-3xl);
     line-height: 1;
-    padding: 0 4px;
+    padding: 0 var(--space-1);
 }
 
 .module-profile-close-btn:hover {
@@ -106,21 +103,21 @@
 }
 
 .module-profile-body {
-    padding: 12px 16px 16px;
+    padding: var(--space-3) var(--space-4) var(--space-4);
     overflow: auto;
     flex: 1;
 }
 
 .module-profile-loading {
-    font-size: 13px;
+    font-size: var(--text-base);
     color: var(--text-muted);
     text-align: center;
-    padding: 24px 0;
+    padding: var(--space-6) 0;
 }
 
 .module-profile-legend {
-    margin: 0 0 12px 0;
-    font-size: 11px;
+    margin: 0 0 var(--space-3) 0;
+    font-size: var(--text-sm);
     line-height: 1.5;
     color: var(--text-muted);
 }
@@ -133,7 +130,7 @@
 .module-profile-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12px;
+    font-size: var(--text-md);
     color: var(--text-primary);
     font-variant-numeric: tabular-nums;
     table-layout: fixed;
@@ -156,8 +153,8 @@
 .module-profile-mode {
     display: inline-block;
     padding: 1px 6px;
-    border-radius: 3px;
-    font-size: 10px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-xs);
     text-transform: uppercase;
     letter-spacing: 0.04em;
     font-weight: 600;
@@ -166,15 +163,15 @@
 }
 
 .module-profile-mode-sample {
-    color: #f59e0b;
-    border-color: rgba(245, 158, 11, 0.4);
-    background: rgba(245, 158, 11, 0.08);
+    color: var(--color-warning);
+    border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
+    background: color-mix(in srgb, var(--color-warning) 8%, transparent);
 }
 
 .module-profile-mode-block {
-    color: #34d399;
-    border-color: rgba(52, 211, 153, 0.4);
-    background: rgba(52, 211, 153, 0.08);
+    color: var(--color-success);
+    border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
+    background: color-mix(in srgb, var(--color-success) 8%, transparent);
 }
 
 .module-profile-table thead th {
@@ -200,8 +197,8 @@
 }
 
 .module-profile-table tbody td {
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
+    padding: var(--space-1) 10px;
+    border-bottom: 1px solid var(--border-subtle);
     max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -215,7 +212,7 @@
 .module-profile-cell {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     width: 170px;
 }
 
@@ -228,8 +225,8 @@
     display: inline-block;
     width: 80px;
     height: 6px;
-    background: var(--border-subtle, rgba(255, 255, 255, 0.08));
-    border-radius: 3px;
+    background: var(--border-subtle);
+    border-radius: var(--radius-sm);
     overflow: hidden;
     flex-shrink: 0;
 }
@@ -237,5 +234,5 @@
 .module-profile-bar-fill {
     display: block;
     height: 100%;
-    background: var(--accent, #3b82f6);
+    background: var(--accent-primary);
 }

@@ -7,10 +7,10 @@ import { selectionCommands } from '../inlinePanel/selectionCommands';
 import { usePanelGraph } from '../inlinePanel/usePanelGraph';
 import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import {
+    KEYFRAMES_COLORS,
     type KeyframesGeometry,
     drawKeyframes,
     makeGeometry,
-    readKeyframesColors,
 } from './keyframesCanvas';
 import { curveHandles } from './keyframesHandles';
 import type { KeyframeView } from './keyframesModel';
@@ -90,7 +90,7 @@ export function KeyframesPanelView(
                 selected,
                 wrap: props.wrap,
             },
-            readKeyframesColors(),
+            KEYFRAMES_COLORS,
         );
     }, [
         activeHandle,

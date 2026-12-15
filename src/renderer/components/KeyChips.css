@@ -3,7 +3,7 @@
 .key-chips {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     flex-shrink: 0;
     vertical-align: middle;
 }
@@ -11,18 +11,18 @@
 .key-chip-group {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
 }
 
 .key-chip {
     font-family: inherit;
-    font-size: 11px;
+    font-size: var(--text-sm);
     line-height: 1;
     min-width: 18px;
     padding: 3px 5px;
     text-align: center;
-    color: var(--text-secondary, var(--text-muted));
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+    background: color-mix(in srgb, var(--text-bright) 8%, transparent);
     border: 1px solid var(--border-default);
-    border-radius: 4px;
+    border-radius: var(--radius-md);
 }

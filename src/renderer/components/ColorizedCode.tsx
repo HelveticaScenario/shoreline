@@ -1,19 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
-import { useTheme } from '../themes/ThemeContext';
-import type { AppTheme } from '../themes/types';
 import { applyMonacoTheme } from './monaco/theme';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 
-/** Colorized HTML by theme and source, so code scrolled or opened
- *  back into view keeps its colours without a flash of plain text. Monaco's
- *  token classes index the active theme's colours, so each theme has its own
- *  entries. */
+/** Colorized HTML by source, so code scrolled or opened back into view keeps
+ *  its colours without a flash of plain text. */
 const colorized = new Map<string, string>();
 
-/** The app theme this module last gave Monaco. Monaco's theme is global, and
- *  code can be colorized while no editor is mounted to have set it. */
-let appliedTheme: AppTheme | null = null;
+/** Whether Modular Dark has been registered on Monaco yet; code can be
+ *  colorized while no editor is mounted to have registered it. */
+let themeApplied = false;
 
 interface ColorizedCodeProps {
     code: string;
@@ -27,22 +23,20 @@ export const ColorizedCode: React.FC<ColorizedCodeProps> = ({
     inline = false,
 }) => {
     const monaco = useCustomMonaco();
-    const { theme } = useTheme();
-    const key = `${theme.id}\n${code}`;
     const [colored, setColored] = useState(() => {
-        const html = colorized.get(key);
-        return html === undefined ? undefined : { html, key };
+        const html = colorized.get(code);
+        return html === undefined ? undefined : { code, html };
     });
-    const html = colored?.key === key ? colored.html : colorized.get(key);
+    const html = colored?.code === code ? colored.html : colorized.get(code);
     useEffect(() => {
-        if (!monaco || colorized.has(key)) {
+        if (!monaco || colorized.has(code)) {
             return;
         }
         let live = true;
         const timer = setTimeout(() => {
-            if (appliedTheme !== theme) {
-                applyMonacoTheme(monaco, theme, `theme-${theme.id}`);
-                appliedTheme = theme;
+            if (!themeApplied) {
+                applyMonacoTheme(monaco);
+                themeApplied = true;
             }
             monaco.editor
                 .colorize(code, PATCH_LANGUAGE, { tabSize: 2 })
@@ -53,9 +47,9 @@ export const ColorizedCode: React.FC<ColorizedCodeProps> = ({
                     const plain = result
                         .replace(/&nbsp;|\u00a0/g, ' ')
                         .replace(/<br\/>$/, '');
-                    colorized.set(key, plain);
+                    colorized.set(code, plain);
                     if (live) {
-                        setColored({ html: plain, key });
+                        setColored({ code, html: plain });
                     }
                 })
                 .catch(() => {
@@ -66,7 +60,7 @@ export const ColorizedCode: React.FC<ColorizedCodeProps> = ({
             live = false;
             clearTimeout(timer);
         };
-    }, [monaco, code, key, theme]);
+    }, [monaco, code]);
     const content = html ? (
         // Monaco escapes the source it tokenizes.
         <code dangerouslySetInnerHTML={{ __html: html }} />

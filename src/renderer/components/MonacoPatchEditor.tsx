@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { codeStyleFromPrettier } from '@shoreline/lang';
-import { useTheme } from '../themes/ThemeContext';
+import { useSettings } from '../settings/SettingsContext';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
+import { MONACO_THEME_ID } from './monaco/theme';
 import type { ScopeCanvasRegistration } from '../app/scopeCanvases';
 import type { ScopeView, VideoPreviewZone } from '../types/editor';
 import electronAPI from '../electronAPI';
@@ -76,24 +77,15 @@ export function MonacoPatchEditor({
     const monaco = useCustomMonaco();
     const { editor, handleMount } = useEditorInstance(onEditorChange);
 
-    const {
-        theme: appTheme,
-        cursorStyle,
-        font,
-        fontLigatures,
-        fontSize,
-        prettierConfig,
-    } = useTheme();
+    const { cursorStyle, font, fontLigatures, fontSize, prettierConfig } =
+        useSettings();
     const codeStyle = codeStyleFromPrettier(
         resolvePrettierOptions(prettierConfig),
     );
-    const monacoThemeId = `theme-${appTheme.id}`;
 
     useMonacoRegistrations({
         monaco,
         schemas,
-        theme: appTheme,
-        themeId: monacoThemeId,
     });
     // Before useBufferModels: a buffer's view zones are in place when its
     // view state is restored, so the restored scroll position counts them.
@@ -145,7 +137,7 @@ export function MonacoPatchEditor({
                     language={
                         currentFile.endsWith('.json') ? 'json' : PATCH_LANGUAGE
                     }
-                    theme={monacoThemeId}
+                    theme={MONACO_THEME_ID}
                     defaultValue={value}
                     onChange={handleEditorChange}
                     onMount={handleMount}

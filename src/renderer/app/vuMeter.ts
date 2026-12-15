@@ -9,6 +9,7 @@
  * happens here so the audio thread stays maths-only.
  */
 
+import { tokens } from '../design';
 import type { VuMeterColors } from './vuMeterColors';
 
 export const VU_FLOOR_DB = -60;
@@ -298,7 +299,7 @@ export function drawVuMeter(
         const clipping = isClipping(peakDb);
 
         // Unlit bar body, always visible like a hardware meter's dark glass.
-        ctx.fillStyle = '#000000';
+        ctx.fillStyle = tokens.color.bg.canvas;
         ctx.fillRect(x, padY, barW, scaleH);
 
         // Fast layer first, dimmed; the smooth layer paints over its lower
@@ -311,7 +312,9 @@ export function drawVuMeter(
         // Per-channel peak-hold dash on the bar.
         if (peakDb > VU_FLOOR_DB) {
             const yPeak = dbToY(peakDb);
-            ctx.fillStyle = clipping ? colors.clipPeak : '#d8d8d8';
+            ctx.fillStyle = clipping
+                ? colors.clipPeak
+                : tokens.color.viz.meter.peak;
             ctx.fillRect(x, yPeak - dpr, barW, 2 * dpr);
         }
     }
@@ -330,13 +333,15 @@ export function drawVuMeter(
         ctx.fill();
     };
     if (ghostGainDb !== null && ghostGainDb !== undefined) {
-        ctx.fillStyle = '#d8d8d8';
+        ctx.fillStyle = tokens.color.viz.meter.peak;
         ctx.globalAlpha = 0.35;
         fillGainTriangle(ghostGainDb);
         ctx.globalAlpha = 1;
     }
     if (gainDb !== null && gainDb !== undefined) {
-        ctx.fillStyle = gainLocked ? colors.external : '#d8d8d8';
+        ctx.fillStyle = gainLocked
+            ? colors.external
+            : tokens.color.viz.meter.peak;
         fillGainTriangle(gainDb);
     }
 

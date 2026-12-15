@@ -31,6 +31,7 @@ import './index.css';
 import { Component, StrictMode } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import App from './App';
+import { tokens } from './design';
 
 /** What the renderer shows when it cannot go on: the error and a way out. */
 function CrashReport({
@@ -45,8 +46,8 @@ function CrashReport({
     return (
         <div
             style={{
-                color: '#ff6b6b',
-                fontFamily: 'monospace',
+                color: tokens.color.status.error,
+                fontFamily: tokens.font.mono,
                 padding: 24,
                 whiteSpace: 'pre-wrap',
             }}
@@ -97,7 +98,7 @@ class ErrorBoundary extends Component<
         return this.props.children;
     }
 }
-import { ThemeProvider } from './themes/ThemeContext';
+import { SettingsProvider } from './settings/SettingsContext';
 
 import { startMonaco } from './monacoSetup';
 import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
@@ -200,9 +201,9 @@ window.electronAPI.onMainLog((entry) => {
 createRoot(root).render(
     <StrictMode>
         <ErrorBoundary>
-            <ThemeProvider>
+            <SettingsProvider>
                 <App />
-            </ThemeProvider>
+            </SettingsProvider>
         </ErrorBoundary>
     </StrictMode>,
 );

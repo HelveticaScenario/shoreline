@@ -1,5 +1,6 @@
 /** Geometry and drawing of the keyframe editor's graph. */
-import { readCssColor, drawGridLines } from '../inlinePanel/canvas';
+import { tokens } from '../design';
+import { drawGridLines } from '../inlinePanel/canvas';
 import type { CurveHandle } from './keyframesHandles';
 import { valueAt } from './keyframesMath';
 import { type KeyframeView, MAX_VOLTS, MIN_VOLTS } from './keyframesModel';
@@ -118,19 +119,14 @@ export interface KeyframesColors {
     font: string;
 }
 
-export function readKeyframesColors(): KeyframesColors {
-    const s = getComputedStyle(document.documentElement);
-    const v = (name: string, fallback: string) =>
-        readCssColor(s, name, fallback);
-    return {
-        accent: v('--accent-primary', '#4fc3f7'),
-        curve: v('--text-primary', '#e6e6e6'),
-        font: v('--font-mono', 'monospace'),
-        grid: v('--border-subtle', '#222222'),
-        playhead: v('--color-warning', '#ffb74d'),
-        text: v('--text-muted', '#8a8a8a'),
-    };
-}
+export const KEYFRAMES_COLORS: KeyframesColors = {
+    accent: tokens.color.accent.primary,
+    curve: tokens.color.text.primary,
+    font: tokens.font.mono,
+    grid: tokens.color.border.subtle,
+    playhead: tokens.color.status.warning,
+    text: tokens.color.text.muted,
+};
 
 export interface KeyframesDrawState {
     /** Every lane's keyframes; `lane` is the edited one. */

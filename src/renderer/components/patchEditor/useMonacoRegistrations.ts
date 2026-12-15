@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { Schemas } from '../../../shared/dsl/schemaTypeResolver';
-import type { AppTheme } from '../../themes/types';
 import { applyMonacoTheme } from '../monaco/theme';
 import { configureJsonBuffers } from '../monaco/jsonBuffers';
 import { registerDocsPageText } from '../monaco/languageServer/docsPageText';
@@ -11,9 +10,6 @@ import { registerKeybindingsDiagnostics } from '../monaco/keybindingsDiagnostics
 
 interface MonacoRegistrationsParams {
     monaco: Monaco | null;
-    theme: AppTheme;
-    /** The id `theme` is defined under, which the Editor selects. */
-    themeId: string;
     /** The module schemas; empty until they have loaded. */
     schemas: Schemas;
 }
@@ -25,16 +21,14 @@ interface MonacoRegistrationsParams {
  */
 export function useMonacoRegistrations({
     monaco,
-    theme,
-    themeId,
     schemas,
 }: MonacoRegistrationsParams) {
     useEffect(() => {
         if (!monaco) {
             return;
         }
-        applyMonacoTheme(monaco, theme, themeId);
-    }, [monaco, theme, themeId]);
+        applyMonacoTheme(monaco);
+    }, [monaco]);
 
     useEffect(() => {
         if (!monaco) {

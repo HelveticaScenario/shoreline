@@ -3,9 +3,9 @@
     flex-direction: column;
     height: 100%;
     box-sizing: border-box;
-    padding: 0 14px 4px 0;
+    padding: 0 14px var(--space-1) 0;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-sm);
     color: var(--text-muted);
     outline: none;
     user-select: none;
@@ -22,7 +22,7 @@
 .inline-panel-graph {
     position: relative;
     border: 1px solid var(--border-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-md);
     overflow: hidden;
 }
 
@@ -36,7 +36,7 @@
 .inline-panel-badges {
     position: absolute;
     top: 6px;
-    right: 8px;
+    right: var(--space-2);
     display: flex;
     gap: 6px;
     pointer-events: none;
@@ -44,7 +44,7 @@
 
 .inline-panel-badge {
     padding: 1px 6px;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     background: var(--bg-secondary);
     border: 1px solid var(--border-subtle);
     pointer-events: auto;
@@ -60,14 +60,14 @@
     color: inherit;
     background: transparent;
     border: 1px solid var(--border-subtle);
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
 }
 
 .inline-panel-toolbar {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-3);
     height: 30px;
     flex-shrink: 0;
 }
