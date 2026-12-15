@@ -29,6 +29,8 @@ export function sizeForAspect(
 
 let window: BrowserWindow | null = null;
 let aspect: PerformanceAspect = 'free';
+/** True while video recording is active: blocks closing, resizing, aspect, and fullscreen changes. */
+let locked = false;
 /** Where to put the window in fullscreen once the editor has opened it. */
 let pendingFullscreenDisplay: number | null = null;
 /**
@@ -46,13 +48,31 @@ export function getPerformanceWindow(): BrowserWindow | null {
     return window !== null && !window.isDestroyed() ? window : null;
 }
 
+/** Lock or unlock closing and resizing the performance window (used during video recording). */
+export function setPerformanceWindowLocked(next: boolean): void {
+    locked = next;
+    const win = getPerformanceWindow();
+    if (win === null) return;
+    applyLock(win);
+    if (!locked) {
+        applyAspect(win);
+    }
+}
+
+function applyLock(win: BrowserWindow): void {
+    win.setResizable(!locked);
+    win.setMaximizable?.(!locked);
+    win.setFullScreenable?.(!locked);
+    win.setClosable?.(!locked);
+}
+
 const isFullscreen = (win: BrowserWindow): boolean =>
     process.platform === 'darwin'
         ? win.isSimpleFullScreen()
         : win.isFullScreen();
 
 function applyAspect(win: BrowserWindow): void {
-    if (isFullscreen(win)) return;
+    if (locked || isFullscreen(win)) return;
     const ratio = RATIOS[aspect];
     win.setAspectRatio(ratio);
     if (ratio !== 0) {
@@ -66,10 +86,11 @@ function applyAspect(win: BrowserWindow): void {
 export function setPerformanceAspect(next: PerformanceAspect): void {
     aspect = next;
     const win = getPerformanceWindow();
-    if (win !== null) applyAspect(win);
+    if (win !== null && !locked) applyAspect(win);
 }
 
 function enterFullscreen(win: BrowserWindow, displayId: number): void {
+    if (locked) return;
     const display =
         screen.getAllDisplays().find((d) => d.id === displayId) ??
         screen.getPrimaryDisplay();
@@ -82,6 +103,7 @@ function enterFullscreen(win: BrowserWindow, displayId: number): void {
 
 /** Leaves fullscreen and returns the window to where it was. */
 export function exitPerformanceFullscreen(): void {
+    if (locked) return;
     pendingFullscreenDisplay = null;
     const win = getPerformanceWindow();
     if (win === null || !isFullscreen(win)) return;
@@ -111,7 +133,7 @@ function requestOpen(toggle: () => void): void {
 /** Opens or closes the performance window through `toggle`, which asks the editor. */
 export function togglePerformanceWindow(toggle: () => void): void {
     if (getPerformanceWindow() === null) requestOpen(toggle);
-    else toggle();
+    else if (!locked) toggle();
 }
 
 /**
@@ -123,6 +145,7 @@ export function fullscreenPerformanceWindow(
     displayId: number,
     toggle: () => void,
 ): void {
+    if (locked) return;
     const win = getPerformanceWindow();
     if (win === null) {
         pendingFullscreenDisplay = displayId;
@@ -143,14 +166,23 @@ export function trackPerformanceWindow(
     editor.webContents.on('did-create-window', (created, details) => {
         if (details.frameName !== PERFORMANCE_WINDOW_NAME) return;
         window = created;
+        created.on('close', (event) => {
+            if (locked) {
+                event.preventDefault();
+            }
+        });
         created.on('closed', () => {
             window = null;
             restoreBounds = null;
+            locked = false;
             onClosed();
         });
+        if (locked) {
+            applyLock(created);
+        }
         const displayId = pendingFullscreenDisplay;
         settleOpen();
-        if (displayId !== null) enterFullscreen(created, displayId);
+        if (displayId !== null && !locked) enterFullscreen(created, displayId);
         else applyAspect(created);
     });
 }

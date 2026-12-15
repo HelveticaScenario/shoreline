@@ -38,6 +38,9 @@ export class PerformanceOutput {
         (canvas: HTMLCanvasElement) => void
     >();
     private scale = 1;
+    private pendingScale: number | null = null;
+    private locked = false;
+    private hasComposited = false;
 
     constructor() {
         this.video.width = 0;
@@ -46,6 +49,28 @@ export class PerformanceOutput {
 
     get isOpen(): boolean {
         return this.child !== null && !this.child.closed;
+    }
+
+    /** True while video recording locks the performance window against closing and resizing. */
+    get isLocked(): boolean {
+        return this.locked;
+    }
+
+    /** The composited performance canvas, or null while closed. */
+    get outputCanvas(): HTMLCanvasElement | null {
+        return this.isOpen ? this.canvas : null;
+    }
+
+    /** Lock or unlock closing and resolution changes on the performance window. */
+    setLocked(locked: boolean): void {
+        if (this.locked === locked) return;
+        this.locked = locked;
+        if (!locked && this.pendingScale !== null) {
+            this.scale = this.pendingScale;
+            this.pendingScale = null;
+            this.stale = true;
+        }
+        this.notify();
     }
 
     /**
@@ -64,6 +89,10 @@ export class PerformanceOutput {
 
     /** Draws the picture at `scale` of the window's pixels, from 0.1 to 1. */
     setScale(scale: number): void {
+        if (this.locked) {
+            this.pendingScale = scale;
+            return;
+        }
         if (scale === this.scale) return;
         this.scale = scale;
         this.notify();
@@ -84,7 +113,7 @@ export class PerformanceOutput {
         this.stale = true;
     }
 
-    /** Calls `listener` when the window opens, closes or resizes. */
+    /** Calls `listener` when the window opens, closes, resizes, or lock state changes. */
     subscribe(listener: () => void): () => void {
         this.listeners.add(listener);
         return () => {
@@ -101,8 +130,51 @@ export class PerformanceOutput {
     }
 
     toggle(): void {
-        if (this.isOpen) this.close();
-        else this.open();
+        if (this.isOpen) {
+            if (!this.locked) this.close();
+        } else {
+            this.open();
+        }
+    }
+
+    /**
+     * Open the performance window if closed, and resolve once its canvas has
+     * been composited at its real window dimensions.
+     */
+    ensureOpen(timeoutMs = 3000): Promise<HTMLCanvasElement> {
+        if (!this.isOpen) {
+            this.open();
+        }
+        if (!this.isOpen) {
+            return Promise.reject(
+                new Error('Could not open the Performance window.'),
+            );
+        }
+        if (
+            this.hasComposited &&
+            this.canvas &&
+            this.canvas.width > 0 &&
+            this.canvas.height > 0
+        ) {
+            return Promise.resolve(this.canvas);
+        }
+        this.stale = true;
+        return new Promise<HTMLCanvasElement>((resolve, reject) => {
+            const unsubComposite = this.onComposite((canvas) => {
+                if (canvas.width <= 0 || canvas.height <= 0) return;
+                clearTimeout(timer);
+                unsubComposite();
+                resolve(canvas);
+            });
+            const timer = setTimeout(() => {
+                unsubComposite();
+                reject(
+                    new Error(
+                        'Timed out waiting for the Performance window to render.',
+                    ),
+                );
+            }, timeoutMs);
+        });
     }
 
     open(): void {
@@ -121,17 +193,22 @@ export class PerformanceOutput {
         document.body.style.cssText =
             'margin:0;background:#000;overflow:hidden';
         const canvas = document.createElement('canvas');
+        // Zero out HTMLCanvasElement's default 300x150 so callers wait for the
+        // first real frame sized to the window.
+        canvas.width = 0;
+        canvas.height = 0;
         canvas.style.cssText =
             'display:block;width:100vw;height:100vh;object-fit:contain';
         document.body.appendChild(canvas);
         this.child = child;
         this.canvas = canvas;
         this.context = canvas.getContext('2d');
+        this.hasComposited = false;
         this.stale = true;
         this.lastMs = -1;
         child.addEventListener('resize', this.notify);
         child.addEventListener('pagehide', this.release);
-        window.addEventListener('pagehide', this.close);
+        window.addEventListener('pagehide', this.forceClose);
         // The frames are driven by the editor window, which main keeps
         // painting while this window is open.
         this.frameHandle = requestAnimationFrame(this.frame);
@@ -141,6 +218,11 @@ export class PerformanceOutput {
     }
 
     close = (): void => {
+        if (this.locked) return;
+        this.forceClose();
+    };
+
+    private forceClose = (): void => {
         const { child } = this;
         this.release();
         child?.close();
@@ -207,6 +289,7 @@ export class PerformanceOutput {
             context.drawImage(code.canvas, 0, 0);
             context.globalAlpha = 1;
         }
+        this.hasComposited = true;
         for (const listener of this.compositeListeners) listener(canvas);
     };
 
@@ -215,10 +298,11 @@ export class PerformanceOutput {
         cancelAnimationFrame(this.frameHandle);
         this.child.removeEventListener('resize', this.notify);
         this.child.removeEventListener('pagehide', this.release);
-        window.removeEventListener('pagehide', this.close);
+        window.removeEventListener('pagehide', this.forceClose);
         this.child = null;
         this.canvas = null;
         this.context = null;
+        this.hasComposited = false;
         this.video.width = 0;
         this.video.height = 0;
         this.notify();

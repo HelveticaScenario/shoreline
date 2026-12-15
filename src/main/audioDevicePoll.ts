@@ -108,6 +108,7 @@ export function audioDeviceNotice(
     return withEngineReset(
         parts,
         report.recordingPath,
+        report.recordingStopped,
         stoppedPlayback,
         report.event === 'Disconnected',
     );
@@ -128,23 +129,32 @@ export function appliedSettingsNotice(
     if (replacesDisconnected && outputDeviceName) {
         parts.push(`Output is on ${outputDeviceName}.`);
     }
-    if (change.engineReset && (stoppedPlayback || change.recordingPath)) {
+    if (change.engineReset && (stoppedPlayback || change.recordingStopped)) {
         parts.push('The audio engine restarted for the new settings.');
     }
     if (!parts.length) {
         return null;
     }
-    return withEngineReset(parts, change.recordingPath, stoppedPlayback, false);
+    return withEngineReset(
+        parts,
+        change.recordingPath,
+        change.recordingStopped,
+        stoppedPlayback,
+        false,
+    );
 }
 
 function withEngineReset(
     parts: string[],
     recordingPath: string | null | undefined,
+    recordingStopped: boolean,
     stoppedPlayback: boolean,
     persists: boolean,
 ): AudioDeviceNotice {
     if (recordingPath) {
         parts.push(`Recording stopped and saved to ${recordingPath}.`);
+    } else if (recordingStopped) {
+        parts.push('Recording stopped.');
     }
     if (stoppedPlayback) {
         parts.push('Playback stopped. Run the patch to start it again.');
@@ -152,7 +162,7 @@ function withEngineReset(
     return {
         message: parts.join(' '),
         persists: stoppedPlayback || persists,
-        recordingStopped: Boolean(recordingPath),
+        recordingStopped,
         stopped: stoppedPlayback,
     };
 }

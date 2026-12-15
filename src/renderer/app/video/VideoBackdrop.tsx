@@ -34,6 +34,7 @@ export function VideoBackdrop({
     const [active, setActive] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [open, setOpen] = useState(performanceOutput.isOpen);
+    const [locked, setLocked] = useState(performanceOutput.isLocked);
     const [size, setSize] = useState(performanceOutput.size);
 
     useEffect(() => {
@@ -132,6 +133,7 @@ export function VideoBackdrop({
         () =>
             performanceOutput.subscribe(() => {
                 setOpen(performanceOutput.isOpen);
+                setLocked(performanceOutput.isLocked);
                 setSize(performanceOutput.size);
             }),
         [],
@@ -140,6 +142,10 @@ export function VideoBackdrop({
     useEffect(() => {
         void electronAPI.performanceWindow.setOpen(open);
     }, [open]);
+
+    useEffect(() => {
+        void electronAPI.performanceWindow.setLocked(locked);
+    }, [locked]);
 
     useEffect(() => {
         performanceOutput.setScale(performanceScale);

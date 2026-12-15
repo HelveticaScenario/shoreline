@@ -103,9 +103,11 @@ import {
     getPerformanceWindow,
     performanceFullscreenMenu,
     setPerformanceAspect,
+    setPerformanceWindowLocked,
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
+import { resolveRecordingPath, VideoRecordingFile } from './recordingFiles';
 import type { CompileResult } from '@shoreline/lang';
 import { executePatchScript } from './dsl/executor';
 import { patchRefusal } from './dsl/patchRefusal';
@@ -1310,6 +1312,68 @@ registerIPCHandler('VIDEO_SET_OUTPUT_OPEN', (open) => {
     applySyphonRenderTuning();
 });
 
+registerIPCHandler('VIDEO_SET_OUTPUT_LOCKED', (locked) => {
+    setPerformanceWindowLocked(locked);
+});
+
+const videoRecordingFile = new VideoRecordingFile();
+
+function cleanupActiveRecordings(): Promise<void> {
+    setPerformanceWindowLocked(false);
+    synth.stopAnyRecording();
+    return videoRecordingFile
+        .close(true)
+        .then(() => undefined)
+        .catch(() => undefined);
+}
+
+registerIPCHandler('RECORDING_CHOOSE_DIRECTORY', async () => {
+    const currentDir = configStore.load().recordingDirectory;
+    const options: Electron.OpenDialogOptions = {
+        defaultPath: currentDir || undefined,
+        properties: ['openDirectory', 'createDirectory'],
+        title: 'Choose Recording Destination',
+    };
+    const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+        return null;
+    }
+    return result.filePaths[0];
+});
+
+registerIPCHandler('RECORDING_START_AUDIO', (directory, patchName) => {
+    const filePath = resolveRecordingPath(directory, patchName, 'wav');
+    return synth.startRecording(filePath);
+});
+
+registerIPCHandler('RECORDING_STOP_AUDIO', () => synth.stopRecording());
+
+registerIPCHandler('RECORDING_START_AUDIO_STREAM', () =>
+    synth.startRecordingStream(),
+);
+
+registerIPCHandler('RECORDING_DRAIN_AUDIO_STREAM', () =>
+    synth.drainRecordingStream(),
+);
+
+registerIPCHandler('RECORDING_STOP_AUDIO_STREAM', () =>
+    synth.stopRecordingStream(),
+);
+
+registerIPCHandler('RECORDING_VIDEO_OPEN', (directory, patchName, ext) =>
+    videoRecordingFile.open(directory, patchName, ext),
+);
+
+registerIPCHandler('RECORDING_VIDEO_WRITE', (chunk, position) =>
+    videoRecordingFile.write(chunk, position),
+);
+
+registerIPCHandler('RECORDING_VIDEO_CLOSE', (abort) =>
+    videoRecordingFile.close(abort),
+);
+
 registerIPCHandler('SYNTH_GET_SAMPLE_RATE', () => synth.sampleRate());
 
 registerIPCHandler('SYNTH_GET_CHANNELS', () => synth.channels());
@@ -1339,29 +1403,6 @@ registerIPCHandler('SYNTH_GET_MODULE_STATES', () => synth.getModuleStates());
 registerIPCHandler('SYNTH_GET_MODULE_PARAMS', (moduleIds) =>
     synth.getModuleParams(moduleIds),
 );
-
-registerIPCHandler('SYNTH_START_RECORDING', (filePath) =>
-    synth.startRecording(filePath),
-);
-
-registerIPCHandler('SYNTH_STOP_RECORDING', () => {
-    const result = synth.stopRecording();
-    // A nonzero drop count means the disk writer fell behind and the file is
-    // shorter than the live take — warn rather than let the recording read
-    // as an unqualified success.
-    if (result && result.droppedSamples > 0) {
-        void dialog.showMessageBox({
-            detail:
-                `${result.droppedSamples} samples were lost because the disk ` +
-                `could not keep up. The file at ${result.path} has gaps.`,
-            message: 'Recording dropped samples',
-            type: 'warning',
-        });
-    }
-    return result;
-});
-
-registerIPCHandler('SYNTH_IS_RECORDING', () => synth.isRecording());
 
 registerIPCHandler('SYNTH_GET_HEALTH', () => synth.getHealth());
 
@@ -1412,8 +1453,22 @@ registerIPCHandler('SYNTH_IS_AUDIO_THREAD_PANICKED', () =>
 );
 
 registerIPCHandler('SYNTH_RESTART_AUDIO', () => {
-    synth.restartAudio();
+    const change = synth.restartAudio();
     cvSent.values.clear();
+    if (change.engineReset) {
+        appliedPatch.clear();
+    }
+    if (change.recordingStopped) {
+        const message = change.recordingPath
+            ? `Audio engine restarted. Recording stopped and saved to ${change.recordingPath}.`
+            : 'Audio engine restarted. Recording stopped.';
+        sendDeviceNotice({
+            message,
+            persists: false,
+            recordingStopped: true,
+            stopped: true,
+        });
+    }
 });
 
 registerIPCHandler('SYNTH_PANIC_LOG_DIR', () => synth.panicLogDir());
@@ -1428,6 +1483,12 @@ registerIPCHandler('SHELL_OPEN_PATH', async (targetPath: string) => {
            readable error string if the path is still unreachable */
     }
     return shell.openPath(targetPath);
+});
+
+registerIPCHandler('SHELL_SHOW_ITEM_IN_FOLDER', (filePath: string) => {
+    if (filePath) {
+        shell.showItemInFolder(filePath);
+    }
 });
 
 // Audio device operations
@@ -2275,18 +2336,21 @@ const createWindow = (): void => {
     // Keep the app name as the title rather than index.html's static <title>.
     mainWindow.on('page-title-updated', (event) => event.preventDefault());
 
-    // Drop any open trace sessions if the renderer reloads or crashes.
+    // Drop any open trace sessions and recordings if the renderer reloads or crashes.
     mainWindow.webContents.on('did-start-navigation', (details) => {
         if (details.isMainFrame && !details.isSameDocument) {
             closeAllTraceSessions();
+            void cleanupActiveRecordings();
         }
     });
     mainWindow.webContents.on('render-process-gone', () => {
         closeAllTraceSessions();
+        void cleanupActiveRecordings();
     });
 
     // Quit app when window is closed (on all platforms, including macOS)
     mainWindow.on('close', () => {
+        void cleanupActiveRecordings();
         app.quit();
     });
 
@@ -2808,11 +2872,26 @@ app.on('ready', () => {
     }
 });
 
+let quittingAfterRecordingCleanup = false;
+app.on('before-quit', (event) => {
+    setPerformanceWindowLocked(false);
+    synth.stopAnyRecording();
+    if (videoRecordingFile.isOpen && !quittingAfterRecordingCleanup) {
+        quittingAfterRecordingCleanup = true;
+        event.preventDefault();
+        void videoRecordingFile
+            .close(true)
+            .catch(() => undefined)
+            .finally(() => app.quit());
+    }
+});
+
 app.on('will-quit', () => {
     lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();
     closeAllTraceSessions();
+    void cleanupActiveRecordings();
     syphonBridge?.dispose();
 });
 

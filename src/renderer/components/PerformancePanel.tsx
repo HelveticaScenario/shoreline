@@ -17,11 +17,13 @@ export function PerformancePanel() {
     const { themes } = useTheme();
     const systemFonts = useInstalledSystemFonts();
     const [open, setOpen] = useState(performanceOutput.isOpen);
+    const [locked, setLocked] = useState(performanceOutput.isLocked);
 
     useEffect(
         () =>
             performanceOutput.subscribe(() => {
                 setOpen(performanceOutput.isOpen);
+                setLocked(performanceOutput.isLocked);
             }),
         [],
     );
@@ -30,13 +32,24 @@ export function PerformancePanel() {
         <div className="performance-panel">
             <button
                 className="performance-panel-toggle"
+                disabled={locked && open}
+                title={
+                    locked && open
+                        ? 'Stop video recording before closing the Performance window'
+                        : undefined
+                }
                 onClick={() => performanceOutput.toggle()}
             >
-                {open ? 'Close Performance Window' : 'Open Performance Window'}
+                {locked && open
+                    ? 'Performance Window Locked (Recording)'
+                    : open
+                      ? 'Close Performance Window'
+                      : 'Open Performance Window'}
             </button>
             <PerformanceSettings
                 config={config}
                 themes={themes}
+                sizeLocked={locked}
                 fontGroups={[
                     { fonts: BUNDLED_FONTS, label: 'Bundled' },
                     { fonts: systemFonts, label: 'System' },

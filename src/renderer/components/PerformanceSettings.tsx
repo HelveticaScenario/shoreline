@@ -9,6 +9,8 @@ import { RangeSetting, SelectSetting, ToggleSetting } from './SettingsControls';
 interface PerformanceSettingsProps {
     config: AppConfig;
     themes: AppTheme[];
+    /** Locks window shape and resolution controls while video recording is active. */
+    sizeLocked?: boolean;
     /** The font options, grouped as the editor's font menu groups them. */
     fontGroups: { label: string; fonts: readonly string[] }[];
     onConfigChange: (partial: Partial<AppConfig>) => void;
@@ -21,6 +23,7 @@ interface PerformanceSettingsProps {
 export function PerformanceSettings({
     config,
     themes,
+    sizeLocked = false,
     fontGroups,
     onConfigChange,
 }: PerformanceSettingsProps) {
@@ -30,6 +33,7 @@ export function PerformanceSettings({
         <>
             <SelectSetting
                 label="Window Shape"
+                disabled={sizeLocked}
                 value={config.performanceAspect ?? 'free'}
                 onChange={(value) =>
                     onConfigChange({
@@ -48,11 +52,19 @@ export function PerformanceSettings({
 
             <SelectSetting
                 label="Window Resolution"
+                disabled={sizeLocked}
                 value={String(config.performanceScale ?? 1)}
                 onChange={(value) =>
                     onConfigChange({
                         performanceScale: Number(value),
                     })
+                }
+                note={
+                    sizeLocked ? (
+                        <div className="device-info">
+                            Locked while recording video
+                        </div>
+                    ) : undefined
                 }
             >
                 <option value="1">100%</option>

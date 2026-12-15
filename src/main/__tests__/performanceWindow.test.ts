@@ -21,13 +21,18 @@ function fakeWindow() {
         isDestroyed: () => false,
         isFullScreen: () => fullscreen,
         isSimpleFullScreen: () => fullscreen,
-        on: (event: string, listener: () => void) => events.on(event, listener),
+        on: (event: string, listener: (...args: any[]) => void) =>
+            events.on(event, listener),
         setAspectRatio: vi.fn(),
         setBounds: vi.fn(),
+        setClosable: vi.fn(),
         setContentSize: vi.fn(),
         setFullScreen: (on: boolean) => {
             fullscreen = on;
         },
+        setFullScreenable: vi.fn(),
+        setMaximizable: vi.fn(),
+        setResizable: vi.fn(),
         setSimpleFullScreen: (on: boolean) => {
             fullscreen = on;
         },
@@ -89,5 +94,37 @@ describe('performance window opening', () => {
         create();
         module.togglePerformanceWindow(toggle);
         expect(toggle).toHaveBeenCalledTimes(2);
+    });
+
+    it('blocks closing, resizing, fullscreen, and toggle-close while locked', async () => {
+        const { create, module } = await setup();
+        const toggle = vi.fn();
+        const created = create();
+
+        module.setPerformanceWindowLocked(true);
+        expect(created.win.setResizable).toHaveBeenCalledWith(false);
+        expect(created.win.setMaximizable).toHaveBeenCalledWith(false);
+        expect(created.win.setFullScreenable).toHaveBeenCalledWith(false);
+        expect(created.win.setClosable).toHaveBeenCalledWith(false);
+
+        const closeEvent = { preventDefault: vi.fn() };
+        created.events.emit('close', closeEvent);
+        expect(closeEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+        module.togglePerformanceWindow(toggle);
+        expect(toggle).not.toHaveBeenCalled();
+
+        module.fullscreenPerformanceWindow(display.id, toggle);
+        expect(created.isFullscreen()).toBe(false);
+
+        module.setPerformanceWindowLocked(false);
+        expect(created.win.setResizable).toHaveBeenLastCalledWith(true);
+        expect(created.win.setMaximizable).toHaveBeenLastCalledWith(true);
+        expect(created.win.setFullScreenable).toHaveBeenLastCalledWith(true);
+        expect(created.win.setClosable).toHaveBeenLastCalledWith(true);
+
+        const unlockedClose = { preventDefault: vi.fn() };
+        created.events.emit('close', unlockedClose);
+        expect(unlockedClose.preventDefault).not.toHaveBeenCalled();
     });
 });

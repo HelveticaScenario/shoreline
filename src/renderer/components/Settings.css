@@ -215,3 +215,34 @@
 .action-spacer {
     flex: 1;
 }
+
+/* Recording destination path picker */
+.settings-path-box {
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    background: var(--bg-tertiary, #3c3c3c);
+    border: 1px solid var(--border-default, #3c3c3c);
+    border-radius: 4px;
+    color: var(--text-primary, #cccccc);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.4;
+    word-break: break-all;
+}
+
+.settings-path-box--empty {
+    color: var(--text-muted, #808080);
+    font-family: inherit;
+    font-style: italic;
+}
+
+.settings-path-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.settings-path-actions .btn {
+    padding: 6px 10px;
+    font-size: 12px;
+}

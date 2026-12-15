@@ -45,6 +45,7 @@ export const AppConfigSchema = z.object({
     bottomPanel: z.enum(['mixer', 'docs']).optional(),
     docsLocation: z.enum(['bottom', 'sidebar']).optional(),
     bottomPanelHeight: z.number().min(84).optional(),
+    recordingDirectory: z.string().optional(),
 });
 
 export type AppConfig = z.infer<typeof AppConfigSchema>;
