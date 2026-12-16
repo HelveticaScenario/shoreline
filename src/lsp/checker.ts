@@ -1,6 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { LSPErrorCodes, ResponseError } from 'vscode-languageserver-protocol';
-import { type SourceFile, type SpanMapFeature } from 'typescript-7/ast';
+import {
+    SpanMapKind,
+    type SourceFile,
+    type SpanMapFeature,
+} from 'typescript-7/ast';
 import {
     TypeFlags,
     type API,
@@ -40,6 +44,7 @@ export interface CheckerContext {
     checker: Checker;
     sourceFile: SourceFile;
     toVirtual(offset: number, feature: SpanMapFeature): number | null;
+    toVirtualEnd(offset: number, feature: SpanMapFeature): number | null;
     toOriginal(
         virtual: SourceSpan,
     ): { span: SourceSpan; exact: boolean } | null;
@@ -110,6 +115,24 @@ async function runOnSnapshot<T>(
             toOriginal: (virtual) => toPatchSpan(lowered.spanMap, virtual),
             toVirtual: (offset, feature) =>
                 projectOriginalPosition(lowered.spanMap, offset, feature),
+            toVirtualEnd: (offset, feature) => {
+                if (
+                    projectOriginalPosition(
+                        lowered.spanMap,
+                        offset,
+                        feature,
+                    ) === null
+                ) {
+                    return null;
+                }
+                const atom = lowered.segments.find(
+                    (s) =>
+                        s.kind === SpanMapKind.Atom &&
+                        s.originalStart <= offset &&
+                        offset < s.originalEnd,
+                );
+                return atom ? atom.virtualEnd : null;
+            },
         });
     } catch (err) {
         if (err instanceof ResponseError || bridge.isCurrentApi(api)) {

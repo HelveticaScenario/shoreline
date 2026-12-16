@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { compilePatch } from '../../../lsp/__tests__/tscCompiler';
 import { executePatchScript } from '../executor';
 import { patchRefusal } from '../patchRefusal';
+import { loadWav } from './runPatch';
 
 function runSl2(source: string) {
     const result = compilePatch(source, 'sl2');
@@ -13,6 +14,10 @@ function runSl2(source: string) {
         throw new Error(result.reason);
     }
     return executePatchScript(result.compiled, schemas, {
+        loadMediaAudio: (path) => ({
+            ...loadWav(`media:${path}`),
+            bitDepth: 32,
+        }),
         sampleRate: 48_000,
         workspaceRoot: '/workspace',
     });
@@ -301,5 +306,58 @@ describe('.sl2 automatic binding cGroups', () => {
         expect(res.sliders.map(({ group, label }) => [group, label])).toEqual([
             [[], 'decay'],
         ]);
+    });
+
+    it('uses lexical binding for controls created inside helper functions, $bus, $group, and $setEndOfChainCb', () => {
+        const res = runSl2(
+            [
+                '~makeVoice: (p: string) => $saw(p).lpf($slider("cut", 800, 100, 4000))',
+                '~fx: (s: Collection) => s.reverb($slider("verb", 1, 0, 5))',
+                '~endFx: (s: Collection) => s.amp($slider("master", 4, 0, 5))',
+                '~eoc: $setEndOfChainCb(~endFx)',
+                'verb: $bus(~fx)',
+                'drums: $group((s) => s.amp($slider("drv", 2, 0, 5)))',
+                'lead: ~makeVoice("c4").track({ sends: [verb, 2] })',
+            ].join('\n'),
+        );
+        expect(res.sliders.map(({ group, label }) => [group, label])).toEqual([
+            [['~fx'], 'verb'],
+            [['drums'], 'drv'],
+            [['~makeVoice'], 'cut'],
+            [['~endFx'], 'master'],
+        ]);
+    });
+
+    it('validates control placement inside $setEndOfChainCb callbacks', () => {
+        expect(() =>
+            runSl2(
+                [
+                    '~eoc: $setEndOfChainCb((s) => { const n = "dyn"; return s.amp($slider(n, 4, 0, 5)) })',
+                    'bass: $saw("c2")',
+                ].join('\n'),
+            ),
+        ).toThrow();
+    });
+
+    it('rejects .lanes() on kit patterns at runtime, prefixes scalar track $signal IDs, and captures binding on $v.video().audio', () => {
+        expect(() =>
+            runSl2('kick: $tr808.kick($`bd`.kit().lanes(2)._bd)'),
+        ).toThrow(/lanes/);
+
+        const scalarRes = runSl2('dc: 1\nlead: $saw("c3")');
+        expect(
+            scalarRes.patch.modules.some(
+                (m) => m.moduleType === '$signal' && m.id.startsWith('dc/'),
+            ),
+        ).toBe(true);
+
+        const vidRes = runSl2(
+            ['~clip: $v.video("/clips/loop.mp4")', 'audio: ~clip.audio'].join(
+                '\n',
+            ),
+        );
+        expect(
+            vidRes.patch.modules.some((m) => m.id.startsWith('~clip/')),
+        ).toBe(true);
     });
 });

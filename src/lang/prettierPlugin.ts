@@ -81,6 +81,85 @@ function printTypeCast(
         : ['(', printed, ')'];
 }
 
+/** Whether `path` sits at the leftmost expression position of an enclosing target. */
+function blockExpressionNeedsParens(path: AstPath<OpenNode>): boolean {
+    // Walk up through chains/binary/conditional/update where our node starts the expression.
+    let child = path.node;
+    let level = 0;
+    while (true) {
+        const parent = path.getParentNode(level);
+        if (!parent) {
+            return false;
+        }
+        if (
+            parent.type === 'ArrowFunctionExpression' &&
+            parent.body === child
+        ) {
+            return true;
+        }
+        if (
+            parent.type === 'ExpressionStatement' &&
+            parent.expression === child
+        ) {
+            const grand = path.getParentNode(level + 1);
+            if (grand?.type === 'LabeledStatement' && grand[TRACK] === true) {
+                return false;
+            }
+            if (grand?.type === 'BlockExpression') {
+                return false;
+            }
+            return true;
+        }
+        const isLeftmost =
+            (parent.type === 'MemberExpression' && parent.object === child) ||
+            (parent.type === 'CallExpression' && parent.callee === child) ||
+            (parent.type === 'OptionalCallExpression' &&
+                parent.callee === child) ||
+            (parent.type === 'OptionalMemberExpression' &&
+                parent.object === child) ||
+            (parent.type === 'ChainExpression' &&
+                parent.expression === child) ||
+            (parent.type === 'TaggedTemplateExpression' &&
+                parent.tag === child) ||
+            (parent.type === 'BinaryExpression' && parent.left === child) ||
+            (parent.type === 'LogicalExpression' && parent.left === child) ||
+            (parent.type === 'ConditionalExpression' &&
+                parent.test === child) ||
+            (parent.type === 'TSAsExpression' && parent.expression === child) ||
+            (parent.type === 'TSSatisfiesExpression' &&
+                parent.expression === child) ||
+            (parent.type === 'TSNonNullExpression' &&
+                parent.expression === child) ||
+            (parent.type === 'SequenceExpression' &&
+                (parent.expressions as OpenNode[])[0] === child);
+        if (!isLeftmost) {
+            return false;
+        }
+        child = parent;
+        level++;
+    }
+}
+
+/** Whether `path` is an object/function/class directly as a `.sl2` label binding body. */
+function isSl2BindingBody(
+    path: AstPath<OpenNode>,
+    options: Record<string, unknown>,
+): boolean {
+    if (resolvePrettierDialect(options) !== 'sl2') {
+        return false;
+    }
+    const { grandparent, key, node, parent } = path;
+    return (
+        (node.type === 'ObjectExpression' ||
+            node.type === 'FunctionExpression' ||
+            node.type === 'ClassExpression') &&
+        key === 'expression' &&
+        parent?.type === 'ExpressionStatement' &&
+        grandparent?.type === 'LabeledStatement' &&
+        grandparent[TRACK] === true
+    );
+}
+
 function withShorelineSyntax(printer: Printer): Printer {
     return {
         ...printer,
@@ -104,14 +183,23 @@ function withShorelineSyntax(printer: Printer): Printer {
             }
             if (node.type === 'BlockExpression') {
                 node.type = 'BlockStatement';
+                let printed: Doc;
                 try {
-                    return printer.print(path, options, print, args);
+                    printed = printer.print(path, options, print, args);
                 } finally {
                     node.type = 'BlockExpression';
                 }
+                return blockExpressionNeedsParens(path)
+                    ? ['(', printed, ')']
+                    : printed;
             }
             const printed = printer.print(path, options, print, args);
-            return isArgumentBinding(path) || isLabelledSequence(path)
+            return isArgumentBinding(path) ||
+                isLabelledSequence(path) ||
+                isSl2BindingBody(
+                    path,
+                    options as unknown as Record<string, unknown>,
+                )
                 ? unbracketed(printed)
                 : printed;
         },
@@ -134,10 +222,11 @@ const shorelinePrettierOptions: SupportOptions = {
     dialect: {
         category: 'Shoreline',
         choices: [
+            { description: 'Infer from filepath (.sl / .sl2)', value: 'auto' },
             { description: 'Shoreline (.sl)', value: 'sl' },
             { description: 'Shoreline v2 (.sl2)', value: 'sl2' },
         ],
-        default: 'sl',
+        default: 'auto',
         description: 'Shoreline language dialect.',
         type: 'choice',
     },

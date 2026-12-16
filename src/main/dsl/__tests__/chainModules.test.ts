@@ -21,7 +21,7 @@ import { runPatch } from './runPatch';
 import { dslModules } from '../../../shared/dsl/dslModuleDocs';
 import { chainNames, functionName } from '../../../shared/dsl/referenceDocs';
 import { signalSiteTablesOf } from '../../../lsp/siteTables';
-import { PATTERN_METHODS } from '../miniNotation';
+import { PATTERN_METHODS, SL2_PATTERN_METHODS } from '../miniNotation';
 import { TrackTap } from '../trackTap';
 import { processModuleSchema, qualifiesForChain } from '../paramsSchema';
 
@@ -235,6 +235,10 @@ describe('reserved names', () => {
     test('every pattern method is reserved, and no collection member shadows one', () => {
         for (const method of PATTERN_METHODS) {
             expect(reserved.has(method), method).toBe(true);
+            expect(method in Collection.prototype, method).toBe(false);
+            expect(method in CollectionWithRange.prototype, method).toBe(false);
+        }
+        for (const method of SL2_PATTERN_METHODS) {
             expect(method in Collection.prototype, method).toBe(false);
             expect(method in CollectionWithRange.prototype, method).toBe(false);
         }

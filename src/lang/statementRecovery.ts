@@ -320,10 +320,15 @@ export function parseRecovering(
         const loose =
             error.message === UNREADABLE
                 ? null
-                : parseLoosely(source, span, {
-                      ...parserOptions(looseComments),
-                      sourceType: 'script',
-                  });
+                : parseLoosely(
+                      source,
+                      span,
+                      {
+                          ...parserOptions(looseComments),
+                          sourceType: 'script',
+                      },
+                      dialect,
+                  );
         body.push(...(loose ?? []));
         keep(looseComments);
         broken.push({

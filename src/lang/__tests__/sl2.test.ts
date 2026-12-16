@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
     buildScopes,
     dialectForPath,
+    GENERATED_NAMES,
     isBlockExpression,
+    isPlayedMono,
     isTrackStatement,
     isValueBindingReference,
     isValueBindingStatement,
@@ -297,5 +299,173 @@ describe('.sl2 anonymous block expressions', () => {
         const twice = await formatV2(once);
         expect(twice).toBe(once);
         expect(sameProgram(parseV2(src), parseV2(once))).toBe(true);
+    });
+});
+
+describe('.sl2 edge cases and review regressions', () => {
+    it('detects .sl2 paths containing # or ? in filenames or folders', () => {
+        expect(dialectForPath('F#m.sl2')).toBe('sl2');
+        expect(dialectForPath('/workspace/set #1/lead.sl2')).toBe('sl2');
+        expect(dialectForPath('file:///workspace/F#m.sl2.mts')).toBe('sl2');
+        expect(dialectForPath('file:///workspace/F#m.sl2?v=2#L10')).toBe('sl2');
+        expect(dialectForPath('file:///workspace/F#m.sl2#L10')).toBe('sl2');
+        expect(dialectForPath('file:///workspace/foo.sl?ref=bar.sl2')).toBe(
+            'sl',
+        );
+        expect(dialectForPath('F#m.sl')).toBe('sl');
+    });
+
+    it('rejects -~x ** 2 unary-before-exponentiation and ~unicode-escape keyword bypasses', () => {
+        const expParsed = parseV2('~x: 2\n~bad: -~x ** 2');
+        expect(expParsed.recovered).toBe(true);
+
+        const kwEsc = validateV2('~l\\u0065t: 1');
+        expect(kwEsc.diagnostics.length).toBeGreaterThan(0);
+    });
+
+    it('parses arrow default object destructuring in parens, call args, and ternaries', () => {
+        const src = [
+            '~f: (({ a = 1 }) => a)',
+            '~g: [1].map(({ a = 1 }) => a)',
+            '~h: true ? ({ a = 1 }) => a : ({ b = 2 }) => b',
+        ].join('\n');
+        const parsed = parseV2(src);
+        expect(parsed.recovered).toBe(false);
+        expect(validateShorelineAst(parsed).diagnostics).toEqual([]);
+    });
+
+    it('parses inner labeled block as LabeledStatement (not TrackStatement/BlockExpression) while allowing top-level track blocks', () => {
+        const src = [
+            '~fn: () => {',
+            '  outer: {',
+            '    break outer',
+            '  }',
+            '  return 1',
+            '}',
+            'lead: { $saw("c3") }',
+        ].join('\n');
+        const parsed = parseV2(src);
+        expect(parsed.recovered).toBe(false);
+        const fnBinding = parsed.program.body[0];
+        if (!isValueBindingStatement(fnBinding)) {
+            throw new Error('Expected ValueBindingStatement');
+        }
+        const fnBody = (
+            fnBinding.body as {
+                body: { body: { body?: { type: string }; type: string }[] };
+            }
+        ).body.body;
+        expect(fnBody[0].type).toBe('LabeledStatement');
+        expect(fnBody[0].body?.type).toBe('BlockStatement');
+        const validation = validateShorelineAst(parsed);
+        expect(validation.diagnostics).toHaveLength(1);
+        expect(validation.diagnostics[0].code).toBe('SL1002');
+    });
+
+    it('rejects yield and escaping break/continue inside BlockExpression', () => {
+        const y = validateV2('~gen: function* () { ({ yield 1 }) }');
+        expect(
+            y.diagnostics.some((d) =>
+                d.message.includes('`yield` is not allowed'),
+            ),
+        ).toBe(true);
+
+        const brk = validateV2(
+            '~fn: () => { while (true) { const v = { break }; void v } }',
+        );
+        expect(
+            brk.diagnostics.some((d) =>
+                d.message.includes('`break` cannot jump out'),
+            ),
+        ).toBe(true);
+
+        const cont = validateV2(
+            '~fn: () => { while (true) { const v = { continue }; void v } }',
+        );
+        expect(
+            cont.diagnostics.some((d) =>
+                d.message.includes('`continue` cannot jump out'),
+            ),
+        ).toBe(true);
+
+        // break inside a loop inside a BlockExpression is valid
+        expect(
+            validateV2('~ok: { let n = 0; while (n < 3) { n++; break }; n }')
+                .diagnostics,
+        ).toEqual([]);
+    });
+
+    it('guards non-final nested BlockExpression statements against ASI call merging', () => {
+        const parsed = parseV2('~x: {\n  { 1 }\n  { 2 }\n  3\n}');
+        expect(parsed.recovered).toBe(false);
+        const lowered = lowerShoreline(parsed, 'check');
+        expect(lowered.code).toContain(';(() => { return 2 })()');
+    });
+
+    it('lowers $bus and $group tracks returned from a BlockExpression through __sl_mixer', () => {
+        const parsed = parseV2(
+            'verb: {\n  const mix = (s: any) => s.reverb(3)\n  $bus(mix)\n}',
+        );
+        expect(parsed.recovered).toBe(false);
+        const validation = validateShorelineAst(parsed);
+        expect(validation.diagnostics).toEqual([]);
+        const check = lowerShoreline(parsed, 'check', validation);
+        expect(check.code).toContain('__sl_mixer');
+    });
+
+    it('lowers ~seq. and incomplete ~name: in broken-text recovery without top-level := hoisting', () => {
+        const brokenDot = parseV2('~seq: $`c4 e4`\nlead: ~seq.');
+        expect(brokenDot.recovered).toBe(true);
+        const loweredDot = lowerShoreline(brokenDot, 'check');
+        expect(loweredDot.code).toContain('__sl_v_seq.');
+
+        const brokenBind = parseV2('~a: 1\n~b: ~a.');
+        expect(brokenBind.recovered).toBe(true);
+        const loweredBind = lowerShoreline(brokenBind, 'check');
+        expect(loweredBind.code).toContain('const __sl_v_b =');
+        expect(loweredBind.code).toContain('__sl_v_a.');
+    });
+
+    it('tracks isPlayedMono through ~value bindings and BlockExpressions', () => {
+        const src = [
+            '~osc: $saw("c2")',
+            '~wrapped: { const x = ~osc; x }',
+            'lead$0m: ~wrapped',
+        ].join('\n');
+        const parsed = parseV2(src);
+        const scopes = buildScopes(parsed.program);
+        const oscBinding = parsed.program.body[0];
+        if (!isValueBindingStatement(oscBinding)) {
+            throw new Error('Expected ValueBindingStatement');
+        }
+        expect(isPlayedMono(oscBinding.body, scopes)).toBe(true);
+    });
+
+    it('matches non-ASCII generated ~ binding names completely', () => {
+        const matches = '__sl_v_café + __sl_v_über'.match(GENERATED_NAMES);
+        expect(matches).toEqual(['__sl_v_café', '__sl_v_über']);
+    });
+
+    it('Prettier infers sl2 from filepath, keeps ~obj: { a: 1 } unparenthesized, and parenthesizes arrow/statement BlockExpressions', async () => {
+        const inferred = await prettier.format('~obj: { a: 1 }\nbass: ~obj', {
+            filepath: 'patch.sl2',
+            parser: SHORELINE_PARSER,
+            plugins: SHORELINE_PRETTIER_PLUGINS,
+            semi: false,
+            singleQuote: true,
+        });
+        expect(inferred.trim()).toBe('~obj: { a: 1 }\nbass: ~obj');
+
+        const arrowSrc = [
+            '~f: () => ({ const a = 1; a })',
+            '~g: () => ({ const a = 1; a }).amp(0.5)',
+            '~h: () => { ({ const a = 1; a }).amp(0.5) }',
+        ].join('\n');
+        const formatted = await formatV2(arrowSrc);
+        expect(formatted).toMatch(/\(\) =>\s*\(\{/);
+        const reparsed = parseV2(formatted);
+        expect(reparsed.recovered).toBe(false);
+        expect(validateShorelineAst(reparsed).diagnostics).toEqual([]);
+        expect(await formatV2(formatted)).toBe(formatted);
     });
 });

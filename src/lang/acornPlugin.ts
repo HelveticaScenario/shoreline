@@ -26,7 +26,7 @@ import type {
 import { labelTargetMessage, valueBindingNameError } from './trackLabels';
 import { typescriptPlugin } from './typescriptPlugin';
 
-const IDENT_PART_RE = new RegExp(`^${NAME_PART}+`, 'u');
+const IDENT_PART_RE = new RegExp(`${NAME_PART}+`, 'uy');
 
 function createShorelinePlugin(
     dialect: PatchDialect,
@@ -38,6 +38,7 @@ function createShorelinePlugin(
 
         class ShorelineAcornParser extends Base {
             statementStart = -1;
+            inTopLevel = false;
 
             nextToken(): void {
                 try {
@@ -61,9 +62,11 @@ function createShorelinePlugin(
                 exports?: Record<string, boolean>,
             ): ShorelineNode {
                 const previous = this.statementStart;
+                const previousTopLevel = this.inTopLevel;
                 // A name that starts a statement is a label up to its `:`, so
                 // `name: Type := value` cannot start one.
                 this.statementStart = context === 'label' ? -1 : this.start;
+                this.inTopLevel = Boolean(topLevel);
                 try {
                     return this.apart(() => {
                         if (sl2 && this.atValueBindingLabel()) {
@@ -80,6 +83,7 @@ function createShorelinePlugin(
                     });
                 } finally {
                     this.statementStart = previous;
+                    this.inTopLevel = previousTopLevel;
                 }
             }
 
@@ -102,7 +106,12 @@ function createShorelinePlugin(
                 // is an expression (anonymous block or object literal), not a
                 // BlockStatement, so `bass: { const s = $saw('c2'); s }` and
                 // `bass: { ... }.track({ gain: 4 })` parse as track expressions.
-                if (sl2 && !context && this.type === tokTypes.braceL) {
+                if (
+                    sl2 &&
+                    this.inTopLevel &&
+                    !context &&
+                    this.type === tokTypes.braceL
+                ) {
                     const exprStmt = this.startNode();
                     const expression = this.apart(() => this.parseExpression());
                     this.semicolon();
@@ -129,25 +138,41 @@ function createShorelinePlugin(
                 return labeled;
             }
 
-            /** Whether a `~name:` value binding starts at the current token. */
-            private atValueBindingLabel(): boolean {
+            /**
+             * The unescaped identifier immediately following the current `~`
+             * prefix token (with no intervening whitespace or unicode escapes),
+             * or null.
+             */
+            private identAfterTilde(): string | null {
                 if (this.type !== tokTypes.prefix || this.value !== '~') {
-                    return false;
+                    return null;
                 }
                 const afterTilde = this.end;
                 if (afterTilde >= this.input.length) {
-                    return false;
+                    return null;
                 }
                 const cp = this.input.codePointAt(afterTilde)!;
                 if (!isIdentifierStart(cp)) {
+                    return null;
+                }
+                IDENT_PART_RE.lastIndex = afterTilde;
+                const match = IDENT_PART_RE.exec(this.input);
+                if (
+                    !match ||
+                    this.input[afterTilde + match[0].length] === '\\'
+                ) {
+                    return null;
+                }
+                return match[0];
+            }
+
+            /** Whether a `~name:` value binding starts at the current token. */
+            private atValueBindingLabel(): boolean {
+                const name = this.identAfterTilde();
+                if (name === null) {
                     return false;
                 }
-                const rest = this.input.slice(afterTilde);
-                const match = IDENT_PART_RE.exec(rest);
-                if (!match) {
-                    return false;
-                }
-                let pos = afterTilde + match[0].length;
+                let pos = this.end + name.length;
                 while (pos < this.input.length) {
                     const ch = this.input[pos];
                     if (
@@ -220,23 +245,9 @@ function createShorelinePlugin(
              * valid as a `.sl2` `~name` value binding reference.
              */
             private valueBindingRefName(): string | null {
-                if (this.type !== tokTypes.prefix || this.value !== '~') {
-                    return null;
-                }
-                const afterTilde = this.end;
-                if (afterTilde >= this.input.length) {
-                    return null;
-                }
-                const cp = this.input.codePointAt(afterTilde)!;
-                if (!isIdentifierStart(cp)) {
-                    return null;
-                }
-                const match = IDENT_PART_RE.exec(this.input.slice(afterTilde));
-                if (!match) {
-                    return null;
-                }
-                return valueBindingNameError(match[0]) === null
-                    ? match[0]
+                const name = this.identAfterTilde();
+                return name !== null && valueBindingNameError(name) === null
+                    ? name
                     : null;
             }
 
@@ -244,7 +255,8 @@ function createShorelinePlugin(
                 ...args: Parameters<ParserInternals['parseMaybeUnary']>
             ): ShorelineNode {
                 if (sl2 && this.valueBindingRefName() !== null) {
-                    const [refDestructuringErrors, , incDec, forInit] = args;
+                    const [refDestructuringErrors, sawUnary, incDec, forInit] =
+                        args;
                     const startPos = this.start;
                     const startLoc = this.startLoc;
                     let expr = this.parseExprSubscripts(
@@ -269,6 +281,9 @@ function createShorelinePlugin(
                         expr = this.finishNode(node, 'UpdateExpression');
                     }
                     if (!incDec && this.eat(tokTypes.starstar)) {
+                        if (sawUnary) {
+                            this.unexpected(this.lastTokStart);
+                        }
                         return this.buildBinary(
                             startPos,
                             startLoc,
@@ -318,6 +333,116 @@ function createShorelinePlugin(
                 super.checkLValSimple(expr, bindingType, checkClashes);
             }
 
+            /**
+             * Whether the current token sits inside an arrow parameter list
+             * (`({ a = 1 }) => ...`, `({ a = 1 }: T) => ...`) rather than a
+             * plain parenthesized expression, call argument, or ternary.
+             */
+            private isInArrowParamList(): boolean {
+                const { input } = this;
+                let pos = this.start;
+                let depth = 0;
+                const skipSpaceAndComments = (): void => {
+                    while (pos < input.length) {
+                        const ch = input[pos];
+                        if (
+                            ch === ' ' ||
+                            ch === '\t' ||
+                            ch === '\r' ||
+                            ch === '\n'
+                        ) {
+                            pos++;
+                        } else if (ch === '/' && input[pos + 1] === '/') {
+                            const nl = input.indexOf('\n', pos + 2);
+                            pos = nl === -1 ? input.length : nl + 1;
+                        } else if (ch === '/' && input[pos + 1] === '*') {
+                            const end = input.indexOf('*/', pos + 2);
+                            pos = end === -1 ? input.length : end + 2;
+                        } else {
+                            break;
+                        }
+                    }
+                };
+                while (pos < input.length) {
+                    skipSpaceAndComments();
+                    const ch = input[pos];
+                    if (ch === "'" || ch === '"' || ch === '`') {
+                        pos++;
+                        while (pos < input.length && input[pos] !== ch) {
+                            if (input[pos] === '\\') {
+                                pos++;
+                            }
+                            pos++;
+                        }
+                        pos++;
+                        continue;
+                    }
+                    if (ch === '(' || ch === '[' || ch === '{') {
+                        depth++;
+                        pos++;
+                        continue;
+                    }
+                    if (ch === ')' || ch === ']' || ch === '}') {
+                        if (depth === 0) {
+                            if (ch !== ')') {
+                                return false;
+                            }
+                            pos++;
+                            break;
+                        }
+                        depth--;
+                        pos++;
+                        continue;
+                    }
+                    if (ch === ';' && depth === 0) {
+                        return false;
+                    }
+                    pos++;
+                }
+                skipSpaceAndComments();
+                if (input[pos] === ':') {
+                    pos++;
+                    let typeDepth = 0;
+                    while (pos < input.length) {
+                        skipSpaceAndComments();
+                        const ch = input[pos];
+                        if (
+                            typeDepth === 0 &&
+                            ch === '=' &&
+                            input[pos + 1] === '>'
+                        ) {
+                            return true;
+                        }
+                        if (
+                            ch === '(' ||
+                            ch === '[' ||
+                            ch === '{' ||
+                            ch === '<'
+                        ) {
+                            typeDepth++;
+                        } else if (
+                            ch === ')' ||
+                            ch === ']' ||
+                            ch === '}' ||
+                            ch === '>'
+                        ) {
+                            if (typeDepth === 0) {
+                                return false;
+                            }
+                            typeDepth--;
+                        } else if (
+                            typeDepth === 0 &&
+                            (ch === ';' || ch === '\n')
+                        ) {
+                            return false;
+                        }
+                        pos++;
+                    }
+                    return false;
+                }
+                return input[pos] === '=' && input[pos + 1] === '>';
+            }
+
             /** Disambiguates `{ ... }` in expression position between ObjectExpression and BlockExpression in `.sl2`. */
             parseObj(
                 isPattern: boolean,
@@ -341,15 +466,15 @@ function createShorelinePlugin(
                           };
                     const obj = super.parseObj(false, localErrors);
                     // `{ a = 1 }` is only valid as an object pattern if about to
-                    // become a destructuring target or arrow parameter.
-                    if (
-                        (localErrors.shorthandAssign ?? -1) >= 0 &&
-                        this.type !== tokTypes.eq &&
-                        this.type !== tokTypes.comma &&
-                        this.type !== tokTypes.parenR &&
-                        this.type !== tokTypes.colon
-                    ) {
-                        abort();
+                    // become a destructuring target (`=`) or an arrow parameter.
+                    if ((localErrors.shorthandAssign ?? -1) >= 0) {
+                        const isDestructuringOrArrowParam =
+                            Boolean(refDestructuringErrors) &&
+                            (this.type === tokTypes.eq ||
+                                this.isInArrowParamList());
+                        if (!isDestructuringOrArrowParam) {
+                            abort();
+                        }
                     }
                     if (refDestructuringErrors) {
                         Object.assign(refDestructuringErrors, localErrors);

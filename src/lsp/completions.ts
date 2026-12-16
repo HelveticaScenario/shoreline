@@ -88,11 +88,27 @@ function valueBindingCompletions(
         return null;
     }
     const tildeStart = lineStart + match.index;
+    if (
+        doc.parsed.comments.some(
+            (c) => c.start <= tildeStart && tildeStart < c.end,
+        )
+    ) {
+        return null;
+    }
     const enclosing = nodesAround(
         doc.parsed.program,
         { end: tildeStart, start: tildeStart },
         { touching: true },
     );
+    const innermost = enclosing.at(-1)?.node;
+    if (
+        innermost &&
+        (innermost.type === 'TemplateElement' ||
+            innermost.type === 'Literal' ||
+            innermost.type === 'InvalidPatternQuote')
+    ) {
+        return null;
+    }
     const inBody = enclosing.some(({ node }) =>
         isTrackStatement(node) || isValueBindingStatement(node)
             ? node.label.end < tildeStart

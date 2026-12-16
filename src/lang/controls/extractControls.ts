@@ -58,6 +58,8 @@ export interface StaticGroup extends CallSite {
     group: string[];
     collapsed: boolean;
     collapsible: boolean;
+    /** True when created automatically for a `.sl2` top-level binding. */
+    auto?: boolean;
 }
 
 interface IncompleteControl extends CallSite {
@@ -284,6 +286,7 @@ export function extractControls(
             groupKeys.add(fullKey);
             groups.push({
                 argsStart: binding.node.label.start,
+                auto: true,
                 callStart: binding.node.start,
                 collapsed:
                     collapsedCommentSpan(
@@ -336,9 +339,36 @@ export function resolveControls(
     current: StaticControls,
     previous: ResolvedControls | null = null,
 ): ResolvedControls {
+    const sliders = resolved(current.sliders, previous?.sliders);
+    const buttons = resolved(current.buttons, previous?.buttons);
+    const hasAuto = current.groups.some((g) => g.auto);
+    let groups = current.groups;
+    if (hasAuto) {
+        const usedPaths = new Set<string>();
+        const markPrefixes = (path: readonly string[]) => {
+            for (let depth = 1; depth <= path.length; depth++) {
+                usedPaths.add(JSON.stringify(path.slice(0, depth)));
+            }
+        };
+        for (const s of sliders) {
+            markPrefixes(s.group);
+        }
+        for (const b of buttons) {
+            markPrefixes(b.group);
+        }
+        for (const g of current.groups) {
+            if (!g.auto) {
+                markPrefixes([...g.group, g.label]);
+            }
+        }
+        groups = current.groups.filter(
+            (g) =>
+                !g.auto || usedPaths.has(JSON.stringify([...g.group, g.label])),
+        );
+    }
     return {
-        buttons: resolved(current.buttons, previous?.buttons),
-        groups: current.groups,
-        sliders: resolved(current.sliders, previous?.sliders),
+        buttons,
+        groups,
+        sliders,
     };
 }

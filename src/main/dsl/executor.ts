@@ -2,7 +2,9 @@ import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
     PatchPositions,
+    resolveTrackGroupPath,
     type CompiledPatch,
+    type PatchLocation,
     type ResolvedInterpolation,
 } from '@shoreline/lang';
 import {
@@ -745,35 +747,21 @@ export function executePatchScript(
             }
         }
     }
-    const defaultBindingGroup = (): string[] => {
+    const defaultBindingGroup = (location?: PatchLocation): string[] => {
+        if (location && runTable.bindings) {
+            const lexical = runTable.bindings.find(
+                ({ end, start }) =>
+                    start <= location.offset && location.offset <= end,
+            );
+            if (lexical) {
+                return [...lexical.path];
+            }
+        }
         const binding = builder.currentBinding;
         if (binding === null) {
             return [];
         }
-        if (!trackParentByName.has(binding)) {
-            return [binding];
-        }
-        const parents: string[] = [];
-        const visited = new Set<string>([binding]);
-        let current = trackParentByName.get(binding) ?? null;
-        let cyclic = false;
-        while (current !== null) {
-            if (visited.has(current)) {
-                cyclic = true;
-                break;
-            }
-            if (!trackParentByName.has(current)) {
-                break;
-            }
-            visited.add(current);
-            parents.push(current);
-            current = trackParentByName.get(current) ?? null;
-        }
-        if (cyclic) {
-            parents.length = 0;
-        }
-        parents.reverse();
-        return [...parents, binding];
+        return resolveTrackGroupPath(binding, (t) => trackParentByName.get(t));
     };
     const controls = createControls({
         ...(dialect === 'sl2' ? { defaultGroup: defaultBindingGroup } : {}),
@@ -860,6 +848,10 @@ export function executePatchScript(
                 throw new Error(`$v.video(...).audio: "/${path}" has no audio`);
             }
             return _mediaAudio(wavRef(info), playback) as Collection;
+        },
+        captureBinding: () => {
+            const captured = builder.currentBinding;
+            return <T>(fn: () => T): T => builder.withBinding(captured, fn);
         },
         mediaExists: options.mediaExists,
         sourceLocation: captureSourceLocation,
@@ -1167,11 +1159,6 @@ ${jsCode}
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
-        assertControlsPlaced(runTable.controls, [
-            ...controls.sliders,
-            ...controls.buttons,
-            ...controls.groups,
-        ]);
 
         const pianorolls = resolvePianorolls(
             builder,
@@ -1188,6 +1175,11 @@ ${jsCode}
         const videoGraph = videoBuilder.build();
         const resultBuilder = context.getBuilder();
         const patch = resultBuilder.toPatch();
+        assertControlsPlaced(runTable.controls, [
+            ...controls.sliders,
+            ...controls.buttons,
+            ...controls.groups,
+        ]);
         const sourceLocationMap = resultBuilder.getSourceLocationMap();
 
         return {

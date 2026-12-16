@@ -32,6 +32,44 @@ export interface BindingGroupInfo {
 
 const COLLAPSED_DIRECTIVE = '@collapsed';
 
+/**
+ * Resolves the automatic control group path for a track binding `name` by
+ * walking its parent `$group` chain. `parentOf(t)` returns the parent group
+ * name, `null` for a root track, or `undefined` when `t` is not a declared
+ * track. Cycles fall back to `[name]`.
+ */
+export function resolveTrackGroupPath(
+    name: string,
+    parentOf: (trackName: string) => string | null | undefined,
+): string[] {
+    const firstParent = parentOf(name);
+    if (firstParent === undefined) {
+        return [name];
+    }
+    const parents: string[] = [];
+    const visited = new Set<string>([name]);
+    let current: string | null | undefined = firstParent;
+    let cyclic = false;
+    while (current !== null && current !== undefined) {
+        if (visited.has(current)) {
+            cyclic = true;
+            break;
+        }
+        const nextParent = parentOf(current);
+        if (nextParent === undefined) {
+            break;
+        }
+        visited.add(current);
+        parents.push(current);
+        current = nextParent;
+    }
+    if (cyclic) {
+        parents.length = 0;
+    }
+    parents.reverse();
+    return [...parents, name];
+}
+
 /** All top-level `.sl2` bindings with their resolved automatic group paths. */
 export const bindingGroups = oncePer(
     (program: Program): readonly BindingGroupInfo[] => {
@@ -47,32 +85,19 @@ export const bindingGroups = oncePer(
                 }
             }
         }
+        const parentOf = (trackName: string): string | null | undefined => {
+            const stmt = tracksByName.get(trackName);
+            return stmt ? stmt.label.parsed.group : undefined;
+        };
         const result: BindingGroupInfo[] = [];
         for (const stmt of program.body) {
             if (isTrackStatement(stmt)) {
-                const { group, name } = stmt.label.parsed;
-                const parents: string[] = [];
-                const visited = new Set<string>([name]);
-                let current = group;
-                let cyclic = false;
-                while (current !== null) {
-                    if (visited.has(current)) {
-                        cyclic = true;
-                        break;
-                    }
-                    const parent = tracksByName.get(current);
-                    if (!parent) {
-                        break;
-                    }
-                    visited.add(current);
-                    parents.push(current);
-                    current = parent.label.parsed.group;
-                }
-                if (cyclic) {
-                    parents.length = 0;
-                }
-                parents.reverse();
-                result.push({ name, node: stmt, path: [...parents, name] });
+                const { name } = stmt.label.parsed;
+                result.push({
+                    name,
+                    node: stmt,
+                    path: resolveTrackGroupPath(name, parentOf),
+                });
             } else if (isValueBindingStatement(stmt)) {
                 const name = stmt.label.raw;
                 result.push({ name, node: stmt, path: [name] });
@@ -93,6 +118,9 @@ export function bindingAtOffset(
 }
 
 function lineStartOf(source: string, offset: number): number {
+    if (offset <= 0) {
+        return 0;
+    }
     const nl = source.lastIndexOf('\n', offset - 1);
     return nl === -1 ? 0 : nl + 1;
 }
@@ -118,6 +146,7 @@ function nextLineStartOf(source: string, lineEnd: number): number {
 /**
  * The full-line span (including its trailing line break) of a leading
  * `// @collapsed` comment attached directly above `binding`, or null.
+ * Adjacent duplicate `// @collapsed` lines are merged into one span.
  */
 export function collapsedCommentSpan(
     source: string,
@@ -129,6 +158,7 @@ export function collapsedCommentSpan(
         return null;
     }
     let anchorLineStart = stmtLineStart;
+    let found: SourceSpan | null = null;
     for (let i = comments.length - 1; i >= 0; i--) {
         const comment = comments[i];
         if (comment.end > anchorLineStart) {
@@ -150,11 +180,15 @@ export function collapsedCommentSpan(
             comment.type === 'Line' &&
             comment.value.trim() === COLLAPSED_DIRECTIVE
         ) {
-            return { end: cNextLineStart, start: cLineStart };
+            found = found
+                ? { end: found.end, start: cLineStart }
+                : { end: cNextLineStart, start: cLineStart };
+        } else if (found) {
+            break;
         }
         anchorLineStart = cLineStart;
     }
-    return null;
+    return found;
 }
 
 /**
@@ -178,10 +212,18 @@ export function bindingCollapseEdit(
     const stmtLineStart = lineStartOf(source, binding.start);
     const prefix = source.slice(stmtLineStart, binding.start);
     if (/\S/.test(prefix)) {
+        const indent = /^[ \t]*/.exec(prefix)![0];
+        let trimStart = binding.start;
+        while (
+            trimStart > stmtLineStart &&
+            (source[trimStart - 1] === ' ' || source[trimStart - 1] === '\t')
+        ) {
+            trimStart--;
+        }
         return {
             end: binding.start,
-            start: binding.start,
-            text: `${eol}// ${COLLAPSED_DIRECTIVE}${eol}`,
+            start: trimStart,
+            text: `${eol}${indent}// ${COLLAPSED_DIRECTIVE}${eol}${indent}`,
         };
     }
     return {

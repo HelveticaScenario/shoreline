@@ -9,16 +9,28 @@ import { buildDeclarations } from '../typescriptLibGen';
 import { libErrors } from './libErrors';
 import { setUpDiagnostics } from '../../../lsp/__tests__/diagnosticsHarness';
 
-const libSource = buildDeclarations(schemas).libSource;
+const { libSource, libSourceV2 } = buildDeclarations(schemas);
 
 const { errorsIn } = setUpDiagnostics();
 
 describe('generated DSL lib', () => {
     test('names only types it declares', () => {
         expect(libErrors(libSource)).toEqual([]);
+        expect(libErrors(libSourceV2)).toEqual([]);
         expect(libErrors('declare const a: Missing;')).toEqual([
             expect.stringContaining("Cannot find name 'Missing'"),
         ]);
+    });
+
+    test('v2 lib omits $cycle, .cycle(), explicit id, DropFirst, and KitPattern.lanes', () => {
+        expect(libSourceV2).not.toContain('declare function $cycle');
+        expect(libSourceV2).not.toMatch(/^\s*cycle\s*\(/m);
+        expect(libSourceV2).not.toContain('type DropFirst');
+        expect(libSourceV2).not.toMatch(/^\s*id\?:\s*string/m);
+        const kitStart = libSourceV2.indexOf('interface KitPattern');
+        expect(kitStart).toBeGreaterThan(-1);
+        const kitEnd = libSourceV2.indexOf('\n}', kitStart);
+        expect(libSourceV2.slice(kitStart, kitEnd)).not.toMatch(/\blanes\s*\(/);
     });
 
     test('collections index and iterate as one-lane collections', async () => {

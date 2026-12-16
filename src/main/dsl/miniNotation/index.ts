@@ -743,6 +743,9 @@ export const PATTERN_METHODS = [
     'kit',
 ] as const;
 
+/** Pattern methods available only in `.sl2`. */
+export const SL2_PATTERN_METHODS = ['groove', 'lanes', 'velocity'] as const;
+
 /** Whether a `$cycle` has `name`, own or inherited, as a collection member. */
 function isCollectionMember(name: string): boolean {
     if (name === 'constructor') {
@@ -817,9 +820,12 @@ function patternHandle<T extends PatternPayload>(
     } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
     const sl2Methods = {
         groove: (groove: unknown) => withSettings({ groove }),
-        lanes: (lanes: number) => withSettings({ lanes }),
+        lanes: (lanes: number) => {
+            pitched(pattern, 'lanes');
+            return withSettings({ lanes });
+        },
         velocity: (velocity: unknown) => withSettings({ velocity }),
-    };
+    } satisfies Record<(typeof SL2_PATTERN_METHODS)[number], unknown>;
     const handle = new Proxy(
         {},
         {

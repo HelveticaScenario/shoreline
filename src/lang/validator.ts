@@ -222,7 +222,14 @@ function readTopLevelLabels(
                 statement.label,
                 misplacedLabelMessage(statement),
             );
-        } else if (sl2) {
+        } else if (
+            sl2 &&
+            statement.type !== 'ImportDeclaration' &&
+            statement.type !== 'ExportNamedDeclaration' &&
+            statement.type !== 'ExportDefaultDeclaration' &&
+            statement.type !== 'ExportAllDeclaration' &&
+            statement.type !== 'ReturnStatement'
+        ) {
             report('PATCH_SYNTAX', statement, SL2_TOP_LEVEL_MESSAGE);
         }
     }
@@ -332,8 +339,10 @@ function wholeBindingError(
     const intro = '`:=` names a value inside a larger expression, not a whole';
     if (isTrackStatement(holder)) {
         const { label, name } = holder;
+        const sl2 =
+            path[0]?.node.type === 'Program' && path[0].node.dialect === 'sl2';
         const named =
-            label.raw === name.value && !node.typeAnnotation
+            !sl2 && label.raw === name.value && !node.typeAnnotation
                 ? `\`const ${label.raw}: ${declared} = ${value}\` to name the value, or `
                 : '';
         return {
@@ -404,6 +413,48 @@ function trackValueCalls(program: Program): Set<ShorelineNode> {
     );
 }
 
+const LOOP_TYPES = new Set([
+    'DoWhileStatement',
+    'ForInStatement',
+    'ForOfStatement',
+    'ForStatement',
+    'WhileStatement',
+]);
+
+/** Whether `node` (a `break`/`continue`) targets a statement inside its enclosing `BlockExpression`. */
+function escapesBlockExpression(
+    node: ShorelineNode,
+    path: readonly { node: ShorelineNode }[],
+): boolean {
+    const targetLabel =
+        'label' in node && node.label && isIdentifier(node.label)
+            ? node.label.name
+            : null;
+    for (let i = path.length - 1; i >= 0; i--) {
+        const step = path[i].node;
+        if (isBlockExpression(step)) {
+            return true;
+        }
+        if (isFunction(step)) {
+            return false;
+        }
+        if (targetLabel !== null) {
+            if (
+                step.type === 'LabeledStatement' &&
+                step.label.name === targetLabel
+            ) {
+                return false;
+            }
+        } else if (
+            LOOP_TYPES.has(step.type) ||
+            (node.type === 'BreakStatement' && step.type === 'SwitchStatement')
+        ) {
+            return false;
+        }
+    }
+    return false;
+}
+
 /** Reports what is wrong with single nodes, and returns the `:=` bindings. */
 function checkNodes(
     program: Program,
@@ -434,6 +485,30 @@ function checkNodes(
             return null;
         };
         const boundaryError = () => {
+            if (node.type === 'YieldExpression') {
+                const enclosing = enclosingBoundary();
+                if (enclosing && isBlockExpression(enclosing)) {
+                    return {
+                        end: node.end,
+                        message:
+                            '`yield` is not allowed inside a block expression.',
+                        start: node.start,
+                    };
+                }
+            }
+            if (
+                (node.type === 'BreakStatement' ||
+                    node.type === 'ContinueStatement') &&
+                escapesBlockExpression(node, path)
+            ) {
+                const kw =
+                    node.type === 'BreakStatement' ? 'break' : 'continue';
+                return {
+                    end: node.end,
+                    message: `\`${kw}\` cannot jump out of a block expression.`,
+                    start: node.start,
+                };
+            }
             if (!misplaced) {
                 return null;
             }

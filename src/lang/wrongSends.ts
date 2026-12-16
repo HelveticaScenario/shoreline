@@ -153,7 +153,7 @@ export class SendsReader {
         if (node.type === 'Literal') {
             return 'other';
         }
-        if (!isIdentifier(node)) {
+        if (!isIdentifier(node) && node.type !== 'ValueBindingReference') {
             return this.isModuleCall(node) ? 'other' : 'unknown';
         }
         const binding = this.scopes.resolve(node);
@@ -164,7 +164,7 @@ export class SendsReader {
         const isFollowed =
             binding?.kind === 'const' &&
             binding.init !== null &&
-            !binding.node.typeAnnotation &&
+            !(isIdentifier(binding.node) && binding.node.typeAnnotation) &&
             !followed.has(binding.node);
         return isFollowed
             ? this.kindOf(binding.init!, new Set([...followed, binding.node]))

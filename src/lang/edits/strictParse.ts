@@ -53,8 +53,11 @@ function parseAlone(
 }
 
 /** The expression that `text` is, with nothing around it, or null. */
-export function expressionOf(text: string): ShorelineNode | null {
-    const program = orNull(() => parseStrictly(text).program);
+export function expressionOf(
+    text: string,
+    dialect?: PatchDialect,
+): ShorelineNode | null {
+    const program = orNull(() => parseStrictly(text, dialect).program);
     const statement = program?.body[0];
     return statement?.type === 'ExpressionStatement' &&
         isSameSpan(statement.expression, { end: text.length, start: 0 })

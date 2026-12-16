@@ -29,7 +29,7 @@ import {
 import { getFactoryReturnType } from './libGen/moduleSignatures';
 import { patternTypeDeclarations } from './libGen/patternTypes';
 import { TRACK_TYPES } from './libGen/trackTypes';
-import { VALUE_TYPES } from './libGen/valueTypes';
+import { valueTypeDeclarations } from './libGen/valueTypes';
 import { VIDEO_TYPES } from './libGen/videoTypes';
 import { moduleTree } from './moduleTree';
 import { generateVideoGlobals } from './videoLibGen';
@@ -38,7 +38,7 @@ import { generateVideoGlobals } from './videoLibGen';
 function baseLibFor(dialect: PatchDialect): readonly LibText[] {
     return [
         ...JAVASCRIPT_TYPES,
-        ...VALUE_TYPES,
+        ...valueTypeDeclarations(dialect),
         ...patternTypeDeclarations(dialect),
         ...TRACK_TYPES,
         ...COLLECTION_TYPES,
@@ -68,9 +68,15 @@ export function buildDeclarations(schemas: Schemas): {
     docsIndex: DocsIndex;
 } {
     const { entries, source } = printDialectLib(schemas, 'sl');
-    const { source: sourceV2 } = printDialectLib(schemas, 'sl2');
+    const { entries: entriesV2, source: sourceV2 } = printDialectLib(
+        schemas,
+        'sl2',
+    );
     const bySymbol: DocsIndex['bySymbol'] = {};
     for (const entry of entries) {
+        bySymbol[entry.name] ??= entry.page;
+    }
+    for (const entry of entriesV2) {
         bySymbol[entry.name] ??= entry.page;
     }
     // A card's title need not be a declared name: `Poly<Signal>`.
@@ -78,7 +84,7 @@ export function buildDeclarations(schemas: Schemas): {
         bySymbol[name] ??= { name, symbolType: 'type' };
     }
     return {
-        docsIndex: { bySymbol, entries },
+        docsIndex: { bySymbol, entries, entriesV2 },
         libSource: source,
         libSourceV2: sourceV2,
     };

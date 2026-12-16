@@ -14,6 +14,8 @@ export interface DocsIndex {
     bySymbol: Record<string, DocsTarget>;
     /** By start, an enclosing declaration before those in it. */
     entries: DocsIndexEntry[];
+    /** Same as `entries`, for `shoreline-v2.d.ts`. */
+    entriesV2?: DocsIndexEntry[];
 }
 
 export const DOCS_PAGE_SCHEME = 'shoreline-docs-page';
@@ -43,17 +45,20 @@ export function parseDocsPageUri(uri: string): DocsTarget | null {
 }
 
 /**
- * The Docs page of whatever `shoreline.d.ts` declares at a 0-based position:
- * the page of the innermost documented declaration around it.
+ * The Docs page of whatever `shoreline.d.ts` (or `shoreline-v2.d.ts` when
+ * `v2` is true) declares at a 0-based position: the page of the innermost
+ * documented declaration around it.
  */
 export function lookupDocsTargetAtPosition(
-    { entries }: DocsIndex,
+    { entries, entriesV2 }: DocsIndex,
     libLines: LineIndex,
     line: number,
     character: number,
+    v2 = false,
 ): DocsTarget | null {
+    const list = v2 ? (entriesV2 ?? []) : entries;
     const offset = libLines.offsetAt(line, character);
-    const entry = entries.findLast((e) => e.start <= offset && offset < e.end);
+    const entry = list.findLast((e) => e.start <= offset && offset < e.end);
     return entry?.page ?? null;
 }
 

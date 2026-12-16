@@ -121,7 +121,9 @@ export function resolveHoistTarget(
 
         if (isListed(ancestors[i])) {
             if (dialect === 'sl2' && parent.type === 'Program') {
-                return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
+                return {
+                    error: 'Inline bindings (`:=`) cannot hoist into the top-level scope in `.sl2`; place them inside a label binding or block.',
+                };
             }
             return { target: targetOf('statement', child) };
         }

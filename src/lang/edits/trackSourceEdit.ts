@@ -260,7 +260,18 @@ function lastMainGain({
             expressions.add(unwrapAssertions(node.expression));
         }
         if (isValueBindingStatement(node) && statements.has(node)) {
-            expressions.add(unwrapAssertions(node.body));
+            const body = unwrapAssertions(node.body);
+            expressions.add(body);
+            if (body.type === 'BlockExpression') {
+                for (const stmt of body.body) {
+                    if (
+                        stmt.type === 'ExpressionStatement' &&
+                        isNode(stmt.expression)
+                    ) {
+                        expressions.add(unwrapAssertions(stmt.expression));
+                    }
+                }
+            }
         }
         if (
             node.type === 'CallExpression' &&

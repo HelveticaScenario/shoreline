@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPatchPath, isSl2Path, patchExtension } from './patchFiles';
+import { isPatchPath, patchExtension } from './patchFiles';
 
 describe('isPatchPath', () => {
     it('accepts patch extensions, case-insensitively', () => {
@@ -28,14 +28,5 @@ describe('patchExtension', () => {
         expect(patchExtension('/w/song.sl2')).toBe('.sl2');
         expect(patchExtension('/w/Song.MJS')).toBe('.MJS');
         expect(patchExtension('/w/kick.wav')).toBeUndefined();
-    });
-});
-
-describe('isSl2Path', () => {
-    it('matches only .sl2 case-insensitively', () => {
-        expect(isSl2Path('foo.sl2')).toBe(true);
-        expect(isSl2Path('/w/Song.SL2')).toBe(true);
-        expect(isSl2Path('foo.sl')).toBe(false);
-        expect(isSl2Path('foo.js')).toBe(false);
     });
 });

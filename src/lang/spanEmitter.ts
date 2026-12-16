@@ -41,7 +41,10 @@ export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Each name in a text that only lowered code has. */
-export const GENERATED_NAMES = /(?<![\w$])__(?:sl_|Sl)[\w$]*/g;
+export const GENERATED_NAMES = new RegExp(
+    `(?<!${NAME_PART})__(?:sl_|Sl)${NAME_PART}*`,
+    'gu',
+);
 
 /** Prefix for lowered `.sl2` `~name` value bindings in their own namespace. */
 export const SL_VALUE_PREFIX = '__sl_v_';

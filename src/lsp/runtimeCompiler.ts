@@ -3,10 +3,14 @@ import {
     buildRunTable,
     diagnostic,
     dialectForPath,
+    GENERATED_NAMES,
+    GENERATED_WORDS,
     loweredToPatch,
     lowerShoreline,
     parseShoreline,
+    trackOfValueName,
     unrunnableForms,
+    valueNameOfGenerated,
     type CompileResult,
     type LoweredResult,
     type ParseResult,
@@ -92,6 +96,20 @@ export function emittedPatch(
     };
 }
 
+function cleanDiagnosticText(text: string, lowered: LoweredResult): string {
+    return text.replace(GENERATED_NAMES, (name) => {
+        const valueName = valueNameOfGenerated(name);
+        if (valueName !== null) {
+            return `~${valueName}`;
+        }
+        const trackIndex = trackOfValueName(name);
+        if (trackIndex !== null) {
+            return lowered.trackCallSpans[trackIndex]?.label.name ?? 'track';
+        }
+        return GENERATED_WORDS.get(name) ?? name;
+    });
+}
+
 function emitDiagnostic(
     source: string,
     lowered: LoweredResult,
@@ -107,7 +125,7 @@ function emitDiagnostic(
     return diagnostic(
         'SYNTAX',
         { end: Math.max(start, last + 1), start },
-        text,
+        cleanDiagnosticText(text, lowered),
     );
 }
 

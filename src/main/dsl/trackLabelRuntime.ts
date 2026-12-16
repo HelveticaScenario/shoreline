@@ -78,14 +78,16 @@ export function installTracks(
                     if (mixer && !written) {
                         throw new Error(unwrittenMixerMessage(mixer));
                     }
-                    builder.outputResolver.withCall(
-                        [[RECEIVER_SLOT, value, 'cv']],
-                        () =>
-                            builder.addTrack(
-                                label,
-                                value,
-                                positions.at(labelStart),
-                            ),
+                    builder.withBinding(label.name, () =>
+                        builder.outputResolver.withCall(
+                            [[RECEIVER_SLOT, value, 'cv']],
+                            () =>
+                                builder.addTrack(
+                                    label,
+                                    value,
+                                    positions.at(labelStart),
+                                ),
+                        ),
                     );
                 });
                 return value;

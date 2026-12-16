@@ -27,8 +27,3 @@ export function patchExtension(filePath: string): string | undefined {
 export function isPatchPath(filePath: string): boolean {
     return patchExtension(filePath) !== undefined;
 }
-
-/** Whether `filePath` names a `.sl2` patch file. */
-export function isSl2Path(filePath: string): boolean {
-    return patchExtension(filePath)?.toLowerCase() === SL2_EXTENSION;
-}

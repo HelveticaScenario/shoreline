@@ -68,16 +68,27 @@ export class DocRewriter {
     }): void {
         if (params.libSource !== undefined) {
             this.libLines = new LineIndex(params.libSource);
-            this.internalNames = new Set([
-                ...(params.libSource.match(/\b__\w+/g) ?? []),
-                ...Array.from(
-                    params.libSource.matchAll(INTERNAL_DECLARATION_RE),
-                    ([, name]) => name,
-                ),
-            ]);
         }
         if (params.libSourceV2 !== undefined) {
             this.libLinesV2 = new LineIndex(params.libSourceV2);
+        }
+        if (
+            params.libSource !== undefined ||
+            params.libSourceV2 !== undefined
+        ) {
+            const sources = [
+                this.libLines?.text ?? '',
+                this.libLinesV2?.text ?? '',
+            ];
+            this.internalNames = new Set(
+                sources.flatMap((src) => [
+                    ...(src.match(/\b__\w+/g) ?? []),
+                    ...Array.from(
+                        src.matchAll(INTERNAL_DECLARATION_RE),
+                        ([, name]) => name,
+                    ),
+                ]),
+            );
         }
         if (params.docsIndex !== undefined) {
             this.docsIndex = params.docsIndex;
@@ -150,7 +161,9 @@ export class DocRewriter {
         v2 = false,
     ): string {
         const target =
-            (!v2 ? this.lookupDocsAtLibPosition(line, character) : null) ??
+            (v2
+                ? this.lookupDocsAtLibV2Position(line, character)
+                : this.lookupDocsAtLibPosition(line, character)) ??
             (this.docsIndex && lookupDocsTargetByName(this.docsIndex, text));
         const shown = escapeBrackets(text);
         return target ? `[${shown}](${openDocsUri(target)})` : shown;
@@ -177,6 +190,18 @@ export class DocRewriter {
     ): DocsTarget | null {
         if (!this.docsIndex || !this.libLinesV2) {
             return null;
+        }
+        if (this.docsIndex.entriesV2) {
+            const found = lookupDocsTargetAtPosition(
+                this.docsIndex,
+                this.libLinesV2,
+                line,
+                character,
+                true,
+            );
+            if (found) {
+                return found;
+            }
         }
         const offset = this.libLinesV2.offsetAt(line, character);
         const text = this.libLinesV2.text;

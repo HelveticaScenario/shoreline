@@ -39,6 +39,32 @@ export function monacoThemeData(
         })
         .flat();
 
+    // Monaco's classic StandaloneTheme matches LSP semantic tokens by dotted
+    // type.modifier names (`variable.readonly`, `variable.declaration.readonly`)
+    // rather than TextMate fallback scopes. Bridge the theme's constant-variable
+    // color so `.sl2` `~name` bindings receive the intended accent color.
+    const findScopeSettings = (target: string) =>
+        raw.tokenColors.find((tc) => {
+            const scopes = Array.isArray(tc.scope)
+                ? tc.scope
+                : [tc.scope || ''];
+            return scopes.some((s) => s.trim() === target);
+        })?.settings;
+    const constantSettings =
+        findScopeSettings('variable.other.constant') ??
+        findScopeSettings('constant.other');
+    if (constantSettings) {
+        const baseRule = {
+            background: constantSettings.background?.replace('#', ''),
+            fontStyle: constantSettings.fontStyle,
+            foreground: constantSettings.foreground?.replace('#', ''),
+        };
+        rules.push(
+            { ...baseRule, token: 'variable.readonly' },
+            { ...baseRule, token: 'variable.declaration.readonly' },
+        );
+    }
+
     // Force editor chrome transparent so the video backdrop shows
     // through. Keep all other token colours from the theme intact.
     const TRANSPARENT = '#00000000';

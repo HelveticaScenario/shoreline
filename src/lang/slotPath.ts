@@ -67,6 +67,12 @@ export function givenName(
         return null;
     }
     if (
+        parent.type === 'ValueBindingStatement' ||
+        parent.type === 'TrackStatement'
+    ) {
+        return parent.body === node ? parent.name.value : null;
+    }
+    if (
         parent.type === 'VariableDeclarator' ||
         isInlineBindingExpression(parent)
     ) {

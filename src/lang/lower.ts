@@ -172,7 +172,7 @@ class PatchLowerer {
         this.sl2 = parsed.dialect === 'sl2';
         this.scopes = buildScopes(parsed.program);
         this.emitter = new SpanEmitter(parsed.source);
-        this.brokenNames = new BrokenNames(this.emitter, this.scopes);
+        this.brokenNames = new BrokenNames(this.emitter, this.scopes, this.sl2);
         this.trackIndexes = new Map(
             validation.validTracks.map((track, index) => [track, index]),
         );
@@ -433,6 +433,13 @@ class PatchLowerer {
             if (i === lastIndex && stmt.type === 'ExpressionStatement') {
                 this.emitBlockReturn(stmt);
             } else {
+                if (
+                    i > 0 &&
+                    stmt.type === 'ExpressionStatement' &&
+                    this.source[stmt.start] === '{'
+                ) {
+                    emitter.writeSynthetic(';');
+                }
                 this.emitRange(stmt, stmt);
             }
             cursor = stmt.end;

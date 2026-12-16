@@ -35,7 +35,7 @@ export interface ControlDeps {
      * Default control group path when `$slider`, `$btn`, or `$toggleBtn` omits
      * its explicit `group` argument (used in `.sl2` for automatic binding cGroups).
      */
-    defaultGroup?: () => string[];
+    defaultGroup?: (location?: PatchLocation) => string[];
 }
 
 /**
@@ -132,8 +132,16 @@ export function createControls(deps: ControlDeps): Controls & {
         return path;
     };
 
-    const resolveControlGroup = (fn: string, group: unknown): string[] =>
-        resolveGroup(fn, group, deps.defaultGroup);
+    const resolveControlGroup = (
+        fn: string,
+        group: unknown,
+        location?: PatchLocation,
+    ): string[] =>
+        resolveGroup(
+            fn,
+            group,
+            deps.defaultGroup ? () => deps.defaultGroup!(location) : undefined,
+        );
 
     const sameGroup = (a: string[], b: string[]) =>
         a.length === b.length && a.every((segment, i) => segment === b[i]);
@@ -171,7 +179,12 @@ export function createControls(deps: ControlDeps): Controls & {
                     '$slider() takes label, value, min, max, and an optional group',
                 );
             }
-            const group = resolveControlGroup('$slider()', groupRef);
+            const sourceLocation = captureSourceLocation();
+            const group = resolveControlGroup(
+                '$slider()',
+                groupRef,
+                sourceLocation,
+            );
             validateLabel('$slider()', group, label);
             // Name the slider and the offending argument so an error among
             // many sliders points at the right literal.
@@ -213,7 +226,7 @@ export function createControls(deps: ControlDeps): Controls & {
                 max: parsedMax.volts,
                 min: parsedMin.volts,
                 moduleId,
-                sourceLocation: captureSourceLocation(),
+                sourceLocation,
                 unit: parsedValue.unit,
                 value: parsedValue.volts,
             });
@@ -234,7 +247,12 @@ export function createControls(deps: ControlDeps): Controls & {
             if (rest.length > 0) {
                 throw new Error('$btn() takes a label and an optional group');
             }
-            const group = resolveControlGroup('$btn()', groupRef);
+            const sourceLocation = captureSourceLocation();
+            const group = resolveControlGroup(
+                '$btn()',
+                groupRef,
+                sourceLocation,
+            );
             validateLabel('$btn()', group, label);
             const moduleId = controlModuleId('__button_', group, label);
             buttons.push({
@@ -242,7 +260,7 @@ export function createControls(deps: ControlDeps): Controls & {
                 label,
                 mode: 'gate',
                 moduleId,
-                sourceLocation: captureSourceLocation(),
+                sourceLocation,
                 value: false,
             });
             return deps.rangedSignal('$signal', 0, moduleId, GATE_RANGE);
@@ -258,7 +276,12 @@ export function createControls(deps: ControlDeps): Controls & {
                     '$toggleBtn() takes label, initial state, and an optional group',
                 );
             }
-            const group = resolveControlGroup('$toggleBtn()', groupRef);
+            const sourceLocation = captureSourceLocation();
+            const group = resolveControlGroup(
+                '$toggleBtn()',
+                groupRef,
+                sourceLocation,
+            );
             validateLabel('$toggleBtn()', group, label);
             if (typeof initial !== 'boolean') {
                 throw new Error(
@@ -272,7 +295,7 @@ export function createControls(deps: ControlDeps): Controls & {
                 label,
                 mode: 'toggle',
                 moduleId,
-                sourceLocation: captureSourceLocation(),
+                sourceLocation,
                 value: initial,
             });
             return deps.rangedSignal(

@@ -2485,6 +2485,7 @@ export class GraphBuilder implements ChainHost {
         this.keyframesPanels = [];
         this.counters.clear();
         this.outGroups.clear();
+        this.busses = [];
         this.bussesByName.clear();
         this.groups = [];
         this.groupsByName.clear();
@@ -2498,6 +2499,10 @@ export class GraphBuilder implements ChainHost {
         this.timeSignatureNumerator = 4;
         this.timeSignatureDenominator = 4;
         this.groove = undefined;
+        this.activeBinding = null;
+        this.internalIdDepth = 0;
+        this.endOfChainBinding = null;
+        this.processingEndOfChain = false;
     }
 
     /**

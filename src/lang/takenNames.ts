@@ -186,7 +186,11 @@ export class TakenNames {
 /** The names that labels and `:=` with errors of their own would declare. */
 export function refusedNames(
     program: Program,
-    { bindings }: Pick<ValidationResult, 'bindings'>,
+    {
+        bindings,
+        validValueBindings = [],
+    }: Pick<ValidationResult, 'bindings'> &
+        Partial<Pick<ValidationResult, 'validValueBindings'>>,
     errors: readonly ShorelineDiagnostic[],
 ): Set<string> {
     const names = new Set<string>();
@@ -199,6 +203,7 @@ export function refusedNames(
         return names;
     }
     const bound = new Set<ShorelineNode>(bindings.map(({ node }) => node));
+    const validValues = new Set<ShorelineNode>(validValueBindings);
     walkAst(program, (node) => {
         if (
             isInlineBindingExpression(node) &&
@@ -206,6 +211,11 @@ export function refusedNames(
             isIdentifier(node.id)
         ) {
             names.add(node.id.name);
+        } else if (
+            node.type === 'ValueBindingStatement' &&
+            !validValues.has(node)
+        ) {
+            names.add(node.label.raw);
         } else if (
             node.type === 'LabeledStatement' &&
             isIdentifier(node.label)

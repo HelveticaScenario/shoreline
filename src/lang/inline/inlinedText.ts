@@ -74,7 +74,7 @@ function declarationSlot(
         const indent = /^[ \t]*/.exec(source.slice(span.end))![0];
         return {
             end: span.end + indent.length,
-            forms: [indent],
+            forms: [indent, `${indent};`],
             start: span.start,
         };
     }

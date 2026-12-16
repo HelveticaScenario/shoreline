@@ -1,7 +1,7 @@
 import type { ParseResult } from '../parser';
 import { isGeneratedName } from '../spanEmitter';
 import type { EditedText } from '../textEdit';
-import { trackNameError } from '../trackLabels';
+import { trackNameError, valueBindingNameError } from '../trackLabels';
 import type { ValidationResult } from '../validator';
 import { isIdentifierText } from 'typescript-7/ast/scanner';
 
@@ -36,6 +36,24 @@ export function renameProblem(
         if (patch.validation.validTrackByName.has(newName)) {
             return `There is already a track named ${newName}`;
         }
+    }
+    const valueBindingNames = new Set(
+        patch.validation.validValueBindings.map(({ label }) => label.start),
+    );
+    if (edited.edits.some(({ start }) => valueBindingNames.has(start))) {
+        const bare = newName.startsWith('~') ? newName.slice(1) : newName;
+        const error = valueBindingNameError(bare);
+        if (error !== null) {
+            return error;
+        }
+        if (
+            patch.validation.validValueBindings.some(
+                ({ name }) => name.value === bare,
+            )
+        ) {
+            return `There is already a binding named ~${bare}`;
+        }
+        return null;
     }
     const replacesName = edited.edits.some(({ end, start }) =>
         isIdentifierText(patch.parsed.source.slice(start, end)),

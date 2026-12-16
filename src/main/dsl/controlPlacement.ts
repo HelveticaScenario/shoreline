@@ -27,7 +27,7 @@ export function assertControlsPlaced(
         }
         if (JSON.stringify(scanned) !== JSON.stringify(group)) {
             throw new Error(
-                `Control "${label}" at line ${loc.line} is in group "${group.join(' / ')}" when evaluated, but the Control panel would place it in "${scanned.join(' / ')}" — pass the group as a $cGroup(...) call or a const bound to one that no other binding shadows`,
+                `Control "${label}" at line ${loc.line} is in group "${group.join(' / ')}" when evaluated, but the Control panel would place it in "${scanned.join(' / ')}" — pass the group as a $cGroup(...) call or a binding to one that no other binding shadows`,
             );
         }
     }

@@ -1,20 +1,30 @@
 import { tokTypes, type Options, type Parser, type TokenType } from 'acorn';
 import { LooseParser } from 'acorn-loose';
+import { isIdentifierStart } from 'typescript-7/ast/scanner';
 import {
     isIdentifier,
+    type Identifier,
     type InlineBindingExpression,
     type InvalidPatternQuote,
     type Program,
     type ShorelineNode,
     type SourceSpan,
     type Statement,
+    type ValueBindingReference,
+    type ValueBindingStatement,
 } from './ast';
 import { isBindingColon } from './colonPlugin';
+import type { PatchDialect } from './dialect';
 import type { BaseNode } from './nodeBase';
+import { NAME_PART } from './nodeQueries';
 import type { AcornError } from './parserInternals';
+import { valueBindingNameError } from './trackLabels';
+
+const TILDE_IDENT_RE = new RegExp(`${NAME_PART}+`, 'uy');
 
 interface Token {
     type: TokenType;
+    value?: unknown;
     start: number;
     end: number;
 }
@@ -30,12 +40,17 @@ interface LooseInternals {
     resetTo(pos: number): void;
     lineEnd(pos: number): number;
     expect(type: TokenType): boolean | undefined;
+    semicolon(): void;
     storeCurrentPos(): StartPos;
     startNodeAt(pos: StartPos): BaseNode;
     finishNode<T extends ShorelineNode>(
         node: Omit<T, 'type'>,
         type: T['type'],
     ): T;
+    parseIdent(): Identifier;
+    parseExpression(noIn?: boolean): ShorelineNode;
+    parseStatement(): ShorelineNode;
+    parseExprAtom(): ShorelineNode;
     parseMaybeAssign(noIn?: boolean): ShorelineNode;
     parseSubscripts(
         base: ShorelineNode,
@@ -50,8 +65,15 @@ const Base = LooseParser as unknown as {
     BaseParser: typeof Parser;
 };
 
-/** acorn-loose, with `:=` and `$'...'`. It reads JavaScript, without types. */
+/** acorn-loose, with `:=`, `$'...'`, and `.sl2` `~name:` / `~name`. */
 class LooseShorelineParser extends Base {
+    private readonly sl2: boolean;
+
+    constructor(input: string, options: Options, dialect: PatchDialect) {
+        super(input, options);
+        this.sl2 = dialect === 'sl2';
+    }
+
     /** Reads on from the next line after an error that acorn-loose throws. */
     readToken(): Token {
         try {
@@ -63,6 +85,92 @@ class LooseShorelineParser extends Base {
             this.resetTo(this.lineEnd((error as AcornError).raisedAt));
             return this.readToken();
         }
+    }
+
+    private identAfterTilde(): string | null {
+        if (this.tok.type !== tokTypes.prefix || this.tok.value !== '~') {
+            return null;
+        }
+        const afterTilde = this.tok.end;
+        if (afterTilde >= this.input.length) {
+            return null;
+        }
+        const cp = this.input.codePointAt(afterTilde)!;
+        if (!isIdentifierStart(cp)) {
+            return null;
+        }
+        TILDE_IDENT_RE.lastIndex = afterTilde;
+        const match = TILDE_IDENT_RE.exec(this.input);
+        return match && this.input[afterTilde + match[0].length] !== '\\'
+            ? match[0]
+            : null;
+    }
+
+    private atValueBindingLabel(): boolean {
+        const name = this.identAfterTilde();
+        if (name === null) {
+            return false;
+        }
+        let pos = this.tok.end + name.length;
+        while (pos < this.input.length) {
+            const ch = this.input[pos];
+            if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+                pos++;
+            } else {
+                break;
+            }
+        }
+        return this.input[pos] === ':' && !isBindingColon(this.input, pos + 1);
+    }
+
+    parseStatement(): ShorelineNode {
+        if (this.sl2 && this.atValueBindingLabel()) {
+            const start = this.storeCurrentPos();
+            const tildeStart = this.tok.start;
+            this.next(); // consume `~`
+            const id = this.parseIdent();
+            const colonStart = this.tok.start;
+            this.expect(tokTypes.colon);
+            const colonEnd = colonStart + 1;
+            const body = this.parseExpression();
+            this.semicolon();
+            const node = this.startNodeAt(start);
+            return this.finishNode<ValueBindingStatement>(
+                Object.assign(node, {
+                    body,
+                    colonEnd,
+                    label: {
+                        end: id.end,
+                        raw: `~${id.name}`,
+                        start: tildeStart,
+                    },
+                    name: {
+                        end: id.end,
+                        start: id.start,
+                        value: id.name,
+                    },
+                }),
+                'ValueBindingStatement',
+            );
+        }
+        return super.parseStatement();
+    }
+
+    parseExprAtom(): ShorelineNode {
+        if (this.sl2) {
+            const name = this.identAfterTilde();
+            if (name !== null && valueBindingNameError(name) === null) {
+                const start = this.storeCurrentPos();
+                this.next(); // consume `~`
+                const id = this.parseIdent();
+                const node = this.startNodeAt(start);
+                return this.finishNode<ValueBindingReference>(
+                    Object.assign(node, { name: id.name }),
+                    'ValueBindingReference',
+                );
+            }
+        }
+        return super.parseExprAtom();
     }
 
     parseMaybeAssign(noIn?: boolean): ShorelineNode {
@@ -128,13 +236,14 @@ export function parseLoosely(
     source: string,
     { start, end }: SourceSpan,
     options: Options,
+    dialect: PatchDialect = 'sl',
 ): Statement[] | null {
     // Blanks keep every offset and line.
     const blank = source.slice(0, start).replace(/[^\n\r\u2028\u2029]/g, ' ');
     const text = blank + source.slice(start, end);
     let body: Statement[];
     try {
-        ({ body } = new LooseShorelineParser(text, options).parse());
+        ({ body } = new LooseShorelineParser(text, options, dialect).parse());
     } catch (error) {
         if (error instanceof RangeError) {
             return null;

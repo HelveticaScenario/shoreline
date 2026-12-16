@@ -323,6 +323,29 @@ describe('.sl2 source writeback', () => {
             )!;
             expect(editedMainGain).toContain(`~mainGain: $setMainGain(3.25)`);
         });
+
+        test('updates existing $setMainGain inside a top-level ~setup block expression', () => {
+            const source = [
+                `~setup: {`,
+                `    $setTempo(120)`,
+                `    $setMainGain(4)`,
+                `}`,
+                `lead: $saw('c3')`,
+            ].join('\n');
+            const edited = apply(
+                source,
+                computeSetMainGainEdit(source, 3.5, 'sl2'),
+            )!;
+            expect(edited).toBe(
+                [
+                    `~setup: {`,
+                    `    $setTempo(120)`,
+                    `    $setMainGain(3.5)`,
+                    `}`,
+                    `lead: $saw('c3')`,
+                ].join('\n'),
+            );
+        });
     });
 
     describe('Control extraction and group collapse in .sl2', () => {

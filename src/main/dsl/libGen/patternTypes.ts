@@ -24,9 +24,7 @@ const SL2_PATTERN_EXTRA_METHODS = `  /**
 const SL2_KIT_EXTRA_METHODS = `  /** {@link Pattern.groove}, keeping the kit. */
   groove(groove: LaneSum<Signal>): KitPattern<K>;
   /** {@link Pattern.velocity}, keeping the kit. */
-  velocity(velocity: LaneSum<Signal>): KitPattern<K>;
-  /** {@link Pattern.lanes}, keeping the kit. */
-  lanes(lanes: number): KitPattern<K>;`;
+  velocity(velocity: LaneSum<Signal>): KitPattern<K>;`;
 
 /** Patterns and what their methods take, for `dialect`. */
 export function patternTypeDeclarations(
@@ -34,10 +32,14 @@ export function patternTypeDeclarations(
 ): readonly LibText[] {
     const sl2 = dialect === 'sl2';
     return [
-        declared(
-            'DropFirst',
-            `type DropFirst<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;`,
-        ),
+        ...(sl2
+            ? []
+            : [
+                  declared(
+                      'DropFirst',
+                      `type DropFirst<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;`,
+                  ),
+              ]),
         extending(
             'CycleOutputs',
             declared(

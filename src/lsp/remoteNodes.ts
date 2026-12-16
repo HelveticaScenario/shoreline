@@ -1,4 +1,9 @@
-import { SpanMapFeature, type Node as RemoteNode } from 'typescript-7/ast';
+import {
+    isCallExpression,
+    SpanMapFeature,
+    SyntaxKind,
+    type Node as RemoteNode,
+} from 'typescript-7/ast';
 import type { SourceSpan } from '@shoreline/lang';
 import type { CheckerContext } from './checker';
 import { walkRemote } from './remoteWalk';
@@ -31,6 +36,38 @@ export class RemoteNodes {
     }
 
     /**
+     * If `node` is the `Block` inside a synthetic `(() => { ... })()` lowered
+     * from a `.sl2` `BlockExpression`, lift it to the enclosing IIFE
+     * `CallExpression` so type queries see the block's return type.
+     */
+    private liftBlockIife(node: RemoteNode): RemoteNode {
+        if (node.kind !== SyntaxKind.Block) {
+            return node;
+        }
+        const arrow = node.parent;
+        const paren = arrow?.parent;
+        const call = paren?.parent;
+        if (
+            arrow?.kind === SyntaxKind.ArrowFunction &&
+            paren?.kind === SyntaxKind.ParenthesizedExpression &&
+            call &&
+            isCallExpression(call) &&
+            call.expression === paren
+        ) {
+            const callStart = call.getStart(this.context.sourceFile);
+            if (
+                !this.context.toOriginal({
+                    end: callStart + 1,
+                    start: callStart,
+                })
+            ) {
+                return call;
+            }
+        }
+        return node;
+    }
+
+    /**
      * The innermost node of `value`. Lowering closes a `:=` that ends a value
      * after the value's own text.
      */
@@ -38,18 +75,22 @@ export class RemoteNodes {
         const { context } = this;
         const from = context.toVirtual(start, SpanMapFeature.InlayHints);
         const last = context.toVirtual(end - 1, SpanMapFeature.InlayHints);
+        const atomEnd = context.toVirtualEnd(
+            end - 1,
+            SpanMapFeature.InlayHints,
+        );
         if (from === null || last === null) {
             return undefined;
         }
         const first = this.written(from);
-        const textEnd = this.written(last) + 1;
+        const textEnd = atomEnd ?? this.written(last) + 1;
         const codeEnd = this.written(textEnd);
         for (let at = textEnd; at <= codeEnd; at++) {
             const node = this.byEnd
                 .get(at)
                 ?.findLast((n) => n.getStart(context.sourceFile) === first);
             if (node) {
-                return node;
+                return this.liftBlockIife(node);
             }
         }
         return undefined;

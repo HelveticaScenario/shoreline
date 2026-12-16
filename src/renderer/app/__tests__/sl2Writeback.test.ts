@@ -14,8 +14,11 @@ import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
 import { EditGesture } from '../editGesture';
 import { createModelAnchors, createModelRanges } from '../modelAnchors';
 import { applySliderChange } from '../sliderChange';
+import { regionsByText } from '../../components/monaco/interpolationMapping';
 import { rangeOfSpan } from '../../components/monaco/positions';
 import { createScopeConfigWriter } from '../../components/monaco/scopeZoneSourceEdits';
+import { monacoThemeData } from '../../components/monaco/theme';
+import type { AppTheme } from '../../themes/types';
 import { addSection, changeSection } from '../../eq/eqPanelOps';
 import {
     emptyEqPanel,
@@ -347,5 +350,46 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toContain(
             `~sig.scope({ timebase: 'beat', range: [-10, 10], trigger: true })`,
         );
+    });
+
+    test('monacoThemeData maps variable.other.constant to dotted semantic token rules for ~name', () => {
+        const fakeTheme = {
+            id: 'test',
+            name: 'Test',
+            raw: {
+                colors: {},
+                tokenColors: [
+                    {
+                        scope: ['variable.other.constant'],
+                        settings: { fontStyle: 'bold', foreground: '#aabbcc' },
+                    },
+                ],
+            },
+            type: 'dark',
+        } as unknown as AppTheme;
+        const data = monacoThemeData(fakeTheme);
+        expect(data.rules).toContainEqual({
+            background: undefined,
+            fontStyle: 'bold',
+            foreground: 'aabbcc',
+            token: 'variable.readonly',
+        });
+        expect(data.rules).toContainEqual({
+            background: undefined,
+            fontStyle: 'bold',
+            foreground: 'aabbcc',
+            token: 'variable.declaration.readonly',
+        });
+    });
+
+    test('interpolationMapping handles .sl2 ~name ** 2 expressions inside template patterns', () => {
+        const regions = regionsByText('`c3 ${~n ** 2} e3`', 'c3 4 e3', 'sl2');
+        expect(regions).toEqual([
+            {
+                evaluatedLength: 1,
+                evaluatedStart: 3,
+                source: { end: 13, start: 3 },
+            },
+        ]);
     });
 });

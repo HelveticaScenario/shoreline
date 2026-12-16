@@ -13,6 +13,7 @@ import {
     type SourceSpan,
     containsSpan,
     trackOfValueName,
+    valueNameOfGenerated,
 } from '@shoreline/lang';
 import {
     toPatchRange,
@@ -57,33 +58,44 @@ export async function handleDocumentSymbol(
     const nameInPatch = ({
         name,
         selectionRange,
-    }: DocumentSymbol): Range | null => {
+    }: DocumentSymbol): { displayName: string; range: Range } | null => {
         const range = toPatchRange(
             doc,
             selectionRange,
             SpanMapFeature.DocumentSymbols,
         );
-        if (!range || !docRewriter.isInternalName(name)) {
-            return range;
+        if (!range) {
+            return null;
+        }
+        if (!docRewriter.isInternalName(name)) {
+            return { displayName: name, range };
         }
         const { end, start } = offsetRangeFromLspRange(doc.lines, range);
-        return doc.text.slice(start, end) === name ? range : null;
+        const written = doc.text.slice(start, end);
+        const bareValue = valueNameOfGenerated(name);
+        if (bareValue !== null && written === `~${bareValue}`) {
+            return { displayName: written, range };
+        }
+        return written === name ? { displayName: name, range } : null;
     };
 
     /** `symbol` in the patch, or the symbols in it when it is not there. */
     const toPatch = (symbol: DocumentSymbol): DocumentSymbol[] => {
         const children = (symbol.children ?? []).flatMap(toPatch);
-        const selectionRange = nameInPatch(symbol);
-        if (!selectionRange) {
+        const matched = nameInPatch(symbol);
+        if (!matched) {
             return children;
         }
+        const { displayName, range: selectionRange } = matched;
         const range = declarationRange(
             doc,
             symbol.range,
             selectionRange,
             SpanMapFeature.DocumentSymbols,
         );
-        return [{ ...symbol, children, range, selectionRange }];
+        return [
+            { ...symbol, children, name: displayName, range, selectionRange },
+        ];
     };
 
     const found = await askTsc<DocumentSymbol[]>(ctx, doc, 'documentSymbol');
@@ -218,12 +230,16 @@ export async function handleSelectionRange(
         positions: virtual.filter((position) => position !== null),
     });
     const answers = (found ?? []).values();
+    const { validValueBindings } = doc.validation;
     const ofPatch: SourceSpan[] = [
         ...bindings.map(({ node }) => node),
         ...bindings.map((b) => ({ end: b.nameEnd, start: b.nameStart })),
         ...validTracks,
         ...validTracks.map(({ label }) => label),
         ...validTracks.map(({ name }) => name),
+        ...validValueBindings,
+        ...validValueBindings.map(({ label }) => label),
+        ...validValueBindings.map(({ name }) => name),
         { end: doc.text.length, start: 0 },
     ];
     return params.positions.map(({ character, line }, i) => {

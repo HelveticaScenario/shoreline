@@ -1,4 +1,5 @@
 import type { ModuleSchema } from '@modular/core';
+import { bindingGroups } from '../controls/bindingGroups';
 import {
     allControlCalls,
     findControlCalls,
@@ -34,6 +35,8 @@ export interface RunTable {
     interpolations: { span: SourceSpan; parts: ResolvedInterpolation[] }[];
     controls: { anchor: number; group: string[] }[];
     controlErrors: ShorelineDiagnostic[];
+    /** Top-level `.sl2` binding spans with their automatic cGroup paths. */
+    bindings?: { start: number; end: number; path: string[] }[];
 }
 
 /** The run table of a parsed patch, less its broken statements. */
@@ -65,7 +68,15 @@ export function buildRunTable(
     calls.sort((a, b) => a.anchor - b.anchor);
 
     const runs = ({ call }: ControlCall) => !isBroken(call);
+    const bindings = bindingGroups(program)
+        .filter(({ node }) => !isBroken(node))
+        .map(({ node, path }) => ({
+            end: node.end,
+            path: [...path],
+            start: node.start,
+        }));
     return {
+        ...(bindings.length > 0 ? { bindings } : {}),
         calls,
         controlErrors: allControlCalls(program)
             .filter(runs)

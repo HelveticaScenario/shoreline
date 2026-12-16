@@ -9,6 +9,7 @@ import type {
 import { SpanMapFeature } from 'typescript-7/ast';
 import {
     bindingNameAt,
+    SL_VALUE_PREFIX,
     type AnalyzedBinding,
     type SourceSpan,
 } from '@shoreline/lang';
@@ -200,13 +201,25 @@ export async function handleSignatureHelp(
         if (!help || !active) {
             return null;
         }
-        if (!ctx.services.docRewriter.isInternalName(active.label)) {
-            for (const part of help.signatures.flatMap((s) => [
-                s,
-                ...(s.parameters ?? []),
-            ])) {
-                if (part.documentation) {
-                    part.documentation = rewrittenDocs(ctx, part.documentation);
+        const isInternalCall =
+            ctx.services.docRewriter.isInternalName(active.label) &&
+            !active.label.startsWith(SL_VALUE_PREFIX);
+        if (!isInternalCall) {
+            for (const sig of help.signatures) {
+                sig.label = withoutGeneratedNames(sig.label, doc);
+                if (sig.documentation) {
+                    sig.documentation = rewrittenDocs(ctx, sig.documentation);
+                }
+                for (const param of sig.parameters ?? []) {
+                    if (typeof param.label === 'string') {
+                        param.label = withoutGeneratedNames(param.label, doc);
+                    }
+                    if (param.documentation) {
+                        param.documentation = rewrittenDocs(
+                            ctx,
+                            param.documentation,
+                        );
+                    }
                 }
             }
             return help;

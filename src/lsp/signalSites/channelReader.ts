@@ -15,6 +15,7 @@ import {
     type Identifier,
     type ScopeIndex,
     type ShorelineNode,
+    type ValueBindingReference,
 } from '@shoreline/lang';
 import {
     collectionChannels,
@@ -173,7 +174,7 @@ export class ChannelReader {
 
     /** `read()` of the value `name` has, or null when that is not known. */
     private followed<T>(
-        name: Identifier,
+        name: Identifier | ValueBindingReference,
         read: (init: ShorelineNode) => T,
     ): T | null {
         const binding = this.scopes.resolve(name);
@@ -205,8 +206,14 @@ export class ChannelReader {
         if (value.type === 'ArrayExpression') {
             return this.channelsOfAll(elementsOf(value));
         }
-        if (isIdentifier(value)) {
+        if (isIdentifier(value) || value.type === 'ValueBindingReference') {
             return this.nameChannels(value);
+        }
+        if (value.type === 'BlockExpression') {
+            const last = value.body.at(-1);
+            return last?.type === 'ExpressionStatement'
+                ? this.channelsOf(last.expression)
+                : 'mono';
         }
         // Either side may be the value.
         if (value.type === 'ConditionalExpression') {
@@ -267,11 +274,18 @@ export class ChannelReader {
      */
     private isMonoOutput(expression: ShorelineNode, port: string): boolean {
         const value = unwrapExpression(expression);
-        if (isIdentifier(value)) {
+        if (isIdentifier(value) || value.type === 'ValueBindingReference') {
             return (
                 this.followed(value, (init) =>
                     this.isMonoOutput(init, port),
                 ) === true
+            );
+        }
+        if (value.type === 'BlockExpression') {
+            const last = value.body.at(-1);
+            return (
+                last?.type === 'ExpressionStatement' &&
+                this.isMonoOutput(last.expression, port)
             );
         }
         if (value.type !== 'CallExpression') {
@@ -294,9 +308,12 @@ export class ChannelReader {
         );
     }
 
-    private nameChannels(name: Identifier): Channels {
+    private nameChannels(name: Identifier | ValueBindingReference): Channels {
         const binding = this.scopes.resolve(name);
         if (!binding) {
+            if (name.type === 'ValueBindingReference') {
+                return 'unknown';
+            }
             const global = own(GLOBAL_CHANNELS, name.name);
             return global && global !== 'collection' ? global : 'unknown';
         }
