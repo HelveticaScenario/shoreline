@@ -14,6 +14,11 @@ import type { PatchDialect } from '../dialect';
 import { parseShoreline } from '../parser';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import { findControlCalls, GROUP_ARG_INDEX } from './controlCalls';
+import {
+    bindingCollapseEdit,
+    bindingGroups,
+    collapsedCommentSpan,
+} from './bindingGroups';
 import { controlKey } from './findControl';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import { parseSliderValue } from '../../shared/dsl/sliderUnits';
@@ -165,8 +170,9 @@ function toGroupState(
 }
 
 /**
- * The edit that writes a group's collapsed state into the `$cGroup` call at
- * `callStart`, or null when its source has no editable form for it.
+ * The edit that writes a group's collapsed state into the `$cGroup` call or
+ * `.sl2` top-level binding at `callStart`, or null when its source has no
+ * editable form for it.
  */
 export function groupCollapseEdit(
     source: string,
@@ -179,19 +185,27 @@ export function groupCollapseEdit(
     const found = findControlCalls(patch.program).find(
         (c) => c.kind === '$cGroup' && c.name.start === callStart,
     );
-    const strict = found && strictNode(patch, found.call);
-    const target = strict && collapseTarget(callArguments(strict.node));
-    if (!strict || !target) {
-        return null;
+    if (found) {
+        const strict = strictNode(patch, found.call);
+        const target = strict && collapseTarget(callArguments(strict.node));
+        if (!strict || !target) {
+            return null;
+        }
+        const { node: call, parsed } = strict;
+        if (target.kind === 'replace') {
+            return { ...spanOf(target.literal), text: String(collapsed) };
+        }
+        const prop = `collapsed: ${String(collapsed)}`;
+        return target.kind === 'insert'
+            ? appendObjectProperty(parsed, target.params, prop, layout)
+            : appendObjectArgument(parsed, call, prop, layout);
     }
-    const { node: call, parsed } = strict;
-    if (target.kind === 'replace') {
-        return { ...spanOf(target.literal), text: String(collapsed) };
-    }
-    const prop = `collapsed: ${String(collapsed)}`;
-    return target.kind === 'insert'
-        ? appendObjectProperty(parsed, target.params, prop, layout)
-        : appendObjectArgument(parsed, call, prop, layout);
+    const binding = bindingGroups(patch.program).find(
+        ({ node }) => node.start === callStart,
+    );
+    return binding
+        ? bindingCollapseEdit(source, patch.comments, binding.node, collapsed)
+        : null;
 }
 
 export function extractControls(
@@ -204,9 +218,10 @@ export function extractControls(
     const groups: StaticGroup[] = [];
     const controlKeys = new Set<string>();
     const groupKeys = new Set<string>();
+    const neededBindingPaths = new Set<string>();
 
     for (const found of findControlCalls(parsed.program)) {
-        const { kind, call, name } = found;
+        const { autoBinding, kind, call, name } = found;
         const group = [...found.group];
         const args = callArguments(call);
         const label = args[0] ? stringLiteral(args[0]) : null;
@@ -236,6 +251,11 @@ export function extractControls(
             continue;
         }
         controlKeys.add(key);
+        if (autoBinding && group.length > 0) {
+            for (let depth = 1; depth <= group.length; depth++) {
+                neededBindingPaths.add(JSON.stringify(group.slice(0, depth)));
+            }
+        }
         const incomplete: IncompleteControl = {
             ...site,
             group,
@@ -253,6 +273,30 @@ export function extractControls(
                 button ? { ...button, ...site, group, label } : incomplete,
             );
         }
+    }
+
+    if (neededBindingPaths.size > 0) {
+        for (const binding of bindingGroups(parsed.program)) {
+            const fullKey = JSON.stringify(binding.path);
+            if (!neededBindingPaths.has(fullKey) || groupKeys.has(fullKey)) {
+                continue;
+            }
+            groupKeys.add(fullKey);
+            groups.push({
+                argsStart: binding.node.label.start,
+                callStart: binding.node.start,
+                collapsed:
+                    collapsedCommentSpan(
+                        source,
+                        parsed.comments,
+                        binding.node,
+                    ) !== null,
+                collapsible: true,
+                group: binding.path.slice(0, -1),
+                label: binding.name,
+            });
+        }
+        groups.sort((a, b) => a.callStart - b.callStart);
     }
 
     return { buttons, groups, sliders };

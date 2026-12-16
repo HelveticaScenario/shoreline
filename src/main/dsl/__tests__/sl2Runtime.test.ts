@@ -210,3 +210,96 @@ describe('.sl2 patterns and cycle replacement', () => {
         expect(ids).toContain('$saw-2');
     });
 });
+
+describe('.sl2 automatic binding cGroups', () => {
+    it('places controls in their declaring binding cGroup and allows duplicate labels across bindings', () => {
+        const res = runSl2(
+            [
+                '~map: $drumMap({ chaos: $slider("chaos", 2, 0, 5) })',
+                'kick: $tr808.kick(~map._bd, { decay: $slider("decay", 3, 0, 5) })',
+                'tom: $tr808.midTom(~map._sd, { decay: $slider("decay", 2, 0, 5) }).amp($toggleBtn("on", true))',
+                'lead: $saw("c4")',
+            ].join('\n'),
+        );
+        expect(
+            res.sliders.map(({ group, label, moduleId }) => ({
+                group,
+                label,
+                moduleId,
+            })),
+        ).toEqual([
+            {
+                group: ['~map'],
+                label: 'chaos',
+                moduleId: '__slider_~map/chaos',
+            },
+            {
+                group: ['kick'],
+                label: 'decay',
+                moduleId: '__slider_kick/decay',
+            },
+            { group: ['tom'], label: 'decay', moduleId: '__slider_tom/decay' },
+        ]);
+        expect(
+            res.buttons.map(({ group, label, moduleId }) => ({
+                group,
+                label,
+                moduleId,
+            })),
+        ).toEqual([
+            { group: ['tom'], label: 'on', moduleId: '__button_tom/on' },
+        ]);
+    });
+
+    it('nests a track binding cGroup under its parent $group track regardless of declaration order', () => {
+        const res = runSl2(
+            [
+                'kick$drums: $tr808.kick($`x`, { decay: $slider("decay", 3, 0, 5) })',
+                'conga$perc: $tr808.highConga($`x`, { decay: $slider("decay", 1, 0, 5) })',
+                'perc$drums: $group((s) => s.reverb($slider("verb", 1, 0, 5)))',
+                'drums: $group((s) => s.amp($slider("level", 4, 0, 5)))',
+            ].join('\n'),
+        );
+        expect(res.sliders.map(({ group, label }) => [group, label])).toEqual([
+            [['drums', 'kick'], 'decay'],
+            [['drums', 'perc', 'conga'], 'decay'],
+            [['drums', 'perc'], 'verb'],
+            [['drums'], 'level'],
+        ]);
+    });
+
+    it('lets an explicit $cGroup argument override the binding automatic cGroup', () => {
+        const res = runSl2(
+            [
+                '~fx: $cGroup("fx")',
+                'drums: $group()',
+                'kick$drums: $tr808.kick($`x`, { decay: $slider("decay", 3, 0, 5), tone: $slider("tone", 2, 0, 5, ~fx) })',
+            ].join('\n'),
+        );
+        expect(res.sliders.map(({ group, label }) => [group, label])).toEqual([
+            [['drums', 'kick'], 'decay'],
+            [['fx'], 'tone'],
+        ]);
+    });
+
+    it('places controls inside $setEndOfChainCb under its declaring binding cGroup', () => {
+        const res = runSl2(
+            [
+                '~master: $setEndOfChainCb((s) => s.reverb($slider("verb", 1, 0, 5)))',
+                'bass: $saw("c2")',
+            ].join('\n'),
+        );
+        expect(res.sliders.map(({ group, label }) => [group, label])).toEqual([
+            [['~master'], 'verb'],
+        ]);
+    });
+
+    it('does not add automatic binding cGroups in .sl', () => {
+        const res = runSl1(
+            'kick: $tr808.kick($`x`, { decay: $slider("decay", 3, 0, 5) })',
+        );
+        expect(res.sliders.map(({ group, label }) => [group, label])).toEqual([
+            [[], 'decay'],
+        ]);
+    });
+});

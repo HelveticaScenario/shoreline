@@ -357,3 +357,63 @@ test('reads and writes .sl2 controls when bufferId is a non-path source id', () 
     shown.changeSlider(shown.views.sliders[0].callStart, 1.5, 'commit');
     expect(text()).toContain(`$slider('decay', 1.5, 0, 5, g)`);
 });
+
+test('toggles and undoes .sl2 automatic binding cGroup collapse via // @collapsed', () => {
+    const sl2 = [
+        `drums: $group()`,
+        `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+    ].join('\n');
+    const { model, text, undo } = realTextModel(
+        sl2,
+        'file:///workspace/song.sl2.mts',
+    );
+    const shown = {} as ReturnType<typeof useControlViews> &
+        ReturnType<typeof useControlActions>;
+    function Sl2Panel({ code }: { code: string }) {
+        const controls = useControlViews(
+            'uuid-source-2',
+            code,
+            NO_PATCH_UI,
+            'sl2',
+        );
+        const actions = useControlActions({
+            codeStyle: CODE_STYLE,
+            editorInstance: {
+                getModel: () => model,
+            } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+            onUse: () => {},
+            setButtonValue: () => {},
+            setSliderValue: () => {},
+            views: controls.views,
+        });
+        Object.assign(shown, controls, actions);
+        return null;
+    }
+    const render = (code: string) => mount(createElement(Sl2Panel, { code }));
+    render(sl2);
+    model.onDidChangeContent(() => render(model.getValue()));
+
+    expect(shown.groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
+        [[], 'drums', false],
+        [['drums'], 'kick', false],
+    ]);
+    shown.toggleGroup(shown.groups[1], true);
+    expect(text()).toBe(
+        [
+            `drums: $group()`,
+            `// @collapsed`,
+            `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n'),
+    );
+    rest(60);
+    expect(shown.groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
+        [[], 'drums', false],
+        [['drums'], 'kick', true],
+    ]);
+    shown.toggleGroup(shown.groups[1], false);
+    expect(text()).toBe(sl2);
+    undo();
+    expect(text()).toContain('// @collapsed\nkick$drums:');
+    undo();
+    expect(text()).toBe(sl2);
+});

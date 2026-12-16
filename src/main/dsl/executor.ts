@@ -737,7 +737,46 @@ export function executePatchScript(
 
     // Control factories; their collectors fill as the patch calls them.
     const controlFactories = { $signal: signal, _smoothControl };
+    const trackParentByName = new Map<string, string | null>();
+    if (dialect === 'sl2') {
+        for (const { label } of trackCallSpans) {
+            if (!trackParentByName.has(label.name)) {
+                trackParentByName.set(label.name, label.group);
+            }
+        }
+    }
+    const defaultBindingGroup = (): string[] => {
+        const binding = builder.currentBinding;
+        if (binding === null) {
+            return [];
+        }
+        if (!trackParentByName.has(binding)) {
+            return [binding];
+        }
+        const parents: string[] = [];
+        const visited = new Set<string>([binding]);
+        let current = trackParentByName.get(binding) ?? null;
+        let cyclic = false;
+        while (current !== null) {
+            if (visited.has(current)) {
+                cyclic = true;
+                break;
+            }
+            if (!trackParentByName.has(current)) {
+                break;
+            }
+            visited.add(current);
+            parents.push(current);
+            current = trackParentByName.get(current) ?? null;
+        }
+        if (cyclic) {
+            parents.length = 0;
+        }
+        parents.reverse();
+        return [...parents, binding];
+    };
     const controls = createControls({
+        ...(dialect === 'sl2' ? { defaultGroup: defaultBindingGroup } : {}),
         rangedSignal: (moduleType, value, id, range) =>
             builder.withInternalId(
                 () =>

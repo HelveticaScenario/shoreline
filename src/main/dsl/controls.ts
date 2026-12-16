@@ -31,6 +31,11 @@ export interface ControlDeps {
         id: string,
         range: ControlRange,
     ): CollectionWithRange;
+    /**
+     * Default control group path when `$slider`, `$btn`, or `$toggleBtn` omits
+     * its explicit `group` argument (used in `.sl2` for automatic binding cGroups).
+     */
+    defaultGroup?: () => string[];
 }
 
 /**
@@ -106,10 +111,14 @@ export function createControls(deps: ControlDeps): Controls & {
     // Every group this evaluation issued, with its label path.
     const groupPaths = new WeakMap<object, string[]>();
 
-    /** The label path of a group argument; [] when it is omitted. */
-    const resolveGroup = (fn: string, group: unknown): string[] => {
+    /** The label path of a group argument; `fallback` when it is omitted. */
+    const resolveGroup = (
+        fn: string,
+        group: unknown,
+        fallback: () => string[] = () => [],
+    ): string[] => {
         if (group === undefined) {
-            return [];
+            return [...fallback()];
         }
         const path =
             typeof group === 'object' && group !== null
@@ -122,6 +131,9 @@ export function createControls(deps: ControlDeps): Controls & {
         }
         return path;
     };
+
+    const resolveControlGroup = (fn: string, group: unknown): string[] =>
+        resolveGroup(fn, group, deps.defaultGroup);
 
     const sameGroup = (a: string[], b: string[]) =>
         a.length === b.length && a.every((segment, i) => segment === b[i]);
@@ -159,7 +171,7 @@ export function createControls(deps: ControlDeps): Controls & {
                     '$slider() takes label, value, min, max, and an optional group',
                 );
             }
-            const group = resolveGroup('$slider()', groupRef);
+            const group = resolveControlGroup('$slider()', groupRef);
             validateLabel('$slider()', group, label);
             // Name the slider and the offending argument so an error among
             // many sliders points at the right literal.
@@ -222,7 +234,7 @@ export function createControls(deps: ControlDeps): Controls & {
             if (rest.length > 0) {
                 throw new Error('$btn() takes a label and an optional group');
             }
-            const group = resolveGroup('$btn()', groupRef);
+            const group = resolveControlGroup('$btn()', groupRef);
             validateLabel('$btn()', group, label);
             const moduleId = controlModuleId('__button_', group, label);
             buttons.push({
@@ -246,7 +258,7 @@ export function createControls(deps: ControlDeps): Controls & {
                     '$toggleBtn() takes label, initial state, and an optional group',
                 );
             }
-            const group = resolveGroup('$toggleBtn()', groupRef);
+            const group = resolveControlGroup('$toggleBtn()', groupRef);
             validateLabel('$toggleBtn()', group, label);
             if (typeof initial !== 'boolean') {
                 throw new Error(

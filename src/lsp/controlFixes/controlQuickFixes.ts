@@ -82,7 +82,7 @@ async function controlFixesAt(
     }
 
     const layout = codeStyleFromPrettier(services.getSettings());
-    const taken = ungroupedLabels(doc.parsed.program);
+    const taken = ungroupedLabels(doc.parsed.program, cursor);
     const fixes = new LiteralFixes({
         atCursor,
         cursor,

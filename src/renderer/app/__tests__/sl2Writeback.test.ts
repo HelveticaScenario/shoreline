@@ -88,6 +88,99 @@ describe('.sl2 renderer writeback', () => {
         );
     });
 
+    test('automatic binding cGroups collapse and expand via // @collapsed comments and write back controls', () => {
+        const source = [
+            `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            ``,
+            `drums: $group()`,
+            ``,
+            `kick$drums: $tr808.kick(~map._bd, {`,
+            `    decay: $slider('decay', 3, 0, 5),`,
+            `}).amp($toggleBtn('on', true))`,
+        ].join('\n');
+        const { model, text } = realTextModel(source, SL2_URI);
+
+        const initial = resolveControls(extractControls(text(), 'sl2'));
+        expect(
+            initial.groups.map((g) => [g.group, g.label, g.collapsed]),
+        ).toEqual([
+            [[], '~map', false],
+            [[], 'drums', false],
+            [['drums'], 'kick', false],
+        ]);
+        expect(initial.sliders.map((s) => [s.group, s.label])).toEqual([
+            [['~map'], 'chaos'],
+            [['drums', 'kick'], 'decay'],
+        ]);
+
+        // Collapse ~map, drums, and kick
+        for (const label of ['~map', 'drums', 'kick']) {
+            const current = resolveControls(extractControls(text(), 'sl2'));
+            const g = current.groups.find((one) => one.label === label)!;
+            const gesture = new EditGesture(model);
+            applyGroupCollapse(g, current.groups, true, gesture, CODE_STYLE);
+            gesture.end();
+        }
+        expect(text()).toBe(
+            [
+                `// @collapsed`,
+                `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+                ``,
+                `// @collapsed`,
+                `drums: $group()`,
+                ``,
+                `// @collapsed`,
+                `kick$drums: $tr808.kick(~map._bd, {`,
+                `    decay: $slider('decay', 3, 0, 5),`,
+                `}).amp($toggleBtn('on', true))`,
+            ].join('\n'),
+        );
+
+        // Slider writeback still works inside collapsed auto-grouped binding
+        const afterCollapse = resolveControls(extractControls(text(), 'sl2'));
+        expect(afterCollapse.groups.every((g) => g.collapsed)).toBe(true);
+        const decay = afterCollapse.sliders.find((s) => s.label === 'decay')!;
+        const sliderGesture = new EditGesture(model);
+        applySliderChange(
+            decay,
+            afterCollapse.sliders,
+            1.25,
+            '__slider_drums/kick/decay',
+            sliderGesture,
+            noopParam,
+        );
+        sliderGesture.end();
+        expect(text()).toContain(`decay: $slider('decay', 1.25, 0, 5)`);
+
+        // Expand drums removes only drums's // @collapsed comment
+        const beforeExpand = resolveControls(extractControls(text(), 'sl2'));
+        const drumsGroup = beforeExpand.groups.find(
+            (g) => g.label === 'drums',
+        )!;
+        const expandGesture = new EditGesture(model);
+        applyGroupCollapse(
+            drumsGroup,
+            beforeExpand.groups,
+            false,
+            expandGesture,
+            CODE_STYLE,
+        );
+        expandGesture.end();
+        expect(text()).toBe(
+            [
+                `// @collapsed`,
+                `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+                ``,
+                `drums: $group()`,
+                ``,
+                `// @collapsed`,
+                `kick$drums: $tr808.kick(~map._bd, {`,
+                `    decay: $slider('decay', 1.25, 0, 5),`,
+                `}).amp($toggleBtn('on', true))`,
+            ].join('\n'),
+        );
+    });
+
     test('mixer gain, pan, sends, mute, and main gain write back on a .sl2 block track', () => {
         const source = [
             `verb: $bus((m) => m.reverb(5))`,
