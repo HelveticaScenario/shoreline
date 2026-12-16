@@ -5,6 +5,7 @@ import {
     indentAt,
     lineEnd,
     lineHead,
+    type PatchDialect,
     type ShorelineNode,
     type SourceSpan,
 } from '@shoreline/lang';
@@ -118,9 +119,10 @@ export async function formatPart(
     control: SourceSpan,
     { indent, width }: FormattedPart,
     settings: ResolvedPrettierOptions,
+    dialect?: PatchDialect,
 ): Promise<string> {
     if (width === undefined) {
-        return formatChangedStatements(text, [control], settings);
+        return formatChangedStatements(text, [control], settings, dialect);
     }
     const formatted = await formatChangedStatements(
         indent + text,
@@ -135,6 +137,7 @@ export async function formatPart(
             // The statement formatter takes the indent off.
             printWidth: width + columns(indent, settings.tabWidth),
         },
+        dialect,
     );
     return formatted.slice(indent.length).replace(/;$/, '');
 }

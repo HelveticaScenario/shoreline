@@ -5,6 +5,7 @@
 import type { AstPath, Doc, Plugin, Printer, SupportOptions } from 'prettier';
 import * as prettierEstree from 'prettier/plugins/estree';
 import type { QuoteStyle } from '../shared/ipcTypes';
+import { dialectForPath, type PatchDialect } from './dialect';
 import type { OpenNode } from './nodeBase';
 import { parseShoreline } from './parser';
 import { nodeEnd, nodeStart } from './prettierLocations';
@@ -83,10 +84,15 @@ function printTypeCast(
 function withShorelineSyntax(printer: Printer): Printer {
     return {
         ...printer,
-        getVisitorKeys: (node, keys) =>
-            node.type === 'TSTypeCastExpression'
-                ? ['expression', 'typeAnnotation']
-                : printer.getVisitorKeys!(node, keys),
+        getVisitorKeys: (node, keys) => {
+            if (node.type === 'TSTypeCastExpression') {
+                return ['expression', 'typeAnnotation'];
+            }
+            if (node.type === 'BlockExpression') {
+                return ['body', 'directives'];
+            }
+            return printer.getVisitorKeys!(node, keys);
+        },
         print(path, options, print, args) {
             const node = path.node as OpenNode;
             const patternQuote = node[RAW_PATTERN_QUOTE];
@@ -96,6 +102,14 @@ function withShorelineSyntax(printer: Printer): Printer {
             if (node.type === 'TSTypeCastExpression') {
                 return printTypeCast(path, print);
             }
+            if (node.type === 'BlockExpression') {
+                node.type = 'BlockStatement';
+                try {
+                    return printer.print(path, options, print, args);
+                } finally {
+                    node.type = 'BlockExpression';
+                }
+            }
             const printed = printer.print(path, options, print, args);
             return isArgumentBinding(path) || isLabelledSequence(path)
                 ? unbracketed(printed)
@@ -104,7 +118,29 @@ function withShorelineSyntax(printer: Printer): Printer {
     };
 }
 
+function resolvePrettierDialect(
+    options: Record<string, unknown>,
+): PatchDialect {
+    if (options.dialect === 'sl2' || options.dialect === 'sl') {
+        return options.dialect;
+    }
+    if (typeof options.filepath === 'string') {
+        return dialectForPath(options.filepath);
+    }
+    return 'sl';
+}
+
 const shorelinePrettierOptions: SupportOptions = {
+    dialect: {
+        category: 'Shoreline',
+        choices: [
+            { description: 'Shoreline (.sl)', value: 'sl' },
+            { description: 'Shoreline v2 (.sl2)', value: 'sl2' },
+        ],
+        default: 'sl',
+        description: 'Shoreline language dialect.',
+        type: 'choice',
+    },
     quotes: {
         category: 'Shoreline',
         choices: [
@@ -127,7 +163,7 @@ const shorelinePrettierOptions: SupportOptions = {
 const shorelinePrettierPlugin: Plugin = {
     languages: [
         {
-            extensions: ['.sl'],
+            extensions: ['.sl', '.sl2'],
             name: 'Shoreline',
             parsers: [SHORELINE_PARSER],
         },
@@ -139,8 +175,10 @@ const shorelinePrettierPlugin: Plugin = {
             locEnd: nodeEnd,
             locStart: nodeStart,
             parse(text: string, options: Record<string, unknown>) {
+                const dialect = resolvePrettierDialect(options);
                 const parsed = parseShoreline(text, {
                     cache: false,
+                    dialect,
                     recover: false,
                 });
                 // The printer keeps TypeScript's rules for quoting names.
@@ -149,7 +187,11 @@ const shorelinePrettierPlugin: Plugin = {
                 return toPrettierTree(parsed);
             },
             preprocess: (text: string, options: Record<string, unknown>) =>
-                requote(text, options.quotes as QuoteStyle),
+                requote(
+                    text,
+                    options.quotes as QuoteStyle,
+                    resolvePrettierDialect(options),
+                ),
         },
     },
     printers: {

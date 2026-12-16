@@ -92,6 +92,7 @@ function runUtilityProcess(parentPort: ElectronParentPort): void {
                         msg.libSource,
                         msg.docsIndex,
                         msg.schemas,
+                        msg.libSourceV2,
                     );
                 } catch (err) {
                     logFailure(err);

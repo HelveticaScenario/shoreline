@@ -42,7 +42,7 @@ test('initialize names the server and what it can do', async () => {
             },
             completionProvider: {
                 resolveProvider: true,
-                triggerCharacters: ['.', '"', "'", '`', '/', '#', ':'],
+                triggerCharacters: ['.', '"', "'", '`', '/', '#', ':', '~'],
             },
             definitionProvider: true,
             diagnosticProvider: {

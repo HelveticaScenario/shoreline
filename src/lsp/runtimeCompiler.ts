@@ -2,6 +2,7 @@ import type { ModuleSchema } from '@modular/core';
 import {
     buildRunTable,
     diagnostic,
+    dialectForPath,
     loweredToPatch,
     lowerShoreline,
     parseShoreline,
@@ -9,6 +10,7 @@ import {
     type CompileResult,
     type LoweredResult,
     type ParseResult,
+    type PatchDialect,
     type RunTable,
     type ShorelineDiagnostic,
     type ValidationResult,
@@ -35,6 +37,7 @@ type Refusal = Extract<CompileResult, { status: 'refused' }>;
 /** A patch as TypeScript, with what its text says about the run. */
 export interface LoweredPatch {
     source: string;
+    dialect: PatchDialect;
     lowered: LoweredResult;
     runTable: RunTable;
 }
@@ -45,7 +48,7 @@ export function lowerPatch(
     schemas: readonly ModuleSchema[],
     validation?: ValidationResult,
 ): { status: 'ok'; patch: LoweredPatch } | Refusal {
-    const { source } = parsed;
+    const { dialect, source } = parsed;
     const lowered = lowerShoreline(parsed, 'runtime', validation);
     const runTable = buildRunTable(parsed, schemas);
     const diagnostics = [
@@ -55,12 +58,12 @@ export function lowerPatch(
     ];
     return diagnostics.length > 0
         ? { diagnostics, status: 'refused' }
-        : { patch: { lowered, runTable, source }, status: 'ok' };
+        : { patch: { dialect, lowered, runTable, source }, status: 'ok' };
 }
 
 /** What `transpileModule` made of a lowered patch, or the errors it found. */
 export function emittedPatch(
-    { lowered, runTable, source }: LoweredPatch,
+    { dialect, lowered, runTable, source }: LoweredPatch,
     output: TranspileOutput,
 ): CompileResult {
     const errors = (output.diagnostics ?? []).filter(
@@ -74,6 +77,7 @@ export function emittedPatch(
     }
     return {
         compiled: {
+            dialect,
             jsCode: output.outputText
                 .replace(SOURCE_MAP_COMMENT, '\n')
                 .replace(STRICT_DIRECTIVE, ''),
@@ -118,8 +122,9 @@ export async function compilePatchForRuntime(
     try {
         const doc = uri ? services.docs.get(uri) : undefined;
         const known = doc?.text === source ? doc : undefined;
+        const dialect = dialectForPath(uri);
         const result = lowerPatch(
-            known?.parsed ?? parseShoreline(source, { recover: true }),
+            known?.parsed ?? parseShoreline(source, { dialect, recover: true }),
             services.getSchemas(),
             known?.validation,
         );

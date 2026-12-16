@@ -9,6 +9,7 @@ import {
     SL_UNMIXED_TYPE,
     trackOfValueName,
     unwrittenMixerMessage,
+    valueNameOfGenerated,
     type SourceSpan,
     type TrackKind,
 } from '@shoreline/lang';
@@ -49,6 +50,10 @@ export function withoutGeneratedNames(
     doc: OpenDocumentState,
 ): string {
     const wordFor = (name: string): string | undefined => {
+        const valueName = valueNameOfGenerated(name);
+        if (valueName !== null) {
+            return `~${valueName}`;
+        }
         const track = trackOfValueName(name);
         return track === null
             ? (GENERATED_WORDS.get(name) ??

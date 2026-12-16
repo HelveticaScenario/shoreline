@@ -3,9 +3,12 @@
  * printer reads.
  */
 import {
+    isBlockExpression,
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
+    isValueBindingReference,
+    isValueBindingStatement,
 } from './ast';
 import { blankComments, isCastArrow } from './castArrow';
 import { writtenNameEnd } from './nodeQueries';
@@ -13,10 +16,13 @@ import { isOpenNode, openNode, type OpenNode } from './nodeBase';
 import type { ParseResult } from './parser';
 import { identifier, make, type TreeSource } from './prettierNodes';
 import {
+    blockExpression,
     inlineBinding,
     keepBrackets,
     patternQuote,
     trackStatement,
+    valueBindingReference,
+    valueBindingStatement,
 } from './prettierShoreline';
 import { replaceChildren } from './replaceChildren';
 
@@ -305,6 +311,15 @@ function adaptOne(
 ): OpenNode {
     if (isTrackStatement(node)) {
         return trackStatement(node);
+    }
+    if (isValueBindingStatement(node)) {
+        return valueBindingStatement(node);
+    }
+    if (isValueBindingReference(node)) {
+        return valueBindingReference(node);
+    }
+    if (isBlockExpression(node)) {
+        return blockExpression(node);
     }
     if (isInlineBindingExpression(node)) {
         return inlineBinding(node);

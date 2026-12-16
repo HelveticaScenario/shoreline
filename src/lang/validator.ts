@@ -1,9 +1,11 @@
 import {
+    isBlockExpression,
     isIdentifier,
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isNode,
     isTrackStatement,
+    isValueBindingStatement,
     type InlineBindingExpression,
     type InvalidPatternQuote,
     type LabeledStatement,
@@ -12,6 +14,7 @@ import {
     type ShorelineNode,
     type SourceSpan,
     type TrackStatement,
+    type ValueBindingStatement,
 } from './ast';
 import { bindingUseErrors } from './bindingUses';
 import { diagnostic, type DiagnosticCode } from './diagnostics';
@@ -39,7 +42,11 @@ import {
 } from './patchSyntax';
 import { templateBody } from './prettierQuotes';
 import { buildScopes, type Binding, type ScopeIndex } from './scope';
-import { labelTargetMessage, parseTrackLabel } from './trackLabels';
+import {
+    labelTargetMessage,
+    parseTrackLabel,
+    valueBindingNameError,
+} from './trackLabels';
 import { walkAst, type AncestorStep } from './walk';
 
 /** The `` $`...` `` that a `$'...'` or `$"..."` stands for. */
@@ -55,6 +62,8 @@ export interface ValidationResult {
     diagnostics: ShorelineDiagnostic[];
     validTracks: TrackStatement[];
     validTrackByName: Map<string, TrackStatement>;
+    validValueBindings: ValueBindingStatement[];
+    validValueBindingByName: Map<string, ValueBindingStatement>;
     bindings: AnalyzedBinding[];
 }
 
@@ -92,7 +101,7 @@ function leavesNameFree(binding: Binding, scopes: ScopeIndex): boolean {
     );
 }
 
-/** Names the patch declares where its tracks are, beside the tracks' own. */
+/** Names the patch declares where its tracks are, beside the tracks' and `~` bindings' own. */
 function declaredNames(
     program: Program,
     bindings: readonly AnalyzedBinding[],
@@ -100,10 +109,11 @@ function declaredNames(
     const names = new Set<string>();
     const scopes = buildScopes(program);
     for (const binding of scopes.root.bindings.values()) {
-        const { kind, name } = binding;
+        const { kind, name, node } = binding;
         if (
             kind !== 'track' &&
             kind !== 'inline' &&
+            !isValueBindingStatement(scopes.parentOf(node)) &&
             !leavesNameFree(binding, scopes)
         ) {
             names.add(name);
@@ -132,13 +142,22 @@ function misplacedLabelMessage({ body, label }: LabeledStatement): string {
         : `\`${name}\`: invalid track statement`;
 }
 
-/** The patch's tracks by name, each name's first label alone. */
-function readTracks(
+const SL2_TOP_LEVEL_MESSAGE =
+    'Only label bindings (`name: …` or `~name: …`) are allowed at the top level of a .sl2 patch.';
+
+/** The patch's top-level tracks and `~` value bindings by name, in source order. */
+function readTopLevelLabels(
     program: Program,
+    source: string,
     declared: ReadonlySet<string>,
     report: Report,
-): Map<string, TrackStatement> {
+): {
+    tracks: Map<string, TrackStatement>;
+    valueBindings: Map<string, ValueBindingStatement>;
+} {
+    const sl2 = program.dialect === 'sl2';
     const tracks = new Map<string, TrackStatement>();
+    const valueBindings = new Map<string, ValueBindingStatement>();
     for (const statement of program.body) {
         if (isTrackStatement(statement)) {
             const { label, name } = statement;
@@ -157,15 +176,57 @@ function readTracks(
             } else {
                 tracks.set(name.value, statement);
             }
+        } else if (isValueBindingStatement(statement)) {
+            const { body, label, name } = statement;
+            const nameErr = valueBindingNameError(name.value);
+            if (nameErr !== null) {
+                report('TRACK_LABEL', label, nameErr);
+                continue;
+            }
+            const genErr = generatedNameError(
+                {
+                    end: name.end,
+                    name: name.value,
+                    start: name.start,
+                    type: 'Identifier',
+                },
+                source,
+            );
+            if (genErr) {
+                report('GENERATED_NAME', genErr, genErr.message);
+                continue;
+            }
+            if (
+                body.type === 'SequenceExpression' &&
+                body.extra?.parenStart === undefined
+            ) {
+                report(
+                    'TRACK_LABEL',
+                    label,
+                    `\`${label.raw}\`: a value binding takes one expression`,
+                );
+                continue;
+            }
+            if (valueBindings.has(name.value)) {
+                report(
+                    'TRACK_LABEL',
+                    label,
+                    `\`${label.raw}\`: ${label.raw} is already declared`,
+                );
+            } else {
+                valueBindings.set(name.value, statement);
+            }
         } else if (statement.type === 'LabeledStatement') {
             report(
                 'TRACK_LABEL',
                 statement.label,
                 misplacedLabelMessage(statement),
             );
+        } else if (sl2) {
+            report('PATCH_SYNTAX', statement, SL2_TOP_LEVEL_MESSAGE);
         }
     }
-    return tracks;
+    return { tracks, valueBindings };
 }
 
 /** Reports groups that no track declares, and groups inside themselves. */
@@ -281,6 +342,13 @@ function wholeBindingError(
             start: label.start,
         };
     }
+    if (isValueBindingStatement(holder)) {
+        return {
+            end,
+            message: `${intro} binding. Write \`${holder.label.raw}: ${value}\`.`,
+            start: holder.label.start,
+        };
+    }
     if (holder?.type !== 'ExpressionStatement') {
         return null;
     }
@@ -356,11 +424,38 @@ function checkNodes(
             report('TRACK_CALL', node.callee.property, TRACK_CALL_MESSAGE);
         }
         const misplaced = functionOnlyError(node, source);
-        const inFunction = () => path.some((step) => isFunction(step.node));
+        const enclosingBoundary = () => {
+            for (let i = path.length - 1; i >= 0; i--) {
+                const step = path[i].node;
+                if (isFunction(step) || isBlockExpression(step)) {
+                    return step;
+                }
+            }
+            return null;
+        };
+        const boundaryError = () => {
+            if (!misplaced) {
+                return null;
+            }
+            const enclosing = enclosingBoundary();
+            if (enclosing === null) {
+                return misplaced;
+            }
+            if (isBlockExpression(enclosing)) {
+                return {
+                    ...misplaced,
+                    message:
+                        node.type === 'ReturnStatement'
+                            ? '`return` is not allowed inside a block expression; the last expression is returned automatically.'
+                            : '`await` is not allowed inside a block expression.',
+                };
+            }
+            return null;
+        };
         const error =
             importError(node, parent) ||
             (parent === program && exportError(node, source)) ||
-            (misplaced && !inFunction() ? misplaced : null) ||
+            boundaryError() ||
             namedValueError(node, source);
         if (error) {
             report('PATCH_SYNTAX', error, error.message);
@@ -369,8 +464,15 @@ function checkNodes(
         if (nameError) {
             report('GENERATED_NAME', nameError, nameError.message);
         }
-        // The error for a lone `:=` covers the label before it.
-        if (
+        // Value bindings (`~name: expr`) are top-level only.
+        if (isValueBindingStatement(node) && parent !== program) {
+            report(
+                'TRACK_LABEL',
+                node.label,
+                `\`${node.label.raw}\`: value bindings only go at the top level of a patch; use \`const\` inside blocks`,
+            );
+        } else if (
+            // The error for a lone `:=` covers the label before it.
             node.type === 'LabeledStatement' &&
             parent !== program &&
             !isWholeBinding(node.body)
@@ -418,11 +520,13 @@ export function validateShorelineAst({
     for (const error of bindingUseErrors(program, bindings)) {
         report('INLINE_BINDING', error, error.message);
     }
-    const validTrackByName = readTracks(
-        program,
-        declaredNames(program, bindings),
-        report,
-    );
+    const { tracks: validTrackByName, valueBindings: validValueBindingByName } =
+        readTopLevelLabels(
+            program,
+            source,
+            declaredNames(program, bindings),
+            report,
+        );
     checkGroups(validTrackByName, report);
     diagnostics.sort((a, b) => a.start - b.start || a.end - b.end);
 
@@ -431,5 +535,7 @@ export function validateShorelineAst({
         diagnostics,
         validTrackByName,
         validTracks: [...validTrackByName.values()],
+        validValueBindingByName,
+        validValueBindings: [...validValueBindingByName.values()],
     };
 }

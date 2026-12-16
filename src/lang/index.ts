@@ -1,4 +1,5 @@
 export * from './ast';
+export * from './dialect';
 export * from './walk';
 export * from './lineIndex';
 export { bindingNameAt, bindingReadAt } from './bindingNames';
@@ -19,8 +20,11 @@ export {
     GENERATED_WORDS,
     isGeneratedName,
     SL_UNMIXED_TYPE,
+    SL_VALUE_PREFIX,
     trackOfValueName,
     trackValueName,
+    valueBindingVarName,
+    valueNameOfGenerated,
 } from './spanEmitter';
 export * from './sourceMap';
 export * from './astLiterals';

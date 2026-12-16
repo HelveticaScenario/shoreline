@@ -237,11 +237,13 @@ export function executePatchScript(
     options: DSLExecutionOptions = {},
 ): DSLExecutionResult {
     const { jsCode, runTable, trackCallSpans } = compiled;
+    const dialect = compiled.dialect ?? 'sl';
     const positions = new PatchPositions(compiled);
 
     // Create DSL context
     // Console.log('Executing DSL script with schemas:', schemas);
-    const context = new DSLContext(schemas);
+    const context = new DSLContext(schemas, dialect);
+    const builder = context.getBuilder();
     const sampleRate = options.sampleRate ?? 48_000;
 
     // Create the execution environment with all DSL functions
@@ -270,22 +272,26 @@ export function executePatchScript(
     }
 
     // Create default clock module that runs at 120 BPM
-    const $clock = _clock(120, 4, 4, {
-        id: 'ROOT_CLOCK',
-    });
+    const $clock = builder.withInternalId(() =>
+        _clock(120, 4, 4, {
+            id: 'ROOT_CLOCK',
+        }),
+    );
 
     const inputChannels = Math.min(
         Math.max(options.inputChannels ?? PORT_MAX_LANES, 1),
         PORT_MAX_LANES,
     );
-    const rootInput = signal(
-        Array.from({ length: inputChannels }, (_, i) => ({
-            lane: i,
-            module: 'HIDDEN_AUDIO_IN',
-            port: 'input',
-            type: 'cable',
-        })),
-        { id: 'ROOT_INPUT' },
+    const rootInput = builder.withInternalId(() =>
+        signal(
+            Array.from({ length: inputChannels }, (_, i) => ({
+                lane: i,
+                module: 'HIDDEN_AUDIO_IN',
+                port: 'input',
+                type: 'cable',
+            })),
+            { id: 'ROOT_INPUT' },
+        ),
     );
 
     // `$input` pairs the device channels into stereo lanes, (0, 1), (2, 3), …,
@@ -303,13 +309,16 @@ export function executePatchScript(
             const channels = [...rootInput];
             const left = channels.filter((_, i) => i % 2 === 0);
             const right = left.map((_, i) => channels[2 * i + 1] ?? left[i]);
-            stereoInput = stereo(left, right, { id: 'ROOT_INPUT_STEREO' });
+            stereoInput = builder.withBinding(null, () =>
+                builder.withInternalId(() =>
+                    stereo(left, right, { id: 'ROOT_INPUT_STEREO' }),
+                ),
+            );
         }
         return stereoInput;
     };
 
     // Create functions to set global tempo and output gain
-    const builder = context.getBuilder();
     const $setTempo = (tempo: number) => {
         if (
             typeof tempo !== 'number' ||
@@ -431,6 +440,12 @@ export function executePatchScript(
         if (lengthSeconds <= 0) {
             throw new Error(
                 `$buffer() lengthSeconds must be greater than 0, got ${lengthSeconds}`,
+            );
+        }
+
+        if (dialect === 'sl2' && config?.id !== undefined) {
+            throw new Error(
+                '$buffer: explicit `id` is not allowed in .sl2; module IDs are derived from their binding',
             );
         }
 
@@ -724,10 +739,13 @@ export function executePatchScript(
     const controlFactories = { $signal: signal, _smoothControl };
     const controls = createControls({
         rangedSignal: (moduleType, value, id, range) =>
-            controlFactories[moduleType](value, {
-                ...range,
-                id,
-            }) as CollectionWithRange,
+            builder.withInternalId(
+                () =>
+                    controlFactories[moduleType](value, {
+                        ...range,
+                        id,
+                    }) as CollectionWithRange,
+            ),
     });
 
     if (typeof _pianoroll !== 'function') {
@@ -777,9 +795,21 @@ export function executePatchScript(
         channelsOf: (output) => builder.channelsOf(output),
         drawingBoundsOf: (output) => builder.drawingBoundsOf(output),
         cvSignal: (id) =>
-            signal(0, { ...VIDEO_CV_RANGE, id }) as CollectionWithRange,
+            builder.withBinding(null, () =>
+                builder.withInternalId(
+                    () =>
+                        signal(0, {
+                            ...VIDEO_CV_RANGE,
+                            id,
+                        }) as CollectionWithRange,
+                ),
+            ),
         playheadSignal: (id, initialValue) =>
-            _videoPlayhead(initialValue, { id }) as Collection,
+            builder.withBinding(null, () =>
+                builder.withInternalId(
+                    () => _videoPlayhead(initialValue, { id }) as Collection,
+                ),
+            ),
         mediaAudio: (path, playback) => {
             if (!options.loadMediaAudio) {
                 throw new Error(
@@ -975,9 +1005,18 @@ export function executePatchScript(
         });
     }
 
+    const exposedNamespaceTree =
+        dialect === 'sl2'
+            ? Object.fromEntries(
+                  Object.entries(userNamespaceTree).filter(
+                      ([name]) => name !== '$cycle',
+                  ),
+              )
+            : userNamespaceTree;
+
     const dslGlobals = {
-        // Prefixed namespace tree (modules and namespaces, minus _clock)
-        ...userNamespaceTree,
+        // Prefixed namespace tree (modules and namespaces, minus _clock and in .sl2 minus $cycle)
+        ...exposedNamespaceTree,
         // Helper functions with $ prefix
         $hzToV,
         $note: note,
@@ -1044,7 +1083,11 @@ ${jsCode}
     const wrapperLines = 1;
 
     setRunningPatch({ positions, wrapperLines });
-    setActiveCycleFactory($cycle);
+    setActiveCycleFactory($cycle, {
+        currentBinding: () => builder.currentBinding,
+        dialect,
+        withBinding: (name, fn) => builder.withBinding(name, fn),
+    });
 
     // Cap on synchronous script execution. A non-terminating patch script
     // (e.g. an accidental infinite loop) raises a catchable error instead of

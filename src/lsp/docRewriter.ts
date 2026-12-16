@@ -55,12 +55,14 @@ function escapeBrackets(text: string): string {
 
 export class DocRewriter {
     private libLines: LineIndex | null = null;
+    private libLinesV2: LineIndex | null = null;
     private docsIndex: DocsIndex | null = null;
     private experimentalNames = new Set<string>();
     private internalNames: ReadonlySet<string> = new Set();
 
     update(params: {
         libSource?: string;
+        libSourceV2?: string;
         docsIndex?: DocsIndex;
         schemas?: readonly ModuleSchema[];
     }): void {
@@ -73,6 +75,9 @@ export class DocRewriter {
                     ([, name]) => name,
                 ),
             ]);
+        }
+        if (params.libSourceV2 !== undefined) {
+            this.libLinesV2 = new LineIndex(params.libSourceV2);
         }
         if (params.docsIndex !== undefined) {
             this.docsIndex = params.docsIndex;
@@ -109,6 +114,7 @@ export class DocRewriter {
         markdown: string,
         libUri: string,
         quoteStyle: QuoteStyle,
+        libUriV2?: string,
     ): string {
         let linked = '';
         let end = 0;
@@ -117,10 +123,16 @@ export class DocRewriter {
             const before = linked + markdown.slice(end, match.index);
             const start = linkStart(before);
             const text = before.slice(start + 1);
+            const isLib = uri === libUri || (libUriV2 && uri === libUriV2);
             linked =
                 before.slice(0, Math.max(start, 0)) +
-                (uri === libUri
-                    ? this.docsLink(text, Number(line) - 1, Number(column) - 1)
+                (isLib
+                    ? this.docsLink(
+                          text,
+                          Number(line) - 1,
+                          Number(column) - 1,
+                          uri === libUriV2,
+                      )
                     : escapeBrackets(text));
             end = match.index + whole.length;
         }
@@ -131,9 +143,14 @@ export class DocRewriter {
         );
     }
 
-    private docsLink(text: string, line: number, character: number): string {
+    private docsLink(
+        text: string,
+        line: number,
+        character: number,
+        v2 = false,
+    ): string {
         const target =
-            this.lookupDocsAtLibPosition(line, character) ??
+            (!v2 ? this.lookupDocsAtLibPosition(line, character) : null) ??
             (this.docsIndex && lookupDocsTargetByName(this.docsIndex, text));
         const shown = escapeBrackets(text);
         return target ? `[${shown}](${openDocsUri(target)})` : shown;
@@ -152,5 +169,18 @@ export class DocRewriter {
             line,
             character,
         );
+    }
+
+    lookupDocsAtLibV2Position(
+        line: number,
+        character: number,
+    ): DocsTarget | null {
+        if (!this.docsIndex || !this.libLinesV2) {
+            return null;
+        }
+        const offset = this.libLinesV2.offsetAt(line, character);
+        const text = this.libLinesV2.text;
+        const word = /[\w$]+/.exec(text.slice(offset))?.[0];
+        return word ? lookupDocsTargetByName(this.docsIndex, word) : null;
     }
 }

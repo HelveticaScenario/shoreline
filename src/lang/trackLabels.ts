@@ -102,6 +102,17 @@ export function trackNameError(name: string): string | null {
         : `\`${name}\` is not a track name. A track name is one word that does not start with a digit or _, e.g. bass_line`;
 }
 
+/** Why `name` cannot name a `~` value binding, or null when it can. */
+export function valueBindingNameError(name: string): string | null {
+    if (!isIdentifierText(name)) {
+        return `\`~${name}\` is not a valid binding name`;
+    }
+    if (UNBINDABLE.has(name) || KEYWORDS.has(name)) {
+        return `\`~${name}\`: ${name} is a reserved word and cannot be used as a binding name`;
+    }
+    return null;
+}
+
 /** The parts of a label's text, whether or not it is one. */
 export function labelParts(text: string): {
     prefixLength: number;

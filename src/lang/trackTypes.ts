@@ -1,4 +1,10 @@
-import { isIdentifier, type Identifier, type ShorelineNode } from './ast';
+import {
+    isIdentifier,
+    isValueBindingReference,
+    type Identifier,
+    type ShorelineNode,
+    type ValueBindingReference,
+} from './ast';
 import {
     dotMember,
     isFunction,
@@ -38,7 +44,7 @@ class MixerReader {
 
     private resultMixer(written: ShorelineNode): Mixer | null {
         const node = unwrapExpression(written);
-        if (isIdentifier(node)) {
+        if (isIdentifier(node) || isValueBindingReference(node)) {
             return this.read(node, (held) =>
                 isFunction(held) ? null : this.mixerOf(held),
             );
@@ -54,6 +60,11 @@ class MixerReader {
                   )
                 : (MIXERS.get(callee.name) ?? null);
         }
+        if (isValueBindingReference(callee)) {
+            return this.read(callee, (called) =>
+                isFunction(called) ? this.returnedMixer(called) : null,
+            );
+        }
         const member = dotMember(callee);
         return member?.name === 'track' ? this.mixerOf(member.object) : null;
     }
@@ -68,7 +79,7 @@ class MixerReader {
 
     /** `read` of what the name `id` always holds, one name at a time. */
     private read(
-        id: Identifier,
+        id: Identifier | ValueBindingReference,
         read: (held: ShorelineNode) => Mixer | null,
     ): Mixer | null {
         const binding = this.scopes.resolve(id);

@@ -12,6 +12,7 @@ import { REFACTOR_TIMEOUT_MS } from '../checker';
 import type { OpenDocumentState } from '../documentStore';
 import { isNotReady } from '../responseError';
 import type { RequestContext } from '../serverServices';
+import { libPathFor } from '../sessionDir';
 import { addFixes } from './addFixes';
 import { controlFixAction } from './applyFix';
 import type { ControlFix } from './controlFix';
@@ -69,7 +70,7 @@ async function controlFixesAt(
             { signal, timeoutMs: REFACTOR_TIMEOUT_MS },
             (context) =>
                 resolveCalls(context, doc, calls, {
-                    libPath: services.paths.libPath,
+                    libPath: libPathFor(services.paths, doc.parsed.dialect),
                     schemas: services.getSchemas(),
                 }),
         );

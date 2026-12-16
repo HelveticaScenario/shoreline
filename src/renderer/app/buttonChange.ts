@@ -1,4 +1,5 @@
 import {
+    dialectForPath,
     extractControls,
     findControl,
     groupCollapseEdit,
@@ -54,10 +55,21 @@ export function applyGroupCollapse(
     layout: CodeStyle,
 ): void {
     const source = gesture.model.getValue();
-    const current = findControl(extractControls(source).groups, group, shown);
+    const dialect = dialectForPath(gesture.model.uri.toString());
+    const current = findControl(
+        extractControls(source, dialect).groups,
+        group,
+        shown,
+    );
     const edit =
         current &&
-        groupCollapseEdit(source, current.callStart, collapsed, layout);
+        groupCollapseEdit(
+            source,
+            current.callStart,
+            collapsed,
+            layout,
+            dialect,
+        );
     if (edit) {
         gesture.write(edit);
     }

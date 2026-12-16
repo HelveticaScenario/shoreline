@@ -29,10 +29,12 @@ function breaks(
     fix: ControlFix,
     expressions: readonly ShorelineNode[],
 ): boolean {
+    const { dialect } = parsed;
     const innermost = expressions.at(-1);
     const part =
         innermost &&
-        !parseShoreline(text.slice(innermost.start, innermost.end)).recovered
+        !parseShoreline(text.slice(innermost.start, innermost.end), { dialect })
+            .recovered
             ? innermost
             : (brokenAt(parsed, fix) ?? {
                   end: text.length,
@@ -41,8 +43,9 @@ function breaks(
     const before = text.slice(part.start, part.end);
     return addsSyntaxError(
         before,
-        parseShoreline(before).diagnostics,
+        parseShoreline(before, { dialect }).diagnostics,
         editWithin(fix, part.start),
+        dialect,
     );
 }
 
@@ -64,18 +67,20 @@ async function formatted(
     if (!part) {
         return unformatted;
     }
+    const { dialect } = doc.parsed;
     const edit = editWithin(fix, part.start);
     const edited = applyEdit(doc.text.slice(part.start, part.end), edit);
     const control = {
         end: edit.start + fix.caretOffset,
         start: edit.start + fix.controlOffset,
     };
-    const text = await formatPart(edited, control, part, settings);
+    const text = await formatPart(edited, control, part, settings, dialect);
     if (text === edited) {
         return unformatted;
     }
     // Formatting keeps the calls in their order.
-    const callsOf = (code: string) => callsIn(parseShoreline(code).program);
+    const callsOf = (code: string) =>
+        callsIn(parseShoreline(code, { dialect }).program);
     const at = callsOf(edited).findIndex((call) => isSameSpan(call, control));
     const call = callsOf(text)[at];
     return call ? { caret: call.end, part, text } : unformatted;

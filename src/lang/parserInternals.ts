@@ -29,6 +29,7 @@ export interface ParserInternals {
     next(): void;
     eat(type: TokenType): boolean;
     expect(type: TokenType): void;
+    semicolon(): void;
     unexpected(pos?: number): never;
     nextTokenStart(): number;
     startNode(): BaseNode;
@@ -135,7 +136,29 @@ export interface ParserInternals {
     tsTryParseTypeParameters(
         parseModifiers?: (node: BaseNode) => void,
     ): ShorelineNode | undefined;
-    parseExprAtom(): ShorelineNode;
+    parseExprAtom(errors?: unknown, forInit?: ForInit): ShorelineNode;
+    parseMaybeUnary(
+        errors?: unknown,
+        sawUnary?: boolean,
+        incDec?: boolean,
+        forInit?: ForInit,
+    ): ShorelineNode;
+    parseExprSubscripts(errors?: unknown, forInit?: ForInit): ShorelineNode;
+    checkExpressionErrors(errors?: unknown, andThrow?: boolean): boolean;
+    canInsertSemicolon(): boolean;
+    checkLValSimple(
+        expr: ShorelineNode,
+        bindingType?: number,
+        checkClashes?: Record<string, boolean>,
+    ): void;
+    buildBinary(
+        startPos: number,
+        startLoc: Position,
+        left: ShorelineNode,
+        right: ShorelineNode,
+        op: unknown,
+        logical: boolean,
+    ): ShorelineNode;
     tsParseImportType(): ShorelineNode;
     tsParseEntityName(): ShorelineNode;
     tsParseTypeArguments(): ShorelineNode;

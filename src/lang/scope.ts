@@ -1,4 +1,10 @@
-import type { Expression, Identifier, Program, ShorelineNode } from './ast';
+import type {
+    Expression,
+    Identifier,
+    Program,
+    ShorelineNode,
+    ValueBindingReference,
+} from './ast';
 import { isNamedBy, listedStatements } from './nodeQueries';
 import { oncePer } from './oncePer';
 import { ScopeBuilder } from './scopeBuilder';
@@ -51,7 +57,7 @@ export interface ScopeIndex {
     /** What kind of thing a name must mean where it is used, or null elsewhere. */
     meaningOf(node: ShorelineNode): NameMeaning | null;
     /** The binding `identifier` names, or null for a global. */
-    resolve(identifier: Identifier): Binding | null;
+    resolve(identifier: Identifier | ValueBindingReference): Binding | null;
     /** Every identifier that names `binding`, but not `binding.node`. */
     references(binding: Binding): readonly Identifier[];
     /** The names that declare `binding`: a function can have several. */

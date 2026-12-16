@@ -6,6 +6,7 @@ import type {
     SourceSpan,
     TrackStatement,
 } from './ast';
+import type { PatchDialect } from './dialect';
 import type { GrammarError } from './lenientPlugin';
 import { containsSpan } from './spans';
 import {
@@ -19,6 +20,7 @@ export type { BrokenStatement };
 
 export interface ParseResult {
     source: string;
+    dialect: PatchDialect;
     program: Program;
     comments: Comment[];
     diagnostics: ShorelineDiagnostic[];
@@ -90,18 +92,20 @@ function promoteTrackStatements(program: Program, source: string): void {
     );
 }
 
-interface ParseShorelineOptions {
+export interface ParseShorelineOptions {
     /** Read past statements that do not parse, rather than throw (default: true). */
     recover?: boolean;
     /** Reuse and remember results by source text (default: true). */
     cache?: boolean;
+    /** Language dialect (default: `'sl'`). */
+    dialect?: PatchDialect;
 }
 
 const PARSE_CACHE_LIMIT = 8;
 const parseCache = new Map<string, ParseResult>();
 
-function cacheResult(source: string, result: ParseResult): void {
-    parseCache.set(source, result);
+function cacheResult(key: string, result: ParseResult): void {
+    parseCache.set(key, result);
     if (parseCache.size > PARSE_CACHE_LIMIT) {
         const oldest = parseCache.keys().next().value;
         if (oldest !== undefined) {
@@ -115,32 +119,35 @@ export function parseShoreline(
     source: string,
     options?: ParseShorelineOptions,
 ): ParseResult {
+    const dialect: PatchDialect = options?.dialect ?? 'sl';
     const recover = options?.recover ?? true;
     const cache = recover && (options?.cache ?? true);
+    const cacheKey = `${dialect}\0${source}`;
     if (cache) {
-        const cached = parseCache.get(source);
+        const cached = parseCache.get(cacheKey);
         if (cached) {
-            parseCache.delete(source);
-            parseCache.set(source, cached);
+            parseCache.delete(cacheKey);
+            parseCache.set(cacheKey, cached);
             return cached;
         }
     }
 
     const { broken, comments, grammarErrors, program } = recover
-        ? parseRecovering(source)
-        : parseStrictly(source);
+        ? parseRecovering(source, dialect)
+        : parseStrictly(source, dialect);
     promoteTrackStatements(program, source);
     const result: ParseResult = {
         broken,
         comments,
         diagnostics: broken.map(({ diagnostic }) => diagnostic),
+        dialect,
         grammarErrors,
         program,
         recovered: broken.length > 0,
         source,
     };
     if (cache) {
-        cacheResult(source, result);
+        cacheResult(cacheKey, result);
     }
     return result;
 }

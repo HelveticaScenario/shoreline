@@ -31,6 +31,8 @@ import { askTsc } from './tscQuery';
 
 /** Typed before a MIDI device, and before much else that has no completions. */
 const DEVICE_TRIGGER = ':';
+/** Typed before a `.sl2` `~name` value binding reference. */
+const VALUE_BINDING_TRIGGER = '~';
 
 /** The ones tsc answers; it fails on any other. */
 const TSC_TRIGGERS = ['.', '"', "'", '`', '/', '#'];
@@ -38,7 +40,11 @@ const TSC_TRIGGERS = ['.', '"', "'", '`', '/', '#'];
 export const COMPLETION_CAPABILITIES: ServerCapabilities = {
     completionProvider: {
         resolveProvider: true,
-        triggerCharacters: [...TSC_TRIGGERS, DEVICE_TRIGGER],
+        triggerCharacters: [
+            ...TSC_TRIGGERS,
+            DEVICE_TRIGGER,
+            VALUE_BINDING_TRIGGER,
+        ],
     },
 };
 
@@ -49,6 +55,40 @@ interface DirectCompletions {
 }
 
 const NONE: DirectCompletions = { items: [], only: false };
+
+const TILDE_PREFIX_RE = /~([\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*)?$/u;
+
+function valueBindingCompletions(
+    doc: OpenDocumentState,
+    offset: number,
+): DirectCompletions | null {
+    if (doc.parsed.dialect !== 'sl2') {
+        return null;
+    }
+    const lineStart = doc.text.lastIndexOf('\n', offset - 1) + 1;
+    const before = doc.text.slice(lineStart, offset);
+    const match = TILDE_PREFIX_RE.exec(before);
+    if (!match) {
+        return null;
+    }
+    // At column 0 a user is declaring a new `~name:`, not referencing an existing one.
+    const tildeStart = lineStart + match.index;
+    if (doc.text.slice(lineStart, tildeStart).trim() === '') {
+        return null;
+    }
+    const range = {
+        end: doc.lines.positionAt(offset),
+        start: doc.lines.positionAt(tildeStart),
+    };
+    return {
+        items: doc.validation.validValueBindings.map((binding) => ({
+            kind: CompletionItemKind.Constant,
+            label: binding.label.raw,
+            textEdit: { newText: binding.label.raw, range },
+        })),
+        only: true,
+    };
+}
 
 function directCompletions(
     services: ServerServices,
@@ -61,6 +101,10 @@ function directCompletions(
         return devices
             ? { items: devices, only: true }
             : (assetCompletions(services, doc, string) ?? NONE);
+    }
+    const valueBindings = valueBindingCompletions(doc, offset);
+    if (valueBindings) {
+        return valueBindings;
     }
     const devices = midiValueCompletions(services, doc, offset);
     return devices

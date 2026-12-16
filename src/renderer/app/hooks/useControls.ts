@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import {
     controlKey,
+    dialectForPath,
     extractControls,
     resolveControls,
     type CodeStyle,
@@ -59,7 +60,10 @@ function readControls(
 ): ControlState {
     const previous =
         at.bufferId === undefined ? undefined : at.byBuffer.get(at.bufferId);
-    const controls = resolveControls(extractControls(at.code), previous);
+    const controls = resolveControls(
+        extractControls(at.code, dialectForPath(at.bufferId)),
+        previous,
+    );
     return controlState(at, controls, true);
 }
 

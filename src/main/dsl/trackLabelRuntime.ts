@@ -7,6 +7,7 @@
  */
 import vm from 'node:vm';
 import {
+    SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
     unwrittenMixerMessage,
@@ -92,6 +93,13 @@ export function installTracks(
             writable: false,
         });
     }
+    Object.defineProperty(sandbox, SL_IN_FN, {
+        configurable: false,
+        enumerable: false,
+        value: <T>(name: string, fn: () => T): T =>
+            builder.withBinding(name, fn),
+        writable: false,
+    });
 }
 
 /** Whether `value` is a bus or a group, or the `.track()` of one. */

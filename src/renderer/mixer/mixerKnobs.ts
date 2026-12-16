@@ -35,7 +35,7 @@ function knobEdit(
     const text = option === null ? null : formatControlValue(option);
     if (id === 'pan') {
         return {
-            makeEdit: (source, anchor, name, style) =>
+            makeEdit: (source, anchor, name, style, dialect) =>
                 computeTrackOptionEdit(
                     source,
                     anchor,
@@ -44,13 +44,14 @@ function knobEdit(
                     option,
                     fromTrack,
                     style,
+                    dialect,
                 ),
             text,
         };
     }
     const buses = new Set(outputs.filter((o) => o.isBus).map((o) => o.key));
     return {
-        makeEdit: (source, anchor, name, style) =>
+        makeEdit: (source, anchor, name, style, dialect) =>
             computeTrackSendEdit(
                 source,
                 anchor,
@@ -60,6 +61,7 @@ function knobEdit(
                 fromTrack,
                 buses,
                 style,
+                dialect,
             ),
         text,
     };

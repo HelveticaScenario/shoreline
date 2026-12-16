@@ -1,8 +1,11 @@
 import {
     outerRange,
+    type BlockExpression,
     type InlineBindingExpression,
     type InvalidPatternQuote,
     type TrackStatement,
+    type ValueBindingReference,
+    type ValueBindingStatement,
 } from './ast';
 import { openNode, type OpenNode } from './nodeBase';
 import { identifier, make, type TreeSource } from './prettierNodes';
@@ -38,6 +41,34 @@ export function trackStatement(node: TrackStatement): OpenNode {
         label: make('Identifier', node.label, {
             name: canonicalizeTrackLabel(node.label.raw),
         }),
+    });
+}
+
+export function valueBindingStatement(node: ValueBindingStatement): OpenNode {
+    const { start } = outerRange(node.body);
+    return make('LabeledStatement', node, {
+        [TRACK]: true,
+        body: make(
+            'ExpressionStatement',
+            { end: node.end, start },
+            { expression: keepBrackets(openNode(node.body)) },
+        ),
+        label: make('Identifier', node.label, {
+            name: node.label.raw,
+        }),
+    });
+}
+
+export function valueBindingReference(node: ValueBindingReference): OpenNode {
+    return make('Identifier', node, {
+        name: `~${node.name}`,
+    });
+}
+
+export function blockExpression(node: BlockExpression): OpenNode {
+    return make('BlockExpression', node, {
+        body: node.body,
+        directives: [],
     });
 }
 

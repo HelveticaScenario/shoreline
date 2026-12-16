@@ -64,6 +64,7 @@ const TYPE_DECLARATIONS = new Set([
 
 /** Each kind of node that holds a list of statements, and the key of the list. */
 const STATEMENT_LISTS: ReadonlyMap<string, string> = new Map([
+    ['BlockExpression', 'body'],
     ['BlockStatement', 'body'],
     ['Program', 'body'],
     ['StaticBlock', 'body'],

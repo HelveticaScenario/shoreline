@@ -1,3 +1,4 @@
+import type { PatchDialect } from './dialect';
 import type { EstreeNode, Identifier } from './estreeNodes';
 import { isOpenNode, type BaseNode, type SourceLocation } from './nodeBase';
 import type { SourceSpan } from './spans';
@@ -21,6 +22,21 @@ export interface TrackStatement extends BaseNode {
     body: Expression;
 }
 
+export interface ValueBindingStatement extends BaseNode {
+    type: 'ValueBindingStatement';
+    /** The `~name` label span, including the leading `~`. */
+    label: SourceSpan & { raw: string };
+    /** The bound identifier span (after `~`), with its name. */
+    name: SourceSpan & { value: string };
+    colonEnd: number;
+    body: Expression;
+}
+
+export interface BlockExpression extends BaseNode {
+    type: 'BlockExpression';
+    body: Statement[];
+}
+
 export interface InlineBindingExpression extends BaseNode {
     type: 'InlineBindingExpression';
     id: Expression;
@@ -36,11 +52,19 @@ export interface InvalidPatternQuote extends BaseNode {
     rawString: string;
 }
 
+/** A `.sl2` reference to a top-level `~name:` value binding (`~g`, `~seq`). */
+export interface ValueBindingReference extends BaseNode {
+    type: 'ValueBindingReference';
+    /** The identifier name without the leading `~`. */
+    name: string;
+}
+
 export interface Program extends BaseNode {
     type: 'Program';
     body: Statement[];
     sourceType: 'module' | 'script';
     comments?: Comment[];
+    dialect?: PatchDialect;
 }
 
 export interface Comment {
@@ -54,12 +78,15 @@ export interface Comment {
 
 /** Every node a patch's tree can hold, told apart by `type`. */
 export type ShorelineNode =
+    | BlockExpression
     | EstreeNode
     | InlineBindingExpression
     | InvalidPatternQuote
     | Program
     | TrackStatement
-    | TypescriptNode;
+    | TypescriptNode
+    | ValueBindingReference
+    | ValueBindingStatement;
 
 export type Statement = ShorelineNode;
 export type Expression = ShorelineNode;
@@ -78,6 +105,22 @@ export function isNode(value: unknown): value is ShorelineNode {
 
 export function isTrackStatement(node: unknown): node is TrackStatement {
     return isNode(node) && node.type === 'TrackStatement';
+}
+
+export function isValueBindingStatement(
+    node: unknown,
+): node is ValueBindingStatement {
+    return isNode(node) && node.type === 'ValueBindingStatement';
+}
+
+export function isValueBindingReference(
+    node: unknown,
+): node is ValueBindingReference {
+    return isNode(node) && node.type === 'ValueBindingReference';
+}
+
+export function isBlockExpression(node: unknown): node is BlockExpression {
+    return isNode(node) && node.type === 'BlockExpression';
 }
 
 export function isInlineBindingExpression(

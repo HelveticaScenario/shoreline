@@ -11,6 +11,8 @@ export const SL_TRACK_FN = '__sl_track';
 export const SL_MIXER_FN = '__sl_mixer';
 /** Names the type of an inline binding's value, keeping literal types. */
 export const SL_BIND_FN = '__sl_bind';
+/** Evaluates a top-level `.sl2` binding under its binding name for module IDs and patterns. */
+export const SL_IN_FN = '__sl_in';
 /** Starts the name of each type lowered code expects a `:=` value to have. */
 export const SL_EXPECTED_TYPE = '__SlExpected';
 /** The type of the name of each kind of track, whatever a patch declares. */
@@ -33,12 +35,16 @@ export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
     [SL_TAP_TYPES.track, 'TrackTap'],
     [SL_UNMIXED_TYPE, 'Collection'],
     [SL_BIND_FN, ':='],
+    [SL_IN_FN, 'binding'],
     [SL_MIXER_FN, 'track'],
     [SL_TRACK_FN, 'track'],
 ]);
 
 /** Each name in a text that only lowered code has. */
 export const GENERATED_NAMES = /(?<![\w$])__(?:sl_|Sl)[\w$]*/g;
+
+/** Prefix for lowered `.sl2` `~name` value bindings in their own namespace. */
+export const SL_VALUE_PREFIX = '__sl_v_';
 
 /** The variable that lowered code puts the value of track `index` in. */
 export function trackValueName(index: number): string {
@@ -49,6 +55,18 @@ export function trackValueName(index: number): string {
 export function trackOfValueName(name: string): number | null {
     const index = TRACK_VALUE_NAME.exec(name)?.[1];
     return index === undefined ? null : Number(index);
+}
+
+/** The lowered identifier for a `.sl2` `~name` value binding. */
+export function valueBindingVarName(name: string): string {
+    return `${SL_VALUE_PREFIX}${name}`;
+}
+
+/** The bare `name` (without `~`) of a lowered `__sl_v_<name>` identifier, if any. */
+export function valueNameOfGenerated(name: string): string | null {
+    return name.startsWith(SL_VALUE_PREFIX)
+        ? name.slice(SL_VALUE_PREFIX.length)
+        : null;
 }
 
 /** Whether lowered code can declare a value named `name`. */
@@ -89,6 +107,8 @@ declare global {
     >(value: T): T;
     /** @internal */
     function ${SL_BIND_FN}<T>(value: T): T;
+    /** @internal */
+    function ${SL_IN_FN}<T>(name: string, fn: () => T): T;
     /** @internal */
     interface ${SL_UNMIXED_TYPE} extends Collection {}
     /** @internal */

@@ -151,9 +151,10 @@ export async function handleFoldingRange(
         );
         return span && foldOf(doc, span, fold.kind);
     });
-    const tracks = doc.validation.validTracks.map((track) =>
-        foldOf(doc, track),
-    );
+    const tracks = [
+        ...doc.validation.validTracks,
+        ...doc.validation.validValueBindings,
+    ].map((stmt) => foldOf(doc, stmt));
     const folds = new Map<string, FoldingRange>();
     for (const fold of [...inPatch, ...tracks]) {
         if (fold) {

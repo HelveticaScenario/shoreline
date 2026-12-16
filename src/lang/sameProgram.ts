@@ -1,4 +1,4 @@
-import { isTrackStatement } from './ast';
+import { isTrackStatement, isValueBindingStatement } from './ast';
 import { blankComments, isCastArrow } from './castArrow';
 import { isOpenNode, openNode, type BaseNode, type OpenNode } from './nodeBase';
 import type { ParseResult } from './parser';
@@ -9,6 +9,7 @@ import { walkAst } from './walk';
 /** Where text is, how it is spelled, and what a reader of the tree derives. */
 const IGNORED_KEYS = new Set([
     'comments',
+    'dialect',
     'end',
     'extra',
     'loc',
@@ -109,6 +110,12 @@ function canonical(node: OpenNode): unknown {
             label: canonicalizeTrackLabel(node.label.raw),
         };
     }
+    if (isValueBindingStatement(node)) {
+        return {
+            body: canonical(openNode(node.body)),
+            valueLabel: node.label.raw,
+        };
+    }
     switch (node.type) {
         case 'ClassDeclaration':
         case 'ClassExpression':
@@ -164,7 +171,7 @@ function words({ comments: found, program, source }: ParseResult): string[] {
         ) {
             spelled.push(node);
         }
-        if (isTrackStatement(node)) {
+        if (isTrackStatement(node) || isValueBindingStatement(node)) {
             spelled.push(node.label);
         }
     });

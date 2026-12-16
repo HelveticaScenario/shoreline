@@ -1,11 +1,14 @@
 import {
     isInlineBindingExpression,
     isNode,
+    isTrackStatement,
+    isValueBindingStatement,
     outerRange,
     type InlineBindingExpression,
     type Program,
     type ShorelineNode,
 } from './ast';
+import type { PatchDialect } from './dialect';
 import { isFunction, isListed, LOOP_TYPES } from './nodeQueries';
 import { oncePer } from './oncePer';
 import { maySkipValue, suspends } from './runOrder';
@@ -52,6 +55,7 @@ export type HoistResolution = { target: HoistTarget } | { error: string };
 export function resolveHoistTarget(
     binding: ShorelineNode,
     ancestors: readonly Readonly<AncestorStep>[],
+    dialect: PatchDialect = 'sl',
 ): HoistResolution {
     let child: ShorelineNode = binding;
     for (let i = ancestors.length - 1; i >= 0; i--) {
@@ -104,7 +108,21 @@ export function resolveHoistTarget(
             return { target: targetOf('braceless', child) };
         }
 
+        // In `.sl2`, `:=` never hoists into the top-level scope: an inline
+        // binding inside a label binding's expression is scoped to that
+        // expression via an IIFE, never leaking to sibling top-level bindings.
+        if (
+            dialect === 'sl2' &&
+            childKey === 'body' &&
+            (isTrackStatement(parent) || isValueBindingStatement(parent))
+        ) {
+            return { target: targetOf('branch', child) };
+        }
+
         if (isListed(ancestors[i])) {
+            if (dialect === 'sl2' && parent.type === 'Program') {
+                return { error: BINDING_MESSAGES.UNSUPPORTED_IN_SIGNATURE };
+            }
             return { target: targetOf('statement', child) };
         }
 
@@ -116,10 +134,11 @@ export function resolveHoistTarget(
 
 /** Every `:=` in `program`, and where its name is declared. */
 export const hoistsIn = oncePer((program: Program) => {
+    const dialect = program.dialect ?? 'sl';
     const found = new Map<InlineBindingExpression, HoistResolution>();
     walkAst(program, (node, _parent, _key, path) => {
         if (isInlineBindingExpression(node)) {
-            found.set(node, resolveHoistTarget(node, path));
+            found.set(node, resolveHoistTarget(node, path, dialect));
         }
     });
     return found;

@@ -1,13 +1,19 @@
 import { SpanMapFeature, type SpanMapSegment } from 'typescript-7/ast';
 import {
+    isBlockExpression,
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
+    isValueBindingReference,
+    isValueBindingStatement,
     outerRange,
+    type BlockExpression,
+    type ExpressionStatement,
     type InlineBindingExpression,
     type ShorelineNode,
     type SourceSpan,
     type TrackStatement,
+    type ValueBindingStatement,
 } from './ast';
 import { BrokenNames, writeBrokenText } from './brokenText';
 import { typeIsReadEarly } from './bindingUses';
@@ -19,10 +25,12 @@ import {
     PatchSpanMap,
     SL_BIND_FN,
     SL_EXPECTED_TYPE,
+    SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
     SpanEmitter,
     trackValueName,
+    valueBindingVarName,
 } from './spanEmitter';
 import { trackMixerOf, trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
@@ -35,6 +43,7 @@ import {
 export {
     SHORELINE_PRELUDE_DTS,
     SL_BIND_FN,
+    SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
     projectOriginalPosition,
@@ -106,6 +115,7 @@ export function takesExpectedType(binding: InlineBindingExpression): boolean {
 const SATISFIES_OPERANDS: ReadonlySet<string> = new Set([
     'ArrayExpression',
     'AwaitExpression',
+    'BlockExpression',
     'CallExpression',
     'ChainExpression',
     'ClassExpression',
@@ -138,8 +148,10 @@ class PatchLowerer {
     readonly trackCallSpans: TrackCallSpan[] = [];
     readonly trackDeclarations: SourceSpan[] = [];
     private readonly source: string;
+    private readonly sl2: boolean;
     private readonly scopes: ScopeIndex;
     private readonly trackIndexes: ReadonlyMap<TrackStatement, number>;
+    private readonly validValueBindings: ReadonlySet<ValueBindingStatement>;
     private readonly bindings: ReadonlyMap<ShorelineNode, AnalyzedBinding>;
     private readonly hoists: ReadonlyMap<ShorelineNode, AnalyzedBinding[]>;
     private readonly brokenNames: BrokenNames;
@@ -157,12 +169,14 @@ class PatchLowerer {
         private readonly expectedTypes: ExpectedTypes,
     ) {
         this.source = parsed.source;
+        this.sl2 = parsed.dialect === 'sl2';
         this.scopes = buildScopes(parsed.program);
         this.emitter = new SpanEmitter(parsed.source);
         this.brokenNames = new BrokenNames(this.emitter, this.scopes);
         this.trackIndexes = new Map(
             validation.validTracks.map((track, index) => [track, index]),
         );
+        this.validValueBindings = new Set(validation.validValueBindings);
         const { bindings } = validation;
         this.bindings = new Map(bindings.map((b) => [b.node, b]));
         this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
@@ -227,6 +241,9 @@ class PatchLowerer {
             if (
                 (node !== hoisted && this.hoists.has(node)) ||
                 isTrackStatement(node) ||
+                isValueBindingStatement(node) ||
+                isValueBindingReference(node) ||
+                isBlockExpression(node) ||
                 isInlineBindingExpression(node) ||
                 isInvalidPatternQuote(node)
             ) {
@@ -309,11 +326,7 @@ class PatchLowerer {
         }
     }
 
-    private emitHoist(bindings: readonly AnalyzedBinding[]): void {
-        const { hoist: target } = bindings[0];
-        const [before, after] = HOIST_WRAPPERS[target.kind];
-        this.emitter.writeSynthetic(before);
-        this.emitExpectedTypes(bindings);
+    private emitHoistDecls(bindings: readonly AnalyzedBinding[]): void {
         for (const binding of bindings) {
             const { nameEnd, nameStart, typeSpan } = binding;
             this.emitter.writeSynthetic('let ');
@@ -329,6 +342,14 @@ class PatchLowerer {
             }
             this.emitter.writeSynthetic('; ');
         }
+    }
+
+    private emitHoist(bindings: readonly AnalyzedBinding[]): void {
+        const { hoist: target } = bindings[0];
+        const [before, after] = HOIST_WRAPPERS[target.kind];
+        this.emitter.writeSynthetic(before);
+        this.emitExpectedTypes(bindings);
+        this.emitHoistDecls(bindings);
         if (target.kind === 'arrow' || target.kind === 'branch') {
             this.emitter.writeSynthetic('return ');
         }
@@ -339,6 +360,17 @@ class PatchLowerer {
     private emitNode(node: ShorelineNode): void {
         if (isTrackStatement(node)) {
             this.emitTrack(node);
+        } else if (isValueBindingStatement(node)) {
+            this.emitValueBinding(node);
+        } else if (isValueBindingReference(node)) {
+            this.emitter.writeAtom(
+                valueBindingVarName(node.name),
+                node.start,
+                node.end,
+                SpanMapFeature.All,
+            );
+        } else if (isBlockExpression(node)) {
+            this.emitBlockExpression(node);
         } else if (isInlineBindingExpression(node)) {
             this.emitBinding(node);
         } else if (isInvalidPatternQuote(node)) {
@@ -349,6 +381,78 @@ class PatchLowerer {
                 PATTERN_QUOTE_ATOM_FEATURES,
             );
         }
+    }
+
+    private emitValueBinding(node: ValueBindingStatement): void {
+        const { emitter } = this;
+        const body = outerRange(node.body);
+        const semicolon =
+            node.end > body.end && this.source[node.end - 1] === ';';
+        if (!this.validValueBindings.has(node)) {
+            emitter.writeSynthetic('void (');
+            emitter.writeVerbatim(node.colonEnd, body.start);
+            this.emitRange(node.body, body);
+            emitter.writeSynthetic(semicolon ? ')' : ');');
+            emitter.writeVerbatim(body.end, node.end);
+            return;
+        }
+        emitter.writeSynthetic('const ');
+        emitter.writeAtom(
+            valueBindingVarName(node.name.value),
+            node.label.start,
+            node.label.end,
+            SpanMapFeature.All,
+        );
+        if (this.sl2 && this.mode === 'runtime') {
+            emitter.writeSynthetic(
+                ` = ${SL_IN_FN}(${JSON.stringify(node.label.raw)}, () => (`,
+            );
+            emitter.writeVerbatim(node.colonEnd, body.start);
+            this.emitRange(node.body, body);
+            emitter.writeSynthetic(semicolon ? '))' : '));');
+            emitter.writeVerbatim(body.end, node.end);
+        } else {
+            emitter.writeSynthetic(' =');
+            emitter.writeVerbatim(node.colonEnd, body.start);
+            this.emitRange(node.body, body);
+            emitter.writeSynthetic(semicolon ? '' : ';');
+            emitter.writeVerbatim(body.end, node.end);
+        }
+    }
+
+    private emitBlockExpression(block: BlockExpression): void {
+        const { emitter } = this;
+        const { body } = block;
+        emitter.writeSynthetic('(() => ');
+        emitter.writeVerbatim(block.start, block.start + 1);
+        let cursor = block.start + 1;
+        const lastIndex = body.length - 1;
+        for (let i = 0; i < body.length; i++) {
+            const stmt = body[i];
+            emitter.writeVerbatim(cursor, stmt.start);
+            if (i === lastIndex && stmt.type === 'ExpressionStatement') {
+                this.emitBlockReturn(stmt);
+            } else {
+                this.emitRange(stmt, stmt);
+            }
+            cursor = stmt.end;
+        }
+        emitter.writeVerbatim(cursor, block.end);
+        emitter.writeSynthetic(')()');
+    }
+
+    private emitBlockReturn(stmt: ExpressionStatement): void {
+        const { emitter } = this;
+        const hoisted = this.hoists.get(stmt);
+        if (hoisted) {
+            this.emitExpectedTypes(hoisted);
+            this.emitHoistDecls(hoisted);
+        }
+        const exprRange = outerRange(stmt.expression);
+        emitter.writeVerbatim(stmt.start, exprRange.start);
+        emitter.writeSynthetic('return ');
+        this.emitRange(stmt.expression, exprRange);
+        emitter.writeVerbatim(exprRange.end, stmt.end);
     }
 
     private emitBinding(node: InlineBindingExpression): void {
@@ -387,10 +491,21 @@ class PatchLowerer {
         const body = outerRange(track.body);
         const semicolon =
             track.end > body.end && this.source[track.end - 1] === ';';
+        const wrapBinding =
+            index !== undefined && this.sl2 && this.mode === 'runtime';
         const writeValue = () => {
+            if (wrapBinding) {
+                emitter.writeSynthetic(
+                    ` ${SL_IN_FN}(${JSON.stringify(track.label.parsed.name)}, () => (`,
+                );
+            }
             emitter.writeVerbatim(track.colonEnd, body.start);
             this.emitRange(track.body, body);
-            emitter.writeSynthetic(semicolon ? ')' : ');');
+            if (wrapBinding) {
+                emitter.writeSynthetic(semicolon ? ')))' : ')));');
+            } else {
+                emitter.writeSynthetic(semicolon ? ')' : ');');
+            }
             emitter.writeVerbatim(body.end, track.end);
         };
         if (index === undefined) {

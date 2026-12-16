@@ -37,7 +37,9 @@ const QUOTED_TYPES = new Set([
 export function standsAlone(parent: BaseNode, key: string): boolean {
     return (
         (parent.type === 'ExpressionStatement' && key === 'expression') ||
-        (parent.type === 'TrackStatement' && key === 'body')
+        ((parent.type === 'TrackStatement' ||
+            parent.type === 'ValueBindingStatement') &&
+            key === 'body')
     );
 }
 

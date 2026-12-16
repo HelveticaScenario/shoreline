@@ -287,9 +287,12 @@ describe('trigger characters', () => {
         return capabilities.completionProvider.triggerCharacters;
     }
 
-    test('are ones tsc takes, and the colon before a MIDI device', async () => {
+    test('are ones tsc takes, plus : and ~ for MIDI devices and .sl2 bindings', async () => {
         const fromTsc = await tscTriggers();
-        expect(advertised.filter((c) => !fromTsc.includes(c))).toEqual([':']);
+        expect(advertised.filter((c) => !fromTsc.includes(c))).toEqual([
+            ':',
+            '~',
+        ]);
     });
 
     test('a $ lists modules', async () => {

@@ -10,6 +10,7 @@ import {
     type SourceSpan,
     type TrackStatement,
 } from '../ast';
+import type { PatchDialect } from '../dialect';
 import { brokenAt, parseShoreline, type ParseResult } from '../parser';
 import { isSameSpan } from '../spans';
 import { parseStrictly, type BrokenStatement } from '../statementRecovery';
@@ -40,12 +41,13 @@ function orNull<T>(parse: () => T): T | null {
 function parseAlone(
     source: string,
     { end, start }: SourceSpan,
+    dialect?: PatchDialect,
 ): ParseResult | null {
     const text = source.slice(start, end);
     // Inside brackets, braces hold an object and not a block.
     const placed = start === 0 ? text : `${' '.repeat(start - 1)}[${text}]`;
     return orNull(() => ({
-        ...parseShoreline(placed, { recover: false }),
+        ...parseShoreline(placed, { dialect, recover: false }),
         source,
     }));
 }
@@ -65,8 +67,9 @@ export function strictNodeAt(
     source: string,
     span: SourceSpan,
     type: string,
+    dialect?: PatchDialect,
 ): ParsedNode | null {
-    const parsed = parseAlone(source, span);
+    const parsed = parseAlone(source, span, dialect);
     if (!parsed) {
         return null;
     }
@@ -83,7 +86,7 @@ export function strictNode(
     node: ShorelineNode,
 ): ParsedNode | null {
     return brokenAt(parsed, node)
-        ? strictNodeAt(parsed.source, node, node.type)
+        ? strictNodeAt(parsed.source, node, node.type, parsed.dialect)
         : { node, parsed };
 }
 
@@ -118,14 +121,14 @@ export function strictTrackValue(
     if (!brokenText) {
         return { node: track.body, parsed: patch };
     }
-    const { source } = patch;
+    const { dialect, source } = patch;
     const { start } = track.label;
     // Blanks keep every offset.
     let text = ' '.repeat(start) + source.slice(start, brokenText.end);
     let firstStray = source.length;
     let lastStray = -1;
     while (true) {
-        const parsed = parseShoreline(text, { cache: false });
+        const parsed = parseShoreline(text, { cache: false, dialect });
         const found = parsed.program.body.at(0);
         if (!isTrackStatement(found) || found.label.start !== start) {
             return null;

@@ -10,6 +10,7 @@ import {
     controlLiteral,
     stringLiteral,
 } from '../astLiterals';
+import type { PatchDialect } from '../dialect';
 import { parseShoreline } from '../parser';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import { findControlCalls, GROUP_ARG_INDEX } from './controlCalls';
@@ -172,8 +173,9 @@ export function groupCollapseEdit(
     callStart: number,
     collapsed: boolean,
     layout: CodeStyle,
+    dialect?: PatchDialect,
 ): SourceEdit | null {
-    const patch = parseShoreline(source);
+    const patch = parseShoreline(source, { dialect });
     const found = findControlCalls(patch.program).find(
         (c) => c.kind === '$cGroup' && c.name.start === callStart,
     );
@@ -192,8 +194,11 @@ export function groupCollapseEdit(
         : appendObjectArgument(parsed, call, prop, layout);
 }
 
-export function extractControls(source: string): StaticControls {
-    const parsed = parseShoreline(source);
+export function extractControls(
+    source: string,
+    dialect?: PatchDialect,
+): StaticControls {
+    const parsed = parseShoreline(source, { dialect });
     const sliders: StaticControls['sliders'] = [];
     const buttons: StaticControls['buttons'] = [];
     const groups: StaticGroup[] = [];

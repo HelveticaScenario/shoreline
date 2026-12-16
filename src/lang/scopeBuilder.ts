@@ -2,11 +2,14 @@ import {
     isIdentifier,
     isNode,
     isTrackStatement,
+    isValueBindingReference,
+    isValueBindingStatement,
     type Expression,
     type Identifier,
     type Program,
     type ShorelineNode,
     type TrackStatement,
+    type ValueBindingStatement,
     type VariableDeclaration,
 } from './ast';
 import { hoistsIn } from './hoistAnalysis';
@@ -22,6 +25,7 @@ import { walkAst } from './walk';
 
 /** Nodes that hold names of their own, beside those that take parameters. */
 const SCOPE_TYPES = new Set([
+    'BlockExpression',
     'BlockStatement',
     'CatchClause',
     'ClassDeclaration',
@@ -166,7 +170,9 @@ export class ScopeBuilder {
         }
 
         this.writes.push(...writtenNames(node));
-        if (isIdentifier(node) && !this.bindings.has(node)) {
+        if (isValueBindingReference(node)) {
+            this.uses.set(node, 'value');
+        } else if (isIdentifier(node) && !this.bindings.has(node)) {
             const meaning = nameMeaning(parent, key, (n) =>
                 this.parents.get(n),
             );
@@ -184,6 +190,8 @@ export class ScopeBuilder {
     ): void {
         if (isTrackStatement(node)) {
             this.declareTrack(scope, node);
+        } else if (isValueBindingStatement(node)) {
+            this.declareValueBinding(scope, node);
         } else if (node.type === 'VariableDeclaration') {
             this.declareVariables(scope, node);
         } else if (
@@ -217,6 +225,22 @@ export class ScopeBuilder {
         this.parents.set(name, track);
         this.scopes.set(name, scope);
         this.declare(scope, name, 'track');
+    }
+
+    private declareValueBinding(
+        scope: ScopeRecord,
+        binding: ValueBindingStatement,
+    ): void {
+        const { end, raw, start } = binding.label;
+        const name: Identifier = {
+            end,
+            name: raw,
+            start,
+            type: 'Identifier',
+        };
+        this.parents.set(name, binding);
+        this.scopes.set(name, scope);
+        this.declare(scope, name, 'const', binding.body);
     }
 
     private declareVariables(
@@ -270,7 +294,8 @@ export class ScopeBuilder {
         const scope = this.open(
             node,
             outer,
-            node.type === 'StaticBlock' ||
+            node.type === 'BlockExpression' ||
+                node.type === 'StaticBlock' ||
                 node.type === 'TSModuleDeclaration' ||
                 (node.type === 'BlockStatement' && PARAM_KEYS.has(parent.type)),
         );
@@ -389,6 +414,13 @@ export class ScopeBuilder {
 
     private resolveUses(): void {
         for (const [node, meaning] of this.uses) {
+            if (isValueBindingReference(node)) {
+                const binding = this.lookUpName(node, `~${node.name}`, meaning);
+                if (binding) {
+                    this.bindings.set(node, binding);
+                }
+                continue;
+            }
             const binding = isIdentifier(node) && this.lookUp(node, meaning);
             if (binding) {
                 this.bindings.set(node, binding);
@@ -404,13 +436,21 @@ export class ScopeBuilder {
     }
 
     private lookUp(node: Identifier, meaning: NameMeaning): Binding | null {
+        return this.lookUpName(node, node.name, meaning);
+    }
+
+    private lookUpName(
+        node: ShorelineNode,
+        name: string,
+        meaning: NameMeaning,
+    ): Binding | null {
         let scope: ScopeRecord | null = this.scopes.get(node) ?? null;
         for (; scope; scope = scope.parent) {
-            const binding = scope.bindings.get(node.name);
+            const binding = scope.bindings.get(name);
             if (binding && this.meanings.get(binding)?.has(meaning)) {
                 return binding;
             }
-            if (meaning === 'type' && scope.typeNames.has(node.name)) {
+            if (meaning === 'type' && scope.typeNames.has(name)) {
                 return null;
             }
         }

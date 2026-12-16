@@ -16,6 +16,7 @@ import { HINT_TIMEOUT_MS } from './checker';
 import { toPatchRange, type OpenDocumentState } from './documentStore';
 import { rangeFromOffsets } from './lspHelpers';
 import type { RequestContext } from './serverServices';
+import { withoutGeneratedNames } from './tscMessages';
 import { askTscAt, bindingAssignment, openDocumentAt } from './tscQuery';
 
 type Documentation = Hover['contents'];
@@ -42,6 +43,7 @@ export function rewrittenDocs(
             markdownOf(content),
             services.paths.libUri,
             services.getSettings().quotes,
+            services.paths.libUriV2,
         ),
     };
 }
@@ -139,8 +141,12 @@ export async function handleHover(
         return null;
     }
     const range = hover.range ? toPatchRange(doc, hover.range, feature) : null;
+    const contents = rewrittenDocs(ctx, hover.contents);
     return {
-        contents: rewrittenDocs(ctx, hover.contents),
+        contents: {
+            ...contents,
+            value: withoutGeneratedNames(contents.value, doc),
+        },
         range: range ?? undefined,
     };
 }

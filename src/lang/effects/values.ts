@@ -3,6 +3,7 @@ import {
     isIdentifier,
     isInlineBindingExpression,
     isNode,
+    isValueBindingReference,
     type FunctionNode,
     type Identifier,
     type ShorelineNode,
@@ -75,7 +76,10 @@ export function rootOf(node: ShorelineNode, scopes: ScopeIndex): ShorelineNode {
             root = unwrapAssertions(next);
             continue;
         }
-        const binding = isIdentifier(root) ? scopes.resolve(root) : null;
+        const binding =
+            isIdentifier(root) || isValueBindingReference(root)
+                ? scopes.resolve(root)
+                : null;
         if (!binding?.init || seen.has(binding)) {
             return root;
         }

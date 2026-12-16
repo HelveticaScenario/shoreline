@@ -9,7 +9,14 @@ import {
     type WorkspaceEdit,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import { applyEdits, renameProblem, type PatchRename } from '@shoreline/lang';
+import {
+    applyEdits,
+    isGeneratedName,
+    renameProblem,
+    valueBindingNameError,
+    valueBindingVarName,
+    type PatchRename,
+} from '@shoreline/lang';
 import {
     toPatchRange,
     toVirtualPosition,
@@ -137,16 +144,50 @@ export async function handleRename(
     }
     const { doc, position } = at;
     const { newName } = params;
+    const prepared =
+        doc.parsed.dialect === 'sl2'
+            ? await handlePrepareRename(ctx, params)
+            : null;
+    const isValueBinding = prepared?.placeholder.startsWith('~') === true;
+
+    let tscNewName = newName;
+    let patchNewName = newName;
+    if (prepared && isValueBinding) {
+        const bare = newName.startsWith('~') ? newName.slice(1) : newName;
+        const nameErr = valueBindingNameError(bare);
+        if (nameErr !== null) {
+            throw refused(nameErr);
+        }
+        if (isGeneratedName(bare)) {
+            throw refused(`\`~${bare}\` is a reserved internal name`);
+        }
+        if (
+            `~${bare}` !== prepared.placeholder &&
+            doc.validation.validValueBindingByName.has(bare)
+        ) {
+            throw refused(`\`~${bare}\` is already declared`);
+        }
+        tscNewName = valueBindingVarName(bare);
+        patchNewName = `~${bare}`;
+    }
+
     const answer = await askTsc<WorkspaceEdit>(ctx, doc, 'rename', {
-        newName,
+        newName: tscNewName,
         position,
     });
     if (!answer) {
-        // Only tsc's answer to a prepared rename says what is wrong.
-        await handlePrepareRename(ctx, params);
+        if (!prepared) {
+            // Only tsc's answer to a prepared rename says what is wrong.
+            await handlePrepareRename(ctx, params);
+        }
         throw refused(NOTHING_TO_RENAME);
     }
-    const edits = editsInPatch(ctx, doc, answer);
+    const edits = editsInPatch(ctx, doc, answer).map((edit) =>
+        isValueBinding ? { ...edit, newText: patchNewName } : edit,
+    );
+    if (isValueBinding) {
+        return versionedWorkspaceEdit(doc, edits);
+    }
     const rename: PatchRename = {
         edited: applyEdits(
             doc.text,

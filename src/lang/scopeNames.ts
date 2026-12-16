@@ -2,6 +2,7 @@ import {
     isIdentifier,
     isNode,
     isTrackStatement,
+    isValueBindingStatement,
     type Identifier,
     type Program,
     type ShorelineNode,
@@ -164,7 +165,7 @@ export function namesIn(program: Program): Set<string> {
     walkAst(program, (node) => {
         if (isIdentifier(node)) {
             names.add(node.name);
-        } else if (isTrackStatement(node)) {
+        } else if (isTrackStatement(node) || isValueBindingStatement(node)) {
             names.add(node.name.value);
         }
     });

@@ -1,4 +1,5 @@
 import type { ModuleSchema } from '@modular/core';
+import type { PatchDialect } from '@shoreline/lang';
 import type { DocsIndex } from '../../shared/dsl/docsIndex';
 import { dslModules } from '../../shared/dsl/dslModuleDocs';
 import { GLOBAL_ENTRIES, GLOBALS } from '../../shared/dsl/globalDocs';
@@ -26,7 +27,7 @@ import {
     renderTree,
 } from './libGen/moduleDeclarations';
 import { getFactoryReturnType } from './libGen/moduleSignatures';
-import { PATTERN_TYPE_DECLARATIONS } from './libGen/patternTypes';
+import { patternTypeDeclarations } from './libGen/patternTypes';
 import { TRACK_TYPES } from './libGen/trackTypes';
 import { VALUE_TYPES } from './libGen/valueTypes';
 import { VIDEO_TYPES } from './libGen/videoTypes';
@@ -34,32 +35,40 @@ import { moduleTree } from './moduleTree';
 import { generateVideoGlobals } from './videoLibGen';
 
 /** What the lib declares whatever the modules are. */
-const BASE_LIB: readonly LibText[] = [
-    ...JAVASCRIPT_TYPES,
-    ...VALUE_TYPES,
-    ...PATTERN_TYPE_DECLARATIONS,
-    ...TRACK_TYPES,
-    ...COLLECTION_TYPES,
-    libLines(renderFunctions(GLOBALS, 'global')),
-    ...generateVideoGlobals(),
-    ...BUS_TYPES,
-    ...VIDEO_TYPES,
-];
+function baseLibFor(dialect: PatchDialect): readonly LibText[] {
+    return [
+        ...JAVASCRIPT_TYPES,
+        ...VALUE_TYPES,
+        ...patternTypeDeclarations(dialect),
+        ...TRACK_TYPES,
+        ...COLLECTION_TYPES,
+        libLines(renderFunctions(GLOBALS, 'global')),
+        ...generateVideoGlobals(),
+        ...BUS_TYPES,
+        ...VIDEO_TYPES,
+    ];
+}
+
+function printDialectLib(schemas: Schemas, dialect: PatchDialect) {
+    return printLib(
+        libLines([
+            '/* oxlint-disable */\ndeclare global {',
+            libBlocks(baseLibFor(dialect)),
+            '',
+            ...generateDSL(schemas, dialect),
+            '}\n\nexport {};\n',
+        ]),
+    );
+}
 
 /** The DSL's declarations, and where the Docs panel describes each. */
 export function buildDeclarations(schemas: Schemas): {
     libSource: string;
+    libSourceV2: string;
     docsIndex: DocsIndex;
 } {
-    const { entries, source } = printLib(
-        libLines([
-            '/* oxlint-disable */\ndeclare global {',
-            libBlocks(BASE_LIB),
-            '',
-            ...generateDSL(schemas),
-            '}\n\nexport {};\n',
-        ]),
-    );
+    const { entries, source } = printDialectLib(schemas, 'sl');
+    const { source: sourceV2 } = printDialectLib(schemas, 'sl2');
     const bySymbol: DocsIndex['bySymbol'] = {};
     for (const entry of entries) {
         bySymbol[entry.name] ??= entry.page;
@@ -68,19 +77,41 @@ export function buildDeclarations(schemas: Schemas): {
     for (const name of DSL_TYPE_NAMES) {
         bySymbol[name] ??= { name, symbolType: 'type' };
     }
-    return { docsIndex: { bySymbol, entries }, libSource: source };
+    return {
+        docsIndex: { bySymbol, entries },
+        libSource: source,
+        libSourceV2: sourceV2,
+    };
 }
 
 /** The declarations of the modules and their chain methods, as lines. */
-function generateDSL(schemas: Schemas): LibText[] {
+function generateDSL(
+    schemas: Schemas,
+    dialect: PatchDialect = 'sl',
+): LibText[] {
+    const sl2 = dialect === 'sl2';
+    const allowId = !sl2;
     // Modules named with a leading `_` are internal, and $buffer has a custom
-    // declaration below.
+    // declaration below. In `.sl2`, `$cycle` is omitted as a function while
+    // keeping its `CycleOutputs` interface for patterns.
     const userFacingSchemas = schemas.filter(
-        (s) => !s.name.startsWith('_') && s.name !== '$buffer',
+        (s) =>
+            !s.name.startsWith('_') &&
+            s.name !== '$buffer' &&
+            (!sl2 || s.name !== '$cycle'),
     );
     const lines: LibText[] = renderTree(
         moduleTree(userFacingSchemas.map((s) => [s.name, s])),
+        [],
+        allowId,
     );
+
+    if (sl2) {
+        const cycleSchema = schemas.find((s) => s.name === '$cycle');
+        if (cycleSchema) {
+            lines.push('', ...generateMultiOutputInterface(cycleSchema, ''));
+        }
+    }
 
     // `$clock` is a ready-made `_clock`, whose outputs `userFacingSchemas`
     // leaves out.
@@ -123,17 +154,20 @@ function generateDSL(schemas: Schemas): LibText[] {
     }
 
     const builtModules = dslModules(schemas as unknown as ModuleSchema[]);
+    const bufferSig = sl2
+        ? 'export function $buffer(input: Signal, lengthSeconds: number): BufferOutputRef;'
+        : 'export function $buffer(input: Signal, lengthSeconds: number, config?: { id?: string }): BufferOutputRef;';
     lines.push(
         '',
         documented(
             '$buffer',
             page('module', '$buffer'),
             '/** Create a buffer module that captures an input signal into a circular audio buffer. */',
-            'export function $buffer(input: Signal, lengthSeconds: number, config?: { id?: string }): BufferOutputRef;',
+            bufferSig,
         ),
         '',
         ...renderFunctions(builtModules, 'module'),
-        ...chainDeclarations(userFacingSchemas, builtModules),
+        ...chainDeclarations(userFacingSchemas, builtModules, allowId),
     );
     return lines;
 }
