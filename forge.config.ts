@@ -51,6 +51,55 @@ function copyTypeScript(
     });
 }
 
+/**
+ * Copies external Node packages (such as `hyperswarm` and its native prebuild
+ * dependencies) and their transitive dependency closure into `buildPath`.
+ */
+function copyExternalNodeDeps(
+    buildPath: string,
+    roots: readonly string[],
+): void {
+    const nodeModulesRoot = path.join(__dirname, 'node_modules');
+    const seen = new Set<string>();
+    const queue = [...roots];
+
+    while (queue.length > 0) {
+        const pkgName = queue.shift()!;
+        if (seen.has(pkgName)) {
+            continue;
+        }
+        seen.add(pkgName);
+        const src = path.join(nodeModulesRoot, pkgName);
+        if (!fs.existsSync(src)) {
+            continue;
+        }
+        const dest = path.join(buildPath, 'node_modules', pkgName);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.cpSync(src, dest, { dereference: true, recursive: true });
+
+        const pkgJsonPath = path.join(src, 'package.json');
+        if (!fs.existsSync(pkgJsonPath)) {
+            continue;
+        }
+        try {
+            const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
+                dependencies?: Record<string, string>;
+                optionalDependencies?: Record<string, string>;
+            };
+            for (const dep of [
+                ...Object.keys(pkg.dependencies ?? {}),
+                ...Object.keys(pkg.optionalDependencies ?? {}),
+            ]) {
+                if (!seen.has(dep)) {
+                    queue.push(dep);
+                }
+            }
+        } catch {
+            // Ignore malformed package.json in transitive deps.
+        }
+    }
+}
+
 /** The resources folder of a packaged app. */
 function resourcesDir(outputPath: string, platform: string): string {
     if (platform !== 'darwin') {
@@ -163,6 +212,7 @@ const config: ForgeConfig = {
             arch,
         ) => {
             copyTypeScript(buildPath, platform, arch);
+            copyExternalNodeDeps(buildPath, ['hyperswarm']);
 
             const sourceDir = path.join(__dirname, 'crates', 'modular');
             const targetDir = path.join(

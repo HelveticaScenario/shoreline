@@ -36,6 +36,7 @@ function gainEdit(
     if (output.main) {
         return {
             makeEdit: (source) => computeSetMainGainEdit(source, gain),
+            semanticAction: { type: 'gain', value: gain },
             text,
         };
     }
@@ -52,6 +53,7 @@ function gainEdit(
                 fromTrack,
                 style,
             ),
+        semanticAction: { type: 'gain', value: gain },
         text: value === null ? null : text,
     };
 }

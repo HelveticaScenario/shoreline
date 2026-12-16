@@ -17,20 +17,25 @@ export function useWorkspace() {
     };
 
     useEffect(() => {
-        electronAPI.filesystem
-            .getWorkspace()
-            .then((workspace) => {
-                if (workspace) {
-                    setRoot(workspace.path);
-                    void refreshFileTree();
-                }
-            })
-            .catch((err) => {
-                console.error('Failed to load workspace:', err);
-            });
-        return electronAPI.filesystem.onTreeChange(
-            () => void refreshFileTree(),
-        );
+        const syncWorkspace = () => {
+            electronAPI.filesystem
+                .getWorkspace()
+                .then((workspace) => {
+                    setRoot(workspace?.path ?? null);
+                    if (workspace) {
+                        void refreshFileTree();
+                    } else {
+                        setFileTree([]);
+                    }
+                })
+                .catch((err) => {
+                    console.error('Failed to load workspace:', err);
+                });
+        };
+        syncWorkspace();
+        return electronAPI.filesystem.onTreeChange(() => {
+            syncWorkspace();
+        });
     }, []);
 
     /** Ask the user for a folder and open it; cancelling keeps the current

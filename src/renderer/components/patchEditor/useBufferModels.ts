@@ -133,5 +133,8 @@ export function useBufferModels({
         return () => disposable.dispose();
     }, [editor, tabSize]);
 
-    return handleEditorChange;
+    return {
+        handleEditorChange,
+        noteModelSynced: (text: string) => valueSync.noteEmitted(text),
+    };
 }

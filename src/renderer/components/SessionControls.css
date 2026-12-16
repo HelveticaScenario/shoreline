@@ -1,0 +1,235 @@
+.session-controls {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: 10px;
+    -webkit-app-region: no-drag;
+}
+
+.session-trigger-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.session-trigger-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong, var(--border-subtle));
+}
+
+.session-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 24px;
+    padding: 0 6px 0 8px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, #5ec2f2 40%, var(--border-subtle));
+    background: color-mix(in srgb, #5ec2f2 10%, var(--bg-primary));
+    font-size: 11px;
+    color: var(--text-primary);
+}
+
+.session-live-icon {
+    color: #5ec2f2;
+}
+
+.session-role {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.session-code-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    padding: 0 2px;
+    cursor: pointer;
+}
+
+.session-code-btn:hover {
+    text-decoration: underline;
+}
+
+.session-peers {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.session-peer-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.session-peer-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-left: 2px;
+}
+
+.session-leave-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    padding: 2px;
+    cursor: pointer;
+    border-radius: 3px;
+}
+
+.session-leave-btn:hover {
+    color: #f26d6d;
+    background: color-mix(in srgb, #f26d6d 14%, transparent);
+}
+
+.session-diverged-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, #f29d5e 50%, transparent);
+    background: color-mix(in srgb, #f29d5e 14%, var(--bg-primary));
+    color: #f29d5e;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.session-diverged-badge:hover {
+    background: color-mix(in srgb, #f29d5e 22%, var(--bg-primary));
+}
+
+.session-diverged-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #f29d5e;
+}
+
+.session-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 260px;
+    padding: 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-secondary);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.session-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: var(--bg-primary);
+    padding: 3px;
+    border-radius: 4px;
+}
+
+.session-tabs button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    padding: 4px 0;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.session-tabs button.active {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.session-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.session-field input {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 12px;
+}
+
+.session-hint {
+    margin: 0;
+    font-size: 11px;
+    color: #f29d5e;
+}
+
+.session-error {
+    margin: 0;
+    font-size: 11px;
+    color: #f26d6d;
+}
+
+.session-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.session-secondary,
+.session-primary {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.session-secondary {
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+.session-primary {
+    border: none;
+    background: #5ec2f2;
+    color: #0b0e14;
+    font-weight: 600;
+}
+
+.session-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}

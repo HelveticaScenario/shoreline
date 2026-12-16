@@ -50,6 +50,12 @@ import {
     PATCH_FILE_FILTER,
 } from '../shared/patchFiles';
 import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
+import { codeStyleFromPrettier } from '@shoreline/lang';
+import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
+import {
+    SessionManager,
+    normalizeRelativePath,
+} from './session/sessionManager';
 import { VideoTapSlots } from './videoTapSlots';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { AppliedPatchState } from './appliedPatchState';
@@ -817,6 +823,12 @@ function onWorkspaceChange(filename: string | null): void {
         if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(IPC_CHANNELS.FS_TREE_ON_CHANGE);
         }
+        if (
+            sessionManager.isConnected() &&
+            sessionManager.getRole() === 'host'
+        ) {
+            void sessionManager.refreshHostWorkspace();
+        }
     }, 150);
 }
 
@@ -1013,6 +1025,7 @@ function submitPatchUpdate(
     trigger: QueuedTrigger | undefined,
     stamp: number,
     video: CompiledVideoShader | null = null,
+    atBar?: number,
 ) {
     // The DSL's tap slots, which every attempt places afresh.
     const dslSlots = patch.modules
@@ -1102,6 +1115,7 @@ function submitPatchUpdate(
             trigger,
             resetClock,
             stamp,
+            atBar,
         );
         if (errors.length > 0) {
             return {
@@ -1136,28 +1150,42 @@ function submitPatchUpdate(
     }
 }
 
+function activeWorkspaceRoot(): string | null {
+    if (sessionManager.isConnected()) {
+        return sessionManager.getSessionWorkspaceRoot();
+    }
+    return currentWorkspaceRoot;
+}
+
+/** Convert an absolute or relative path inside the active workspace into a normalized relative path. */
+function toSessionRelativePath(filePath: string): string {
+    const root = activeWorkspaceRoot();
+    if (root && path.isAbsolute(filePath)) {
+        return normalizeRelativePath(path.relative(root, filePath));
+    }
+    return normalizeRelativePath(filePath);
+}
+
 // DSL execution in main process with direct N-API access
 /** Wraps an engine load so it resolves paths against the current workspace. */
 function inWavWorkspace<Args extends unknown[], T>(
     load: (path: string, ...args: Args) => T,
 ): (path: string, ...args: Args) => T {
     return (relative, ...args) => {
-        if (currentWorkspaceRoot) synth.setWavWorkspace(currentWorkspaceRoot);
+        const root = activeWorkspaceRoot();
+        if (root) synth.setWavWorkspace(root);
         return load(relative, ...args);
     };
 }
 
 const loadSyx = inWavWorkspace((syxPath) => synth.loadSyx(syxPath));
 
-const syxVoiceNames = createSyxVoiceNames(
-    (workspacePath) =>
-        currentWorkspaceRoot
-            ? path.join(currentWorkspaceRoot, workspacePath)
-            : null,
-    loadSyx,
-);
+const syxVoiceNames = createSyxVoiceNames((workspacePath) => {
+    const root = activeWorkspaceRoot();
+    return root ? path.join(root, workspacePath) : null;
+}, loadSyx);
 
-const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
+const patchRuns = new PatchRuns(() => activeWorkspaceRoot());
 
 /**
  * Runs a compiled patch and gives it to the engine. `stamp` is what
@@ -1165,7 +1193,7 @@ const patchRuns = new PatchRuns(() => currentWorkspaceRoot);
  * this update against control edits.
  */
 function runPatch(
-    { source, sourceId, trigger, uri, version }: DslExecuteRequest,
+    { atBar, source, sourceId, trigger, uri, version }: DslExecuteRequest,
     stamp: number,
     compile: CompileResult,
 ): DSLExecuteResult {
@@ -1175,12 +1203,12 @@ function runPatch(
     if (compile.status === 'unavailable') {
         throw new Error(`Could not compile this patch. ${compile.reason}`);
     }
+    const workspaceRoot = activeWorkspaceRoot();
     const run = executePatchScript(compile.compiled, schemas, {
         inputChannels: synth.inputChannels(),
-        mediaExists: (relative) =>
-            mediaFileExists(currentWorkspaceRoot, relative),
+        mediaExists: (relative) => mediaFileExists(workspaceRoot, relative),
         sampleRate: synth.sampleRate(),
-        workspaceRoot: currentWorkspaceRoot,
+        workspaceRoot,
         loadMediaAudio: inWavWorkspace((mediaPath) =>
             synth.loadMediaAudio(mediaPath),
         ),
@@ -1198,7 +1226,7 @@ function runPatch(
         queued,
         updateId,
         video: placedVideo,
-    } = submitPatchUpdate(patch, sourceId, trigger, stamp, run.video);
+    } = submitPatchUpdate(patch, sourceId, trigger, stamp, run.video, atBar);
     if (errors.length === 0) {
         updateVideoShader(placedVideo, updateId);
         if (uri !== undefined && version !== undefined) {
@@ -1236,6 +1264,12 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
     // compiles keeps its new value.
     const stamp = synth.beginPatchUpdate();
     try {
+        if (
+            sessionManager.isConnected() &&
+            sessionManager.getRole() === 'guest'
+        ) {
+            await sessionManager.ensureAssetsForSource(source);
+        }
         const result = await patchRuns.run(
             isQueued(trigger),
             (signal) =>
@@ -1675,9 +1709,10 @@ registerIPCHandler('FS_SELECT_WORKSPACE', async () => {
     return { path: workspaceRoot };
 });
 
-registerIPCHandler('FS_GET_WORKSPACE', () =>
-    currentWorkspaceRoot ? { path: currentWorkspaceRoot } : null,
-);
+registerIPCHandler('FS_GET_WORKSPACE', () => {
+    const root = activeWorkspaceRoot();
+    return root ? { path: root } : null;
+});
 
 let assetsPush: ReturnType<typeof setImmediate> | null = null;
 
@@ -1692,6 +1727,11 @@ function pushWorkspaceAssets(entries: readonly FileTreeEntry[]) {
 }
 
 registerIPCHandler('FS_LIST_FILES', () => {
+    if (sessionManager.isConnected()) {
+        const entries = sessionManager.getSnapshot().fileTree;
+        pushWorkspaceAssets(entries);
+        return entries;
+    }
     if (!currentWorkspaceRoot) {
         pushWorkspaceAssets([]);
         return [];
@@ -1770,7 +1810,13 @@ registerIPCHandler('FS_WATCH_OPEN_FILES', (filePaths) => {
 /** Content this process last wrote to each file, as the editor sees it. */
 const lastWrittenContent = new Map<string, string>();
 
-registerIPCHandler('FS_READ_FILE', (relativePath) => {
+// @ts-expect-error - async when reading via an active multiplayer session
+registerIPCHandler('FS_READ_FILE', async (relativePath) => {
+    if (sessionManager.isConnected()) {
+        const rel = toSessionRelativePath(relativePath);
+        const opened = await sessionManager.openFile(rel);
+        return opened.content;
+    }
     const absolutePath = validatePathInWorkspace(relativePath);
     if (!absolutePath) {
         throw new Error('Invalid file path or no workspace selected');
@@ -1788,7 +1834,28 @@ registerIPCHandler('FS_READ_FILE', (relativePath) => {
 
 registerIPCHandler(
     'FS_WRITE_FILE',
-    (relativePath, content, expectedDiskContent) => {
+    // @ts-expect-error - async when writing via an active multiplayer session
+    async (relativePath, content, expectedDiskContent) => {
+        if (sessionManager.isConnected()) {
+            try {
+                const rel = toSessionRelativePath(relativePath);
+                const existing = sessionManager.getDocContent(rel);
+                if (existing === null) {
+                    await sessionManager.createFile(rel, content);
+                } else {
+                    await sessionManager.saveFile(rel);
+                }
+                return { success: true };
+            } catch (error) {
+                return {
+                    error:
+                        error instanceof Error
+                            ? error.message
+                            : `Failed to save file: ${relativePath}`,
+                    success: false,
+                };
+            }
+        }
         const absolutePath = validatePathInWorkspace(relativePath);
         if (!absolutePath) {
             return {
@@ -1847,7 +1914,25 @@ registerIPCHandler(
     },
 );
 
-registerIPCHandler('FS_RENAME_FILE', (oldPath, newPath) => {
+// @ts-expect-error - async when renaming via an active multiplayer session
+registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
+    if (sessionManager.isConnected()) {
+        try {
+            await sessionManager.renamePath(
+                toSessionRelativePath(oldPath),
+                toSessionRelativePath(newPath),
+            );
+            return { success: true };
+        } catch (error) {
+            return {
+                error:
+                    error instanceof Error
+                        ? error.message
+                        : `Failed to rename file: ${oldPath}`,
+                success: false,
+            };
+        }
+    }
     const oldAbsolutePath = validatePathInWorkspace(oldPath);
     const newAbsolutePath = validatePathInWorkspace(newPath);
 
@@ -1901,6 +1986,20 @@ registerIPCHandler('TRACE_CLOSE', closeTraceSession);
 registerIPCHandler('TRACE_FRAME', traceFrame);
 
 registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
+    if (sessionManager.isConnected()) {
+        try {
+            await sessionManager.deletePath(toSessionRelativePath(filePath));
+            return { success: true };
+        } catch (error) {
+            return {
+                error:
+                    error instanceof Error
+                        ? error.message
+                        : `Failed to delete: ${filePath}`,
+                success: false,
+            };
+        }
+    }
     const absolutePath = validatePathInWorkspace(filePath);
     if (!absolutePath) {
         return {
@@ -1918,7 +2017,25 @@ registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
     }
 });
 
-registerIPCHandler('FS_MOVE_FILE', (sourcePath, destPath) => {
+// @ts-expect-error - async when moving via an active multiplayer session
+registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
+    if (sessionManager.isConnected()) {
+        try {
+            await sessionManager.renamePath(
+                toSessionRelativePath(sourcePath),
+                toSessionRelativePath(destPath),
+            );
+            return { success: true };
+        } catch (error) {
+            return {
+                error:
+                    error instanceof Error
+                        ? error.message
+                        : `Failed to move file: ${sourcePath}`,
+                success: false,
+            };
+        }
+    }
     const sourceAbsolutePath = validatePathInWorkspace(sourcePath);
     const destAbsolutePath = validatePathInWorkspace(destPath);
 
@@ -1944,7 +2061,24 @@ registerIPCHandler('FS_MOVE_FILE', (sourcePath, destPath) => {
     }
 });
 
-registerIPCHandler('FS_CREATE_FOLDER', (relativePath) => {
+// @ts-expect-error - async when creating folder via an active multiplayer session
+registerIPCHandler('FS_CREATE_FOLDER', async (relativePath) => {
+    if (sessionManager.isConnected()) {
+        try {
+            await sessionManager.createFolder(
+                toSessionRelativePath(relativePath),
+            );
+            return { success: true };
+        } catch (error) {
+            return {
+                error:
+                    error instanceof Error
+                        ? error.message
+                        : `Failed to create folder: ${relativePath}`,
+                success: false,
+            };
+        }
+    }
     const absolutePath = validatePathInWorkspace(relativePath);
     if (!absolutePath) {
         return {
@@ -2754,8 +2888,96 @@ registerIPCHandler('MENU_SET_ACCELERATORS', (accelerators) => {
 // The scheme that serves workspace media must be declared before the app is ready.
 registerMediaScheme();
 
+const sessionManager = new SessionManager({
+    cacheRoot: path.join(app.getPath('userData'), 'session-cache'),
+    getCodeStyle: () =>
+        codeStyleFromPrettier(
+            resolvePrettierOptions(configStore.load().prettier),
+        ),
+    getHostWorkspaceRoot: () => currentWorkspaceRoot,
+    listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+    onClockConfig: (config) => {
+        try {
+            synth.setSessionClock(config);
+        } catch (err) {
+            console.warn('Failed to update session clock:', err);
+        }
+    },
+    onFileSaved: (filePath, content) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(IPC_CHANNELS.SESSION_ON_FILE_SAVED, {
+                content,
+                filePath,
+            });
+        }
+    },
+    onHostFileMutated: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(IPC_CHANNELS.FS_TREE_ON_CHANGE);
+        }
+    },
+    onPlaybackCommand: (command) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(
+                IPC_CHANNELS.SESSION_ON_PLAYBACK,
+                command,
+            );
+        }
+    },
+    onStateChange: (snapshot) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(
+                IPC_CHANNELS.SESSION_ON_STATE,
+                snapshot,
+            );
+            mainWindow.webContents.send(IPC_CHANNELS.FS_TREE_ON_CHANGE);
+        }
+    },
+    onTextDelta: (event) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(
+                IPC_CHANNELS.SESSION_ON_TEXT_DELTA,
+                event,
+            );
+        }
+    },
+});
+
+registerIPCHandler('SESSION_HOST', (options) =>
+    sessionManager.hostSession(options),
+);
+registerIPCHandler('SESSION_JOIN', (options) =>
+    sessionManager.joinSession(options),
+);
+registerIPCHandler('SESSION_LEAVE', () => sessionManager.leaveSession());
+registerIPCHandler('SESSION_GET_STATE', () => sessionManager.getSnapshot());
+registerIPCHandler('SESSION_OPEN_FILE', (relativePath) =>
+    sessionManager.openFile(relativePath),
+);
+registerIPCHandler(
+    'SESSION_SEED_HOST_BUFFER',
+    (relativePath, content, savedContent) => {
+        sessionManager.seedHostBuffer(relativePath, content, savedContent);
+    },
+);
+registerIPCHandler('SESSION_APPLY_LOCAL_EDITS', (relativePath, changes) => {
+    sessionManager.applyLocalTextChanges(relativePath, changes);
+});
+registerIPCHandler('SESSION_UPDATE_CURSOR', (cursor) => {
+    sessionManager.updateLocalCursor(cursor);
+});
+registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
+    sessionManager.commitControlIntent(intent),
+);
+registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, tempoMeta) =>
+    sessionManager.requestPlaybackRun(bufferPath, trigger, tempoMeta),
+);
+registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
+    sessionManager.requestPlaybackStop(),
+);
+
 app.on('ready', () => {
-    handleMediaProtocol(() => currentWorkspaceRoot);
+    handleMediaProtocol(() => activeWorkspaceRoot());
 
     // In E2E test mode, use the workspace provided via env var
     if (process.env.E2E_WORKSPACE && fs.existsSync(process.env.E2E_WORKSPACE)) {
@@ -2809,6 +3031,7 @@ app.on('ready', () => {
 });
 
 app.on('will-quit', () => {
+    void sessionManager.leaveSession();
     lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();

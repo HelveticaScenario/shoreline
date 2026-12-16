@@ -83,6 +83,7 @@
         "electron": "45.4.1",
         "eslint-plugin-react-hooks": "^7.1.1",
         "husky": "^9.1.7",
+        "hyperdht": "^6.37.0",
         "jsdom": "^31.0.1",
         "knip": "6.1.1",
         "lint-staged": "^17.6.2",
@@ -130,6 +131,7 @@
         "acorn-loose": "^8.5.2",
         "cmdk": "^1.1.1",
         "electron-squirrel-startup": "^1.0.1",
+        "hyperswarm": "^4.17.2",
         "jsonc-parser": "^3.3.1",
         "lucide-react": "^1.79.0",
         "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@37.6.1",
@@ -143,6 +145,7 @@
         "vscode": "npm:@codingame/monaco-vscode-extension-api@37.6.1",
         "vscode-languageclient": "~10.1.2",
         "vscode-languageserver-protocol": "^3.18.7",
+        "yjs": "^13.6.33",
         "zod": "^4.6.7"
     },
     "lint-staged": {

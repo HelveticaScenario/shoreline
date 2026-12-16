@@ -36,6 +36,7 @@ import { ModuleProfile } from './components/ModuleProfile';
 import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor';
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
+import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
@@ -52,6 +53,7 @@ import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
+import { useSession } from './session/useSession';
 import { useTheme } from './themes/ThemeContext';
 import type { EditorBuffer } from './types/editor';
 
@@ -149,6 +151,21 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
+    const session = useSession({
+        buffers,
+        onGuestSessionTransition: () => {
+            files.closeAllFiles();
+        },
+        onRemoteFileSaved: (absPath, content) => {
+            files.markRemoteFileSaved(absPath, content);
+        },
+        onRemotePlayback: (command) => {
+            if (command.kind === 'run' && !activeBufferId) {
+                void fileActions.open(command.bufferPath);
+            }
+            patch.applySessionPlayback(command);
+        },
+    });
     useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
@@ -279,6 +296,15 @@ function App() {
         <div className="app">
             <header className="app-header">
                 <TransportDisplay onToggleLink={toggleLink} />
+                <SessionControls
+                    snapshot={session.snapshot}
+                    diverged={session.diverged}
+                    hasWorkspace={workspace.root !== null}
+                    onHost={session.host}
+                    onJoin={session.join}
+                    onLeave={session.leave}
+                    onSyncUpdate={() => void patch.submit()}
+                />
                 <AudioControls
                     isRunning={isClockRunning}
                     isRecording={recording.isRecording}
@@ -346,6 +372,7 @@ function App() {
                                 onUnregisterScopeCanvas={
                                     scopeCanvases.unregister
                                 }
+                                onRemoteBufferContent={files.applyRemoteContent}
                             />
                             <PerformancePreview />
                         </div>

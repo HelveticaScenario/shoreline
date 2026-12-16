@@ -36,8 +36,11 @@ export class MixerTrackState {
             solo: ghost?.solo ?? audio.solo,
         };
         const writeState = (state: TrackState) =>
-            edits.apply(key, (source, anchor, name) =>
-                computeTrackStateEdit(source, anchor, name, state),
+            edits.apply(
+                key,
+                (source, anchor, name) =>
+                    computeTrackStateEdit(source, anchor, name, state),
+                { state, type: 'state' },
             );
 
         if (codeOnly) {

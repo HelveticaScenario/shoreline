@@ -5,6 +5,13 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
+import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
+import {
+    clearLocalControlsDiverged,
+    fromSessionBufferPath,
+    isInMultiplayerSession,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
@@ -158,25 +165,28 @@ export function usePatchRunner({
             .catch(() => {});
     };
 
-    const run = async (trigger?: QueuedTrigger) => {
-        if (!activeBufferId) {
-            return;
-        }
+    const executeLocal = async (params: {
+        bufferId: string;
+        sourceId: string | null;
+        code: string;
+        trigger?: QueuedTrigger;
+        atBar?: number;
+    }) => {
+        const { atBar, bufferId, code, sourceId, trigger } = params;
         // Flush any deferred mixer or panel code writes so the compiled source
         // includes edits that already reached the engine before this stamp.
         eqController.flushCode();
         keyframesController.flushCode();
         mixer.edits.flush();
-        const code = getCode();
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
         const clickMark = mixer.store.trackClickMark;
-        const sourceId = activeSourceId ?? null;
         const model = getActiveEditor()?.getModel();
         if (model) {
             reportClosing(model);
         }
         const result = await electronAPI.executeDSL({
+            atBar,
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
@@ -200,7 +210,7 @@ export function usePatchRunner({
         const previousRunning =
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
-        setRunning({ bufferId: activeBufferId, sourceId });
+        setRunning({ bufferId, sourceId });
         errors.clear();
 
         // Read at call time, so a run started as the editor mounts still
@@ -211,7 +221,7 @@ export function usePatchRunner({
             editorNow,
             eqController,
             keyframesController,
-            activeBufferId,
+            bufferId,
             sourceId,
         );
         // A queued update that was never applied gives way to this one.
@@ -233,10 +243,55 @@ export function usePatchRunner({
         }
     };
 
+    const run = async (trigger?: QueuedTrigger) => {
+        if (!activeBufferId) {
+            return;
+        }
+        if (isInMultiplayerSession()) {
+            const relPath = toSessionBufferPath(activeBufferId);
+            if (relPath) {
+                clearLocalControlsDiverged();
+                await electronAPI.session.playbackRun(
+                    relPath,
+                    trigger ?? 'Immediate',
+                );
+                return;
+            }
+        }
+        await executeLocal({
+            bufferId: activeBufferId,
+            code: getCode(),
+            sourceId: activeSourceId ?? null,
+            trigger,
+        });
+    };
+
     const submit = (trigger?: QueuedTrigger) =>
         run(trigger).catch((err) => {
             errors.fail(getErrorMessage(err, 'Unknown error'));
         });
+
+    /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
+    const applySessionPlayback = (command: SessionPlaybackCommand) => {
+        clearLocalControlsDiverged();
+        if (command.kind === 'stop') {
+            void stopLocal();
+            return;
+        }
+        const absPath =
+            fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
+        const matching = buffers.find((b) => getBufferId(b) === absPath);
+        const sourceId = matching?.id ?? absPath;
+        void executeLocal({
+            atBar: command.atBar,
+            bufferId: absPath,
+            code: command.source,
+            sourceId,
+            trigger: command.trigger,
+        }).catch((err) => {
+            errors.fail(getErrorMessage(err, 'Unknown error'));
+        });
+    };
 
     /** Show or drop the queued update's UI once `transport` reports the
      *  audio thread applied or cancelled it. */
@@ -255,12 +310,21 @@ export function usePatchRunner({
         }
     };
 
-    const stop = async () => {
+    const stopLocal = async () => {
         syncGenRef.current++;
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);
         setPatchUi((prev) => ({ ...prev, sourceId: null }));
+    };
+
+    const stop = async () => {
+        if (isInMultiplayerSession()) {
+            clearLocalControlsDiverged();
+            await electronAPI.session.playbackStop();
+            return;
+        }
+        await stopLocal();
     };
 
     /** Show `value` on the running slider of module `moduleId`. */
@@ -277,6 +341,7 @@ export function usePatchRunner({
         }));
 
     return {
+        applySessionPlayback,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
         patchUi,

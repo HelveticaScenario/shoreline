@@ -67,6 +67,9 @@ const TRANSPORT: TransportSnapshot = {
     linkPeers: 0,
     linkPendingStart: false,
     linkPhase: 0,
+    sessionBar: 0,
+    sessionClockActive: false,
+    sessionPendingStart: false,
     timeSigDenominator: 4,
     timeSigNumerator: 4,
 };

@@ -13,6 +13,17 @@ import type { LanguageStatus } from './languageTooling';
 import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
 import type {
+    ControlCommitResult,
+    HostSessionOptions,
+    JoinSessionOptions,
+    LocalTextChange,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionPlaybackCommand,
+    SessionSnapshot,
+    SessionTextDeltaEvent,
+} from './sessionTypes';
+import type {
     ApplyPatchError,
     AudioConfigOptions,
     AudioDeviceInfo,
@@ -216,6 +227,8 @@ export interface DslExecuteRequest {
     source: string;
     sourceId?: string;
     trigger?: QueuedTrigger;
+    /** Target bar on the active multiplayer session clock, when synced. */
+    atBar?: number;
     uri?: string;
     /** The editor model's version. */
     version?: number;
@@ -504,6 +517,23 @@ export const IPC_CHANNELS = {
     // Release notes
     RELEASE_NOTES_WHATS_NEW: 'modular:release-notes:whats-new',
     RELEASE_NOTES_GET_ALL: 'modular:release-notes:get-all',
+
+    // Multiplayer session
+    SESSION_HOST: 'modular:session:host',
+    SESSION_JOIN: 'modular:session:join',
+    SESSION_LEAVE: 'modular:session:leave',
+    SESSION_GET_STATE: 'modular:session:get-state',
+    SESSION_OPEN_FILE: 'modular:session:open-file',
+    SESSION_SEED_HOST_BUFFER: 'modular:session:seed-host-buffer',
+    SESSION_APPLY_LOCAL_EDITS: 'modular:session:apply-local-edits',
+    SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
+    SESSION_COMMIT_CONTROL: 'modular:session:commit-control',
+    SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
+    SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    SESSION_ON_STATE: 'modular:session:on-state',
+    SESSION_ON_TEXT_DELTA: 'modular:session:on-text-delta',
+    SESSION_ON_PLAYBACK: 'modular:session:on-playback',
+    SESSION_ON_FILE_SAVED: 'modular:session:on-file-saved',
 } as const;
 
 export const MENU_CHANNELS = {
@@ -740,6 +770,52 @@ export interface IPCHandlers {
      * back to the bundled changelog alone when the releases cannot be fetched.
      */
     [IPC_CHANNELS.RELEASE_NOTES_GET_ALL]: () => Promise<ChangelogInfo>;
+
+    // Multiplayer session (invokable)
+    [IPC_CHANNELS.SESSION_HOST]: (
+        options: HostSessionOptions,
+    ) => Promise<SessionSnapshot>;
+    [IPC_CHANNELS.SESSION_JOIN]: (
+        options: JoinSessionOptions,
+    ) => Promise<SessionSnapshot>;
+    [IPC_CHANNELS.SESSION_LEAVE]: () => Promise<void>;
+    [IPC_CHANNELS.SESSION_GET_STATE]: () => SessionSnapshot;
+    [IPC_CHANNELS.SESSION_OPEN_FILE]: (
+        relativePath: string,
+    ) => Promise<{ content: string; savedContent: string }>;
+    [IPC_CHANNELS.SESSION_SEED_HOST_BUFFER]: (
+        relativePath: string,
+        content: string,
+        savedContent: string,
+    ) => void;
+    [IPC_CHANNELS.SESSION_APPLY_LOCAL_EDITS]: (
+        relativePath: string,
+        changes: LocalTextChange[],
+    ) => void;
+    [IPC_CHANNELS.SESSION_UPDATE_CURSOR]: (
+        cursor: RemoteCursorState | null,
+    ) => void;
+    [IPC_CHANNELS.SESSION_COMMIT_CONTROL]: (
+        intent: SemanticControlIntent,
+    ) => Promise<ControlCommitResult>;
+    [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
+        bufferPath: string,
+        trigger: QueuedTrigger,
+        tempoMeta?: { tempo: number; numerator: number; denominator: number },
+    ) => Promise<SessionPlaybackCommand>;
+    [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
+    // Multiplayer session (push from main to renderer)
+    [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;
+    [IPC_CHANNELS.SESSION_ON_TEXT_DELTA]: (
+        event: SessionTextDeltaEvent,
+    ) => void;
+    [IPC_CHANNELS.SESSION_ON_PLAYBACK]: (
+        command: SessionPlaybackCommand,
+    ) => void;
+    [IPC_CHANNELS.SESSION_ON_FILE_SAVED]: (event: {
+        filePath: string;
+        content: string;
+    }) => void;
 }
 
 /**

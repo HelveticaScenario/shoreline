@@ -16,6 +16,12 @@ import { EditGesture, gestureOn } from '../editGesture';
 import { followControls } from '../followControls';
 import type { RunningPatchUi } from '../patchUi';
 import { applySliderChange } from '../sliderChange';
+import {
+    commitSessionControl,
+    isInMultiplayerSession,
+    markLocalControlsDiverged,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
 
 export type HistoryCommand = 'redo' | 'undo';
 
@@ -179,6 +185,11 @@ export function useControlActions({
         return edit;
     };
 
+    const sessionPath = () => {
+        const uri = model()?.uri;
+        return toSessionBufferPath(uri?.fsPath ?? uri?.path);
+    };
+
     const changeSlider = (
         callStart: number,
         newValue: number,
@@ -187,16 +198,32 @@ export function useControlActions({
         const slider = views.sliders.find((s) => s.callStart === callStart);
         if (slider) {
             onUse(slider.argsStart);
+            const inSession = isInMultiplayerSession();
             const written = applySliderChange(
                 slider,
                 views.sliders,
                 newValue,
                 slider.moduleId,
-                dragOf(slider),
+                inSession ? null : dragOf(slider),
                 electronAPI.synthesizer.setModuleParam,
             );
             if (slider.moduleId !== null) {
                 setSliderValue(slider.moduleId, written);
+            }
+            if (inSession) {
+                markLocalControlsDiverged();
+                if (phase === 'commit') {
+                    const bufferPath = sessionPath();
+                    if (bufferPath) {
+                        void commitSessionControl({
+                            bufferPath,
+                            group: slider.group,
+                            kind: 'slider',
+                            label: slider.label,
+                            value: written,
+                        });
+                    }
+                }
             }
         }
         if (phase === 'commit') {
@@ -212,7 +239,8 @@ export function useControlActions({
         if (pressed || button.mode === 'toggle') {
             onUse(button.argsStart);
         }
-        const edit = newGesture();
+        const inSession = isInMultiplayerSession();
+        const edit = inSession ? null : newGesture();
         applyButtonChange(
             button,
             views.buttons,
@@ -225,9 +253,37 @@ export function useControlActions({
         if (button.moduleId !== null) {
             setButtonValue(button.moduleId, pressed);
         }
+        if (inSession) {
+            markLocalControlsDiverged();
+            if (button.mode === 'toggle') {
+                const bufferPath = sessionPath();
+                if (bufferPath) {
+                    void commitSessionControl({
+                        bufferPath,
+                        group: button.group,
+                        kind: 'button',
+                        label: button.label,
+                        pressed,
+                    });
+                }
+            }
+        }
     };
 
     const toggleGroup = (group: ControlName, collapsed: boolean) => {
+        if (isInMultiplayerSession()) {
+            const bufferPath = sessionPath();
+            if (bufferPath) {
+                void commitSessionControl({
+                    bufferPath,
+                    collapsed,
+                    group: group.group,
+                    kind: 'groupCollapse',
+                    label: group.label,
+                });
+            }
+            return;
+        }
         const edit = newGesture();
         if (edit) {
             applyGroupCollapse(group, views.groups, collapsed, edit, codeStyle);

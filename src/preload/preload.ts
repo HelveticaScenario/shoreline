@@ -33,6 +33,17 @@ import type {
     VideoShaderUpdate,
     VideoUniformUpdate,
 } from '../shared/video/videoGraph';
+import type {
+    ControlCommitResult,
+    HostSessionOptions,
+    JoinSessionOptions,
+    LocalTextChange,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionPlaybackCommand,
+    SessionSnapshot,
+    SessionTextDeltaEvent,
+} from '../shared/sessionTypes';
 
 /**
  * Type-safe wrapper for IPC invoke calls
@@ -320,6 +331,49 @@ export interface ElectronAPI {
         >;
         onMenuShow: (callback: () => void) => () => void;
     };
+
+    session: {
+        host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
+        join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
+        leave: () => Promise<void>;
+        getState: () => Promise<SessionSnapshot>;
+        openFile: (
+            relativePath: string,
+        ) => Promise<{ content: string; savedContent: string }>;
+        seedHostBuffer: (
+            relativePath: string,
+            content: string,
+            savedContent: string,
+        ) => Promise<void>;
+        applyLocalEdits: (
+            relativePath: string,
+            changes: LocalTextChange[],
+        ) => Promise<void>;
+        updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
+        commitControl: (
+            intent: SemanticControlIntent,
+        ) => Promise<ControlCommitResult>;
+        playbackRun: (
+            bufferPath: string,
+            trigger: QueuedTrigger,
+            tempoMeta?: {
+                tempo: number;
+                numerator: number;
+                denominator: number;
+            },
+        ) => Promise<SessionPlaybackCommand>;
+        playbackStop: () => Promise<SessionPlaybackCommand>;
+        onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
+        onTextDelta: (
+            callback: (event: SessionTextDeltaEvent) => void,
+        ) => () => void;
+        onPlayback: (
+            callback: (command: SessionPlaybackCommand) => void,
+        ) => () => void;
+        onFileSaved: (
+            callback: (event: { filePath: string; content: string }) => void,
+        ) => () => void;
+    };
 }
 
 const onLanguageStatus = menuEventHandler<[LanguageStatus]>(
@@ -594,6 +648,41 @@ const electronAPI: ElectronAPI = {
         whatsNew: () => invokeIPC('RELEASE_NOTES_WHATS_NEW'),
         getAll: () => invokeIPC('RELEASE_NOTES_GET_ALL'),
         onMenuShow: menuEventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
+    },
+
+    session: {
+        host: (options) => invokeIPC('SESSION_HOST', options),
+        join: (options) => invokeIPC('SESSION_JOIN', options),
+        leave: () => invokeIPC('SESSION_LEAVE'),
+        getState: () => invokeIPC('SESSION_GET_STATE'),
+        openFile: (relativePath) =>
+            invokeIPC('SESSION_OPEN_FILE', relativePath),
+        seedHostBuffer: (relativePath, content, savedContent) =>
+            invokeIPC(
+                'SESSION_SEED_HOST_BUFFER',
+                relativePath,
+                content,
+                savedContent,
+            ),
+        applyLocalEdits: (relativePath, changes) =>
+            invokeIPC('SESSION_APPLY_LOCAL_EDITS', relativePath, changes),
+        updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
+        commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
+        playbackRun: (bufferPath, trigger, tempoMeta) =>
+            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),
+        playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
+        onState: menuEventHandler<[SessionSnapshot]>(
+            IPC_CHANNELS.SESSION_ON_STATE,
+        ),
+        onTextDelta: menuEventHandler<[SessionTextDeltaEvent]>(
+            IPC_CHANNELS.SESSION_ON_TEXT_DELTA,
+        ),
+        onPlayback: menuEventHandler<[SessionPlaybackCommand]>(
+            IPC_CHANNELS.SESSION_ON_PLAYBACK,
+        ),
+        onFileSaved: menuEventHandler<[{ filePath: string; content: string }]>(
+            IPC_CHANNELS.SESSION_ON_FILE_SAVED,
+        ),
     },
 };
 

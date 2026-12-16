@@ -118,7 +118,18 @@ function structural(
     apply: () => void,
 ): void {
     const { length } = panel.params.keyframes;
-    keyframesWriter.structural(ctx, panel, sourceEdit(op, length), apply);
+    keyframesWriter.structural(
+        ctx,
+        panel,
+        sourceEdit(op, length),
+        apply,
+        (bufferPath, callIndex) => ({
+            bufferPath,
+            callIndex,
+            kind: 'keyframes',
+            ops: [{ kind: 'structural', op }],
+        }),
+    );
 }
 
 export function addKeyframe(

@@ -45,22 +45,28 @@ function knobEdit(
                     fromTrack,
                     style,
                 ),
+            semanticAction: { type: 'pan', value },
             text,
         };
     }
     const buses = new Set(outputs.filter((o) => o.isBus).map((o) => o.key));
+    const bus = busOfKnob(id);
     return {
         makeEdit: (source, anchor, name, style) =>
             computeTrackSendEdit(
                 source,
                 anchor,
                 name,
-                busOfKnob(id),
+                bus,
                 option,
                 fromTrack,
                 buses,
                 style,
             ),
+        semanticAction:
+            option === null
+                ? { target: bus, type: 'removeSend' }
+                : { target: bus, type: 'send', value },
         text,
     };
 }

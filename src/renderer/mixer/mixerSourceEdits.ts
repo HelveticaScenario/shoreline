@@ -3,6 +3,13 @@ import type { CodeStyle, TrackSourceEdit } from '@shoreline/lang';
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { ModelAnchors } from '../app/modelAnchors';
+import type { MixerControlAction } from '../../shared/sessionTypes';
+import {
+    commitSessionControl,
+    isInMultiplayerSession,
+    markLocalControlsDiverged,
+    toSessionBufferPath,
+} from '../session/sessionBridge';
 import type { MixerStore } from './mixerStore';
 
 /** Builds a track's source edit from the document, the offset of the
@@ -20,6 +27,8 @@ export interface ControlEdit {
     /** The value's literal, or null when the source holds none for it. */
     text: string | null;
     makeEdit: MakeTrackEdit;
+    /** Semantic intent committed on mouse-up in multiplayer sessions. */
+    semanticAction?: MixerControlAction;
 }
 
 /** A control being dragged. */
@@ -106,7 +115,26 @@ export class MixerSourceEdits {
      * shows another buffer than the tracks' own, or when the track has no
      * editable form for it (a non-literal value, a renamed label).
      */
-    apply(key: string, makeEdit: MakeTrackEdit): boolean {
+    apply(
+        key: string,
+        makeEdit: MakeTrackEdit,
+        semanticAction?: MixerControlAction,
+    ): boolean {
+        if (isInMultiplayerSession()) {
+            markLocalControlsDiverged();
+            const bufferPath = this.sessionBufferPath();
+            if (bufferPath && semanticAction) {
+                void commitSessionControl({
+                    action: semanticAction,
+                    bufferPath,
+                    kind: 'mixer',
+                    main: this.store.output(key)?.main,
+                    trackKey: key,
+                });
+                return true;
+            }
+            return false;
+        }
         const model = this.modelFor(key);
         if (!model) {
             return false;
@@ -120,6 +148,10 @@ export class MixerSourceEdits {
     /** A step of a drag on track `key`'s `control`, written on the next
      *  frame. */
     drag(key: string, control: string, edit: ControlEdit): void {
+        if (isInMultiplayerSession()) {
+            markLocalControlsDiverged();
+            return;
+        }
         const drag = this.dragOf(key, control);
         cancelFrame(drag, 'frame');
         const write = () => {
@@ -142,12 +174,31 @@ export class MixerSourceEdits {
 
     /** Write a control's final value and end its drag, if it is in one. */
     release(key: string, control: string, edit: ControlEdit): void {
+        if (isInMultiplayerSession()) {
+            markLocalControlsDiverged();
+            const bufferPath = this.sessionBufferPath();
+            if (bufferPath && edit.semanticAction) {
+                void commitSessionControl({
+                    action: edit.semanticAction,
+                    bufferPath,
+                    kind: 'mixer',
+                    main: this.store.output(key)?.main,
+                    trackKey: key,
+                });
+            }
+            return;
+        }
         const drag = this.dragOf(key, control);
         this.drags.delete(dragKey(key, control));
         cancelFrame(drag, 'frame');
         drag.pending = null;
         this.writeControl(drag, key, edit);
         drag.gesture?.end();
+    }
+
+    private sessionBufferPath(): string | null {
+        const uri = this.editor?.getModel()?.uri;
+        return toSessionBufferPath(uri?.fsPath ?? uri?.path);
     }
 
     private dragOf(key: string, control: string): ControlDrag {

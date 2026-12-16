@@ -14,7 +14,15 @@ import {
 } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import { applyParamOps, paramOps } from '../../shared/paramOps';
+import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import type { SetModuleParam } from '../electronAPI';
+import {
+    commitSessionControl,
+    findModuleCallIndex,
+    isInMultiplayerSession,
+    markLocalControlsDiverged,
+    toSessionBufferPath,
+} from '../session/sessionBridge';
 import type { ChangePhase } from './gestures';
 import type { PanelDef } from './panelSetup';
 import type { AnchoredSetup, ZonedPanel } from './zoneHost';
@@ -84,6 +92,13 @@ interface PanelKind<P, W extends LiteralWrite> {
     finish?(ctx: PanelContext<P>, panel: P): void;
     /** The panel's list has another shape. */
     restructured?(ctx: PanelContext<P>, panel: P): void;
+    /** Build a host-serialized semantic commit for mouse-up in multiplayer. */
+    toSessionCommit?(
+        panel: P,
+        writes: readonly W[],
+        bufferPath: string,
+        callIndex: number,
+    ): SemanticControlIntent | null;
 }
 
 /** Whether the panel can write its call's code: the call is its own, and
@@ -258,7 +273,29 @@ export class PanelWriter<
         panel: P,
         compute: ComputeEdit,
         apply: () => void,
+        sessionIntent?: (
+            bufferPath: string,
+            callIndex: number,
+        ) => SemanticControlIntent | null,
     ): void {
+        if (isInMultiplayerSession()) {
+            markLocalControlsDiverged();
+            const target = this.sessionTarget(ctx, panel);
+            apply();
+            this.kind.restructured?.(ctx, panel);
+            this.sendEngineNow(ctx, panel);
+            if (target && sessionIntent) {
+                const intent = sessionIntent(
+                    target.bufferPath,
+                    target.callIndex,
+                );
+                if (intent) {
+                    void commitSessionControl(intent);
+                }
+            }
+            ctx.render(panel);
+            return;
+        }
         this.flush(ctx, panel, true);
         if (!editable(ctx, panel) || this.applyEdit(ctx, panel, compute)) {
             apply();
@@ -281,6 +318,28 @@ export class PanelWriter<
         if (changed) {
             this.scheduleEngine(ctx, panel);
         }
+        if (isInMultiplayerSession()) {
+            markLocalControlsDiverged();
+            if (phase === 'commit' && editable(ctx, panel)) {
+                cancelFrame(panel, 'codeFrame');
+                const writes = this.kind.pendingWrites(panel);
+                panel.pendingCode.clear();
+                const target = this.sessionTarget(ctx, panel);
+                if (target && writes.length > 0 && this.kind.toSessionCommit) {
+                    const intent = this.kind.toSessionCommit(
+                        panel,
+                        writes,
+                        target.bufferPath,
+                        target.callIndex,
+                    );
+                    if (intent) {
+                        void commitSessionControl(intent);
+                    }
+                }
+            }
+            ctx.render(panel);
+            return;
+        }
         if (editable(ctx, panel)) {
             if (phase === 'commit') {
                 this.flush(ctx, panel, true);
@@ -291,5 +350,31 @@ export class PanelWriter<
             }
         }
         ctx.render(panel);
+    }
+
+    private sessionTarget(
+        ctx: PanelContext<P>,
+        panel: P,
+    ): { bufferPath: string; callIndex: number } | null {
+        const model = ctx.setup?.model;
+        if (!model || model.isDisposed()) {
+            return null;
+        }
+        const bufferPath = toSessionBufferPath(
+            model.uri?.fsPath ?? model.uri?.path,
+        );
+        if (!bufferPath) {
+            return null;
+        }
+        const anchor = callAnchor(ctx, panel, model);
+        if (anchor === null) {
+            return null;
+        }
+        const callIndex = findModuleCallIndex(
+            model.getValue(),
+            this.kind.moduleType,
+            anchor,
+        );
+        return callIndex >= 0 ? { bufferPath, callIndex } : null;
     }
 }

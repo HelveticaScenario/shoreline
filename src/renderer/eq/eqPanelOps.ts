@@ -10,6 +10,10 @@ import {
     type EqField,
     type EqSourceOp,
 } from '@shoreline/lang';
+import type {
+    SerializedEqOp,
+    SerializedFieldValue,
+} from '../../shared/sessionTypes';
 import { editable, indexAfterRemoval } from '../inlinePanel/codeWriter';
 import { MAX_EQ_SECTIONS, quantizeGain, quantizeHz, quantizeQ } from './eqMath';
 import {
@@ -37,6 +41,41 @@ function editedList(panel: PanelRuntime): RawEqSection[] {
     return sectionLists(panel.params)[panel.lane] ?? [];
 }
 
+function serializeEqField(
+    literal: (quote: "'" | '"') => string,
+): SerializedFieldValue {
+    const raw = literal("'");
+    if (
+        raw.length >= 2 &&
+        ((raw.startsWith("'") && raw.endsWith("'")) ||
+            (raw.startsWith('"') && raw.endsWith('"')))
+    ) {
+        return { quoted: true, text: raw.slice(1, -1) };
+    }
+    return { text: raw };
+}
+
+function serializeEqOp(op: EqSourceOp): SerializedEqOp {
+    if (op.kind === 'remove') {
+        return { index: op.index, kind: 'remove' };
+    }
+    if (op.kind === 'set') {
+        return {
+            field: op.field,
+            index: op.index,
+            kind: 'set',
+            value: serializeEqField(op.text),
+        };
+    }
+    const fields: Partial<Record<EqField, SerializedFieldValue>> = {};
+    for (const [k, v] of Object.entries(op.fields)) {
+        if (v) {
+            fields[k as EqField] = serializeEqField(v);
+        }
+    }
+    return { fields, kind: 'add' };
+}
+
 /** Apply `op` to the edited list in the code, then `apply` to its params. */
 function structural(
     ctx: EqPanelContext,
@@ -52,6 +91,13 @@ function structural(
         (source, anchor, layout) =>
             computeEqSourceEdit(source, anchor, target, op, layout),
         apply,
+        (bufferPath, callIndex) => ({
+            bufferPath,
+            callIndex,
+            kind: 'eq',
+            ops: [serializeEqOp(op)],
+            target,
+        }),
     );
 }
 

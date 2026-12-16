@@ -70,7 +70,9 @@ export type BufferAction =
     /** Replace a file buffer's content with what its file holds. */
     | { type: 'revertToDisk'; bufferId: string; diskContent: string }
     /** Close every file buffer with unsaved changes, dropping the changes. */
-    | { type: 'discardUnsavedFiles' };
+    | { type: 'discardUnsavedFiles' }
+    /** Close every workspace file buffer (e.g. entering/leaving a remote session). */
+    | { type: 'closeAllFiles' };
 
 export const initialBufferState = (buffers: EditorBuffer[]): BufferState => ({
     activeBufferId: buffers.length > 0 ? getBufferId(buffers[0]) : undefined,
@@ -255,5 +257,7 @@ export const bufferReducer = (
             };
         case 'discardUnsavedFiles':
             return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
+        case 'closeAllFiles':
+            return withoutBuffers(state, (b) => b.kind === 'file');
     }
 };

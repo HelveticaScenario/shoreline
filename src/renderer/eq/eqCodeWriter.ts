@@ -64,5 +64,31 @@ export const eqWriter = new PanelWriter<PanelRuntime, EqFieldWrite>({
     restructured(_ctx, panel) {
         panel.modulated = paramsAreModulated(panel.params);
     },
+    toSessionCommit(_panel, writes, bufferPath, callIndex) {
+        if (writes.length === 0) {
+            return null;
+        }
+        return {
+            bufferPath,
+            callIndex,
+            kind: 'eq',
+            ops: writes.map((w) => {
+                const raw = w.text("'");
+                const quoted =
+                    raw.length >= 2 &&
+                    ((raw.startsWith("'") && raw.endsWith("'")) ||
+                        (raw.startsWith('"') && raw.endsWith('"')));
+                return {
+                    field: w.field,
+                    index: w.index,
+                    kind: 'set',
+                    value: quoted
+                        ? { quoted: true, text: raw.slice(1, -1) }
+                        : { text: raw },
+                };
+            }),
+            target: writes[0].target,
+        };
+    },
     unsupported: 'sections are not an array literal — live only',
 });

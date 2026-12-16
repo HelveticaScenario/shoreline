@@ -27,6 +27,7 @@ mod patch_edits;
 mod recording;
 mod scope_buffer;
 mod scope_swap;
+mod session_clock;
 mod stream_health;
 mod stream_resolve;
 mod streams;
@@ -1030,6 +1031,7 @@ impl Synthesizer {
         trigger: Option<QueuedTrigger>,
         reset_clock: Option<bool>,
         stamp: f64,
+        at_bar: Option<f64>,
     ) -> PatchUpdateResult {
         // Drain deferred deallocations from the audio thread
         self.state.drain_garbage();
@@ -1115,6 +1117,7 @@ impl Synthesizer {
             drawing_data: self.drawing_cache.snapshot(),
             transport_meta,
             reset_clock,
+            at_bar,
         });
 
         PatchUpdateResult {
@@ -1365,6 +1368,28 @@ impl Synthesizer {
         // on disable there are no peers; on a fresh enable the live peer count
         // is 0 until the audio thread overwrites it from `link.num_peers()`.
         self.state.transport_meter.write_link_state(enabled, 0);
+        Ok(())
+    }
+
+    /// Install or clear the networked session clock on the audio thread.
+    #[napi]
+    pub fn set_session_clock(
+        &self,
+        config: Option<crate::session_clock::SessionClockConfig>,
+    ) -> Result<()> {
+        let active = config.is_some();
+        self.state
+            .send_command(GraphCommand::SetSessionClock(config))?;
+        self.state
+            .transport_meter
+            .write_session_clock(active, 0.0, false);
+        Ok(())
+    }
+
+    /// Arm playback to begin when the active session clock reaches `target_bar`.
+    #[napi]
+    pub fn start_at_bar(&self, target_bar: f64) -> Result<()> {
+        self.state.request_start_at_bar(target_bar);
         Ok(())
     }
 

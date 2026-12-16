@@ -111,5 +111,45 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
             }
             return keyframeWrites(index, code);
         }),
+    toSessionCommit(_panel, writes, bufferPath, callIndex) {
+        if (writes.length === 0) {
+            return null;
+        }
+        return {
+            bufferPath,
+            callIndex,
+            kind: 'keyframes',
+            ops: writes.map((w) => {
+                if (w.op.kind === 'curve' && w.op.numbers === null) {
+                    return { kind: 'structural', op: w.op };
+                }
+                if (w.op.kind === 'value') {
+                    return {
+                        field: 'value',
+                        index: w.op.index,
+                        kind: 'setLiteral',
+                        lane: w.op.lane,
+                        text: w.text("'"),
+                    };
+                }
+                if (w.op.kind === 'position') {
+                    return {
+                        field: 'position',
+                        index: w.op.index,
+                        kind: 'setLiteral',
+                        text: w.text("'"),
+                    };
+                }
+                return {
+                    field: 'curve',
+                    index: w.op.index,
+                    kind: 'setLiteral',
+                    part: w.part,
+                    parts: w.parts,
+                    text: w.text("'"),
+                };
+            }),
+        };
+    },
     unsupported: 'not a literal the panel can rewrite — live only',
 });

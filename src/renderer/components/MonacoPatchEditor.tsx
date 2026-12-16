@@ -21,6 +21,7 @@ import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
+import { useSessionEditorSync } from '../session/useSessionEditorSync';
 
 export interface PatchEditorProps {
     value: string;
@@ -48,6 +49,8 @@ export interface PatchEditorProps {
     /** `$v.preview` panels, anchored by `videoPreviewDecorations`. */
     videoPreviewZones?: VideoPreviewZone[];
     videoPreviewDecorations?: ModelRanges | null;
+    /** Called when a multiplayer Yjs delta updates any workspace buffer. */
+    onRemoteBufferContent?: (absPath: string, content: string) => void;
 }
 
 const NO_SCOPE_VIEWS: ScopeView[] = [];
@@ -67,6 +70,7 @@ export function MonacoPatchEditor({
     runningBufferId,
     videoPreviewZones = NO_VIDEO_PREVIEW_ZONES,
     videoPreviewDecorations = null,
+    onRemoteBufferContent,
 }: PatchEditorProps) {
     const [schemas, setSchemas] = useState<Schemas>([]);
     useEffect(() => {
@@ -109,7 +113,7 @@ export function MonacoPatchEditor({
         videoPreviewDecorations,
         videoPreviewZones,
     });
-    const handleEditorChange = useBufferModels({
+    const { handleEditorChange, noteModelSynced } = useBufferModels({
         currentFile,
         editor,
         monaco,
@@ -118,6 +122,13 @@ export function MonacoPatchEditor({
         tabSize: codeStyle.tabWidth,
         value,
         viewStates,
+    });
+    useSessionEditorSync({
+        currentFile,
+        editor,
+        monaco,
+        onModelSynced: noteModelSynced,
+        onRemoteBufferContent,
     });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);

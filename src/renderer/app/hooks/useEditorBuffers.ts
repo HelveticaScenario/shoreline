@@ -72,12 +72,23 @@ export function useEditorBuffers({
         saveFile: saving.saveFile,
     });
 
+    const applyRemoteContent = (filePath: string, content: string) =>
+        dispatch({ bufferId: filePath, content, type: 'edit' });
+
+    const markRemoteFileSaved = (filePath: string, savedContent: string) =>
+        dispatch({ filePath, savedContent, type: 'fileSaved' });
+
+    const closeAllFiles = () => dispatch({ type: 'closeAllFiles' });
+
     return {
         ...saving,
         ...files,
         ...tabs,
         activeBufferId,
+        applyRemoteContent,
         buffers,
+        closeAllFiles,
+        markRemoteFileSaved,
         patchCode,
         viewStates,
     };
