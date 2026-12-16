@@ -7,6 +7,7 @@ import {
     type CodeStyle,
     type ScopeConfigPatch,
     codeStyleFromPrettier,
+    dialectForPath,
     editScopeConfig,
 } from '@shoreline/lang';
 import type * as Monaco from 'monaco-editor';
@@ -39,7 +40,13 @@ export function createScopeConfigWriter(
         }
         const anchor = model.getOffsetAt(range.getStartPosition());
         const layout = getCodeStyle?.() ?? DEFAULT_CODE_STYLE;
-        const edit = editScopeConfig(model.getValue(), anchor, patch, layout);
+        const edit = editScopeConfig(
+            model.getValue(),
+            anchor,
+            patch,
+            layout,
+            dialectForPath(model.uri?.toString()),
+        );
         if (!edit) {
             return;
         }

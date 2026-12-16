@@ -45,8 +45,8 @@ import {
 } from './keyframesPen';
 
 function sourceEdit(op: KeyframesSourceOp, count: number): ComputeEdit {
-    return (source, anchor, layout) =>
-        computeKeyframesSourceEdit(source, anchor, count, op, layout);
+    return (source, anchor, layout, dialect) =>
+        computeKeyframesSourceEdit(source, anchor, count, op, layout, dialect);
 }
 
 function keyframeAt(panel: KeyframesPanel, index: number): RawKeyframe | null {

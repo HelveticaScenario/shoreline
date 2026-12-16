@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
-import { codeStyleFromPrettier } from '@shoreline/lang';
+import { codeStyleFromPrettier, dialectForPath } from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
@@ -160,7 +160,12 @@ function App() {
     }, [scopeCanvases, theme]);
     const recording = useRecording();
 
-    const controls = useControlViews(activeSourceId, patchCode, patchUi);
+    const controls = useControlViews(
+        activeSourceId,
+        patchCode,
+        patchUi,
+        dialectForPath(activeBufferId),
+    );
     const revealInPerformance = usePerformanceWindow({
         activeBufferId,
         bindBuffer: controls.bindBuffer,

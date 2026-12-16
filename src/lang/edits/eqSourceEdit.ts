@@ -5,6 +5,7 @@
  */
 import type { ShorelineNode } from '../ast';
 import { isRewritableLiteral } from '../astLiterals';
+import type { PatchDialect } from '../dialect';
 import { spanOf, type SourceSpan } from '../spans';
 import { addConfigProperty } from './callEdits';
 import {
@@ -65,10 +66,11 @@ export function eqLiteralSpans(
         index: number;
         field: EqField;
     }[],
+    dialect?: PatchDialect,
 ): Map<string, SourceSpan> {
     const spans = new Map<string, SourceSpan>();
     for (const { field, index, key, target } of fields) {
-        const found = locateEqList(source, anchor, target);
+        const found = locateEqList(source, anchor, target, dialect);
         const section = found.ok ? sectionAt(found.sections, index) : null;
         const prop = section && findProperty(section, field);
         const value = prop && assignedValue(prop);
@@ -90,8 +92,9 @@ export function computeEqSourceEdit(
     target: EqListTarget,
     op: EqSourceOp,
     layout: CodeStyle,
+    dialect?: PatchDialect,
 ): SourceEditResult {
-    const loc = locateEqList(source, anchor, target);
+    const loc = locateEqList(source, anchor, target, dialect);
     if (!loc.ok) {
         return loc;
     }

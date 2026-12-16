@@ -152,6 +152,7 @@ export function trackCallOf(
 
 const CHAINABLE_TYPES = new Set([
     'ArrayExpression',
+    'BlockExpression',
     'CallExpression',
     'ChainExpression',
     'Identifier',

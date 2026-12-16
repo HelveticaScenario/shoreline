@@ -316,3 +316,44 @@ test('jumping to a control puts the caret at its call, with the focus', () => {
     shown.jumpTo(slider('pitch').callStart);
     expect(inEditor).toEqual([{ column: 1, lineNumber: 2 }, 'focus']);
 });
+
+test('reads and writes .sl2 controls when bufferId is a non-path source id', () => {
+    const sl2 = [
+        `~drumG: $cGroup('drums', { collapsed: false })`,
+        `kick: {`,
+        `    const g = $cGroup('kick', { group: ~drumG })`,
+        `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
+        `}`,
+    ].join('\n');
+    const { model, text } = realTextModel(
+        sl2,
+        'file:///workspace/song.sl2.mts',
+    );
+    const shown = {} as ReturnType<typeof useControlViews> &
+        ReturnType<typeof useControlActions>;
+    function Sl2Panel() {
+        const controls = useControlViews(
+            'uuid-source-1',
+            sl2,
+            NO_PATCH_UI,
+            'sl2',
+        );
+        const actions = useControlActions({
+            codeStyle: CODE_STYLE,
+            editorInstance: {
+                getModel: () => model,
+            } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+            onUse: () => {},
+            setButtonValue: () => {},
+            setSliderValue: () => {},
+            views: controls.views,
+        });
+        Object.assign(shown, controls, actions);
+        return null;
+    }
+    mount(createElement(Sl2Panel));
+    expect(shown.views.sliders).toHaveLength(1);
+    expect(shown.views.sliders[0].group).toEqual(['drums', 'kick']);
+    shown.changeSlider(shown.views.sliders[0].callStart, 1.5, 'commit');
+    expect(text()).toContain(`$slider('decay', 1.5, 0, 5, g)`);
+});

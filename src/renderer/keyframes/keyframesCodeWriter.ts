@@ -72,13 +72,14 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
                 keyframesWriter.applyEdit(
                     ctx,
                     panel,
-                    (source, anchor, layout) =>
+                    (source, anchor, layout, dialect) =>
                         computeKeyframesSourceEdit(
                             source,
                             anchor,
                             keyframes.length,
                             { index, kind: 'curve', numbers: null },
                             layout,
+                            dialect,
                         ),
                     true,
                 );
@@ -88,20 +89,22 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
     },
     insert:
         (panel, { op }) =>
-        (source, anchor, layout) =>
+        (source, anchor, layout, dialect) =>
             computeKeyframesSourceEdit(
                 source,
                 anchor,
                 panel.params.keyframes.length,
                 op,
                 layout,
+                dialect,
             ),
-    locate: (panel, writes, source, anchor) =>
+    locate: (panel, writes, source, anchor, dialect) =>
         keyframeLiteralSpans(
             source,
             anchor,
             panel.params.keyframes.length,
             writes,
+            dialect,
         ),
     moduleType: KEYFRAMES_MODULE_TYPE,
     pendingWrites: (panel) =>
