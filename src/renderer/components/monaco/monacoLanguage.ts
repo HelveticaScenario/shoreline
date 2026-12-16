@@ -43,6 +43,10 @@ function configurePatchPairs(monaco: Monaco) {
             { close: '`', open: '`' },
             { close: '>', open: '<' },
         ],
+        // Include an optional leading `~` so double-clicking a `.sl2` value
+        // binding (`~groove`) selects the whole name rather than dropping `~`.
+        wordPattern:
+            /(-?\d*\.\d\w*)|(~?[^`~!@#%^&*()\-=+[{\]}\\|;:'",.<>/?\s]+)/,
     });
 }
 

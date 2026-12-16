@@ -2,10 +2,12 @@ import { SymbolFlags, TypeFlags, type Type } from 'typescript-7/async';
 import {
     diagnostic,
     trackValueName,
+    valueBindingVarName,
     type ShorelineDiagnostic,
     type SourceSpan,
     type TrackKind,
     type TrackStatement,
+    type ValueBindingStatement,
 } from '@shoreline/lang';
 import type { CheckerContext } from './checker';
 import type { OpenDocumentState } from './documentStore';
@@ -14,6 +16,8 @@ import { isLibraryName } from './tscQuery';
 export interface TrackChecks {
     diagnostics: ShorelineDiagnostic[];
     kinds: ReadonlyMap<string, TrackKind>;
+    /** Start offsets of `.sl2` `~name:` labels whose initializer has type `void`. */
+    voidValueBindings: ReadonlySet<number>;
 }
 
 /** The types the checker gives the names of tracks that are not plain ones. */
@@ -61,6 +65,27 @@ async function readTracks(
     );
 }
 
+/** Start offsets of `~name:` bindings whose value has type `void`. */
+async function readVoidValueBindings(
+    { checker, sourceFile }: CheckerContext,
+    bindings: readonly ValueBindingStatement[],
+): Promise<Set<number>> {
+    const found = await Promise.all(
+        bindings.map(async ({ label, name }) => {
+            const symbol = await checker.resolveName(
+                valueBindingVarName(name.value),
+                SymbolFlags.Value,
+                { document: sourceFile.fileName, position: sourceFile.end },
+            );
+            const type = symbol && (await checker.getTypeOfSymbol(symbol));
+            return type && (type.flags & TypeFlags.Void) !== 0
+                ? label.start
+                : null;
+        }),
+    );
+    return new Set(found.filter((start): start is number => start !== null));
+}
+
 /** The errors in labels that depend on the types of the patch. */
 export async function checkTracks(
     context: CheckerContext,
@@ -68,7 +93,11 @@ export async function checkTracks(
     libPath: string,
 ): Promise<TrackChecks> {
     const tracks = doc.validation.validTracks;
-    const facts = await readTracks(context, tracks, libPath);
+    const valueBindings = doc.validation.validValueBindings;
+    const [facts, voidValueBindings] = await Promise.all([
+        readTracks(context, tracks, libPath),
+        readVoidValueBindings(context, valueBindings),
+    ]);
     const kinds = new Map(
         tracks.map(({ name }, i) => [name.value, facts[i].kind]),
     );
@@ -116,5 +145,5 @@ export async function checkTracks(
             );
         }
     });
-    return { diagnostics, kinds };
+    return { diagnostics, kinds, voidValueBindings };
 }

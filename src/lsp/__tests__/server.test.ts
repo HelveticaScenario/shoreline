@@ -60,6 +60,13 @@ test('initialize names the server and what it can do', async () => {
             referencesProvider: true,
             renameProvider: { prepareProvider: true },
             selectionRangeProvider: true,
+            semanticTokensProvider: {
+                full: true,
+                legend: {
+                    tokenModifiers: ['declaration', 'readonly'],
+                    tokenTypes: ['variable'],
+                },
+            },
             signatureHelpProvider: {
                 retriggerCharacters: [')'],
                 triggerCharacters: ['(', ',', '<'],

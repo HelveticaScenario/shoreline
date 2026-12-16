@@ -71,5 +71,8 @@ export function patchEditorOptions({
         // them as line breaks and the editor does not, so with them in place
         // the two disagree about every line below.
         unusualLineTerminators: 'auto',
+        // Render LSP semantic tokens (used in `.sl2` to color `~name` as one
+        // constant variable token; `.sl` emits no semantic tokens).
+        'semanticHighlighting.enabled': true,
     };
 }

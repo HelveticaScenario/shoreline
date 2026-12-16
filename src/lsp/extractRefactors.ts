@@ -114,7 +114,12 @@ class Extractor {
         ) {
             return null;
         }
-        const name = unusedName('extracted', this.taken, '', 1);
+        const isTopLevelSl2 =
+            parsed.dialect === 'sl2' &&
+            place.kind === 'statement' &&
+            place.owner.type === 'Program';
+        const bare = unusedName('extracted', this.taken, '', 1);
+        const name = isTopLevelSl2 ? `~${bare}` : bare;
         return {
             isSame: (names) =>
                 canRunAt(place, node, this.uses, (one) => names.has(one)),
@@ -124,12 +129,24 @@ class Extractor {
             typed: paramsTypedAround(node),
             value: node,
             write: (types) => {
-                const type = types.expected ? `: ${types.expected}` : '';
                 const text = valueText(
                     parsed,
                     node,
                     paramTypeEdits(parsed.source, node, types.of),
                 );
+                if (isTopLevelSl2) {
+                    const expr = types.expected
+                        ? `${text} satisfies ${types.expected}`
+                        : text;
+                    return constantEdits(
+                        parsed,
+                        value,
+                        place,
+                        name,
+                        `${name}: ${expr}`,
+                    );
+                }
+                const type = types.expected ? `: ${types.expected}` : '';
                 return constantEdits(
                     parsed,
                     value,
@@ -148,8 +165,11 @@ class Extractor {
         if (!captures) {
             return null;
         }
-        const name = unusedName('extractedFn', this.taken, '', 1);
-        const { statement } = listedStatement(value);
+        const { list: statementList, statement } = listedStatement(value);
+        const isTopLevelSl2 =
+            parsed.dialect === 'sl2' && statementList.type === 'Program';
+        const bare = unusedName('extractedFn', this.taken, '', 1);
+        const name = isTopLevelSl2 ? `~${bare}` : bare;
         const uses = captures.params.map(({ use }) => use);
         return {
             kind: 'refactor.extract.function',
@@ -187,6 +207,7 @@ class Extractor {
                         params: params.join(', '),
                         returnType,
                         typeParameters: list(own.map(({ text }) => text)),
+                        valueBinding: isTopLevelSl2,
                     },
                 );
             },

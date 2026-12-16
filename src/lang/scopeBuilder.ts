@@ -9,6 +9,7 @@ import {
     type Program,
     type ShorelineNode,
     type TrackStatement,
+    type ValueBindingReference,
     type ValueBindingStatement,
     type VariableDeclaration,
 } from './ast';
@@ -115,7 +116,10 @@ export class ScopeBuilder {
     readonly parents = new Map<ShorelineNode, ShorelineNode>();
     /** What each identifier names. */
     readonly bindings = new Map<ShorelineNode, Binding>();
-    readonly references = new Map<Binding, Identifier[]>();
+    readonly references = new Map<
+        Binding,
+        (Identifier | ValueBindingReference)[]
+    >();
     /** The scope around each `switch`, which makes one of its own. */
     private readonly around = new Map<ShorelineNode, ScopeRecord>();
     private readonly meanings = new Map<Binding, Set<NameMeaning>>();
@@ -418,6 +422,7 @@ export class ScopeBuilder {
                 const binding = this.lookUpName(node, `~${node.name}`, meaning);
                 if (binding) {
                     this.bindings.set(node, binding);
+                    this.references.get(binding)?.push(node);
                 }
                 continue;
             }

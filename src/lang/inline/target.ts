@@ -1,9 +1,13 @@
 import {
     isIdentifier,
     isNode,
+    isValueBindingReference,
+    isValueBindingStatement,
     outerRange,
     type Identifier,
     type ShorelineNode,
+    type ValueBindingReference,
+    type ValueBindingStatement,
 } from '../ast';
 import { withoutComments } from '../edits/sourceText';
 import { isTypeNode } from '../nodeQueries';
@@ -15,7 +19,10 @@ import { walkAst } from '../walk';
 import type { InlineTarget } from './meaning';
 
 /** Whether `use` reads a value, as no type or export does. */
-function isValueRead(use: Identifier, scopes: ScopeIndex): boolean {
+function isValueRead(
+    use: Identifier | ValueBindingReference,
+    scopes: ScopeIndex,
+): boolean {
     const parent = scopes.parentOf(use);
     return (
         !!parent &&
@@ -26,18 +33,34 @@ function isValueRead(use: Identifier, scopes: ScopeIndex): boolean {
     );
 }
 
-/** The variable `ident` names, when it has one value, which is written here. */
+/** The variable or `.sl2` `~name:` binding `ident` names, when it has one value. */
 export function inlineTarget(
     { program, source: text }: ParseResult,
-    ident: Identifier,
+    ident: Identifier | ValueBindingReference | ValueBindingStatement,
 ): InlineTarget | null {
     const scopes = buildScopes(program);
-    const binding = scopes.resolve(ident);
+    const binding = isValueBindingStatement(ident)
+        ? (scopes.root.bindings.get(ident.label.raw) ?? null)
+        : scopes.resolve(ident);
     if (!binding) {
         return null;
     }
     const name = binding.node;
-    const declarator = scopes.parentOf(name);
+    const parent = scopes.parentOf(name);
+    if (isValueBindingStatement(parent)) {
+        const value = parent.body;
+        const uses = scopes.references(binding);
+        return uses.every(
+            (use) =>
+                isValueRead(use, scopes) &&
+                (isValueBindingReference(use)
+                    ? text.startsWith(`~${use.name}`, use.start)
+                    : text.startsWith(use.name, use.start)),
+        )
+            ? { declarator: parent, name, statement: parent, uses, value }
+            : null;
+    }
+    const declarator = parent;
     const statement = declarator && scopes.parentOf(declarator);
     if (
         declarator?.type !== 'VariableDeclarator' ||

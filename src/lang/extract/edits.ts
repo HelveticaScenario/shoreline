@@ -122,14 +122,25 @@ interface FunctionParts {
     returnType: string;
     /** What stands where its code was. */
     call: string;
+    /** Emit a `.sl2` top-level `~name: (...) => ...` binding instead of `function`. */
+    valueBinding?: boolean;
 }
 
 function functionAt(
     source: string,
     at: number,
-    { name, params, returnType, typeParameters }: FunctionParts,
+    { name, params, returnType, typeParameters, valueBinding }: FunctionParts,
     body: readonly string[],
 ): SourceEdit {
+    if (valueBinding) {
+        return declarationAt(source, at, ({ eol, indent, startsLine }) =>
+            [
+                `${name}: ${typeParameters}(${params})${returnType} => {`,
+                ...body.map((line) => (startsLine ? INDENT + line : line)),
+                '}',
+            ].join(startsLine ? eol + indent : ' '),
+        );
+    }
     return declarationAt(source, at, ({ eol, indent, startsLine }) =>
         [
             `function ${name}${typeParameters}(${params})${returnType} {`,
@@ -148,6 +159,18 @@ export function functionEdits(
     parts: FunctionParts,
 ): SourceEdit[] {
     const at = insertionOffset(parsed, statement);
+    if (parts.valueBinding) {
+        const { name, params, returnType, typeParameters } = parts;
+        return [
+            declarationAt(
+                parsed.source,
+                at,
+                () =>
+                    `${name}: ${typeParameters}(${params})${returnType} => (${text})`,
+            ),
+            replacement(parsed.source, value, parts.call),
+        ];
+    }
     return [
         functionAt(parsed.source, at, parts, [`return ${text};`]),
         replacement(parsed.source, value, parts.call),

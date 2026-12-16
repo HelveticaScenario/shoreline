@@ -2,6 +2,8 @@ import type {
     Identifier,
     Program,
     ShorelineNode,
+    ValueBindingReference,
+    ValueBindingStatement,
     VariableDeclaration,
     VariableDeclarator,
 } from '../ast';
@@ -27,15 +29,15 @@ import { nodesAround } from '../walk';
 import { givesCode, mayBeCopied, readsNameOrCode } from './copies';
 import { mutations } from './mutations';
 
-/** A variable whose value may take the place of its name. */
+/** A variable or `.sl2` `~name:` binding whose value may take the place of its name. */
 export interface InlineTarget {
     name: Identifier;
-    declarator: VariableDeclarator;
-    /** The `const`, `let` or `var` statement. */
-    statement: VariableDeclaration;
+    declarator: VariableDeclarator | ValueBindingStatement;
+    /** The `const`, `let`, `var`, or `~name:` statement. */
+    statement: VariableDeclaration | ValueBindingStatement;
     value: ShorelineNode;
     /** Every place that reads the variable, in order. */
-    uses: readonly Identifier[];
+    uses: readonly (Identifier | ValueBindingReference)[];
 }
 
 /** Parts of a loop that run once, before it. */
@@ -282,7 +284,9 @@ export function keepsMeaning(
         const { deferred, nested, optional, ownThis, until } = path;
         if (
             (deferred
-                ? statement.kind === 'var' || changes.later
+                ? (statement.type === 'VariableDeclaration' &&
+                      statement.kind === 'var') ||
+                  changes.later
                 : use.start < statement.start || changes.from <= until) ||
             (names.own && ownThis) ||
             (waits && deferred) ||

@@ -23,7 +23,11 @@ const CHECK_TIMEOUT_MS = 10_000;
 /** More than the times tsc may stop before it is paused. */
 const MAX_TRIES = 10;
 
-const NO_TRACKS: TrackChecks = { diagnostics: [], kinds: new Map() };
+const NO_TRACKS: TrackChecks = {
+    diagnostics: [],
+    kinds: new Map(),
+    voidValueBindings: new Set(),
+};
 
 interface TypeChecks {
     tsc: readonly Diagnostic[];
@@ -51,9 +55,12 @@ async function checkTypes(
 ): Promise<TypeChecks> {
     const { services, signal } = ctx;
     for (let tries = 1; ; tries++) {
+        const needsChecker =
+            doc.validation.validTracks.length > 0 ||
+            doc.validation.validValueBindings.length > 0;
         const [tsc, tracks] = await Promise.allSettled([
             askTsc<{ items?: Diagnostic[] }>(ctx, doc, 'diagnostic'),
-            doc.validation.validTracks.length === 0
+            !needsChecker
                 ? NO_TRACKS
                 : services.checker.withChecker(
                       doc,
@@ -156,7 +163,12 @@ export async function handleDiagnostic(
         ...tracks.diagnostics,
     ];
     const typeErrors = readOrNull('type errors', () =>
-        new TscDiagnosticReader(doc, own, tracks.kinds).read(tsc),
+        new TscDiagnosticReader(
+            doc,
+            own,
+            tracks.kinds,
+            tracks.voidValueBindings,
+        ).read(tsc),
     );
     const isWhole = !failed && controlErrors !== null && typeErrors !== null;
     return {

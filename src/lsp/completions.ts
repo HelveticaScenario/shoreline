@@ -8,14 +8,20 @@ import {
     type ServerCapabilities,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
+import { SymbolFlags } from 'typescript-7/async';
 import {
     bindingReadAt,
+    isTrackStatement,
+    isValueBindingStatement,
     listedStatements,
+    nodesAround,
     nodesAt,
     stringAt,
+    valueBindingVarName,
     type AnalyzedBinding,
 } from '@shoreline/lang';
 import { assetCompletions } from './assetCompletions';
+import { HINT_TIMEOUT_MS } from './checker';
 import {
     toPatchRange,
     toVirtualPosition,
@@ -27,6 +33,7 @@ import { groupCompletions } from './groupCompletions';
 import { midiStringCompletions, midiValueCompletions } from './midiCompletions';
 import { moduleLabels } from './moduleItems';
 import type { RequestContext, ServerServices } from './serverServices';
+import { withoutGeneratedNames } from './tscMessages';
 import { askTsc } from './tscQuery';
 
 /** Typed before a MIDI device, and before much else that has no completions. */
@@ -52,11 +59,20 @@ export const COMPLETION_CAPABILITIES: ServerCapabilities = {
 interface DirectCompletions {
     items: CompletionItem[];
     only: boolean;
+    /** Whether `items` are `.sl2` `~name` value bindings awaiting type details. */
+    valueBindings?: boolean;
 }
 
 const NONE: DirectCompletions = { items: [], only: false };
 
 const TILDE_PREFIX_RE = /~([\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*)?$/u;
+
+const EXPRESSION_CONTAINERS = new Set([
+    'ArrayExpression',
+    'BlockExpression',
+    'CallExpression',
+    'ObjectExpression',
+]);
 
 function valueBindingCompletions(
     doc: OpenDocumentState,
@@ -71,22 +87,40 @@ function valueBindingCompletions(
     if (!match) {
         return null;
     }
-    // At column 0 a user is declaring a new `~name:`, not referencing an existing one.
     const tildeStart = lineStart + match.index;
-    if (doc.text.slice(lineStart, tildeStart).trim() === '') {
+    const enclosing = nodesAround(
+        doc.parsed.program,
+        { end: tildeStart, start: tildeStart },
+        { touching: true },
+    );
+    const inBody = enclosing.some(({ node }) =>
+        isTrackStatement(node) || isValueBindingStatement(node)
+            ? node.label.end < tildeStart
+            : EXPRESSION_CONTAINERS.has(node.type),
+    );
+    // At column 0 of a top-level statement a user is declaring `~name:`, not
+    // referencing an existing binding. Inside blocks/calls/bodies, complete.
+    if (tildeStart === lineStart && !inBody) {
         return null;
     }
+    const selfBinding = enclosing.find(
+        ({ node }) =>
+            isValueBindingStatement(node) && node.label.end < tildeStart,
+    )?.node;
     const range = {
         end: doc.lines.positionAt(offset),
         start: doc.lines.positionAt(tildeStart),
     };
     return {
-        items: doc.validation.validValueBindings.map((binding) => ({
-            kind: CompletionItemKind.Constant,
-            label: binding.label.raw,
-            textEdit: { newText: binding.label.raw, range },
-        })),
+        items: doc.validation.validValueBindings
+            .filter((binding) => binding !== selfBinding)
+            .map((binding) => ({
+                kind: CompletionItemKind.Constant,
+                label: binding.label.raw,
+                textEdit: { newText: binding.label.raw, range },
+            })),
         only: true,
+        valueBindings: true,
     };
 }
 
@@ -275,6 +309,66 @@ async function withBindingDetails(
     });
 }
 
+async function withValueBindingDetails(
+    { services, signal }: RequestContext,
+    doc: OpenDocumentState,
+    items: CompletionItem[],
+): Promise<CompletionItem[]> {
+    if (items.length === 0) {
+        return items;
+    }
+    const types = await services.checker
+        .withChecker(
+            doc,
+            { signal, timeoutMs: HINT_TIMEOUT_MS },
+            async ({ api, checker, sourceFile }) => {
+                const resolved: Promise<[string, string | null]>[] = [];
+                {
+                    using _batch = api.batchContext();
+                    for (const { label } of items) {
+                        const varName = valueBindingVarName(label.slice(1));
+                        resolved.push(
+                            (async (): Promise<[string, string | null]> => {
+                                const symbol = await checker.resolveName(
+                                    varName,
+                                    SymbolFlags.Value,
+                                    {
+                                        document: sourceFile.fileName,
+                                        position: sourceFile.end,
+                                    },
+                                );
+                                if (!symbol) {
+                                    return [label, null];
+                                }
+                                const type =
+                                    await checker.getTypeOfSymbol(symbol);
+                                const text = await checker.typeToString(type);
+                                return [
+                                    label,
+                                    withoutGeneratedNames(text, doc),
+                                ];
+                            })(),
+                        );
+                    }
+                }
+                const map = new Map<string, string>();
+                for (const [label, text] of await Promise.all(resolved)) {
+                    if (text !== null) {
+                        map.set(label, text);
+                    }
+                }
+                return map;
+            },
+        )
+        .catch(() => new Map<string, string>());
+    return items.map((item) => {
+        const type = types.get(item.label);
+        return type === undefined
+            ? item
+            : { ...item, detail: `${item.label}: ${type}` };
+    });
+}
+
 export async function handleCompletion(
     ctx: RequestContext,
     params: CompletionParams,
@@ -283,11 +377,17 @@ export async function handleCompletion(
     if (!doc) {
         return { isIncomplete: false, items: [] };
     }
-    const { items, only } = directCompletions(
+    const { items, only, valueBindings } = directCompletions(
         ctx.services,
         doc,
         doc.lines.offsetAt(params.position.line, params.position.character),
     );
+    if (valueBindings) {
+        return {
+            isIncomplete: false,
+            items: await withValueBindingDetails(ctx, doc, items),
+        };
+    }
     if (only || params.context?.triggerCharacter === DEVICE_TRIGGER) {
         return { isIncomplete: false, items };
     }
