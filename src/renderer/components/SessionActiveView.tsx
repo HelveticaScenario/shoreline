@@ -88,7 +88,9 @@ export function SessionActiveView({
                                         type="button"
                                         className="session-admit-btn"
                                         onClick={() =>
-                                            void onApproveJoin(req.id)
+                                            void onApproveJoin(req.id).catch(
+                                                () => {},
+                                            )
                                         }
                                     >
                                         <UserCheck size={12} />
@@ -99,7 +101,11 @@ export function SessionActiveView({
                                         className="session-decline-btn"
                                         title="Decline join request"
                                         aria-label={`Decline ${req.name}`}
-                                        onClick={() => void onDenyJoin(req.id)}
+                                        onClick={() =>
+                                            void onDenyJoin(req.id).catch(
+                                                () => {},
+                                            )
+                                        }
                                     >
                                         <X size={12} />
                                     </button>
@@ -133,7 +139,6 @@ export function SessionActiveView({
                         onBlur={(e) => onCommitName(e.target.value)}
                         onKeyDown={(e) => {
                             if (e.key === 'Enter') {
-                                onCommitName(displayName);
                                 e.currentTarget.blur();
                             }
                         }}

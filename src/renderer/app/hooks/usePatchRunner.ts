@@ -252,7 +252,7 @@ export function usePatchRunner({
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
-            uri: model?.uri.toString(),
+            uri: model?.uri.toString() ?? bufferId ?? undefined,
             version: model?.getVersionId(),
         });
         if (result.cancelled) {

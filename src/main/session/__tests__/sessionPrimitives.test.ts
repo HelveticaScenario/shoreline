@@ -499,4 +499,59 @@ describe('HostAssetStore & GuestAssetCache', () => {
             fsp.stat(guestCache.sessionWorkspaceDir),
         ).rejects.toThrow();
     });
+
+    it('extracts and fetches assets inside .sl2 block expressions', async () => {
+        const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-sl2-asset-'));
+        cleanups.push(tmp);
+        const ws = path.join(tmp, 'host-ws');
+        const cache = path.join(tmp, 'guest-cache');
+        await fsp.mkdir(path.join(ws, 'wavs'), { recursive: true });
+        const wavBytes = Buffer.from('sl2-kick-wav-bytes');
+        await fsp.writeFile(path.join(ws, 'wavs/kick.wav'), wavBytes);
+
+        const hostStore = new HostAssetStore(ws);
+        const manifest = await hostStore.rebuildManifest([
+            {
+                children: [
+                    {
+                        fileType: 'wav',
+                        name: 'kick.wav',
+                        path: 'wavs/kick.wav',
+                        type: 'file',
+                    },
+                ],
+                name: 'wavs',
+                path: 'wavs',
+                type: 'directory',
+            },
+        ]);
+        const guestCache = new GuestAssetCache(cache, 'sess-sl2');
+        guestCache.updateManifest(manifest);
+
+        let fetches = 0;
+        const streamBlob: StreamBlobToWriter = async (writer) => {
+            fetches++;
+            for await (const chunk of hostStore.readChunks(
+                writer.expectedSha256,
+            )) {
+                await writer.writeChunk(chunk.offset, chunk.data);
+            }
+        };
+
+        const sl2Source = [
+            "lead: $saw('c2')",
+            "kick: { const s = $sampler('wavs/kick.wav'); s }.track({ gain: 4 })",
+        ].join('\n');
+        await guestCache.ensureAssetsReferencedInSource(
+            sl2Source,
+            streamBlob,
+            'song.sl2',
+        );
+        expect(fetches).toBe(1);
+        const mirrored = path.join(
+            guestCache.sessionWorkspaceDir,
+            'wavs/kick.wav',
+        );
+        expect(Buffer.compare(await fsp.readFile(mirrored), wavBytes)).toBe(0);
+    });
 });

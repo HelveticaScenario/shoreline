@@ -292,11 +292,12 @@ export class GuestAssetCache {
     async ensureAssetsReferencedInSource(
         source: string,
         streamBlob: StreamBlobToWriter,
+        filePath?: string,
     ): Promise<void> {
         if (this.manifestByPath.size === 0) {
             return;
         }
-        const literals = extractStringLiterals(source);
+        const literals = extractStringLiterals(source, filePath);
         const neededMap = new Map<string, AssetManifestEntry>();
         if (literals.length > 0) {
             for (const lit of literals) {

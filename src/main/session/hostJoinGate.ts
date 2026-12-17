@@ -87,7 +87,8 @@ export class HostJoinGate {
         if (
             entry.channels.socket.destroyed ||
             !entry.channels.socket.writable ||
-            entry.channels.controlChannel.closed
+            entry.channels.controlChannel.closed ||
+            entry.channels.rpc.closed
         ) {
             this.emitState();
             return null;

@@ -12,6 +12,8 @@ const PROTOCOL_RPC = 'shoreline/rpc';
 
 /** Maximum binary payload size for a single Yjs sync/update message (8 MiB). */
 const MAX_YJS_MESSAGE_BYTES = 8 * 1024 * 1024;
+/** Maximum UTF-8 byte size for a single JSON RPC request/response (8 MiB, covers 4 MiB files + JSON escaping). */
+const MAX_RPC_MESSAGE_BYTES = 8 * 1024 * 1024;
 /** Maximum binary chunk size for a single asset chunk message (256 KiB). */
 const MAX_ASSET_CHUNK_BYTES = 256 * 1024;
 const MAX_FILE_PATH_BYTES = 4096;
@@ -113,20 +115,45 @@ const boundedControlStringEncoding: Encoder<string> = {
     },
 };
 
+let lastRpcValue: unknown = undefined;
+let lastRpcBuf: Buffer | null = null;
+
+function serializeBoundedRpcJson(value: unknown): Buffer {
+    const normalized = value ?? null;
+    if (lastRpcBuf !== null && Object.is(lastRpcValue, normalized)) {
+        const cached = lastRpcBuf;
+        lastRpcBuf = null;
+        lastRpcValue = undefined;
+        return cached;
+    }
+    const buf = Buffer.from(JSON.stringify(normalized), 'utf8');
+    if (buf.byteLength > MAX_RPC_MESSAGE_BYTES) {
+        throw new Error('RPC payload exceeds size limit');
+    }
+    return buf;
+}
+
 const boundedJsonEncoding: Encoder = {
     decode(state): unknown {
         const raw = decodeBoundedString(
             state,
-            MAX_CONTROL_MESSAGE_BYTES,
+            MAX_RPC_MESSAGE_BYTES,
             'RPC payload',
         );
         return JSON.parse(raw);
     },
     encode(state, value): void {
-        c.string.encode(state, JSON.stringify(value ?? null));
+        c.buffer.encode(state, serializeBoundedRpcJson(value));
     },
     preencode(state, value): void {
-        c.string.preencode(state, JSON.stringify(value ?? null));
+        const normalized = value ?? null;
+        const buf = Buffer.from(JSON.stringify(normalized), 'utf8');
+        if (buf.byteLength > MAX_RPC_MESSAGE_BYTES) {
+            throw new Error('RPC payload exceeds size limit');
+        }
+        lastRpcValue = normalized;
+        lastRpcBuf = buf;
+        c.buffer.preencode(state, buf);
     },
 };
 
@@ -153,11 +180,12 @@ export interface SessionChannels {
 }
 
 /**
- * Attach Shoreline's three `protomux` channels (`shoreline/yjs`, `shoreline/assets`,
- * `shoreline/control`) onto a Hyperswarm secret-stream (or any message-framed Duplex).
+ * Attach Shoreline's four `protomux` channels (`shoreline/yjs`, `shoreline/assets`,
+ * `shoreline/control`, and `shoreline/rpc`) onto a Hyperswarm secret-stream (or
+ * any message-framed Duplex).
  *
- * Opens `yjs` and `assets` before `control` so binary frames always arrive on an
- * opened channel in exact stream order ahead of control replies (such as `rpcRes`).
+ * Opens `yjs` and `assets` before `control` and `rpc` so binary frames always
+ * arrive on an opened channel in exact stream order ahead of RPC replies.
  */
 export function attachSessionChannels(
     socket: Duplex,

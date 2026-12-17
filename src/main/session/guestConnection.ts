@@ -84,7 +84,7 @@ export class GuestConnection {
         });
 
         swarm.join(topic, { client: true, server: false });
-        void swarm.flush();
+        void swarm.flush().catch(() => {});
 
         await connectedPromise;
     }

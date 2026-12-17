@@ -157,9 +157,11 @@ export function SessionControls({
 
     const handleCancelConnect = () => {
         setError(null);
-        void onLeave().finally(() => {
-            setBusy(false);
-        });
+        void onLeave()
+            .catch(() => {})
+            .finally(() => {
+                setBusy(false);
+            });
     };
 
     const handleLeave = async () => {
@@ -167,9 +169,11 @@ export function SessionControls({
             return;
         }
         setLeaving(true);
-        await onLeave().finally(() => {
-            setLeaving(false);
-        });
+        await onLeave()
+            .catch(() => {})
+            .finally(() => {
+                setLeaving(false);
+            });
     };
 
     const commitLiveName = (raw: string) => {
@@ -181,7 +185,7 @@ export function SessionControls({
         }
         lastCommittedNameRef.current = next;
         if (snapshot.status === 'connected') {
-            void onUpdateName(next);
+            void onUpdateName(next).catch(() => {});
         }
     };
 

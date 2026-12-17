@@ -175,8 +175,8 @@ export class GuestTransport {
         );
     }
 
-    dispose(): void {
-        const channels = this.getChannels();
+    dispose(activeChannels?: SessionChannels | null): void {
+        const channels = activeChannels ?? this.getChannels();
         channels?.rpc.destroy(new Error('Session closed'));
 
         for (const [reqId, dl] of this.pendingAssets) {

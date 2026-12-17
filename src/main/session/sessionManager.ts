@@ -373,9 +373,12 @@ export class SessionManager {
         );
     }
 
-    async ensureAssetsForSource(source: string): Promise<void> {
+    async ensureAssetsForSource(
+        source: string,
+        filePath?: string,
+    ): Promise<void> {
         if (this.active instanceof GuestSession) {
-            await this.active.ensureAssetsForSource(source);
+            await this.active.ensureAssetsForSource(source, filePath);
         }
     }
 

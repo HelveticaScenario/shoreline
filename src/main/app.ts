@@ -1303,7 +1303,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                     sessionManager.isConnected() &&
                     sessionManager.getRole() === 'guest'
                 ) {
-                    await sessionManager.ensureAssetsForSource(source);
+                    await sessionManager.ensureAssetsForSource(source, uri);
                     if (signal.aborted) {
                         throw new Error('Cancelled');
                     }

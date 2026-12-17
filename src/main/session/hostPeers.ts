@@ -282,6 +282,9 @@ export class HostPeerRegistry {
                     }
                 },
                 onControl: (msg) => {
+                    if (this.callbacks.isDisposed()) {
+                        return;
+                    }
                     if (
                         msg.type === 'hello' &&
                         peerId === null &&
@@ -310,7 +313,7 @@ export class HostPeerRegistry {
                     }
                 },
                 onYjs: (msg) => {
-                    if (!peerId) {
+                    if (!peerId || this.callbacks.isDisposed()) {
                         return;
                     }
                     let normalized: string;
@@ -358,6 +361,7 @@ export class HostPeerRegistry {
                 ac.abort();
             }
             guest.activeAssetStreams.clear();
+            guest.channels.rpc.destroy(new Error('Host ended the session'));
             guest.channels.sendControl({ type: 'hostLeaving' });
             if (!guest.channels.socket.destroyed) {
                 guest.channels.socket.end();

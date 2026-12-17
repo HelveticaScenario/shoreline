@@ -86,7 +86,7 @@ export class GuestSession implements GuestMessageContext {
             },
         });
         this.transport = new GuestTransport(() =>
-            this.disposed ? null : this.connection.channels,
+            this.isConnected() ? this.connection.channels : null,
         );
         this.files = new GuestFileClient(
             this.docs,
@@ -193,7 +193,7 @@ export class GuestSession implements GuestMessageContext {
 
     private async runDispose(): Promise<void> {
         this.clockSync.dispose();
-        this.transport.dispose();
+        this.transport.dispose(this.connection.channels);
         this.files.clearPendingOpens();
         await this.connection.dispose();
         this.docs.dispose();
@@ -332,12 +332,17 @@ export class GuestSession implements GuestMessageContext {
         ) as Promise<SessionPlaybackCommand>;
     }
 
-    async ensureAssetsForSource(source: string): Promise<void> {
+    async ensureAssetsForSource(
+        source: string,
+        filePath?: string,
+    ): Promise<void> {
         if (!this.manifestReady) {
             await this.waitForManifestReady();
         }
-        await this.assetCache.ensureAssetsReferencedInSource(source, (writer) =>
-            this.transport.streamAssetFromHost(writer),
+        await this.assetCache.ensureAssetsReferencedInSource(
+            source,
+            (writer) => this.transport.streamAssetFromHost(writer),
+            filePath,
         );
     }
 

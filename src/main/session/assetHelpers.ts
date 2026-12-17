@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { parseShoreline, stringLiteral, walkAst } from '@shoreline/lang';
+import {
+    dialectForPath,
+    parseShoreline,
+    stringLiteral,
+    walkAst,
+} from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { AssetManifestEntry } from '../../shared/sessionTypes';
 
@@ -66,10 +71,15 @@ export function collectAssetFiles(
  * Extract string literal candidates from Shoreline source using `@shoreline/lang`.
  * Falls back to raw substring matching only if parsing fails catastrophically.
  */
-export function extractStringLiterals(source: string): string[] {
+export function extractStringLiterals(
+    source: string,
+    filePath?: string,
+): string[] {
     const literals: string[] = [];
     try {
-        const parsed = parseShoreline(source);
+        const parsed = parseShoreline(source, {
+            dialect: dialectForPath(filePath),
+        });
         walkAst(parsed.program, (node) => {
             const str = stringLiteral(node);
             if (str !== null && str.length > 0) {
