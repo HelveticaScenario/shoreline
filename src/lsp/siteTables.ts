@@ -8,6 +8,10 @@ import {
 import { signalParamsOf } from '../main/dsl/signalParams';
 import type { AssetKind } from '../shared/assetFiles';
 import { GLOBAL_ASSET_ARGUMENTS } from '../shared/dsl/assetArguments';
+import {
+    ASSET_PARAM_KINDS,
+    isAssetParamTypeName,
+} from '../shared/dsl/assetParamTypes';
 import { dslModules } from '../shared/dsl/dslModuleDocs';
 import {
     PATTERN_TYPES,
@@ -93,13 +97,9 @@ function buildSignalSiteTables(
         };
         const assets: Record<number, AssetKind> = {};
         (schema.positionalArgs ?? []).forEach(({ name }, index) => {
-            const param = processed.params.find((p) => p.name === name);
-            if (param?.def === 'Wav') {
-                assets[index] = 'wav';
-            } else if (param?.def === 'Dx7Voice') {
-                assets[index] = 'syx';
-            } else if (param?.def === 'Drawing') {
-                assets[index] = 'drawing';
+            const def = processed.params.find((p) => p.name === name)?.def;
+            if (isAssetParamTypeName(def)) {
+                assets[index] = ASSET_PARAM_KINDS[def];
             }
         });
         if (Object.keys(assets).length > 0) {

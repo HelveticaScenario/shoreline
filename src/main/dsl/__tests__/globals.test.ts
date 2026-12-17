@@ -123,7 +123,7 @@ describe('built-in modules', () => {
 describe('$phase helpers', () => {
     function execWithWavs(source: string) {
         return runPatch(source, {
-            loadWav,
+            loaders: { wav: loadWav },
         });
     }
 

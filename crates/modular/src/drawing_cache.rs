@@ -11,7 +11,8 @@ use modular_core::drawing::DrawingTable;
 use napi::Result;
 use napi_derive::napi;
 
-use crate::{BUILTIN_PREFIX, mtime_to_epoch_millis};
+use crate::asset_files::BUILTIN_PREFIX;
+use crate::mtime_to_epoch_millis;
 
 /// The largest SVG file a drawing is traced from. Its text and parsed tree
 /// are held only while it is traced; the cache keeps the traced table.

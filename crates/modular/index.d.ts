@@ -101,8 +101,8 @@ export declare class Synthesizer {
    * (`/...`) or bundled (`builtin/...`) path.
    */
   loadSyx(path: string): Array<SyxVoiceInfo>
-  /** Set the workspace root directory that WAV files and drawings load from. */
-  setWavWorkspace(workspacePath: string): void
+  /** Set the workspace folder that `/...` asset paths name. */
+  setAssetWorkspace(workspacePath: string): void
   /**
    * Set the folder holding the assets bundled with the app, which
    * `builtin/...` paths name.

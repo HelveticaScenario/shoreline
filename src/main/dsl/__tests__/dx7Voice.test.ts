@@ -28,7 +28,7 @@ function loadSyx(path: string) {
 
 function voiceOf(source: string) {
     const { patch } = runPatch(source, {
-        loadSyx,
+        loaders: { syx: loadSyx },
     });
     const sixOp = patch.modules.find((m) => m.moduleType === '$mi.sixOp');
     return { patch, voice: sixOp?.params.voice };

@@ -130,15 +130,17 @@ describe('script execution environment', () => {
         };
         expect(() =>
             runPatch("$wavMeta('/wavs/kick.wav')", {
-                loadWav: (path: string) => {
-                    spinFor(10_000);
-                    return loadWav(path);
+                loaders: {
+                    wav: (path: string) => {
+                        spinFor(10_000);
+                        return loadWav(path);
+                    },
                 },
             }),
-        ).toThrow(/loading WAV files — loaded files stay cached/);
+        ).toThrow(/loading files — loaded files stay cached/);
     }, 15_000);
 
-    test('a timeout spent mostly loading drawings blames SVG loading, not a loop', () => {
+    test('a timeout spent mostly loading drawings blames loading, not a loop', () => {
         const spinFor = (ms: number) => {
             const end = performance.now() + ms;
             while (performance.now() < end) {
@@ -147,15 +149,17 @@ describe('script execution environment', () => {
         };
         expect(() =>
             runPatch("$scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))", {
-                loadDrawing: (path: string) => {
-                    spinFor(10_000);
-                    return { mtime: 0, path };
+                loaders: {
+                    drawing: (path) => {
+                        spinFor(10_000);
+                        return { mtime: 0, path };
+                    },
                 },
             }),
-        ).toThrow(/loading SVG drawings — loaded files stay cached/);
+        ).toThrow(/loading files — loaded files stay cached/);
     }, 15_000);
 
-    test('$svg forwards its blend flag to loadDrawing', () => {
+    test('$svg forwards its blend flag to the drawing loader', () => {
         const calls: Array<{ path: string; blend: boolean | undefined }> = [];
         runPatch(
             [
@@ -163,9 +167,11 @@ describe('script execution environment', () => {
                 "$svg('/drawings/b.svg', $ramp('20hz'), { blend: true })",
             ].join('\n'),
             {
-                loadDrawing: (path: string, blend?: boolean) => {
-                    calls.push({ blend, path });
-                    return { mtime: 0, path };
+                loaders: {
+                    drawing: (path, blend) => {
+                        calls.push({ blend, path });
+                        return { mtime: 0, path };
+                    },
                 },
             },
         );

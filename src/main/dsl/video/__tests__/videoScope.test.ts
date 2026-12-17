@@ -235,11 +235,13 @@ describe('$scopeXY', () => {
         const { patch, video } = exec(
             `$scopeXY($svg('/wide.svg', $ramp('20hz')))`,
             {
-                loadDrawing: (path) => ({
-                    aspect: wideAspect,
-                    mtime: 1,
-                    path,
-                }),
+                loaders: {
+                    drawing: (path) => ({
+                        aspect: wideAspect,
+                        mtime: 1,
+                        path,
+                    }),
+                },
             },
         );
         expect(video!.scopes[0].fit).toBe('cover');
@@ -260,11 +262,13 @@ describe('$scopeXY', () => {
         const { video } = exec(
             `$scopeXY($svg('/tall.svg', $ramp('20hz')).mul(0.8), { fit: 'contain' })`,
             {
-                loadDrawing: (path) => ({
-                    aspect: tallAspect,
-                    mtime: 1,
-                    path,
-                }),
+                loaders: {
+                    drawing: (path) => ({
+                        aspect: tallAspect,
+                        mtime: 1,
+                        path,
+                    }),
+                },
             },
         );
         expect(video!.scopes[0].fit).toBe('contain');
@@ -283,14 +287,14 @@ describe('$scopeXY', () => {
         const modulated = exec(
             `const draw = $svg('/wide.svg', $ramp('20hz'))
              $scopeXY($stereo($sine('c4').lpf(draw.left().range('c3', 'c6')), $sine('g4')))`,
-            { loadDrawing },
+            { loaders: { drawing: loadDrawing } },
         );
         expect(modulated.video!.scopes[0].fit).toBe('stretch');
         expect(modulated.video!.scopes[0].yRange).toEqual([-5, 5]);
 
         const mixed = exec(
             `$scopeXY([$svg('/wide.svg', $ramp('20hz')), $svg('/tall.svg', $ramp('20hz'))])`,
-            { loadDrawing },
+            { loaders: { drawing: loadDrawing } },
         );
         expect(mixed.video!.scopes[0].fit).toBe('cover');
         expect(mixed.video!.scopes[0].xRange).toEqual([-5, 5]);
@@ -300,14 +304,14 @@ describe('$scopeXY', () => {
         const fmMod = exec(
             `const draw = $svg('/wide.svg', $ramp('20hz'))
              $scopeXY($stereo($sine('c4', { fm: draw }), $sine('g4')))`,
-            { loadDrawing },
+            { loaders: { drawing: loadDrawing } },
         );
         expect(fmMod.video!.scopes[0].fit).toBe('stretch');
         expect(fmMod.video!.scopes[0].yRange).toEqual([-5, 5]);
 
         const mixedWithSine = exec(
             `$scopeXY($mix([$svg('/wide.svg', $ramp('20hz')), $stereo($sine('c4'), $sine('g4'))]))`,
-            { loadDrawing },
+            { loaders: { drawing: loadDrawing } },
         );
         expect(mixedWithSine.video!.scopes[0].fit).toBe('stretch');
         expect(mixedWithSine.video!.scopes[0].yRange).toEqual([-5, 5]);
@@ -315,7 +319,7 @@ describe('$scopeXY', () => {
         // Multi-lane polyphonic chain preserves per-lane bounds.
         const polyMixed = exec(
             `$scopeXY($c($svg('/wide.svg', $ramp('20hz')), $svg('/tall.svg', $ramp('20hz'))).mul(0.8))`,
-            { loadDrawing },
+            { loaders: { drawing: loadDrawing } },
         );
         expect(polyMixed.video!.scopes[0].fit).toBe('cover');
         expect(polyMixed.video!.scopes[0].xRange).toEqual([-5, 5]);

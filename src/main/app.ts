@@ -1138,16 +1138,16 @@ function submitPatchUpdate(
 
 // DSL execution in main process with direct N-API access
 /** Wraps an engine load so it resolves paths against the current workspace. */
-function inWavWorkspace<Args extends unknown[], T>(
+function inAssetWorkspace<Args extends unknown[], T>(
     load: (path: string, ...args: Args) => T,
 ): (path: string, ...args: Args) => T {
     return (relative, ...args) => {
-        if (currentWorkspaceRoot) synth.setWavWorkspace(currentWorkspaceRoot);
+        if (currentWorkspaceRoot) synth.setAssetWorkspace(currentWorkspaceRoot);
         return load(relative, ...args);
     };
 }
 
-const loadSyx = inWavWorkspace((syxPath) => synth.loadSyx(syxPath));
+const loadSyx = inAssetWorkspace((syxPath) => synth.loadSyx(syxPath));
 
 const syxVoiceNames = createSyxVoiceNames(
     (workspacePath) =>
@@ -1181,14 +1181,16 @@ function runPatch(
             mediaFileExists(currentWorkspaceRoot, relative),
         sampleRate: synth.sampleRate(),
         workspaceRoot: currentWorkspaceRoot,
-        loadMediaAudio: inWavWorkspace((mediaPath) =>
-            synth.loadMediaAudio(mediaPath),
-        ),
-        loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
-        loadDrawing: inWavWorkspace((drawingPath, blend?: boolean) =>
-            synth.loadDrawing(drawingPath, blend),
-        ),
-        loadSyx,
+        loaders: {
+            drawing: inAssetWorkspace((drawingPath, blend?: boolean) =>
+                synth.loadDrawing(drawingPath, blend),
+            ),
+            mediaAudio: inAssetWorkspace((mediaPath) =>
+                synth.loadMediaAudio(mediaPath),
+            ),
+            wav: inAssetWorkspace((wavPath) => synth.loadWav(wavPath)),
+            syx: loadSyx,
+        },
     });
     const { patch } = run;
     patch.moduleIdRemaps = [];

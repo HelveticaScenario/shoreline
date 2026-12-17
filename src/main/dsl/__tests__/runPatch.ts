@@ -6,11 +6,12 @@ import {
     type DSLExecutionResult,
     executePatchScript,
 } from '../executor';
+import type { AssetLoaders } from '../assetParams';
 import { ARGUMENT_SPANS_KEY } from '../factories';
 import { patchRefusal } from '../patchRefusal';
 
 /** A WAV file of two channels when its name says stereo, else of one. */
-export const loadWav: NonNullable<DSLExecutionOptions['loadWav']> = (path) => ({
+export const loadWav: AssetLoaders['wav'] = (path) => ({
     bitDepth: 16,
     channels: path.includes('stereo') ? 2 : 1,
     cuePoints: [],
