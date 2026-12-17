@@ -19,6 +19,8 @@ interface SessionControlsProps {
     snapshot: SessionSnapshot;
     diverged: boolean;
     hasWorkspace: boolean;
+    activeBufferId?: string | null;
+    activeCode?: string;
     onHost: (options: HostSessionOptions) => Promise<SessionSnapshot>;
     onJoin: (options: JoinSessionOptions) => Promise<SessionSnapshot | null>;
     onLeave: () => Promise<void>;
@@ -44,6 +46,8 @@ export function SessionControls({
     snapshot,
     diverged,
     hasWorkspace,
+    activeBufferId,
+    activeCode,
     onHost,
     onJoin,
     onLeave,
@@ -204,6 +208,8 @@ export function SessionControls({
                 <SessionActiveView
                     snapshot={snapshot}
                     diverged={diverged}
+                    activeBufferId={activeBufferId}
+                    activeCode={activeCode}
                     displayName={displayName}
                     copied={copied}
                     leaving={leaving}

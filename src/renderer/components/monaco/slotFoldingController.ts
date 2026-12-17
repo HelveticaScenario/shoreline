@@ -2,11 +2,18 @@ import {
     isTrackSlotKind,
     LineIndex,
     type PatchDocumentTree,
+    type PatchSlotKind,
 } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
     SessionPeer,
 } from '../../../shared/sessionTypes';
+
+export interface TrackSlotSummary {
+    id: string;
+    name: string;
+    kind: PatchSlotKind;
+}
 
 export interface SlotOwnerBadge {
     slotId: string;
@@ -16,6 +23,40 @@ export interface SlotOwnerBadge {
     endColumn: number;
     ownerName: string;
     isSelf: boolean;
+}
+
+/**
+ * Lists all top-level track/group/bus slots in source order.
+ */
+export function listTrackSlots(tree: PatchDocumentTree): TrackSlotSummary[] {
+    const out: TrackSlotSummary[] = [];
+    for (const slot of tree.slots) {
+        if (!isTrackSlotKind(slot.kind) || !slot.name) {
+            continue;
+        }
+        out.push({ id: slot.id, kind: slot.kind, name: slot.name });
+    }
+    return out;
+}
+
+/**
+ * Returns the top-level track/group/bus slot covering UTF-16 `offset`, or
+ * `null` if the cursor is outside any track slot (e.g. inside a `const` or
+ * blank line).
+ */
+export function findTrackSlotAtOffset(
+    tree: PatchDocumentTree,
+    offset: number,
+): TrackSlotSummary | null {
+    for (const slot of tree.slots) {
+        if (!isTrackSlotKind(slot.kind) || !slot.name) {
+            continue;
+        }
+        if (offset >= slot.span.start && offset <= slot.span.end) {
+            return { id: slot.id, kind: slot.kind, name: slot.name };
+        }
+    }
+    return null;
 }
 
 /**
@@ -66,18 +107,11 @@ export function detectAutoClaimSlot(
     if (!selfPeerId) {
         return null;
     }
-    for (const slot of tree.slots) {
-        if (!isTrackSlotKind(slot.kind)) {
-            continue;
-        }
-        if (offset >= slot.span.start && offset <= slot.span.end) {
-            if (claims?.[slot.id]) {
-                return null;
-            }
-            return slot.id;
-        }
+    const slot = findTrackSlotAtOffset(tree, offset);
+    if (!slot || claims?.[slot.id]) {
+        return null;
     }
-    return null;
+    return slot.id;
 }
 
 /**

@@ -561,6 +561,8 @@ function App() {
                             snapshot={session.snapshot}
                             diverged={session.diverged}
                             hasWorkspace={workspace.root !== null}
+                            activeBufferId={activeBufferId}
+                            activeCode={patchCode}
                             onHost={session.host}
                             onJoin={joinSession}
                             onLeave={session.leave}

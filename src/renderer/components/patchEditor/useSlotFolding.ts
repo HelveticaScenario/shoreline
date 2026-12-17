@@ -3,6 +3,7 @@ import type { editor } from 'monaco-editor';
 import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import electronAPI from '../../electronAPI';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import { registerCommand, unregisterCommand } from '../../keybindings/commands';
 import {
     getSessionBridgeState,
     isSessionApplyingRemote,
@@ -13,6 +14,7 @@ import {
     computeScopedFoldLines,
     computeSlotOwnerBadges,
     detectAutoClaimSlot,
+    findTrackSlotAtOffset,
 } from '../monaco/slotFoldingController';
 import './slotOwnerBadges.css';
 
@@ -41,6 +43,7 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     const claims = snapshot.claims;
     const peers = snapshot.peers;
     const selfId = snapshot.selfId;
+    const role = snapshot.role;
 
     // Track auto-folded lines per model so switching tabs never unfolds lines
     // from a different file, and manually unfolded tracks stay unfolded.
@@ -51,14 +54,118 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     const claimsRef = useRef(claims);
     const peersRef = useRef(peers);
     const selfIdRef = useRef(selfId);
+    const roleRef = useRef(role);
     const focusRef = useRef(focusOwnedSlots);
 
     useEffect(() => {
         claimsRef.current = claims;
         peersRef.current = peers;
         selfIdRef.current = selfId;
+        roleRef.current = role;
         focusRef.current = focusOwnedSlots;
-    }, [claims, peers, selfId, focusOwnedSlots]);
+    }, [claims, peers, selfId, role, focusOwnedSlots]);
+
+    useEffect(() => {
+        if (!editor || !connected) {
+            return;
+        }
+        const trackAtCursor = (): {
+            relPath: string;
+            slotId: string;
+        } | null => {
+            const model = editor.getModel();
+            const pos = editor.getPosition();
+            const relPath = model
+                ? modelUriToSessionBufferPath(model.uri)
+                : null;
+            if (!model || model.isDisposed() || !pos || !relPath) {
+                return null;
+            }
+            const tree = parseSl2Tree(model.getValue());
+            const slot = findTrackSlotAtOffset(tree, model.getOffsetAt(pos));
+            return slot ? { relPath, slotId: slot.id } : null;
+        };
+
+        registerCommand(
+            'shoreline.session.claimTrack',
+            async () => {
+                const hit = trackAtCursor();
+                if (!hit) {
+                    return;
+                }
+                const existing = claimsRef.current?.[hit.relPath]?.[hit.slotId];
+                const takeover =
+                    existing !== undefined &&
+                    existing.peerId !== selfIdRef.current &&
+                    roleRef.current === 'host';
+                await electronAPI.session
+                    .claimSlot(hit.relPath, hit.slotId, 'explicit', takeover)
+                    .catch(() => {});
+            },
+            {
+                category: 'Session',
+                contextMenu: { group: '4_session', order: 1 },
+                label: 'Claim Track at Cursor',
+            },
+        );
+        registerCommand(
+            'shoreline.session.releaseTrack',
+            async () => {
+                const hit = trackAtCursor();
+                if (!hit) {
+                    return;
+                }
+                const existing = claimsRef.current?.[hit.relPath]?.[hit.slotId];
+                if (
+                    existing &&
+                    (existing.peerId === selfIdRef.current ||
+                        roleRef.current === 'host')
+                ) {
+                    await electronAPI.session
+                        .releaseSlot(hit.relPath, hit.slotId)
+                        .catch(() => {});
+                }
+            },
+            {
+                category: 'Session',
+                contextMenu: { group: '4_session', order: 2 },
+                label: 'Release Track at Cursor',
+            },
+        );
+        registerCommand(
+            'shoreline.session.releaseAllTracks',
+            async () => {
+                const self = selfIdRef.current;
+                const allClaims = claimsRef.current;
+                if (!self || !allClaims) {
+                    return;
+                }
+                const releases: Promise<unknown>[] = [];
+                for (const [bufPath, bufClaims] of Object.entries(allClaims)) {
+                    for (const [slotId, record] of Object.entries(bufClaims)) {
+                        if (record.peerId === self) {
+                            releases.push(
+                                electronAPI.session
+                                    .releaseSlot(bufPath, slotId)
+                                    .catch(() => {}),
+                            );
+                        }
+                    }
+                }
+                await Promise.all(releases);
+            },
+            {
+                category: 'Session',
+                label: 'Release All My Tracks',
+            },
+        );
+
+        return () => {
+            unregisterCommand('shoreline.session.claimTrack');
+            unregisterCommand('shoreline.session.releaseTrack');
+            unregisterCommand('shoreline.session.releaseAllTracks');
+        };
+    }, [editor, connected]);
 
     useEffect(() => {
         if (!editor || !monaco || !connected) {

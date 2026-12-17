@@ -8,6 +8,8 @@ import {
     computeScopedFoldLines,
     computeSlotOwnerBadges,
     detectAutoClaimSlot,
+    findTrackSlotAtOffset,
+    listTrackSlots,
 } from '../slotFoldingController';
 
 const SAMPLE_PATCH = [
@@ -131,5 +133,34 @@ describe('slotFoldingController', () => {
                 slotId: 'track:lead',
             },
         ]);
+    });
+
+    it('lists track slots in source order and resolves the track at an offset', () => {
+        const tree = parseTree(SAMPLE_PATCH);
+
+        expect(listTrackSlots(tree)).toEqual([
+            { id: 'track:bass', kind: 'track', name: 'bass' },
+            { id: 'track:lead', kind: 'track', name: 'lead' },
+            { id: 'track:hat', kind: 'track', name: 'hat' },
+        ]);
+
+        // Inside `const root` -> null
+        expect(findTrackSlotAtOffset(tree, 6)).toBeNull();
+        // Inside `bass:` -> bass
+        expect(
+            findTrackSlotAtOffset(tree, SAMPLE_PATCH.indexOf('.lpf')),
+        ).toEqual({
+            id: 'track:bass',
+            kind: 'track',
+            name: 'bass',
+        });
+        // Inside `hat:` -> hat
+        expect(
+            findTrackSlotAtOffset(tree, SAMPLE_PATCH.indexOf('$noise')),
+        ).toEqual({
+            id: 'track:hat',
+            kind: 'track',
+            name: 'hat',
+        });
     });
 });
