@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { editor } from 'monaco-editor';
 import {
     controlKey,
@@ -8,6 +8,7 @@ import {
     type ControlName,
     type ResolvedControls,
 } from '@shoreline/lang';
+import { setValue } from '../../../shared/paramOps';
 import electronAPI from '../../electronAPI';
 import type { ChangePhase } from '../../inlinePanel/gestures';
 import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
@@ -17,11 +18,13 @@ import { followControls } from '../followControls';
 import type { RunningPatchUi } from '../patchUi';
 import { applySliderChange } from '../sliderChange';
 import {
+    clearLocalControlsDiverged,
     commitSessionControl,
     isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     runSessionUndoRedo,
+    sendSessionLiveControl,
 } from '../../session/sessionBridge';
 
 export type HistoryCommand = 'redo' | 'undo';
@@ -163,8 +166,85 @@ export function useControlActions({
         callStart: number;
         group: string[];
         label: string;
+        live: boolean;
         value: number;
     } | null>(null);
+    /** Captures an active momentary `$btn` press so tab switches release it cleanly. */
+    const sessionGateHold = useRef<{
+        bufferPath: string | null;
+        group: string[];
+        label: string;
+        moduleId: string;
+    } | null>(null);
+
+    const flushSessionSliderDrag = () => {
+        const active = sessionSliderDrag.current;
+        if (!active) {
+            return;
+        }
+        sessionSliderDrag.current = null;
+        void commitSessionControl({
+            bufferPath: active.bufferPath,
+            group: active.group,
+            kind: 'slider',
+            label: active.label,
+            value: active.value,
+        });
+        if (active.live) {
+            sendSessionLiveControl({
+                bufferPath: active.bufferPath,
+                group: active.group,
+                kind: 'slider',
+                label: active.label,
+                value: active.value,
+            });
+            clearLocalControlsDiverged();
+        }
+    };
+
+    const releaseHeldGate = () => {
+        const held = sessionGateHold.current;
+        if (!held) {
+            return;
+        }
+        sessionGateHold.current = null;
+        void electronAPI.synthesizer.setModuleParam(
+            held.moduleId,
+            '$signal',
+            setValue(0),
+        );
+        setButtonValue(held.moduleId, false);
+        if (held.bufferPath) {
+            sendSessionLiveControl({
+                bufferPath: held.bufferPath,
+                group: held.group,
+                kind: 'button',
+                label: held.label,
+                mode: 'gate',
+                pressed: false,
+            });
+        }
+    };
+
+    const onModelChanged = useEffectEvent(() => {
+        flushSessionSliderDrag();
+        releaseHeldGate();
+    });
+
+    // Flush any active session drag or held gate whenever the visible buffer changes
+    // (covers tabs that declare a control with the same label and reuse the component).
+    useEffect(() => {
+        if (
+            !editorInstance ||
+            typeof editorInstance.onDidChangeModel !== 'function'
+        ) {
+            return;
+        }
+        const sub = editorInstance.onDidChangeModel(() => {
+            onModelChanged();
+        });
+        return () => sub.dispose();
+    }, [editorInstance]);
 
     // The panel only shows the visible buffer's controls, so it writes to
     // the editor's model.
@@ -212,17 +292,10 @@ export function useControlActions({
         if (
             phase === 'commit' &&
             activeSessionDrag &&
-            activeSessionDrag.callStart === callStart &&
-            (!slider || bufferPath !== activeSessionDrag.bufferPath)
+            (bufferPath !== activeSessionDrag.bufferPath ||
+                (!slider && activeSessionDrag.callStart === callStart))
         ) {
-            sessionSliderDrag.current = null;
-            void commitSessionControl({
-                bufferPath: activeSessionDrag.bufferPath,
-                group: activeSessionDrag.group,
-                kind: 'slider',
-                label: activeSessionDrag.label,
-                value: activeSessionDrag.value,
-            });
+            flushSessionSliderDrag();
             endDrag();
             return;
         }
@@ -237,9 +310,10 @@ export function useControlActions({
                 bufferPath ? null : dragOf(slider),
                 electronAPI.synthesizer.setModuleParam,
             );
+            const isLive = slider.moduleId !== null;
             if (slider.moduleId !== null) {
                 setSliderValue(slider.moduleId, written);
-                if (bufferPath) {
+                if (bufferPath && phase === 'move') {
                     markLocalControlsDiverged();
                 }
             }
@@ -250,6 +324,7 @@ export function useControlActions({
                         callStart,
                         group: slider.group,
                         label: slider.label,
+                        live: isLive,
                         value: written,
                     };
                 } else {
@@ -261,6 +336,16 @@ export function useControlActions({
                         label: slider.label,
                         value: written,
                     });
+                    if (isLive) {
+                        sendSessionLiveControl({
+                            bufferPath,
+                            group: slider.group,
+                            kind: 'slider',
+                            label: slider.label,
+                            value: written,
+                        });
+                        clearLocalControlsDiverged();
+                    }
                 }
             }
         }
@@ -273,6 +358,9 @@ export function useControlActions({
     const changeButton = (callStart: number, pressed: boolean) => {
         const button = views.buttons.find((b) => b.callStart === callStart);
         if (!button) {
+            if (!pressed) {
+                releaseHeldGate();
+            }
             return;
         }
         if (pressed || button.mode === 'toggle') {
@@ -289,20 +377,40 @@ export function useControlActions({
             electronAPI.synthesizer.setModuleParam,
         );
         edit?.end();
+        const isLive = button.moduleId !== null;
         if (button.moduleId !== null) {
             setButtonValue(button.moduleId, pressed);
-            if (bufferPath && button.mode === 'toggle') {
-                markLocalControlsDiverged();
+            if (button.mode === 'gate') {
+                sessionGateHold.current = pressed
+                    ? {
+                          bufferPath,
+                          group: button.group,
+                          label: button.label,
+                          moduleId: button.moduleId,
+                      }
+                    : null;
             }
         }
-        if (bufferPath && button.mode === 'toggle') {
-            void commitSessionControl({
-                bufferPath,
-                group: button.group,
-                kind: 'button',
-                label: button.label,
-                pressed,
-            });
+        if (bufferPath) {
+            if (button.mode === 'toggle') {
+                void commitSessionControl({
+                    bufferPath,
+                    group: button.group,
+                    kind: 'button',
+                    label: button.label,
+                    pressed,
+                });
+            }
+            if (isLive) {
+                sendSessionLiveControl({
+                    bufferPath,
+                    group: button.group,
+                    kind: 'button',
+                    label: button.label,
+                    mode: button.mode,
+                    pressed,
+                });
+            }
         }
     };
 

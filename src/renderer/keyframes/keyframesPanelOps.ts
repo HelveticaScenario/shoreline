@@ -31,9 +31,11 @@ import {
     wraps,
 } from './keyframesModel';
 import {
+    clearLocalControlsDiverged,
     isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
+    sendSessionLiveControl,
 } from '../session/sessionBridge';
 import { keyframesWriter } from './keyframesCodeWriter';
 import type {
@@ -270,16 +272,14 @@ export function drawStroke(
                   position: e.position,
               }),
     );
-    const inSessionFile =
+    const sessionBuf =
         isInMultiplayerSession() &&
         ctx.setup?.model != null &&
-        !ctx.setup.model.isDisposed() &&
-        modelUriToSessionBufferPath(ctx.setup.model.uri) !== null;
+        !ctx.setup.model.isDisposed()
+            ? modelUriToSessionBufferPath(ctx.setup.model.uri)
+            : null;
     if (phase === 'commit') {
         panel.stroke = null;
-        if (inSessionFile) {
-            markLocalControlsDiverged();
-        }
         if (editable(ctx, panel)) {
             const op: KeyframesSourceOp = {
                 entries: entries.map((e) =>
@@ -308,8 +308,24 @@ export function drawStroke(
             );
         }
         keyframesWriter.sendEngineNow(ctx, panel);
+        if (sessionBuf !== null) {
+            const params: Record<string, unknown> = {
+                keyframes: structuredClone(panel.params.keyframes),
+            };
+            if (typeof panel.params.wrap === 'boolean') {
+                params.wrap = panel.params.wrap;
+            }
+            sendSessionLiveControl({
+                bufferPath: sessionBuf,
+                kind: 'inlinePanel',
+                panelIndex: panel.index,
+                panelKind: 'keyframes',
+                params,
+            });
+            clearLocalControlsDiverged();
+        }
     } else {
-        if (inSessionFile) {
+        if (sessionBuf !== null) {
             markLocalControlsDiverged();
         }
         keyframesWriter.scheduleEngine(ctx, panel);

@@ -114,6 +114,7 @@ export function usePatchRunner({
 }) {
     const [isClockRunning, setIsClockRunning] = useState(true);
     const [running, setRunning] = useState(NOT_RUNNING);
+    const [shownBufferId, setShownBufferId] = useState<string | null>(null);
     const [patchUi, setPatchUi] = useState(NO_PATCH_UI);
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
@@ -133,7 +134,9 @@ export function usePatchRunner({
     const runningRef = useRef(running);
     useEffect(() => {
         runningRef.current = running;
-        mixer.edits.setBufferPath(running.bufferId);
+        if (running.bufferId !== null) {
+            mixer.edits.setBufferPath(running.bufferId);
+        }
     }, [mixer, running]);
 
     // Saving an untitled buffer or renaming a file changes the running
@@ -163,6 +166,13 @@ export function usePatchRunner({
         }
     }
 
+    if (patchUi.sourceId !== null) {
+        const shownBuf = buffers.find((b) => b.id === patchUi.sourceId);
+        if (shownBuf && getBufferId(shownBuf) !== shownBufferId) {
+            setShownBufferId(getBufferId(shownBuf));
+        }
+    }
+
     /** Show `ui`, from a run started when the mixer's track click count
      *  was `clickMark`. */
     const show = (ui: PatchUi, clickMark: number) => {
@@ -178,6 +188,7 @@ export function usePatchRunner({
         );
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
+        setShownBufferId(ui.bufferId);
         setPatchUi(ui);
         if (ui.interpolationResolutions) {
             setInterpolationResolutions(ui.interpolationResolutions);
@@ -210,12 +221,21 @@ export function usePatchRunner({
         code: string;
         trigger?: QueuedTrigger;
         atBar?: number;
+        fromSession?: boolean;
     }) => {
-        const { atBar, bufferId, code, sourceId, trigger } = params;
+        const { atBar, bufferId, code, fromSession, sourceId, trigger } =
+            params;
         // Flush any deferred mixer or panel code writes so the compiled source
         // includes edits that already reached the engine before this stamp.
-        eqController.flushCode();
-        keyframesController.flushCode();
+        // Incoming synced session runs discard interrupted local panel drags
+        // instead of broadcasting stale old-patch drag state onto the new run.
+        if (fromSession) {
+            eqController.discardPending();
+            keyframesController.discardPending();
+        } else {
+            eqController.flushCode();
+            keyframesController.flushCode();
+        }
         mixer.edits.flush();
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
@@ -341,6 +361,7 @@ export function usePatchRunner({
             atBar: command.atBar,
             bufferId: absPath,
             code: command.source,
+            fromSession: true,
             sourceId,
             trigger: command.trigger,
         }).catch((err) => {
@@ -374,6 +395,7 @@ export function usePatchRunner({
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);
+        setShownBufferId(null);
         setPatchUi((prev) => ({ ...prev, sourceId: null }));
     };
 
@@ -407,6 +429,7 @@ export function usePatchRunner({
         setButtonValue,
         setSliderValue,
         settleQueuedUpdate,
+        shownBufferId,
         stop,
         stopLocal,
         submit,

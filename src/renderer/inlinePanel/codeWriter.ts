@@ -17,11 +17,13 @@ import { applyParamOps, paramOps } from '../../shared/paramOps';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import type { SetModuleParam } from '../electronAPI';
 import {
+    clearLocalControlsDiverged,
     commitSessionControl,
     encodeSessionRelPos,
     isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
+    sendSessionLiveControl,
 } from '../session/sessionBridge';
 import type { ChangePhase } from './gestures';
 import type { PanelDef } from './panelSetup';
@@ -168,6 +170,8 @@ export class PanelWriter<
     W extends LiteralWrite = LiteralWrite,
 > {
     readonly notices;
+    /** Tracks panels whose live audio moved during an active session drag. */
+    private readonly liveDirtyPanels = new WeakSet<WritablePanel>();
 
     constructor(private readonly kind: PanelKind<P, W>) {
         this.notices = {
@@ -206,6 +210,13 @@ export class PanelWriter<
         this.sendEngine(ctx, panel);
     }
 
+    /** Discard any buffered session drag state without committing or broadcasting. */
+    discardPending(panel: P): void {
+        cancelFrame(panel, 'codeFrame');
+        panel.pendingCode.clear();
+        this.liveDirtyPanels.delete(panel);
+    }
+
     /** Write pending code now; `end` closes the undo step. */
     flush(ctx: PanelContext<P>, panel: P, end: boolean): void {
         cancelFrame(panel, 'codeFrame');
@@ -216,11 +227,19 @@ export class PanelWriter<
             }
             const writes = this.kind.pendingWrites(panel);
             panel.pendingCode.clear();
+            const hadLiveDrag = this.liveDirtyPanels.delete(panel);
+            if (hadLiveDrag) {
+                this.sendEngineNow(ctx, panel);
+                this.broadcastPanelParams(sessionBuf, panel);
+                clearLocalControlsDiverged();
+            }
             if (writes.length === 0 || !this.kind.toSessionCommit) {
                 return;
             }
             const target = this.sessionAnchor(ctx, panel, sessionBuf);
             if (!target) {
+                panel.notice = this.notices.missing;
+                ctx.render(panel);
                 return;
             }
             const intent = this.kind.toSessionCommit(panel, writes, target);
@@ -284,7 +303,11 @@ export class PanelWriter<
         const sessionBuf = this.sessionBufferPath(ctx);
         if (sessionBuf !== null) {
             const target = this.sessionAnchor(ctx, panel, sessionBuf);
-            if (!target || !sessionIntent) {
+            if (!target) {
+                panel.notice = this.notices.missing;
+                return false;
+            }
+            if (!sessionIntent) {
                 return false;
             }
             const model = ctx.setup?.model;
@@ -370,10 +393,10 @@ export class PanelWriter<
                     return;
                 }
             }
-            markLocalControlsDiverged();
             apply();
             this.kind.restructured?.(ctx, panel);
             this.sendEngineNow(ctx, panel);
+            this.broadcastPanelParams(sessionBuf, panel);
             ctx.render(panel);
             return;
         }
@@ -401,10 +424,20 @@ export class PanelWriter<
         }
         if (this.sessionBufferPath(ctx) !== null) {
             if (changed) {
+                this.liveDirtyPanels.add(panel);
                 markLocalControlsDiverged();
             }
-            if (phase === 'commit' && editable(ctx, panel)) {
-                this.flush(ctx, panel, true);
+            if (phase === 'commit') {
+                if (editable(ctx, panel)) {
+                    this.flush(ctx, panel, true);
+                } else if (this.liveDirtyPanels.delete(panel)) {
+                    this.sendEngineNow(ctx, panel);
+                    const sessionBuf = this.sessionBufferPath(ctx);
+                    if (sessionBuf !== null) {
+                        this.broadcastPanelParams(sessionBuf, panel);
+                    }
+                    clearLocalControlsDiverged();
+                }
             }
             ctx.render(panel);
             return;
@@ -419,6 +452,41 @@ export class PanelWriter<
             }
         }
         ctx.render(panel);
+    }
+
+    private broadcastPanelParams(bufferPath: string, panel: P): void {
+        const raw = panel.params as Record<string, unknown>;
+        if (this.kind.moduleType === '$eq') {
+            if (!Array.isArray(raw.sections)) {
+                return;
+            }
+            sendSessionLiveControl({
+                bufferPath,
+                kind: 'inlinePanel',
+                panelIndex: panel.index,
+                panelKind: 'eq',
+                params: { sections: structuredClone(raw.sections) },
+            });
+            return;
+        }
+        if (this.kind.moduleType === '$keyframes') {
+            if (!Array.isArray(raw.keyframes)) {
+                return;
+            }
+            const params: Record<string, unknown> = {
+                keyframes: structuredClone(raw.keyframes),
+            };
+            if (typeof raw.wrap === 'boolean') {
+                params.wrap = raw.wrap;
+            }
+            sendSessionLiveControl({
+                bufferPath,
+                kind: 'inlinePanel',
+                panelIndex: panel.index,
+                panelKind: 'keyframes',
+                params,
+            });
+        }
     }
 
     private sessionBufferPath(ctx: PanelContext<P>): string | null {

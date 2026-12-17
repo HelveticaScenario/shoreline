@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ButtonView } from '../../app/controlBinding';
 import {
     controlTooltip,
@@ -19,12 +19,16 @@ export function ButtonControl({
     onJump,
 }: ButtonControlProps) {
     const [held, setHeld] = useState(false);
+    const heldRef = useRef(false);
     // Optimistic toggle state so rapid clicks in a multiplayer session flip
     // immediately without waiting for the Host Yjs code round-trip.
     const [optimistic, setOptimistic] = useState<{
         base: boolean;
         value: boolean;
     } | null>(null);
+    if (optimistic && optimistic.base !== button.value) {
+        setOptimistic(null);
+    }
     useEffect(() => {
         if (!optimistic) {
             return;
@@ -39,9 +43,18 @@ export function ButtonControl({
             : button.value;
 
     const press = (pressed: boolean) => {
+        heldRef.current = pressed;
         setHeld(pressed);
         onChange(button.callStart, pressed);
     };
+
+    const releaseOnUnmount = useEffectEvent(() => {
+        if (heldRef.current) {
+            heldRef.current = false;
+            onChange(button.callStart, false);
+        }
+    });
+    useEffect(() => () => releaseOnUnmount(), []);
 
     const message = unsyncedMessage(button);
     const tooltip = controlTooltip(message);
@@ -90,11 +103,11 @@ export function ButtonControl({
                 type="button"
                 aria-disabled={!live}
                 title={tooltip}
-                className={`button-input button-gate${held ? ' active' : ''}`}
+                className={`button-input button-gate${held || button.liveValue ? ' active' : ''}`}
                 onPointerDown={() => live && press(true)}
-                onPointerUp={() => press(false)}
+                onPointerUp={() => held && press(false)}
                 onPointerLeave={() => held && press(false)}
-                onPointerCancel={() => press(false)}
+                onPointerCancel={() => held && press(false)}
             >
                 {title}
                 <span className="button-led" />

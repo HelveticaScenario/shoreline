@@ -316,6 +316,7 @@ export class GuestAssetCache {
     private readonly mirrorShaByPath = new Map<string, string>();
     private readonly inFlightBlobs = new Map<string, Promise<string>>();
     private readonly inFlightMirrors = new Map<string, Promise<string>>();
+    private readonly mirrorOpQueues = new Map<string, Promise<unknown>>();
     private evictInFlight: Promise<void> | null = null;
     private disposed = false;
     private readonly maxBlobCacheBytes: number;
@@ -331,6 +332,22 @@ export class GuestAssetCache {
         fs.mkdirSync(this.blobsDir, { recursive: true });
         fs.mkdirSync(this.sessionWorkspaceDir, { recursive: true });
         void cleanupStaleSessionMirrors(cacheRoot, sessionId);
+    }
+
+    private serializeMirrorOp<T>(
+        mirrorPath: string,
+        fn: () => Promise<T>,
+    ): Promise<T> {
+        const prev = this.mirrorOpQueues.get(mirrorPath) ?? Promise.resolve();
+        const next = prev.then(fn, fn);
+        const settled = next.catch(() => {});
+        this.mirrorOpQueues.set(mirrorPath, settled);
+        void settled.finally(() => {
+            if (this.mirrorOpQueues.get(mirrorPath) === settled) {
+                this.mirrorOpQueues.delete(mirrorPath);
+            }
+        });
+        return next;
     }
 
     updateManifest(entries: readonly AssetManifestEntry[]): void {
@@ -355,7 +372,9 @@ export class GuestAssetCache {
                     nextEntry.sha256.toLowerCase()
             ) {
                 this.mirrorShaByPath.delete(mirrorPath);
-                void fsp.rm(mirrorPath, { force: true }).catch(() => {});
+                void this.serializeMirrorOp(mirrorPath, () =>
+                    fsp.rm(mirrorPath, { force: true }).catch(() => {}),
+                );
             }
         }
         this.manifestByPath = next;
@@ -556,32 +575,56 @@ export class GuestAssetCache {
                 blobFile = await pending;
             }
 
-            if (this.disposed) {
-                throw new Error('Session asset cache disposed');
-            }
-            const currentManifestEntry = this.manifestByPath.get(normalized);
-            if (
-                currentManifestEntry &&
-                currentManifestEntry.sha256.toLowerCase() !== targetSha
-            ) {
-                throw new Error(`Stale asset manifest entry: ${normalized}`);
-            }
+            return this.serializeMirrorOp(mirrorPath, async () => {
+                if (this.disposed) {
+                    throw new Error('Session asset cache disposed');
+                }
+                const verifyCurrent = () => {
+                    const current = this.manifestByPath.get(normalized);
+                    if (
+                        !current ||
+                        current.sha256.toLowerCase() !== targetSha
+                    ) {
+                        throw new Error(
+                            `Stale asset manifest entry: ${normalized}`,
+                        );
+                    }
+                };
+                verifyCurrent();
 
-            await fsp.mkdir(path.dirname(mirrorPath), { recursive: true });
-            const tmpMirror = `${mirrorPath}.${randomUUID()}.tmp`;
-            try {
-                await fsp.link(blobFile, tmpMirror);
-            } catch {
-                await fsp.copyFile(blobFile, tmpMirror);
-            }
-            try {
-                await fsp.rename(tmpMirror, mirrorPath);
-            } catch (err) {
-                await fsp.rm(tmpMirror, { force: true }).catch(() => {});
-                throw err;
-            }
-            this.mirrorShaByPath.set(mirrorPath, targetSha);
-            return mirrorPath;
+                await fsp.mkdir(path.dirname(mirrorPath), { recursive: true });
+                const tmpMirror = `${mirrorPath}.${randomUUID()}.tmp`;
+                try {
+                    await fsp.link(blobFile, tmpMirror);
+                } catch {
+                    await fsp.copyFile(blobFile, tmpMirror);
+                }
+                try {
+                    if (this.disposed) {
+                        throw new Error('Session asset cache disposed');
+                    }
+                    verifyCurrent();
+                    await fsp.rename(tmpMirror, mirrorPath);
+                } catch (err) {
+                    await fsp.rm(tmpMirror, { force: true }).catch(() => {});
+                    throw err;
+                }
+                // Re-verify after async rename in case `updateManifest` or
+                // `dispose` ran while `fsp.rename` was in flight.
+                if (this.disposed) {
+                    await fsp.rm(mirrorPath, { force: true }).catch(() => {});
+                    throw new Error('Session asset cache disposed');
+                }
+                const latest = this.manifestByPath.get(normalized);
+                if (!latest || latest.sha256.toLowerCase() !== targetSha) {
+                    await fsp.rm(mirrorPath, { force: true }).catch(() => {});
+                    throw new Error(
+                        `Stale asset manifest entry: ${normalized}`,
+                    );
+                }
+                this.mirrorShaByPath.set(mirrorPath, targetSha);
+                return mirrorPath;
+            });
         })().finally(() => {
             this.inFlightMirrors.delete(mirrorKey);
         });

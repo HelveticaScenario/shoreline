@@ -6,6 +6,7 @@ import type {
     ControlCommitResult,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionControlApplyEvent,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
 import { unformatPath } from '../components/monaco/monacoHelpers';
@@ -260,4 +261,12 @@ export function commitSessionControl(
         applied: false,
         reason: 'missing' as const,
     }));
+}
+
+export function sendSessionLiveControl(event: SessionControlApplyEvent): void {
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    if (!api?.session) {
+        return;
+    }
+    void api.session.sendLiveControl(event).catch(() => {});
 }

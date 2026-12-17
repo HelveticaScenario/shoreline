@@ -6,9 +6,12 @@ import type { ModelAnchors } from '../app/modelAnchors';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
     activeSessionBufferPath,
+    clearLocalControlsDiverged,
     commitSessionControl,
+    isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
+    sendSessionLiveControl,
 } from '../session/sessionBridge';
 import type { MixerStore } from './mixerStore';
 
@@ -130,9 +133,6 @@ export class MixerSourceEdits {
     ): boolean {
         const bufferPath = this.sessionBufferPath();
         if (bufferPath) {
-            if (liveAudioChanged) {
-                markLocalControlsDiverged();
-            }
             if (semanticAction) {
                 void commitSessionControl({
                     action: semanticAction,
@@ -148,6 +148,14 @@ export class MixerSourceEdits {
                         }));
                     }
                 });
+                if (liveAudioChanged) {
+                    sendSessionLiveControl({
+                        action: semanticAction,
+                        bufferPath,
+                        kind: 'mixer',
+                        trackKey: key,
+                    });
+                }
                 return true;
             }
             return false;
@@ -217,9 +225,6 @@ export class MixerSourceEdits {
     ): void {
         const bufferPath = this.sessionBufferPath();
         if (bufferPath) {
-            if (liveAudioChanged) {
-                markLocalControlsDiverged();
-            }
             if (edit.semanticAction) {
                 void commitSessionControl({
                     action: edit.semanticAction,
@@ -235,6 +240,15 @@ export class MixerSourceEdits {
                         }));
                     }
                 });
+                if (liveAudioChanged) {
+                    sendSessionLiveControl({
+                        action: edit.semanticAction,
+                        bufferPath,
+                        kind: 'mixer',
+                        trackKey: key,
+                    });
+                    clearLocalControlsDiverged();
+                }
             }
             return;
         }
@@ -252,15 +266,10 @@ export class MixerSourceEdits {
         }
         if (
             this.tracksSourceId !== null &&
-            this.visibleBufferId === this.tracksSourceId
+            this.visibleBufferId === this.tracksSourceId &&
+            isInMultiplayerSession()
         ) {
-            const fromVisible = activeSessionBufferPath(this.visibleBufferId);
-            if (fromVisible) {
-                return fromVisible;
-            }
-            return activeSessionBufferPath(
-                modelUriToSessionBufferPath(this.editor?.getModel()?.uri),
-            );
+            return modelUriToSessionBufferPath(this.editor?.getModel()?.uri);
         }
         return null;
     }

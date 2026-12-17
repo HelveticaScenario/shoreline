@@ -6,6 +6,7 @@ import type {
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionRole,
     SessionSnapshot,
@@ -125,6 +126,13 @@ export class SessionManager {
     }
 
     hostSession(options: HostSessionOptions): Promise<SessionSnapshot> {
+        if (!this.bridge.getHostWorkspaceRoot()) {
+            return Promise.reject(
+                new Error(
+                    'Open a workspace folder before hosting a multiplayer session',
+                ),
+            );
+        }
         const gen = ++this.lifecycleGen;
         const prev = this.active;
         if (prev) {
@@ -137,6 +145,7 @@ export class SessionManager {
             await this.teardownActive(false);
             const workspaceRoot = this.bridge.getHostWorkspaceRoot();
             if (!workspaceRoot) {
+                this.emitDisconnected();
                 throw new Error(
                     'Open a workspace folder before hosting a multiplayer session',
                 );
@@ -338,6 +347,10 @@ export class SessionManager {
         return Promise.resolve().then(() =>
             this.requireActive().commitControlIntent(intent),
         );
+    }
+
+    sendLiveControl(event: SessionControlApplyEvent): void {
+        this.active?.sendLiveControl(event);
     }
 
     requestPlaybackRun(

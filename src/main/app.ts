@@ -1827,9 +1827,19 @@ const openFileWatcher = createOpenFileWatcher((absolutePath) => {
         return;
     }
     if (sessionManager.isConnected() && sessionManager.getRole() === 'host') {
-        const rel = sessionRelPath(absolutePath);
+        const rel = sessionRelPath(filePath) ?? sessionRelPath(absolutePath);
         if (rel) {
-            if (content !== lastWrittenContent.get(absolutePath)) {
+            let realPath: string | null = null;
+            try {
+                realPath = fs.realpathSync(absolutePath);
+            } catch {
+                // Ignore if path vanished mid-read.
+            }
+            const isOwnWrite =
+                content === lastWrittenContent.get(absolutePath) ||
+                (realPath !== null &&
+                    content === lastWrittenContent.get(realPath));
+            if (!isOwnWrite) {
                 sessionManager.syncHostFileFromDisk(rel, content);
             }
             // During a Host session, disk changes flow exclusively through Yjs
@@ -2153,6 +2163,8 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
     // out-of-workspace choice re-prompts instead of returning a path that
     // would be mis-resolved.
     const saveRoot = activeWorkspaceRoot();
+    const isGuestSession =
+        sessionManager.isConnected() && sessionManager.getRole() === 'guest';
     if (!saveRoot) {
         await dialog.showMessageBox({
             message: 'Open a workspace folder before saving files.',
@@ -2175,9 +2187,10 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
             return null;
         }
 
-        const isGuestSession =
-            sessionManager.isConnected() &&
-            sessionManager.getRole() === 'guest';
+        if (activeWorkspaceRoot() !== saveRoot) {
+            return null;
+        }
+
         const contained = resolveWorkspacePath(
             saveRoot,
             result.filePath,
@@ -2962,6 +2975,9 @@ const sessionManager = new SessionManager({
             console.warn('Failed to update session clock:', err);
         }
     },
+    onControlApply: (event) => {
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_CONTROL_APPLY, event);
+    },
     onCursor: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CURSOR, event);
     },
@@ -3057,6 +3073,9 @@ registerIPCHandler('SESSION_UPDATE_NAME', (name) => {
 registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
     sessionManager.commitControlIntent(intent),
 );
+registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
+    sessionManager.sendLiveControl(event);
+});
 registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, tempoMeta) =>
     sessionManager.requestPlaybackRun(bufferPath, trigger, tempoMeta),
 );

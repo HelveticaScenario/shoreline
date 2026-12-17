@@ -39,6 +39,7 @@ import type {
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionControlApplyEvent,
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
@@ -357,6 +358,7 @@ export interface ElectronAPI {
         commitControl: (
             intent: SemanticControlIntent,
         ) => Promise<ControlCommitResult>;
+        sendLiveControl: (event: SessionControlApplyEvent) => Promise<void>;
         playbackRun: (
             bufferPath: string,
             trigger: QueuedTrigger,
@@ -372,6 +374,9 @@ export interface ElectronAPI {
             callback: (event: SessionYjsUpdateEvent) => void,
         ) => () => void;
         onCursor: (callback: (event: SessionCursorEvent) => void) => () => void;
+        onControlApply: (
+            callback: (event: SessionControlApplyEvent) => void,
+        ) => () => void;
         onPlayback: (
             callback: (command: SessionPlaybackCommand) => void,
         ) => () => void;
@@ -680,6 +685,8 @@ const electronAPI: ElectronAPI = {
         updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
         updateName: (name) => invokeIPC('SESSION_UPDATE_NAME', name),
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
+        sendLiveControl: (event) =>
+            invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
         playbackRun: (bufferPath, trigger, tempoMeta) =>
             invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
@@ -691,6 +698,9 @@ const electronAPI: ElectronAPI = {
         ),
         onCursor: menuEventHandler<[SessionCursorEvent]>(
             IPC_CHANNELS.SESSION_ON_CURSOR,
+        ),
+        onControlApply: menuEventHandler<[SessionControlApplyEvent]>(
+            IPC_CHANNELS.SESSION_ON_CONTROL_APPLY,
         ),
         onPlayback: menuEventHandler<[SessionPlaybackCommand]>(
             IPC_CHANNELS.SESSION_ON_PLAYBACK,

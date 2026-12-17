@@ -77,7 +77,11 @@ export interface ComputedControlCommit {
 
 /** Reject raw literal strings containing line breaks or JS comment tokens. */
 function hasCommentOrNewline(text: string): boolean {
-    return /[\r\n]/.test(text) || text.includes('//') || text.includes('/*');
+    return (
+        /[\r\n\u2028\u2029]/.test(text) ||
+        text.includes('//') ||
+        text.includes('/*')
+    );
 }
 
 /** Validate strictly numeric literal text (no booleans, null, expressions, or comments). */
@@ -86,7 +90,7 @@ function isStrictNumericLiteral(text: string): boolean {
         return false;
     }
     const trimmed = text.trim();
-    if (!trimmed || trimmed.length > 64) {
+    if (!trimmed || trimmed !== text || trimmed.length > 64) {
         return false;
     }
     const node = expressionOf(trimmed);
@@ -113,13 +117,13 @@ function validateSerializedEqField(val: SerializedFieldValue): boolean {
         return false;
     }
     if (val.quoted) {
-        return !/[\r\n]/.test(val.text) && val.text.length <= 64;
+        return !/[\r\n\u2028\u2029]/.test(val.text) && val.text.length <= 64;
     }
     if (hasCommentOrNewline(val.text)) {
         return false;
     }
     const trimmed = val.text.trim();
-    if (!trimmed || trimmed.length > 64) {
+    if (!trimmed || trimmed !== val.text || trimmed.length > 64) {
         return false;
     }
     const node = expressionOf(trimmed);
@@ -143,7 +147,11 @@ function isSafeKeyframeEntryText(text: string): boolean {
     ) {
         return false;
     }
-    const node = expressionOf(text.trim());
+    const trimmed = text.trim();
+    if (!trimmed || trimmed !== text) {
+        return false;
+    }
+    const node = expressionOf(trimmed);
     if (!node) {
         return false;
     }

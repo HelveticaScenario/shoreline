@@ -3,6 +3,7 @@ import { toSessionRelativePath } from '../../shared/sessionPaths';
 import type {
     HostSessionOptions,
     JoinSessionOptions,
+    SessionControlApplyEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -21,6 +22,7 @@ import {
 interface UseSessionParams {
     buffers: EditorBuffer[];
     workspaceRoot: string | null;
+    onRemoteControlApply: (event: SessionControlApplyEvent) => void;
     onRemotePlayback: (command: SessionPlaybackCommand) => void;
     onRemoteFileSaved: (absPath: string, content: string) => void;
     onRemotePathRenamed: (oldAbsPath: string, newAbsPath: string) => void;
@@ -37,6 +39,7 @@ interface UseSessionParams {
 export function useSession({
     buffers,
     workspaceRoot,
+    onRemoteControlApply,
     onRemotePlayback,
     onRemoteFileSaved,
     onRemotePathRenamed,
@@ -89,6 +92,12 @@ export function useSession({
         }
     });
 
+    const handleControlApply = useEffectEvent(
+        (event: SessionControlApplyEvent) => {
+            onRemoteControlApply(event);
+        },
+    );
+
     const handlePlayback = useEffectEvent((command: SessionPlaybackCommand) => {
         clearLocalControlsDiverged();
         onRemotePlayback(command);
@@ -139,6 +148,9 @@ export function useSession({
         const offCursor = electronAPI.session.onCursor(({ peerId, cursor }) => {
             updateSessionPeerCursor(peerId, cursor);
         });
+        const offControlApply = electronAPI.session.onControlApply((ev) =>
+            handleControlApply(ev),
+        );
         const offPlayback = electronAPI.session.onPlayback((cmd) =>
             handlePlayback(cmd),
         );
@@ -154,6 +166,7 @@ export function useSession({
         return () => {
             offState();
             offCursor();
+            offControlApply();
             offPlayback();
             offSaved();
             offRenamed();

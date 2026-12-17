@@ -16,6 +16,7 @@ import {
     attachSessionChannels,
     ControlMessageSchema,
     RpcControlCommitSchema,
+    SessionControlApplySchema,
     type AssetChunkMessage,
     type ControlMessage,
     type YjsWireMessage,
@@ -148,6 +149,76 @@ describe('protomux protocol & zod schemas', () => {
             RpcControlCommitSchema.safeParse({
                 bufferPath: 'main.sl',
                 kind: 'unknown',
+            }).success,
+        ).toBe(false);
+
+        // SessionControlApplySchema accepts modulated cable & polyphonic EQ / Keyframes params and rejects malformed ones.
+        expect(
+            SessionControlApplySchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'inlinePanel',
+                panelIndex: 0,
+                panelKind: 'eq',
+                params: {
+                    sections: [
+                        [
+                            {
+                                freq: {
+                                    lane: 0,
+                                    module: 'lfo_1',
+                                    port: 'out',
+                                    type: 'cable',
+                                },
+                                gain: [0, 3],
+                                q: 1.5,
+                                type: 'bell',
+                            },
+                        ],
+                    ],
+                },
+            }).success,
+        ).toBe(true);
+        expect(
+            SessionControlApplySchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'inlinePanel',
+                panelIndex: 0,
+                panelKind: 'keyframes',
+                params: {
+                    keyframes: [
+                        [
+                            0,
+                            0,
+                            [
+                                {
+                                    module: 'lfo_1',
+                                    port: 'out',
+                                    type: 'cable',
+                                },
+                                4,
+                            ],
+                        ],
+                        [[1, -1], 0.5, [[1, -2]]],
+                    ],
+                    wrap: true,
+                },
+            }).success,
+        ).toBe(true);
+        expect(
+            SessionControlApplySchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'inlinePanel',
+                panelIndex: 0,
+                panelKind: 'eq',
+                params: { input: 1, sections: [] },
+            }).success,
+        ).toBe(false);
+        expect(
+            SessionControlApplySchema.safeParse({
+                action: { type: 'gain', value: 999 },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
             }).success,
         ).toBe(false);
     });

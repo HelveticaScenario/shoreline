@@ -10,6 +10,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionClockState,
+    SessionControlApplyEvent,
     SessionPeer,
     SessionPlaybackCommand,
     SessionSnapshot,
@@ -26,6 +27,7 @@ import {
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
     attachSessionChannels,
+    SessionControlApplySchema,
     type AssetChunkMessage,
     type ControlMessage,
     type SessionChannels,
@@ -103,6 +105,7 @@ export class GuestSession {
     private manifestReady = false;
     private manifestWaitPromise: Promise<void> | null = null;
     private disposed = false;
+    private disposePromise: Promise<void> | null = null;
 
     constructor(
         private readonly bridge: SessionHostBridge,
@@ -236,12 +239,17 @@ export class GuestSession {
         return this.getSnapshot();
     }
 
-    async dispose(): Promise<void> {
-        if (this.disposed) {
-            return;
+    dispose(): Promise<void> {
+        if (this.disposePromise) {
+            return this.disposePromise;
         }
         this.disposed = true;
         this.awaitingApproval = false;
+        this.disposePromise = this.runDispose();
+        return this.disposePromise;
+    }
+
+    private async runDispose(): Promise<void> {
         if (this.pingTimer) {
             clearInterval(this.pingTimer);
             this.pingTimer = null;
@@ -393,6 +401,28 @@ export class GuestSession {
             peerId: this.selfId,
             type: 'cursor',
         });
+    }
+
+    sendLiveControl(event: SessionControlApplyEvent): void {
+        if (!this.isConnected() || !this.hostChannels) {
+            return;
+        }
+        try {
+            const bufferPath = normalizeRelativePath(event.bufferPath);
+            const parsed = SessionControlApplySchema.safeParse({
+                ...event,
+                bufferPath,
+            });
+            if (!parsed.success) {
+                return;
+            }
+            this.hostChannels.sendControl({
+                event: parsed.data,
+                type: 'controlApply',
+            });
+        } catch {
+            // Ignore invalid buffer paths.
+        }
     }
 
     async saveFile(relativePath: string): Promise<{ savedContent: string }> {
@@ -593,9 +623,20 @@ export class GuestSession {
     }
 
     private handleHostMessage(msg: ControlMessage): void {
+        if (this.disposed) {
+            return;
+        }
+        if (
+            this.status !== 'connected' &&
+            msg.type !== 'awaitingApproval' &&
+            msg.type !== 'joinDenied' &&
+            msg.type !== 'welcome'
+        ) {
+            return;
+        }
         switch (msg.type) {
             case 'awaitingApproval':
-                if (this.status !== 'connecting') {
+                if (this.status !== 'connecting' || this.awaitingApproval) {
                     break;
                 }
                 this.awaitingApproval = true;
@@ -615,11 +656,12 @@ export class GuestSession {
                 }
                 break;
             }
-            case 'welcome':
+            case 'welcome': {
                 if (this.status === 'connected') {
                     // Ignore duplicate welcome after already admitted.
                     break;
                 }
+                const wasWaitingApproval = this.awaitingApproval;
                 this.awaitingApproval = false;
                 this.selfId = msg.assignedPeerId;
                 this.hostName = msg.hostName;
@@ -628,12 +670,17 @@ export class GuestSession {
                 this.clock = msg.clock;
                 this.manifestReady = msg.manifestReady ?? true;
                 this.assetCache.updateManifest(msg.manifest);
-                this.clockFilter.recordSample(
-                    msg.t0,
-                    msg.t1,
-                    Date.now(),
-                    performance.now() - this.helloPerfStart,
-                );
+                // When the Host paused for human join approval, `Date.now() - msg.t0`
+                // includes the approval wait time and would skew the offset by +(wait/2).
+                // Let `startClockSync()`'s immediate ping burst calibrate the clock instead.
+                if (!wasWaitingApproval) {
+                    this.clockFilter.recordSample(
+                        msg.t0,
+                        msg.t1,
+                        Date.now(),
+                        performance.now() - this.helloPerfStart,
+                    );
+                }
                 this.lastReportedOffsetMs = Math.round(
                     this.clockFilter.offsetMs,
                 );
@@ -652,6 +699,7 @@ export class GuestSession {
                     this.bridge.onPlaybackCommand(msg.lastPlayback);
                 }
                 break;
+            }
             case 'peers': {
                 this.peers = msg.peers;
                 const hostPeer = msg.peers.find((p) => p.role === 'host');
@@ -693,6 +741,22 @@ export class GuestSession {
                     toLocalClockConfig(this.clock, this.clockFilter.offsetMs),
                 );
                 this.bridge.onPlaybackCommand(msg.command);
+                break;
+            case 'controlApply':
+                try {
+                    const bufferPath = normalizeRelativePath(
+                        msg.event.bufferPath,
+                    );
+                    const parsed = SessionControlApplySchema.safeParse({
+                        ...msg.event,
+                        bufferPath,
+                    });
+                    if (parsed.success) {
+                        this.bridge.onControlApply?.(parsed.data);
+                    }
+                } catch {
+                    // Ignore invalid path from peer.
+                }
                 break;
             case 'cursor':
                 this.bridge.onCursor?.({

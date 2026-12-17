@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { codeStyleFromPrettier, parseShoreline } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import type {
+    SessionControlApplyEvent,
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
@@ -93,6 +94,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
 
         const makeRecorder = () => ({
+            controlApplies: [] as SessionControlApplyEvent[],
             cursors: [] as SessionCursorEvent[],
             deleted: [] as SessionPathDeletedEvent[],
             playbacks: [] as SessionPlaybackCommand[],
@@ -112,6 +114,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             getHostWorkspaceRoot: () => hostWorkspace,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
+            onControlApply: (e) => hostEvents.controlApplies.push(e),
             onCursor: (c) => hostEvents.cursors.push(c),
             onFileSaved: (fp) => hostEvents.saved.push(fp),
             onPathDeleted: (e) => hostEvents.deleted.push(e),
@@ -138,6 +141,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             getHostWorkspaceRoot: () => null,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
+            onControlApply: (e) => guestAEvents.controlApplies.push(e),
             onCursor: (c) => guestAEvents.cursors.push(c),
             onFileSaved: (fp) => guestAEvents.saved.push(fp),
             onPathDeleted: (e) => guestAEvents.deleted.push(e),
@@ -152,6 +156,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             getHostWorkspaceRoot: () => null,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
+            onControlApply: (e) => guestBEvents.controlApplies.push(e),
             onCursor: (c) => guestBEvents.cursors.push(c),
             onFileSaved: (fp) => guestBEvents.saved.push(fp),
             onPathDeleted: (e) => guestBEvents.deleted.push(e),
@@ -442,6 +447,53 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await guestA.writeFileContent('new-song.sl', "pad: $sine('c3')\n");
         expect(guestA.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
         expect(host.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
+
+        // 10b. Live control apply: Guest A slider/button broadcasts to Host & Guest B (no echo to Guest A); Host broadcasts to both Guests.
+        guestA.sendLiveControl({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'button',
+            label: 'Trigger',
+            mode: 'gate',
+            pressed: true,
+        });
+        await waitFor(
+            () =>
+                hostEvents.controlApplies.length >= 1 &&
+                guestBEvents.controlApplies.length >= 1,
+        );
+        expect(hostEvents.controlApplies[0]).toEqual({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'button',
+            label: 'Trigger',
+            mode: 'gate',
+            pressed: true,
+        });
+        expect(guestBEvents.controlApplies[0]).toEqual(
+            hostEvents.controlApplies[0],
+        );
+        expect(guestAEvents.controlApplies).toHaveLength(0);
+
+        host.sendLiveControl({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            value: 3.25,
+        });
+        await waitFor(
+            () =>
+                guestAEvents.controlApplies.length >= 1 &&
+                guestBEvents.controlApplies.length >= 2,
+        );
+        expect(guestAEvents.controlApplies[0]).toEqual({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            value: 3.25,
+        });
 
         // 11. Host leaving cleanly notifies Guests with hostLeaving and disconnects them.
         await host.leaveSession();

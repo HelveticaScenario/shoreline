@@ -1,0 +1,66 @@
+<Tip title="Experimental — only session with people you trust">
+
+Multiplayer sessions are an early preview. Everyone you admit can read, edit and
+save files in the host's workspace, and synced patches execute JavaScript on
+every participant's machine. Only host or join sessions with people you trust.
+
+</Tip>
+
+## Hosting and joining
+
+Open the **Session** tab in the sidebar to start or join a live room.
+
+- **Host** — Open a workspace folder, pick a display name (or roll a random one
+  with the dice button), and click **Start Hosting**. Shoreline copies the room
+  code to your clipboard so you can send it to collaborators.
+- **Join** — Switch to **Join**, paste the room code, and click **Join Session**.
+  You will wait in the lobby until the host lets you in.
+- **Approval** — Every join request appears in the host's **Waiting to join**
+  list (and flags the Session icon in the sidebar) with **Admit** and
+  **Decline** buttons. Nobody sees your files or receives edits until admitted.
+
+You can rename yourself at any time while connected without leaving the room.
+
+## Shared workspace and editing
+
+The host's workspace folder is the source of truth for the session:
+
+| Action                                      | What happens                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------- |
+| Typing in a file                            | Syncs live across open editors with colored carets and selections       |
+| Undo and redo                               | Tracks your own edits independently, so undo never deletes a peer's code |
+| Saving (<Key command="shoreline.save" />)   | Writes the merged document to the host's disk                           |
+| Renaming, moving, or deleting files         | Updates the host's workspace and mirrors the change to every guest      |
+| Samples and media (`$sampler`, `$v.image`)  | Stream on demand from the host and cache locally by content hash        |
+
+## Synced playback and clock
+
+Updating a patch (<Key command="shoreline.updatePatch" /> or
+<Key command="shoreline.updatePatchNextBeat" />) or stopping
+(<Key command="shoreline.stop" />) applies to everyone in the room. Each machine
+runs its own audio engine locked to a shared session clock driven by the patch's
+tempo and time signature, so bars and patterns stay aligned across peers.
+
+Ableton Link is disabled automatically while a session is active and becomes
+available again once you leave.
+
+## Live controls
+
+Sliders, buttons, mixer faders, inline EQs and keyframes stay responsive without
+pulling sound out from under anyone mid-drag:
+
+- **While dragging** a slider, fader, knob, EQ band or keyframe, the change
+  updates your own local audio right away so you can audition moves privately.
+- **On mouse up** (and when clicking a `$toggleBtn` or mixer mute/solo),
+  Shoreline commits the updated code value through the host in order so
+  simultaneous tweaks never break syntax, and applies the change live on every
+  peer's machine.
+- **Regular buttons (`$btn`)** fire live across every machine on **mouse down**
+  and release on **mouse up**, so triggers and held gates play across the room
+  in real time.
+- **Scope controls** (height, range, timebase and trigger settings) commit their
+  new options to the shared code through the host on mouse up and apply on the
+  next patch update.
+- While a drag is still in progress (or if a structural edit still needs a full
+  patch run), the Session tab shows **Local controls ahead — Sync all** to
+  re-sync everyone with <Key command="shoreline.updatePatch" />.

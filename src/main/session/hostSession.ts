@@ -14,6 +14,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionClockState,
+    SessionControlApplyEvent,
     SessionPeer,
     SessionPlaybackCommand,
     SessionSnapshot,
@@ -43,6 +44,7 @@ import {
     RpcPlaybackRunParamSchema,
     RpcRenamePathParamSchema,
     RpcWriteFileParamSchema,
+    SessionControlApplySchema,
     type ControlMessage,
     type SessionChannels,
 } from './protocol';
@@ -114,6 +116,21 @@ function matchesOrUnder(value: string, target: string): boolean {
     return value === target || value.startsWith(`${target}/`);
 }
 
+function sanitizeControlApplyEvent(
+    event: SessionControlApplyEvent,
+): SessionControlApplyEvent | null {
+    try {
+        const bufferPath = normalizeRelativePath(event.bufferPath);
+        const parsed = SessionControlApplySchema.safeParse({
+            ...event,
+            bufferPath,
+        });
+        return parsed.success ? parsed.data : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Host role implementation for a live multiplayer session.
  * Owns the authoritative workspace filesystem, Yjs docs, semantic control
@@ -161,6 +178,7 @@ export class HostSession {
     private refreshInFlight = false;
     private refreshDirty = false;
     private disposed = false;
+    private disposePromise: Promise<void> | null = null;
 
     constructor(
         private readonly bridge: SessionHostBridge,
@@ -291,35 +309,50 @@ export class HostSession {
         return this.getSnapshot();
     }
 
-    async dispose(): Promise<void> {
-        if (this.disposed) {
-            return;
+    dispose(): Promise<void> {
+        if (this.disposePromise) {
+            return this.disposePromise;
         }
         this.disposed = true;
         this.abortController.abort();
+        this.disposePromise = this.runDispose();
+        return this.disposePromise;
+    }
 
+    private async runDispose(): Promise<void> {
+        const endingSockets: Duplex[] = [];
         for (const pending of this.pendingJoins.values()) {
             clearTimeout(pending.timer);
             pending.channels.sendControl({
                 reason: 'Host ended the session',
                 type: 'joinDenied',
             });
-            pending.channels.socket.destroy();
+            if (!pending.channels.socket.destroyed) {
+                pending.channels.socket.end();
+                endingSockets.push(pending.channels.socket);
+            }
         }
         this.pendingJoins.clear();
 
-        if (this.guests.size > 0) {
-            for (const guest of this.guests.values()) {
-                for (const ac of guest.activeAssetStreams.values()) {
-                    ac.abort();
-                }
-                guest.activeAssetStreams.clear();
-                guest.channels.sendControl({ type: 'hostLeaving' });
-                if (!guest.channels.socket.destroyed) {
-                    guest.channels.socket.end();
+        for (const guest of this.guests.values()) {
+            for (const ac of guest.activeAssetStreams.values()) {
+                ac.abort();
+            }
+            guest.activeAssetStreams.clear();
+            guest.channels.sendControl({ type: 'hostLeaving' });
+            if (!guest.channels.socket.destroyed) {
+                guest.channels.socket.end();
+                endingSockets.push(guest.channels.socket);
+            }
+        }
+
+        if (endingSockets.length > 0) {
+            await new Promise((r) => setTimeout(r, 30));
+            for (const sock of endingSockets) {
+                if (!sock.destroyed) {
+                    sock.destroy();
                 }
             }
-            await new Promise((r) => setTimeout(r, 30));
         }
 
         for (const guest of this.guests.values()) {
@@ -356,7 +389,11 @@ export class HostSession {
         }
         this.pendingJoins.delete(requestId);
         clearTimeout(entry.timer);
-        if (entry.channels.socket.destroyed) {
+        if (
+            entry.channels.socket.destroyed ||
+            !entry.channels.socket.writable ||
+            entry.channels.controlChannel.closed
+        ) {
             this.emitState();
             return false;
         }
@@ -482,6 +519,17 @@ export class HostSession {
             peerId: this.selfId,
             type: 'cursor',
         });
+    }
+
+    sendLiveControl(event: SessionControlApplyEvent): void {
+        if (!this.isConnected()) {
+            return;
+        }
+        const sanitized = sanitizeControlApplyEvent(event);
+        if (!sanitized) {
+            return;
+        }
+        this.broadcastControl({ event: sanitized, type: 'controlApply' });
     }
 
     async saveFile(relativePath: string): Promise<{ savedContent: string }> {
@@ -933,6 +981,7 @@ export class HostSession {
         this.pendingSockets.add(socket);
         let peerId: string | null = null;
         let pendingJoinId: string | null = null;
+        let denied = false;
         let helloTimer: ReturnType<typeof setTimeout> | null = setTimeout(
             () => {
                 if (
@@ -993,20 +1042,27 @@ export class HostSession {
                     if (
                         msg.type === 'hello' &&
                         peerId === null &&
-                        pendingJoinId === null
+                        pendingJoinId === null &&
+                        !denied
                     ) {
                         clearHelloTimer();
-                        this.pendingSockets.delete(socket);
                         if (
                             this.pendingJoins.size >= MAX_PENDING_JOIN_REQUESTS
                         ) {
+                            denied = true;
                             channels.sendControl({
                                 reason: 'Host has too many pending join requests.',
                                 type: 'joinDenied',
                             });
                             socket.end();
+                            setTimeout(() => {
+                                if (!socket.destroyed) {
+                                    socket.destroy();
+                                }
+                            }, 50);
                             return;
                         }
+                        this.pendingSockets.delete(socket);
                         const reqId = randomUUID();
                         pendingJoinId = reqId;
                         const name = sanitizeDisplayName(msg.name, 'Guest');
@@ -1105,6 +1161,22 @@ export class HostSession {
                 );
                 this.broadcastPeers();
                 this.emitState();
+                break;
+            }
+            case 'controlApply': {
+                const sanitized = sanitizeControlApplyEvent(msg.event);
+                if (!sanitized) {
+                    break;
+                }
+                this.bridge.onControlApply?.(sanitized);
+                for (const [id, other] of this.guests) {
+                    if (id !== peerId) {
+                        other.channels.sendControl({
+                            event: sanitized,
+                            type: 'controlApply',
+                        });
+                    }
+                }
                 break;
             }
             case 'cursor': {

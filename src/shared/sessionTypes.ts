@@ -199,6 +199,41 @@ export interface ControlCommitResult {
     dropsTrack?: boolean;
 }
 
+/**
+ * Live audio + UI control update broadcast to remote peers on mouse-up (for
+ * sliders, toggle buttons, mixer faders/knobs/mute/solo, inline EQs and
+ * keyframes) or mouse-down/up (for momentary `$btn` gates).
+ */
+export type SessionControlApplyEvent =
+    | {
+          kind: 'slider';
+          bufferPath: string;
+          group: string[];
+          label: string;
+          value: number;
+      }
+    | {
+          kind: 'button';
+          bufferPath: string;
+          group: string[];
+          label: string;
+          mode: 'toggle' | 'gate';
+          pressed: boolean;
+      }
+    | {
+          kind: 'mixer';
+          bufferPath: string;
+          trackKey: string;
+          action: MixerControlAction;
+      }
+    | {
+          kind: 'inlinePanel';
+          bufferPath: string;
+          panelKind: 'eq' | 'keyframes';
+          panelIndex: number;
+          params: Record<string, unknown>;
+      };
+
 /** Opaque Yjs CRDT update exchanged between Renderer and Main over IPC. */
 export interface SessionYjsUpdateEvent {
     /** Workspace-relative path. */

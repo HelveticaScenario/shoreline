@@ -1,7 +1,13 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
+import {
+    useEffect,
+    useEffectEvent,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
-import { codeStyleFromPrettier } from '@shoreline/lang';
+import { codeStyleFromPrettier, controlKey } from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
@@ -41,7 +47,9 @@ import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
+import { GATE_HIGH_VOLTAGE } from '../shared/dsl/buttonTypes';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
+import { setValue } from '../shared/paramOps';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
@@ -56,6 +64,7 @@ import { useMixerJump } from './mixer/useMixerJump';
 import {
     fromSessionBufferPath,
     isGuestSession,
+    isInMultiplayerSession,
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
@@ -156,15 +165,87 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
+    const playbackGenRef = useRef(0);
+    const applyRemotePlaybackLatest = useEffectEvent(
+        (command: Parameters<typeof patch.applySessionPlayback>[0]) => {
+            patch.applySessionPlayback(command);
+        },
+    );
     const session = useSession({
         buffers,
         onError: errors.show,
         onGuestSessionEnter: () => {
+            playbackGenRef.current += 1;
             files.closeAllFiles();
         },
         onGuestSessionLeave: () => {
+            playbackGenRef.current += 1;
             files.closeAllFiles();
             void patch.stopLocal();
+        },
+        onRemoteControlApply: (event) => {
+            if (toSessionBufferPath(patch.shownBufferId) !== event.bufferPath) {
+                return;
+            }
+            if (event.kind === 'slider') {
+                const targetKey = controlKey({
+                    group: event.group,
+                    label: event.label,
+                });
+                const def = patchUi.sliderDefs.find(
+                    (s) => controlKey(s) === targetKey,
+                );
+                if (!def) {
+                    return;
+                }
+                const clamped = Math.min(
+                    def.max,
+                    Math.max(def.min, event.value),
+                );
+                void electronAPI.synthesizer.setModuleParam(
+                    def.moduleId,
+                    '_smoothControl',
+                    setValue(clamped),
+                );
+                patch.setSliderValue(def.moduleId, clamped);
+                return;
+            }
+            if (event.kind === 'button') {
+                const targetKey = controlKey({
+                    group: event.group,
+                    label: event.label,
+                });
+                const def = patchUi.buttonDefs.find(
+                    (b) => controlKey(b) === targetKey,
+                );
+                if (!def) {
+                    return;
+                }
+                void electronAPI.synthesizer.setModuleParam(
+                    def.moduleId,
+                    '$signal',
+                    setValue(event.pressed ? GATE_HIGH_VOLTAGE : 0),
+                );
+                patch.setButtonValue(def.moduleId, event.pressed);
+                return;
+            }
+            if (event.kind === 'mixer') {
+                mixer.applyRemote(event.trackKey, event.action);
+                return;
+            }
+            if (event.kind === 'inlinePanel') {
+                if (event.panelKind === 'eq') {
+                    eqController.applyRemoteParams(
+                        event.panelIndex,
+                        event.params,
+                    );
+                } else {
+                    keyframesController.applyRemoteParams(
+                        event.panelIndex,
+                        event.params,
+                    );
+                }
+            }
         },
         onRemoteFileSaved: (absPath, content) => {
             files.markRemoteFileSaved(absPath, content);
@@ -176,6 +257,7 @@ function App() {
             files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
         },
         onRemotePlayback: (command) => {
+            const gen = ++playbackGenRef.current;
             if (command.kind === 'run') {
                 const absPath = fromSessionBufferPath(command.bufferPath);
                 const needsOpen =
@@ -189,7 +271,12 @@ function App() {
                               .catch(() => fileActions.open(command.bufferPath))
                         : fileActions.open(command.bufferPath);
                     void openPromise.finally(() => {
-                        patch.applySessionPlayback(command);
+                        if (
+                            playbackGenRef.current === gen &&
+                            isInMultiplayerSession()
+                        ) {
+                            applyRemotePlaybackLatest(command);
+                        }
                     });
                     return;
                 }

@@ -2,6 +2,7 @@ import type { SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
+    SessionControlApplyEvent,
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
@@ -28,6 +29,8 @@ export interface SessionHostBridge {
     onYjsUpdate: (event: SessionYjsUpdateEvent) => void;
     /** High-frequency peer cursor update (kept off `SessionSnapshot` to avoid React re-renders). */
     onCursor?: (event: SessionCursorEvent) => void;
+    /** Remote live control apply (sliders/toggle/mixer/inline panels on commit, `$btn` on press/release). */
+    onControlApply?: (event: SessionControlApplyEvent) => void;
     onPlaybackCommand: (command: SessionPlaybackCommand) => void;
     onClockConfig: (config: SessionClockConfig | null) => void;
     onFileSaved: (filePath: string, content: string) => void;

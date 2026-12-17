@@ -18,6 +18,7 @@ import type {
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionControlApplyEvent,
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
@@ -534,11 +535,13 @@ export const IPC_CHANNELS = {
     SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
     SESSION_UPDATE_NAME: 'modular:session:update-name',
     SESSION_COMMIT_CONTROL: 'modular:session:commit-control',
+    SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
+    SESSION_ON_CONTROL_APPLY: 'modular:session:on-control-apply',
     SESSION_ON_PLAYBACK: 'modular:session:on-playback',
     SESSION_ON_FILE_SAVED: 'modular:session:on-file-saved',
     SESSION_ON_PATH_RENAMED: 'modular:session:on-path-renamed',
@@ -809,6 +812,9 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_COMMIT_CONTROL]: (
         intent: SemanticControlIntent,
     ) => Promise<ControlCommitResult>;
+    [IPC_CHANNELS.SESSION_SEND_LIVE_CONTROL]: (
+        event: SessionControlApplyEvent,
+    ) => void;
     [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
         bufferPath: string,
         trigger: QueuedTrigger,
@@ -821,6 +827,9 @@ export interface IPCHandlers {
         event: SessionYjsUpdateEvent,
     ) => void;
     [IPC_CHANNELS.SESSION_ON_CURSOR]: (event: SessionCursorEvent) => void;
+    [IPC_CHANNELS.SESSION_ON_CONTROL_APPLY]: (
+        event: SessionControlApplyEvent,
+    ) => void;
     [IPC_CHANNELS.SESSION_ON_PLAYBACK]: (
         command: SessionPlaybackCommand,
     ) => void;

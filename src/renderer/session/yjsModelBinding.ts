@@ -241,13 +241,20 @@ export class YjsModelBinding {
         this.setModelLfQuietly(model);
         this.ensureDoc(relPath);
         const entry = this.docs.get(relPath);
-        if (entry && !entry.disposed && entry.hydrated) {
-            const text = entry.text.toJSON();
-            if (normalizeLf(model.getValue()) !== text) {
-                this.replaceModelText(model, text);
-                if (this.host.isActiveModel(model)) {
-                    this.host.onModelSynced(text);
+        if (entry && !entry.disposed) {
+            if (entry.hydrated) {
+                const text = entry.text.toJSON();
+                if (normalizeLf(model.getValue()) !== text) {
+                    this.replaceModelText(model, text);
+                    if (this.host.isActiveModel(model)) {
+                        this.host.onModelSynced(text);
+                    }
                 }
+            } else if (
+                entry.preHydrateText === null &&
+                entry.pendingLocal.length === 0
+            ) {
+                entry.preHydrateText = normalizeLf(model.getValue());
             }
         }
     }
@@ -463,6 +470,7 @@ export class YjsModelBinding {
         } catch {
             if (!entry.disposed) {
                 entry.failed = true;
+                entry.preHydrateText = null;
                 entry.pendingLocal.length = 0;
             }
         }

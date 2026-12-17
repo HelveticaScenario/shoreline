@@ -2608,6 +2608,9 @@ impl AudioState {
             })?;
         }
         let mut state = self.patch_edits.lock();
+        // Prune first so an already-applied queued patch is promoted to live
+        // `patches[0]` before `push_patch` replaces any still-queued entry.
+        self.prune_patches(&mut state);
         state.push_patch(settled);
         self.prune_patches(&mut state);
         Ok(())

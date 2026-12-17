@@ -8,6 +8,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionClockState,
+    SessionControlApplyEvent,
     SessionPeer,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
@@ -105,6 +106,167 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
         }),
     ]);
 
+const GroupPathSchema = z.array(z.string().max(128)).max(16);
+const NonNegIntSchema = z.number().int().min(0).max(10_000);
+const AnchorOffsetSchema = z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_CONTROL_MESSAGE_BYTES);
+
+const MixerActionSchema = z.discriminatedUnion('type', [
+    z.object({
+        fromTrack: z.boolean().optional(),
+        type: z.literal('gain'),
+        value: z.number().finite().min(0).max(10).nullable(),
+    }),
+    z.object({
+        fromTrack: z.boolean().optional(),
+        type: z.literal('pan'),
+        value: z.number().finite().min(-5).max(5).nullable(),
+    }),
+    z.object({
+        prop: z.enum(['mute', 'solo']),
+        type: z.literal('state'),
+        value: z.boolean(),
+    }),
+    z.object({
+        fromTrack: z.boolean().optional(),
+        target: z.string().min(1).max(128),
+        type: z.literal('send'),
+        value: z.number().finite().min(0).max(5),
+    }),
+    z.object({
+        fromTrack: z.boolean().optional(),
+        target: z.string().min(1).max(128),
+        type: z.literal('removeSend'),
+    }),
+]);
+
+const CableSignalSchema = z
+    .object({
+        lane: z.number().int().min(0).max(64).optional(),
+        module: z.string().min(1).max(128),
+        port: z.string().min(1).max(64),
+        type: z.literal('cable'),
+    })
+    .strict();
+
+const SignalParamAtomSchema = z.union([
+    z.number().finite(),
+    z.string().max(64),
+    z.null(),
+    CableSignalSchema,
+]);
+
+const PolySignalParamSchema = z.union([
+    SignalParamAtomSchema,
+    z.array(SignalParamAtomSchema).max(64),
+]);
+
+const EqSectionSchema = z
+    .object({
+        freq: PolySignalParamSchema,
+        gain: PolySignalParamSchema.optional(),
+        q: PolySignalParamSchema.optional(),
+        type: z.string().max(32).optional(),
+    })
+    .strict();
+
+const EqSectionListSchema = z.array(EqSectionSchema).max(64);
+
+const EqInlineParamsSchema = z
+    .object({
+        sections: z.union([
+            EqSectionListSchema,
+            z.array(EqSectionListSchema).max(64),
+        ]),
+    })
+    .strict();
+
+const KeyframeCurveSchema = z.union([
+    z.null(),
+    SignalParamAtomSchema,
+    z.tuple([PolySignalParamSchema]),
+    z.tuple([PolySignalParamSchema, PolySignalParamSchema]),
+    z.tuple([
+        PolySignalParamSchema,
+        PolySignalParamSchema,
+        PolySignalParamSchema,
+        PolySignalParamSchema,
+    ]),
+]);
+
+const KeyframeEntrySchema = z.union([
+    PolySignalParamSchema,
+    z
+        .tuple([PolySignalParamSchema])
+        .or(z.tuple([PolySignalParamSchema, z.number().finite().nullable()]))
+        .or(
+            z.tuple([
+                PolySignalParamSchema,
+                z.number().finite().nullable(),
+                KeyframeCurveSchema,
+            ]),
+        ),
+]);
+
+const KeyframesInlineParamsSchema = z
+    .object({
+        keyframes: z.array(KeyframeEntrySchema).max(512),
+        wrap: z.boolean().optional(),
+    })
+    .strict();
+
+export const SessionControlApplySchema: z.ZodType<SessionControlApplyEvent> =
+    z.discriminatedUnion('kind', [
+        z.object({
+            bufferPath: z.string().min(1).max(1024),
+            group: GroupPathSchema,
+            kind: z.literal('slider'),
+            label: z.string().min(1).max(128),
+            value: z.number().finite(),
+        }),
+        z.object({
+            bufferPath: z.string().min(1).max(1024),
+            group: GroupPathSchema,
+            kind: z.literal('button'),
+            label: z.string().min(1).max(128),
+            mode: z.enum(['toggle', 'gate']),
+            pressed: z.boolean(),
+        }),
+        z.object({
+            action: MixerActionSchema,
+            bufferPath: z.string().min(1).max(1024),
+            kind: z.literal('mixer'),
+            trackKey: z.string().min(1).max(128),
+        }),
+        z
+            .object({
+                bufferPath: z.string().min(1).max(1024),
+                kind: z.literal('inlinePanel'),
+                panelIndex: NonNegIntSchema,
+                panelKind: z.enum(['eq', 'keyframes']),
+                params: z.union([
+                    EqInlineParamsSchema,
+                    KeyframesInlineParamsSchema,
+                ]),
+            })
+            .superRefine((val, ctx) => {
+                const ok =
+                    val.panelKind === 'eq'
+                        ? EqInlineParamsSchema.safeParse(val.params).success
+                        : KeyframesInlineParamsSchema.safeParse(val.params)
+                              .success;
+                if (!ok) {
+                    ctx.addIssue({
+                        code: 'custom',
+                        message: `Invalid inlinePanel params for ${val.panelKind}`,
+                    });
+                }
+            }),
+    ]);
+
 export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         name: z.string().max(128),
@@ -148,6 +310,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         t0: z.number().finite(),
         t1: z.number().finite(),
         type: z.literal('pong'),
+    }),
+    z.object({
+        event: SessionControlApplySchema,
+        type: z.literal('controlApply'),
     }),
     z.object({
         command: SessionPlaybackCommandSchema,
@@ -246,42 +412,11 @@ export const RpcPlaybackRunParamSchema = z.object({
 });
 
 // Strict Zod schema for `SemanticControlIntent` RPC payloads.
-const GroupPathSchema = z.array(z.string().max(128)).max(16);
-const NonNegIntSchema = z.number().int().min(0).max(10_000);
 const FieldValueSchema = z.object({
     quoted: z.boolean().optional(),
     text: z.string().max(64),
 });
 const EqFieldSchema = z.enum(['type', 'freq', 'gain', 'q']);
-
-const MixerActionSchema = z.discriminatedUnion('type', [
-    z.object({
-        fromTrack: z.boolean().optional(),
-        type: z.literal('gain'),
-        value: z.number().finite().nullable(),
-    }),
-    z.object({
-        fromTrack: z.boolean().optional(),
-        type: z.literal('pan'),
-        value: z.number().finite().nullable(),
-    }),
-    z.object({
-        prop: z.enum(['mute', 'solo']),
-        type: z.literal('state'),
-        value: z.boolean(),
-    }),
-    z.object({
-        fromTrack: z.boolean().optional(),
-        target: z.string().min(1).max(128),
-        type: z.literal('send'),
-        value: z.number().finite(),
-    }),
-    z.object({
-        fromTrack: z.boolean().optional(),
-        target: z.string().min(1).max(128),
-        type: z.literal('removeSend'),
-    }),
-]);
 
 const EqOpSchema = z.discriminatedUnion('kind', [
     z.object({
@@ -427,7 +562,7 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
             trackKey: z.string().min(1).max(128),
         }),
         z.object({
-            anchorOffset: NonNegIntSchema.optional(),
+            anchorOffset: AnchorOffsetSchema.optional(),
             anchorRelPos: RelPosSchema,
             bufferPath: z.string().min(1).max(1024),
             kind: z.literal('eq'),
@@ -442,7 +577,7 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
             }),
         }),
         z.object({
-            anchorOffset: NonNegIntSchema.optional(),
+            anchorOffset: AnchorOffsetSchema.optional(),
             anchorRelPos: RelPosSchema,
             bufferPath: z.string().min(1).max(1024),
             expectedCount: NonNegIntSchema,
@@ -450,7 +585,7 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
             ops: z.array(KeyframesOpSchema).max(64),
         }),
         z.object({
-            anchorOffset: NonNegIntSchema.optional(),
+            anchorOffset: AnchorOffsetSchema.optional(),
             anchorRelPos: RelPosSchema,
             bufferPath: z.string().min(1).max(1024),
             kind: z.literal('scope'),
@@ -469,9 +604,36 @@ export interface AssetChunkMessage {
     data: Uint8Array;
 }
 
+const MAX_FILE_PATH_BYTES = 4096;
+const MAX_REQ_ID_BYTES = 256;
+
+function decodeBoundedString(
+    state: Parameters<Encoder<string>['decode']>[0],
+    maxBytes: number,
+    label: string,
+): string {
+    const len = c.uint.decode(state);
+    if (len > maxBytes) {
+        throw new Error(`${label} exceeds size limit`);
+    }
+    const buf = state.buffer;
+    if (!buf || state.start + len > state.end) {
+        throw new Error(`Truncated ${label}`);
+    }
+    const start = state.start;
+    state.start += len;
+    return Buffer.from(buf.buffer, buf.byteOffset + start, len).toString(
+        'utf8',
+    );
+}
+
 const yjsWireEncoding: Encoder<YjsWireMessage> = {
     decode(state): YjsWireMessage {
-        const filePath = c.string.decode(state);
+        const filePath = decodeBoundedString(
+            state,
+            MAX_FILE_PATH_BYTES,
+            'Yjs file path',
+        );
         const payload = c.uint8array.decode(state);
         if (payload.byteLength > MAX_YJS_MESSAGE_BYTES) {
             throw new Error('Yjs message exceeds size limit');
@@ -490,7 +652,11 @@ const yjsWireEncoding: Encoder<YjsWireMessage> = {
 
 const assetChunkEncoding: Encoder<AssetChunkMessage> = {
     decode(state): AssetChunkMessage {
-        const reqId = c.string.decode(state);
+        const reqId = decodeBoundedString(
+            state,
+            MAX_REQ_ID_BYTES,
+            'Asset request id',
+        );
         const offset = c.uint.decode(state);
         const data = c.uint8array.decode(state);
         if (data.byteLength > MAX_ASSET_CHUNK_BYTES) {
@@ -512,18 +678,10 @@ const assetChunkEncoding: Encoder<AssetChunkMessage> = {
 
 const boundedControlStringEncoding: Encoder<string> = {
     decode(state): string {
-        const len = c.uint.decode(state);
-        if (len > MAX_CONTROL_MESSAGE_BYTES) {
-            throw new Error('Control message exceeds size limit');
-        }
-        const buf = state.buffer;
-        if (!buf || state.start + len > state.end) {
-            throw new Error('Truncated control message');
-        }
-        const start = state.start;
-        state.start += len;
-        return Buffer.from(buf.buffer, buf.byteOffset + start, len).toString(
-            'utf8',
+        return decodeBoundedString(
+            state,
+            MAX_CONTROL_MESSAGE_BYTES,
+            'Control message',
         );
     },
     encode(state, s): void {

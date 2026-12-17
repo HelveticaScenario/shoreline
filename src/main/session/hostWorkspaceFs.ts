@@ -57,9 +57,11 @@ export function resolveInsideWorkspace(
             try {
                 resolved = fs.realpathSync(current);
             } catch {
-                // Dangling symlink: resolve its link target lexically against parent.
-                const target = fs.readlinkSync(current);
-                resolved = path.resolve(path.dirname(current), target);
+                // Reject dangling symlinks outright so chained symlinks or
+                // dangling targets through linked folders can never escape.
+                throw new Error(
+                    `Dangling symlink escapes workspace: ${relPath}`,
+                );
             }
             if (!isInsideRoot(rootReal, resolved)) {
                 throw new Error(`Symlink escapes workspace: ${relPath}`);

@@ -1065,10 +1065,7 @@ impl Synthesizer {
         } else {
             None
         };
-        let trigger = if reset_clock
-            && at_bar.is_none()
-            && (self.link_enabled || self.session_clock_config.is_some())
-        {
+        let trigger = if reset_clock && at_bar.is_none() && self.link_enabled {
             QueuedTrigger::NextBar
         } else {
             trigger
