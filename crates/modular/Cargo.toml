@@ -33,7 +33,7 @@ profiling = { workspace = true }
 regex = "1.12.2"
 riff = "2"
 ringbuf = "0.4"
-rtrb = "0.3"
+rtrb = "0.4"
 schemars = "1.1.0"
 serde_json = "1.0.147"
 symphonia = { version = "0.5", default-features = false, features = [
