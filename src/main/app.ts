@@ -1368,7 +1368,8 @@ function lspSubprogramTranspiler(
 }
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
-    const { source, sourceId, targetSlotIds, trigger, uri } = request;
+    const { editorSource, source, sourceId, targetSlotIds, trigger, uri } =
+        request;
     // Taken before compiling: the engine applies every control edit made after
     // this point over the compiled patch, so a control moved while the patch
     // compiles keeps its new value.
@@ -1395,6 +1396,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                     {
                         ...buildExecutionOptions(),
                         autoCommit: false,
+                        editorSource,
                         targetSlotIds: targetSlotIds
                             ? new Set(targetSlotIds)
                             : undefined,
@@ -3170,11 +3172,24 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
-registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, tempoMeta) =>
-    sessionManager.requestPlaybackRun(bufferPath, trigger, tempoMeta),
+registerIPCHandler(
+    'SESSION_PLAYBACK_RUN',
+    (bufferPath, trigger, tempoMeta, scope) =>
+        sessionManager.requestPlaybackRun(
+            bufferPath,
+            trigger,
+            tempoMeta,
+            scope,
+        ),
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),
+);
+registerIPCHandler('SESSION_CLAIM_SLOT', (bufferPath, slotId, mode, takeover) =>
+    sessionManager.claimSlot(bufferPath, slotId, mode, takeover),
+);
+registerIPCHandler('SESSION_RELEASE_SLOT', (bufferPath, slotId) =>
+    sessionManager.releaseSlot(bufferPath, slotId),
 );
 
 app.on('ready', () => {

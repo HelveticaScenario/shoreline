@@ -6,6 +6,7 @@ import type {
     SessionClockState,
     SessionPeer,
     SessionPlaybackCommand,
+    SessionSlotClaims,
 } from '../../shared/sessionTypes';
 import { sanitizeDisplayName } from './clockSync';
 import type { HostAssetStore } from './hostAssetStore';
@@ -42,6 +43,7 @@ export interface ConnectedGuest {
 export interface HostPeerCallbacks {
     isDisposed: () => boolean;
     getWelcomeState: () => {
+        claims: SessionSlotClaims;
         clock: SessionClockState;
         fileTree: FileTreeEntry[];
         lastPlayback: SessionPlaybackCommand | null;
@@ -200,6 +202,7 @@ export class HostPeerRegistry {
         entry.channels.sendControl({
             assignedColor: color,
             assignedPeerId: peer.id,
+            claims: welcome.claims,
             clock: welcome.clock,
             fileTree: welcome.fileTree,
             hostId: this.selfId,

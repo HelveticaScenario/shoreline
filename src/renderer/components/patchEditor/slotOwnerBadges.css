@@ -1,0 +1,11 @@
+.shoreline-slot-owner-badge {
+    color: oklch(0.72 0.03 250 / 0.58);
+    font-size: 0.85em;
+    font-style: normal;
+    margin-left: 10px;
+    pointer-events: none;
+}
+
+.shoreline-slot-owner-badge--self {
+    color: oklch(0.78 0.07 195 / 0.65);
+}

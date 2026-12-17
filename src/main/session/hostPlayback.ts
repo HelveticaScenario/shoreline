@@ -1,9 +1,11 @@
 import type { QueuedTrigger } from '@modular/core';
+import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import { extractPatchTempoMeta } from '../../shared/sessionAst';
 import type {
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
+import { assembleCommittedSource, SlotRegistry } from '../dsl/slotRegistry';
 import { barAtHostMs, defaultClock, toLocalClockConfig } from './clockSync';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
@@ -47,6 +49,7 @@ export class HostPlaybackController {
     private clock: SessionClockState = defaultClock();
     private playbackSeq = 0;
     private lastPlayback: SessionPlaybackCommand | null = null;
+    private readonly committedRegistries = new Map<string, SlotRegistry>();
 
     constructor(
         private readonly bridge: SessionHostBridge,
@@ -78,6 +81,14 @@ export class HostPlaybackController {
                 ),
             };
         }
+        const nextRegs = new Map<string, SlotRegistry>();
+        for (const [path, reg] of this.committedRegistries) {
+            nextRegs.set(remapPath(path, oldNorm, newNorm), reg);
+        }
+        this.committedRegistries.clear();
+        for (const [path, reg] of nextRegs) {
+            this.committedRegistries.set(path, reg);
+        }
     }
 
     deletePath(normalized: string): void {
@@ -87,6 +98,11 @@ export class HostPlaybackController {
         ) {
             this.lastPlayback = null;
         }
+        for (const path of [...this.committedRegistries.keys()]) {
+            if (matchesOrUnder(path, normalized)) {
+                this.committedRegistries.delete(path);
+            }
+        }
     }
 
     run(
@@ -95,9 +111,45 @@ export class HostPlaybackController {
         trigger: QueuedTrigger,
         senderId: string,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        targetSlotIds?: readonly string[],
     ): SessionPlaybackCommand {
+        const parsed = parseShoreline(source, {
+            cache: false,
+            dialect: 'sl2',
+            recover: true,
+        });
+        const tree = buildPatchDocumentTree(parsed);
+        let registry = this.committedRegistries.get(normalizedPath);
+        if (!registry) {
+            registry = new SlotRegistry();
+            this.committedRegistries.set(normalizedPath, registry);
+        }
+        const targetSet =
+            targetSlotIds !== undefined ? new Set(targetSlotIds) : undefined;
+        const plan = registry.planMerge(tree, undefined, targetSet);
+
+        let effectiveSource: string;
+        if (plan.isComplete && !targetSet) {
+            effectiveSource = source;
+            registry.commit(plan.nextCommitted);
+        } else if (plan.orderedCommitted.length > 0 || plan.isComplete) {
+            effectiveSource = assembleCommittedSource(plan.orderedCommitted);
+            registry.commit(plan.nextCommitted);
+        } else if (targetSet && targetSet.size === 0) {
+            throw new Error(
+                'Cannot run claimed tracks: you have no claimed tracks in this buffer',
+            );
+        } else {
+            throw new Error(
+                'Cannot start playback: no valid slots in patch yet',
+            );
+        }
+
         const now = Date.now();
-        const parsedMeta = extractPatchTempoMeta(source, normalizedPath);
+        const parsedMeta = extractPatchTempoMeta(
+            effectiveSource,
+            normalizedPath,
+        );
         const nextTempo =
             tempoMeta?.tempo ?? parsedMeta.tempo ?? this.clock.tempo;
         const nextNum =
@@ -151,6 +203,10 @@ export class HostPlaybackController {
             }
         }
 
+        const updatedSlots = [
+            ...plan.diff.addedSlots,
+            ...plan.diff.updatedSlots,
+        ];
         const command: SessionPlaybackCommand = {
             atBar,
             bufferPath: normalizedPath,
@@ -158,8 +214,15 @@ export class HostPlaybackController {
             kind: 'run',
             senderId,
             seq: ++this.playbackSeq,
-            source,
+            source: effectiveSource,
+            ...(plan.diff.staleSlots.length > 0
+                ? { staleSlots: [...plan.diff.staleSlots] }
+                : {}),
+            ...(targetSlotIds !== undefined
+                ? { targetSlotIds: [...targetSlotIds] }
+                : {}),
             trigger,
+            ...(updatedSlots.length > 0 ? { updatedSlots } : {}),
         };
         this.lastPlayback = command;
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
@@ -169,6 +232,7 @@ export class HostPlaybackController {
     }
 
     stop(senderId: string): SessionPlaybackCommand {
+        this.committedRegistries.clear();
         const now = Date.now();
         this.clock = {
             ...this.clock,

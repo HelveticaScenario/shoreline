@@ -449,6 +449,19 @@ export class SlotRegistry {
             }
         }
 
+        // 5b. Scoped runs never delete previously committed slots outside `targetSlotIds`
+        // (e.g. another peer mid-edit renaming or temporarily deleting their track).
+        if (targetSlotIds !== undefined) {
+            for (const [prevId, prevSnap] of this.committed) {
+                if (nextCommitted.has(prevId) || targetSlotIds.has(prevId)) {
+                    continue;
+                }
+                nextCommitted.set(prevId, prevSnap);
+                retainedIds.add(prevId);
+                unchangedSlots.push(prevId);
+            }
+        }
+
         // 6. Snapshot Pinning: retain any deleted upstream `const` or symbolic
         // track/group/bus still referenced by a `StaleRunning` (or retained) slot.
         const pinnedDeletedSlots: string[] = [];

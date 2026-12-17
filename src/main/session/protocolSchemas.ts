@@ -2,9 +2,12 @@ import { z } from 'zod';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     AssetManifestEntry,
+    PlaybackRunScope,
     SessionClockState,
     SessionPeer,
     SessionPlaybackCommand,
+    SessionSlotClaims,
+    SlotClaimRecord,
 } from '../../shared/sessionTypes';
 import {
     RemoteCursorStateSchema,
@@ -51,6 +54,32 @@ const SessionPeerSchema: z.ZodType<SessionPeer> = z.object({
 
 const QueuedTriggerSchema = z.enum(['Immediate', 'NextBeat', 'NextBar']);
 
+const SlotIdSchema = z
+    .string()
+    .regex(/^(?:track|const|setting|call):[A-Za-z0-9_$#.-]{1,120}$/);
+
+const SlotClaimRecordSchema: z.ZodType<SlotClaimRecord> = z.object({
+    mode: z.enum(['auto', 'explicit']),
+    peerId: z.string().min(1).max(128),
+    since: z.number().finite(),
+    slotId: SlotIdSchema,
+});
+
+export const SessionSlotClaimsSchema: z.ZodType<SessionSlotClaims> = z.record(
+    z.string(),
+    z.record(z.string(), SlotClaimRecordSchema),
+);
+
+const PlaybackRunScopeSchema: z.ZodType<PlaybackRunScope> =
+    z.discriminatedUnion('mode', [
+        z.object({ mode: z.literal('all') }),
+        z.object({ mode: z.literal('claimed') }),
+        z.object({
+            mode: z.literal('slots'),
+            slotIds: z.array(z.string().min(1).max(256)).max(256),
+        }),
+    ]);
+
 const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
         z.object({
@@ -61,7 +90,10 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
             source: z.string(),
+            staleSlots: z.array(z.string()).optional(),
+            targetSlotIds: z.array(z.string()).optional(),
             trigger: QueuedTriggerSchema,
+            updatedSlots: z.array(z.string()).optional(),
         }),
         z.object({
             clock: SessionClockStateSchema,
@@ -80,6 +112,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         assignedColor: z.string().min(1).max(32),
         assignedPeerId: z.string().min(1).max(128),
+        claims: SessionSlotClaimsSchema.optional(),
         clock: SessionClockStateSchema,
         fileTree: z.array(FileTreeEntrySchema),
         hostId: z.string().min(1).max(128),
@@ -95,6 +128,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         peers: z.array(SessionPeerSchema),
         type: z.literal('peers'),
+    }),
+    z.object({
+        claims: SessionSlotClaimsSchema,
+        type: z.literal('claims'),
     }),
     z.object({
         fileTree: z.array(FileTreeEntrySchema),
@@ -192,6 +229,7 @@ export const RpcRenamePathParamSchema = z.object({
 
 export const RpcPlaybackRunParamSchema = z.object({
     bufferPath: z.string().min(1).max(1024),
+    scope: PlaybackRunScopeSchema.optional(),
     tempoMeta: z
         .object({
             denominator: z.number().int().min(1).max(64),
@@ -200,4 +238,15 @@ export const RpcPlaybackRunParamSchema = z.object({
         })
         .optional(),
     trigger: QueuedTriggerSchema.optional().default('Immediate'),
+});
+
+export const RpcClaimSlotParamSchema = z.object({
+    bufferPath: z.string().min(1).max(1024),
+    mode: z.enum(['auto', 'explicit']).optional().default('explicit'),
+    slotId: SlotIdSchema,
+});
+
+export const RpcReleaseSlotParamSchema = z.object({
+    bufferPath: z.string().min(1).max(1024),
+    slotId: SlotIdSchema,
 });

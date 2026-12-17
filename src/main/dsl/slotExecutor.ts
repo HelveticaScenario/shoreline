@@ -58,6 +58,12 @@ export interface Sl2SubprogramOptions extends Omit<
 > {
     /** Optional slot subset to commit (e.g. multiplayer user's claimed slots). */
     targetSlotIds?: ReadonlySet<string>;
+    /**
+     * Optional live editor text when `source` is a Host-assembled committed
+     * multiplayer snapshot that differs from the local editor buffer; remaps
+     * returned UI/LSP coordinates onto `editorSource`.
+     */
+    editorSource?: string;
     /** Optional graph validator (e.g. Rust `validatePatchGraph`) for per-slot validation isolation. */
     validatePatch?: (patch: PatchGraph) => readonly ValidationError[];
     /**
@@ -607,6 +613,23 @@ export async function executeSl2Subprograms(
                     if (options.autoCommit !== false) {
                         registry.commit(tentativePlan.nextCommitted);
                     }
+                    if (
+                        options.editorSource !== undefined &&
+                        options.editorSource !== source
+                    ) {
+                        const editorTree = buildPatchDocumentTree(
+                            parseShoreline(options.editorSource, {
+                                cache: false,
+                                dialect: 'sl2',
+                                recover: true,
+                            }),
+                        );
+                        remapPartialLocations(
+                            execution,
+                            tentativePlan.orderedCommitted,
+                            editorTree,
+                        );
+                    }
                     return {
                         diagnostics: allStaticDiagnostics,
                         diff: tentativePlan.diff,
@@ -756,7 +779,22 @@ export async function executeSl2Subprograms(
             ? options.validatePatch(execution.patch)
             : [];
         if (validationErrors.length === 0) {
-            remapPartialLocations(execution, plan.orderedCommitted, tree);
+            const locationTree =
+                options.editorSource !== undefined &&
+                options.editorSource !== source
+                    ? buildPatchDocumentTree(
+                          parseShoreline(options.editorSource, {
+                              cache: false,
+                              dialect: 'sl2',
+                              recover: true,
+                          }),
+                      )
+                    : tree;
+            remapPartialLocations(
+                execution,
+                plan.orderedCommitted,
+                locationTree,
+            );
             if (options.autoCommit !== false) {
                 registry.commit(plan.nextCommitted);
             }

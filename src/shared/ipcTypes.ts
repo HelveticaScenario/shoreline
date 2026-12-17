@@ -21,6 +21,7 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
@@ -30,6 +31,7 @@ import type {
     SessionPlaybackCommand,
     SessionSnapshot,
     SessionYjsUpdateEvent,
+    SlotClaimResult,
 } from './sessionTypes';
 import type {
     ApplyPatchError,
@@ -240,6 +242,12 @@ export interface DslExecuteRequest {
     uri?: string;
     /** The editor model's version. */
     version?: number;
+    /**
+     * Live editor buffer text when executing a Host-assembled multiplayer
+     * committed source that differs from the local model; used to remap UI/LSP
+     * locations back onto exact editor offsets.
+     */
+    editorSource?: string;
     /** When set, restricts `.sl2` sub-program commits to the given slot IDs (e.g. claimed tracks). */
     targetSlotIds?: string[];
 }
@@ -553,6 +561,8 @@ export const IPC_CHANNELS = {
     SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    SESSION_CLAIM_SLOT: 'modular:session:claim-slot',
+    SESSION_RELEASE_SLOT: 'modular:session:release-slot',
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
@@ -834,8 +844,19 @@ export interface IPCHandlers {
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        scope?: PlaybackRunScope,
     ) => Promise<SessionPlaybackCommand>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
+    [IPC_CHANNELS.SESSION_CLAIM_SLOT]: (
+        bufferPath: string,
+        slotId: string,
+        mode?: 'auto' | 'explicit',
+        takeover?: boolean,
+    ) => Promise<SlotClaimResult>;
+    [IPC_CHANNELS.SESSION_RELEASE_SLOT]: (
+        bufferPath: string,
+        slotId: string,
+    ) => Promise<boolean>;
     // Multiplayer session (push from main to renderer)
     [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;
     [IPC_CHANNELS.SESSION_ON_YJS_UPDATE]: (

@@ -4,12 +4,14 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionRole,
     SessionSnapshot,
+    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
@@ -353,18 +355,51 @@ export class SessionManager {
         this.active?.sendLiveControl(event);
     }
 
+    claimSlot(
+        bufferPath: string,
+        slotId: string,
+        mode: 'auto' | 'explicit' = 'explicit',
+        takeover = false,
+    ): Promise<SlotClaimResult> {
+        return Promise.resolve().then(() => {
+            const active = this.requireActive();
+            if (active instanceof HostSession) {
+                return active.claimSlot(bufferPath, slotId, mode, takeover);
+            }
+            return active.claimSlot(bufferPath, slotId, mode);
+        });
+    }
+
+    releaseSlot(bufferPath: string, slotId: string): Promise<boolean> {
+        return Promise.resolve().then(() =>
+            this.requireActive().releaseSlot(bufferPath, slotId),
+        );
+    }
+
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        scope?: PlaybackRunScope,
     ): Promise<SessionPlaybackCommand> {
-        return Promise.resolve().then(() =>
-            this.requireActive().requestPlaybackRun(
+        return Promise.resolve().then(() => {
+            const active = this.requireActive();
+            if (active instanceof HostSession) {
+                return active.requestPlaybackRun(
+                    bufferPath,
+                    trigger,
+                    tempoMeta,
+                    undefined,
+                    scope,
+                );
+            }
+            return active.requestPlaybackRun(
                 bufferPath,
                 trigger,
                 tempoMeta,
-            ),
-        );
+                scope,
+            );
+        });
     }
 
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {

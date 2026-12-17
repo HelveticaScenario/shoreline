@@ -258,7 +258,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         const [r1, r2, r3, r4, r5] = await Promise.all([
             host.commitControlIntent({
                 bufferPath: 'main.sl',
-                group: [],
+                group: ['cutoff'],
                 kind: 'slider',
                 label: 'Cutoff',
                 value: 3.25,
@@ -382,6 +382,28 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
         expect(guestAEvents.playbacks[1].kind).toBe('stop');
         expect(guestBEvents.playbacks[1].kind).toBe('stop');
+
+        // 5b. Track claiming & release sync across Host and Guests via RPC + control channel.
+        const claimed = await guestA.claimSlot('main.sl', 'track:bass', 'auto');
+        expect(claimed.ok).toBe(true);
+        await waitFor(
+            () =>
+                host.getSnapshot().claims?.['main.sl']?.['track:bass']
+                    ?.peerId === guestA.getSnapshot().selfId &&
+                guestB.getSnapshot().claims?.['main.sl']?.['track:bass']
+                    ?.peerId === guestA.getSnapshot().selfId,
+        );
+        // Guest B cannot steal Guest A's claimed track.
+        const stolen = await guestB.claimSlot(
+            'main.sl',
+            'track:bass',
+            'explicit',
+        );
+        expect(stolen.ok).toBe(false);
+        expect(await guestA.releaseSlot('main.sl', 'track:bass')).toBe(true);
+        await waitFor(
+            () => !guestB.getSnapshot().claims?.['main.sl']?.['track:bass'],
+        );
 
         // 6. Rename & delete propagate onPathRenamed / onPathDeleted events to guests.
         await guestA.renamePath('extra.sl', 'lead.sl');

@@ -1,4 +1,10 @@
+import { useSyncExternalStore } from 'react';
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
+import {
+    getSessionBridgeState,
+    setFocusOwnedSlots,
+    subscribeSessionBridge,
+} from '../session/sessionBridge';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
 import './SessionActiveView.css';
 
@@ -34,6 +40,10 @@ export function SessionActiveView({
     onLeave,
 }: SessionActiveViewProps) {
     const pendingRequests = snapshot.pendingJoinRequests ?? [];
+    const { focusOwnedSlots } = useSyncExternalStore(
+        subscribeSessionBridge,
+        getSessionBridgeState,
+    );
 
     return (
         <div className="session-panel-body">
@@ -200,6 +210,18 @@ export function SessionActiveView({
             </div>
 
             <div className="session-footer">
+                <button
+                    type="button"
+                    className={`session-focus-btn${focusOwnedSlots ? ' is-active' : ''}`}
+                    aria-pressed={focusOwnedSlots}
+                    onClick={() => setFocusOwnedSlots(!focusOwnedSlots)}
+                >
+                    <span>
+                        {focusOwnedSlots
+                            ? 'Showing My Tracks'
+                            : 'Focus My Tracks'}
+                    </span>
+                </button>
                 <button
                     type="button"
                     className="session-leave-btn"

@@ -6,14 +6,17 @@ import type {
     AssetManifestEntry,
     ControlCommitResult,
     JoinSessionOptions,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionClockState,
     SessionControlApplyEvent,
     SessionPeer,
     SessionPlaybackCommand,
+    SessionSlotClaims,
     SessionSnapshot,
     SessionStatus,
+    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { defaultClock, sanitizeCursor, sanitizeDisplayName } from './clockSync';
 import { GuestAssetCache } from './guestAssetCache';
@@ -46,6 +49,7 @@ export class GuestSession implements GuestMessageContext {
     private selfName: string;
     hostName: string | null = null;
     peers: SessionPeer[] = [];
+    claims: SessionSlotClaims = {};
     fileTree: FileTreeEntry[] = [];
     clock: SessionClockState = defaultClock();
     manifestReady = false;
@@ -119,6 +123,7 @@ export class GuestSession implements GuestMessageContext {
     getSnapshot(): SessionSnapshot {
         return {
             awaitingApproval: this.awaitingApproval,
+            claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,
             fileTree: this.fileTree,
             hostName: this.hostName,
@@ -313,13 +318,35 @@ export class GuestSession implements GuestMessageContext {
         }) as Promise<ControlCommitResult>;
     }
 
+    claimSlot(
+        bufferPath: string,
+        slotId: string,
+        mode: 'auto' | 'explicit' = 'explicit',
+    ): Promise<SlotClaimResult> {
+        return this.transport.sendRpc('claimSlot', {
+            bufferPath: normalizeRelativePath(bufferPath),
+            mode,
+            slotId,
+        }) as Promise<SlotClaimResult>;
+    }
+
+    async releaseSlot(bufferPath: string, slotId: string): Promise<boolean> {
+        const res = (await this.transport.sendRpc('releaseSlot', {
+            bufferPath: normalizeRelativePath(bufferPath),
+            slotId,
+        })) as { ok?: boolean } | null;
+        return Boolean(res?.ok);
+    }
+
     requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        scope?: PlaybackRunScope,
     ): Promise<SessionPlaybackCommand> {
         return this.transport.sendRpc('playbackRun', {
             bufferPath: normalizeRelativePath(bufferPath),
+            ...(scope ? { scope } : {}),
             tempoMeta,
             trigger,
         }) as Promise<SessionPlaybackCommand>;

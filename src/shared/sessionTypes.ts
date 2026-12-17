@@ -66,6 +66,32 @@ export interface AssetManifestEntry {
     kind: AssetKind;
 }
 
+/** Ownership claim on a top-level `.sl2` slot (typically a track/group/bus) inside a session buffer. */
+export interface SlotClaimRecord {
+    slotId: string;
+    peerId: string;
+    mode: 'auto' | 'explicit';
+    since: number;
+}
+
+/** Per-buffer slot claims map, keyed by canonical `slotId` (e.g. `"track:bass"`). */
+export type BufferSlotClaims = Record<string, SlotClaimRecord>;
+
+/** Session-wide slot claims map, keyed by workspace-relative POSIX buffer path. */
+export type SessionSlotClaims = Record<string, BufferSlotClaims>;
+
+/** Result of a `claimSlot` RPC call. */
+export interface SlotClaimResult {
+    ok: boolean;
+    ownerPeerId?: string;
+}
+
+/** Scope requested when running a patch in a multiplayer session. */
+export type PlaybackRunScope =
+    | { mode: 'all' }
+    | { mode: 'claimed' }
+    | { mode: 'slots'; slotIds: string[] };
+
 /** Synced Play / Update / Stop command broadcast by the Host. */
 export type SessionPlaybackCommand =
     | {
@@ -79,6 +105,12 @@ export type SessionPlaybackCommand =
           clock: SessionClockState;
           senderId: string;
           seq: number;
+          /** Canonical slot IDs updated in this commit (when resolved by Host's SlotRegistry). */
+          updatedSlots?: string[];
+          /** Canonical slot IDs held at their last committed snapshot due to errors or scoping. */
+          staleSlots?: string[];
+          /** Scoped slot IDs requested by the sender, if any. */
+          targetSlotIds?: string[];
       }
     | {
           kind: 'stop';
@@ -285,6 +317,8 @@ export interface SessionSnapshot {
     workspaceRoot: string | null;
     /** Currently active synced file tree when in a session. */
     fileTree: FileTreeEntry[];
+    /** Live per-buffer `.sl2` slot ownership claims across connected peers. */
+    claims?: SessionSlotClaims;
     /** Last error surfaced to the user, if any. */
     error?: string;
 }

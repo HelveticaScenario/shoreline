@@ -1,0 +1,219 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { editor } from 'monaco-editor';
+import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
+import electronAPI from '../../electronAPI';
+import type { Monaco } from '../../hooks/useCustomMonaco';
+import {
+    getSessionBridgeState,
+    isSessionApplyingRemote,
+    modelUriToSessionBufferPath,
+    subscribeSessionBridge,
+} from '../../session/sessionBridge';
+import {
+    computeScopedFoldLines,
+    computeSlotOwnerBadges,
+    detectAutoClaimSlot,
+} from '../monaco/slotFoldingController';
+import './slotOwnerBadges.css';
+
+interface UseSlotFoldingParams {
+    editor: editor.IStandaloneCodeEditor | null;
+    monaco: Monaco | null;
+}
+
+function parseSl2Tree(source: string) {
+    return buildPatchDocumentTree(
+        parseShoreline(source, { cache: false, dialect: 'sl2', recover: true }),
+    );
+}
+
+/**
+ * Drives multiplayer track auto-claiming, subtle chalk-on-slate owner badges on
+ * track header lines, and Scoped View folding (collapsing unowned multiline
+ * tracks to their 1-line header when "Focus my tracks" is enabled).
+ */
+export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
+    const { focusOwnedSlots, snapshot } = useSyncExternalStore(
+        subscribeSessionBridge,
+        getSessionBridgeState,
+    );
+    const connected = snapshot.status === 'connected';
+    const claims = snapshot.claims;
+    const peers = snapshot.peers;
+    const selfId = snapshot.selfId;
+
+    // Track auto-folded lines per model so switching tabs never unfolds lines
+    // from a different file, and manually unfolded tracks stay unfolded.
+    const foldedByModelRef = useRef(
+        new WeakMap<editor.ITextModel, Set<number>>(),
+    );
+    const inFlightClaimsRef = useRef(new Set<string>());
+    const claimsRef = useRef(claims);
+    const peersRef = useRef(peers);
+    const selfIdRef = useRef(selfId);
+    const focusRef = useRef(focusOwnedSlots);
+
+    useEffect(() => {
+        claimsRef.current = claims;
+        peersRef.current = peers;
+        selfIdRef.current = selfId;
+        focusRef.current = focusOwnedSlots;
+    }, [claims, peers, selfId, focusOwnedSlots]);
+
+    useEffect(() => {
+        if (!editor || !monaco || !connected) {
+            if (editor) {
+                const model = editor.getModel();
+                const prev = model ? foldedByModelRef.current.get(model) : null;
+                if (model && prev && prev.size > 0) {
+                    foldedByModelRef.current.delete(model);
+                    editor.trigger('slotFolding', 'editor.unfold', {
+                        selectionLines: [...prev],
+                    });
+                }
+            }
+            return;
+        }
+        const decorations = editor.createDecorationsCollection([]);
+
+        const applyBadgesAndFolds = () => {
+            const model = editor.getModel();
+            const relPath = model
+                ? modelUriToSessionBufferPath(model.uri)
+                : null;
+            if (!model || model.isDisposed() || !relPath) {
+                decorations.set([]);
+                return;
+            }
+            const tree = parseSl2Tree(model.getValue());
+            const bufferClaims = claimsRef.current?.[relPath];
+            const badges = computeSlotOwnerBadges(
+                tree,
+                bufferClaims,
+                peersRef.current,
+                selfIdRef.current,
+            );
+            decorations.set(
+                badges.map((b) => ({
+                    options: {
+                        after: {
+                            content: b.isSelf
+                                ? ` · ${b.ownerName} (you)`
+                                : ` · ${b.ownerName}`,
+                            inlineClassName: b.isSelf
+                                ? 'shoreline-slot-owner-badge shoreline-slot-owner-badge--self'
+                                : 'shoreline-slot-owner-badge',
+                        },
+                        stickiness:
+                            monaco.editor.TrackedRangeStickiness
+                                .NeverGrowsWhenTypingAtEdges,
+                    },
+                    range: new monaco.Range(
+                        b.lineNumber,
+                        b.endColumn,
+                        b.lineNumber,
+                        b.endColumn,
+                    ),
+                })),
+            );
+
+            const targetLines = computeScopedFoldLines(
+                tree,
+                bufferClaims,
+                selfIdRef.current,
+                focusRef.current,
+            );
+            const prevSet =
+                foldedByModelRef.current.get(model) ?? new Set<number>();
+            const targetSet = new Set(targetLines);
+            const toUnfold = [...prevSet].filter(
+                (line) => !targetSet.has(line),
+            );
+            const toFold = targetLines.filter((line) => !prevSet.has(line));
+            if (toUnfold.length > 0) {
+                editor.trigger('slotFolding', 'editor.unfold', {
+                    selectionLines: toUnfold,
+                });
+            }
+            if (toFold.length > 0) {
+                editor.trigger('slotFolding', 'editor.fold', {
+                    selectionLines: toFold,
+                });
+            }
+            if (targetSet.size > 0) {
+                foldedByModelRef.current.set(model, targetSet);
+            } else {
+                foldedByModelRef.current.delete(model);
+            }
+        };
+
+        let modelSub: { dispose: () => void } | null = null;
+        let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const scheduleRefresh = () => {
+            if (debounceTimer) {
+                clearTimeout(debounceTimer);
+            }
+            debounceTimer = setTimeout(() => {
+                debounceTimer = null;
+                applyBadgesAndFolds();
+            }, 120);
+        };
+
+        const bindActiveModel = () => {
+            modelSub?.dispose();
+            modelSub = null;
+            applyBadgesAndFolds();
+            const model = editor.getModel();
+            if (!model || model.isDisposed()) {
+                return;
+            }
+            modelSub = model.onDidChangeContent((event) => {
+                scheduleRefresh();
+                if (isSessionApplyingRemote() || event.changes.length === 0) {
+                    return;
+                }
+                const relPath = modelUriToSessionBufferPath(model.uri);
+                if (!relPath) {
+                    return;
+                }
+                const firstChange = event.changes[0];
+                const postEditOffset =
+                    firstChange.rangeOffset + firstChange.text.length;
+                const tree = parseSl2Tree(model.getValue());
+                const bufferClaims = claimsRef.current?.[relPath];
+                const slotId = detectAutoClaimSlot(
+                    tree,
+                    postEditOffset,
+                    bufferClaims,
+                    selfIdRef.current,
+                );
+                if (!slotId) {
+                    return;
+                }
+                const key = `${relPath}::${slotId}`;
+                if (inFlightClaimsRef.current.has(key)) {
+                    return;
+                }
+                inFlightClaimsRef.current.add(key);
+                void electronAPI.session
+                    .claimSlot(relPath, slotId, 'auto')
+                    .finally(() => {
+                        inFlightClaimsRef.current.delete(key);
+                    });
+            });
+        };
+
+        bindActiveModel();
+        const swapSub = editor.onDidChangeModel(bindActiveModel);
+
+        return () => {
+            if (debounceTimer) {
+                clearTimeout(debounceTimer);
+            }
+            modelSub?.dispose();
+            swapSub.dispose();
+            decorations.clear();
+        };
+    }, [editor, monaco, connected, focusOwnedSlots, claims, peers, selfId]);
+}

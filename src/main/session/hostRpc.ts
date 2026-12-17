@@ -2,10 +2,12 @@ import type { QueuedTrigger } from '@modular/core';
 import type {
     AssetManifestEntry,
     ControlCommitResult,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
+    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
@@ -16,8 +18,10 @@ import {
     SessionControlApplySchema,
 } from './protocolControlSchemas';
 import {
+    RpcClaimSlotParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
+    RpcReleaseSlotParamSchema,
     RpcRenamePathParamSchema,
     RpcWriteFileParamSchema,
     type ControlMessage,
@@ -84,8 +88,21 @@ export interface HostRpcTarget {
             | { tempo: number; numerator: number; denominator: number }
             | undefined,
         senderId: string,
+        scope?: PlaybackRunScope,
     ) => Promise<SessionPlaybackCommand>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
+    claimSlot: (
+        bufferPath: string,
+        slotId: string,
+        mode: 'auto' | 'explicit',
+        takeover: boolean,
+        senderId: string,
+    ) => SlotClaimResult;
+    releaseSlot: (
+        bufferPath: string,
+        slotId: string,
+        senderId: string,
+    ) => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
     onControlApply: (event: SessionControlApplyEvent) => void;
     onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
@@ -164,17 +181,30 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, trigger, tempoMeta } =
+        const { bufferPath, scope, trigger, tempoMeta } =
             RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
             tempoMeta,
             peerId,
+            scope,
         );
     });
 
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
+
+    rpc.respond('claimSlot', (params) => {
+        const { bufferPath, mode, slotId } =
+            RpcClaimSlotParamSchema.parse(params);
+        // Guests may never force-takeover another peer's claimed slot.
+        return target.claimSlot(bufferPath, slotId, mode, false, peerId);
+    });
+
+    rpc.respond('releaseSlot', (params) => {
+        const { bufferPath, slotId } = RpcReleaseSlotParamSchema.parse(params);
+        return { ok: target.releaseSlot(bufferPath, slotId, peerId) };
+    });
 
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();

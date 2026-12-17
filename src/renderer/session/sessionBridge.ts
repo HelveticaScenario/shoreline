@@ -27,10 +27,12 @@ const DISCONNECTED_SNAPSHOT: SessionSnapshot = {
 interface BridgeState {
     snapshot: SessionSnapshot;
     diverged: boolean;
+    focusOwnedSlots: boolean;
 }
 
 let state: BridgeState = {
     diverged: false,
+    focusOwnedSlots: false,
     snapshot: DISCONNECTED_SNAPSHOT,
 };
 
@@ -54,8 +56,10 @@ export function getSessionBridgeState(): BridgeState {
 }
 
 export function setSessionSnapshot(snapshot: SessionSnapshot): void {
-    const diverged = snapshot.status === 'connected' ? state.diverged : false;
-    state = { diverged, snapshot };
+    const connected = snapshot.status === 'connected';
+    const diverged = connected ? state.diverged : false;
+    const focusOwnedSlots = connected ? state.focusOwnedSlots : false;
+    state = { diverged, focusOwnedSlots, snapshot };
     if (snapshot.status !== 'connected') {
         clearSessionCursors();
     } else {
@@ -101,6 +105,18 @@ export function clearLocalControlsDiverged(): void {
     }
     state = { ...state, diverged: false };
     notify();
+}
+
+export function setFocusOwnedSlots(enabled: boolean): void {
+    if (state.focusOwnedSlots === enabled) {
+        return;
+    }
+    state = { ...state, focusOwnedSlots: enabled };
+    notify();
+}
+
+export function isFocusOwnedSlots(): boolean {
+    return isInMultiplayerSession() && state.focusOwnedSlots;
 }
 
 // ---------------------------------------------------------------------------

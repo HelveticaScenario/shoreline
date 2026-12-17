@@ -1,19 +1,23 @@
 import type { Duplex } from 'node:stream';
+import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import type { QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     ControlCommitResult,
     HostSessionOptions,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
     SessionStatus,
+    SlotClaimResult,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
 import { HostAssetStore } from './hostAssetStore';
+import { HostClaimStore } from './hostClaims';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
 import { HostPeerRegistry } from './hostPeers';
@@ -54,6 +58,7 @@ export class HostSession implements HostRpcTarget {
     private readonly files: HostFileStore;
     readonly peerRegistry: HostPeerRegistry;
     private readonly playback: HostPlaybackController;
+    private readonly claims = new HostClaimStore();
     private readonly controlQueue: HostControlCommitQueue;
 
     private disposed = false;
@@ -100,6 +105,9 @@ export class HostSession implements HostRpcTarget {
                 this.peerRegistry.deletePaths(normalized);
                 this.playback.deletePath(normalized);
                 this.controlQueue.deletePaths(normalized);
+                if (this.claims.deletePath(normalized)) {
+                    this.broadcastClaims();
+                }
                 this.peerRegistry.broadcastControl({
                     path: normalized,
                     type: 'pathDeleted',
@@ -109,6 +117,9 @@ export class HostSession implements HostRpcTarget {
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
                 this.controlQueue.remapPaths(oldNorm, newNorm);
+                if (this.claims.remapPath(oldNorm, newNorm)) {
+                    this.broadcastClaims();
+                }
                 this.peerRegistry.broadcastControl({
                     newPath: newNorm,
                     oldPath: oldNorm,
@@ -143,6 +154,7 @@ export class HostSession implements HostRpcTarget {
             {
                 emitState: () => this.emitState(),
                 getWelcomeState: () => ({
+                    claims: this.claims.getSnapshot(),
                     clock: this.playback.getClock(),
                     fileTree: this.fileTree,
                     lastPlayback: this.playback.getLastPlayback(),
@@ -156,6 +168,12 @@ export class HostSession implements HostRpcTarget {
                     handleGuestYjsSync(this.docs, peerId, guest, msg),
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
+                    if (this.claims.releaseAllForPeer(peerId)) {
+                        this.peerRegistry.broadcastControl({
+                            claims: this.claims.getSnapshot(),
+                            type: 'claims',
+                        });
+                    }
                 },
             },
         );
@@ -164,6 +182,7 @@ export class HostSession implements HostRpcTarget {
 
     getSnapshot(): SessionSnapshot {
         return {
+            claims: this.claims.getSnapshot(),
             clockOffsetMs: 0,
             fileTree: this.fileTree,
             hostName: this.peerRegistry.selfName,
@@ -380,11 +399,59 @@ export class HostSession implements HostRpcTarget {
         return this.controlQueue.enqueue(intent);
     }
 
+    claimSlot(
+        bufferPath: string,
+        slotId: string,
+        mode: 'auto' | 'explicit' = 'explicit',
+        takeover = false,
+        senderId = this.peerRegistry.selfId,
+    ): SlotClaimResult {
+        const normalized = normalizeRelativePath(bufferPath);
+        const allowTakeover = takeover && senderId === this.peerRegistry.selfId;
+        const result = this.claims.claim(
+            normalized,
+            slotId,
+            senderId,
+            mode,
+            allowTakeover,
+        );
+        if (result.changed) {
+            this.broadcastClaims();
+        }
+        return { ok: result.ok, ownerPeerId: result.ownerPeerId };
+    }
+
+    releaseSlot(
+        bufferPath: string,
+        slotId: string,
+        senderId = this.peerRegistry.selfId,
+    ): boolean {
+        const normalized = normalizeRelativePath(bufferPath);
+        const isHost = senderId === this.peerRegistry.selfId;
+        const changed = this.claims.release(
+            normalized,
+            slotId,
+            senderId,
+            isHost,
+        );
+        if (changed) {
+            this.broadcastClaims();
+        }
+        return changed;
+    }
+
+    private broadcastClaims(): void {
+        const claims = this.claims.getSnapshot();
+        this.peerRegistry.broadcastControl({ claims, type: 'claims' });
+        this.emitState();
+    }
+
     async requestPlaybackRun(
         bufferPath: string,
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
         senderId = this.peerRegistry.selfId,
+        scope?: PlaybackRunScope,
     ): Promise<SessionPlaybackCommand> {
         await this.controlQueue.drain();
         const normalized = normalizeRelativePath(bufferPath);
@@ -394,12 +461,34 @@ export class HostSession implements HostRpcTarget {
             source = this.docs.getContent(normalized) ?? loaded.content;
         }
         this.controlQueue.clearBuffer(normalized);
+        const liveSlotIds = new Set(
+            buildPatchDocumentTree(
+                parseShoreline(source, {
+                    cache: false,
+                    dialect: 'sl2',
+                    recover: true,
+                }),
+            ).slots.map((s) => s.id),
+        );
+        if (this.claims.pruneBufferSlots(normalized, liveSlotIds)) {
+            this.broadcastClaims();
+        }
+        let targetSlotIds: string[] | undefined;
+        if (scope?.mode === 'claimed') {
+            targetSlotIds = this.claims.claimedSlotsForPeer(
+                normalized,
+                senderId,
+            );
+        } else if (scope?.mode === 'slots') {
+            targetSlotIds = [...scope.slotIds];
+        }
         return this.playback.run(
             normalized,
             source,
             trigger,
             senderId,
             tempoMeta,
+            targetSlotIds,
         );
     }
 

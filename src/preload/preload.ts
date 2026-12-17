@@ -37,6 +37,7 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
+    PlaybackRunScope,
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
@@ -46,6 +47,7 @@ import type {
     SessionPlaybackCommand,
     SessionSnapshot,
     SessionYjsUpdateEvent,
+    SlotClaimResult,
 } from '../shared/sessionTypes';
 
 /**
@@ -367,8 +369,16 @@ export interface ElectronAPI {
                 numerator: number;
                 denominator: number;
             },
+            scope?: PlaybackRunScope,
         ) => Promise<SessionPlaybackCommand>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
+        claimSlot: (
+            bufferPath: string,
+            slotId: string,
+            mode?: 'auto' | 'explicit',
+            takeover?: boolean,
+        ) => Promise<SlotClaimResult>;
+        releaseSlot: (bufferPath: string, slotId: string) => Promise<boolean>;
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
         onYjsUpdate: (
             callback: (event: SessionYjsUpdateEvent) => void,
@@ -687,9 +697,19 @@ const electronAPI: ElectronAPI = {
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         sendLiveControl: (event) =>
             invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
-        playbackRun: (bufferPath, trigger, tempoMeta) =>
-            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),
+        playbackRun: (bufferPath, trigger, tempoMeta, scope) =>
+            invokeIPC(
+                'SESSION_PLAYBACK_RUN',
+                bufferPath,
+                trigger,
+                tempoMeta,
+                scope,
+            ),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
+        claimSlot: (bufferPath, slotId, mode, takeover) =>
+            invokeIPC('SESSION_CLAIM_SLOT', bufferPath, slotId, mode, takeover),
+        releaseSlot: (bufferPath, slotId) =>
+            invokeIPC('SESSION_RELEASE_SLOT', bufferPath, slotId),
         onState: menuEventHandler<[SessionSnapshot]>(
             IPC_CHANNELS.SESSION_ON_STATE,
         ),

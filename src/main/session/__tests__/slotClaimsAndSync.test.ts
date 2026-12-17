@@ -1,0 +1,220 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
+import { HostClaimStore } from '../hostClaims';
+import { HostPlaybackController } from '../hostPlayback';
+import type { SessionHostBridge } from '../sessionTypesInternal';
+
+function makeBridge(): SessionHostBridge {
+    return {
+        cacheRoot: '/tmp/test-cache',
+        getCodeStyle: () => ({
+            bracketSpacing: true,
+            printWidth: 80,
+            quote: "'",
+            tabWidth: 4,
+            trailingComma: true,
+            useTabs: false,
+        }),
+        getHostWorkspaceRoot: () => '/tmp/ws',
+        listWorkspaceTree: async () => [],
+        onClockConfig: vi.fn(),
+        onFileSaved: vi.fn(),
+        onPlaybackCommand: vi.fn(),
+        onStateChange: vi.fn(),
+        onYjsUpdate: vi.fn(),
+    };
+}
+
+describe('HostClaimStore', () => {
+    it('supports auto-claim without stealing, explicit Host takeover, release, and disconnect cleanup', () => {
+        const store = new HostClaimStore();
+
+        // Peer A auto-claims track:bass
+        expect(store.claim('song.sl', 'track:bass', 'peer-a', 'auto')).toEqual({
+            changed: true,
+            ok: true,
+            ownerPeerId: 'peer-a',
+        });
+
+        // Peer B cannot steal via auto or non-takeover explicit claim
+        expect(store.claim('song.sl', 'track:bass', 'peer-b', 'auto')).toEqual({
+            changed: false,
+            ok: false,
+            ownerPeerId: 'peer-a',
+        });
+        expect(
+            store.claim('song.sl', 'track:bass', 'peer-b', 'explicit', false),
+        ).toEqual({
+            changed: false,
+            ok: false,
+            ownerPeerId: 'peer-a',
+        });
+
+        // Host explicit takeover succeeds
+        expect(
+            store.claim('song.sl', 'track:bass', 'host', 'explicit', true),
+        ).toEqual({
+            changed: true,
+            ok: true,
+            ownerPeerId: 'host',
+        });
+
+        // Peer B claims track:lead, then disconnects -> automatically released
+        expect(store.claim('song.sl', 'track:lead', 'peer-b', 'auto').ok).toBe(
+            true,
+        );
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([
+            'track:lead',
+        ]);
+        expect(store.releaseAllForPeer('peer-b')).toBe(true);
+        expect(store.claimedSlotsForPeer('song.sl', 'peer-b')).toEqual([]);
+        expect(store.getSnapshot()['song.sl']?.['track:lead']).toBeUndefined();
+        expect(store.getSnapshot()['song.sl']?.['track:bass']?.peerId).toBe(
+            'host',
+        );
+    });
+
+    it('remaps and deletes claims across file renames and deletions', () => {
+        const store = new HostClaimStore();
+        store.claim('songs/a.sl', 'track:bass', 'peer-a', 'explicit');
+
+        expect(store.remapPath('songs', 'sets')).toBe(true);
+        expect(store.claimedSlotsForPeer('sets/a.sl', 'peer-a')).toEqual([
+            'track:bass',
+        ]);
+
+        expect(store.deletePath('sets')).toBe(true);
+        expect(store.getSnapshot()).toEqual({});
+    });
+
+    it('rejects invalid slotIds and prunes dead claims for deleted tracks', () => {
+        const store = new HostClaimStore();
+        expect(
+            store.claim('song.sl', '__proto__', 'peer-a', 'explicit').ok,
+        ).toBe(false);
+        expect(
+            store.claim('song.sl', 'bad slot!', 'peer-a', 'explicit').ok,
+        ).toBe(false);
+        expect(
+            store.claim('song.sl', 'track:bass', 'peer-a', 'explicit').ok,
+        ).toBe(true);
+        expect(
+            store.claim('song.sl', 'track:lead', 'peer-b', 'explicit').ok,
+        ).toBe(true);
+
+        expect(store.pruneBufferSlots('song.sl', new Set(['track:bass']))).toBe(
+            true,
+        );
+        expect(store.getSnapshot()['song.sl']?.['track:lead']).toBeUndefined();
+        expect(store.getSnapshot()['song.sl']?.['track:bass']?.peerId).toBe(
+            'peer-a',
+        );
+    });
+});
+
+describe('HostPlaybackController per-slot deterministic sync', () => {
+    it('broadcasts valid track updates while holding broken sibling tracks at their last committed snapshot', () => {
+        const broadcasted: SessionPlaybackCommand[] = [];
+        const playback = new HostPlaybackController(makeBridge(), (cmd) =>
+            broadcasted.push(cmd),
+        );
+
+        const v1 = [
+            '// intro comment',
+            'bass: $saw("c2")',
+            'lead: $sine("e4")',
+        ].join('\n');
+        const cmd1 = playback.run('song.sl', v1, 'Immediate', 'peer-a');
+        expect(cmd1.kind).toBe('run');
+        if (cmd1.kind !== 'run') return;
+        // Full valid run preserves exact source text (comments & formatting intact)
+        expect(cmd1.source).toBe(v1);
+
+        // Peer A breaks `bass:` mid-edit while Peer B updates `lead:` to `"g4"`
+        const v2 = ['bass: $saw(', 'lead: $sine("g4")'].join('\n');
+        const cmd2 = playback.run('song.sl', v2, 'NextBar', 'peer-b');
+        expect(cmd2.kind).toBe('run');
+        if (cmd2.kind !== 'run') return;
+        expect(cmd2.source).toContain('bass: $saw("c2")');
+        expect(cmd2.source).toContain('lead: $sine("g4")');
+        expect(cmd2.updatedSlots).toEqual(['track:lead']);
+        expect(cmd2.staleSlots).toContain('track:bass');
+    });
+
+    it('applies only claimed targetSlotIds when scoped and blocks shared const updates if any dependent is errored', () => {
+        const playback = new HostPlaybackController(makeBridge(), vi.fn());
+
+        const v1 = [
+            'const root = "c2"',
+            'bass: $saw(root)',
+            'lead: $sine(root)',
+        ].join('\n');
+        playback.run('song.sl', v1, 'Immediate', 'host');
+
+        // Peer B edits `lead:` and Peer A edits `bass:`, Peer B runs scoped to `track:lead` only
+        const v2 = [
+            'const root = "c2"',
+            'bass: $saw("d2")',
+            'lead: $sine("a4")',
+        ].join('\n');
+        const scoped = playback.run(
+            'song.sl',
+            v2,
+            'Immediate',
+            'peer-b',
+            undefined,
+            ['track:lead'],
+        );
+        expect(scoped.kind).toBe('run');
+        if (scoped.kind !== 'run') return;
+        expect(scoped.source).toContain('bass: $saw(root)');
+        expect(scoped.source).toContain('lead: $sine("a4")');
+        expect(scoped.targetSlotIds).toEqual(['track:lead']);
+
+        // Shared const `root` changes while `bass:` is mid-edit broken -> `root` update blocked!
+        const v3 = [
+            'const root = "g2"',
+            'bass: $saw(',
+            'lead: $sine(root)',
+        ].join('\n');
+        const blocked = playback.run('song.sl', v3, 'Immediate', 'host');
+        expect(blocked.kind).toBe('run');
+        if (blocked.kind !== 'run') return;
+        expect(blocked.source).toContain('const root = "c2"');
+        expect(blocked.staleSlots).toContain('const:root');
+        expect(blocked.staleSlots).toContain('track:bass');
+    });
+
+    it('preserves Peer B committed track during Peer A scoped run even if Peer B temporarily deleted/renamed it, and rejects cold broken runs', () => {
+        const playback = new HostPlaybackController(makeBridge(), vi.fn());
+
+        // Cold run with only broken syntax throws cleanly instead of starting the clock
+        expect(() =>
+            playback.run('broken.sl', 'bass: $saw(', 'Immediate', 'host'),
+        ).toThrow(/no valid slots/);
+        expect(playback.getClock().playing).toBe(false);
+
+        // Warm patch with bass + lead
+        playback.run(
+            'song.sl',
+            'bass: $saw("c2")\nlead: $sine("e4")',
+            'Immediate',
+            'host',
+        );
+
+        // Peer B is mid-edit renaming `lead:` -> `pad:` while Peer A runs scoped to `track:bass`
+        const scoped = playback.run(
+            'song.sl',
+            'bass: $saw("g2")\npad: $sine("e4")',
+            'Immediate',
+            'peer-a',
+            undefined,
+            ['track:bass'],
+        );
+        expect(scoped.kind).toBe('run');
+        if (scoped.kind !== 'run') return;
+        expect(scoped.source).toContain('bass: $saw("g2")');
+        expect(scoped.source).toContain('lead: $sine("e4")');
+        expect(scoped.source).not.toContain('pad:');
+    });
+});

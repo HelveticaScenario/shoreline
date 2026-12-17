@@ -9,6 +9,8 @@ import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
 import {
     clearLocalControlsDiverged,
     fromSessionBufferPath,
+    getSessionBridgeState,
+    isFocusOwnedSlots,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -219,12 +221,22 @@ export function usePatchRunner({
         bufferId: string;
         sourceId: string | null;
         code: string;
+        editorSource?: string;
         trigger?: QueuedTrigger;
         atBar?: number;
         fromSession?: boolean;
+        sessionStaleSlots?: readonly string[];
     }) => {
-        const { atBar, bufferId, code, fromSession, sourceId, trigger } =
-            params;
+        const {
+            atBar,
+            bufferId,
+            code,
+            editorSource,
+            fromSession,
+            sessionStaleSlots,
+            sourceId,
+            trigger,
+        } = params;
         // Flush any deferred mixer or panel code writes so the compiled source
         // includes edits that already reached the engine before this stamp.
         // Incoming synced session runs discard interrupted local panel drags
@@ -249,6 +261,7 @@ export function usePatchRunner({
         }
         const result = await electronAPI.executeDSL({
             atBar,
+            ...(editorSource !== undefined ? { editorSource } : {}),
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
@@ -283,6 +296,15 @@ export function usePatchRunner({
                 .join('\n');
             errors.fail(
                 `Partial update applied — holding previous audio for errored slots:\n${summary}`,
+            );
+        } else if (sessionStaleSlots && sessionStaleSlots.length > 0) {
+            const held = sessionStaleSlots
+                .map((id) =>
+                    id.includes(':') ? id.slice(id.indexOf(':') + 1) : id,
+                )
+                .join(', ');
+            errors.fail(
+                `Partial session update applied — held previous audio for: ${held}`,
             );
         } else {
             errors.clear();
@@ -332,9 +354,24 @@ export function usePatchRunner({
         if (isInMultiplayerSession()) {
             const relPath = toSessionBufferPath(effectiveBufferId);
             if (relPath) {
+                let scope: { mode: 'claimed' } | undefined;
+                if (isFocusOwnedSlots()) {
+                    const { snapshot } = getSessionBridgeState();
+                    const claims = snapshot.claims?.[relPath];
+                    const hasClaimed =
+                        Boolean(snapshot.selfId && claims) &&
+                        Object.values(claims!).some(
+                            (c) => c.peerId === snapshot.selfId,
+                        );
+                    if (hasClaimed) {
+                        scope = { mode: 'claimed' };
+                    }
+                }
                 await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
+                    undefined,
+                    scope,
                 );
                 return;
             }
@@ -370,11 +407,18 @@ export function usePatchRunner({
             fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
         const matching = buffers.find((b) => getBufferId(b) === absPath);
         const sourceId = matching?.id ?? absPath;
+        const liveEditorSource =
+            absPath === activeBufferId ? getCode() : matching?.content;
         void executeLocal({
             atBar: command.atBar,
             bufferId: absPath,
             code: command.source,
+            ...(liveEditorSource !== undefined &&
+            liveEditorSource !== command.source
+                ? { editorSource: liveEditorSource }
+                : {}),
             fromSession: true,
+            sessionStaleSlots: command.staleSlots,
             sourceId,
             trigger: command.trigger,
         }).catch((err) => {

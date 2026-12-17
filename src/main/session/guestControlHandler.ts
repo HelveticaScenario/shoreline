@@ -2,6 +2,7 @@ import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     SessionClockState,
     SessionPeer,
+    SessionSlotClaims,
     SessionStatus,
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
@@ -26,6 +27,7 @@ export interface GuestMessageContext {
     selfId: string;
     hostName: string | null;
     peers: SessionPeer[];
+    claims: SessionSlotClaims;
     fileTree: FileTreeEntry[];
     clock: SessionClockState;
     manifestReady: boolean;
@@ -87,6 +89,7 @@ export function handleGuestHostMessage(
             ctx.selfId = msg.assignedPeerId;
             ctx.hostName = msg.hostName;
             ctx.peers = msg.peers;
+            ctx.claims = msg.claims ?? {};
             ctx.fileTree = msg.fileTree;
             ctx.clock = msg.clock;
             ctx.manifestReady = msg.manifestReady ?? true;
@@ -122,6 +125,10 @@ export function handleGuestHostMessage(
             ctx.emitState();
             break;
         }
+        case 'claims':
+            ctx.claims = msg.claims;
+            ctx.emitState();
+            break;
         case 'tree':
             ctx.fileTree = msg.fileTree;
             ctx.emitState(true);
