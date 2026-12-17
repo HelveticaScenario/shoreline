@@ -1,0 +1,670 @@
+import type {
+    ModuleSchema,
+    PatchGraph,
+    ValidationError,
+} from '@modular/core';
+import {
+    buildPatchDocumentTree,
+    buildRunTable,
+    isTrackSlotKind,
+    LineIndex,
+    lowerShoreline,
+    lowerSlotsForRuntime,
+    parseShoreline,
+    unrunnableForms,
+    type CompiledPatch,
+    type PatchDocumentTree,
+    type PatchLocation,
+    type ShorelineDiagnostic,
+} from '@shoreline/lang';
+import { errorSourceLocation, lineSuffix } from './captureSourceLocation';
+import {
+    executePatchScript,
+    type DSLExecutionOptions,
+    type DSLExecutionResult,
+} from './executor';
+import {
+    assembleCommittedSource,
+    type CommittedSlot,
+    type PatchUpdateDiff,
+    type SlotMergePlan,
+    type SlotRegistry,
+    type SlotStatusEntry,
+} from './slotRegistry';
+import type { Sl2SlotError } from '../../shared/dsl/slotTypes';
+
+export type { Sl2SlotError };
+
+export interface Sl2TranspileResult {
+    status: 'ok';
+    jsCode: string;
+    sourceMapText: string;
+}
+
+export interface Sl2SubprogramTranspiler {
+    transpile(
+        loweredCode: string,
+    ): Promise<
+        | Sl2TranspileResult
+        | { status: 'refused'; diagnostics: ShorelineDiagnostic[] }
+        | { status: 'unavailable'; reason: string }
+    >;
+}
+
+export interface Sl2SubprogramOptions extends Omit<
+    DSLExecutionOptions,
+    'slotRunner' | 'extraTrackNames' | 'skipFinalize'
+> {
+    /** Optional slot subset to commit (e.g. multiplayer user's claimed slots). */
+    targetSlotIds?: ReadonlySet<string>;
+    /** Optional graph validator (e.g. Rust `validatePatchGraph`) for per-slot validation isolation. */
+    validatePatch?: (patch: PatchGraph) => readonly ValidationError[];
+    /**
+     * When true (default), commits `nextCommitted` into `registry` immediately
+     * upon success. Set false when the caller commits only after an async race
+     * guard (`patchRuns.run`).
+     */
+    autoCommit?: boolean;
+}
+
+export type Sl2SubprogramResult =
+    | {
+          status: 'ok';
+          /** True when one or more slots were stale, hole, pinned, or excluded by scope. */
+          partial: boolean;
+          execution: DSLExecutionResult;
+          diff: PatchUpdateDiff;
+          slotStatuses: readonly SlotStatusEntry[];
+          slotErrors: readonly Sl2SlotError[];
+          diagnostics: readonly ShorelineDiagnostic[];
+          nextCommitted: ReadonlyMap<string, CommittedSlot>;
+          tree: PatchDocumentTree;
+      }
+    | {
+          status: 'refused';
+          diagnostics: readonly ShorelineDiagnostic[];
+          slotStatuses: readonly SlotStatusEntry[];
+          slotErrors: readonly Sl2SlotError[];
+          diff: PatchUpdateDiff;
+          tree: PatchDocumentTree;
+      }
+    | {
+          status: 'unavailable';
+          reason: string;
+      };
+
+const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
+
+function formatSlotError(error: unknown): string {
+    const message =
+        typeof error === 'object' &&
+        error !== null &&
+        typeof (error as { message?: unknown }).message === 'string'
+            ? (error as { message: string }).message
+            : String(error);
+    return DSL_LINE_TEXT.test(message)
+        ? message
+        : message + lineSuffix(errorSourceLocation(error));
+}
+
+function collectSlotErrors(
+    statuses: readonly SlotStatusEntry[],
+): Sl2SlotError[] {
+    const out: Sl2SlotError[] = [];
+    for (const entry of statuses) {
+        if (entry.reason && entry.reason !== 'unclaimed') {
+            out.push({
+                message: entry.message ?? entry.reason,
+                name: entry.name,
+                slotId: entry.id,
+            });
+        }
+    }
+    return out;
+}
+
+function slotIdForModuleId(
+    moduleId: string,
+    tree: PatchDocumentTree,
+): string | null {
+    if (moduleId === 'ROOT_CLOCK') {
+        for (const callee of ['$setGroove', '$setTempo', '$setTimeSignature']) {
+            const setting = tree.byId.get(`setting:${callee}`);
+            if (setting) {
+                return setting.id;
+            }
+        }
+        return null;
+    }
+    if (moduleId === '__vuGain_main') {
+        return tree.byId.get('setting:$setMainGain')?.id ?? null;
+    }
+    const slash = moduleId.indexOf('/');
+    if (slash > 0) {
+        const bindingName = moduleId.slice(0, slash);
+        const byName = tree.byName.get(bindingName);
+        if (byName) {
+            return byName.id;
+        }
+        const bySetting = tree.byId.get(`setting:${bindingName}`);
+        if (bySetting) {
+            return bySetting.id;
+        }
+        const byCall = tree.byId.get(`call:${bindingName}`);
+        if (byCall) {
+            return byCall.id;
+        }
+    }
+    return null;
+}
+
+function buildOffsetMapper(
+    orderedCommitted: readonly CommittedSlot[],
+    tree: PatchDocumentTree,
+): (offset: number) => number | null {
+    const ranges: {
+        assembledStart: number;
+        assembledEnd: number;
+        delta: number;
+        synced: boolean;
+    }[] = [];
+    let cursor = 0;
+    for (let i = 0; i < orderedCommitted.length; i++) {
+        if (i > 0) {
+            cursor += 1; // '\n' separator
+        }
+        const snap = orderedCommitted[i];
+        const assembledStart = cursor;
+        const assembledEnd = cursor + snap.sourceText.length;
+        cursor = assembledEnd;
+        const live = tree.byId.get(snap.id);
+        const synced = Boolean(live && live.sourceText === snap.sourceText);
+        ranges.push({
+            assembledEnd,
+            assembledStart,
+            delta: synced && live ? live.span.start - assembledStart : 0,
+            synced,
+        });
+    }
+    return (offset: number): number | null => {
+        for (const r of ranges) {
+            if (offset >= r.assembledStart && offset <= r.assembledEnd) {
+                return r.synced ? offset + r.delta : null;
+            }
+        }
+        return null;
+    };
+}
+
+/**
+ * Remaps source offsets/lines produced from the assembled committed `.sl2`
+ * program back to exact editor coordinates in `tree.source` for synced slots.
+ */
+function remapPartialLocations(
+    execution: DSLExecutionResult,
+    orderedCommitted: readonly CommittedSlot[],
+    tree: PatchDocumentTree,
+): void {
+    const mapOffset = buildOffsetMapper(orderedCommitted, tree);
+    const editorLines = new LineIndex(tree.source);
+
+    const remapLoc = <T extends PatchLocation>(loc: T): T | undefined => {
+        const mapped = mapOffset(loc.offset);
+        if (mapped === null) {
+            return undefined;
+        }
+        const pos = editorLines.positionAt(mapped);
+        return {
+            ...loc,
+            column: pos.character + 1,
+            line: pos.line + 1,
+            offset: mapped,
+        };
+    };
+
+    const nextSourceLocationMap = new Map(execution.sourceLocationMap);
+    for (const [id, loc] of execution.sourceLocationMap) {
+        const remapped = remapLoc(loc);
+        if (remapped) {
+            nextSourceLocationMap.set(id, remapped);
+        } else {
+            nextSourceLocationMap.delete(id);
+        }
+    }
+    execution.sourceLocationMap = nextSourceLocationMap;
+
+    const assembledLines = new LineIndex(
+        orderedCommitted.map((s) => s.sourceText).join('\n'),
+    );
+    const nextCallEndLines: Record<number, number> = {};
+    for (const [anchorStr, endLine] of Object.entries(execution.callEndLines)) {
+        const anchor = Number(anchorStr);
+        const mapped = mapOffset(anchor);
+        if (mapped !== null) {
+            const origStartLine = assembledLines.positionAt(anchor).line + 1;
+            const mappedStartLine = editorLines.positionAt(mapped).line + 1;
+            nextCallEndLines[mapped] =
+                endLine + (mappedStartLine - origStartLine);
+        }
+    }
+    execution.callEndLines = nextCallEndLines;
+
+    const nextInterpolations: typeof execution.interpolationResolutions = {};
+    for (const [spanKey, parts] of Object.entries(
+        execution.interpolationResolutions,
+    )) {
+        const [startStr, endStr] = spanKey.split(':');
+        const mappedStart = mapOffset(Number(startStr));
+        const mappedEnd = mapOffset(Number(endStr));
+        if (mappedStart !== null && mappedEnd !== null) {
+            nextInterpolations[`${mappedStart}:${mappedEnd}`] = parts;
+        }
+    }
+    execution.interpolationResolutions = nextInterpolations;
+
+    for (const meter of execution.patch.vuMeters) {
+        const withLoc = meter as { sourceLocation?: PatchLocation };
+        if (withLoc.sourceLocation) {
+            withLoc.sourceLocation = remapLoc(withLoc.sourceLocation);
+        }
+    }
+
+    for (const slider of execution.sliders) {
+        if (slider.sourceLocation) {
+            slider.sourceLocation = remapLoc(slider.sourceLocation);
+        }
+    }
+    for (const button of execution.buttons) {
+        if (button.sourceLocation) {
+            button.sourceLocation = remapLoc(button.sourceLocation);
+        }
+    }
+    for (const eq of execution.eqPanels) {
+        if (eq.sourceLocation) {
+            eq.sourceLocation = remapLoc(eq.sourceLocation);
+        }
+    }
+    for (const kf of execution.keyframesPanels) {
+        if (kf.sourceLocation) {
+            kf.sourceLocation = remapLoc(kf.sourceLocation);
+        }
+    }
+    for (const pr of execution.pianorolls) {
+        if (pr.sourceLocation) {
+            pr.sourceLocation = remapLoc(pr.sourceLocation);
+        }
+    }
+    for (const scope of execution.patch.scopes) {
+        const withLoc = scope as { sourceLocation?: PatchLocation };
+        if (withLoc.sourceLocation) {
+            withLoc.sourceLocation = remapLoc(withLoc.sourceLocation);
+        }
+    }
+    for (const preview of execution.videoPreviews) {
+        if (preview.sourceLocation) {
+            preview.sourceLocation = remapLoc(preview.sourceLocation);
+        }
+    }
+    execution.outputResolutions = execution.outputResolutions.flatMap((rec) => {
+        const mapped = mapOffset(rec.callAnchor);
+        return mapped !== null ? [{ ...rec, callAnchor: mapped }] : [];
+    });
+    execution.moduleChannels = execution.moduleChannels.flatMap((rec) => {
+        const mapped = mapOffset(rec.callAnchor);
+        return mapped !== null ? [{ ...rec, callAnchor: mapped }] : [];
+    });
+}
+
+function attributeValidationErrors(
+    errors: readonly ValidationError[],
+    plan: SlotMergePlan,
+    tree: PatchDocumentTree,
+): Map<string, string> {
+    const changed = new Set<string>([
+        ...plan.diff.addedSlots,
+        ...plan.diff.updatedSlots,
+    ]);
+    const attributed = new Map<string, string>();
+    for (const err of errors) {
+        const moduleId = err.moduleId;
+        if (!moduleId) {
+            continue;
+        }
+        const slotId = slotIdForModuleId(moduleId, tree);
+        if (slotId && changed.has(slotId) && !attributed.has(slotId)) {
+            attributed.set(slotId, `${err.field}: ${err.message}`);
+        }
+    }
+    return attributed;
+}
+
+/**
+ * Compiles and executes a `.sl2` patch using sub-program slot isolation:
+ * - Syntax, validation, runtime, and Rust graph errors in one slot (and its
+ *   hard `const` dependents) hold last-good audio via `registry` while
+ *   unrelated tracks update live.
+ * - Editing a `const` updates all valid dependents atomically and blocks if any
+ *   dependent has errors.
+ * - Deleting an upstream `const` or track still referenced by a `StaleRunning`
+ *   slot pins its last-good snapshot until dependents update without it.
+ */
+export async function executeSl2Subprograms(
+    source: string,
+    schemas: ModuleSchema[],
+    registry: SlotRegistry,
+    transpiler: Sl2SubprogramTranspiler,
+    options: Sl2SubprogramOptions = {},
+): Promise<Sl2SubprogramResult> {
+    const parsed = parseShoreline(source, { dialect: 'sl2', recover: true });
+    const runTable = buildRunTable(parsed, schemas);
+    const extraDiagnostics = [
+        ...runTable.controlErrors,
+        ...unrunnableForms(parsed),
+    ];
+    const tree = buildPatchDocumentTree(parsed, { extraDiagnostics });
+    const allStaticDiagnostics: ShorelineDiagnostic[] = [
+        ...tree.validation.diagnostics,
+        ...extraDiagnostics,
+    ];
+
+    const runtimeSlots = tree.slots.filter((s) => s.kind !== 'type');
+    const validRuntimeSlots = runtimeSlots.filter(
+        (s) => s.validity === 'valid',
+    );
+    const hasStaticErrors = validRuntimeSlots.length < runtimeSlots.length;
+    const isScopedRun = options.targetSlotIds !== undefined;
+
+    const runtimeErrors = new Map<string, string>();
+
+    // 1. Probe valid slots in isolation via `__sl_slot(...)`.
+    // When the entire file is statically valid and unscoped, this single pass
+    // also serves as the fast-path execution if zero slots fail.
+    if (validRuntimeSlots.length > 0) {
+        const lowered = lowerSlotsForRuntime(tree);
+        const emitted = await transpiler.transpile(lowered.code);
+        if (emitted.status === 'unavailable') {
+            return emitted;
+        }
+        if (emitted.status === 'refused') {
+            // Transpile emit error on valid AST: fall back to refusing with diagnostics.
+            const plan = registry.planMerge(
+                tree,
+                new Map(
+                    validRuntimeSlots.map((s) => [
+                        s.id,
+                        emitted.diagnostics[0]?.message ?? 'Transpile error',
+                    ]),
+                ),
+                options.targetSlotIds,
+            );
+            return {
+                diagnostics: [...allStaticDiagnostics, ...emitted.diagnostics],
+                diff: plan.diff,
+                slotErrors: collectSlotErrors(plan.slotStatuses),
+                slotStatuses: plan.slotStatuses,
+                status: 'refused',
+                tree,
+            };
+        }
+
+        const extraTrackNames: string[] = [];
+        for (const snap of registry.snapshots.values()) {
+            if (snap.name && isTrackSlotKind(snap.kind)) {
+                extraTrackNames.push(snap.name);
+            }
+        }
+        for (const slot of tree.slots) {
+            if (slot.name && isTrackSlotKind(slot.kind)) {
+                extraTrackNames.push(slot.name);
+            }
+        }
+
+        const compiledProbe: CompiledPatch = {
+            dialect: 'sl2',
+            jsCode: emitted.jsCode,
+            loweredCode: lowered.code,
+            runTable,
+            segments: lowered.segments,
+            source,
+            sourceMapText: emitted.sourceMapText,
+            trackCallSpans: lowered.trackCallSpans,
+        };
+
+        const failedAtRuntime = new Set<string>();
+        const canFastPath = !hasStaticErrors && !isScopedRun;
+
+        try {
+            const execution = executePatchScript(compiledProbe, schemas, {
+                ...options,
+                extraTrackNames,
+                skipFinalize: () => !canFastPath || failedAtRuntime.size > 0,
+                slotRunner: (slotId, _kind, hardDeps, fn) => {
+                    if (hardDeps.some((dep) => failedAtRuntime.has(dep))) {
+                        failedAtRuntime.add(slotId);
+                        return;
+                    }
+                    try {
+                        fn();
+                    } catch (err) {
+                        failedAtRuntime.add(slotId);
+                        runtimeErrors.set(slotId, formatSlotError(err));
+                    }
+                },
+            });
+
+            if (canFastPath && failedAtRuntime.size === 0) {
+                const validationErrors = options.validatePatch
+                    ? options.validatePatch(execution.patch)
+                    : [];
+                if (validationErrors.length === 0) {
+                    const plan = registry.planMerge(tree, runtimeErrors);
+                    if (options.autoCommit !== false) {
+                        registry.commit(plan.nextCommitted);
+                    }
+                    return {
+                        diagnostics: allStaticDiagnostics,
+                        diff: plan.diff,
+                        execution,
+                        nextCommitted: plan.nextCommitted,
+                        partial: false,
+                        slotErrors: [],
+                        slotStatuses: plan.slotStatuses,
+                        status: 'ok',
+                        tree,
+                    };
+                }
+                // Attribute Rust validation errors to their newly updated slots.
+                const tentativePlan = registry.planMerge(tree, runtimeErrors);
+                const attributed = attributeValidationErrors(
+                    validationErrors,
+                    tentativePlan,
+                    tree,
+                );
+                if (attributed.size > 0) {
+                    for (const [slotId, msg] of attributed) {
+                        runtimeErrors.set(slotId, msg);
+                    }
+                } else {
+                    // Unattributable graph error: refuse cleanly without corrupting registry.
+                    return {
+                        diagnostics: allStaticDiagnostics,
+                        diff: tentativePlan.diff,
+                        slotErrors: validationErrors.map((e) => ({
+                            message: `${e.field}: ${e.message}`,
+                            name: null,
+                            slotId: e.moduleId ?? 'patch',
+                        })),
+                        slotStatuses: tentativePlan.slotStatuses,
+                        status: 'refused',
+                        tree,
+                    };
+                }
+            }
+        } catch (err) {
+            // Top-level exception outside `__sl_slot` (e.g. timeout, track global
+            // name collision, or post-script assembly error on the fast path).
+            const plan = registry.planMerge(
+                tree,
+                runtimeErrors,
+                options.targetSlotIds,
+            );
+            return {
+                diagnostics: allStaticDiagnostics,
+                diff: plan.diff,
+                slotErrors: [
+                    ...collectSlotErrors(plan.slotStatuses),
+                    {
+                        message: formatSlotError(err),
+                        name: null,
+                        slotId: 'patch',
+                    },
+                ],
+                slotStatuses: plan.slotStatuses,
+                status: 'refused',
+                tree,
+            };
+        }
+    }
+
+    // 2. Partial / error-isolated path: merge valid slots with retained
+    // last-good snapshots in `registry`, assemble the canonical committed
+    // `.sl2` program, compile + execute cleanly, and verify with `validatePatch`.
+    const maxAttempts = Math.max(1, runtimeSlots.length + 1);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const plan = registry.planMerge(
+            tree,
+            runtimeErrors,
+            options.targetSlotIds,
+        );
+
+        if (plan.orderedCommitted.length === 0 && !plan.isComplete) {
+            return {
+                diagnostics: allStaticDiagnostics,
+                diff: plan.diff,
+                slotErrors: collectSlotErrors(plan.slotStatuses),
+                slotStatuses: plan.slotStatuses,
+                status: 'refused',
+                tree,
+            };
+        }
+
+        const committedSource = assembleCommittedSource(plan.orderedCommitted);
+        const committedParsed = parseShoreline(committedSource, {
+            cache: false,
+            dialect: 'sl2',
+            recover: true,
+        });
+        const committedLowered = lowerShoreline(committedParsed, 'runtime');
+        const committedRunTable = buildRunTable(committedParsed, schemas);
+        const emitted = await transpiler.transpile(committedLowered.code);
+        if (emitted.status === 'unavailable') {
+            return emitted;
+        }
+        if (emitted.status === 'refused') {
+            return {
+                diagnostics: [...allStaticDiagnostics, ...emitted.diagnostics],
+                diff: plan.diff,
+                slotErrors: collectSlotErrors(plan.slotStatuses),
+                slotStatuses: plan.slotStatuses,
+                status: 'refused',
+                tree,
+            };
+        }
+
+        const compiledCommitted: CompiledPatch = {
+            dialect: 'sl2',
+            jsCode: emitted.jsCode,
+            loweredCode: committedLowered.code,
+            runTable: committedRunTable,
+            segments: committedLowered.segments,
+            source: committedSource,
+            sourceMapText: emitted.sourceMapText,
+            trackCallSpans: committedLowered.trackCallSpans,
+        };
+
+        let execution: DSLExecutionResult;
+        try {
+            execution = executePatchScript(compiledCommitted, schemas, options);
+        } catch (err) {
+            // If a newly added/updated slot caused a post-script assembly error
+            // (e.g. bus feedback or unresolved track tap), refuse safely.
+            return {
+                diagnostics: allStaticDiagnostics,
+                diff: plan.diff,
+                slotErrors: [
+                    ...collectSlotErrors(plan.slotStatuses),
+                    {
+                        message: formatSlotError(err),
+                        name: null,
+                        slotId: 'patch',
+                    },
+                ],
+                slotStatuses: plan.slotStatuses,
+                status: 'refused',
+                tree,
+            };
+        }
+
+        const validationErrors = options.validatePatch
+            ? options.validatePatch(execution.patch)
+            : [];
+        if (validationErrors.length === 0) {
+            remapPartialLocations(execution, plan.orderedCommitted, tree);
+            if (options.autoCommit !== false) {
+                registry.commit(plan.nextCommitted);
+            }
+            return {
+                diagnostics: allStaticDiagnostics,
+                diff: plan.diff,
+                execution,
+                nextCommitted: plan.nextCommitted,
+                partial: !plan.isComplete,
+                slotErrors: collectSlotErrors(plan.slotStatuses),
+                slotStatuses: plan.slotStatuses,
+                status: 'ok',
+                tree,
+            };
+        }
+
+        const attributed = attributeValidationErrors(
+            validationErrors,
+            plan,
+            tree,
+        );
+        if (attributed.size === 0) {
+            return {
+                diagnostics: allStaticDiagnostics,
+                diff: plan.diff,
+                slotErrors: [
+                    ...collectSlotErrors(plan.slotStatuses),
+                    ...validationErrors.map((e) => ({
+                        message: `${e.field}: ${e.message}`,
+                        name: null,
+                        slotId: e.moduleId ?? 'patch',
+                    })),
+                ],
+                slotStatuses: plan.slotStatuses,
+                status: 'refused',
+                tree,
+            };
+        }
+        for (const [slotId, msg] of attributed) {
+            runtimeErrors.set(slotId, msg);
+        }
+    }
+
+    // Should not be reachable, but keeps return exhaustive.
+    const fallbackPlan = registry.planMerge(
+        tree,
+        runtimeErrors,
+        options.targetSlotIds,
+    );
+    return {
+        diagnostics: allStaticDiagnostics,
+        diff: fallbackPlan.diff,
+        slotErrors: collectSlotErrors(fallbackPlan.slotStatuses),
+        slotStatuses: fallbackPlan.slotStatuses,
+        status: 'refused',
+        tree,
+    };
+}

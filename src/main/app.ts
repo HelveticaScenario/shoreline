@@ -17,7 +17,12 @@ import type {
     PatchGraph,
     QueuedTrigger,
 } from '@modular/core';
-import { KEYBOARD_MIDI_DEVICE, Synthesizer, traceFrame } from '@modular/core';
+import {
+    KEYBOARD_MIDI_DEVICE,
+    Synthesizer,
+    traceFrame,
+    validatePatchGraph,
+} from '@modular/core';
 import schemas from '@modular/core/schemas.json';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import type {
@@ -50,7 +55,7 @@ import {
     PATCH_FILE_FILTER,
 } from '../shared/patchFiles';
 import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
-import { codeStyleFromPrettier } from '@shoreline/lang';
+import { codeStyleFromPrettier, dialectForPath } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { SessionManager } from './session/sessionManager';
 import {
@@ -114,7 +119,13 @@ import {
     trackPerformanceWindow,
 } from './performanceWindow';
 import type { CompileResult } from '@shoreline/lang';
-import { executePatchScript } from './dsl/executor';
+import { executePatchScript, type DSLExecutionResult } from './dsl/executor';
+import {
+    executeSl2Subprograms,
+    type Sl2SubprogramResult,
+    type Sl2SubprogramTranspiler,
+} from './dsl/slotExecutor';
+import { SlotRegistry } from './dsl/slotRegistry';
 import { patchRefusal } from './dsl/patchRefusal';
 import { PatchRuns } from './dsl/patchRuns';
 import { isQueued, prepareRetry, waitsForBar } from './patchUpdateRetry';
@@ -1219,37 +1230,52 @@ const syxVoiceNames = createSyxVoiceNames((workspacePath) => {
 
 const patchRuns = new PatchRuns(() => activeWorkspaceRoot());
 
-/**
- * Runs a compiled patch and gives it to the engine. `stamp` is what
- * `beginPatchUpdate` returned when the patch's source was captured; it orders
- * this update against control edits.
- */
-function runPatch(
-    { atBar, source, sourceId, trigger, uri, version }: DslExecuteRequest,
-    stamp: number,
-    compile: CompileResult,
-): DSLExecuteResult {
-    if (compile.status === 'refused') {
-        throw patchRefusal(source, compile.diagnostics);
+const slotRegistries = new Map<string, SlotRegistry>();
+let activeSlotSourceKey: string | null = null;
+
+function slotRegistryFor(sourceId: string | undefined): SlotRegistry {
+    const key = sourceId ?? '__default__';
+    if (activeSlotSourceKey !== null && activeSlotSourceKey !== key) {
+        slotRegistries.clear();
     }
-    if (compile.status === 'unavailable') {
-        throw new Error(`Could not compile this patch. ${compile.reason}`);
+    activeSlotSourceKey = key;
+    let reg = slotRegistries.get(key);
+    if (!reg) {
+        reg = new SlotRegistry();
+        slotRegistries.set(key, reg);
     }
+    return reg;
+}
+
+function clearSlotRegistries(): void {
+    slotRegistries.clear();
+    activeSlotSourceKey = null;
+}
+
+function buildExecutionOptions() {
     const workspaceRoot = activeWorkspaceRoot();
-    const run = executePatchScript(compile.compiled, schemas, {
+    return {
         inputChannels: synth.inputChannels(),
-        mediaExists: (relative) => mediaFileExists(workspaceRoot, relative),
-        sampleRate: synth.sampleRate(),
-        workspaceRoot,
-        loadMediaAudio: inWavWorkspace((mediaPath) =>
-            synth.loadMediaAudio(mediaPath),
-        ),
-        loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
         loadDrawing: inWavWorkspace((drawingPath, blend?: boolean) =>
             synth.loadDrawing(drawingPath, blend),
         ),
+        loadMediaAudio: inWavWorkspace((mediaPath) =>
+            synth.loadMediaAudio(mediaPath),
+        ),
         loadSyx,
-    });
+        loadWav: inWavWorkspace((wavPath) => synth.loadWav(wavPath)),
+        mediaExists: (relative: string) =>
+            mediaFileExists(workspaceRoot, relative),
+        sampleRate: synth.sampleRate(),
+        workspaceRoot,
+    };
+}
+
+function submitExecution(
+    { atBar, sourceId, trigger, uri, version }: DslExecuteRequest,
+    stamp: number,
+    run: DSLExecutionResult,
+): DSLExecuteResult {
     const { patch } = run;
     patch.moduleIdRemaps = [];
     const {
@@ -1276,10 +1302,10 @@ function runPatch(
         callEndLines: run.callEndLines,
         eqPanels: run.eqPanels,
         errors,
-        pianorolls: run.pianorolls,
-        keyframesPanels: run.keyframesPanels,
         interpolationResolutions: run.interpolationResolutions,
+        keyframesPanels: run.keyframesPanels,
         moduleIdRemap,
+        pianorolls: run.pianorolls,
         queued,
         sliders: run.sliders,
         sourceLocationMap: Object.fromEntries(run.sourceLocationMap),
@@ -1289,13 +1315,121 @@ function runPatch(
     };
 }
 
+/**
+ * Runs a compiled patch and gives it to the engine. `stamp` is what
+ * `beginPatchUpdate` returned when the patch's source was captured; it orders
+ * this update against control edits.
+ */
+function runPatch(
+    request: DslExecuteRequest,
+    stamp: number,
+    compile: CompileResult,
+): DSLExecuteResult {
+    if (compile.status === 'refused') {
+        throw patchRefusal(request.source, compile.diagnostics);
+    }
+    if (compile.status === 'unavailable') {
+        throw new Error(`Could not compile this patch. ${compile.reason}`);
+    }
+    const run = executePatchScript(
+        compile.compiled,
+        schemas,
+        buildExecutionOptions(),
+    );
+    return submitExecution(request, stamp, run);
+}
+
+function commitSl2Subprogram(
+    request: DslExecuteRequest,
+    stamp: number,
+    registry: SlotRegistry,
+    sub: Sl2SubprogramResult,
+): DSLExecuteResult {
+    if (sub.status === 'unavailable') {
+        throw new Error(`Could not compile this patch. ${sub.reason}`);
+    }
+    if (sub.status === 'refused') {
+        if (sub.diagnostics.length > 0) {
+            throw patchRefusal(request.source, [...sub.diagnostics]);
+        }
+        const message =
+            sub.slotErrors.map((e) => e.message).join('\n') ||
+            'Patch could not run';
+        throw new Error(message);
+    }
+    const result = submitExecution(request, stamp, sub.execution);
+    if (result.success) {
+        registry.commit(sub.nextCommitted);
+    }
+    return {
+        ...result,
+        partial: sub.partial,
+        slotDiff: sub.diff,
+        slotErrors: sub.slotErrors,
+        slotStatuses: sub.slotStatuses,
+    };
+}
+
+function lspSubprogramTranspiler(
+    uri: string | undefined,
+    signal: AbortSignal,
+): Sl2SubprogramTranspiler {
+    return {
+        async transpile(loweredCode: string) {
+            const res = await lspSupervisor.compileForRuntime(
+                { preLowered: true, source: loweredCode, uri },
+                signal,
+            );
+            if (res.status !== 'ok') {
+                return res;
+            }
+            return {
+                jsCode: res.compiled.jsCode,
+                sourceMapText: res.compiled.sourceMapText,
+                status: 'ok' as const,
+            };
+        },
+    };
+}
+
 registerIPCHandler('DSL_EXECUTE', async (request) => {
-    const { source, trigger, uri } = request;
+    const { source, sourceId, trigger, uri } = request;
     // Taken before compiling: the engine applies every control edit made after
     // this point over the compiled patch, so a control moved while the patch
     // compiles keeps its new value.
     const stamp = synth.beginPatchUpdate();
+    const isSl2 = dialectForPath(uri) === 'sl2';
     try {
+        if (isSl2) {
+            const registry = slotRegistryFor(sourceId);
+            const result = await patchRuns.run(
+                isQueued(trigger),
+                async (signal) => {
+                    if (
+                        sessionManager.isConnected() &&
+                        sessionManager.getRole() === 'guest'
+                    ) {
+                        await sessionManager.ensureAssetsForSource(source, uri);
+                        if (signal.aborted) {
+                            throw new Error('Cancelled');
+                        }
+                    }
+                    return executeSl2Subprograms(
+                        source,
+                        schemas,
+                        registry,
+                        lspSubprogramTranspiler(uri, signal),
+                        {
+                            ...buildExecutionOptions(),
+                            autoCommit: false,
+                            validatePatch: validatePatchGraph,
+                        },
+                    );
+                },
+                (sub) => commitSl2Subprogram(request, stamp, registry, sub),
+            );
+            return result ?? { cancelled: true, success: false };
+        }
         const result = await patchRuns.run(
             isQueued(trigger),
             async (signal) => {
@@ -1449,6 +1583,7 @@ registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
     synth.stop();
     appliedPatch.clear();
+    clearSlotRegistries();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1535,6 +1670,7 @@ registerIPCHandler(
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
             appliedPatch.clear();
+            clearSlotRegistries();
             cvSent.values.clear();
         }
         const state = synth.getCurrentAudioState();

@@ -675,7 +675,15 @@ export function reconcilePatchBySimilarity(
     const desiredCtx = buildGraphContext(desiredGraph);
     const currentCtx = buildGraphContext(currentGraph);
 
-    // 2) Per-type optimal assignment for remaining modules.
+    // 2) Per-type (and per-.sl2 slot prefix) optimal assignment for remaining modules.
+    // Scoping by `<slot>/` prefix guarantees state transfer never crosses track
+    // or top-level binding boundaries in `.sl2`.
+    const bucketKey = (module: ModuleSpec): string => {
+        const slash = module.id.indexOf('/');
+        return slash > 0
+            ? `${module.id.slice(0, slash)}\0${module.moduleType}`
+            : module.moduleType;
+    };
 
     const desiredByType = new Map<string, ModuleSpec[]>();
     const currentByType = new Map<string, ModuleSpec[]>();
@@ -688,9 +696,10 @@ export function reconcilePatchBySimilarity(
         if (anchoredDesiredIds.has(desired.id)) {
             continue;
         }
-        const list = desiredByType.get(desired.moduleType) ?? [];
+        const key = bucketKey(desired);
+        const list = desiredByType.get(key) ?? [];
         list.push(desired);
-        desiredByType.set(desired.moduleType, list);
+        desiredByType.set(key, list);
     }
 
     for (const current of currentGraph.modules) {
@@ -700,9 +709,10 @@ export function reconcilePatchBySimilarity(
         if (RESERVED_MODULE_IDS.has(current.id)) {
             continue;
         }
-        const list = currentByType.get(current.moduleType) ?? [];
+        const key = bucketKey(current);
+        const list = currentByType.get(key) ?? [];
         list.push(current);
-        currentByType.set(current.moduleType, list);
+        currentByType.set(key, list);
     }
 
     for (const [moduleType, desiredList] of desiredByType.entries()) {

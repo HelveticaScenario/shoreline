@@ -15,6 +15,8 @@ export const SL_BIND_FN = '__sl_bind';
 export const SL_IN_FN = '__sl_in';
 /** Evaluates a top-level `.sl2` void global call under its callee name and verifies it returns void. */
 export const SL_VOID_FN = '__sl_void';
+/** Runs a single top-level `.sl2` slot with isolated error/dependency handling. */
+export const SL_SLOT_FN = '__sl_slot';
 /** Starts the name of each type lowered code expects a `:=` value to have. */
 export const SL_EXPECTED_TYPE = '__SlExpected';
 /** The type of the name of each kind of track, whatever a patch declares. */
@@ -39,6 +41,7 @@ export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
     [SL_BIND_FN, ':='],
     [SL_IN_FN, 'binding'],
     [SL_VOID_FN, 'call'],
+    [SL_SLOT_FN, 'slot'],
     [SL_MIXER_FN, 'track'],
     [SL_TRACK_FN, 'track'],
 ]);

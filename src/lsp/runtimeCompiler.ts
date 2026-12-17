@@ -130,9 +130,48 @@ function emitDiagnostic(
  */
 export async function compilePatchForRuntime(
     services: ServerServices,
-    { source, uri }: CompileForRuntimeRequest,
+    { preLowered, source, uri }: CompileForRuntimeRequest,
 ): Promise<CompileResult> {
     try {
+        if (preLowered) {
+            const output = await services.bridge.transpileModule(source);
+            const errors = (output.diagnostics ?? []).filter(
+                ({ category }) => category === ERROR,
+            );
+            if (errors.length > 0) {
+                return {
+                    diagnostics: errors.map((e) =>
+                        diagnostic(
+                            'SYNTAX',
+                            { end: Math.max(e.pos + 1, e.end), start: e.pos },
+                            e.text,
+                        ),
+                    ),
+                    status: 'refused',
+                };
+            }
+            return {
+                compiled: {
+                    dialect: dialectForPath(uri),
+                    jsCode: output.outputText
+                        .replace(SOURCE_MAP_COMMENT, '\n')
+                        .replace(STRICT_DIRECTIVE, ''),
+                    loweredCode: source,
+                    runTable: {
+                        bindings: [],
+                        calls: [],
+                        controlErrors: [],
+                        controls: [],
+                        interpolations: [],
+                    },
+                    segments: [],
+                    source,
+                    sourceMapText: output.sourceMapText ?? '',
+                    trackCallSpans: [],
+                },
+                status: 'ok',
+            };
+        }
         const doc = uri ? services.docs.get(uri) : undefined;
         const known = doc?.text === source ? doc : undefined;
         const dialect = dialectForPath(uri);

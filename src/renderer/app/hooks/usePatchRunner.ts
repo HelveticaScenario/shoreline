@@ -273,7 +273,20 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
-        errors.clear();
+        if (
+            result.partial &&
+            result.slotErrors &&
+            result.slotErrors.length > 0
+        ) {
+            const summary = result.slotErrors
+                .map((e) => `${e.name ?? e.slotId}: ${e.message}`)
+                .join('\n');
+            errors.fail(
+                `Partial update applied — holding previous audio for errored slots:\n${summary}`,
+            );
+        } else {
+            errors.clear();
+        }
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.

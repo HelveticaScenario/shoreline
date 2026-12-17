@@ -75,7 +75,7 @@ import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
-import { installTracks } from './trackLabelRuntime';
+import { installTracks, type SlotRunnerHook } from './trackLabelRuntime';
 
 // Augment Array.prototype with pipe() for TypeScript
 declare global {
@@ -207,6 +207,12 @@ export interface DSLExecutionOptions {
     ) => { path: string; mtime: number; aspect?: number };
     /** The DX7 voices of a `.syx` file named by a workspace or builtin path. */
     loadSyx?: (path: string) => SyxVoice[];
+    /** Optional per-slot runner hook for `.sl2` sub-program execution (`__sl_slot`). */
+    slotRunner?: SlotRunnerHook;
+    /** Additional track names (e.g. retained stale tracks) to expose as `TrackTap` getters during a partial probe. */
+    extraTrackNames?: readonly string[];
+    /** If this returns true right after script execution, skip `toPatch()` finalization (used by partial slot probes). */
+    skipFinalize?: () => boolean;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -320,8 +326,17 @@ export function executePatchScript(
         return stereoInput;
     };
 
+    const assertTopLevelSetting = (callee: string): void => {
+        if (dialect === 'sl2' && builder.currentBinding !== callee) {
+            throw new Error(
+                `${callee} must be called at the top level of a .sl2 patch, not inside a track or const`,
+            );
+        }
+    };
+
     // Create functions to set global tempo and output gain
     const $setTempo = (tempo: number) => {
+        assertTopLevelSetting('$setTempo');
         if (
             typeof tempo !== 'number' ||
             !Number.isFinite(tempo) ||
@@ -334,10 +349,12 @@ export function executePatchScript(
         builder.setTempo(tempo);
     };
     const $setMainGain = (gain: PolySignal) => {
+        assertTopLevelSetting('$setMainGain');
         builder.setMainGain(gain);
     };
 
     const $setTimeSignature = (numerator: number, denominator: number) => {
+        assertTopLevelSetting('$setTimeSignature');
         if (!Number.isInteger(numerator) || numerator < 1) {
             throw new Error(
                 `$setTimeSignature: numerator must be a positive integer, got ${numerator}`,
@@ -353,6 +370,7 @@ export function executePatchScript(
 
     // Shape is checked here; step ordering and ranges are validated in Rust.
     const $setGroove = (template: GrooveTemplate) => {
+        assertTopLevelSetting('$setGroove');
         if (
             typeof template !== 'object' ||
             template === null ||
@@ -425,6 +443,7 @@ export function executePatchScript(
     const $setEndOfChainCb = (
         cb: (mixed: Collection) => Collection | CollectionWithRange,
     ) => {
+        assertTopLevelSetting('$setEndOfChainCb');
         builder.setEndOfChainCb(cb);
     };
 
@@ -1142,7 +1161,14 @@ ${jsCode}
             enumerable: true,
             get: readStereoInput,
         });
-        installTracks(sandbox, builder, trackCallSpans, positions);
+        installTracks(
+            sandbox,
+            builder,
+            trackCallSpans,
+            positions,
+            options.slotRunner,
+            options.extraTrackNames,
+        );
         // The sandbox is its own realm: array literals in the patch script use
         // the sandbox's Array.prototype, so pipe() must be installed there too
         // (mirroring the host-side installation above). The explicit filename
@@ -1160,6 +1186,24 @@ ${jsCode}
             { filename: 'dsl-pipe-installer.js' },
         );
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
+
+        if (options.skipFinalize?.()) {
+            return {
+                buttons: [],
+                callEndLines: {},
+                eqPanels: [],
+                interpolationResolutions: {},
+                keyframesPanels: [],
+                moduleChannels: [],
+                outputResolutions: [],
+                patch: { modules: [], scopes: [], vuMeters: [] },
+                pianorolls: [],
+                sliders: [],
+                sourceLocationMap: new Map(),
+                video: null,
+                videoPreviews: [],
+            };
+        }
 
         const pianorolls = resolvePianorolls(
             builder,

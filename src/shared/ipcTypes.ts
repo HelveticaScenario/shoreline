@@ -5,6 +5,11 @@
  * Shared between main and renderer processes.
  */
 
+import type {
+    PatchUpdateDiff,
+    Sl2SlotError,
+    SlotStatusEntry,
+} from './dsl/slotTypes';
 import type { ParamOp } from './paramOps';
 import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
@@ -288,6 +293,14 @@ export interface DSLExecuteResult {
     keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
+    /** True when a `.sl2` sub-program update held stale/hole slots while updating valid slots. */
+    partial?: boolean;
+    /** Structured slot-level diff produced by a `.sl2` sub-program update. */
+    slotDiff?: PatchUpdateDiff;
+    /** Per-slot runtime status (`synced`, `stale_running`, `hole`) for `.sl2` patches. */
+    slotStatuses?: readonly SlotStatusEntry[];
+    /** Non-fatal per-slot errors from a partial `.sl2` update. */
+    slotErrors?: readonly Sl2SlotError[];
 }
 
 /**

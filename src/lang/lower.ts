@@ -30,11 +30,17 @@ import {
     SL_EXPECTED_TYPE,
     SL_IN_FN,
     SL_MIXER_FN,
+    SL_SLOT_FN,
     SL_TRACK_FN,
     SL_VOID_FN,
     SpanEmitter,
     trackValueName,
 } from './spanEmitter';
+import {
+    isTrackSlotKind,
+    type PatchDocumentTree,
+    type PatchSlotNode,
+} from './slotTree';
 import { trackMixerOf, trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
 import {
@@ -48,6 +54,7 @@ export {
     SL_BIND_FN,
     SL_IN_FN,
     SL_MIXER_FN,
+    SL_SLOT_FN,
     SL_TRACK_FN,
     SL_VOID_FN,
     projectOriginalPosition,
@@ -56,6 +63,24 @@ import { resultsOf } from './nodeQueries';
 import { walkAst } from './walk';
 
 export type LowerMode = 'check' | 'runtime';
+
+export interface LoweredSlotsOptions {
+    /**
+     * Explicit subset of slot IDs to lower (each must have `validity === 'valid'`).
+     * Defaults to all valid slots in `tree`.
+     */
+    includeSlotIds?: ReadonlySet<string>;
+}
+
+export interface LoweredSlotsResult {
+    code: string;
+    spanMap: PatchSpanMap;
+    segments: readonly SpanMapSegment[];
+    trackCallSpans: TrackCallSpan[];
+    /** Canonical slot IDs emitted into `code`, in execution order. */
+    emittedSlotIds: readonly string[];
+    tree: PatchDocumentTree;
+}
 
 export interface TrackCallSpan {
     label: TrackLabel;
@@ -233,6 +258,84 @@ class PatchLowerer {
         if (this.mode === 'check') {
             this.emitCheckerText();
         }
+    }
+
+    /**
+     * Emits only the selected valid `.sl2` slots wrapped in `__sl_slot(...)`,
+     * skipping broken/errored slots while preserving exact `SpanMap` segments
+     * back to the original patch text.
+     */
+    emitSelectedSlots(
+        tree: PatchDocumentTree,
+        include: ReadonlySet<string>,
+    ): string[] {
+        const emitted: string[] = [];
+        let trackCursor = 0;
+        for (const slot of tree.slots) {
+            if (
+                !include.has(slot.id) ||
+                slot.validity !== 'valid' ||
+                slot.kind === 'type' ||
+                !slot.node
+            ) {
+                continue;
+            }
+            if (emitted.length > 0) {
+                this.emitter.writeSynthetic('\n');
+            }
+            if (this.emitSlotRuntime(slot, trackCursor)) {
+                emitted.push(slot.id);
+                if (isTrackSlotKind(slot.kind)) {
+                    trackCursor += 1;
+                }
+            }
+        }
+        return emitted;
+    }
+
+    private emitSlotRuntime(slot: PatchSlotNode, trackIndex: number): boolean {
+        const { emitter } = this;
+        const depsJson = JSON.stringify(slot.deps.consts);
+        const node = slot.node!;
+        const constBinding = this.topLevelConst.get(node);
+        if (constBinding) {
+            const { init, name } = constBinding;
+            const initRange = outerRange(init);
+            emitter.writeSynthetic(`let ${name};\n`);
+            emitter.writeSynthetic(
+                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${name} = ${SL_IN_FN}(${JSON.stringify(name)}, () => (`,
+            );
+            this.emitRange(init, initRange);
+            emitter.writeSynthetic(')); });');
+            return true;
+        }
+        const globalCall = this.topLevelCalls.get(node);
+        if (globalCall) {
+            const { call, calleeName } = globalCall;
+            const callRange = outerRange(call);
+            emitter.writeSynthetic(
+                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { ${SL_VOID_FN}(${JSON.stringify(calleeName)}, ${call.start}, () => (`,
+            );
+            this.emitRange(call, callRange);
+            emitter.writeSynthetic(')); });');
+            return true;
+        }
+        if (isTrackStatement(node)) {
+            const body = outerRange(node.body);
+            emitter.writeSynthetic(
+                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, ${JSON.stringify(slot.kind)}, ${depsJson}, () => { `,
+            );
+            this.emitTrackCall(node, trackIndex, () => {
+                emitter.writeSynthetic(
+                    ` ${SL_IN_FN}(${JSON.stringify(node.label.parsed.name)}, () => (`,
+                );
+                this.emitRange(node.body, body);
+                emitter.writeSynthetic(')));');
+            });
+            emitter.writeSynthetic(' });');
+            return true;
+        }
+        return false;
     }
 
     private emitTopLevel(node: ShorelineNode): void {
@@ -716,5 +819,39 @@ export function lowerShoreline(
         trackCallSpans,
         trackDeclarations,
         validation,
+    };
+}
+
+/**
+ * Lowers only the valid (and optionally selected) top-level `.sl2` slots of
+ * `tree` for isolated runtime execution, skipping broken/errored slots cleanly
+ * while preserving exact `SpanMap` positions back to `tree.source`.
+ */
+export function lowerSlotsForRuntime(
+    tree: PatchDocumentTree,
+    options: LoweredSlotsOptions = {},
+): LoweredSlotsResult {
+    const include =
+        options.includeSlotIds ??
+        new Set(
+            tree.slots
+                .filter((slot) => slot.validity === 'valid')
+                .map((slot) => slot.id),
+        );
+    const lowerer = new PatchLowerer(
+        tree.parsed,
+        'runtime',
+        tree.validation,
+        new Map(),
+    );
+    const emittedSlotIds = lowerer.emitSelectedSlots(tree, include);
+    const { emitter, trackCallSpans } = lowerer;
+    return {
+        code: emitter.code,
+        emittedSlotIds,
+        segments: emitter.segments,
+        spanMap: new PatchSpanMap(emitter.segments, tree.source),
+        trackCallSpans,
+        tree,
     };
 }

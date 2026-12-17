@@ -29,6 +29,8 @@ export interface CompileForRuntimeRequest {
     requestId: string;
     uri?: string;
     source: string;
+    /** Transpile `source` directly as already-lowered TypeScript (for `.sl2` sub-program runs). */
+    preLowered?: boolean;
 }
 
 export type MainToLspMessage =

@@ -122,19 +122,19 @@ describe('.sl2 runtime module IDs and void global calls', () => {
 });
 
 describe('.sl2 patterns and cycle replacement', () => {
-    it('stores the declaring binding name on patterns and uses it for their $cycle ID', () => {
+    it('materializes pure-blueprint patterns per consuming slot and memoizes within a slot', () => {
         const res = runSl2(
             [
                 'const melody = $`c4 e4 g4`',
-                'lead: $saw(melody)',
+                'lead: $saw(melody).amp($perc(melody))',
                 'pad: $sine(melody)',
             ].join('\n'),
         );
-        const cycles = res.patch.modules.filter(
-            (m) => m.moduleType === '$cycle',
-        );
-        expect(cycles).toHaveLength(1);
-        expect(cycles[0].id).toBe('melody/$cycle-1');
+        const cycleIds = res.patch.modules
+            .filter((m) => m.moduleType === '$cycle')
+            .map((m) => m.id)
+            .sort();
+        expect(cycleIds).toEqual(['lead/$cycle-1', 'pad/$cycle-1']);
         expect(res.patch.modules.some((m) => m.id === 'lead/$saw-1')).toBe(
             true,
         );
@@ -143,7 +143,7 @@ describe('.sl2 patterns and cycle replacement', () => {
         );
     });
 
-    it('captures the binding where each pattern transform (.trans, .struct, .fast, etc.) is called', () => {
+    it('materializes transformed const patterns inside their consuming slot', () => {
         const res = runSl2(
             [
                 'const base = $`c3 e3 g3`',
@@ -156,11 +156,13 @@ describe('.sl2 patterns and cycle replacement', () => {
         );
         const cycleIds = res.patch.modules
             .filter((m) => m.moduleType === '$cycle')
-            .map((m) => m.id);
-        expect(cycleIds).toContain('up/$cycle-1');
-        expect(cycleIds).toContain('chopped/$cycle-1');
-        expect(cycleIds).toContain('inlineTrans/$cycle-1');
-        expect(cycleIds).not.toContain('base/$cycle-1');
+            .map((m) => m.id)
+            .sort();
+        expect(cycleIds).toEqual([
+            'arp/$cycle-1',
+            'inlineTrans/$cycle-1',
+            'lead/$cycle-1',
+        ]);
     });
 
     it('removes $cycle global and .cycle() method, and exposes .groove/.velocity/.lanes on patterns', () => {
@@ -176,7 +178,7 @@ describe('.sl2 patterns and cycle replacement', () => {
         );
         const cycle = res.patch.modules.find((m) => m.moduleType === '$cycle');
         expect(cycle).toBeDefined();
-        expect(cycle!.id).toBe('seq/$cycle-1');
+        expect(cycle!.id).toBe('melody/$cycle-1');
         expect(cycle!.params.lanes).toBe(3);
         expect(cycle!.params.ribbon).toEqual([0, 2]);
         expect(cycle!.params.groove).toBeDefined();

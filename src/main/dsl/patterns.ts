@@ -114,8 +114,15 @@ type CycleFactory = (pattern: unknown, ...rest: unknown[]) => unknown;
  */
 let activeCycleFactory: CycleFactory | null = null;
 
-/** The `$cycle` each pattern plays through in the active DSL execution. */
+/** The `$cycle` each pattern plays through in `.sl` execution. */
 let sharedCycles = new WeakMap<object, unknown>();
+
+/**
+ * In `.sl2`, patterns are pure blueprints materialized per consuming slot
+ * (`consumerBinding -> payload -> $cycle`), so reads inside one slot share one
+ * `$cycle` while separate tracks each own their own `$cycle`.
+ */
+let sl2SlotCycles = new Map<string, WeakMap<object, unknown>>();
 
 export function setActiveCycleFactory(
     factory: CycleFactory | null,
@@ -123,6 +130,7 @@ export function setActiveCycleFactory(
 ): void {
     activeCycleFactory = factory;
     sharedCycles = new WeakMap();
+    sl2SlotCycles = new Map();
     activeDialect = factory ? (hooks?.dialect ?? 'sl') : 'sl';
     activeBindingReader = factory ? (hooks?.currentBinding ?? null) : null;
     activeBindingRunner = factory ? (hooks?.withBinding ?? null) : null;
@@ -138,13 +146,32 @@ export function makeCycle(pattern: object, rest: unknown[]): unknown {
 
 /**
  * The one `$cycle` a pattern plays through when it is used as a module: read
- * as a signal, or through any collection member. Made on first use, as a
- * module of the call that built the pattern, so its errors point there.
- * In `.sl2`, the `$cycle` is created under the binding captured when the
- * pattern was declared or transformed.
+ * as a signal, or through any collection member. Made on first use, with its
+ * source location kept at the call that built the pattern so errors point
+ * there.
+ *
+ * In `.sl2`, patterns are pure blueprints materialized inside the consuming
+ * slot's active binding (memoized per `(consumerBinding, payload)`), so a
+ * `const` pattern never leaks modules across tracks.
  */
 export function cycleOf(pattern: object): unknown {
     const payload = patternPayload(pattern);
+    if (activeDialect === 'sl2') {
+        const consumer = activeBindingReader ? (activeBindingReader() ?? '') : '';
+        let slotMap = sl2SlotCycles.get(consumer);
+        if (!slotMap) {
+            slotMap = new WeakMap();
+            sl2SlotCycles.set(consumer, slotMap);
+        }
+        let cycle = slotMap.get(payload);
+        if (cycle === undefined) {
+            cycle = withSourceLocation(BUILT_AT.get(payload), () =>
+                makeCycle(payload, []),
+            );
+            slotMap.set(payload, cycle);
+        }
+        return cycle;
+    }
     let cycle = sharedCycles.get(payload);
     if (cycle === undefined) {
         const binding = BUILT_IN_BINDING.get(payload) ?? null;
