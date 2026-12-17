@@ -146,7 +146,11 @@ export class EditGesture {
      * is then tracked as literal `key`; anything else reshapes the code, so
      * the gesture's end formats its statement.
      */
-    write(edit: SourceEdit, key?: string): void {
+    write(
+        edit: SourceEdit,
+        key?: string,
+        options?: { format?: boolean },
+    ): void {
         if (this.model.isDisposed()) {
             return;
         }
@@ -160,7 +164,7 @@ export class EditGesture {
             isNumberOrBoolean(current) && isNumberOrBoolean(edit.text);
         if (literal && key !== undefined) {
             this.track(key, written, edit.text);
-        } else if (!literal && changed) {
+        } else if (!literal && changed && options?.format !== false) {
             this.reshaped?.clear();
             this.reshaped = this.placeAt(written);
         }

@@ -207,7 +207,7 @@ export async function initialize(client: RpcTestClient): Promise<void> {
 export interface LspTestClient extends RpcTestClient {
     server: ShorelineLspServer;
     /** Compiles `source` as Main asks for it. */
-    compile(source: string): Promise<CompileResult>;
+    compile(source: string, uri?: string): Promise<CompileResult>;
     dispose(): Promise<void>;
 }
 
@@ -221,15 +221,16 @@ export async function createLspTestClient(
     const server = new ShorelineLspServer(options);
     const client = connectTestClient(server);
     await initialize(client);
-    const { libSource, docsIndex } = getRealDeclarations();
-    server.updateDeclarations(libSource, docsIndex, schemas);
+    const { libSource, libSourceV2, docsIndex } = getRealDeclarations();
+    server.updateDeclarations(libSource, docsIndex, schemas, libSourceV2);
     return {
         ...client,
-        compile: (source) =>
+        compile: (source, uri) =>
             server.compileForRuntime({
                 requestId: 'test',
                 source,
                 type: 'compileForRuntime',
+                uri,
             }),
         dispose: () => server.dispose(),
         server,

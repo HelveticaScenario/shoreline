@@ -21,6 +21,7 @@ import {
     computeTrackSendEdit,
     computeTrackStateEdit,
     controlKey,
+    dialectForPath,
     editScopeConfig,
     elementsOf,
     eqLiteralSpans,
@@ -43,6 +44,7 @@ import {
     type KeyframeLiteral,
     type ScopeConfigPatch,
     type ShorelineDiagnostic,
+    type PatchDialect,
     type SourceEdit,
     type TrackStatement,
 } from '@shoreline/lang';
@@ -254,8 +256,12 @@ function toFieldLiteral(val: SerializedFieldValue): FieldLiteral {
 }
 
 /** Collect every bus track/variable using `@shoreline/lang`'s `trackMixerOf`. */
-function collectBusNames(source: string, knownBus?: string): Set<string> {
-    const parsed = parseShoreline(source);
+function collectBusNames(
+    source: string,
+    dialect: PatchDialect,
+    knownBus?: string,
+): Set<string> {
+    const parsed = parseShoreline(source, { dialect });
     const scopes = buildScopes(parsed.program);
     const buses = new Set<string>();
     if (knownBus) {
@@ -275,8 +281,9 @@ function collectBusNames(source: string, knownBus?: string): Set<string> {
 function findTrackByName(
     source: string,
     trackName: string,
+    dialect: PatchDialect,
 ): TrackStatement | undefined {
-    const parsed = parseShoreline(source);
+    const parsed = parseShoreline(source, { dialect });
     return parsed.program.body.find(
         (stmt): stmt is TrackStatement =>
             isTrackStatement(stmt) && stmt.name.value === trackName,
@@ -288,9 +295,13 @@ function findTrackByName(
  * nor new Shoreline diagnostics compared to `before`. Computes the changed span
  * strictly in `before` coordinates so multi-op sequential edits never misalign.
  */
-function passesSyntaxGuard(before: string, after: string): boolean {
-    const beforeParsed = parseShoreline(before);
-    const afterParsed = parseShoreline(after);
+function passesSyntaxGuard(
+    before: string,
+    after: string,
+    dialect: PatchDialect,
+): boolean {
+    const beforeParsed = parseShoreline(before, { dialect });
+    const afterParsed = parseShoreline(after, { dialect });
     if (afterParsed.broken.length > beforeParsed.broken.length) {
         return false;
     }
@@ -335,6 +346,7 @@ function finalizeEdits(
     source: string,
     nextSource: string,
     edits: SourceEdit[],
+    dialect: PatchDialect,
     extra?: { dropsTrack?: boolean },
 ): ComputedControlCommit {
     const nonEmpty = edits.filter(
@@ -343,7 +355,7 @@ function finalizeEdits(
     if (source === nextSource || nonEmpty.length === 0) {
         return { result: { applied: false, reason: 'no-change' } };
     }
-    if (!passesSyntaxGuard(source, nextSource)) {
+    if (!passesSyntaxGuard(source, nextSource, dialect)) {
         return { result: { applied: false, reason: 'syntax-guard' } };
     }
     return {
@@ -365,12 +377,13 @@ function fail(
 function commitSlider(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'slider' }>,
+    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (!Number.isFinite(intent.value)) {
         return fail('invalid');
     }
     const targetKey = controlKey({ group: intent.group, label: intent.label });
-    const extracted = extractControls(source);
+    const extracted = extractControls(source, dialect);
     const slider = extracted.sliders.find((s) => controlKey(s) === targetKey);
     if (!slider || 'incomplete' in slider) {
         return fail('missing');
@@ -383,15 +396,16 @@ function commitSlider(
         start: slider.valueRange.start,
         text: replacement,
     };
-    return finalizeEdits(source, applyEdit(source, edit), [edit]);
+    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
 }
 
 function commitButton(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'button' }>,
+    dialect: PatchDialect,
 ): ComputedControlCommit {
     const targetKey = controlKey({ group: intent.group, label: intent.label });
-    const extracted = extractControls(source);
+    const extracted = extractControls(source, dialect);
     const button = extracted.buttons.find((b) => controlKey(b) === targetKey);
     if (
         !button ||
@@ -406,16 +420,17 @@ function commitButton(
         start: button.stateRange.start,
         text: intent.pressed ? 'true' : 'false',
     };
-    return finalizeEdits(source, applyEdit(source, edit), [edit]);
+    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
 }
 
 function commitGroupCollapse(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'groupCollapse' }>,
     style: CodeStyle,
+    dialect: PatchDialect,
 ): ComputedControlCommit {
     const targetKey = controlKey({ group: intent.group, label: intent.label });
-    const extracted = extractControls(source);
+    const extracted = extractControls(source, dialect);
     const group = extracted.groups.find((g) => controlKey(g) === targetKey);
     if (!group) {
         return fail('missing');
@@ -425,17 +440,19 @@ function commitGroupCollapse(
         group.callStart,
         intent.collapsed,
         style,
+        dialect,
     );
     if (!edit) {
         return fail('no-change');
     }
-    return finalizeEdits(source, applyEdit(source, edit), [edit]);
+    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
 }
 
 function commitMixer(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'mixer' }>,
     style: CodeStyle,
+    dialect: PatchDialect,
     fromTrackOverride?: boolean,
 ): ComputedControlCommit {
     if (intent.main) {
@@ -446,14 +463,14 @@ function commitMixer(
         if (val === null || !Number.isFinite(val)) {
             return fail('invalid');
         }
-        const edit = computeSetMainGainEdit(source, val);
+        const edit = computeSetMainGainEdit(source, val, dialect);
         if (!edit) {
             return fail('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, edit), [edit]);
+        return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
     }
 
-    const track = findTrackByName(source, intent.trackKey);
+    const track = findTrackByName(source, intent.trackKey, dialect);
     if (!track) {
         return fail('missing');
     }
@@ -476,11 +493,12 @@ function commitMixer(
             anchor,
             intent.trackKey,
             nextState,
+            dialect,
         );
         if (!edit) {
             return fail('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, edit), [edit]);
+        return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
     }
 
     const fromTrack =
@@ -501,11 +519,12 @@ function commitMixer(
             val,
             fromTrack,
             style,
+            dialect,
         );
         if (!edit) {
             return fail('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, edit), [edit], {
+        return finalizeEdits(source, applyEdit(source, edit), [edit], dialect, {
             dropsTrack: edit.dropsTrack,
         });
     }
@@ -524,6 +543,7 @@ function commitMixer(
     }
     const buses = collectBusNames(
         source,
+        dialect,
         intent.action.type === 'removeSend' ? target : undefined,
     );
     if (intent.action.type === 'send' && !buses.has(target)) {
@@ -538,11 +558,12 @@ function commitMixer(
         fromTrack,
         buses,
         style,
+        dialect,
     );
     if (!edit) {
         return fail('no-change');
     }
-    return finalizeEdits(source, applyEdit(source, edit), [edit], {
+    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect, {
         dropsTrack: edit.dropsTrack,
     });
 }
@@ -552,6 +573,7 @@ function commitEq(
     intent: Extract<SemanticControlIntent, { kind: 'eq' }>,
     anchor: number | undefined,
     style: CodeStyle,
+    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (anchor === undefined || !Number.isInteger(anchor) || anchor < 0) {
         return fail('missing');
@@ -563,6 +585,7 @@ function commitEq(
             intent.laneOp.listCount,
             intent.laneOp.op,
             style,
+            dialect,
         );
         if (!res.ok) {
             return fail('stale');
@@ -570,7 +593,12 @@ function commitEq(
         if (!res.edit) {
             return fail('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, res.edit), [res.edit]);
+        return finalizeEdits(
+            source,
+            applyEdit(source, res.edit),
+            [res.edit],
+            dialect,
+        );
     }
 
     let current = source;
@@ -585,14 +613,19 @@ function commitEq(
             ) {
                 return fail('invalid');
             }
-            const spans = eqLiteralSpans(current, anchor, [
-                {
-                    field: op.field,
-                    index: op.index,
-                    key: `${op.index}:${op.field}`,
-                    target: intent.target,
-                },
-            ]);
+            const spans = eqLiteralSpans(
+                current,
+                anchor,
+                [
+                    {
+                        field: op.field,
+                        index: op.index,
+                        key: `${op.index}:${op.field}`,
+                        target: intent.target,
+                    },
+                ],
+                dialect,
+            );
             const span = spans.get(`${op.index}:${op.field}`);
             if (span) {
                 const quote = current[span.start] === '"' ? '"' : "'";
@@ -617,6 +650,7 @@ function commitEq(
                     text: toFieldLiteral(op.value),
                 },
                 style,
+                dialect,
             );
             if (!res.ok) {
                 // Skip non-literal expressions rather than aborting valid sibling ops.
@@ -648,6 +682,7 @@ function commitEq(
                 intent.target,
                 { fields, kind: 'add' },
                 style,
+                dialect,
             );
             if (!res.ok) {
                 return fail('stale');
@@ -666,6 +701,7 @@ function commitEq(
                 intent.target,
                 { index: op.index, kind: 'remove' },
                 style,
+                dialect,
             );
             if (!res.ok) {
                 return fail('stale');
@@ -678,7 +714,7 @@ function commitEq(
             return fail('invalid');
         }
     }
-    return finalizeEdits(source, current, edits);
+    return finalizeEdits(source, current, edits, dialect);
 }
 
 function validateKeyframeStructuralOp(
@@ -749,6 +785,7 @@ function commitKeyframes(
     intent: Extract<SemanticControlIntent, { kind: 'keyframes' }>,
     anchor: number | undefined,
     style: CodeStyle,
+    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (anchor === undefined || !Number.isInteger(anchor) || anchor < 0) {
         return fail('missing');
@@ -790,6 +827,7 @@ function commitKeyframes(
                 anchor,
                 intent.expectedCount,
                 [litReq],
+                dialect,
             );
             const span = spans.get(litReq.key);
             if (span) {
@@ -813,6 +851,7 @@ function commitKeyframes(
                         position: op.text,
                     },
                     style,
+                    dialect,
                 );
                 if (!res.ok) {
                     if (res.reason === 'skipped') {
@@ -833,6 +872,7 @@ function commitKeyframes(
                     intent.expectedCount,
                     { index: op.index, kind: 'curve', numbers: null },
                     style,
+                    dialect,
                 );
                 if (!probe.ok && probe.reason !== 'skipped') {
                     return fail('stale');
@@ -848,6 +888,7 @@ function commitKeyframes(
                 intent.expectedCount,
                 op.op,
                 style,
+                dialect,
             );
             if (!res.ok) {
                 if (res.reason === 'skipped') {
@@ -861,7 +902,7 @@ function commitKeyframes(
             }
         }
     }
-    return finalizeEdits(source, current, edits);
+    return finalizeEdits(source, current, edits, dialect);
 }
 
 function commitScope(
@@ -869,6 +910,7 @@ function commitScope(
     intent: Extract<SemanticControlIntent, { kind: 'scope' }>,
     anchor: number | undefined,
     style: CodeStyle,
+    dialect: PatchDialect,
 ): ComputedControlCommit {
     if (anchor === undefined || !Number.isInteger(anchor) || anchor < 0) {
         return fail('missing');
@@ -876,11 +918,11 @@ function commitScope(
     if (!isValidScopePatch(intent.patch)) {
         return fail('invalid');
     }
-    const edit = editScopeConfig(source, anchor, intent.patch, style);
+    const edit = editScopeConfig(source, anchor, intent.patch, style, dialect);
     if (!edit) {
         return fail('no-change');
     }
-    return finalizeEdits(source, applyEdit(source, edit), [edit]);
+    return finalizeEdits(source, applyEdit(source, edit), [edit], dialect);
 }
 
 export interface ControlCommitOptions {
@@ -903,22 +945,30 @@ export function computeSemanticControlCommit(
     const opts: ControlCommitOptions =
         'quote' in styleOrOptions ? { style: styleOrOptions } : styleOrOptions;
     const style = opts.style ?? DEFAULT_STYLE;
+    const dialect = dialectForPath(intent.bufferPath);
 
     switch (intent.kind) {
         case 'slider':
-            return commitSlider(source, intent);
+            return commitSlider(source, intent, dialect);
         case 'button':
-            return commitButton(source, intent);
+            return commitButton(source, intent, dialect);
         case 'groupCollapse':
-            return commitGroupCollapse(source, intent, style);
+            return commitGroupCollapse(source, intent, style, dialect);
         case 'mixer':
-            return commitMixer(source, intent, style, opts.fromTrackOverride);
+            return commitMixer(
+                source,
+                intent,
+                style,
+                dialect,
+                opts.fromTrackOverride,
+            );
         case 'eq':
             return commitEq(
                 source,
                 intent,
                 opts.resolvedAnchor ?? intent.anchorOffset,
                 style,
+                dialect,
             );
         case 'keyframes':
             return commitKeyframes(
@@ -926,6 +976,7 @@ export function computeSemanticControlCommit(
                 intent,
                 opts.resolvedAnchor ?? intent.anchorOffset,
                 style,
+                dialect,
             );
         case 'scope':
             return commitScope(
@@ -933,6 +984,7 @@ export function computeSemanticControlCommit(
                 intent,
                 opts.resolvedAnchor ?? intent.anchorOffset,
                 style,
+                dialect,
             );
     }
 }

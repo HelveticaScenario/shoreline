@@ -1,4 +1,5 @@
 import {
+    dialectForPath,
     extractControls,
     findControl,
     isIncomplete,
@@ -17,8 +18,11 @@ export function writeControlLiteral(
     shown: readonly ControlName[],
     text: (opening: string) => string,
 ): void {
+    const dialect = gesture
+        ? dialectForPath(gesture.model.uri.toString())
+        : undefined;
     gesture?.writeLiterals([{ key: 'value', text }], (source) => {
-        const controls = extractControls(source)[kind];
+        const controls = extractControls(source, dialect)[kind];
         const found = findControl<(typeof controls)[number]>(
             controls,
             control,

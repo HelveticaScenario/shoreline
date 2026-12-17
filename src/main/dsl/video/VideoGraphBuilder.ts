@@ -427,6 +427,10 @@ export class VideoGraphBuilder implements VideoCore {
         return this.host.mediaAudio(path, playback);
     }
 
+    captureBinding(): <T>(fn: () => T) => T {
+        return this.host.captureBinding?.() ?? ((fn) => fn());
+    }
+
     videoPlayhead(source: number, initialValue: number): Collection {
         const known = this.playheadSignals.get(source);
         if (known !== undefined) return known;

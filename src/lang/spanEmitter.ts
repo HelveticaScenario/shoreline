@@ -11,6 +11,10 @@ export const SL_TRACK_FN = '__sl_track';
 export const SL_MIXER_FN = '__sl_mixer';
 /** Names the type of an inline binding's value, keeping literal types. */
 export const SL_BIND_FN = '__sl_bind';
+/** Evaluates a top-level `.sl2` binding under its binding name for module IDs and patterns. */
+export const SL_IN_FN = '__sl_in';
+/** Evaluates a top-level `.sl2` void global call under its callee name and verifies it returns void. */
+export const SL_VOID_FN = '__sl_void';
 /** Starts the name of each type lowered code expects a `:=` value to have. */
 export const SL_EXPECTED_TYPE = '__SlExpected';
 /** The type of the name of each kind of track, whatever a patch declares. */
@@ -33,12 +37,17 @@ export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
     [SL_TAP_TYPES.track, 'TrackTap'],
     [SL_UNMIXED_TYPE, 'Collection'],
     [SL_BIND_FN, ':='],
+    [SL_IN_FN, 'binding'],
+    [SL_VOID_FN, 'call'],
     [SL_MIXER_FN, 'track'],
     [SL_TRACK_FN, 'track'],
 ]);
 
 /** Each name in a text that only lowered code has. */
-export const GENERATED_NAMES = /(?<![\w$])__(?:sl_|Sl)[\w$]*/g;
+export const GENERATED_NAMES = new RegExp(
+    `(?<!${NAME_PART})__(?:sl_|Sl)${NAME_PART}*`,
+    'gu',
+);
 
 /** The variable that lowered code puts the value of track `index` in. */
 export function trackValueName(index: number): string {
@@ -89,6 +98,8 @@ declare global {
     >(value: T): T;
     /** @internal */
     function ${SL_BIND_FN}<T>(value: T): T;
+    /** @internal */
+    function ${SL_VOID_FN}(value: void): void;
     /** @internal */
     interface ${SL_UNMIXED_TYPE} extends Collection {}
     /** @internal */

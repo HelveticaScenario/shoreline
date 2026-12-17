@@ -74,8 +74,8 @@ function structural(
     eqWriter.structural(
         ctx,
         panel,
-        (source, anchor, layout) =>
-            computeEqSourceEdit(source, anchor, target, op, layout),
+        (source, anchor, layout, dialect) =>
+            computeEqSourceEdit(source, anchor, target, op, layout, dialect),
         apply,
         (anchor) => ({
             anchorOffset: anchor.anchorOffset,

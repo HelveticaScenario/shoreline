@@ -5,7 +5,13 @@
  */
 import type { editor } from 'monaco-editor';
 
-import type { CodeStyle, SourceEditResult, SourceSpan } from '@shoreline/lang';
+import {
+    dialectForPath,
+    type CodeStyle,
+    type PatchDialect,
+    type SourceEditResult,
+    type SourceSpan,
+} from '@shoreline/lang';
 
 import {
     type EditGesture,
@@ -72,6 +78,7 @@ export type ComputeEdit = (
     source: string,
     anchor: number,
     layout: CodeStyle,
+    dialect: PatchDialect,
 ) => SourceEditResult;
 
 export interface SessionPanelAnchor {
@@ -93,6 +100,7 @@ interface PanelKind<P, W extends LiteralWrite> {
         writes: readonly W[],
         source: string,
         anchor: number,
+        dialect: PatchDialect,
     ): ReadonlyMap<string, SourceSpan>;
     /** Writes a value the call does not hold as a literal. */
     insert(panel: P, write: W): ComputeEdit;
@@ -269,7 +277,13 @@ export class PanelWriter<
                 const anchor = callAnchor(ctx, panel, gesture.model);
                 return anchor === null
                     ? new Map()
-                    : this.kind.locate(panel, writes, source, anchor);
+                    : this.kind.locate(
+                          panel,
+                          writes,
+                          source,
+                          anchor,
+                          dialectForPath(gesture.model.uri?.toString()),
+                      );
             },
             (write) =>
                 this.applyEdit(
@@ -316,6 +330,7 @@ export class PanelWriter<
                     model.getValue(),
                     target.anchorOffset,
                     ctx.codeStyle,
+                    dialectForPath(model.uri?.toString()),
                 );
                 if (!check.ok) {
                     panel.notice = this.notices[check.reason];
@@ -350,7 +365,12 @@ export class PanelWriter<
             panel.notice = this.notices.missing;
             return false;
         }
-        const result = compute(gesture.model.getValue(), anchor, ctx.codeStyle);
+        const result = compute(
+            gesture.model.getValue(),
+            anchor,
+            ctx.codeStyle,
+            dialectForPath(gesture.model.uri?.toString()),
+        );
         if (!result.ok) {
             panel.notice = this.notices[result.reason];
             return false;

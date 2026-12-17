@@ -1,4 +1,5 @@
 import {
+    dialectForPath,
     extractControls,
     findControl,
     groupCollapseEdit,
@@ -42,9 +43,10 @@ export function applyButtonChange(
 }
 
 /**
- * Persist a group's collapsed state into its `$cGroup` call. A `collapsed`
- * property added to the params object is laid out per `layout`. `shown` is
- * every group the panel shows.
+ * Persist a group's collapsed state into its `$cGroup` call, or into a
+ * `// @collapsed` directive above an automatic `.sl2` binding group. A
+ * `collapsed` property added to a `$cGroup` params object is laid out per
+ * `layout`. `shown` is every group the panel shows.
  */
 export function applyGroupCollapse(
     group: ControlName,
@@ -54,11 +56,22 @@ export function applyGroupCollapse(
     layout: CodeStyle,
 ): void {
     const source = gesture.model.getValue();
-    const current = findControl(extractControls(source).groups, group, shown);
+    const dialect = dialectForPath(gesture.model.uri.toString());
+    const current = findControl(
+        extractControls(source, dialect).groups,
+        group,
+        shown,
+    );
     const edit =
         current &&
-        groupCollapseEdit(source, current.callStart, collapsed, layout);
+        groupCollapseEdit(
+            source,
+            current.callStart,
+            collapsed,
+            layout,
+            dialect,
+        );
     if (edit) {
-        gesture.write(edit);
+        gesture.write(edit, undefined, { format: !current.auto });
     }
 }

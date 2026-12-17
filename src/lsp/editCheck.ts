@@ -108,7 +108,10 @@ export class EditChecker {
 
     /** `text` lowered, or null if it has an error that its text shows. */
     lowered(text: string): string | null {
-        const parsed = parseShoreline(text, { cache: false });
+        const parsed = parseShoreline(text, {
+            cache: false,
+            dialect: this.doc.parsed.dialect,
+        });
         if (parsed.recovered) {
             return null;
         }

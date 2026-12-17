@@ -1,5 +1,6 @@
 import {
     callArguments,
+    dialectForPath,
     isIdentifier,
     parseShoreline,
     signedNumericLiteral,
@@ -17,8 +18,13 @@ export interface PatchTempoMeta {
  * numeric literals from a patch source so the Host session clock mirrors the
  * patch's tempo and meter.
  */
-export function extractPatchTempoMeta(source: string): PatchTempoMeta {
-    const parsed = parseShoreline(source);
+export function extractPatchTempoMeta(
+    source: string,
+    filePath?: string,
+): PatchTempoMeta {
+    const parsed = parseShoreline(source, {
+        dialect: dialectForPath(filePath),
+    });
     const meta: PatchTempoMeta = {};
     walkAst(parsed.program, (node) => {
         if (

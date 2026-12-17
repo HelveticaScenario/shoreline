@@ -1,3 +1,4 @@
+import type { PatchDialect } from './dialect';
 import type { EstreeNode, Identifier } from './estreeNodes';
 import { isOpenNode, type BaseNode, type SourceLocation } from './nodeBase';
 import type { SourceSpan } from './spans';
@@ -21,6 +22,11 @@ export interface TrackStatement extends BaseNode {
     body: Expression;
 }
 
+export interface BlockExpression extends BaseNode {
+    type: 'BlockExpression';
+    body: Statement[];
+}
+
 export interface InlineBindingExpression extends BaseNode {
     type: 'InlineBindingExpression';
     id: Expression;
@@ -41,6 +47,7 @@ export interface Program extends BaseNode {
     body: Statement[];
     sourceType: 'module' | 'script';
     comments?: Comment[];
+    dialect?: PatchDialect;
 }
 
 export interface Comment {
@@ -54,6 +61,7 @@ export interface Comment {
 
 /** Every node a patch's tree can hold, told apart by `type`. */
 export type ShorelineNode =
+    | BlockExpression
     | EstreeNode
     | InlineBindingExpression
     | InvalidPatternQuote
@@ -78,6 +86,10 @@ export function isNode(value: unknown): value is ShorelineNode {
 
 export function isTrackStatement(node: unknown): node is TrackStatement {
     return isNode(node) && node.type === 'TrackStatement';
+}
+
+export function isBlockExpression(node: unknown): node is BlockExpression {
+    return isNode(node) && node.type === 'BlockExpression';
 }
 
 export function isInlineBindingExpression(

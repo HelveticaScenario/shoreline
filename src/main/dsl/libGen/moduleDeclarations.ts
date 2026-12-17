@@ -80,9 +80,14 @@ export function generateMultiOutputInterface(
     ];
 }
 
-function renderFactoryFunction(moduleSchema: Schema, indent: string): LibText {
+function renderFactoryFunction(
+    moduleSchema: Schema,
+    indent: string,
+    allowId = true,
+): LibText {
     const functionName = moduleSchema.name.split('.').pop()!;
     const { args, docLines } = buildSignature(moduleSchema, {
+        allowId,
         positionalStart: 0,
     });
     const returnType = getFactoryReturnType(moduleSchema);
@@ -130,7 +135,11 @@ function renderFactoryFunction(moduleSchema: Schema, indent: string): LibText {
     );
 }
 
-function renderInterface(classSpec: Schema, indent: string): LibText[] {
+function renderInterface(
+    classSpec: Schema,
+    indent: string,
+    allowId = true,
+): LibText[] {
     const lines: LibText[] = [];
 
     // Generate multi-output interface if needed
@@ -144,7 +153,7 @@ function renderInterface(classSpec: Schema, indent: string): LibText[] {
     }
 
     // Render the factory function
-    lines.push(renderFactoryFunction(classSpec, indent));
+    lines.push(renderFactoryFunction(classSpec, indent, allowId));
     return lines;
 }
 
@@ -152,13 +161,14 @@ function renderInterface(classSpec: Schema, indent: string): LibText[] {
 export function renderTree(
     tree: ModuleTree<Schema>,
     path: readonly string[] = [],
+    allowId = true,
 ): LibText[] {
     const indent = '  '.repeat(path.length);
     const lines: LibText[] = [];
 
     for (const [segment, entry] of tree) {
         if (!(entry instanceof ModuleTree)) {
-            lines.push(...renderInterface(entry, indent), '');
+            lines.push(...renderInterface(entry, indent, allowId), '');
             continue;
         }
         const entryPath = [...path, segment];
@@ -168,7 +178,7 @@ export function renderTree(
                 name,
                 page('namespace', name),
                 `${indent}export namespace ${segment} {`,
-                ...renderTree(entry, entryPath),
+                ...renderTree(entry, entryPath, allowId),
                 `${indent}}`,
             ),
             '',

@@ -792,7 +792,7 @@ export class HostSession {
         }
 
         const now = Date.now();
-        const parsedMeta = extractPatchTempoMeta(source);
+        const parsedMeta = extractPatchTempoMeta(source, normalized);
         const nextTempo =
             tempoMeta?.tempo ?? parsedMeta.tempo ?? this.clock.tempo;
         const nextNum =

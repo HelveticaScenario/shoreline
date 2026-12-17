@@ -19,6 +19,7 @@ import {
     type TrackStatement,
 } from '../ast';
 import { callArguments, negatableNumber } from '../astLiterals';
+import type { PatchDialect } from '../dialect';
 import {
     isFunction,
     memberName,
@@ -80,8 +81,9 @@ export function computeTrackStateEdit(
     anchor: number,
     name: string,
     state: TrackState,
+    dialect?: PatchDialect,
 ): TrackSourceEdit | null {
-    const track = trackAt(parseShoreline(source), anchor, name);
+    const track = trackAt(parseShoreline(source, { dialect }), anchor, name);
     if (!track) {
         return null;
     }
@@ -124,17 +126,25 @@ export interface TrackCall extends ParsedNode {
     scoped: boolean;
 }
 
-/** What `expression` is before any `.scope(...)` chained on it. */
+/** What `expression` is before any `.scope(...)` chained on it or enclosing block. */
 function unscoped(expression: ShorelineNode): Omit<TrackCall, 'parsed'> {
     let node = unwrapAssertions(expression);
     let scoped = false;
     while (true) {
         const scopedSignal = receiverOf(node, 'scope');
-        if (!scopedSignal) {
-            return { node, scoped };
+        if (scopedSignal) {
+            node = unwrapAssertions(scopedSignal);
+            scoped = true;
+            continue;
         }
-        node = unwrapAssertions(scopedSignal);
-        scoped = true;
+        if (node.type === 'BlockExpression') {
+            const last = node.body.at(-1);
+            if (last?.type === 'ExpressionStatement') {
+                node = unwrapAssertions(last.expression);
+                continue;
+            }
+        }
+        return { node, scoped };
     }
 }
 
@@ -148,6 +158,7 @@ export function trackCallOf(
 
 const CHAINABLE_TYPES = new Set([
     'ArrayExpression',
+    'BlockExpression',
     'CallExpression',
     'ChainExpression',
     'Identifier',
@@ -180,8 +191,9 @@ export function computeTrackOptionsEdit(
     inCall: (call: TrackCall) => TrackSourceEdit | null,
     appended: string | null,
     style: CodeStyle,
+    dialect?: PatchDialect,
 ): TrackSourceEdit | null {
-    const parsed = parseShoreline(source);
+    const parsed = parseShoreline(source, { dialect });
     const track = trackAt(parsed, anchor, name);
     const value = track && strictTrackValue(parsed, track);
     if (!value) {
@@ -218,6 +230,7 @@ export function computeTrackOptionEdit(
     value: number | null,
     fromTrack: boolean,
     style: CodeStyle,
+    dialect?: PatchDialect,
 ): TrackSourceEdit | null {
     const newText = value === null ? null : formatControlValue(value);
     return computeTrackOptionsEdit(
@@ -228,6 +241,7 @@ export function computeTrackOptionEdit(
         (call) => trackOptionEdit(call, prop, newText, isNumber, style),
         newText === null ? null : `${prop}: ${newText}`,
         style,
+        dialect,
     );
 }
 
@@ -274,9 +288,10 @@ function lastMainGain({
 export function computeSetMainGainEdit(
     source: string,
     value: number,
+    dialect?: PatchDialect,
 ): TrackSourceEdit | null {
     const newText = formatControlValue(value);
-    const parsed = parseShoreline(source);
+    const parsed = parseShoreline(source, { dialect });
     const last = lastMainGain(parsed);
     if (last) {
         const args = callArguments(last.call);
@@ -292,7 +307,10 @@ export function computeSetMainGainEdit(
     const text = `${needsNewline ? '\n' : ''}$setMainGain(${newText})\n`;
     if (parsed.recovered) {
         // Broken text at the end of the patch may take in what follows it.
-        const appended = parseShoreline(source + text, { cache: false });
+        const appended = parseShoreline(source + text, {
+            cache: false,
+            dialect,
+        });
         const added = lastMainGain(appended);
         if (!added?.isStatement || brokenAt(appended, added.call)) {
             return null;

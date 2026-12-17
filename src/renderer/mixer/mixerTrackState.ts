@@ -42,8 +42,8 @@ export class MixerTrackState {
         ) =>
             edits.apply(
                 key,
-                (source, anchor, name) =>
-                    computeTrackStateEdit(source, anchor, name, state),
+                (source, anchor, name, _style, dialect) =>
+                    computeTrackStateEdit(source, anchor, name, state, dialect),
                 { prop, type: 'state', value: nextPropValue },
                 liveAudioChanged,
             );

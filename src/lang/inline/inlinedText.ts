@@ -1,9 +1,11 @@
 import {
     outerRange,
+    type Identifier,
     type ShorelineNode,
     type SourceSpan,
     type VariableDeclarator,
 } from '../ast';
+import { collapsedCommentSpan } from '../controls/bindingGroups';
 import { parseShoreline, type ParseResult } from '../parser';
 import { sameProgram } from '../sameProgram';
 import { isInList, type ScopeIndex } from '../scope';
@@ -55,10 +57,17 @@ function statementSpan(statement: ShorelineNode, text: string): SourceSpan {
 /** The text that declares `target`, or null when it holds a comment to keep. */
 function declarationSlot(
     { declarator, statement, value }: InlineTarget,
-    { comments, source }: ParseResult,
+    { comments, dialect, source }: ParseResult,
 ): Slot | null {
     const all = statement.declarations;
     const at = all.indexOf(declarator);
+    if (
+        dialect === 'sl2' &&
+        all.length === 1 &&
+        collapsedCommentSpan(source, comments, statement) !== null
+    ) {
+        return null;
+    }
     let span: SourceSpan;
     let kept = statement as SourceSpan;
     if (all.length === 1) {
@@ -67,7 +76,10 @@ function declarationSlot(
         span = { end: all[at + 1].start, start: declarator.start };
         kept = span;
     } else {
-        span = { end: outerEnd(declarator), start: outerEnd(all[at - 1]) };
+        span = {
+            end: outerEnd(declarator),
+            start: outerEnd(all[at - 1]),
+        };
         kept = span;
     }
     const lost = comments.some(
@@ -106,11 +118,7 @@ function startsStatement(use: ShorelineNode, scopes: ScopeIndex): boolean {
     return false;
 }
 
-function useSlot(
-    use: ShorelineNode & { name: string },
-    value: string,
-    scopes: ScopeIndex,
-): Slot {
+function useSlot(use: Identifier, value: string, scopes: ScopeIndex): Slot {
     const span = { end: use.start + use.name.length, start: use.start };
     const parent = scopes.parentOf(use);
     const key =
@@ -157,7 +165,10 @@ export function inlinedText(
             })),
         );
         return {
-            parsed: parseShoreline(text, { cache: false }),
+            parsed: parseShoreline(text, {
+                cache: false,
+                dialect: parsed.dialect,
+            }),
             spans: spans.filter((_, i) => slots[i] !== declaration),
             text,
         };

@@ -1,5 +1,10 @@
 import type { editor } from 'monaco-editor';
-import type { CodeStyle, TrackSourceEdit } from '@shoreline/lang';
+import {
+    dialectForPath,
+    type CodeStyle,
+    type PatchDialect,
+    type TrackSourceEdit,
+} from '@shoreline/lang';
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { ModelAnchors } from '../app/modelAnchors';
@@ -23,6 +28,7 @@ export type MakeTrackEdit = (
     anchor: number,
     name: string,
     style: CodeStyle,
+    dialect: PatchDialect,
 ) => TrackSourceEdit | null;
 
 /** How a control's value is written into the source. */
@@ -330,6 +336,7 @@ export class MixerSourceEdits {
                       anchor,
                       key,
                       this.codeStyle,
+                      dialectForPath(gesture.model.uri.toString()),
                   );
         if (!edit) {
             return false;

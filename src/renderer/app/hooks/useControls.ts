@@ -6,6 +6,7 @@ import {
     resolveControls,
     type CodeStyle,
     type ControlName,
+    type PatchDialect,
     type ResolvedControls,
 } from '@shoreline/lang';
 import { setValue } from '../../../shared/paramOps';
@@ -35,8 +36,9 @@ const NO_CONTROLS: ResolvedControls = { buttons: [], groups: [], sliders: [] };
 const READ_DELAY_MS = 50;
 
 interface ControlState {
-    /** The buffer and code `controls` stand in. */
+    /** The buffer, dialect, and code `controls` stand in. */
     bufferId: string | undefined;
+    dialect: PatchDialect;
     code: string;
     controls: ResolvedControls;
     /** True once `code` itself was read; until then `controls` are those of
@@ -48,7 +50,12 @@ interface ControlState {
 }
 
 function controlState(
-    { bufferId, byBuffer, code }: Omit<ControlState, 'controls' | 'read'>,
+    {
+        bufferId,
+        byBuffer,
+        code,
+        dialect,
+    }: Omit<ControlState, 'controls' | 'read'>,
     controls: ResolvedControls,
     read: boolean,
 ): ControlState {
@@ -60,6 +67,7 @@ function controlState(
                 : new Map(byBuffer).set(bufferId, controls),
         code,
         controls,
+        dialect,
         read,
     };
 }
@@ -69,7 +77,10 @@ function readControls(
 ): ControlState {
     const previous =
         at.bufferId === undefined ? undefined : at.byBuffer.get(at.bufferId);
-    const controls = resolveControls(extractControls(at.code), previous);
+    const controls = resolveControls(
+        extractControls(at.code, at.dialect),
+        previous,
+    );
     return controlState(at, controls, true);
 }
 
@@ -87,14 +98,15 @@ export function useControlViews(
     bufferId: string | undefined,
     code: string,
     patchUi: RunningPatchUi,
+    dialect: PatchDialect = 'sl',
 ) {
     const [state, setState] = useState(() =>
-        readControls({ bufferId, byBuffer: new Map(), code }),
+        readControls({ bufferId, byBuffer: new Map(), code, dialect }),
     );
     let current = state;
-    if (state.bufferId !== bufferId) {
+    if (state.bufferId !== bufferId || state.dialect !== dialect) {
         const { byBuffer } = settled(state);
-        current = readControls({ bufferId, byBuffer, code });
+        current = readControls({ bufferId, byBuffer, code, dialect });
         setState(current);
     } else if (state.code !== code) {
         const at = { ...state, code };

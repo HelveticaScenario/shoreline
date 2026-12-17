@@ -12,6 +12,7 @@ import type { OpenDocumentState } from './documentStore';
 import { rangeFromOffsets, rangeKey } from './lspHelpers';
 import { hasCode, isNotReady } from './responseError';
 import type { RequestContext } from './serverServices';
+import { libPathFor } from './sessionDir';
 import { checkTracks, type TrackChecks } from './trackSemantics';
 import { TscDiagnosticReader } from './tscDiagnostics';
 import { askTsc } from './tscQuery';
@@ -58,7 +59,11 @@ async function checkTypes(
                       doc,
                       { signal, timeoutMs: CHECK_TIMEOUT_MS },
                       (context) =>
-                          checkTracks(context, doc, services.paths.libPath),
+                          checkTracks(
+                              context,
+                              doc,
+                              libPathFor(services.paths, doc.parsed.dialect),
+                          ),
                   ),
         ]);
         const errors = [tsc, tracks].flatMap((part) =>

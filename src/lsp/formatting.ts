@@ -13,6 +13,7 @@ import {
     editWithin,
     lineEdits,
     parseShoreline,
+    type PatchDialect,
     type SourceEdit,
     type SourceSpan,
     formatUnits,
@@ -56,8 +57,10 @@ function lineBreakOf(text: string): 'crlf' | 'lf' {
 export async function formatShorelineText(
     text: string,
     settings: ResolvedPrettierOptions,
+    dialect: PatchDialect = 'sl',
 ): Promise<string> {
-    const options: Options = {
+    const options: Options & { dialect?: PatchDialect } = {
+        dialect,
         endOfLine: lineBreakOf(text),
         ...settings,
         parser: SHORELINE_PARSER,
@@ -65,7 +68,7 @@ export async function formatShorelineText(
     };
     let printed = await prettier.format(text, options);
     for (let pass = 1; pass < MAX_PASSES; pass++) {
-        if (parseShoreline(printed).recovered) {
+        if (parseShoreline(printed, { dialect }).recovered) {
             return text;
         }
         const again = await prettier.format(printed, options);
@@ -75,7 +78,10 @@ export async function formatShorelineText(
         printed = again;
     }
     const formatted = /[\r\n]$/.test(text) ? printed : printed.trimEnd();
-    return sameProgram(parseShoreline(text), parseShoreline(formatted))
+    return sameProgram(
+        parseShoreline(text, { dialect }),
+        parseShoreline(formatted, { dialect }),
+    )
         ? formatted
         : text;
 }
@@ -83,13 +89,18 @@ export async function formatShorelineText(
 async function formatUnit(
     { code, indent }: FormatUnit,
     settings: ResolvedPrettierOptions,
+    dialect: PatchDialect,
 ): Promise<string> {
     const { printWidth, tabWidth } = settings;
     const indentWidth = columns(indent, tabWidth);
-    const formatted = await formatShorelineText(code, {
-        ...settings,
-        printWidth: Math.max(printWidth - indentWidth, MIN_PRINT_WIDTH),
-    });
+    const formatted = await formatShorelineText(
+        code,
+        {
+            ...settings,
+            printWidth: Math.max(printWidth - indentWidth, MIN_PRINT_WIDTH),
+        },
+        dialect,
+    );
     return indentLines(formatted, indent);
 }
 
@@ -112,15 +123,20 @@ async function formatStatementsAt(
     text: string,
     spans: readonly SourceSpan[],
     settings: ResolvedPrettierOptions,
+    dialect: PatchDialect,
 ): Promise<string> {
-    const parsed = parseShoreline(text);
+    const parsed = parseShoreline(text, { dialect });
     const edits: SourceEdit[] = [];
     for (const unit of formatUnits(parsed, spans)) {
         const { end, start } = unit;
-        edits.push({ end, start, text: await formatUnit(unit, settings) });
+        edits.push({
+            end,
+            start,
+            text: await formatUnit(unit, settings, dialect),
+        });
     }
     const isSame = (edited: string) =>
-        sameProgram(parsed, parseShoreline(edited, { cache: false }));
+        sameProgram(parsed, parseShoreline(edited, { cache: false, dialect }));
     const all = applyEdits(text, edits).text;
     if (isSame(all)) {
         return all;
@@ -145,9 +161,10 @@ export async function formatChangedStatements(
     text: string,
     spans: readonly SourceSpan[],
     settings: ResolvedPrettierOptions,
+    dialect: PatchDialect = 'sl',
 ): Promise<string> {
     const formatted = await unlessTooDeep(() =>
-        formatStatementsAt(text, spans, settings),
+        formatStatementsAt(text, spans, settings, dialect),
     );
     return formatted ?? text;
 }
@@ -173,7 +190,11 @@ export async function handleFormatting(
         return [];
     }
     const formatted = await unlessTooDeep(() =>
-        formatShorelineText(doc.text, services.getSettings()),
+        formatShorelineText(
+            doc.text,
+            services.getSettings(),
+            doc.parsed.dialect,
+        ),
     );
     if (formatted === null) {
         throw new ResponseError(LSPErrorCodes.RequestFailed, TOO_DEEP);
@@ -195,6 +216,7 @@ export async function handleFormatStatement(
         doc.text,
         [{ end: offset, start: offset }],
         services.getSettings(),
+        doc.parsed.dialect,
     );
     return {
         edits: minimalTextEdits(doc, formatted),

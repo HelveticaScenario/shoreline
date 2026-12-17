@@ -52,16 +52,17 @@ export function serializeEqField(
 export const eqWriter = new PanelWriter<PanelRuntime, EqFieldWrite>({
     insert:
         (_panel, { field, index, target, text }) =>
-        (source, anchor, layout) =>
+        (source, anchor, layout, dialect) =>
             computeEqSourceEdit(
                 source,
                 anchor,
                 target,
                 { field, index, kind: 'set', text },
                 layout,
+                dialect,
             ),
-    locate: (_panel, writes, source, anchor) =>
-        eqLiteralSpans(source, anchor, writes),
+    locate: (_panel, writes, source, anchor, dialect) =>
+        eqLiteralSpans(source, anchor, writes, dialect),
     moduleType: EQ_MODULE_TYPE,
     pendingWrites: (panel) =>
         [...panel.pendingCode].flatMap(([section, fields]) => {

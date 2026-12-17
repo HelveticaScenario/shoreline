@@ -148,8 +148,11 @@ function optionsText(
  * `id`. `config` is required only when some non-positional param is required.
  * Returns the rendered argument and the nested `@param config` doc lines.
  */
-function buildConfigArg(moduleSchema: Schema): {
-    arg: string;
+function buildConfigArg(
+    moduleSchema: Schema,
+    allowId = true,
+): {
+    arg: string | null;
     paramDocs: string[];
 } {
     const { paramsSchema } = moduleSchema;
@@ -189,7 +192,13 @@ function buildConfigArg(moduleSchema: Schema): {
         }
     }
 
-    configProps.push(`id?: string`);
+    if (allowId) {
+        configProps.push(`id?: string`);
+    }
+
+    if (configProps.length === 0) {
+        return { arg: null, paramDocs };
+    }
 
     const configType = `{ ${configProps.join('; ')} }`;
 
@@ -218,6 +227,7 @@ export function buildSignature(
     opts: {
         positionalStart: number;
         leadDocLines?: string[];
+        allowId?: boolean;
     },
 ): { args: string[]; docLines: string[] } {
     const { paramsSchema } = moduleSchema;
@@ -276,13 +286,18 @@ export function buildSignature(
         }
     }
 
-    const { arg: configArg, paramDocs } = buildConfigArg(moduleSchema);
-    args.push(configArg);
-    if (paramDocs.length > 0) {
-        docLines.push(`@param config Configuration object`);
-        docLines.push(...paramDocs);
-    } else {
-        docLines.push(`@param config Configuration object`);
+    const { arg: configArg, paramDocs } = buildConfigArg(
+        moduleSchema,
+        opts.allowId ?? true,
+    );
+    if (configArg !== null) {
+        args.push(configArg);
+        if (paramDocs.length > 0) {
+            docLines.push(`@param config Configuration object`);
+            docLines.push(...paramDocs);
+        } else {
+            docLines.push(`@param config Configuration object`);
+        }
     }
     if (moduleSchema.experimental) {
         docLines.push('@experimental');
@@ -309,6 +324,9 @@ function withConfig(
     args: string[],
     edit: (config: string) => string,
 ): string[] {
+    if (args.length === 0 || !args[args.length - 1].startsWith('config')) {
+        return args;
+    }
     return [...args.slice(0, -1), edit(args[args.length - 1])];
 }
 

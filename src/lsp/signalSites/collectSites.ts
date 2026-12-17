@@ -42,6 +42,12 @@ import type { SignalSite, TypeFacts, TypeOf } from './types';
 /** The options of a stereo track that fold: its pan and spread go to `$pan`'s. */
 const STEREO_TRACK_FOLDING = ['pan', 'spread'];
 
+/** Pattern builder methods whose first argument is a mono-folded `$cycle` signal. */
+const PATTERN_SIGNAL_METHODS = new Set(['groove', 'playhead', 'velocity']);
+
+/** Type symbol names for mini-notation patterns. */
+const PATTERN_TYPES = new Set(['KitPattern', 'Pattern']);
+
 /**
  * `undefined`: not a root. `null`: may be one, unknown until run. Otherwise
  * the output name.
@@ -224,6 +230,25 @@ class SiteCollector {
             this.calls.receivesSignals(method.object)
         ) {
             this.visitMethod(call, method, optionClasses);
+            return;
+        }
+        if (PATTERN_SIGNAL_METHODS.has(method.name)) {
+            const receiverType = this.typeOf(method.object);
+            if (
+                receiverType.unknown ||
+                (receiverType.symbol !== undefined &&
+                    PATTERN_TYPES.has(receiverType.symbol))
+            ) {
+                const arg = callArguments(call)[0];
+                if (arg && !isSpread(arg)) {
+                    this.emitValue(arg, {
+                        anchor: anchorOf(call),
+                        folding: true,
+                        inputClass: 'cv',
+                        slot: argumentSlot(0),
+                    });
+                }
+            }
         }
     }
 

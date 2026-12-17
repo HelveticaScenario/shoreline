@@ -35,7 +35,8 @@ function gainEdit(
     const text = formatControlValue(gain);
     if (output.main) {
         return {
-            makeEdit: (source) => computeSetMainGainEdit(source, gain),
+            makeEdit: (source, _anchor, _name, _style, dialect) =>
+                computeSetMainGainEdit(source, gain, dialect),
             semanticAction: { type: 'gain', value: gain },
             text,
         };
@@ -43,7 +44,7 @@ function gainEdit(
     const value = unityRemoved && gain === UNITY_OUT_GAIN ? null : gain;
     const fromTrack = output.fromTrack === true;
     return {
-        makeEdit: (source, anchor, name, style) =>
+        makeEdit: (source, anchor, name, style, dialect) =>
             computeTrackOptionEdit(
                 source,
                 anchor,
@@ -52,6 +53,7 @@ function gainEdit(
                 value,
                 fromTrack,
                 style,
+                dialect,
             ),
         semanticAction: { fromTrack, type: 'gain', value },
         text: value === null ? null : text,

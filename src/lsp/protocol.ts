@@ -35,6 +35,7 @@ export type MainToLspMessage =
     | {
           type: 'declarationsUpdated';
           libSource: string;
+          libSourceV2?: string;
           docsIndex: DocsIndex;
           schemas: readonly ModuleSchema[];
       }
