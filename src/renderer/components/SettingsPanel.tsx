@@ -3,15 +3,17 @@ import { useTheme } from '../themes/ThemeContext';
 import { AudioSettingsTab } from './AudioSettings';
 import { EditorSettingsTab } from './EditorSettingsTab';
 import { FormatterSettingsTab } from './FormatterSettingsTab';
+import { RecordingSettingsTab } from './RecordingSettingsTab';
 import { bindSettingsVisible } from '../keybindings/contextKeyBootstrap';
 import type { AppConfig } from '../../shared/ipcTypes';
 import './Settings.css';
 
-type SettingsTabId = 'editor' | 'audio' | 'formatter';
+type SettingsTabId = 'editor' | 'audio' | 'recording' | 'formatter';
 
 const TABS: { id: SettingsTabId; label: string }[] = [
     { id: 'editor', label: 'Editor' },
     { id: 'audio', label: 'Audio' },
+    { id: 'recording', label: 'Recording' },
     { id: 'formatter', label: 'Formatter' },
 ];
 
@@ -21,7 +23,7 @@ interface SettingsPanelProps {
     onConfigChange: (partial: Partial<AppConfig>) => void;
 }
 
-/** The app's settings in the sidebar. Editor and formatter changes save as they are made. */
+/** The app's settings in the sidebar. Editor, recording, and formatter changes save as they are made. */
 export function SettingsPanel({
     hidden,
     config,
@@ -58,6 +60,12 @@ export function SettingsPanel({
                 )}
                 {activeTab === 'audio' && (
                     <AudioSettingsTab isActive={!hidden} />
+                )}
+                {activeTab === 'recording' && (
+                    <RecordingSettingsTab
+                        config={config}
+                        onConfigChange={onConfigChange}
+                    />
                 )}
                 {activeTab === 'formatter' && (
                     <FormatterSettingsTab

@@ -103,7 +103,7 @@ use crate::commands::{
 };
 use crate::midi::MidiInputManager;
 use crate::patch_edits::{PatchEditState, SettledPatch};
-use crate::recording::{RecordingFeed, RecordingSession};
+use crate::recording::{ActiveRecording, DrainedRecordingAudio, FinishedRecording, RecordingFeed};
 use crate::tap::Tap;
 
 // ============================================================================
@@ -1465,8 +1465,8 @@ pub(crate) struct AudioState {
     /// callback: a lock-free ring the callback pushes f32 samples into. All
     /// disk I/O happens on the session's writer thread.
     recording_feed: Arc<Mutex<Option<RecordingFeed>>>,
-    /// Main-thread handle to the active recording session's writer thread.
-    recording_session: Mutex<Option<RecordingSession>>,
+    /// Main-thread handle to the active recording consumer (WAV writer or stereo stream).
+    recording: Mutex<Option<ActiveRecording>>,
     /// Sample rate
     sample_rate: f32,
     /// Output channels of the stream playing the engine
@@ -1550,7 +1550,7 @@ impl AudioState {
             scope_ring_pool: Mutex::new(Vec::new()),
             vu_collection: Arc::new(Mutex::new(Vec::new())),
             recording_feed: Arc::new(Mutex::new(None)),
-            recording_session: Mutex::new(None),
+            recording: Mutex::new(None),
             sample_rate,
             channels: AtomicU16::new(channels),
             audio_budget_meter: Arc::new(AudioBudgetMeter::default()),
@@ -1884,7 +1884,17 @@ impl AudioState {
         modular_core::profiling::drain_collection(&self.module_profile_collection)
     }
 
+    pub(crate) fn is_recording(&self) -> bool {
+        self.recording.lock().is_some()
+    }
+
     pub(crate) fn start_recording(&self, filename: Option<String>) -> Result<String> {
+        let mut slot = self.recording.lock();
+        if slot.is_some() {
+            return Err(napi::Error::from_reason(
+                "Recording is already in progress".to_string(),
+            ));
+        }
         let filename =
             filename.unwrap_or_else(|| format!("recording_{}.wav", chrono_simple_timestamp()));
         let path = PathBuf::from(&filename);
@@ -1892,25 +1902,92 @@ impl AudioState {
         let (feed, session) = crate::recording::start(path, self.sample_rate as u32)
             .map_err(|e| napi::Error::from_reason(format!("Failed to start file write: {}", e)))?;
         *self.recording_feed.lock() = Some(feed);
-        *self.recording_session.lock() = Some(session);
+        *slot = Some(ActiveRecording::Wav(session));
 
         Ok(filename)
     }
 
-    pub(crate) fn stop_recording(&self) -> Result<Option<crate::recording::FinishedRecording>> {
-        // Remove the callback's feed first: dropping it closes the ring's write
-        // side, so the writer thread's final drain sees every pushed sample.
-        drop(self.recording_feed.lock().take());
-        let session = self.recording_session.lock().take();
+    pub(crate) fn stop_recording(&self) -> Result<Option<FinishedRecording>> {
+        let mut slot = self.recording.lock();
+        if !matches!(slot.as_ref(), Some(ActiveRecording::Wav(_))) {
+            return Err(napi::Error::from_reason(
+                "No audio recording is in progress".to_string(),
+            ));
+        }
+        // Take and drop the callback's feed outside its lock first so the ring's
+        // write side closes before the writer thread's final drain.
+        let feed = self.recording_feed.lock().take();
+        drop(feed);
+        let active = slot.take();
+        drop(slot);
 
-        match session {
-            Some(session) => {
+        match active {
+            Some(ActiveRecording::Wav(session)) => {
                 let finished = session.finish().map_err(|e| {
                     napi::Error::from_reason(format!("Failed to finalize file writer: {}", e))
                 })?;
                 Ok(Some(finished))
             }
-            None => Ok(None),
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn start_recording_stream(&self) -> Result<u32> {
+        let mut slot = self.recording.lock();
+        if slot.is_some() {
+            return Err(napi::Error::from_reason(
+                "Recording is already in progress".to_string(),
+            ));
+        }
+        let rate = self.sample_rate as u32;
+        let (feed, stream) = crate::recording::start_stream(rate);
+        *self.recording_feed.lock() = Some(feed);
+        *slot = Some(ActiveRecording::Stream(stream));
+        Ok(rate)
+    }
+
+    pub(crate) fn drain_recording_stream(&self) -> Option<DrainedRecordingAudio> {
+        match self.recording.lock().as_mut() {
+            Some(ActiveRecording::Stream(stream)) => Some(stream.drain()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn stop_recording_stream(&self) -> Option<DrainedRecordingAudio> {
+        let mut slot = self.recording.lock();
+        if !matches!(slot.as_ref(), Some(ActiveRecording::Stream(_))) {
+            return None;
+        }
+        let feed = self.recording_feed.lock().take();
+        drop(feed);
+        let active = slot.take();
+        drop(slot);
+        match active {
+            Some(ActiveRecording::Stream(mut stream)) => Some(stream.drain()),
+            _ => None,
+        }
+    }
+
+    /// Stop whichever recording mode (WAV or video audio stream) is active, if
+    /// any. Returns `(wav_path, recording_stopped)`.
+    pub(crate) fn stop_any_recording(&self) -> (Option<String>, bool) {
+        let mut slot = self.recording.lock();
+        let active = slot.take();
+        drop(slot);
+        let Some(active) = active else {
+            return (None, false);
+        };
+        let feed = self.recording_feed.lock().take();
+        drop(feed);
+        match active {
+            ActiveRecording::Wav(session) => match session.finish() {
+                Ok(finished) => (Some(finished.path.to_string_lossy().to_string()), true),
+                Err(error) => {
+                    eprintln!("Recording did not finish cleanly: {}", error);
+                    (None, true)
+                }
+            },
+            ActiveRecording::Stream(_) => (None, true),
         }
     }
 
@@ -3829,6 +3906,12 @@ where
                             // `FinalStateProcessor` used to provide per-frame.
                             if end > audio_processor.block_pos {
                                 let mut recording_guard = recording_feed.try_lock();
+                                let mut active_feed =
+                                    recording_guard.as_deref_mut().and_then(Option::as_mut);
+                                // Always tick at least the primary stereo pair so
+                                // channel 1's declick state stays warm on mono
+                                // output devices when recording starts.
+                                let render_channels = num_channels.max(2).min(PORT_MAX_LANES);
                                 for i in audio_processor.block_pos..end {
                                     let is_stopped = audio_processor.is_stopped();
                                     match (final_state_processor.prev_is_stopped, is_stopped) {
@@ -3857,27 +3940,21 @@ where
                                     }
 
                                     let frame_start = written * num_channels;
+                                    let mut rec_left = 0.0f32;
+                                    let mut rec_right = 0.0f32;
 
                                     if final_state_processor.attenuation_factor < f32::EPSILON {
                                         final_state_processor.reset_declick();
                                         for ch in 0..num_channels {
                                             output[frame_start + ch] = T::from_sample(0.0f32);
                                         }
-                                        written += 1;
-                                        continue;
-                                    }
-
-                                    if let Some(root) =
+                                    } else if let Some(root) =
                                         audio_processor.patch.sampleables.get(&*ROOT_ID)
                                     {
                                         let mut any_audible = false;
                                         let mut samples = [0.0f32; PORT_MAX_LANES];
-                                        // Compensated ch-0 volts, reused by the
-                                        // recording tap below so the file captures
-                                        // exactly what the declick emitted.
-                                        let mut declicked_ch0 = 0.0f32;
                                         for (ch, slot) in
-                                            samples.iter_mut().enumerate().take(num_channels)
+                                            samples.iter_mut().enumerate().take(render_channels)
                                         {
                                             // Non-cycling: the root port is only
                                             // as wide as the highest channel the
@@ -3893,9 +3970,6 @@ where
                                                 i,
                                             );
                                             let v = final_state_processor.declick(ch, raw);
-                                            if ch == 0 {
-                                                declicked_ch0 = v;
-                                            }
                                             let sample = safety_clip(
                                                 v * AUDIO_OUTPUT_ATTENUATION
                                                     * final_state_processor.attenuation_factor,
@@ -3923,25 +3997,28 @@ where
                                                 };
                                                 output[frame_start + ch] = T::from_sample(v * gain);
                                             }
+                                            // Recording omits `resume_gain`: the
+                                            // engine renders no gap across
+                                            // same-rate device moves, so neither
+                                            // should the file.
+                                            rec_left = samples[0];
+                                            rec_right = samples[1];
                                             final_state_processor.resume_gain =
                                                 (gain + final_state_processor.resume_step).min(1.0);
-                                        }
-                                        // Recorded samples stay f32 — the WAV
-                                        // header declares Float32 regardless of
-                                        // the stream's sample type `T`.
-                                        if let Some(feed_lock) = recording_guard.as_mut()
-                                            && let Some(feed) = feed_lock.as_mut()
-                                        {
-                                            let v = declicked_ch0
-                                                * AUDIO_OUTPUT_ATTENUATION
-                                                * final_state_processor.attenuation_factor;
-                                            feed.push(safety_clip(v));
                                         }
                                     } else {
                                         final_state_processor.reset_declick();
                                         for ch in 0..num_channels {
                                             output[frame_start + ch] = T::from_sample(0.0f32);
                                         }
+                                    }
+
+                                    // Always emit a stereo pair while recording
+                                    // (including silent frames when stopped or
+                                    // idle) so audio and video timelines stay
+                                    // sample-accurate without jumps.
+                                    if let Some(feed) = active_feed.as_deref_mut() {
+                                        feed.push_stereo(rec_left, rec_right);
                                     }
 
                                     written += 1;

@@ -65,8 +65,10 @@ pub struct DeviceReport {
     /// A fresh engine replaced the one holding the patch, which stops
     /// playback.
     pub engine_reset: bool,
-    /// The file of the recording the engine reset ended.
+    /// The file of the WAV recording the engine reset ended.
     pub recording_path: Option<String>,
+    /// True if any recording (WAV or video audio stream) was ended by the engine reset.
+    pub recording_stopped: bool,
     /// Why the streams could not open on the device.
     pub error: Option<String>,
     /// The streams could not open on the new default and the device they
@@ -232,6 +234,7 @@ fn empty_report(synth: &Synthesizer, event: DeviceEvent) -> DeviceReport {
         buffer_size: synth.streams.buffer_size,
         engine_reset: false,
         recording_path: None,
+        recording_stopped: false,
         error: None,
         output_lost: false,
     }
@@ -289,6 +292,7 @@ fn open_on(
             report.buffer_size = synth.streams.buffer_size;
             report.engine_reset = change.engine_reset;
             report.recording_path = change.recording_path;
+            report.recording_stopped = change.recording_stopped;
         }
         Err(error) => report.error = Some(error.reason.clone()),
     }

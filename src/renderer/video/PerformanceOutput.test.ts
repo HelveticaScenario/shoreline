@@ -260,4 +260,41 @@ describe('PerformanceOutput', () => {
         output.toggle();
         expect(output.isOpen).toBe(false);
     });
+
+    it('blocks closing, toggling closed, and defers resolution scale while locked', () => {
+        const output = new PerformanceOutput();
+        output.open();
+        output.setLocked(true);
+        expect(output.isLocked).toBe(true);
+
+        output.close();
+        output.toggle();
+        expect(output.isOpen).toBe(true);
+        expect(made.child.close).not.toHaveBeenCalled();
+
+        output.setScale(0.5);
+        expect(output.size).toEqual({ height: 800, width: 1400 });
+
+        output.setLocked(false);
+        expect(output.size).toEqual({ height: 400, width: 700 });
+        output.close();
+        expect(output.isOpen).toBe(false);
+    });
+
+    it('ensureOpen waits for the first real composite instead of resolving with 300x150 default canvas', async () => {
+        const output = new PerformanceOutput();
+        let resolved = false;
+        const ready = output.ensureOpen().then((c) => {
+            resolved = true;
+            return c;
+        });
+        expect(output.isOpen).toBe(true);
+        await Promise.resolve();
+        expect(resolved).toBe(false);
+
+        tick(0);
+        const canvas = await ready;
+        expect(canvas.width).toBe(1400);
+        expect(canvas.height).toBe(800);
+    });
 });

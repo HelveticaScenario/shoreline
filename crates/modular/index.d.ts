@@ -124,6 +124,17 @@ export declare class Synthesizer {
   getModuleParams(moduleIds: Array<string>): Record<string, any>
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
+  /**
+   * Start capturing the primary stereo pair into an in-memory lock-free
+   * ring buffer for video recording. Returns the engine's sample rate in Hz.
+   */
+  startRecordingStream(): number
+  /** Drain all stereo `f32` frames currently buffered by the active recording stream. */
+  drainRecordingStream(): RecordingStreamChunk | null
+  /** Stop the active stereo recording stream and return any remaining frames. */
+  stopRecordingStream(): RecordingStreamChunk | null
+  /** Stop whichever recording mode (WAV or video audio stream) is active, if any. */
+  stopAnyRecording(): void
   isRecording(): boolean
   getHealth(): AudioBudgetSnapshot
   /**
@@ -167,7 +178,7 @@ export declare class Synthesizer {
    * a fresh `AudioState` whose `audio_thread_panicked` flag starts false.
    * Call this after `is_audio_thread_panicked()` returns true to recover.
    */
-  restartAudio(): void
+  restartAudio(): StreamsChange
   /**
    * Keep the streams on devices that can play: while following the system
    * default, move to the device the system now makes its default; move to
@@ -407,8 +418,10 @@ export interface DeviceReport {
    * playback.
    */
   engineReset: boolean
-  /** The file of the recording the engine reset ended. */
+  /** The file of the WAV recording the engine reset ended. */
   recordingPath?: string
+  /** True if any recording (WAV or video audio stream) was ended by the engine reset. */
+  recordingStopped: boolean
   /** Why the streams could not open on the device. */
   error?: string
   /**
@@ -569,13 +582,21 @@ export type QueuedTrigger = /** Apply immediately (no waiting). */
 'NextBeat';
 
 /**
- * A finished recording. `dropped_samples > 0` means the disk writer could
+ * A finished recording. `dropped_frames > 0` means the disk writer could
  * not keep up with the stream and the file is shorter than the live take.
  */
 export interface RecordingResult {
   path: string
-  /** Samples lost to a full ring buffer (as f64: exact up to 2^53). */
-  droppedSamples: number
+  /** Stereo frames lost to a full ring buffer (as f64: exact up to 2^53). */
+  droppedFrames: number
+}
+
+/** Drained interleaved stereo f32 audio from an active video-recording audio stream. */
+export interface RecordingStreamChunk {
+  samples: Float32Array
+  sampleRate: number
+  /** Stereo frames lost to a full ring buffer so far (as f64: exact up to 2^53). */
+  droppedFrames: number
 }
 
 /**
@@ -604,8 +625,10 @@ export interface ScopeControlUpdate {
 export interface StreamsChange {
   /** A fresh engine, stopped and empty, replaced the one holding the patch. */
   engineReset: boolean
-  /** The file of a recording that ended with the old engine. */
+  /** The file of a WAV recording that ended with the old engine. */
   recordingPath?: string
+  /** True if any recording (WAV or video audio stream) ended with the old engine. */
+  recordingStopped: boolean
 }
 
 /** One voice of a `.syx` file: its name, and its 128 packed bytes as hex. */

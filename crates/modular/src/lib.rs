@@ -740,13 +740,22 @@ pub struct VideoTapChunk {
     pub samples: Float32Array,
 }
 
-/// A finished recording. `dropped_samples > 0` means the disk writer could
+/// A finished recording. `dropped_frames > 0` means the disk writer could
 /// not keep up with the stream and the file is shorter than the live take.
 #[napi(object)]
 pub struct RecordingResult {
     pub path: String,
-    /// Samples lost to a full ring buffer (as f64: exact up to 2^53).
-    pub dropped_samples: f64,
+    /// Stereo frames lost to a full ring buffer (as f64: exact up to 2^53).
+    pub dropped_frames: f64,
+}
+
+/// Drained interleaved stereo f32 audio from an active video-recording audio stream.
+#[napi(object, object_from_js = false)]
+pub struct RecordingStreamChunk {
+    pub samples: Float32Array,
+    pub sample_rate: u32,
+    /// Stereo frames lost to a full ring buffer so far (as f64: exact up to 2^53).
+    pub dropped_frames: f64,
 }
 
 /// Result of a patch update, including any validation errors and the assigned update ID.
@@ -795,7 +804,6 @@ pub struct Synthesizer {
     state: Arc<AudioState>,
     streams: Streams,
     midi_manager: Arc<MidiInputManager>,
-    is_recording: bool,
     output_choice: OutputChoice,
     /// The settings the user chose, which the saved config holds. Every open
     /// on a device the poll finds comes back to them where the device allows.
@@ -861,7 +869,6 @@ impl Synthesizer {
             state,
             streams,
             midi_manager,
-            is_recording: false,
             output_choice,
             chosen_sample_rate,
             chosen_buffer_size: config.buffer_size,
@@ -1253,44 +1260,61 @@ impl Synthesizer {
 
     #[napi]
     pub fn start_recording(&mut self, path: Option<String>) -> Result<String> {
-        if self.is_recording {
-            return Err(napi::Error::from_reason(
-                "Recording is already in progress".to_string(),
-            ));
-        }
-        match self.state.start_recording(path) {
-            Ok(p) => {
-                self.is_recording = true;
-                Ok(p)
-            }
-            Err(e) => Err(e),
-        }
+        self.state.start_recording(path)
     }
 
     #[napi]
     pub fn stop_recording(&mut self) -> Result<Option<RecordingResult>> {
-        if !self.is_recording {
-            return Err(napi::Error::from_reason(
-                "No recording is in progress".to_string(),
-            ));
-        }
-        match self.state.stop_recording() {
-            Ok(finished) => {
-                self.is_recording = false;
-                Ok(finished.map(|f| RecordingResult {
-                    path: f.path.to_string_lossy().to_string(),
-                    // f64 carries counts exactly up to 2^53 — far past any
-                    // real recording length — and maps to a plain JS number.
-                    dropped_samples: f.dropped_samples as f64,
-                }))
-            }
-            Err(e) => Err(e),
-        }
+        self.state.stop_recording().map(|finished| {
+            finished.map(|f| RecordingResult {
+                path: f.path.to_string_lossy().to_string(),
+                // f64 carries counts exactly up to 2^53 — far past any
+                // real recording length — and maps to a plain JS number.
+                dropped_frames: f.dropped_frames as f64,
+            })
+        })
+    }
+
+    /// Start capturing the primary stereo pair into an in-memory lock-free
+    /// ring buffer for video recording. Returns the engine's sample rate in Hz.
+    #[napi]
+    pub fn start_recording_stream(&mut self) -> Result<u32> {
+        self.state.start_recording_stream()
+    }
+
+    /// Drain all stereo `f32` frames currently buffered by the active recording stream.
+    #[napi]
+    pub fn drain_recording_stream(&mut self) -> Option<RecordingStreamChunk> {
+        self.state
+            .drain_recording_stream()
+            .map(|c| RecordingStreamChunk {
+                samples: Float32Array::new(c.samples),
+                sample_rate: c.sample_rate,
+                dropped_frames: c.dropped_frames as f64,
+            })
+    }
+
+    /// Stop the active stereo recording stream and return any remaining frames.
+    #[napi]
+    pub fn stop_recording_stream(&mut self) -> Option<RecordingStreamChunk> {
+        self.state
+            .stop_recording_stream()
+            .map(|c| RecordingStreamChunk {
+                samples: Float32Array::new(c.samples),
+                sample_rate: c.sample_rate,
+                dropped_frames: c.dropped_frames as f64,
+            })
+    }
+
+    /// Stop whichever recording mode (WAV or video audio stream) is active, if any.
+    #[napi]
+    pub fn stop_any_recording(&mut self) {
+        self.state.stop_any_recording();
     }
 
     #[napi]
     pub fn is_recording(&self) -> bool {
-        self.is_recording
+        self.state.is_recording()
     }
 
     #[napi]
@@ -1504,7 +1528,7 @@ impl Synthesizer {
     /// a fresh `AudioState` whose `audio_thread_panicked` flag starts false.
     /// Call this after `is_audio_thread_panicked()` returns true to recover.
     #[napi]
-    pub fn restart_audio(&mut self) -> Result<()> {
+    pub fn restart_audio(&mut self) -> Result<StreamsChange> {
         let streams = &self.streams;
         let request = OpenRequest {
             output: OutputTarget::Listed(streams.output_device_id.clone()),
@@ -1514,7 +1538,7 @@ impl Synthesizer {
                 sample_rate: streams.sample_rate,
             },
         };
-        self.open(request).map(|_| ())
+        self.open(request)
     }
 
     /// Keep the streams on devices that can play: while following the system

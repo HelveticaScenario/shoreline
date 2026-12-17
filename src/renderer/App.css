@@ -296,7 +296,15 @@
     background-color: var(--bg-hover);
 }
 
+.control-divider {
+    width: 1px;
+    align-self: stretch;
+    margin: 2px var(--sp-half);
+    background-color: var(--border-default);
+}
+
 .btn.recording {
+    font-variant-numeric: tabular-nums;
     animation: recording-pulse 1s infinite;
 }
 

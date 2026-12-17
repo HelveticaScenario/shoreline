@@ -35,6 +35,7 @@ import { LanguageStatusPill } from './components/LanguageStatusPill';
 import { ModuleProfile } from './components/ModuleProfile';
 import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor';
 import { PerformancePanel } from './components/PerformancePanel';
+import { RecordingNotice } from './components/RecordingNotice';
 import { SaveConflicts } from './components/SaveConflicts';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
@@ -158,7 +159,19 @@ function App() {
         );
         return () => cancelAnimationFrame(id);
     }, [scopeCanvases, theme]);
-    const recording = useRecording();
+    const recordingBuffer =
+        buffers.find((b) => b.id === patchUi.sourceId) ??
+        buffers.find((b) => getBufferId(b) === activeBufferId);
+    const recordingPatchName = recordingBuffer
+        ? formatBufferLabel(recordingBuffer)
+        : undefined;
+    const recording = useRecording({
+        onDirectoryChosen: (recordingDirectory) =>
+            changeAppConfig({ recordingDirectory }),
+        onError: errors.show,
+        patchName: recordingPatchName,
+        recordingDirectory: appConfig.recordingDirectory,
+    });
 
     const controls = useControlViews(
         activeSourceId,
@@ -226,6 +239,11 @@ function App() {
         running: isClockRunning,
     });
 
+    const handleStop = async () => {
+        await patch.stop();
+        await recording.stop();
+    };
+
     // An output device change that stopped playback leaves the editor in
     // the same state as Stop.
     const onDeviceNotice = useEffectEvent(
@@ -235,6 +253,8 @@ function App() {
             }
             if (notice.recordingStopped) {
                 recording.markStopped();
+            } else if (notice.stopped) {
+                void recording.stop();
             }
         },
     );
@@ -256,7 +276,7 @@ function App() {
         openWorkspace: () => void fileActions.switchWorkspace(),
         save: () => void fileActions.save(),
         showCommandPalette: () => setIsPaletteOpen(true),
-        stop: () => void patch.stop(),
+        stop: () => void handleStop(),
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
     });
@@ -286,10 +306,13 @@ function App() {
                 <TransportDisplay onToggleLink={toggleLink} />
                 <AudioControls
                     isRunning={isClockRunning}
-                    isRecording={recording.isRecording}
-                    onStop={patch.stop}
-                    onStartRecording={recording.start}
-                    onStopRecording={recording.stop}
+                    recordingMode={recording.mode}
+                    recordingElapsedSeconds={recording.elapsedSeconds}
+                    isRecordingBusy={recording.isBusy}
+                    onStop={() => void handleStop()}
+                    onStartAudioRecording={recording.startAudio}
+                    onStartVideoRecording={recording.startVideo}
+                    onStopRecording={() => void recording.stop()}
                     onUpdatePatch={() => patch.submit()}
                 />
             </header>
@@ -309,6 +332,10 @@ function App() {
             />
             <AudioPanicDialog />
             <AudioDeviceBanner playing={isClockRunning} />
+            <RecordingNotice
+                notice={recording.savedNotice}
+                onDismiss={recording.dismissNotice}
+            />
             <LanguageStatusPill />
             <CommandPalette
                 open={isPaletteOpen}

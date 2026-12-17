@@ -1,20 +1,33 @@
+import {
+    formatElapsedTime,
+    type RecordingMode,
+} from '../app/hooks/useRecording';
+
 interface AudioControlsProps {
     isRunning: boolean;
-    isRecording: boolean;
+    recordingMode: RecordingMode | null;
+    recordingElapsedSeconds: number;
+    isRecordingBusy: boolean;
     onStop: () => void;
-    onStartRecording: () => void;
+    onStartAudioRecording: () => void;
+    onStartVideoRecording: () => void;
     onStopRecording: () => void;
     onUpdatePatch: () => void;
 }
 
 export function AudioControls({
     isRunning,
-    isRecording: _isRecording,
+    recordingMode,
+    recordingElapsedSeconds,
+    isRecordingBusy,
     onStop,
-    onStartRecording: _onStartRecording,
-    onStopRecording: _onStopRecording,
+    onStartAudioRecording,
+    onStartVideoRecording,
+    onStopRecording,
     onUpdatePatch,
 }: AudioControlsProps) {
+    const modeLabel = recordingMode === 'video' ? 'Video' : 'Audio';
+
     return (
         <div className="audio-controls">
             <div className="control-buttons">
@@ -34,24 +47,40 @@ export function AudioControls({
                 >
                     ⏹ Stop
                 </button>
-                {/* 
-                // Recording is currently disabled pending implementation of multi-track recording and UI for managing recordings
-                {isRecording ? (
+
+                <span className="control-divider" aria-hidden="true" />
+
+                {recordingMode !== null ? (
                     <button
                         onClick={onStopRecording}
+                        disabled={isRecordingBusy}
                         className="btn btn-danger recording"
+                        title={`Stop ${modeLabel} Recording`}
                     >
-                        ⏺ Stop Recording
+                        {isRecordingBusy
+                            ? 'Saving…'
+                            : `⏹ Stop ${modeLabel} ${formatElapsedTime(recordingElapsedSeconds)}`}
                     </button>
                 ) : (
-                    <button
-                        onClick={onStartRecording}
-                        className="btn btn-secondary"
-                        title="Ctrl+R / Cmd+R"
-                    >
-                        ⏺ Record
-                    </button>
-                )} */}
+                    <>
+                        <button
+                            onClick={onStartAudioRecording}
+                            disabled={isRecordingBusy}
+                            className="btn btn-secondary"
+                            title="Record primary stereo audio (24-bit WAV)"
+                        >
+                            ⏺ Audio
+                        </button>
+                        <button
+                            onClick={onStartVideoRecording}
+                            disabled={isRecordingBusy}
+                            className="btn btn-secondary"
+                            title="Record Performance window with stereo audio"
+                        >
+                            ⏺ Video
+                        </button>
+                    </>
+                )}
             </div>
         </div>
     );

@@ -134,6 +134,7 @@
         "lucide-react": "^1.79.0",
         "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@37.6.1",
         "monaco-languageclient": "11.0.3",
+        "mp4-muxer": "^5.2.2",
         "prettier": "^3.10.1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -143,6 +144,7 @@
         "vscode": "npm:@codingame/monaco-vscode-extension-api@37.6.1",
         "vscode-languageclient": "~10.1.2",
         "vscode-languageserver-protocol": "^3.18.7",
+        "webm-muxer": "^5.1.4",
         "zod": "^4.6.7"
     },
     "lint-staged": {

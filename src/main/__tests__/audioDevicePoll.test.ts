@@ -16,6 +16,7 @@ const report = (over: Partial<DeviceReport> = {}): DeviceReport => ({
     outputDeviceName: 'Speakers',
     outputLost: false,
     previousSampleRate: 48000,
+    recordingStopped: Boolean(over.recordingPath),
     sampleRate: 48000,
     ...over,
 });
@@ -309,7 +310,7 @@ describe('appliedSettingsNotice', () => {
     test('says nothing when the patch plays on', () => {
         expect(
             appliedSettingsNotice(
-                { engineReset: false },
+                { engineReset: false, recordingStopped: false },
                 false,
                 'Speakers',
                 false,
@@ -320,7 +321,11 @@ describe('appliedSettingsNotice', () => {
     test('reports what a new sample rate stopped', () => {
         expect(
             appliedSettingsNotice(
-                { engineReset: true, recordingPath: '/rec/take.wav' },
+                {
+                    engineReset: true,
+                    recordingPath: '/rec/take.wav',
+                    recordingStopped: true,
+                },
                 true,
                 'Speakers',
                 false,
@@ -334,10 +339,27 @@ describe('appliedSettingsNotice', () => {
         });
     });
 
+    test('reports a stopped stream recording without a WAV path', () => {
+        expect(
+            appliedSettingsNotice(
+                { engineReset: true, recordingStopped: true },
+                false,
+                'Speakers',
+                false,
+            ),
+        ).toEqual({
+            message:
+                'The audio engine restarted for the new settings. Recording stopped.',
+            persists: false,
+            recordingStopped: true,
+            stopped: false,
+        });
+    });
+
     test('replaces a disconnected device banner', () => {
         expect(
             appliedSettingsNotice(
-                { engineReset: false },
+                { engineReset: false, recordingStopped: false },
                 false,
                 'Speakers',
                 true,

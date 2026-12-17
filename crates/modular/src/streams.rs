@@ -271,8 +271,10 @@ pub(crate) fn launch(
 pub struct StreamsChange {
     /// A fresh engine, stopped and empty, replaced the one holding the patch.
     pub engine_reset: bool,
-    /// The file of a recording that ended with the old engine.
+    /// The file of a WAV recording that ended with the old engine.
     pub recording_path: Option<String>,
+    /// True if any recording (WAV or video audio stream) ended with the old engine.
+    pub recording_stopped: bool,
 }
 
 impl Synthesizer {
@@ -328,6 +330,7 @@ impl Synthesizer {
             return Ok(StreamsChange {
                 engine_reset: false,
                 recording_path: None,
+                recording_stopped: false,
             });
         }
 
@@ -348,20 +351,11 @@ impl Synthesizer {
             eprintln!("Link did not rejoin on the new streams: {}", error);
         }
 
-        let recording_path = if std::mem::take(&mut self.is_recording) {
-            match previous_state.stop_recording() {
-                Ok(finished) => finished.map(|f| f.path.to_string_lossy().to_string()),
-                Err(error) => {
-                    eprintln!("Recording did not finish cleanly: {}", error);
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let (recording_path, recording_stopped) = previous_state.stop_any_recording();
         Ok(StreamsChange {
             engine_reset: true,
             recording_path,
+            recording_stopped,
         })
     }
 }

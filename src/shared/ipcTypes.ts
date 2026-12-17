@@ -24,6 +24,7 @@ import type {
     MidiInputInfo,
     PatchGraph,
     QueuedTrigger,
+    RecordingResult,
     Scope,
     ScopeBufferKey,
     Synthesizer,
@@ -150,6 +151,8 @@ export interface AppConfig {
     bottomPanel?: 'mixer' | 'docs';
     /** Height in px of the panel under the editor, at least 84. Default 200. */
     bottomPanelHeight?: number;
+    /** Destination folder where audio and video recordings are saved. */
+    recordingDirectory?: string;
 }
 
 /** Result of toggling the macOS Syphon window-output helper. */
@@ -362,6 +365,13 @@ export interface ContextMenuAction {
     commandId?: string;
 }
 
+/** Interleaved stereo f32 PCM chunk drained from the engine for video recording. */
+export interface RecordingAudioStreamChunk {
+    samples: Float32Array;
+    sampleRate: number;
+    droppedFrames: number;
+}
+
 /** The banner shown when an audio device changes, goes or comes back. */
 export interface AudioDeviceNotice {
     message: string;
@@ -395,9 +405,6 @@ export const IPC_CHANNELS = {
     SYNTH_UPDATE_SCOPE: 'modular:synth:update-scope',
     SYNTH_AUTO_SCALE_SCOPE: 'modular:synth:auto-scale-scope',
     SYNTH_GET_VU_METERS: 'modular:synth:get-vu-meters',
-    SYNTH_START_RECORDING: 'modular:synth:start-recording',
-    SYNTH_STOP_RECORDING: 'modular:synth:stop-recording',
-    SYNTH_IS_RECORDING: 'modular:synth:is-recording',
     SYNTH_GET_HEALTH: 'modular:synth:get-health',
     SYNTH_GET_MODULE_PROFILE: 'modular:synth:get-module-profile',
     SYNTH_SET_MODULE_PROFILING_ENABLED:
@@ -416,6 +423,7 @@ export const IPC_CHANNELS = {
     SYNTH_RESTART_AUDIO: 'modular:synth:restart-audio',
     SYNTH_PANIC_LOG_DIR: 'modular:synth:panic-log-dir',
     SHELL_OPEN_PATH: 'modular:shell:open-path',
+    SHELL_SHOW_ITEM_IN_FOLDER: 'modular:shell:show-item-in-folder',
 
     // Audio device operations
     AUDIO_REFRESH_DEVICE_CACHE: 'modular:audio:refresh-device-cache',
@@ -476,6 +484,7 @@ export const IPC_CHANNELS = {
 
     // Performance window
     VIDEO_SET_OUTPUT_OPEN: 'modular:video:set-output-open',
+    VIDEO_SET_OUTPUT_LOCKED: 'modular:video:set-output-locked',
     VIDEO_GET_SHADER: 'modular:video:get-shader',
     VIDEO_ON_SHADER: 'modular:video:on-shader',
     VIDEO_ON_UNIFORM: 'modular:video:on-uniform',
@@ -483,6 +492,17 @@ export const IPC_CHANNELS = {
     VIDEO_REQUEST_CAMERA: 'modular:video:request-camera',
     VIDEO_SCREEN_SOURCE: 'modular:video:screen-source',
     VIDEO_CV_VALUES: 'modular:video:cv-values',
+
+    // Recording (audio WAV & video with stereo audio)
+    RECORDING_CHOOSE_DIRECTORY: 'modular:recording:choose-directory',
+    RECORDING_START_AUDIO: 'modular:recording:start-audio',
+    RECORDING_STOP_AUDIO: 'modular:recording:stop-audio',
+    RECORDING_START_AUDIO_STREAM: 'modular:recording:start-audio-stream',
+    RECORDING_DRAIN_AUDIO_STREAM: 'modular:recording:drain-audio-stream',
+    RECORDING_STOP_AUDIO_STREAM: 'modular:recording:stop-audio-stream',
+    RECORDING_VIDEO_OPEN: 'modular:recording:video-open',
+    RECORDING_VIDEO_WRITE: 'modular:recording:video-write',
+    RECORDING_VIDEO_CLOSE: 'modular:recording:video-close',
 
     // Syphon window output (macOS)
     SYPHON_TOGGLE: 'modular:syphon:toggle',
@@ -557,12 +577,6 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_GET_VU_METERS]: typeof Synthesizer.prototype.getVuMeters;
 
-    [IPC_CHANNELS.SYNTH_START_RECORDING]: typeof Synthesizer.prototype.startRecording;
-
-    [IPC_CHANNELS.SYNTH_STOP_RECORDING]: typeof Synthesizer.prototype.stopRecording;
-
-    [IPC_CHANNELS.SYNTH_IS_RECORDING]: typeof Synthesizer.prototype.isRecording;
-
     [IPC_CHANNELS.SYNTH_GET_HEALTH]: typeof Synthesizer.prototype.getHealth;
 
     [IPC_CHANNELS.SYNTH_GET_MODULE_PROFILE]: typeof Synthesizer.prototype.getModuleProfile;
@@ -595,11 +609,12 @@ export interface IPCHandlers {
 
     [IPC_CHANNELS.SYNTH_IS_AUDIO_THREAD_PANICKED]: typeof Synthesizer.prototype.isAudioThreadPanicked;
 
-    [IPC_CHANNELS.SYNTH_RESTART_AUDIO]: typeof Synthesizer.prototype.restartAudio;
+    [IPC_CHANNELS.SYNTH_RESTART_AUDIO]: () => void;
 
     [IPC_CHANNELS.SYNTH_PANIC_LOG_DIR]: typeof Synthesizer.prototype.panicLogDir;
 
     [IPC_CHANNELS.SHELL_OPEN_PATH]: (path: string) => Promise<string>;
+    [IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER]: (filePath: string) => void;
 
     // Audio device operations
     [IPC_CHANNELS.AUDIO_REFRESH_DEVICE_CACHE]: typeof Synthesizer.prototype.refreshDeviceCache;
@@ -696,6 +711,7 @@ export interface IPCHandlers {
 
     // Performance window
     [IPC_CHANNELS.VIDEO_SET_OUTPUT_OPEN]: (open: boolean) => void;
+    [IPC_CHANNELS.VIDEO_SET_OUTPUT_LOCKED]: (locked: boolean) => void;
     [IPC_CHANNELS.VIDEO_GET_SHADER]: () => VideoShaderUpdate;
     [IPC_CHANNELS.VIDEO_CV_VALUES]: (
         values: VideoCvValue[],
@@ -708,6 +724,29 @@ export interface IPCHandlers {
     ) => Promise<{ id: string } | { error: string }>;
     [IPC_CHANNELS.VIDEO_ON_UNIFORM]: (updates: VideoUniformUpdate[]) => void;
     [IPC_CHANNELS.VIDEO_ON_SHADER]: (update: VideoShaderUpdate) => void;
+
+    // Recording (audio WAV & video with stereo audio)
+    [IPC_CHANNELS.RECORDING_CHOOSE_DIRECTORY]: () => Promise<string | null>;
+    [IPC_CHANNELS.RECORDING_START_AUDIO]: (
+        directory: string,
+        patchName?: string | null,
+    ) => string;
+    [IPC_CHANNELS.RECORDING_STOP_AUDIO]: () => RecordingResult | null;
+    [IPC_CHANNELS.RECORDING_START_AUDIO_STREAM]: () => number;
+    [IPC_CHANNELS.RECORDING_DRAIN_AUDIO_STREAM]: () => RecordingAudioStreamChunk | null;
+    [IPC_CHANNELS.RECORDING_STOP_AUDIO_STREAM]: () => RecordingAudioStreamChunk | null;
+    [IPC_CHANNELS.RECORDING_VIDEO_OPEN]: (
+        directory: string,
+        patchName: string | null | undefined,
+        ext: string,
+    ) => Promise<{ path: string }>;
+    [IPC_CHANNELS.RECORDING_VIDEO_WRITE]: (
+        chunk: Uint8Array,
+        position: number,
+    ) => Promise<void>;
+    [IPC_CHANNELS.RECORDING_VIDEO_CLOSE]: (
+        abort?: boolean,
+    ) => Promise<{ path: string } | null>;
 
     // Syphon window output (macOS)
     [IPC_CHANNELS.SYPHON_TOGGLE]: () => SyphonToggleResult;

@@ -97,15 +97,6 @@ export interface ElectronAPI {
         getModuleParams: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_MODULE_PARAMS]
         >;
-        startRecording: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.SYNTH_START_RECORDING]
-        >;
-        stopRecording: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.SYNTH_STOP_RECORDING]
-        >;
-        isRecording: Promisify<
-            IPCHandlers[typeof IPC_CHANNELS.SYNTH_IS_RECORDING]
-        >;
         getHealth: Promisify<IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_HEALTH]>;
         getModuleProfile: Promisify<
             IPCHandlers[typeof IPC_CHANNELS.SYNTH_GET_MODULE_PROFILE]
@@ -235,6 +226,38 @@ export interface ElectronAPI {
     performanceWindow: {
         /** Tells the main process whether the performance window is open, so it keeps this window painting. */
         setOpen: (open: boolean) => Promise<void>;
+        /** Locks or unlocks closing and resizing the performance window while recording video. */
+        setLocked: (locked: boolean) => Promise<void>;
+    };
+    // Recording (audio WAV & video with stereo audio)
+    recording: {
+        chooseDirectory: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_CHOOSE_DIRECTORY]
+        >;
+        startAudio: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_START_AUDIO]
+        >;
+        stopAudio: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_STOP_AUDIO]
+        >;
+        startAudioStream: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_START_AUDIO_STREAM]
+        >;
+        drainAudioStream: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_DRAIN_AUDIO_STREAM]
+        >;
+        stopAudioStream: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_STOP_AUDIO_STREAM]
+        >;
+        openVideoFile: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_VIDEO_OPEN]
+        >;
+        writeVideoFile: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_VIDEO_WRITE]
+        >;
+        closeVideoFile: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.RECORDING_VIDEO_CLOSE]
+        >;
     };
     video: {
         getShader: () => Promise<VideoShaderUpdate>;
@@ -295,6 +318,9 @@ export interface ElectronAPI {
     // OS shell operations
     shell: {
         openPath: Promisify<IPCHandlers[typeof IPC_CHANNELS.SHELL_OPEN_PATH]>;
+        showItemInFolder: Promisify<
+            IPCHandlers[typeof IPC_CHANNELS.SHELL_SHOW_ITEM_IN_FOLDER]
+        >;
     };
 
     // Update operations
@@ -395,22 +421,15 @@ const electronAPI: ElectronAPI = {
 
         panicLogDir: (...args) => invokeIPC('SYNTH_PANIC_LOG_DIR', ...args),
 
-        isRecording: (...args) => invokeIPC('SYNTH_IS_RECORDING', ...args),
-
         isStopped: (...args) => invokeIPC('SYNTH_IS_STOPPED', ...args),
 
         setModuleParam: (...args) =>
             invokeIPC('SYNTH_SET_MODULE_PARAM', ...args),
 
-        startRecording: (...args) =>
-            invokeIPC('SYNTH_START_RECORDING', ...args),
-
         stop: (...args) => invokeIPC('SYNTH_STOP', ...args),
 
         cancelQueuedUpdate: (...args) =>
             invokeIPC('SYNTH_CANCEL_QUEUED_UPDATE', ...args),
-
-        stopRecording: (...args) => invokeIPC('SYNTH_STOP_RECORDING', ...args),
     },
 
     // Audio device operations
@@ -521,6 +540,21 @@ const electronAPI: ElectronAPI = {
     // Performance window
     performanceWindow: {
         setOpen: (open) => invokeIPC('VIDEO_SET_OUTPUT_OPEN', open),
+        setLocked: (locked) => invokeIPC('VIDEO_SET_OUTPUT_LOCKED', locked),
+    },
+    recording: {
+        chooseDirectory: () => invokeIPC('RECORDING_CHOOSE_DIRECTORY'),
+        startAudio: (directory, patchName) =>
+            invokeIPC('RECORDING_START_AUDIO', directory, patchName),
+        stopAudio: () => invokeIPC('RECORDING_STOP_AUDIO'),
+        startAudioStream: () => invokeIPC('RECORDING_START_AUDIO_STREAM'),
+        drainAudioStream: () => invokeIPC('RECORDING_DRAIN_AUDIO_STREAM'),
+        stopAudioStream: () => invokeIPC('RECORDING_STOP_AUDIO_STREAM'),
+        openVideoFile: (directory, patchName, ext) =>
+            invokeIPC('RECORDING_VIDEO_OPEN', directory, patchName, ext),
+        writeVideoFile: (chunk, position) =>
+            invokeIPC('RECORDING_VIDEO_WRITE', chunk, position),
+        closeVideoFile: (abort) => invokeIPC('RECORDING_VIDEO_CLOSE', abort),
     },
     video: {
         getShader: () => invokeIPC('VIDEO_GET_SHADER'),
@@ -574,6 +608,8 @@ const electronAPI: ElectronAPI = {
     // OS shell operations
     shell: {
         openPath: (...args) => invokeIPC('SHELL_OPEN_PATH', ...args),
+        showItemInFolder: (...args) =>
+            invokeIPC('SHELL_SHOW_ITEM_IN_FOLDER', ...args),
     },
 
     // Update operations

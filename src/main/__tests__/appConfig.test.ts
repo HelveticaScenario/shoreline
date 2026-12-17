@@ -66,6 +66,15 @@ describe('parseConfig', () => {
         expect(parseConfig([1, 2])).toBeNull();
         expect(parseConfig('theme')).toBeNull();
     });
+
+    test('validates recordingDirectory as an optional string', () => {
+        expect(
+            parseConfig({ recordingDirectory: '/Users/me/Recordings' }),
+        ).toEqual({
+            recordingDirectory: '/Users/me/Recordings',
+        });
+        expect(parseConfig({ recordingDirectory: 42 })).toEqual({});
+    });
 });
 
 describe('createConfigStore', () => {
