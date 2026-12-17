@@ -2501,6 +2501,7 @@ export class GraphBuilder implements ChainHost {
         this.groove = undefined;
         this.activeBinding = null;
         this.internalIdDepth = 0;
+        this.endOfChainCb = (e) => e;
         this.endOfChainBinding = null;
         this.processingEndOfChain = false;
     }

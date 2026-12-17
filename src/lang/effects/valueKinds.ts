@@ -1,10 +1,13 @@
 import {
     isIdentifier,
     isNode,
+    isValueBindingReference,
+    isValueBindingStatement,
     type FunctionNode,
     type Identifier,
     type MemberExpression,
     type ShorelineNode,
+    type ValueBindingReference,
 } from '../ast';
 import { callArguments } from '../astLiterals';
 import {
@@ -132,6 +135,7 @@ export class ValueKinds {
             case 'CallExpression':
                 return this.ofCall(unwrapAssertions(node.callee));
             case 'Identifier':
+            case 'ValueBindingReference':
                 return this.ofName(node);
             case 'Literal':
                 return plainIf(!node.regex && node.bigint === undefined);
@@ -232,9 +236,10 @@ export class ValueKinds {
 
     /** The function that `node` is, or always names, if it is in the patch. */
     functionAt(node: ShorelineNode): FunctionNode | null {
-        const binding = isIdentifier(node)
-            ? this.facts.scopes.resolve(node)
-            : null;
+        const binding =
+            isIdentifier(node) || isValueBindingReference(node)
+                ? this.facts.scopes.resolve(node)
+                : null;
         return isFunction(node) ? node : binding && this.functionOf(binding);
     }
 
@@ -247,10 +252,13 @@ export class ValueKinds {
             : '';
     }
 
-    private ofName(node: Identifier): ValueKind {
+    private ofName(node: Identifier | ValueBindingReference): ValueKind {
         const { scopes } = this.facts;
         const binding = scopes.resolve(node);
         if (!binding) {
+            if (isValueBindingReference(node)) {
+                return 'unknown';
+            }
             return this.isGlobal(node)
                 ? 'library'
                 : PLAIN_GLOBALS.has(node.name)
@@ -288,6 +296,9 @@ export class ValueKinds {
     private ofValues(binding: Binding): ValueKind {
         const { scopes } = this.facts;
         const declarator = scopes.parentOf(binding.node);
+        if (isValueBindingStatement(declarator)) {
+            return this.of(declarator.body);
+        }
         if (
             (binding.kind !== 'const' && binding.kind !== 'let') ||
             declarator?.type !== 'VariableDeclarator' ||

@@ -71,6 +71,6 @@ export function applyGroupCollapse(
             dialect,
         );
     if (edit) {
-        gesture.write(edit);
+        gesture.write(edit, undefined, { format: !current.auto });
     }
 }

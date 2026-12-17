@@ -39,6 +39,10 @@ function createShorelinePlugin(
         class ShorelineAcornParser extends Base {
             statementStart = -1;
             inTopLevel = false;
+            private readonly forceBlockStarts = new Set<number>();
+            private readonly shorthandObjByPos = new Map<number, number>();
+            private retryBlockStart = -1;
+            private inBlockRetry = false;
 
             nextToken(): void {
                 try {
@@ -57,6 +61,43 @@ function createShorelinePlugin(
             // Statements and labels
 
             parseStatement(
+                context: string | null,
+                topLevel?: boolean,
+                exports?: Record<string, boolean>,
+            ): ShorelineNode {
+                if (sl2 && !this.inBlockRetry) {
+                    this.inBlockRetry = true;
+                    try {
+                        while (true) {
+                            this.retryBlockStart = -1;
+                            const attempt = this.tryParse(() =>
+                                this.parseStatementBody(
+                                    context,
+                                    topLevel,
+                                    exports,
+                                ),
+                            );
+                            if (attempt.node) {
+                                return attempt.node;
+                            }
+                            if (
+                                this.retryBlockStart >= 0 &&
+                                !this.forceBlockStarts.has(this.retryBlockStart)
+                            ) {
+                                this.forceBlockStarts.add(this.retryBlockStart);
+                                continue;
+                            }
+                            throw attempt.error;
+                        }
+                    } finally {
+                        this.inBlockRetry = false;
+                        this.retryBlockStart = -1;
+                    }
+                }
+                return this.parseStatementBody(context, topLevel, exports);
+            }
+
+            private parseStatementBody(
                 context: string | null,
                 topLevel?: boolean,
                 exports?: Record<string, boolean>,
@@ -333,114 +374,27 @@ function createShorelinePlugin(
                 super.checkLValSimple(expr, bindingType, checkClashes);
             }
 
-            /**
-             * Whether the current token sits inside an arrow parameter list
-             * (`({ a = 1 }) => ...`, `({ a = 1 }: T) => ...`) rather than a
-             * plain parenthesized expression, call argument, or ternary.
-             */
-            private isInArrowParamList(): boolean {
-                const { input } = this;
-                let pos = this.start;
-                let depth = 0;
-                const skipSpaceAndComments = (): void => {
-                    while (pos < input.length) {
-                        const ch = input[pos];
-                        if (
-                            ch === ' ' ||
-                            ch === '\t' ||
-                            ch === '\r' ||
-                            ch === '\n'
-                        ) {
-                            pos++;
-                        } else if (ch === '/' && input[pos + 1] === '/') {
-                            const nl = input.indexOf('\n', pos + 2);
-                            pos = nl === -1 ? input.length : nl + 1;
-                        } else if (ch === '/' && input[pos + 1] === '*') {
-                            const end = input.indexOf('*/', pos + 2);
-                            pos = end === -1 ? input.length : end + 2;
-                        } else {
-                            break;
-                        }
+            checkExpressionErrors(
+                refDestructuringErrors?: unknown,
+                andThrow?: boolean,
+            ): boolean {
+                const errors = refDestructuringErrors as
+                    Record<string, number> | undefined;
+                if (sl2 && andThrow && errors && errors.shorthandAssign >= 0) {
+                    const objStart = this.shorthandObjByPos.get(
+                        errors.shorthandAssign,
+                    );
+                    if (
+                        objStart !== undefined &&
+                        !this.forceBlockStarts.has(objStart)
+                    ) {
+                        this.retryBlockStart = objStart;
                     }
-                };
-                while (pos < input.length) {
-                    skipSpaceAndComments();
-                    const ch = input[pos];
-                    if (ch === "'" || ch === '"' || ch === '`') {
-                        pos++;
-                        while (pos < input.length && input[pos] !== ch) {
-                            if (input[pos] === '\\') {
-                                pos++;
-                            }
-                            pos++;
-                        }
-                        pos++;
-                        continue;
-                    }
-                    if (ch === '(' || ch === '[' || ch === '{') {
-                        depth++;
-                        pos++;
-                        continue;
-                    }
-                    if (ch === ')' || ch === ']' || ch === '}') {
-                        if (depth === 0) {
-                            if (ch !== ')') {
-                                return false;
-                            }
-                            pos++;
-                            break;
-                        }
-                        depth--;
-                        pos++;
-                        continue;
-                    }
-                    if (ch === ';' && depth === 0) {
-                        return false;
-                    }
-                    pos++;
                 }
-                skipSpaceAndComments();
-                if (input[pos] === ':') {
-                    pos++;
-                    let typeDepth = 0;
-                    while (pos < input.length) {
-                        skipSpaceAndComments();
-                        const ch = input[pos];
-                        if (
-                            typeDepth === 0 &&
-                            ch === '=' &&
-                            input[pos + 1] === '>'
-                        ) {
-                            return true;
-                        }
-                        if (
-                            ch === '(' ||
-                            ch === '[' ||
-                            ch === '{' ||
-                            ch === '<'
-                        ) {
-                            typeDepth++;
-                        } else if (
-                            ch === ')' ||
-                            ch === ']' ||
-                            ch === '}' ||
-                            ch === '>'
-                        ) {
-                            if (typeDepth === 0) {
-                                return false;
-                            }
-                            typeDepth--;
-                        } else if (
-                            typeDepth === 0 &&
-                            (ch === ';' || ch === '\n')
-                        ) {
-                            return false;
-                        }
-                        pos++;
-                    }
-                    return false;
-                }
-                return input[pos] === '=' && input[pos + 1] === '>';
+                return super.checkExpressionErrors(
+                    refDestructuringErrors,
+                    andThrow,
+                );
             }
 
             /** Disambiguates `{ ... }` in expression position between ObjectExpression and BlockExpression in `.sl2`. */
@@ -451,9 +405,14 @@ function createShorelinePlugin(
                 if (!sl2 || isPattern) {
                     return super.parseObj(isPattern, refDestructuringErrors);
                 }
+                if (this.forceBlockStarts.has(this.start)) {
+                    return this.parseBlockExpression();
+                }
                 const savedErrors = refDestructuringErrors
                     ? { ...refDestructuringErrors }
                     : undefined;
+                const prevShorthand =
+                    refDestructuringErrors?.shorthandAssign ?? -1;
                 const attempt = this.attemptReading((abort) => {
                     const localErrors = refDestructuringErrors
                         ? { ...refDestructuringErrors }
@@ -465,15 +424,13 @@ function createShorelinePlugin(
                               trailingComma: -1,
                           };
                     const obj = super.parseObj(false, localErrors);
-                    // `{ a = 1 }` is only valid as an object pattern if about to
-                    // become a destructuring target (`=`) or an arrow parameter.
-                    if ((localErrors.shorthandAssign ?? -1) >= 0) {
-                        const isDestructuringOrArrowParam =
-                            Boolean(refDestructuringErrors) &&
-                            (this.type === tokTypes.eq ||
-                                this.isInArrowParamList());
-                        if (!isDestructuringOrArrowParam) {
+                    const shorthand = localErrors.shorthandAssign ?? -1;
+                    if (shorthand >= 0 && shorthand !== prevShorthand) {
+                        if (!refDestructuringErrors) {
                             abort();
+                        }
+                        if (!this.shorthandObjByPos.has(shorthand)) {
+                            this.shorthandObjByPos.set(shorthand, obj.start);
                         }
                     }
                     if (refDestructuringErrors) {
@@ -483,6 +440,12 @@ function createShorelinePlugin(
                 });
                 if (attempt.node) {
                     return attempt.node;
+                }
+                if (this.retryBlockStart >= 0) {
+                    // An inner `{ a = 1 }` failed `checkExpressionErrors`:
+                    // propagate to the statement retry loop instead of falling
+                    // back the enclosing object literal to a BlockExpression.
+                    throw attempt.error;
                 }
                 if (refDestructuringErrors && savedErrors) {
                     Object.assign(refDestructuringErrors, savedErrors);

@@ -12,6 +12,12 @@ import { walkRemote } from './remoteWalk';
 export class RemoteNodes {
     /** Nodes by where they end, each after those around it. */
     private readonly byEnd = new Map<number, RemoteNode[]>();
+    /**
+     * For each `Block` lowered from a `.sl2` `BlockExpression` into a synthetic
+     * `(() => { ... })()`, maps the block's `{` start to the IIFE's `(` start
+     * so expressions starting with a block (`{ ... }.fast(2)`) match cleanly.
+     */
+    private readonly iifeStartByBlockStart = new Map<number, number>();
 
     constructor(private readonly context: CheckerContext) {
         walkRemote(context.sourceFile, (node) => {
@@ -20,6 +26,15 @@ export class RemoteNodes {
                 nodes.push(node);
             } else {
                 this.byEnd.set(node.end, [node]);
+            }
+            if (node.kind === SyntaxKind.Block) {
+                const lifted = this.liftBlockIife(node);
+                if (lifted !== node) {
+                    this.iifeStartByBlockStart.set(
+                        node.getStart(context.sourceFile),
+                        lifted.getStart(context.sourceFile),
+                    );
+                }
             }
         });
     }
@@ -83,12 +98,17 @@ export class RemoteNodes {
             return undefined;
         }
         const first = this.written(from);
+        const iifeStart = this.iifeStartByBlockStart.get(first);
         const textEnd = atomEnd ?? this.written(last) + 1;
         const codeEnd = this.written(textEnd);
         for (let at = textEnd; at <= codeEnd; at++) {
-            const node = this.byEnd
-                .get(at)
-                ?.findLast((n) => n.getStart(context.sourceFile) === first);
+            const node = this.byEnd.get(at)?.findLast((n) => {
+                const nodeStart = n.getStart(context.sourceFile);
+                return (
+                    nodeStart === first ||
+                    (iifeStart !== undefined && nodeStart === iifeStart)
+                );
+            });
             if (node) {
                 return this.liftBlockIife(node);
             }

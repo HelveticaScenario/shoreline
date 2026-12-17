@@ -17,6 +17,9 @@ export const RAW_PATTERN_QUOTE = 'rawShorelinePatternQuote';
 /** Marks the label of a track, apart from a label on any other statement. */
 export const TRACK = 'shorelineTrack';
 
+/** Marks a `.sl2` `~name: expr` value binding label. */
+export const VALUE_BINDING = 'shorelineValueBinding';
+
 /** `(a: T := 1)` or `(a: T)`, which without its brackets is a label. */
 export function keepBrackets(node: OpenNode): OpenNode {
     const typed =
@@ -48,6 +51,7 @@ export function valueBindingStatement(node: ValueBindingStatement): OpenNode {
     const { start } = outerRange(node.body);
     return make('LabeledStatement', node, {
         [TRACK]: true,
+        [VALUE_BINDING]: true,
         body: make(
             'ExpressionStatement',
             { end: node.end, start },

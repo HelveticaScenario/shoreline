@@ -328,26 +328,40 @@ describe('.sl2 automatic binding cGroups', () => {
         ]);
     });
 
-    it('validates control placement inside $setEndOfChainCb callbacks', () => {
+    it('validates control placement inside $setEndOfChainCb callbacks at runtime', () => {
         expect(() =>
             runSl2(
                 [
-                    '~eoc: $setEndOfChainCb((s) => { const n = "dyn"; return s.amp($slider(n, 4, 0, 5)) })',
+                    '~eoc: $setEndOfChainCb((s) => { const mk = $slider; return s.amp(mk("dyn", 4, 0, 5)) })',
                     'bass: $saw("c2")',
                 ].join('\n'),
             ),
-        ).toThrow();
+        ).toThrow(/must be created by a direct/);
     });
 
-    it('rejects .lanes() on kit patterns at runtime, prefixes scalar track $signal IDs, and captures binding on $v.video().audio', () => {
+    it('rejects .lanes() on or before .kit(), rejects explicit id on chains, prefixes scalar/video/pianoroll IDs, and keeps .sl patterns free of .sl2 methods', () => {
         expect(() =>
-            runSl2('kick: $tr808.kick($`bd`.kit().lanes(2)._bd)'),
-        ).toThrow(/lanes/);
+            runSl2('kick: $tr808.kick($`bd`.kit().lanes(2).k.bd)'),
+        ).toThrow(/lane count is fixed/);
+        expect(() =>
+            runSl2(
+                'kick: $tr808.kick($`bd sd`.lanes(2).kit(["bd", "sd"]).k.bd)',
+            ),
+        ).toThrow(/lane count is fixed/);
+        expect(() =>
+            runSl2('bass: $saw("c2").reverb(1, { id: "myRev" })'),
+        ).toThrow(/explicit `id` is not allowed in \.sl2/);
 
-        const scalarRes = runSl2('dc: 1\nlead: $saw("c3")');
+        const scalarRes = runSl2('dc: 1\nlead: $saw("c3").pianoroll()');
         expect(
             scalarRes.patch.modules.some(
                 (m) => m.moduleType === '$signal' && m.id.startsWith('dc/'),
+            ),
+        ).toBe(true);
+        expect(
+            scalarRes.patch.modules.some(
+                (m) =>
+                    m.moduleType === '_pianoroll' && m.id.startsWith('lead/'),
             ),
         ).toBe(true);
 
@@ -359,5 +373,8 @@ describe('.sl2 automatic binding cGroups', () => {
         expect(
             vidRes.patch.modules.some((m) => m.id.startsWith('~clip/')),
         ).toBe(true);
+
+        // .sl patterns do not expose .sl2-only .groove/.velocity/.lanes methods
+        expect(() => runSl1('lead: $saw($`c4 e4`.lanes(2))')).toThrow();
     });
 });

@@ -109,14 +109,23 @@ function valueBindingCompletions(
     ) {
         return null;
     }
+    const onValueLabel = enclosing.some(
+        ({ node }) =>
+            isValueBindingStatement(node) &&
+            node.label.start <= tildeStart &&
+            tildeStart <= node.label.end,
+    );
+    if (onValueLabel) {
+        return null;
+    }
     const inBody = enclosing.some(({ node }) =>
         isTrackStatement(node) || isValueBindingStatement(node)
             ? node.label.end < tildeStart
             : EXPRESSION_CONTAINERS.has(node.type),
     );
-    // At column 0 of a top-level statement a user is declaring `~name:`, not
+    // At the start of a top-level statement a user is declaring `~name:`, not
     // referencing an existing binding. Inside blocks/calls/bodies, complete.
-    if (tildeStart === lineStart && !inBody) {
+    if (before.slice(0, match.index).trim() === '' && !inBody) {
         return null;
     }
     const selfBinding = enclosing.find(
@@ -404,7 +413,11 @@ export async function handleCompletion(
             items: await withValueBindingDetails(ctx, doc, items),
         };
     }
-    if (only || params.context?.triggerCharacter === DEVICE_TRIGGER) {
+    if (
+        only ||
+        params.context?.triggerCharacter === DEVICE_TRIGGER ||
+        params.context?.triggerCharacter === VALUE_BINDING_TRIGGER
+    ) {
         return { isIncomplete: false, items };
     }
     const rest = await tscCompletions(ctx, doc, params).catch((err: Error) => {

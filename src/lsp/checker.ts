@@ -129,7 +129,9 @@ async function runOnSnapshot<T>(
                     (s) =>
                         s.kind === SpanMapKind.Atom &&
                         s.originalStart <= offset &&
-                        offset < s.originalEnd,
+                        offset < s.originalEnd &&
+                        ((s.features as number) & (feature as number)) ===
+                            (feature as number),
                 );
                 return atom ? atom.virtualEnd : null;
             },

@@ -141,9 +141,6 @@ describe('all docs and guide examples rewritten to .sl2', () => {
                 !m.id.includes('/') &&
                 !m.id.startsWith('ROOT_') &&
                 !m.id.startsWith('__') &&
-                !m.id.startsWith('slider_') &&
-                !m.id.startsWith('btn_') &&
-                !m.id.startsWith('toggle_') &&
                 !HOST_PLUMBING_TYPES.has(m.moduleType),
         );
         expect(

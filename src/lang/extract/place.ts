@@ -71,7 +71,8 @@ export function constantPlace(value: PlacedNode): Place | null {
                 (step) =>
                     step.node.type === 'PropertyDefinition' ||
                     step.childKey === 'params' ||
-                    step.node.type === 'BlockStatement',
+                    step.node.type === 'BlockStatement' ||
+                    step.node.type === 'BlockExpression',
             );
             if (path[outer]?.node.type !== 'PropertyDefinition') {
                 return null;

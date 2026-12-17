@@ -432,20 +432,50 @@ class PatchLowerer {
             emitter.writeVerbatim(cursor, stmt.start);
             if (i === lastIndex && stmt.type === 'ExpressionStatement') {
                 this.emitBlockReturn(stmt);
+            } else if (
+                stmt.type === 'ExpressionStatement' &&
+                this.source[stmt.start] === '{'
+            ) {
+                this.emitBlockBraceStatement(stmt, i > 0);
             } else {
-                if (
-                    i > 0 &&
-                    stmt.type === 'ExpressionStatement' &&
-                    this.source[stmt.start] === '{'
-                ) {
-                    emitter.writeSynthetic(';');
-                }
                 this.emitRange(stmt, stmt);
             }
             cursor = stmt.end;
         }
         emitter.writeVerbatim(cursor, block.end);
         emitter.writeSynthetic(')()');
+    }
+
+    /**
+     * Emits a non-final `ExpressionStatement` inside a `BlockExpression` that
+     * begins with `{`. A leading `BlockExpression` lowers to `(() => ...)()`
+     * (needing `;` after a previous statement for ASI); an `ObjectExpression`
+     * (like `{ a: 1, b: 2 }` or `{ a: 1 }.a`) must be parenthesized so JS/TS
+     * does not parse `{` as a `BlockStatement`.
+     */
+    private emitBlockBraceStatement(
+        stmt: ExpressionStatement,
+        needsLeadingSemi: boolean,
+    ): void {
+        const { emitter } = this;
+        if (startsWithBlockExpression(stmt.expression)) {
+            if (needsLeadingSemi) {
+                emitter.writeSynthetic(';');
+            }
+            this.emitRange(stmt, stmt);
+            return;
+        }
+        const hoisted = this.hoists.get(stmt);
+        if (hoisted) {
+            this.emitExpectedTypes(hoisted);
+            this.emitHoistDecls(hoisted);
+        }
+        const exprRange = outerRange(stmt.expression);
+        emitter.writeVerbatim(stmt.start, exprRange.start);
+        emitter.writeSynthetic(needsLeadingSemi ? ';(' : '(');
+        this.emitRange(stmt.expression, exprRange);
+        emitter.writeSynthetic(')');
+        emitter.writeVerbatim(exprRange.end, stmt.end);
     }
 
     private emitBlockReturn(stmt: ExpressionStatement): void {
@@ -588,6 +618,43 @@ class PatchLowerer {
             );
         });
     }
+}
+
+/** Whether `expr`'s leftmost token is a `BlockExpression` (which lowers to `(() => ...)()`). */
+function startsWithBlockExpression(expr: ShorelineNode): boolean {
+    let cur: ShorelineNode | undefined = expr;
+    while (cur) {
+        if (isBlockExpression(cur)) {
+            return true;
+        }
+        if (cur.type === 'MemberExpression') {
+            cur = cur.object;
+        } else if (cur.type === 'CallExpression') {
+            cur = cur.callee;
+        } else if (cur.type === 'ChainExpression') {
+            cur = cur.expression;
+        } else if (cur.type === 'TaggedTemplateExpression') {
+            cur = cur.tag;
+        } else if (
+            cur.type === 'BinaryExpression' ||
+            cur.type === 'LogicalExpression'
+        ) {
+            cur = cur.left;
+        } else if (cur.type === 'ConditionalExpression') {
+            cur = cur.test;
+        } else if (
+            cur.type === 'TSAsExpression' ||
+            cur.type === 'TSSatisfiesExpression' ||
+            cur.type === 'TSNonNullExpression'
+        ) {
+            cur = cur.expression;
+        } else if (cur.type === 'SequenceExpression') {
+            cur = cur.expressions[0];
+        } else {
+            return false;
+        }
+    }
+    return false;
 }
 
 /**

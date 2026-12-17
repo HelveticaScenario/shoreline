@@ -1,9 +1,11 @@
 import {
     isIdentifier,
+    isValueBindingReference,
     type CallExpression,
     type FunctionNode,
     type Identifier,
     type ShorelineNode,
+    type ValueBindingReference,
 } from '../ast';
 import {
     isFunction,
@@ -42,7 +44,7 @@ class GivenValue {
                 parts.forEach((part) => this.give(part));
             } else if (isFunction(node)) {
                 this.giveFunction(node);
-            } else if (isIdentifier(node)) {
+            } else if (isIdentifier(node) || isValueBindingReference(node)) {
                 this.giveName(node);
             } else if (node.type === 'CallExpression') {
                 this.giveResult(node);
@@ -74,7 +76,7 @@ class GivenValue {
         this.effects.add(this.calls ? 'changes' : 'members');
     }
 
-    private giveName(node: Identifier): void {
+    private giveName(node: Identifier | ValueBindingReference): void {
         const binding = this.facts.scopes.resolve(node);
         const fn = binding && this.kinds.functionOf(binding);
         if (fn) {

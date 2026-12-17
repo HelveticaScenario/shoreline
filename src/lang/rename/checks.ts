@@ -42,15 +42,14 @@ export function renameProblem(
     );
     if (edited.edits.some(({ start }) => valueBindingNames.has(start))) {
         const bare = newName.startsWith('~') ? newName.slice(1) : newName;
+        if (isGeneratedName(bare)) {
+            return `${newName} cannot be used here: Shoreline keeps names that start this way for itself`;
+        }
         const error = valueBindingNameError(bare);
         if (error !== null) {
             return error;
         }
-        if (
-            patch.validation.validValueBindings.some(
-                ({ name }) => name.value === bare,
-            )
-        ) {
+        if (patch.validation.validValueBindingByName.has(bare)) {
             return `There is already a binding named ~${bare}`;
         }
         return null;

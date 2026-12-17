@@ -1,4 +1,6 @@
+import { useId } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
+import { dialectForPath } from '@shoreline/lang';
 
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { useOverlayPanel } from '../hooks/useOverlayPanel';
@@ -76,6 +78,13 @@ export function SaveConflictDiff({
 }: DiffProps) {
     const panelRef = useOverlayPanel(true, onClose);
     const { theme: appTheme, font, fontLigatures, fontSize } = useTheme();
+    const diffId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+    const isJson = filePath.endsWith('.json');
+    const diffExt = isJson
+        ? '.json'
+        : dialectForPath(filePath) === 'sl2'
+          ? '.sl2.mts'
+          : '.sl.mts';
     const monacoThemeId = `theme-${appTheme.id}`;
     const name = baseName(filePath);
 
@@ -127,22 +136,25 @@ export function SaveConflictDiff({
                     <DiffEditor
                         original={diskContent}
                         modified={bufferContent}
-                        language={
-                            filePath.endsWith('.json') ? 'json' : PATCH_LANGUAGE
-                        }
+                        originalModelPath={`save-conflict://disk/${diffId}${diffExt}`}
+                        modifiedModelPath={`save-conflict://local/${diffId}${diffExt}`}
+                        language={isJson ? 'json' : PATCH_LANGUAGE}
                         theme={monacoThemeId}
                         beforeMount={(monaco) => {
                             applyMonacoTheme(monaco, appTheme, monacoThemeId);
                         }}
-                        options={{
-                            readOnly: true,
-                            renderSideBySide: true,
-                            minimap: { enabled: false },
-                            scrollBeyondLastLine: false,
-                            fontFamily: fontFamilyWithFallback(font),
-                            fontSize,
-                            fontLigatures,
-                        }}
+                        options={
+                            {
+                                readOnly: true,
+                                renderSideBySide: true,
+                                minimap: { enabled: false },
+                                scrollBeyondLastLine: false,
+                                fontFamily: fontFamilyWithFallback(font),
+                                fontSize,
+                                fontLigatures,
+                                'semanticHighlighting.enabled': true,
+                            } as import('monaco-editor').editor.IStandaloneDiffEditorConstructionOptions
+                        }
                         height="100%"
                     />
                 </div>

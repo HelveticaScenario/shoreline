@@ -22,7 +22,7 @@ export function assertControlsPlaced(
         const scanned = placed.get(loc.offset);
         if (!scanned) {
             throw new Error(
-                `Control "${label}" at line ${loc.line} must be created by a direct $slider/$btn/$toggleBtn/$cGroup call whose group, if given, is a $cGroup(...) call or a const bound to one ($cGroup params written as an object literal), so the Control panel can place it`,
+                `Control "${label}" at line ${loc.line} must be created by a direct $slider/$btn/$toggleBtn/$cGroup call whose group, if given, is a $cGroup(...) call or a binding to one ($cGroup params written as an object literal), so the Control panel can place it`,
             );
         }
         if (JSON.stringify(scanned) !== JSON.stringify(group)) {

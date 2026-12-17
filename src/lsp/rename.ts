@@ -11,7 +11,6 @@ import {
 import { SpanMapFeature } from 'typescript-7/ast';
 import {
     applyEdits,
-    isGeneratedName,
     renameProblem,
     valueBindingNameError,
     valueBindingVarName,
@@ -154,21 +153,15 @@ export async function handleRename(
     let patchNewName = newName;
     if (prepared && isValueBinding) {
         const bare = newName.startsWith('~') ? newName.slice(1) : newName;
+        patchNewName = `~${bare}`;
+        if (patchNewName === prepared.placeholder) {
+            return versionedWorkspaceEdit(doc, []);
+        }
         const nameErr = valueBindingNameError(bare);
         if (nameErr !== null) {
             throw refused(nameErr);
         }
-        if (isGeneratedName(bare)) {
-            throw refused(`\`~${bare}\` is a reserved internal name`);
-        }
-        if (
-            `~${bare}` !== prepared.placeholder &&
-            doc.validation.validValueBindingByName.has(bare)
-        ) {
-            throw refused(`\`~${bare}\` is already declared`);
-        }
         tscNewName = valueBindingVarName(bare);
-        patchNewName = `~${bare}`;
     }
 
     const answer = await askTsc<WorkspaceEdit>(ctx, doc, 'rename', {
@@ -185,9 +178,6 @@ export async function handleRename(
     const edits = editsInPatch(ctx, doc, answer).map((edit) =>
         isValueBinding ? { ...edit, newText: patchNewName } : edit,
     );
-    if (isValueBinding) {
-        return versionedWorkspaceEdit(doc, edits);
-    }
     const rename: PatchRename = {
         edited: applyEdits(
             doc.text,
@@ -196,7 +186,7 @@ export async function handleRename(
                 text: newText,
             })),
         ),
-        newName,
+        newName: patchNewName,
     };
     if (rename.edited.text === doc.text) {
         return versionedWorkspaceEdit(doc, []);

@@ -12,6 +12,7 @@ import {
 } from '@shoreline/lang';
 import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
 import { EditGesture } from '../editGesture';
+import { followControls } from '../followControls';
 import { createModelAnchors, createModelRanges } from '../modelAnchors';
 import { applySliderChange } from '../sliderChange';
 import { regionsByText } from '../../components/monaco/interpolationMapping';
@@ -391,5 +392,17 @@ describe('.sl2 renderer writeback', () => {
                 source: { end: 13, start: 3 },
             },
         ]);
+    });
+
+    test('followControls immediately invalidates on // @collapsed edits so group toggles have no 50ms lag', () => {
+        const before = `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
+        const after = `// @collapsed\n${before}`;
+        const resolved = resolveControls(extractControls(before, 'sl2'));
+        expect(followControls(resolved, before, after)).toBeNull();
+
+        const resolvedCollapsed = resolveControls(
+            extractControls(after, 'sl2'),
+        );
+        expect(followControls(resolvedCollapsed, after, before)).toBeNull();
     });
 });

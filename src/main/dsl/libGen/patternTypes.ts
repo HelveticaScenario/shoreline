@@ -58,13 +58,14 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
                 'Pattern',
                 `/**
  * A mini-notation pattern, as \`$\`, \`$arrange\` and the pattern
- * methods return it. A pattern is the \`$cycle\` sequencer that
+ * methods return it. A pattern is the sequencer that
  * plays it: use it wherever a module goes, read its outputs (\`_gate\`,
  * \`_trig\`) and chain any collection method. Every such use of one pattern
- * shares one sequencer. \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`,
- * \`.glide\`, \`.scale\`, \`.trans\`, \`.playhead\`, \`.ribbon\` and \`.kit\` each give
- * a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through a
- * sequencer of its own with other settings.
+ * shares one sequencer. ${
+     sl2
+         ? '`.fast`, `.slow`, `.struct`, `.beat`, `.glide`, `.scale`, `.trans`, `.playhead`, `.ribbon`, `.groove`, `.velocity`, `.lanes` and `.kit` each give a new pattern.'
+         : '`.fast`, `.slow`, `.struct`, `.beat`, `.glide`, `.scale`, `.trans`, `.playhead`, `.ribbon` and `.kit` each give a new pattern; `$cycle(pattern, …)` and `.cycle(…)` play it through a sequencer of its own with other settings.'
+ }
  */
 interface Pattern extends PatternModule {
   /**
@@ -117,7 +118,7 @@ interface Pattern extends PatternModule {
    */
   beat(t: number | string, div: number | string): Pattern;
   /**
-   * Give each note a glide (portamento) of \`g\` cycles. \`$cycle\` ramps
+   * Give each note a glide (portamento) of \`g\` cycles. The sequencer ramps
    * its CV from the previous pitch, starting \`g\` cycles before the
    * note's onset and arriving on it. \`g\` is sampled at each onset;
    * \`0\` jumps. It is a constant or a mini-notation number pattern. With
@@ -214,8 +215,11 @@ interface Pattern extends PatternModule {
   readonly trans: Transpose;
   /**
    * Play this pattern from \`playhead\`, a position in cycles, in place of
-   * the global clock: every \`$cycle\` that plays it reads the pattern there,
-   * unless given a \`playhead\` of its own. Kept through later pattern
+   * the global clock${
+       sl2
+           ? '.'
+           : ': every `$cycle` that plays it reads the pattern there, unless given a `playhead` of its own.'
+   } Kept through later pattern
    * methods; a later \`.playhead\` replaces it.
    *
    * \`\`\`js
@@ -225,8 +229,11 @@ interface Pattern extends PatternModule {
   playhead(playhead: LaneSum<Signal>): Pattern;
   /**
    * Loop the stretch of this pattern \`length\` cycles long from cycle
-   * \`offset\`: every \`$cycle\` that plays it loops there, unless given a
-   * \`ribbon\` of its own. Kept through later pattern methods; a later
+   * \`offset\`${
+       sl2
+           ? '.'
+           : ': every `$cycle` that plays it loops there, unless given a `ribbon` of its own.'
+   } Kept through later pattern methods; a later
    * \`.ribbon\` replaces it.
    *
    * \`\`\`js
@@ -269,7 +276,7 @@ ${sl2 ? `${SL2_PATTERN_EXTRA_METHODS}\n` : ''}  /**
                           ),
                       ]),
                 `  /**
-   * This pattern's \`$cycle\` sequencer followed by \`other\`'s, as one
+   * This pattern's sequencer followed by \`other\`'s, as one
    * sequencer signal with each of their outputs joined lane by lane.
    *
    * \`\`\`js
@@ -288,14 +295,18 @@ type DefaultKit = ${DEFAULT_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
         ),
         declared(
             'KitLanes',
-            `/** A kit's lanes by symbol: each the \`$cycle\` lane that symbol plays, with every output. */
+            `/** A kit's lanes by symbol: each the sequencer lane that symbol plays, with every output. */
 type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };`,
         ),
-        declared(
-            'KitOutputs',
-            `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
+        ...(sl2
+            ? []
+            : [
+                  declared(
+                      'KitOutputs',
+                      `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
 type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`,
-        ),
+                  ),
+              ]),
         extending(
             'PatternModule',
             declared(

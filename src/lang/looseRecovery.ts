@@ -50,6 +50,8 @@ interface LooseInternals {
     parseIdent(): Identifier;
     parseExpression(noIn?: boolean): ShorelineNode;
     parseStatement(): ShorelineNode;
+    parseMaybeUnary(sawUnary?: boolean): ShorelineNode;
+    parseExprSubscripts(): ShorelineNode;
     parseExprAtom(): ShorelineNode;
     parseMaybeAssign(noIn?: boolean): ShorelineNode;
     parseSubscripts(
@@ -116,6 +118,12 @@ class LooseShorelineParser extends Base {
             const ch = this.input[pos];
             if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
                 pos++;
+            } else if (ch === '/' && this.input[pos + 1] === '/') {
+                const nl = this.input.indexOf('\n', pos + 2);
+                pos = nl === -1 ? this.input.length : nl + 1;
+            } else if (ch === '/' && this.input[pos + 1] === '*') {
+                const end = this.input.indexOf('*/', pos + 2);
+                pos = end === -1 ? this.input.length : end + 2;
             } else {
                 break;
             }
@@ -154,6 +162,16 @@ class LooseShorelineParser extends Base {
             );
         }
         return super.parseStatement();
+    }
+
+    parseMaybeUnary(sawUnary?: boolean): ShorelineNode {
+        if (this.sl2) {
+            const name = this.identAfterTilde();
+            if (name !== null && valueBindingNameError(name) === null) {
+                return this.parseExprSubscripts();
+            }
+        }
+        return super.parseMaybeUnary(sawUnary);
     }
 
     parseExprAtom(): ShorelineNode {

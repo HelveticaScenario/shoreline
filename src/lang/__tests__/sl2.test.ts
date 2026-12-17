@@ -1,18 +1,29 @@
 import * as prettier from 'prettier/standalone';
 import { describe, expect, it } from 'vitest';
 import {
+    applyEdits,
     buildScopes,
+    constantPlace,
     dialectForPath,
+    extractControls,
     GENERATED_NAMES,
+    inlineTarget,
     isBlockExpression,
     isPlayedMono,
     isTrackStatement,
     isValueBindingReference,
     isValueBindingStatement,
     lowerShoreline,
+    namesIn,
     parseShoreline,
+    renameProblem,
+    TakenNames,
     validateShorelineAst,
+    valuesAt,
 } from '../index';
+import { evaluate } from '../effects/effects';
+import { isSetAt } from '../effects/nameUses';
+import { PatchFacts } from '../effects/patchFacts';
 import {
     sameProgram,
     SHORELINE_PARSER,
@@ -467,5 +478,158 @@ describe('.sl2 edge cases and review regressions', () => {
         expect(reparsed.recovered).toBe(false);
         expect(validateShorelineAst(reparsed).diagnostics).toEqual([]);
         expect(await formatV2(formatted)).toBe(formatted);
+    });
+
+    it('Prettier preserves bitwise NOT (~ a, ~(a), ~ a.b, ~ ~ a, ~ undefined), TrackStatement function/class parens, and ASI leading ; on BlockExpression under semi: false', async () => {
+        for (const src of [
+            '~x: { const a = 5; ~ a }',
+            '~x: { const a = 5; ~(a) }',
+            '~x: { const a = { b: 1 }; ~ a.b }',
+            '~x: { const a = 5; ~ ~ a }',
+            '~x: { ~ undefined }',
+            '~fn: () => {\n  const a = foo\n  ;({ const y = 1; y })\n}',
+            "bass: (function () { return $saw('c2') })",
+            'bass: (class {})',
+        ]) {
+            const formatted = await formatV2(src);
+            const reparsed = parseV2(formatted);
+            expect(reparsed.recovered, src).toBe(false);
+            expect(sameProgram(parseV2(src), reparsed), src).toBe(true);
+            expect(await formatV2(formatted), src).toBe(formatted);
+        }
+    });
+
+    it('parses nested destructuring defaults, for-of destructuring, generic arrow return types with =>, regex/template defaults, and BlockExpression defaults', () => {
+        for (const src of [
+            '~f: ({ x: { a = 1 } }) => a',
+            '~g: ([{ a = 1 }]) => a',
+            '~h: { let a = 0; [{ a = 1 }] = [{}]; a }',
+            '~i: { let a = 0; ({ x: { a = 1 } } = { x: {} }); a }',
+            '~k: { let a = 0; for ({ a = 1 } of [{}]) {} a }',
+            '~t: ({ a = 1 }): Record<string, () => void> => ({})',
+            '~r: ({ a = 1 }, b = /[)]/) => a',
+            '~tpl: ({ a = 1 }, b = `${`)`}`) => a',
+            '~j: { let a = 0; const fn = (x = { a = 1 }) => x; fn() }',
+            '~arr: { k: [{ a = 1 }] }',
+        ]) {
+            const parsed = parseV2(src);
+            expect(parsed.recovered, src).toBe(false);
+            expect(validateShorelineAst(parsed).diagnostics, src).toEqual([]);
+        }
+    });
+
+    it('parenthesizes non-final ObjectExpression statements inside BlockExpression when lowering', () => {
+        const parsed1 = parseV2('~x: {\n  { a: 1, b: 2 }\n  3\n}');
+        expect(parsed1.recovered).toBe(false);
+        expect(lowerShoreline(parsed1, 'check').code).toContain(
+            '({ a: 1, b: 2 })',
+        );
+
+        const parsed2 = parseV2('~x: {\n  const y = 1\n  { a: 1 }.a\n  y\n}');
+        expect(parsed2.recovered).toBe(false);
+        expect(lowerShoreline(parsed2, 'check').code).toContain(
+            ';({ a: 1 }.a)',
+        );
+    });
+
+    it('preserves ~name ValueBindingReference in looseRecovery mid-edit and skips comments before :', () => {
+        const broken = [
+            '~g /* comment */ : $cGroup("g")',
+            'bass: $saw("c2").lpf($slider("cut", 500, 100, 5000, ~g),',
+        ].join('\n');
+        const extracted = extractControls(broken, 'sl2');
+        expect(extracted.sliders).toHaveLength(1);
+        expect(extracted.sliders[0].group).toEqual(['g']);
+    });
+
+    it('emits only a single SL1004 diagnostic on top-level TS export/import/await forms in .sl2', () => {
+        for (const bad of [
+            'export = 1',
+            'export as namespace Foo',
+            'import x = require("y")',
+            'await 1',
+        ]) {
+            const diags = validateV2(bad).diagnostics;
+            expect(diags, bad).toHaveLength(1);
+        }
+    });
+
+    it('handles ~name bindings across effects, takenNames, renameProblem, inlineTarget, constantPlace, and namesIn', () => {
+        // effects: isSetAt, ValueKinds, functionAt, pure ~f call
+        const effSrc = [
+            '~n: 440',
+            '~s: $saw("c2")',
+            '~f: (x: number) => x + 1',
+            'bass: $lpf(~s, ~f(~n))',
+        ].join('\n');
+        const effParsed = parseV2(effSrc);
+        const effScopes = buildScopes(effParsed.program);
+        const bindingN = effScopes.root.bindings.get('~n')!;
+        const bassStmt = effParsed.program.body[3];
+        if (!isTrackStatement(bassStmt)) {
+            throw new Error('Expected TrackStatement');
+        }
+        expect(isSetAt(bindingN, bassStmt.body, effScopes)).toBe(true);
+        const facts = new PatchFacts(effParsed.program, effScopes);
+        if (bassStmt.body.type !== 'CallExpression') {
+            throw new Error('Expected CallExpression');
+        }
+        const [arg0, arg1] = bassStmt.body.arguments;
+        if (arg1.type !== 'CallExpression') {
+            throw new Error('Expected CallExpression');
+        }
+        expect(facts.kinds.of(arg0)).toBe('library');
+        expect(facts.kinds.functionAt(arg1.callee)).not.toBeNull();
+        expect(evaluate([arg1], facts).effects).not.toContain('changes');
+
+        // takenNames follows ~m -> Math
+        const tnSrc = 'Math: $saw("c2")\n~m: Math\nlead: ~m.abs(1)';
+        const tnParsed = parseV2(tnSrc);
+        const mStart = tnSrc.lastIndexOf('~m');
+        expect(
+            new TakenNames(['Math'], tnParsed.program).isUsedAt({
+                end: mStart + 2,
+                start: mStart,
+            }),
+        ).toBe(true);
+
+        // renameProblem rejects ~__sl_x
+        const renSrc = '~a: 1\nlead: $saw(~a)';
+        const renParsed = parseV2(renSrc);
+        const renVal = validateShorelineAst(renParsed);
+        const problem = renameProblem(
+            { parsed: renParsed, validation: renVal },
+            {
+                edited: applyEdits(renSrc, [
+                    { end: 2, start: 0, text: '~__sl_x' },
+                ]),
+                newName: '~__sl_x',
+            },
+        );
+        expect(problem).toContain('cannot be used here');
+
+        // inlineTarget refuses duplicate ~a declarations
+        const dupParsed = parseV2('~a: 1\n~a: 2\nbass: ~a');
+        const firstA = dupParsed.program.body[0];
+        if (!isValueBindingStatement(firstA)) {
+            throw new Error('Expected ValueBindingStatement');
+        }
+        expect(inlineTarget(dupParsed, firstA)).toBeNull();
+
+        // namesIn includes unresolved ValueBindingReference
+        const unresParsed = parseV2('lead: $saw(~mainGain)');
+        expect(namesIn(unresParsed.program).has('mainGain')).toBe(true);
+
+        // constantPlace does not hoist loop condition out of class field BlockExpression
+        const clsSrc = '~c: class C { x = { while (1 + 2) {} 0 } }';
+        const clsParsed = parseV2(clsSrc);
+        const plusAt = clsSrc.indexOf('1 + 2');
+        expect(validateShorelineAst(clsParsed).diagnostics).toEqual([]);
+        const [placed] = valuesAt(clsParsed, {
+            end: plusAt + '1 + 2'.length,
+            start: plusAt,
+        });
+        expect(placed).toBeDefined();
+        expect(constantPlace(placed)).toBeNull();
     });
 });

@@ -228,7 +228,14 @@ function readTopLevelLabels(
             statement.type !== 'ExportNamedDeclaration' &&
             statement.type !== 'ExportDefaultDeclaration' &&
             statement.type !== 'ExportAllDeclaration' &&
-            statement.type !== 'ReturnStatement'
+            statement.type !== 'TSExportAssignment' &&
+            statement.type !== 'TSNamespaceExportDeclaration' &&
+            statement.type !== 'TSImportEqualsDeclaration' &&
+            statement.type !== 'ReturnStatement' &&
+            !(
+                statement.type === 'ExpressionStatement' &&
+                statement.expression.type === 'AwaitExpression'
+            )
         ) {
             report('PATCH_SYNTAX', statement, SL2_TOP_LEVEL_MESSAGE);
         }

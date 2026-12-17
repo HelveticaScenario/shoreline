@@ -269,11 +269,12 @@ export async function spellingFix(
     const wrong = wrongNameAt(doc, diagnostic);
     const exactValueBinding =
         dialect === 'sl2' &&
-        (diagnostic.code === UNKNOWN_NAME || diagnostic.code === 2552) &&
+        (diagnostic.code === UNKNOWN_NAME ||
+            diagnostic.code === 2552 ||
+            diagnostic.code === 18004) &&
+        !TYPE_NAMES.has(wrong.ancestors.at(-1)?.type ?? '') &&
         !wrong.written.startsWith('~') &&
-        doc.validation.validValueBindings.some(
-            (b) => b.name.value === wrong.written,
-        )
+        doc.validation.validValueBindingByName.has(wrong.written)
             ? `~${wrong.written}`
             : null;
     const suggested = exactValueBinding ?? suggestedName(diagnostic);

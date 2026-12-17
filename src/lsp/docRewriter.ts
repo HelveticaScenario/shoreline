@@ -56,6 +56,7 @@ function escapeBrackets(text: string): string {
 export class DocRewriter {
     private libLines: LineIndex | null = null;
     private libLinesV2: LineIndex | null = null;
+    private hasDistinctLibV2 = false;
     private docsIndex: DocsIndex | null = null;
     private experimentalNames = new Set<string>();
     private internalNames: ReadonlySet<string> = new Set();
@@ -71,6 +72,10 @@ export class DocRewriter {
         }
         if (params.libSourceV2 !== undefined) {
             this.libLinesV2 = new LineIndex(params.libSourceV2);
+            this.hasDistinctLibV2 = true;
+        } else if (params.libSource !== undefined) {
+            this.libLinesV2 = this.libLines;
+            this.hasDistinctLibV2 = false;
         }
         if (
             params.libSource !== undefined ||
@@ -78,7 +83,7 @@ export class DocRewriter {
         ) {
             const sources = [
                 this.libLines?.text ?? '',
-                this.libLinesV2?.text ?? '',
+                this.hasDistinctLibV2 ? (this.libLinesV2?.text ?? '') : '',
             ];
             this.internalNames = new Set(
                 sources.flatMap((src) => [
@@ -191,21 +196,20 @@ export class DocRewriter {
         if (!this.docsIndex || !this.libLinesV2) {
             return null;
         }
+        if (!this.hasDistinctLibV2) {
+            return this.lookupDocsAtLibPosition(line, character);
+        }
         if (this.docsIndex.entriesV2) {
-            const found = lookupDocsTargetAtPosition(
+            return lookupDocsTargetAtPosition(
                 this.docsIndex,
                 this.libLinesV2,
                 line,
                 character,
                 true,
             );
-            if (found) {
-                return found;
-            }
         }
         const offset = this.libLinesV2.offsetAt(line, character);
-        const text = this.libLinesV2.text;
-        const word = /[\w$]+/.exec(text.slice(offset))?.[0];
+        const word = /^[\w$]+/.exec(this.libLinesV2.text.slice(offset))?.[0];
         return word ? lookupDocsTargetByName(this.docsIndex, word) : null;
     }
 }

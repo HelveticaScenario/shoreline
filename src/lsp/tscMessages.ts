@@ -69,7 +69,7 @@ export function withoutGeneratedNames(
         }
         out += message.slice(cursor, index) + word;
         cursor = index + name.length;
-        if (message[cursor] === '<') {
+        if (valueNameOfGenerated(name) === null && message[cursor] === '<') {
             cursor = endOfTypeArguments(message, cursor);
         }
     }

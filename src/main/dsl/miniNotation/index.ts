@@ -299,12 +299,15 @@ export function $arrange(
         const [cyclesRaw, sectionPattern] = sectionArg;
         const pattern = patternPayload(sectionPattern);
         if (Object.keys(cycleSettings(pattern)).length > 0) {
-            const methods = isSl2PatternRuntime()
+            const sl2 = isSl2PatternRuntime();
+            const methods = sl2
                 ? '.playhead, .ribbon, .groove, .velocity, and .lanes'
                 : '.playhead and .ribbon';
+            const target = sl2
+                ? 'sequencer that plays the whole arrangement'
+                : '$cycle that plays the whole arrangement';
             throw new MiniParseError(
-                `$arrange() section ${i}: ${methods} set the ` +
-                    '$cycle that plays the whole arrangement, so call them ' +
+                `$arrange() section ${i}: ${methods} set the ${target}, so call them ` +
                     'on the $arrange(...) result',
             );
         }
@@ -525,6 +528,12 @@ function makeKit(
     inner: PatternPayload,
     symbolsArg: readonly string[] = DEFAULT_KIT,
 ): Pattern<KitPattern> {
+    const settings = cycleSettings(inner);
+    if (settings.lanes !== undefined) {
+        throw new MiniParseError(
+            "a kit's lane count is fixed by its symbols, so .lanes cannot be used with .kit",
+        );
+    }
     const symbols = kitSymbolsArg(symbolsArg);
     // The resolved copy of `inner` is unregistered, so its settings come
     // from `inner` itself.
@@ -535,7 +544,7 @@ function makeKit(
             symbols,
             argument_spans: collectPatternSpans(inner, '$(...).kit()'),
         },
-        cycleSettings(inner),
+        settings,
     );
 }
 
@@ -821,7 +830,11 @@ function patternHandle<T extends PatternPayload>(
     const sl2Methods = {
         groove: (groove: unknown) => withSettings({ groove }),
         lanes: (lanes: number) => {
-            pitched(pattern, 'lanes');
+            if (kitSymbols(pattern)) {
+                throw new MiniParseError(
+                    "a kit's lane count is fixed by its symbols, so .lanes cannot be used on a kit",
+                );
+            }
             return withSettings({ lanes });
         },
         velocity: (velocity: unknown) => withSettings({ velocity }),

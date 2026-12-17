@@ -72,6 +72,7 @@ export class NameUses {
 }
 
 const BLOCK_TYPES = new Set([
+    'BlockExpression',
     'BlockStatement',
     'Program',
     'StaticBlock',
@@ -79,7 +80,7 @@ const BLOCK_TYPES = new Set([
 ]);
 
 const SETTER =
-    /^(?:Class|InlineBinding|TSEnum|TSModule|Variable)(?:Declaration|Expression)$/;
+    /^(?:(?:Class|InlineBinding|TSEnum|TSModule|Variable)(?:Declaration|Expression)|ValueBindingStatement)$/;
 
 /** Where the code that gives `binding` its value ends. */
 function setterEnd({ node }: Binding, scopes: ScopeIndex): number {

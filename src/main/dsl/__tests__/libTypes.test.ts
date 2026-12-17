@@ -22,11 +22,14 @@ describe('generated DSL lib', () => {
         ]);
     });
 
-    test('v2 lib omits $cycle, .cycle(), explicit id, DropFirst, and KitPattern.lanes', () => {
-        expect(libSourceV2).not.toContain('declare function $cycle');
+    test('v2 lib omits $cycle, .cycle(), explicit id, DropFirst, KitOutputs, and KitPattern.lanes', () => {
+        expect(libSource).toContain('export function $cycle');
+        expect(libSource).toMatch(/\bid\?:\s*string/);
+        expect(libSourceV2).not.toContain('export function $cycle');
         expect(libSourceV2).not.toMatch(/^\s*cycle\s*\(/m);
         expect(libSourceV2).not.toContain('type DropFirst');
-        expect(libSourceV2).not.toMatch(/^\s*id\?:\s*string/m);
+        expect(libSourceV2).not.toContain('type KitOutputs');
+        expect(libSourceV2).not.toMatch(/\bid\?:\s*string/);
         const kitStart = libSourceV2.indexOf('interface KitPattern');
         expect(kitStart).toBeGreaterThan(-1);
         const kitEnd = libSourceV2.indexOf('\n}', kitStart);

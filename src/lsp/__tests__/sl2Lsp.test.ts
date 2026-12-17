@@ -159,7 +159,7 @@ describe('.sl2 in shoreline-lsp', () => {
                 textDocument: { uri: declUri },
             },
         );
-        expect(declCompletions.items.some((i) => i.label === '~g')).toBe(false);
+        expect(declCompletions.items).toEqual([]);
 
         // Rename `~g` -> `~swing`
         const renameEdit = await client.request<WorkspaceEdit | null>(
@@ -644,5 +644,139 @@ describe('.sl2 in shoreline-lsp', () => {
             },
         );
         expect(tailFnActions).toEqual([]);
+    });
+
+    it('never leaks global completions on ~ trigger in .sl or indented .sl2 declarations, and completes broken ~seq. chains', async () => {
+        // .sl bitwise NOT ~ must not pop up global tsc completions
+        const slUri = 'file:///workspace/bitwise-tilde.sl.mts';
+        client.open(slUri, 'const x = ~');
+        const slComps = await client.request<CompletionList>(
+            'textDocument/completion',
+            {
+                context: { triggerCharacter: '~', triggerKind: 2 },
+                position: { character: 11, line: 0 },
+                textDocument: { uri: slUri },
+            },
+        );
+        expect(slComps.items).toEqual([]);
+
+        // Indented .sl2 declaration `  ~foo: 2` must not suggest `~foo` or globals
+        const indUri = 'file:///workspace/indented-decl.sl2.mts';
+        client.open(indUri, '~g: 1\n  ~foo: 2');
+        const indComps = await client.request<CompletionList>(
+            'textDocument/completion',
+            {
+                context: { triggerCharacter: '~', triggerKind: 2 },
+                position: { character: 5, line: 1 },
+                textDocument: { uri: indUri },
+            },
+        );
+        expect(indComps.items).toEqual([]);
+
+        // Broken dot-completion `~seq.` offers .sl2 pattern methods and not `cycle`
+        const dotUri = 'file:///workspace/broken-dot.sl2.mts';
+        client.open(dotUri, '~seq: $`c4 e4`\nlead: ~seq.');
+        const dotComps = await client.request<CompletionList>(
+            'textDocument/completion',
+            {
+                context: { triggerCharacter: '.', triggerKind: 2 },
+                position: { character: 11, line: 1 },
+                textDocument: { uri: dotUri },
+            },
+        );
+        const dotLabels = dotComps.items.map((i) => i.label);
+        expect(dotLabels).toContain('groove');
+        expect(dotLabels).toContain('velocity');
+        expect(dotLabels).toContain('lanes');
+        expect(dotLabels).not.toContain('cycle');
+    });
+
+    it('emits inlay hints on expressions starting with BlockExpression, preserves type spelling fixes, keeps generic ~fn <T> in signature help, and handles no-op/reserved ~ renames', async () => {
+        // BlockExpression-leading chains get inlay hints + editable .mono()
+        const blkUri = 'file:///workspace/block-chain-hints.sl2.mts';
+        const blkText = [
+            'lead: $saw({ const p = $`c4 e4`; p }.fast(2))',
+            'bass: $enosc({ $pan($saw("c4"), 0) }.amp(0.5))',
+        ].join('\n');
+        client.open(blkUri, blkText);
+        const blkHints = await client.request<InlayHint[]>(
+            'textDocument/inlayHint',
+            {
+                range: {
+                    end: { character: 0, line: 2 },
+                    start: { character: 0, line: 0 },
+                },
+                textDocument: { uri: blkUri },
+            },
+        );
+        const labelOf = (h: InlayHint) =>
+            typeof h.label === 'string'
+                ? h.label
+                : h.label.map((p) => p.value).join('');
+        expect(blkHints.some((h) => labelOf(h) === '._cv')).toBe(true);
+        const monoHint = blkHints.find((h) => labelOf(h) === '.mono()');
+        expect(monoHint?.textEdits?.length).toBeGreaterThan(0);
+
+        // Type-position spelling fix is not suppressed by same-named ~binding
+        const typeUri = 'file:///workspace/type-spelling.sl2.mts';
+        const typeText = [
+            '~bass: 1',
+            'lead: {',
+            '  type Bass = number',
+            '  const x: bass = 1',
+            '  $saw(x)',
+            '}',
+        ].join('\n');
+        client.open(typeUri, typeText);
+        const typeDiags = await client.diagnostics(typeUri);
+        const typeErr = typeDiags.find((d) => d.range.start.line === 3)!;
+        expect(typeErr).toBeDefined();
+        const typeActions = await client.request<CodeAction[]>(
+            'textDocument/codeAction',
+            {
+                context: { diagnostics: [typeErr] },
+                range: typeErr.range,
+                textDocument: { uri: typeUri },
+            },
+        );
+        expect(
+            typeActions.some((a) => a.title === "Change spelling to 'Bass'"),
+        ).toBe(true);
+
+        // Generic ~fn signatureHelp preserves <T extends string>
+        const genUri = 'file:///workspace/generic-sig.sl2.mts';
+        client.open(
+            genUri,
+            '~id: <T extends string>(x: T) => x\nlead: $saw(~id<)',
+        );
+        const genSig = await client.request<SignatureHelp | null>(
+            'textDocument/signatureHelp',
+            {
+                position: { character: 15, line: 1 },
+                textDocument: { uri: genUri },
+            },
+        );
+        expect(genSig?.signatures[0]?.label).toContain('~id<T extends string>');
+
+        // No-op ~name rename returns empty edits; reserved ~__sl_x rename is refused
+        const renUri = 'file:///workspace/noop-rename.sl2.mts';
+        client.open(renUri, '~foo: 42\nlead: $saw(~foo)');
+        const noopEdit = await client.request<WorkspaceEdit | null>(
+            'textDocument/rename',
+            {
+                newName: '~foo',
+                position: { character: 13, line: 1 },
+                textDocument: { uri: renUri },
+            },
+        );
+        expect(editsOf(noopEdit!)).toEqual([]);
+
+        await expect(
+            client.request('textDocument/rename', {
+                newName: '~__sl_x',
+                position: { character: 13, line: 1 },
+                textDocument: { uri: renUri },
+            }),
+        ).rejects.toThrow();
     });
 });

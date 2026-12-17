@@ -2,6 +2,7 @@ import {
     isIdentifier,
     isInlineBindingExpression,
     isNode,
+    isValueBindingReference,
     type Program,
     type ShorelineDiagnostic,
     type ShorelineNode,
@@ -80,7 +81,7 @@ export class TakenNames {
                         this.isUse(part, followed),
                 );
         }
-        if (!isIdentifier(node)) {
+        if (!isIdentifier(node) && !isValueBindingReference(node)) {
             return false;
         }
         const binding = buildScopes(this.program).resolve(node);
@@ -143,7 +144,8 @@ export class TakenNames {
             return this.literalOf(this.writtenMember(node, seen), seen);
         }
         const binding =
-            isIdentifier(node) && buildScopes(this.program).resolve(node);
+            (isIdentifier(node) || isValueBindingReference(node)) &&
+            buildScopes(this.program).resolve(node);
         return binding ? this.literalOf(binding.init, seen) : null;
     }
 

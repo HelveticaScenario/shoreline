@@ -52,10 +52,9 @@ export function inlineTarget(
         const uses = scopes.references(binding);
         return uses.every(
             (use) =>
+                isValueBindingReference(use) &&
                 isValueRead(use, scopes) &&
-                (isValueBindingReference(use)
-                    ? text.startsWith(`~${use.name}`, use.start)
-                    : text.startsWith(use.name, use.start)),
+                text.startsWith(`~${use.name}`, use.start),
         )
             ? { declarator: parent, name, statement: parent, uses, value }
             : null;
