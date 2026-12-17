@@ -2,18 +2,18 @@
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-3);
     min-height: 36px;
     box-sizing: border-box;
-    padding: 6px 16px;
-    background: var(--bg-tertiary, #161616);
-    border-bottom: 1px solid var(--border-default, #2a2a2a);
-    font-size: calc(var(--font-size, 18px) * 0.72);
-    color: var(--text-primary, #cccccc);
+    padding: 6px var(--space-4);
+    background: var(--bg-tertiary);
+    border-bottom: 1px solid var(--border-default);
+    font-size: calc(var(--font-size) * 0.72);
+    color: var(--text-primary);
 }
 
 .audio-device-banner--stopped {
-    border-bottom-color: var(--color-warning, #d4a855);
+    border-bottom-color: var(--color-warning);
 }
 
 .audio-device-banner__message {
@@ -24,15 +24,15 @@
 .audio-device-banner__dismiss {
     flex-shrink: 0;
     padding: 3px 10px;
-    border-radius: 4px;
-    font-size: calc(var(--font-size, 18px) * 0.67);
-    font-family: var(--font-mono, monospace);
+    border-radius: var(--radius-md);
+    font-size: calc(var(--font-size) * 0.67);
+    font-family: var(--font-mono);
     cursor: pointer;
     background: transparent;
-    color: var(--text-secondary, #888888);
-    border: 1px solid var(--border-default, #2a2a2a);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-default);
 }
 
 .audio-device-banner__dismiss:hover {
-    background: var(--bg-hover, #1a1a1a);
+    background: var(--bg-hover);
 }

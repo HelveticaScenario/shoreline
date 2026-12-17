@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useEditableConfig } from '../hooks/useEditableConfig';
-import { useTheme } from '../themes/ThemeContext';
 import { performanceOutput } from '../video/PerformanceOutput';
 import { BUNDLED_FONTS } from '../../shared/fonts';
 import { useInstalledSystemFonts } from './fonts';
@@ -14,7 +13,6 @@ import './PerformancePanel.css';
  */
 export function PerformancePanel() {
     const [config, change] = useEditableConfig(true);
-    const { themes } = useTheme();
     const systemFonts = useInstalledSystemFonts();
     const [open, setOpen] = useState(performanceOutput.isOpen);
 
@@ -36,7 +34,6 @@ export function PerformancePanel() {
             </button>
             <PerformanceSettings
                 config={config}
-                themes={themes}
                 fontGroups={[
                     { fonts: BUNDLED_FONTS, label: 'Bundled' },
                     { fonts: systemFonts, label: 'System' },

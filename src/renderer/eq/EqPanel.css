@@ -36,7 +36,7 @@
 
 .eq-chip-selected {
     background: var(--chip-color) !important;
-    color: #111111 !important;
+    color: var(--bg-secondary) !important;
 }
 
 .eq-chip-add {
@@ -71,7 +71,7 @@
 
 .eq-readouts {
     display: flex;
-    gap: 12px;
+    gap: var(--space-3);
     color: var(--text-primary);
     white-space: nowrap;
 }
@@ -92,7 +92,7 @@
 .eq-channel {
     min-width: 20px;
     height: 20px;
-    padding: 0 4px !important;
+    padding: 0 var(--space-1) !important;
 }
 
 .eq-channel-active {
@@ -116,8 +116,8 @@
     color: var(--text-primary);
     background: var(--bg-secondary);
     border: 1px solid var(--text-muted);
-    border-radius: 3px;
-    padding: 0 4px;
+    border-radius: var(--radius-sm);
+    padding: 0 var(--space-1);
 }
 
 .eq-ghost-value {
@@ -137,9 +137,9 @@
     right: -6px;
     width: 13px;
     height: 13px;
-    font-size: 10px;
+    font-size: var(--text-xs);
     line-height: 11px;
-    border-radius: 50%;
+    border-radius: var(--radius-full);
     background: var(--bg-secondary);
     color: var(--text-primary);
     display: none;

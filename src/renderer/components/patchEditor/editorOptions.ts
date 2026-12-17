@@ -9,7 +9,7 @@ import { fontFamilyWithFallback } from '../../../shared/fonts';
 const renderLineNumber = (lineNumber: number): string =>
     `<span class="line-number-text">${lineNumber}</span>`;
 
-/** The theme settings the editor's construction options follow. */
+/** The appearance settings the editor's construction options follow. */
 interface EditorAppearance {
     font: string;
     fontLigatures: boolean;

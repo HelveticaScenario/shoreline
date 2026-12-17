@@ -119,7 +119,6 @@ export interface KeybindingOverride {
 }
 
 export interface AppConfig {
-    theme?: string;
     cursorStyle?: CursorStyle;
     font?: MonospaceFont;
     fontLigatures?: boolean;
@@ -154,8 +153,6 @@ export interface AppConfig {
     performanceLineNumbers?: boolean;
     /** How quickly (0..1) the performance window's code scrolls to follow the editor; 1 jumps. Default 0.5. */
     performanceScrollSpeed?: number;
-    /** Theme id for the code's colors in the performance window; absent follows the editor's theme. */
-    performanceTheme?: string;
     /** Which side of the window the sidebar sits on. Default 'right'. */
     sidebarSide?: 'left' | 'right';
     /** Where the docs open: a panel under the editor or a sidebar tab. Default 'bottom'. */

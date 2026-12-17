@@ -189,6 +189,13 @@ The list limits module names. Every module whose first argument is a signal is a
 - Patch graphs are the contract — update Rust types in `modular_runtime::types` (re-exported as `modular_core::types`), not TypeScript.
 - Prefer Electron APIs over web/React APIs when either could solve a task.
 
+### Visual Design
+
+Shoreline is dark, soft, and inviting. Keep chroma restrained (`OKLCH C ≈ 0.05–0.14`, `L ≈ 0.67–0.82`) so colors feel soft, matte, and luminous—like tinted phosphor or chalk on slate—against pure achromatic dark grounds (`#0a0a0a`, `#111111`, `#161616`, `#222222`).
+
+- **Use design tokens only.** All colors live in `src/renderer/design/tokens.css` (DOM) and `src/renderer/design/tokens.ts` (Monaco, Canvas, overlays), kept in lockstep by `tokens.test.ts`. Avoid raw color literals and harsh high-chroma neons.
+- **Draw accents from the shared palette.** Prefer the `--palette-*` / `tokens.color.palette` hues (`teal`, `apricot`, `mauve`, `sky`, `coral`, `frost`, `gold`, `amber`) and soft off-white primary text (`#cccccc`, reserving `#ffffff` sparingly) so visualizations and UI chrome sit at balanced visual weight.
+
 ### Comments
 
 **The codebase is a present-tense artifact. It must read as though it was written this way from the start.** This is a hard invariant, the single most important rule here — never relaxed, no exceptions:

@@ -3,12 +3,10 @@ import {
     DEFAULT_PERFORMANCE_VIEW,
     scrollEaseMs,
 } from '../performance/settings';
-import type { AppTheme } from '../themes/types';
 import { RangeSetting, SelectSetting, ToggleSetting } from './SettingsControls';
 
 interface PerformanceSettingsProps {
     config: AppConfig;
-    themes: AppTheme[];
     /** The font options, grouped as the editor's font menu groups them. */
     fontGroups: { label: string; fonts: readonly string[] }[];
     onConfigChange: (partial: Partial<AppConfig>) => void;
@@ -20,7 +18,6 @@ interface PerformanceSettingsProps {
  */
 export function PerformanceSettings({
     config,
-    themes,
     fontGroups,
     onConfigChange,
 }: PerformanceSettingsProps) {
@@ -90,23 +87,6 @@ export function PerformanceSettings({
                     onConfigChange({ performanceCodeBacking })
                 }
             />
-
-            <SelectSetting
-                label="Code Theme"
-                value={config.performanceTheme ?? ''}
-                onChange={(value) =>
-                    onConfigChange({
-                        performanceTheme: value || undefined,
-                    })
-                }
-            >
-                <option value="">Same as editor</option>
-                {themes.map((t) => (
-                    <option key={t.id} value={t.id}>
-                        {t.name}
-                    </option>
-                ))}
-            </SelectSetting>
 
             <SelectSetting
                 label="Code Font"

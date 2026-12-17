@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { PianorollDef } from '../../shared/dsl/pianorollTypes';
 import type { TransportSnapshot } from '../../shared/ipcTypes';
+import { tokens } from '../design';
 import type { ScopeView } from '../types/editor';
 import { createPianorollChrome } from './pianoroll/pianorollChrome';
 import { ScopeCanvases } from './scopeCanvases';
@@ -110,19 +111,11 @@ function patternRoll(key: string): ScopeView {
 }
 
 describe('ScopeCanvases', () => {
-    let accent = '#111111';
-
     beforeEach(() => {
-        accent = '#111111';
         vi.stubGlobal('window', { devicePixelRatio: 1 });
         vi.stubGlobal('document', {
             createElement: (tag: string) => makeElement(tag),
-            documentElement: {},
         });
-        vi.stubGlobal('getComputedStyle', () => ({
-            getPropertyValue: (name: string) =>
-                name === '--accent-primary' ? accent : '',
-        }));
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -162,7 +155,7 @@ describe('ScopeCanvases', () => {
         expect(canvases.hasMountedRecordedPianoroll()).toBe(false);
     });
 
-    test('remounting a roll while stopped redraws its saved frame with fresh theme colors', async () => {
+    test('remounting a roll while stopped redraws its saved frame', async () => {
         const canvases = new ScopeCanvases();
         const view = patternRoll('pianoroll:0:$cycle-1');
         canvases.setViews([view]);
@@ -174,9 +167,8 @@ describe('ScopeCanvases', () => {
         });
         canvases.drawPianorolls(TRANSPORT, null);
 
-        // Simulate switching away (unmount) and changing theme while stopped.
+        // Simulate switching away (unmount) while stopped.
         canvases.unregister(view.key);
-        accent = '#ff00ff';
 
         // Simulate returning to the tab (new canvas mounted while stopped).
         const secondChrome = createPianorollChrome(1);
@@ -201,13 +193,7 @@ describe('ScopeCanvases', () => {
         expect(fills).toEqual([]);
 
         await Promise.resolve();
-        expect(fills).toContain('#ff00ff');
-
-        // Another theme switch while stopped redraws immediately via redrawPianorolls.
-        fills.length = 0;
-        accent = '#00ffaa';
-        canvases.redrawPianorolls();
-        expect(fills).toContain('#00ffaa');
+        expect(fills).toContain(tokens.color.accent.primary);
     });
 
     test('setViews evicts stale frames before a remounted roll replays them', async () => {
@@ -251,9 +237,6 @@ describe('ScopeCanvases', () => {
         const secondView = patternRoll(key);
         canvases.setViews([secondView]);
         await Promise.resolve();
-        expect(fills).toEqual([]);
-
-        canvases.redrawPianorolls();
         expect(fills).toEqual([]);
 
         // Overwriting a key with another canvas detaches the replaced chrome.

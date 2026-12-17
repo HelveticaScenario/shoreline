@@ -2,7 +2,7 @@ import type { ScopeActiveMode, ScopeBufferKey } from '@modular/core';
 import type { ScopeConfigPatch } from '@shoreline/lang';
 import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
 import type { OscilloscopeView, ScopeView } from '../types/editor';
-import { drawOscilloscope, readScopeColors } from './oscilloscope';
+import { drawOscilloscope } from './oscilloscope';
 import type { ScopeChrome } from './scopeChrome';
 import {
     GATE_DEFAULT_RANGE,
@@ -88,14 +88,13 @@ export class ScopeViewRegistry {
         return entry.state;
     }
 
-    /** Redraw a single pane synchronously from its last frame with current theme colors. */
+    /** Redraw a single pane synchronously from its last frame. */
     redrawPane(key: string): void {
         const rec = this.panes.get(key);
         if (!rec?.lastDraw) {
             return;
         }
         drawOscilloscope(rec.lastDraw.lanes, rec.canvas, {
-            colors: readScopeColors(),
             range: rec.lastDraw.range,
             triggerLevel: rec.lastDraw.triggerLevel,
         });
