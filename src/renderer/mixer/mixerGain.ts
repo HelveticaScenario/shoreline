@@ -53,7 +53,7 @@ function gainEdit(
                 fromTrack,
                 style,
             ),
-        semanticAction: { type: 'gain', value: gain },
+        semanticAction: { fromTrack, type: 'gain', value },
         text: value === null ? null : text,
     };
 }
@@ -114,7 +114,7 @@ export class MixerGain {
                 gain === output.gain.value ? undefined : gain,
             );
             meters.redraw(key);
-            edits.drag(key, 'gain', edit);
+            edits.drag(key, 'gain', edit, false);
             return;
         }
 
@@ -141,7 +141,7 @@ export class MixerGain {
             return;
         }
         if (output.gain.moduleId) {
-            edits.release(key, 'gain', gainEdit(output, gain));
+            edits.release(key, 'gain', gainEdit(output, gain), !codeOnly);
         }
     }
 
@@ -160,7 +160,7 @@ export class MixerGain {
         ) {
             return;
         }
-        edits.release(key, 'gain', gainEdit(output, audioGain, true));
+        edits.release(key, 'gain', gainEdit(output, audioGain, true), false);
         store.setGhostProp(key, 'gain', undefined);
         meters.redraw(key);
     }

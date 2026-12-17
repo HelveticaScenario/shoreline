@@ -45,7 +45,7 @@ function knobEdit(
                     fromTrack,
                     style,
                 ),
-            semanticAction: { type: 'pan', value },
+            semanticAction: { fromTrack, type: 'pan', value: option },
             text,
         };
     }
@@ -65,8 +65,8 @@ function knobEdit(
             ),
         semanticAction:
             option === null
-                ? { target: bus, type: 'removeSend' }
-                : { target: bus, type: 'send', value },
+                ? { fromTrack, target: bus, type: 'removeSend' }
+                : { fromTrack, target: bus, type: 'send', value },
         text,
     };
 }
@@ -124,7 +124,7 @@ export class MixerKnobs {
     change(key: string, id: KnobId, value: number, codeOnly: boolean): void {
         const edit = this.set(key, id, value, codeOnly, false);
         if (edit) {
-            this.parts.edits.drag(key, id, edit);
+            this.parts.edits.drag(key, id, edit, !codeOnly);
         }
     }
 
@@ -133,7 +133,7 @@ export class MixerKnobs {
     commit(key: string, id: KnobId, value: number, codeOnly: boolean): void {
         const edit = this.set(key, id, value, codeOnly, true);
         if (edit) {
-            this.parts.edits.release(key, id, edit);
+            this.parts.edits.release(key, id, edit, !codeOnly);
         }
     }
 

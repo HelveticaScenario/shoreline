@@ -348,6 +348,12 @@ impl Synthesizer {
             eprintln!("Link did not rejoin on the new streams: {}", error);
         }
 
+        if let Some(cfg) = self.session_clock_config
+            && let Err(error) = self.set_session_clock(Some(cfg))
+        {
+            eprintln!("Session clock did not rejoin on the new streams: {}", error);
+        }
+
         let recording_path = if std::mem::take(&mut self.is_recording) {
             match previous_state.stop_recording() {
                 Ok(finished) => finished.map(|f| f.path.to_string_lossy().to_string()),

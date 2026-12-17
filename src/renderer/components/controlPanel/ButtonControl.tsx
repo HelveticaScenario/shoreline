@@ -19,6 +19,16 @@ export function ButtonControl({
     onJump,
 }: ButtonControlProps) {
     const [held, setHeld] = useState(false);
+    // Optimistic toggle state so rapid clicks in a multiplayer session flip
+    // immediately without waiting for the Host Yjs code round-trip.
+    const [optimistic, setOptimistic] = useState<{
+        base: boolean;
+        value: boolean;
+    } | null>(null);
+    const toggleValue =
+        optimistic && optimistic.base === button.value
+            ? optimistic.value
+            : button.value;
 
     const press = (pressed: boolean) => {
         setHeld(pressed);
@@ -40,14 +50,18 @@ export function ButtonControl({
             <div className="button-control" {...jump}>
                 <button
                     type="button"
-                    aria-pressed={button.value}
+                    aria-pressed={toggleValue}
                     aria-disabled={button.incomplete}
                     title={tooltip}
-                    className={`button-input button-toggle${button.value ? ' active' : ''}`}
-                    onClick={() =>
-                        !button.incomplete &&
-                        onChange(button.callStart, !button.value)
-                    }
+                    className={`button-input button-toggle${toggleValue ? ' active' : ''}`}
+                    onClick={() => {
+                        if (button.incomplete) {
+                            return;
+                        }
+                        const next = !toggleValue;
+                        setOptimistic({ base: button.value, value: next });
+                        onChange(button.callStart, next);
+                    }}
                 >
                     {title}
                     <span className="button-led" />

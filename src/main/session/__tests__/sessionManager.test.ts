@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { codeStyleFromPrettier, parseShoreline } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import type {
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
-    SessionTextDeltaEvent,
+    SessionYjsUpdateEvent,
 } from '../../../shared/sessionTypes';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
@@ -22,6 +24,7 @@ const createTestnet = require('hyperdht/testnet') as (
 }>;
 
 const DEFAULT_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
+const VERSION_HEADER = '// @shoreline 1.0\n';
 
 async function waitFor(
     predicate: () => boolean,
@@ -46,7 +49,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         }
     });
 
-    it('syncs workspace files, Yjs edits, on-demand SHA-256 assets, playback, and concurrent control commits', async () => {
+    it('syncs 3 peers, initial dirty buffers, version stamps, Yjs isolation, SHA-256 assets, playback tempo, rename/delete, and disk sync', async () => {
         const testnet = await createTestnet(3);
         cleanups.push(() => testnet.destroy());
         process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
@@ -60,17 +63,26 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
 
         const hostWorkspace = path.join(tmpRoot, 'host-ws');
         const hostCache = path.join(tmpRoot, 'host-cache');
-        const guestCache = path.join(tmpRoot, 'guest-cache');
+        const guestACache = path.join(tmpRoot, 'guest-a-cache');
+        const guestBCache = path.join(tmpRoot, 'guest-b-cache');
         await fsp.mkdir(path.join(hostWorkspace, 'wavs'), { recursive: true });
 
-        const initialPatch = [
+        const diskPatch = [
+            '$setTempo(138)',
+            '$setTimeSignature(3, 4)',
             "const cutoff = $slider('Cutoff', 1.0, 0, 5)",
             "const kick = $sampler('/wavs/kick.wav')",
             "bass: $saw('c2')",
         ].join('\n');
+        const dirtyHostPatch = diskPatch.replace('1.0', '1.5');
         await fsp.writeFile(
             path.join(hostWorkspace, 'main.sl'),
-            initialPatch,
+            VERSION_HEADER + diskPatch,
+            'utf8',
+        );
+        await fsp.writeFile(
+            path.join(hostWorkspace, 'extra.sl'),
+            "lead: $sine('c4')\n",
             'utf8',
         );
         const wavBytes = Buffer.from('RIFF-fake-wav-payload-1234567890');
@@ -79,18 +91,18 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             wavBytes,
         );
 
-        const hostEvents = {
-            deltas: [] as SessionTextDeltaEvent[],
+        const makeRecorder = () => ({
+            deleted: [] as SessionPathDeletedEvent[],
             playbacks: [] as SessionPlaybackCommand[],
+            renamed: [] as SessionPathRenamedEvent[],
             saved: [] as string[],
             states: [] as SessionSnapshot[],
-        };
-        const guestEvents = {
-            deltas: [] as SessionTextDeltaEvent[],
-            playbacks: [] as SessionPlaybackCommand[],
-            saved: [] as string[],
-            states: [] as SessionSnapshot[],
-        };
+            yjsUpdates: [] as SessionYjsUpdateEvent[],
+        });
+
+        const hostEvents = makeRecorder();
+        const guestAEvents = makeRecorder();
+        const guestBEvents = makeRecorder();
 
         const host = new SessionManager({
             cacheRoot: hostCache,
@@ -99,45 +111,90 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
             onFileSaved: (fp) => hostEvents.saved.push(fp),
+            onPathDeleted: (e) => hostEvents.deleted.push(e),
+            onPathRenamed: (e) => hostEvents.renamed.push(e),
             onPlaybackCommand: (cmd) => hostEvents.playbacks.push(cmd),
             onStateChange: (s) => hostEvents.states.push(s),
-            onTextDelta: (e) => hostEvents.deltas.push(e),
+            onYjsUpdate: (e) => hostEvents.yjsUpdates.push(e),
+            readFileForEditor: async (absPath) => {
+                const raw = await fsp.readFile(absPath, 'utf8');
+                return raw.startsWith(VERSION_HEADER)
+                    ? raw.slice(VERSION_HEADER.length)
+                    : raw;
+            },
+            writeFileFromEditor: async (absPath, content) => {
+                const body = content.startsWith(VERSION_HEADER)
+                    ? content
+                    : VERSION_HEADER + content;
+                await fsp.writeFile(absPath, body, 'utf8');
+            },
         });
-        const guest = new SessionManager({
-            cacheRoot: guestCache,
+        const guestA = new SessionManager({
+            cacheRoot: guestACache,
             getCodeStyle: () => DEFAULT_STYLE,
             getHostWorkspaceRoot: () => null,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
-            onFileSaved: (fp) => guestEvents.saved.push(fp),
-            onPlaybackCommand: (cmd) => guestEvents.playbacks.push(cmd),
-            onStateChange: (s) => guestEvents.states.push(s),
-            onTextDelta: (e) => guestEvents.deltas.push(e),
+            onFileSaved: (fp) => guestAEvents.saved.push(fp),
+            onPathDeleted: (e) => guestAEvents.deleted.push(e),
+            onPathRenamed: (e) => guestAEvents.renamed.push(e),
+            onPlaybackCommand: (cmd) => guestAEvents.playbacks.push(cmd),
+            onStateChange: (s) => guestAEvents.states.push(s),
+            onYjsUpdate: (e) => guestAEvents.yjsUpdates.push(e),
         });
-        cleanups.push(() => guest.leaveSession());
+        const guestB = new SessionManager({
+            cacheRoot: guestBCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onFileSaved: (fp) => guestBEvents.saved.push(fp),
+            onPathDeleted: (e) => guestBEvents.deleted.push(e),
+            onPathRenamed: (e) => guestBEvents.renamed.push(e),
+            onPlaybackCommand: (cmd) => guestBEvents.playbacks.push(cmd),
+            onStateChange: (s) => guestBEvents.states.push(s),
+            onYjsUpdate: (e) => guestBEvents.yjsUpdates.push(e),
+        });
+        cleanups.push(() => guestB.leaveSession());
+        cleanups.push(() => guestA.leaveSession());
         cleanups.push(() => host.leaveSession());
 
+        // Host seeds dirty buffer before opening swarm.
         const hostSnap = await host.hostSession({
             displayName: 'Alice',
+            initialBuffers: [
+                {
+                    content: dirtyHostPatch,
+                    path: 'main.sl',
+                    savedContent: diskPatch,
+                },
+            ],
             roomCode: 'reef-1234-test',
         });
         expect(hostSnap.status).toBe('connected');
         expect(hostSnap.role).toBe('host');
 
-        const guestSnap = await guest.joinSession({
-            displayName: 'Bob',
-            roomCode: 'reef-1234-test',
-        });
-        expect(guestSnap.status).toBe('connected');
-        expect(guestSnap.role).toBe('guest');
-        expect(guestSnap.peers).toHaveLength(2);
+        const [guestASnap, guestBSnap] = await Promise.all([
+            guestA.joinSession({
+                displayName: 'Bob',
+                roomCode: 'reef-1234-test',
+            }),
+            guestB.joinSession({
+                displayName: 'Cara',
+                roomCode: 'reef-1234-test',
+            }),
+        ]);
+        expect(guestASnap.status).toBe('connected');
+        expect(guestBSnap.status).toBe('connected');
+        await waitFor(() => host.getSnapshot().peers.length === 3);
 
-        // 1. Guest opens main.sl from host
-        const opened = await guest.openFile('main.sl');
-        expect(opened.content).toBe(initialPatch);
+        // 1. Guest A opens main.sl -> receives Host's dirty buffer (not stale disk).
+        const openedA = await guestA.openFile('main.sl');
+        expect(openedA.content).toBe(dirtyHostPatch);
+        expect(openedA.savedContent).toBe(diskPatch);
 
-        // 2. Concurrent control commits from BOTH host and guest at the same instant
-        const [r1, r2, r3, r4] = await Promise.all([
+        // 2. Concurrent control commits from Host and Guest A while Guest B has NOT opened main.sl.
+        const [r1, r2, r3, r4, r5] = await Promise.all([
             host.commitControlIntent({
                 bufferPath: 'main.sl',
                 group: [],
@@ -145,7 +202,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 label: 'Cutoff',
                 value: 3.25,
             }),
-            guest.commitControlIntent({
+            guestA.commitControlIntent({
                 action: { type: 'gain', value: 4.1 },
                 bufferPath: 'main.sl',
                 kind: 'mixer',
@@ -157,88 +214,130 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
                 kind: 'mixer',
                 trackKey: 'bass',
             }),
-            guest.commitControlIntent({
-                action: { state: { mute: true, solo: false }, type: 'state' },
+            guestA.commitControlIntent({
+                action: { prop: 'mute', type: 'state', value: true },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+            host.commitControlIntent({
+                action: { prop: 'solo', type: 'state', value: true },
                 bufferPath: 'main.sl',
                 kind: 'mixer',
                 trackKey: 'bass',
             }),
         ]);
-        expect([r1.applied, r2.applied, r3.applied, r4.applied]).toEqual([
-            true,
-            true,
-            true,
-            true,
-        ]);
+        expect([
+            r1.applied,
+            r2.applied,
+            r3.applied,
+            r4.applied,
+            r5.applied,
+        ]).toEqual([true, true, true, true, true]);
 
         await waitFor(
             () =>
-                guest.getDocContent('main.sl') ===
+                guestA.getDocContent('main.sl') ===
                     host.getDocContent('main.sl') &&
-                (guest.getDocContent('main.sl')?.includes('_bass:') ?? false),
+                (guestA.getDocContent('main.sl')?.includes('S__bass:') ??
+                    false),
         );
 
-        const syncedCode = guest.getDocContent('main.sl')!;
+        const syncedCode = guestA.getDocContent('main.sl')!;
         expect(syncedCode).toBe(host.getDocContent('main.sl'));
         expect(syncedCode).toContain(
             "const cutoff = $slider('Cutoff', 3.25, 0, 5)",
         );
         expect(syncedCode).toContain('gain: 4.1');
         expect(syncedCode).toContain('pan: -0.4');
-        expect(syncedCode).toContain('_bass:');
+        expect(syncedCode).toContain('S__bass:');
         const strict = parseShoreline(syncedCode, {
             cache: false,
             recover: false,
         });
         expect(strict.broken).toHaveLength(0);
 
-        // 3. Guest triggers Save -> Host writes synced content to disk
-        await guest.saveFile('main.sl');
+        // Guest B never opened main.sl, so it received zero stray Yjs updates for main.sl.
+        expect(guestBEvents.yjsUpdates).toHaveLength(0);
+        // When Guest B later opens main.sl, it receives the exact converged state cleanly.
+        const openedB = await guestB.openFile('main.sl');
+        expect(openedB.content).toBe(syncedCode);
+
+        // 3. Guest A triggers Save -> Host writes with version header without double-stamping.
+        await guestA.saveFile('main.sl');
         const onDisk = await fsp.readFile(
             path.join(hostWorkspace, 'main.sl'),
             'utf8',
         );
-        expect(onDisk).toBe(syncedCode);
+        expect(onDisk).toBe(VERSION_HEADER + syncedCode);
 
-        // 4. On-demand SHA-256 asset streaming & caching on Guest
-        await guest.ensureAssetsForSource(syncedCode);
+        // 4. On-demand SHA-256 asset streaming & caching on Guest A.
+        await guestA.ensureAssetsForSource(syncedCode);
         const expectedHash = createHash('sha256')
             .update(wavBytes)
             .digest('hex');
         const cachedBlob = await fsp.readFile(
-            path.join(guestCache, 'blobs', expectedHash),
+            path.join(guestACache, 'blobs', expectedHash),
         );
         expect(Buffer.compare(cachedBlob, wavBytes)).toBe(0);
         const mirroredWav = await fsp.readFile(
-            path.join(guest.getSessionWorkspaceRoot()!, 'wavs', 'kick.wav'),
+            path.join(guestA.getSessionWorkspaceRoot()!, 'wavs', 'kick.wav'),
         );
         expect(Buffer.compare(mirroredWav, wavBytes)).toBe(0);
 
-        // 5. Guest triggers Play/Run and Stop -> both Host and Guest receive synced commands
-        await guest.requestPlaybackRun('main.sl', 'Immediate');
+        // 5. Guest A triggers Play/Run and Stop -> all 3 peers receive synced commands with extracted tempo/time-sig.
+        await guestA.requestPlaybackRun('main.sl', 'Immediate');
         await waitFor(
             () =>
                 hostEvents.playbacks.length >= 1 &&
-                guestEvents.playbacks.length >= 1,
+                guestAEvents.playbacks.length >= 1 &&
+                guestBEvents.playbacks.length >= 1,
         );
-        expect(hostEvents.playbacks[0].kind).toBe('run');
-        expect(guestEvents.playbacks[0].kind).toBe('run');
+        const hostRun = hostEvents.playbacks[0];
+        const guestARun = guestAEvents.playbacks[0];
+        const guestBRun = guestBEvents.playbacks[0];
+        expect(hostRun.kind).toBe('run');
+        expect(guestARun.kind).toBe('run');
+        expect(guestBRun.kind).toBe('run');
         if (
-            hostEvents.playbacks[0].kind === 'run' &&
-            guestEvents.playbacks[0].kind === 'run'
+            hostRun.kind === 'run' &&
+            guestARun.kind === 'run' &&
+            guestBRun.kind === 'run'
         ) {
-            expect(guestEvents.playbacks[0].atBar).toBe(
-                hostEvents.playbacks[0].atBar,
-            );
-            expect(guestEvents.playbacks[0].source).toBe(syncedCode);
+            expect(guestARun.atBar).toBe(hostRun.atBar);
+            expect(guestBRun.atBar).toBe(hostRun.atBar);
+            expect(hostRun.clock.tempo).toBe(138);
+            expect(hostRun.clock.numerator).toBe(3);
+            expect(hostRun.clock.denominator).toBe(4);
+            expect(guestARun.source).toBe(syncedCode);
         }
 
         await host.requestPlaybackStop();
         await waitFor(
             () =>
                 hostEvents.playbacks.length >= 2 &&
-                guestEvents.playbacks.length >= 2,
+                guestAEvents.playbacks.length >= 2 &&
+                guestBEvents.playbacks.length >= 2,
         );
-        expect(guestEvents.playbacks[1].kind).toBe('stop');
+        expect(guestAEvents.playbacks[1].kind).toBe('stop');
+        expect(guestBEvents.playbacks[1].kind).toBe('stop');
+
+        // 6. Rename & delete propagate onPathRenamed / onPathDeleted events to guests.
+        await guestA.renamePath('extra.sl', 'lead.sl');
+        await waitFor(() => guestBEvents.renamed.length >= 1);
+        expect(guestBEvents.renamed[0]).toEqual({
+            newPath: 'lead.sl',
+            oldPath: 'extra.sl',
+        });
+
+        await guestA.deletePath('lead.sl');
+        await waitFor(() => guestBEvents.deleted.length >= 1);
+        expect(guestBEvents.deleted[0]).toEqual({ path: 'lead.sl' });
+
+        // 7. External disk modification on Host propagates to open Guest docs.
+        const diskEdited = syncedCode + '\n// external edit';
+        host.syncHostFileFromDisk('main.sl', diskEdited);
+        await waitFor(() => guestA.getDocContent('main.sl') === diskEdited);
+        expect(guestA.getDocContent('main.sl')).toBe(diskEdited);
     }, 25_000);
 });

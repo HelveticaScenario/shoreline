@@ -812,6 +812,7 @@ pub struct Synthesizer {
     next_update_id: u64,
     wav_cache: WavCache,
     drawing_cache: drawing_cache::DrawingCache,
+    session_clock_config: Option<crate::session_clock::SessionClockConfig>,
 }
 
 #[napi]
@@ -873,6 +874,7 @@ impl Synthesizer {
             next_update_id: 0,
             wav_cache: WavCache::new(PathBuf::new()),
             drawing_cache: drawing_cache::DrawingCache::default(),
+            session_clock_config: None,
         })
     }
 
@@ -1058,7 +1060,12 @@ impl Synthesizer {
         // quantized NextBar trigger regardless of what the caller requested; the
         // apply then resets ROOT_CLOCK's bar (loop) index to zero (see
         // `apply_patch_update`). Without Link the caller's trigger stands.
-        let trigger = if reset_clock && self.state.transport_meter.read_link_enabled() {
+        let at_bar = at_bar.filter(|b| b.is_finite());
+        let trigger = if reset_clock
+            && at_bar.is_none()
+            && (self.state.transport_meter.read_link_enabled()
+                || self.state.transport_meter.read_session_clock_active())
+        {
             QueuedTrigger::NextBar
         } else {
             trigger
@@ -1374,23 +1381,25 @@ impl Synthesizer {
     /// Install or clear the networked session clock on the audio thread.
     #[napi]
     pub fn set_session_clock(
-        &self,
+        &mut self,
         config: Option<crate::session_clock::SessionClockConfig>,
     ) -> Result<()> {
-        let active = config.is_some();
+        let valid = config.filter(crate::session_clock::SessionClockConfig::is_valid);
+        self.session_clock_config = valid;
         self.state
-            .send_command(GraphCommand::SetSessionClock(config))?;
-        self.state
-            .transport_meter
-            .write_session_clock(active, 0.0, false);
+            .send_command(GraphCommand::SetSessionClock(valid))?;
+        if valid.is_none() {
+            self.state
+                .transport_meter
+                .write_session_clock(false, 0.0, false);
+        }
         Ok(())
     }
 
     /// Arm playback to begin when the active session clock reaches `target_bar`.
     #[napi]
     pub fn start_at_bar(&self, target_bar: f64) -> Result<()> {
-        self.state.request_start_at_bar(target_bar);
-        Ok(())
+        self.state.request_start_at_bar(target_bar)
     }
 
     // =========================================================================

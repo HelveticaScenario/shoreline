@@ -12,6 +12,7 @@ import {
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
+import { unformatPath } from '../../components/monaco/monacoHelpers';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
@@ -40,6 +41,24 @@ interface RunningBuffer {
 }
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
+const UNTITLED_SOURCE_ID_RE = /^untitled-\d+$/;
+
+function modelMatchesBuffer(
+    model: editor.ITextModel | null | undefined,
+    bufferId: string,
+): boolean {
+    if (!model) {
+        return false;
+    }
+    const raw = model.uri.fsPath ?? model.uri.path;
+    const unformatted = unformatPath(raw).replace(/\\/g, '/');
+    const target = bufferId.replace(/\\/g, '/');
+    return (
+        unformatted === target ||
+        unformatted === `/${target}` ||
+        `/${unformatted}` === target
+    );
+}
 
 /** `controls`, with `value` on the one module `moduleId` runs. */
 function withValue<C extends { moduleId: string; value: V }, V>(
@@ -120,13 +139,26 @@ export function usePatchRunner({
     // buffer's path identity, which follows it here. An untitled buffer's
     // path identity is its id, which a new untitled buffer reuses, so once
     // the running one closes no buffer holds the running patch; a closed
-    // file keeps its path, and shows as running when it is opened again.
+    // file keeps its path, and reconciles to its buffer id once opened.
     if (running.sourceId !== null) {
         const buffer = buffers.find((b) => b.id === running.sourceId);
         if (buffer && getBufferId(buffer) !== running.bufferId) {
             setRunning({ ...running, bufferId: getBufferId(buffer) });
-        } else if (!buffer && running.bufferId === running.sourceId) {
+        } else if (!buffer && UNTITLED_SOURCE_ID_RE.test(running.sourceId)) {
             setRunning(NOT_RUNNING);
+        } else if (!buffer && running.bufferId !== null) {
+            const opened = buffers.find(
+                (b) => getBufferId(b) === running.bufferId,
+            );
+            if (opened && opened.id !== running.sourceId) {
+                const prevSourceId = running.sourceId;
+                setRunning({ bufferId: running.bufferId, sourceId: opened.id });
+                setPatchUi((prev) =>
+                    prev.sourceId === prevSourceId
+                        ? { ...prev, sourceId: opened.id }
+                        : prev,
+                );
+            }
         }
     }
 
@@ -136,7 +168,13 @@ export function usePatchRunner({
         const gen = ++syncGenRef.current;
         eqController.commit(ui.eqPanels);
         keyframesController.commit(ui.keyframesPanels);
-        mixer.commit(ui.vuOutputs, ui.vuAnchors, ui.sourceId, clickMark);
+        mixer.commit(
+            ui.vuOutputs,
+            ui.vuAnchors,
+            ui.sourceId,
+            clickMark,
+            ui.bufferId,
+        );
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
         setPatchUi(ui);
@@ -181,7 +219,10 @@ export function usePatchRunner({
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
         const clickMark = mixer.store.trackClickMark;
-        const model = getActiveEditor()?.getModel();
+        const activeModel = getActiveEditor()?.getModel();
+        const model = modelMatchesBuffer(activeModel, bufferId)
+            ? activeModel
+            : null;
         if (model) {
             reportClosing(model);
         }
@@ -214,11 +255,17 @@ export function usePatchRunner({
         errors.clear();
 
         // Read at call time, so a run started as the editor mounts still
-        // decorates it.
+        // decorates it, while never attaching decorations to a different tab.
         const editorNow = getActiveEditor();
+        const matchingEditor = modelMatchesBuffer(
+            editorNow?.getModel(),
+            bufferId,
+        )
+            ? editorNow
+            : null;
         const ui = buildPatchUi(
             result,
-            editorNow,
+            matchingEditor,
             eqController,
             keyframesController,
             bufferId,
@@ -243,14 +290,14 @@ export function usePatchRunner({
         }
     };
 
-    const run = async (trigger?: QueuedTrigger) => {
-        if (!activeBufferId) {
+    const run = async (trigger?: QueuedTrigger, targetBufferId?: string) => {
+        const effectiveBufferId = targetBufferId ?? activeBufferId;
+        if (!effectiveBufferId) {
             return;
         }
         if (isInMultiplayerSession()) {
-            const relPath = toSessionBufferPath(activeBufferId);
+            const relPath = toSessionBufferPath(effectiveBufferId);
             if (relPath) {
-                clearLocalControlsDiverged();
                 await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
@@ -258,16 +305,23 @@ export function usePatchRunner({
                 return;
             }
         }
+        const matching =
+            effectiveBufferId === activeBufferId
+                ? null
+                : buffers.find((b) => getBufferId(b) === effectiveBufferId);
         await executeLocal({
-            bufferId: activeBufferId,
-            code: getCode(),
-            sourceId: activeSourceId ?? null,
+            bufferId: effectiveBufferId,
+            code: matching ? matching.content : getCode(),
+            sourceId:
+                effectiveBufferId === activeBufferId
+                    ? (activeSourceId ?? null)
+                    : (matching?.id ?? null),
             trigger,
         });
     };
 
-    const submit = (trigger?: QueuedTrigger) =>
-        run(trigger).catch((err) => {
+    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) =>
+        run(trigger, targetBufferId).catch((err) => {
             errors.fail(getErrorMessage(err, 'Unknown error'));
         });
 
@@ -320,7 +374,6 @@ export function usePatchRunner({
 
     const stop = async () => {
         if (isInMultiplayerSession()) {
-            clearLocalControlsDiverged();
             await electronAPI.session.playbackStop();
             return;
         }
@@ -350,6 +403,7 @@ export function usePatchRunner({
         setSliderValue,
         settleQueuedUpdate,
         stop,
+        stopLocal,
         submit,
     };
 }

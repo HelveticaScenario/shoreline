@@ -15,8 +15,7 @@ import {
     commitSessionControl,
     findScopeCallIndex,
     isInMultiplayerSession,
-    markLocalControlsDiverged,
-    toSessionBufferPath,
+    modelUriToSessionBufferPath,
 } from '../../session/sessionBridge';
 import { rangeOfSpan } from './positions';
 
@@ -45,13 +44,12 @@ export function createScopeConfigWriter(
             return;
         }
         const anchor = model.getOffsetAt(range.getStartPosition());
-        if (isInMultiplayerSession()) {
-            markLocalControlsDiverged();
-            const bufferPath = toSessionBufferPath(
-                model.uri?.fsPath ?? model.uri?.path,
-            );
+        const bufferPath = isInMultiplayerSession()
+            ? modelUriToSessionBufferPath(model.uri)
+            : null;
+        if (bufferPath) {
             const scopeIndex = findScopeCallIndex(model.getValue(), anchor);
-            if (bufferPath && scopeIndex >= 0) {
+            if (scopeIndex >= 0) {
                 void commitSessionControl({
                     bufferPath,
                     kind: 'scope',

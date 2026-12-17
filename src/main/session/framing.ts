@@ -15,7 +15,8 @@ export const TAG_YJS = 0x02;
 export const TAG_ASSET_CHUNK = 0x03;
 
 /** Guard against corrupt or hostile frame lengths (16 MiB). */
-const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const MAX_U16 = 0xffff;
 
 export type DecodedFrame =
     | { tag: typeof TAG_JSON; json: unknown }
@@ -29,6 +30,9 @@ export type DecodedFrame =
 
 function wrapPayload(tag: number, body: Uint8Array): Buffer {
     const total = 1 + body.byteLength;
+    if (total > MAX_FRAME_BYTES) {
+        throw new Error(`Session frame exceeds ${MAX_FRAME_BYTES} bytes`);
+    }
     const out = Buffer.allocUnsafe(4 + total);
     out.writeUInt32BE(total, 0);
     out[4] = tag;
@@ -42,6 +46,9 @@ export function encodeJsonFrame(payload: unknown): Buffer {
 
 export function encodeYjsFrame(filePath: string, update: Uint8Array): Buffer {
     const pathBuf = Buffer.from(filePath, 'utf8');
+    if (pathBuf.byteLength > MAX_U16) {
+        throw new Error(`Session file path too long: ${pathBuf.byteLength}`);
+    }
     const body = Buffer.allocUnsafe(2 + pathBuf.byteLength + update.byteLength);
     body.writeUInt16BE(pathBuf.byteLength, 0);
     pathBuf.copy(body, 2);
@@ -55,6 +62,12 @@ export function encodeAssetChunkFrame(
     data: Uint8Array,
 ): Buffer {
     const idBuf = Buffer.from(reqId, 'utf8');
+    if (idBuf.byteLength > MAX_U16) {
+        throw new Error(`Asset request id too long: ${idBuf.byteLength}`);
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 0xffffffff) {
+        throw new Error(`Asset chunk offset out of u32 range: ${offset}`);
+    }
     const body = Buffer.allocUnsafe(2 + idBuf.byteLength + 4 + data.byteLength);
     body.writeUInt16BE(idBuf.byteLength, 0);
     idBuf.copy(body, 2);
@@ -107,45 +120,73 @@ function parseFrame(tag: number, body: Buffer): DecodedFrame | null {
     return null;
 }
 
-/** Streaming decoder that reassembles length-prefixed frames from arbitrary chunks. */
+/**
+ * Streaming O(N) decoder that queues chunks without quadratic per-chunk
+ * concatenation and extracts complete length-prefixed frames once enough bytes
+ * have arrived.
+ */
 export class FrameDecoder {
-    private buffer: Buffer = Buffer.alloc(0);
+    private chunks: Buffer[] = [];
+    private bufferedBytes = 0;
 
     push(chunk: Uint8Array): DecodedFrame[] {
+        if (chunk.byteLength === 0) {
+            return [];
+        }
         const next = Buffer.from(
             chunk.buffer,
             chunk.byteOffset,
             chunk.byteLength,
         );
-        this.buffer =
-            this.buffer.byteLength === 0
-                ? next
-                : Buffer.concat([this.buffer, next]);
+        this.chunks.push(next);
+        this.bufferedBytes += next.byteLength;
 
         const frames: DecodedFrame[] = [];
-        let offset = 0;
-        while (this.buffer.byteLength - offset >= 4) {
-            const len = this.buffer.readUInt32BE(offset);
+        while (this.bufferedBytes >= 4) {
+            const len = this.peekUInt32BE();
             if (len < 1 || len > MAX_FRAME_BYTES) {
                 throw new Error(`Invalid session frame length: ${len}`);
             }
-            if (this.buffer.byteLength - offset < 4 + len) {
+            if (this.bufferedBytes < 4 + len) {
                 break;
             }
-            const tag = this.buffer[offset + 4];
-            const body = this.buffer.subarray(offset + 5, offset + 4 + len);
+            const flat =
+                this.chunks.length === 1
+                    ? this.chunks[0]
+                    : Buffer.concat(this.chunks, this.bufferedBytes);
+            const tag = flat[4];
+            const body = flat.subarray(5, 4 + len);
             const decoded = parseFrame(tag, body);
             if (decoded) {
                 frames.push(decoded);
             }
-            offset += 4 + len;
-        }
-        if (offset > 0) {
-            this.buffer =
-                offset === this.buffer.byteLength
-                    ? Buffer.alloc(0)
-                    : Buffer.from(this.buffer.subarray(offset));
+            const remaining = flat.byteLength - (4 + len);
+            if (remaining === 0) {
+                this.chunks = [];
+                this.bufferedBytes = 0;
+            } else {
+                this.chunks = [Buffer.from(flat.subarray(4 + len))];
+                this.bufferedBytes = remaining;
+            }
         }
         return frames;
+    }
+
+    private peekUInt32BE(): number {
+        const first = this.chunks[0];
+        if (first.byteLength >= 4) {
+            return first.readUInt32BE(0);
+        }
+        const header = Buffer.allocUnsafe(4);
+        let written = 0;
+        for (const c of this.chunks) {
+            const take = Math.min(4 - written, c.byteLength);
+            c.copy(header, written, 0, take);
+            written += take;
+            if (written === 4) {
+                break;
+            }
+        }
+        return header.readUInt32BE(0);
     }
 }

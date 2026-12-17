@@ -56,12 +56,16 @@ const NOUNS = [
 
 const TOPIC_NAMESPACE = 'shoreline-session-v1:';
 
+/**
+ * Generate a human-readable room code with ~41 bits of entropy
+ * (`adj-noun-xxxxxxxx`, 24 * 24 * 2^32 ≈ 2.47e12 combinations).
+ */
 export function generateRoomCode(): string {
-    const bytes = randomBytes(4);
+    const bytes = randomBytes(6);
     const adj = ADJECTIVES[bytes[0] % ADJECTIVES.length];
     const noun = NOUNS[bytes[1] % NOUNS.length];
-    const num = ((bytes[2] << 8) | bytes[3]) % 10000;
-    return `${adj}-${String(num).padStart(4, '0')}-${noun}`;
+    const token = bytes.subarray(2, 6).toString('hex');
+    return `${adj}-${noun}-${token}`;
 }
 
 export function normalizeRoomCode(raw: string): string {

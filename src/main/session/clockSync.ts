@@ -10,8 +10,9 @@ const MAX_SAMPLES = 8;
 
 /**
  * NTP-style filtered clock offset estimator (`hostNow ≈ localNow + offsetMs`).
- * Keeps a sliding window of recent ping/pong samples and uses the lowest-RTT
- * samples so queuing jitter does not skew the session bar alignment.
+ * Keeps a sliding window of recent ping/pong samples and averages the lowest-RTT
+ * half so queuing jitter does not skew bar alignment. Rejects negative RTT
+ * samples (OS backward wall-clock steps) and resets on sudden large offset steps.
  */
 export class ClockSyncFilter {
     private readonly samples: ClockSample[] = [];
@@ -21,10 +22,27 @@ export class ClockSyncFilter {
         clientSendMs: number,
         hostRecvMs: number,
         clientRecvMs: number,
+        monotonicRttMs?: number,
     ): number {
-        const rttMs = Math.max(0, clientRecvMs - clientSendMs);
+        const rttMs =
+            monotonicRttMs !== undefined
+                ? monotonicRttMs
+                : clientRecvMs - clientSendMs;
+        if (!Number.isFinite(rttMs) || rttMs < 0) {
+            return this.currentOffsetMs;
+        }
         const midpoint = (clientSendMs + clientRecvMs) / 2;
         const offsetMs = hostRecvMs - midpoint;
+        if (!Number.isFinite(offsetMs)) {
+            return this.currentOffsetMs;
+        }
+        if (
+            this.samples.length > 0 &&
+            Math.abs(offsetMs - this.currentOffsetMs) > 2_000
+        ) {
+            // Wall clock stepped abruptly: reset stale samples immediately.
+            this.samples.length = 0;
+        }
         this.samples.push({ offsetMs, rttMs });
         if (this.samples.length > MAX_SAMPLES) {
             this.samples.shift();

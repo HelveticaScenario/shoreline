@@ -54,32 +54,57 @@ function copyTypeScript(
 /**
  * Copies external Node packages (such as `hyperswarm` and its native prebuild
  * dependencies) and their transitive dependency closure into `buildPath`.
+ *
+ * Filters `prebuilds/` directories to keep ONLY the target `${platform}-${arch}`
+ * `.node` binaries — stripping foreign-OS binaries and unused `.bare` Mach-O
+ * libraries that break macOS codesigning/notarization.
  */
 function copyExternalNodeDeps(
     buildPath: string,
     roots: readonly string[],
+    platform: string,
+    arch: string,
 ): void {
     const nodeModulesRoot = path.join(__dirname, 'node_modules');
+    const targetPrebuildDir = `${platform}-${arch}`;
     const seen = new Set<string>();
     const queue = [...roots];
 
-    while (queue.length > 0) {
-        const pkgName = queue.shift()!;
-        if (seen.has(pkgName)) {
-            continue;
-        }
-        seen.add(pkgName);
-        const src = path.join(nodeModulesRoot, pkgName);
-        if (!fs.existsSync(src)) {
-            continue;
-        }
-        const dest = path.join(buildPath, 'node_modules', pkgName);
+    const copyPackageDir = (src: string, dest: string) => {
         fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.cpSync(src, dest, { dereference: true, recursive: true });
+        fs.cpSync(src, dest, {
+            dereference: true,
+            filter: (entryPath) => {
+                const rel = path.relative(src, entryPath);
+                if (!rel) {
+                    return true;
+                }
+                const parts = rel.split(path.sep);
+                const prebuildIdx = parts.indexOf('prebuilds');
+                if (prebuildIdx !== -1) {
+                    if (parts.length === prebuildIdx + 1) {
+                        return true;
+                    }
+                    if (parts[prebuildIdx + 1] !== targetPrebuildDir) {
+                        return false;
+                    }
+                    if (
+                        parts.length > prebuildIdx + 2 &&
+                        entryPath.endsWith('.bare')
+                    ) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            recursive: true,
+        });
+    };
 
-        const pkgJsonPath = path.join(src, 'package.json');
+    const collectDeps = (pkgDir: string) => {
+        const pkgJsonPath = path.join(pkgDir, 'package.json');
         if (!fs.existsSync(pkgJsonPath)) {
-            continue;
+            return;
         }
         try {
             const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {
@@ -96,6 +121,38 @@ function copyExternalNodeDeps(
             }
         } catch {
             // Ignore malformed package.json in transitive deps.
+        }
+    };
+
+    while (queue.length > 0) {
+        const pkgName = queue.shift()!;
+        if (seen.has(pkgName)) {
+            continue;
+        }
+        seen.add(pkgName);
+        const src = path.join(nodeModulesRoot, pkgName);
+        if (!fs.existsSync(src)) {
+            continue;
+        }
+        const dest = path.join(buildPath, 'node_modules', pkgName);
+        copyPackageDir(src, dest);
+        collectDeps(src);
+        // Also collect transitive deps of any nested node_modules inside `src`.
+        const nestedRoot = path.join(src, 'node_modules');
+        if (fs.existsSync(nestedRoot)) {
+            for (const entry of fs.readdirSync(nestedRoot)) {
+                const nestedPath = path.join(nestedRoot, entry);
+                if (
+                    entry.startsWith('@') &&
+                    fs.statSync(nestedPath).isDirectory()
+                ) {
+                    for (const sub of fs.readdirSync(nestedPath)) {
+                        collectDeps(path.join(nestedPath, sub));
+                    }
+                } else {
+                    collectDeps(nestedPath);
+                }
+            }
         }
     }
 }
@@ -212,7 +269,7 @@ const config: ForgeConfig = {
             arch,
         ) => {
             copyTypeScript(buildPath, platform, arch);
-            copyExternalNodeDeps(buildPath, ['hyperswarm']);
+            copyExternalNodeDeps(buildPath, ['hyperswarm'], platform, arch);
 
             const sourceDir = path.join(__dirname, 'crates', 'modular');
             const targetDir = path.join(

@@ -1801,8 +1801,8 @@ impl AudioState {
         let _ = self.send_command(GraphCommand::Start);
     }
 
-    pub(crate) fn request_start_at_bar(&self, target_bar: f64) {
-        let _ = self.send_command(GraphCommand::StartAtBar(target_bar));
+    pub(crate) fn request_start_at_bar(&self, target_bar: f64) -> napi::Result<()> {
+        self.send_command(GraphCommand::StartAtBar(target_bar))
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -2528,7 +2528,8 @@ impl AudioState {
             .store_bounds_for_taps(&mut settlement, scope_taps);
         let settled = SettledPatch {
             update_id: update.update_id,
-            immediate: matches!(trigger, QueuedTrigger::Immediate),
+            immediate: matches!(trigger, QueuedTrigger::Immediate)
+                && !(at_bar.is_some() && !self.is_stopped()),
             cancel_requested: false,
             settlement,
             modules: settled_modules,
@@ -2620,10 +2621,8 @@ impl AudioState {
             }
             self.scope_ring_pool.lock().clear();
             self.vu_collection.lock().clear();
-            if let Some(target_bar) = submission.at_bar
-                && self.transport_meter.read_session_clock_active()
-            {
-                self.request_start_at_bar(target_bar);
+            if let Some(target_bar) = submission.at_bar.filter(|b| b.is_finite()) {
+                let _ = self.request_start_at_bar(target_bar);
             } else {
                 self.request_start();
             }
@@ -2897,14 +2896,19 @@ impl AudioProcessor {
                     // we treat it as "apply now" rather than re-queuing for the next
                     // bar/beat.
                     if let Some((old_update, _)) = self.queued_update.take() {
-                        // The superseding update's `reset_clock` is already relative to the
-                        // patch that is playing, so the discarded update's flag is dropped.
+                        let next_trigger =
+                            if update.at_bar.is_some() && self.session_clock.is_active() {
+                                message_closing_gates(
+                                    &self.patch,
+                                    &old_update,
+                                    |_| true,
+                                    &Message::CloseGate(None),
+                                );
+                                trigger
+                            } else {
+                                QueuedTrigger::Immediate
+                            };
                         self.try_push_garbage_item(GarbageItem::PatchUpdate(old_update));
-                        let next_trigger = if update.at_bar.is_some() {
-                            trigger
-                        } else {
-                            QueuedTrigger::Immediate
-                        };
                         self.queued_update = Some((update, next_trigger));
                     } else {
                         self.queued_update = Some((update, trigger));
@@ -2996,6 +3000,7 @@ impl AudioProcessor {
                     }
                 }
                 GraphCommand::Start => {
+                    self.session_clock.clear_pending_start();
                     if self.link.is_active() {
                         // With Link: keep `stopped=true` and arm a pending start.
                         // The buffer-level phase check releases `stopped` when the
@@ -3013,10 +3018,15 @@ impl AudioProcessor {
                     }
                 }
                 GraphCommand::StartAtBar(target_bar) => {
-                    if self.session_clock.is_active() {
+                    self.link.clear_pending_start();
+                    if self.session_clock.is_active() && target_bar.is_finite() {
                         self.stopped
                             .store(true, std::sync::atomic::Ordering::SeqCst);
                         self.session_clock.request_start_at_bar(target_bar);
+                    } else if self.link.is_active() {
+                        self.stopped
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        self.link.request_quantized_start();
                     } else {
                         self.stopped
                             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -3502,6 +3512,9 @@ impl AudioProcessor {
         written_at_call: usize,
     ) -> Option<usize> {
         use modular_core::types::ROOT_CLOCK_ID;
+        if !target_bar.is_finite() {
+            return Some(from);
+        }
         let root_clock = self.patch.sampleables.get(&*ROOT_CLOCK_ID);
         for i in from..end {
             let cb_frame = written_at_call + (i - from);
@@ -3529,9 +3542,14 @@ impl AudioProcessor {
     /// Tells the gates the queued update closes how many samples of the
     /// playing patch remain from slot `from`, so they fade to land shut on
     /// the swap: exactly when the scan found its slot (`trigger`), else as
-    /// ROOT_CLOCK predicts from slot `scanned_to - 1`. Resent each range from
-    /// [`CLOSING_GATE_NOTICE_SECONDS`] before the swap, so the count stays exact.
-    fn announce_closing_gates(&self, from: usize, trigger: Option<usize>, scanned_to: usize) {
+    /// the active session clock or ROOT_CLOCK predicts from `scanned_to - 1`.
+    fn announce_closing_gates(
+        &self,
+        from: usize,
+        trigger: Option<usize>,
+        scanned_to: usize,
+        written_at_call: usize,
+    ) {
         debug_assert!(scanned_to > from);
         let Some((update, trigger_kind)) = self.queued_update.as_ref() else {
             return;
@@ -3539,21 +3557,32 @@ impl AudioProcessor {
         if update.closing_gates.is_empty() || self.is_stopped() {
             return;
         }
-        let period = match trigger_kind {
-            QueuedTrigger::Immediate => return,
-            QueuedTrigger::NextBar => 1.0,
-            QueuedTrigger::NextBeat => {
-                1.0 / self.transport_meter.snapshot().time_sig_numerator.max(1) as f64
-            }
-        };
         let samples = match trigger {
             Some(slot) => slot - from,
             None => {
                 let last = scanned_to - 1;
-                let Some(ahead) = self.slots_to_next_boundary(period, last) else {
-                    return;
-                };
-                last - from + ahead
+                if let Some(target_bar) = update.at_bar
+                    && self.session_clock.is_active()
+                {
+                    let cb_frame = written_at_call + (last - from);
+                    let Some(ahead) = self.session_clock.slots_until_bar(target_bar, cb_frame)
+                    else {
+                        return;
+                    };
+                    last - from + ahead
+                } else {
+                    let period = match trigger_kind {
+                        QueuedTrigger::Immediate => return,
+                        QueuedTrigger::NextBar => 1.0,
+                        QueuedTrigger::NextBeat => {
+                            1.0 / self.transport_meter.snapshot().time_sig_numerator.max(1) as f64
+                        }
+                    };
+                    let Some(ahead) = self.slots_to_next_boundary(period, last) else {
+                        return;
+                    };
+                    last - from + ahead
+                }
             }
         };
         if samples == 0 || samples as f32 > CLOSING_GATE_NOTICE_SECONDS * self.sample_rate {
@@ -3782,16 +3811,17 @@ where
                     // Capture session clock and Link state once per buffer.
                     audio_processor
                         .session_clock
-                        .capture_buffer_state(audio_processor.sample_rate);
+                        .capture_buffer_state(audio_processor.sample_rate, num_frames);
                     audio_processor
                         .link
                         .capture_buffer_state(audio_processor.sample_rate);
 
-                    if audio_processor
-                        .session_clock
-                        .check_pending_start_release(num_frames)
-                        || audio_processor.link.check_pending_start_release()
-                    {
+                    let session_released =
+                        audio_processor.session_clock.check_pending_start_release();
+                    let link_released = audio_processor.link.check_pending_start_release();
+                    if session_released || link_released {
+                        audio_processor.session_clock.clear_pending_start();
+                        audio_processor.link.clear_pending_start();
                         audio_processor
                             .stopped
                             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -3799,13 +3829,12 @@ where
                         let _ = audio_processor.patch.dispatch_message(&msg);
                     }
 
-                    // Write session clock and Link state to transport meter before
-                    // the is_stopped() guard so the UI always sees the shared bar.
-                    audio_processor
-                        .session_clock
-                        .write_meter(&audio_processor.transport_meter);
+                    // Write Link first so an active session clock owns the meter tempo.
                     audio_processor
                         .link
+                        .write_meter(&audio_processor.transport_meter);
+                    audio_processor
+                        .session_clock
                         .write_meter(&audio_processor.transport_meter);
 
                     let block_size = audio_processor.block_size;
@@ -3866,15 +3895,25 @@ where
                                 .map(|(u, t)| (u.at_bar, t))
                             {
                                 Some((Some(target_bar), _))
-                                    if audio_processor.session_clock.is_active()
-                                        && !audio_processor.is_stopped() =>
+                                    if audio_processor.session_clock.is_active() =>
                                 {
-                                    audio_processor.fill_and_scan_target_bar(
-                                        target_bar,
-                                        audio_processor.block_pos,
-                                        scan_end,
-                                        written,
-                                    )
+                                    if !audio_processor.is_stopped() {
+                                        audio_processor.fill_and_scan_target_bar(
+                                            target_bar,
+                                            audio_processor.block_pos,
+                                            scan_end,
+                                            written,
+                                        )
+                                    } else if !audio_processor
+                                        .patch
+                                        .sampleables
+                                        .contains_key(&*modular_core::types::ROOT_CLOCK_ID)
+                                    {
+                                        // Initial patch install while waiting for StartAtBar.
+                                        Some(audio_processor.block_pos)
+                                    } else {
+                                        None
+                                    }
                                 }
                                 Some((_, QueuedTrigger::Immediate)) => {
                                     Some(audio_processor.block_pos)
@@ -3902,6 +3941,7 @@ where
                                 audio_processor.block_pos,
                                 trigger_sample,
                                 scan_end,
+                                written,
                             );
 
                             // Nothing may render past the emit boundary: a

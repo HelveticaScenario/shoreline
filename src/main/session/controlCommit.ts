@@ -4,14 +4,16 @@
  * Live controls never mutate shared text directly from clients during drags.
  * On mouse-up (or click for toggles), the client sends a `SemanticControlIntent`
  * to the Host. The Host resolves each intent strictly one at a time against the
- * current buffer AST and verifies that the resulting text introduces zero new
- * syntax errors before committing the minimal replacement as one atomic Yjs
- * transaction.
+ * current buffer AST, validates every payload value, and verifies that the
+ * resulting text introduces zero new syntax errors before committing each
+ * minimal per-op replacement inside one atomic Yjs transaction.
  */
 import {
     applyEdit,
+    booleanLiteral,
     callArguments,
     codeStyleFromPrettier,
+    computeEqLaneEdit,
     computeEqSourceEdit,
     computeKeyframesSourceEdit,
     computeSetMainGainEdit,
@@ -22,6 +24,7 @@ import {
     editScopeConfig,
     elementsOf,
     eqLiteralSpans,
+    expressionOf,
     extractControls,
     groupCollapseEdit,
     isIdentifier,
@@ -30,6 +33,9 @@ import {
     numberText,
     parseShoreline,
     quoteText,
+    signedNumericLiteral,
+    splitTrackPrefix,
+    stringLiteral,
     walkAst,
     type CodeStyle,
     type EqField,
@@ -39,7 +45,6 @@ import {
     type SourceEdit,
     type TrackStatement,
 } from '@shoreline/lang';
-import { calledName } from '../../lang/runTable/callAnchor';
 import { EQ_MODULE_TYPE } from '../../shared/dsl/eqPanelTypes';
 import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
 import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
@@ -49,6 +54,11 @@ import {
     voltsToNoteName,
     type SliderUnit,
 } from '../../shared/dsl/sliderUnits';
+import {
+    findModuleCalls,
+    findScopeCalls,
+    isBusExpression,
+} from '../../shared/sessionAst';
 import type {
     ControlCommitResult,
     SemanticControlIntent,
@@ -61,9 +71,13 @@ const DEFAULT_STYLE: CodeStyle = codeStyleFromPrettier(
 
 export interface ComputedControlCommit {
     result: ControlCommitResult;
-    /** Minimal replacement in `source`, present iff `result.applied` is true. */
-    edit?: SourceEdit;
-    /** Resulting buffer text after applying `edit`. */
+    /**
+     * Individual minimal edits applied sequentially to transform `source` into
+     * `nextSource`. Applying each edit separately inside one Yjs transaction
+     * avoids deleting and re-inserting untouched text between multiple fields.
+     */
+    edits?: SourceEdit[];
+    /** Resulting buffer text after applying `edits`. */
     nextSource?: string;
 }
 
@@ -84,38 +98,63 @@ function sliderLiteralText(
     return quoteText(body, quote);
 }
 
-function toFieldLiteral(val: SerializedFieldValue): FieldLiteral {
-    return (quote) => (val.quoted ? quoteText(val.text, quote) : val.text);
+/** Validate that raw unquoted literal text is strictly a numeric/boolean/null literal. */
+function isSafeUnquotedLiteral(text: string): boolean {
+    const trimmed = text.trim();
+    if (!trimmed) {
+        return false;
+    }
+    const node = expressionOf(trimmed);
+    if (!node) {
+        return false;
+    }
+    if (signedNumericLiteral(node) !== null) {
+        return true;
+    }
+    if (booleanLiteral(node) !== null) {
+        return true;
+    }
+    return node.type === 'Literal' && node.value === null;
 }
 
-/** Collect all call nodes for a DSL module (either `$name(...)` or `.name(...)`). */
-function findModuleCalls(
-    source: string,
-    globalName: string,
-): Array<{ call: ShorelineNode; anchor: number }> {
-    const methodName = globalName.startsWith('$')
-        ? globalName.slice(1)
-        : globalName;
-    const parsed = parseShoreline(source, { cache: false });
-    const calls: Array<{ call: ShorelineNode; anchor: number }> = [];
-    walkAst(parsed.program, (node) => {
-        if (node.type !== 'CallExpression' || node.optional) {
-            return;
-        }
-        if (isIdentifier(node.callee) && node.callee.name === globalName) {
-            calls.push({ anchor: node.callee.start, call: node });
-        } else if (
-            node.callee.type === 'MemberExpression' &&
-            !node.callee.computed
-        ) {
-            const called = calledName(node);
-            if (called && called.name === methodName) {
-                calls.push({ anchor: called.start, call: node });
-            }
-        }
-    });
-    calls.sort((a, b) => a.anchor - b.anchor);
-    return calls;
+/** Validate a keyframe rewrite entry text (bare number or `[num, num, ...]`). */
+function isSafeKeyframeEntryText(text: string): boolean {
+    const node = expressionOf(text.trim());
+    if (!node) {
+        return false;
+    }
+    if (signedNumericLiteral(node) !== null) {
+        return true;
+    }
+    if (node.type !== 'ArrayExpression') {
+        return false;
+    }
+    return elementsOf(node).every(
+        (el) =>
+            el !== null &&
+            (signedNumericLiteral(el) !== null ||
+                (el.type === 'Literal' && el.value === null) ||
+                (el.type === 'ArrayExpression' &&
+                    elementsOf(el).every(
+                        (sub) =>
+                            sub !== null && signedNumericLiteral(sub) !== null,
+                    ))),
+    );
+}
+
+function validateSerializedField(val: SerializedFieldValue): boolean {
+    if (val.quoted) {
+        return !/[\r\n]/.test(val.text) && val.text.length <= 64;
+    }
+    if (isSafeUnquotedLiteral(val.text)) {
+        return true;
+    }
+    const node = expressionOf(val.text.trim());
+    return node !== null && stringLiteral(node) !== null;
+}
+
+function toFieldLiteral(val: SerializedFieldValue): FieldLiteral {
+    return (quote) => (val.quoted ? quoteText(val.text, quote) : val.text);
 }
 
 function keyframesListLength(call: ShorelineNode): number | null {
@@ -126,27 +165,7 @@ function keyframesListLength(call: ShorelineNode): number | null {
     return elementsOf(firstArg).length;
 }
 
-/** Collect all `.scope(...)` method name start offsets in source order. */
-function findScopeCallOffsets(source: string): number[] {
-    const parsed = parseShoreline(source, { cache: false });
-    const offsets: number[] = [];
-    walkAst(parsed.program, (node) => {
-        if (
-            node.type === 'CallExpression' &&
-            node.callee.type === 'MemberExpression' &&
-            !node.callee.computed
-        ) {
-            const called = calledName(node);
-            if (called && called.name === 'scope') {
-                offsets.push(called.start);
-            }
-        }
-    });
-    offsets.sort((a, b) => a - b);
-    return offsets;
-}
-
-/** Collect bus identifiers declared in the patch, plus `knownBus` when provided. */
+/** Collect bus identifiers actually backed by `$bus(...)`, plus `knownBus` when provided. */
 function collectBusNames(source: string, knownBus?: string): Set<string> {
     const parsed = parseShoreline(source, { cache: false });
     const buses = new Set<string>();
@@ -154,14 +173,12 @@ function collectBusNames(source: string, knownBus?: string): Set<string> {
         buses.add(knownBus);
     }
     walkAst(parsed.program, (node: ShorelineNode) => {
-        if (isTrackStatement(node)) {
+        if (isTrackStatement(node) && isBusExpression(node.body)) {
             buses.add(node.name.value);
         } else if (
             node.type === 'VariableDeclarator' &&
             isIdentifier(node.id) &&
-            node.init?.type === 'CallExpression' &&
-            isIdentifier(node.init.callee) &&
-            node.init.callee.name === '$bus'
+            isBusExpression(node.init)
         ) {
             buses.add(node.id.name);
         }
@@ -180,36 +197,6 @@ function findTrackByName(
     );
 }
 
-/** Compute a minimal single-span edit from `before` to `after`. */
-function minimalSpanEdit(before: string, after: string): SourceEdit | null {
-    if (before === after) {
-        return null;
-    }
-    let start = 0;
-    const minLen = Math.min(before.length, after.length);
-    while (
-        start < minLen &&
-        before.charCodeAt(start) === after.charCodeAt(start)
-    ) {
-        start++;
-    }
-    let endBefore = before.length;
-    let endAfter = after.length;
-    while (
-        endBefore > start &&
-        endAfter > start &&
-        before.charCodeAt(endBefore - 1) === after.charCodeAt(endAfter - 1)
-    ) {
-        endBefore--;
-        endAfter--;
-    }
-    return {
-        end: endBefore,
-        start,
-        text: after.slice(start, endAfter),
-    };
-}
-
 /**
  * Syntax safety guard: ensures the candidate text never introduces new broken
  * statements or syntax errors compared to `before`.
@@ -226,18 +213,21 @@ function passesSyntaxGuard(before: string, after: string): boolean {
     return true;
 }
 
-function finalizeEdit(
+function finalizeEdits(
     source: string,
     nextSource: string,
+    edits: SourceEdit[],
 ): ComputedControlCommit {
-    const edit = minimalSpanEdit(source, nextSource);
-    if (!edit) {
+    const nonEmpty = edits.filter(
+        (e) => e.start !== e.end || e.text.length > 0,
+    );
+    if (source === nextSource || nonEmpty.length === 0) {
         return { result: { applied: false, reason: 'no-change' } };
     }
     if (!passesSyntaxGuard(source, nextSource)) {
         return { result: { applied: false, reason: 'syntax-guard' } };
     }
-    return { edit, nextSource, result: { applied: true } };
+    return { edits: nonEmpty, nextSource, result: { applied: true } };
 }
 
 /**
@@ -251,6 +241,9 @@ export function computeSemanticControlCommit(
 ): ComputedControlCommit {
     switch (intent.kind) {
         case 'slider': {
+            if (!Number.isFinite(intent.value)) {
+                return { result: { applied: false, reason: 'invalid' } };
+            }
             const targetKey = controlKey({
                 group: intent.group,
                 label: intent.label,
@@ -261,17 +254,21 @@ export function computeSemanticControlCommit(
             if (!slider || 'incomplete' in slider) {
                 return { result: { applied: false, reason: 'missing' } };
             }
+            const clamped = Math.min(
+                slider.max,
+                Math.max(slider.min, intent.value),
+            );
             const current = source.slice(
                 slider.valueRange.start,
                 slider.valueRange.end,
             );
             const text = sliderLiteralText(
                 slider.unit,
-                intent.value,
+                clamped,
                 current[0] ?? "'",
             );
-            const next = applyEdit(source, { ...slider.valueRange, text });
-            return finalizeEdit(source, next);
+            const edit: SourceEdit = { ...slider.valueRange, text };
+            return finalizeEdits(source, applyEdit(source, edit), [edit]);
         }
 
         case 'button': {
@@ -290,11 +287,11 @@ export function computeSemanticControlCommit(
             ) {
                 return { result: { applied: false, reason: 'missing' } };
             }
-            const next = applyEdit(source, {
+            const edit: SourceEdit = {
                 ...button.stateRange,
-                text: String(intent.pressed),
-            });
-            return finalizeEdit(source, next);
+                text: String(Boolean(intent.pressed)),
+            };
+            return finalizeEdits(source, applyEdit(source, edit), [edit]);
         }
 
         case 'groupCollapse': {
@@ -311,17 +308,23 @@ export function computeSemanticControlCommit(
             const edit = groupCollapseEdit(
                 source,
                 group.callStart,
-                intent.collapsed,
+                Boolean(intent.collapsed),
                 style,
             );
             if (!edit) {
                 return { result: { applied: false, reason: 'no-change' } };
             }
-            return finalizeEdit(source, applyEdit(source, edit));
+            return finalizeEdits(source, applyEdit(source, edit), [edit]);
         }
 
         case 'mixer': {
             if (intent.main && intent.action.type === 'gain') {
+                if (
+                    intent.action.value === null ||
+                    !Number.isFinite(intent.action.value)
+                ) {
+                    return { result: { applied: false, reason: 'invalid' } };
+                }
                 const edit = computeSetMainGainEdit(
                     source,
                     intent.action.value,
@@ -329,7 +332,7 @@ export function computeSemanticControlCommit(
                 if (!edit) {
                     return { result: { applied: false, reason: 'missing' } };
                 }
-                return finalizeEdit(source, applyEdit(source, edit));
+                return finalizeEdits(source, applyEdit(source, edit), [edit]);
             }
             const track = findTrackByName(source, intent.trackKey);
             if (!track) {
@@ -338,48 +341,80 @@ export function computeSemanticControlCommit(
             const anchor = track.label.start;
             let edit: SourceEdit | null = null;
             switch (intent.action.type) {
-                case 'state':
+                case 'state': {
+                    // Merge only the toggled flag against current label prefix so
+                    // concurrent mute + solo toggles compose cleanly.
+                    const [, currentState] = splitTrackPrefix(track.label.raw);
+                    const nextState = {
+                        ...currentState,
+                        [intent.action.prop]: Boolean(intent.action.value),
+                    };
                     edit = computeTrackStateEdit(
                         source,
                         anchor,
                         intent.trackKey,
-                        intent.action.state,
+                        nextState,
                     );
                     break;
-                case 'gain':
+                }
+                case 'gain': {
+                    if (
+                        intent.action.value !== null &&
+                        !Number.isFinite(intent.action.value)
+                    ) {
+                        return {
+                            result: { applied: false, reason: 'invalid' },
+                        };
+                    }
                     edit = computeTrackOptionEdit(
                         source,
                         anchor,
                         intent.trackKey,
                         'gain',
                         intent.action.value,
-                        false,
+                        intent.action.fromTrack === true,
                         style,
                     );
                     break;
-                case 'pan':
+                }
+                case 'pan': {
+                    if (
+                        intent.action.value !== null &&
+                        !Number.isFinite(intent.action.value)
+                    ) {
+                        return {
+                            result: { applied: false, reason: 'invalid' },
+                        };
+                    }
                     edit = computeTrackOptionEdit(
                         source,
                         anchor,
                         intent.trackKey,
                         'pan',
                         intent.action.value,
-                        false,
+                        intent.action.fromTrack === true,
                         style,
                     );
                     break;
-                case 'send':
+                }
+                case 'send': {
+                    if (!Number.isFinite(intent.action.value)) {
+                        return {
+                            result: { applied: false, reason: 'invalid' },
+                        };
+                    }
                     edit = computeTrackSendEdit(
                         source,
                         anchor,
                         intent.trackKey,
                         intent.action.target,
                         intent.action.value,
-                        false,
+                        intent.action.fromTrack === true,
                         collectBusNames(source, intent.action.target),
                         style,
                     );
                     break;
+                }
                 case 'removeSend':
                     edit = computeTrackSendEdit(
                         source,
@@ -387,7 +422,7 @@ export function computeSemanticControlCommit(
                         intent.trackKey,
                         intent.action.target,
                         null,
-                        false,
+                        intent.action.fromTrack === true,
                         collectBusNames(source, intent.action.target),
                         style,
                     );
@@ -396,11 +431,38 @@ export function computeSemanticControlCommit(
             if (!edit) {
                 return { result: { applied: false, reason: 'no-change' } };
             }
-            return finalizeEdit(source, applyEdit(source, edit));
+            return finalizeEdits(source, applyEdit(source, edit), [edit]);
         }
 
         case 'eq': {
             let current = source;
+            const edits: SourceEdit[] = [];
+
+            if (intent.laneOp) {
+                const found = findModuleCalls(current, EQ_MODULE_TYPE)[
+                    intent.callIndex
+                ];
+                if (!found) {
+                    return { result: { applied: false, reason: 'missing' } };
+                }
+                const res = computeEqLaneEdit(
+                    current,
+                    found.anchor,
+                    intent.laneOp.listCount,
+                    intent.laneOp.op,
+                    style,
+                );
+                if (!res.ok) {
+                    return { result: { applied: false, reason: 'stale' } };
+                }
+                if (res.edit) {
+                    edits.push(res.edit);
+                    current = applyEdit(current, res.edit);
+                }
+                return finalizeEdits(source, current, edits);
+            }
+
+            let target = { ...intent.target };
             for (const op of intent.ops) {
                 const found = findModuleCalls(current, EQ_MODULE_TYPE)[
                     intent.callIndex
@@ -410,13 +472,18 @@ export function computeSemanticControlCommit(
                 }
                 const { anchor } = found;
                 if (op.kind === 'set') {
+                    if (!validateSerializedField(op.value)) {
+                        return {
+                            result: { applied: false, reason: 'invalid' },
+                        };
+                    }
                     const key = `${op.index}:${op.field}`;
                     const spans = eqLiteralSpans(current, anchor, [
                         {
                             field: op.field,
                             index: op.index,
                             key,
-                            target: intent.target,
+                            target,
                         },
                     ]);
                     const span = spans.get(key);
@@ -424,18 +491,24 @@ export function computeSemanticControlCommit(
                         const existing = current.slice(span.start, span.end);
                         const opening = existing[0];
                         const q =
-                            opening === '"' || opening === '`'
+                            opening === "'" ||
+                            opening === '"' ||
+                            opening === '`'
                                 ? opening
                                 : style.quote;
                         const text = op.value.quoted
                             ? quoteText(op.value.text, q)
                             : op.value.text;
-                        current = applyEdit(current, { ...span, text });
+                        if (text !== existing) {
+                            const edit: SourceEdit = { ...span, text };
+                            edits.push(edit);
+                            current = applyEdit(current, edit);
+                        }
                     } else {
                         const res = computeEqSourceEdit(
                             current,
                             anchor,
-                            intent.target,
+                            target,
                             {
                                 field: op.field,
                                 index: op.index,
@@ -450,6 +523,7 @@ export function computeSemanticControlCommit(
                             };
                         }
                         if (res.edit) {
+                            edits.push(res.edit);
                             current = applyEdit(current, res.edit);
                         }
                     }
@@ -457,13 +531,21 @@ export function computeSemanticControlCommit(
                     const fields: Partial<Record<EqField, FieldLiteral>> = {};
                     for (const [k, v] of Object.entries(op.fields)) {
                         if (v) {
+                            if (!validateSerializedField(v)) {
+                                return {
+                                    result: {
+                                        applied: false,
+                                        reason: 'invalid',
+                                    },
+                                };
+                            }
                             fields[k as EqField] = toFieldLiteral(v);
                         }
                     }
                     const res = computeEqSourceEdit(
                         current,
                         anchor,
-                        intent.target,
+                        target,
                         { fields, kind: 'add' },
                         style,
                     );
@@ -471,13 +553,15 @@ export function computeSemanticControlCommit(
                         return { result: { applied: false, reason: 'stale' } };
                     }
                     if (res.edit) {
+                        edits.push(res.edit);
                         current = applyEdit(current, res.edit);
+                        target = { ...target, count: target.count + 1 };
                     }
                 } else if (op.kind === 'remove') {
                     const res = computeEqSourceEdit(
                         current,
                         anchor,
-                        intent.target,
+                        target,
                         { index: op.index, kind: 'remove' },
                         style,
                     );
@@ -485,15 +569,23 @@ export function computeSemanticControlCommit(
                         return { result: { applied: false, reason: 'stale' } };
                     }
                     if (res.edit) {
+                        edits.push(res.edit);
                         current = applyEdit(current, res.edit);
+                        target = {
+                            ...target,
+                            count: Math.max(0, target.count - 1),
+                        };
                     }
                 }
             }
-            return finalizeEdit(source, current);
+            return finalizeEdits(source, current, edits);
         }
 
         case 'keyframes': {
             let current = source;
+            let expectedCount = intent.expectedCount;
+            const edits: SourceEdit[] = [];
+
             for (const item of intent.ops) {
                 const found = findModuleCalls(current, KEYFRAMES_MODULE_TYPE)[
                     intent.callIndex
@@ -502,11 +594,16 @@ export function computeSemanticControlCommit(
                     return { result: { applied: false, reason: 'missing' } };
                 }
                 const { anchor, call } = found;
-                const count = keyframesListLength(call);
-                if (count === null) {
+                const actualCount = keyframesListLength(call);
+                if (actualCount === null || actualCount !== expectedCount) {
                     return { result: { applied: false, reason: 'stale' } };
                 }
                 if (item.kind === 'setLiteral') {
+                    if (!isSafeUnquotedLiteral(item.text)) {
+                        return {
+                            result: { applied: false, reason: 'invalid' },
+                        };
+                    }
                     const literal: KeyframeLiteral =
                         item.field === 'value'
                             ? {
@@ -519,41 +616,38 @@ export function computeSemanticControlCommit(
                                   part: 0,
                                   parts: 1,
                               }
-                            : item.field === 'position'
-                              ? {
-                                    key: 'k',
-                                    op: {
-                                        index: item.index,
-                                        kind: 'position',
-                                        position: item.text,
-                                    },
-                                    part: 0,
-                                    parts: 1,
-                                }
-                              : {
-                                    key: 'k',
-                                    op: {
-                                        index: item.index,
-                                        kind: 'curve',
-                                        numbers: [item.text],
-                                    },
-                                    part: item.part ?? 0,
-                                    parts: item.parts ?? 1,
-                                };
-                    const spans = keyframeLiteralSpans(current, anchor, count, [
-                        literal,
-                    ]);
+                            : {
+                                  key: 'k',
+                                  op: {
+                                      index: item.index,
+                                      kind: 'position',
+                                      position: item.text,
+                                  },
+                                  part: 0,
+                                  parts: 1,
+                              };
+                    const spans = keyframeLiteralSpans(
+                        current,
+                        anchor,
+                        expectedCount,
+                        [literal],
+                    );
                     const span = spans.get('k');
                     if (span) {
-                        current = applyEdit(current, {
-                            ...span,
-                            text: item.text,
-                        });
+                        const existing = current.slice(span.start, span.end);
+                        if (existing !== item.text) {
+                            const edit: SourceEdit = {
+                                ...span,
+                                text: item.text,
+                            };
+                            edits.push(edit);
+                            current = applyEdit(current, edit);
+                        }
                     } else if (item.field === 'position') {
                         const res = computeKeyframesSourceEdit(
                             current,
                             anchor,
-                            count,
+                            expectedCount,
                             {
                                 index: item.index,
                                 kind: 'position',
@@ -567,39 +661,97 @@ export function computeSemanticControlCommit(
                             };
                         }
                         if (res.edit) {
+                            edits.push(res.edit);
                             current = applyEdit(current, res.edit);
                         }
                     }
                 } else {
+                    const op = item.op;
+                    if (
+                        op.kind === 'add' &&
+                        (!isSafeUnquotedLiteral(op.value) ||
+                            (op.position !== null &&
+                                !isSafeUnquotedLiteral(op.position)))
+                    ) {
+                        return {
+                            result: { applied: false, reason: 'invalid' },
+                        };
+                    }
+                    if (
+                        op.kind === 'curve' &&
+                        op.numbers !== null &&
+                        !op.numbers.every(isSafeUnquotedLiteral)
+                    ) {
+                        return {
+                            result: { applied: false, reason: 'invalid' },
+                        };
+                    }
+                    if (op.kind === 'rewrite') {
+                        for (const entry of op.entries) {
+                            if (entry.keep !== undefined) {
+                                if (
+                                    entry.keep < 0 ||
+                                    entry.keep >= expectedCount ||
+                                    !isSafeUnquotedLiteral(entry.position)
+                                ) {
+                                    return {
+                                        result: {
+                                            applied: false,
+                                            reason: 'stale',
+                                        },
+                                    };
+                                }
+                            } else if (!isSafeKeyframeEntryText(entry.text)) {
+                                return {
+                                    result: {
+                                        applied: false,
+                                        reason: 'invalid',
+                                    },
+                                };
+                            }
+                        }
+                    }
                     const res = computeKeyframesSourceEdit(
                         current,
                         anchor,
-                        count,
-                        item.op,
+                        expectedCount,
+                        op,
                         style,
                     );
                     if (!res.ok) {
                         return { result: { applied: false, reason: 'stale' } };
                     }
                     if (res.edit) {
+                        edits.push(res.edit);
                         current = applyEdit(current, res.edit);
+                        if (op.kind === 'add') {
+                            expectedCount++;
+                        } else if (op.kind === 'remove') {
+                            expectedCount = Math.max(0, expectedCount - 1);
+                        } else if (op.kind === 'rewrite') {
+                            expectedCount = op.entries.length;
+                        }
                     }
                 }
             }
-            return finalizeEdit(source, current);
+            return finalizeEdits(source, current, edits);
         }
 
         case 'scope': {
-            const anchors = findScopeCallOffsets(source);
-            const anchor = anchors[intent.scopeIndex];
-            if (anchor === undefined) {
+            const found = findScopeCalls(source)[intent.scopeIndex];
+            if (!found) {
                 return { result: { applied: false, reason: 'missing' } };
             }
-            const edit = editScopeConfig(source, anchor, intent.patch, style);
+            const edit = editScopeConfig(
+                source,
+                found.anchor,
+                intent.patch,
+                style,
+            );
             if (!edit) {
                 return { result: { applied: false, reason: 'no-change' } };
             }
-            return finalizeEdit(source, applyEdit(source, edit));
+            return finalizeEdits(source, applyEdit(source, edit), [edit]);
         }
     }
 }

@@ -5,10 +5,10 @@ import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { ModelAnchors } from '../app/modelAnchors';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
+    activeSessionBufferPath,
     commitSessionControl,
-    isInMultiplayerSession,
     markLocalControlsDiverged,
-    toSessionBufferPath,
+    modelUriToSessionBufferPath,
 } from '../session/sessionBridge';
 import type { MixerStore } from './mixerStore';
 
@@ -55,6 +55,8 @@ export class MixerSourceEdits {
     /** The buffer the tracks were built from. It stays through a stop,
      *  while the mixer still shows those tracks. */
     private tracksSourceId: string | null = null;
+    /** The buffer path the tracks were built from, for multiplayer commits. */
+    private tracksBufferPath: string | null = null;
     /** The buffer the editor shows: edits reach the source only while it
      *  is the one the tracks came from. */
     private visibleBufferId: string | undefined = undefined;
@@ -79,10 +81,15 @@ export class MixerSourceEdits {
     }
 
     /** Take over an applied patch's label anchors and source buffer. */
-    setSource(anchors: ModelAnchors | null, sourceId: string | null): void {
+    setSource(
+        anchors: ModelAnchors | null,
+        sourceId: string | null,
+        bufferPath?: string | null,
+    ): void {
         this.anchors?.clear();
         this.anchors = anchors;
         this.tracksSourceId = sourceId;
+        this.tracksBufferPath = bufferPath ?? null;
     }
 
     /**
@@ -119,11 +126,14 @@ export class MixerSourceEdits {
         key: string,
         makeEdit: MakeTrackEdit,
         semanticAction?: MixerControlAction,
+        liveAudioChanged = true,
     ): boolean {
-        if (isInMultiplayerSession()) {
-            markLocalControlsDiverged();
-            const bufferPath = this.sessionBufferPath();
-            if (bufferPath && semanticAction) {
+        const bufferPath = this.sessionBufferPath();
+        if (bufferPath) {
+            if (liveAudioChanged) {
+                markLocalControlsDiverged();
+            }
+            if (semanticAction) {
                 void commitSessionControl({
                     action: semanticAction,
                     bufferPath,
@@ -147,9 +157,16 @@ export class MixerSourceEdits {
 
     /** A step of a drag on track `key`'s `control`, written on the next
      *  frame. */
-    drag(key: string, control: string, edit: ControlEdit): void {
-        if (isInMultiplayerSession()) {
-            markLocalControlsDiverged();
+    drag(
+        key: string,
+        control: string,
+        edit: ControlEdit,
+        liveAudioChanged = true,
+    ): void {
+        if (this.sessionBufferPath()) {
+            if (liveAudioChanged) {
+                markLocalControlsDiverged();
+            }
             return;
         }
         const drag = this.dragOf(key, control);
@@ -164,6 +181,13 @@ export class MixerSourceEdits {
 
     /** Write any drag edits waiting for the next frame into the source now. */
     flush(): void {
+        if (this.sessionBufferPath()) {
+            for (const drag of this.drags.values()) {
+                cancelFrame(drag, 'frame');
+                drag.pending = null;
+            }
+            return;
+        }
         for (const drag of this.drags.values()) {
             if (drag.pending) {
                 cancelFrame(drag, 'frame');
@@ -173,11 +197,18 @@ export class MixerSourceEdits {
     }
 
     /** Write a control's final value and end its drag, if it is in one. */
-    release(key: string, control: string, edit: ControlEdit): void {
-        if (isInMultiplayerSession()) {
-            markLocalControlsDiverged();
-            const bufferPath = this.sessionBufferPath();
-            if (bufferPath && edit.semanticAction) {
+    release(
+        key: string,
+        control: string,
+        edit: ControlEdit,
+        liveAudioChanged = true,
+    ): void {
+        const bufferPath = this.sessionBufferPath();
+        if (bufferPath) {
+            if (liveAudioChanged) {
+                markLocalControlsDiverged();
+            }
+            if (edit.semanticAction) {
                 void commitSessionControl({
                     action: edit.semanticAction,
                     bufferPath,
@@ -197,8 +228,22 @@ export class MixerSourceEdits {
     }
 
     private sessionBufferPath(): string | null {
-        const uri = this.editor?.getModel()?.uri;
-        return toSessionBufferPath(uri?.fsPath ?? uri?.path);
+        if (this.tracksBufferPath) {
+            return activeSessionBufferPath(this.tracksBufferPath);
+        }
+        if (
+            this.tracksSourceId !== null &&
+            this.visibleBufferId === this.tracksSourceId
+        ) {
+            const fromVisible = activeSessionBufferPath(this.visibleBufferId);
+            if (fromVisible) {
+                return fromVisible;
+            }
+            return activeSessionBufferPath(
+                modelUriToSessionBufferPath(this.editor?.getModel()?.uri),
+            );
+        }
+        return null;
     }
 
     private dragOf(key: string, control: string): ControlDrag {

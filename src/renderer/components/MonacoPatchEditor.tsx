@@ -129,6 +129,7 @@ export function MonacoPatchEditor({
         monaco,
         onModelSynced: noteModelSynced,
         onRemoteBufferContent,
+        openFiles,
     });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);

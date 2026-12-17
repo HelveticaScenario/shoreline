@@ -72,7 +72,11 @@ export type BufferAction =
     /** Close every file buffer with unsaved changes, dropping the changes. */
     | { type: 'discardUnsavedFiles' }
     /** Close every workspace file buffer (e.g. entering/leaving a remote session). */
-    | { type: 'closeAllFiles' };
+    | { type: 'closeAllFiles' }
+    /** Carry open buffers along when a remote peer renames a file or folder. */
+    | { type: 'remotePathRenamed'; oldPath: string; newPath: string }
+    /** Close open buffers when a remote peer deletes a file or folder. */
+    | { type: 'remotePathDeleted'; filePath: string };
 
 export const initialBufferState = (buffers: EditorBuffer[]): BufferState => ({
     activeBufferId: buffers.length > 0 ? getBufferId(buffers[0]) : undefined,
@@ -259,5 +263,45 @@ export const bufferReducer = (
             return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
         case 'closeAllFiles':
             return withoutBuffers(state, (b) => b.kind === 'file');
+        case 'remotePathRenamed': {
+            const prefix = `${action.oldPath}/`;
+            const remap = (p: string): string =>
+                p === action.oldPath
+                    ? action.newPath
+                    : p.startsWith(prefix)
+                      ? `${action.newPath}${p.slice(action.oldPath.length)}`
+                      : p;
+            let changed = false;
+            const nextBuffers = buffers.map((b) => {
+                if (b.kind !== 'file') {
+                    return b;
+                }
+                const nextPath = remap(b.filePath);
+                if (nextPath === b.filePath) {
+                    return b;
+                }
+                changed = true;
+                return { ...b, filePath: nextPath };
+            });
+            if (!changed) {
+                return state;
+            }
+            return {
+                activeBufferId: activeBufferId
+                    ? remap(activeBufferId)
+                    : activeBufferId,
+                buffers: nextBuffers,
+            };
+        }
+        case 'remotePathDeleted': {
+            const prefix = `${action.filePath}/`;
+            return withoutBuffers(
+                state,
+                (b) =>
+                    b.kind === 'file' &&
+                    (b.filePath === action.filePath ||
+                        b.filePath.startsWith(prefix)),
+            );
+        }
     }
 };

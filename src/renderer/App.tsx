@@ -53,6 +53,7 @@ import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
+import { fromSessionBufferPath } from './session/sessionBridge';
 import { useSession } from './session/useSession';
 import { useTheme } from './themes/ThemeContext';
 import type { EditorBuffer } from './types/editor';
@@ -153,19 +154,44 @@ function App() {
     const { isClockRunning, patchUi } = patch;
     const session = useSession({
         buffers,
-        onGuestSessionTransition: () => {
+        onError: errors.show,
+        onGuestSessionEnter: () => {
             files.closeAllFiles();
+        },
+        onGuestSessionLeave: () => {
+            files.closeAllFiles();
+            void patch.stopLocal();
         },
         onRemoteFileSaved: (absPath, content) => {
             files.markRemoteFileSaved(absPath, content);
         },
+        onRemotePathDeleted: (absPath) => {
+            files.applyRemotePathDeleted(absPath);
+        },
+        onRemotePathRenamed: (oldAbsPath, newAbsPath) => {
+            files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
+        },
         onRemotePlayback: (command) => {
             if (command.kind === 'run' && !activeBufferId) {
-                void fileActions.open(command.bufferPath);
+                const absPath = fromSessionBufferPath(command.bufferPath);
+                if (absPath) {
+                    void files.openAbsoluteFile(absPath).catch(() => {
+                        void fileActions.open(command.bufferPath);
+                    });
+                } else {
+                    void fileActions.open(command.bufferPath);
+                }
             }
             patch.applySessionPlayback(command);
         },
+        workspaceRoot: workspace.root,
     });
+    const joinSession = async (options: Parameters<typeof session.join>[0]) => {
+        if (!(await fileActions.settleDirtyFiles())) {
+            return null;
+        }
+        return session.join(options);
+    };
     useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
@@ -301,9 +327,14 @@ function App() {
                     diverged={session.diverged}
                     hasWorkspace={workspace.root !== null}
                     onHost={session.host}
-                    onJoin={session.join}
+                    onJoin={joinSession}
                     onLeave={session.leave}
-                    onSyncUpdate={() => void patch.submit()}
+                    onSyncUpdate={() =>
+                        void patch.submit(
+                            undefined,
+                            patch.runningBufferId ?? activeBufferId,
+                        )
+                    }
                 />
                 <AudioControls
                     isRunning={isClockRunning}

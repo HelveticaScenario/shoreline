@@ -1,8 +1,9 @@
 //! Networked session clock for synced multiplayer playback.
 //!
 //! Maps wall-clock time (`UNIX_EPOCH` ms, offset-adjusted per peer by the
-//! session layer) onto a shared linear bar timeline. All operations on
-//! [`SessionClockState`] are allocation-free and audio-thread safe.
+//! session layer) onto a shared linear bar timeline with monotonic sample-clock
+//! smoothing so OS audio callback jitter never steps phase backwards.
+//! All operations on [`SessionClockState`] are allocation-free and audio-thread safe.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,13 +27,18 @@ pub struct SessionClockConfig {
 }
 
 impl SessionClockConfig {
-    fn is_valid(&self) -> bool {
-        self.origin_ms.is_finite()
+    pub(crate) fn is_valid(&self) -> bool {
+        if !(self.origin_ms.is_finite()
             && self.origin_bar.is_finite()
             && self.tempo.is_finite()
-            && self.tempo > 0.0
-            && self.numerator >= 1
-            && self.denominator >= 1
+            && (1.0..=999.0).contains(&self.tempo)
+            && (1..=64).contains(&self.numerator)
+            && (1..=64).contains(&self.denominator))
+        {
+            return false;
+        }
+        let bars_per_ms = (self.tempo / 60_000.0) / self.quarters_per_bar();
+        bars_per_ms.is_finite() && bars_per_ms > 0.0
     }
 
     /// Length of one bar in quarter notes.
@@ -63,10 +69,19 @@ struct SessionBufferSnapshot {
     tempo: f64,
 }
 
+/// Maximum fractional rate slew applied per callback to track wall-clock drift
+/// without stepping backwards across callbacks.
+const MAX_PLL_SLEW: f64 = 0.02;
+/// Drift threshold (in bars) above which the PLL snaps to wall-clock time
+/// (e.g. after a transport re-anchor, tempo jump, or OS sleep/wake).
+const SNAP_THRESHOLD_BARS: f64 = 0.25;
+
 /// Audio-thread state for the networked session clock.
 pub(crate) struct SessionClockState {
     config: Option<SessionClockConfig>,
     buffer: Option<SessionBufferSnapshot>,
+    /// Monotonic bar position at the end of the previous callback.
+    last_end_bar: Option<f64>,
     pending_start_bar: Option<f64>,
 }
 
@@ -82,6 +97,7 @@ impl SessionClockState {
         Self {
             config: None,
             buffer: None,
+            last_end_bar: None,
             pending_start_bar: None,
         }
     }
@@ -94,31 +110,66 @@ impl SessionClockState {
     /// Install or clear the session clock configuration. Invalid configs clear
     /// the clock instead of poisoning phase math with NaN.
     pub(crate) fn install(&mut self, config: Option<SessionClockConfig>) {
+        self.buffer = None;
         match config.filter(SessionClockConfig::is_valid) {
             Some(valid) => {
+                // Keep `last_end_bar` across minor offset refinements so phase
+                // slews smoothly; reset if the clock was previously off.
+                if self.config.is_none() {
+                    self.last_end_bar = None;
+                }
                 self.config = Some(valid);
             }
             None => {
                 self.config = None;
-                self.buffer = None;
+                self.last_end_bar = None;
                 self.pending_start_bar = None;
             }
         }
     }
 
     /// Capture the session bar anchor once at the start of an audio callback.
-    pub(crate) fn capture_buffer_state(&mut self, sample_rate: f32) {
+    pub(crate) fn capture_buffer_state(&mut self, sample_rate: f32, num_frames: usize) {
         if self.config.is_some() {
-            self.capture_buffer_state_at(now_unix_ms(), sample_rate);
+            self.capture_buffer_state_at(now_unix_ms(), sample_rate, num_frames);
         } else {
             self.buffer = None;
         }
     }
 
-    pub(crate) fn capture_buffer_state_at(&mut self, now_ms: f64, sample_rate: f32) {
-        self.buffer = self.config.map(|cfg| SessionBufferSnapshot {
-            start_bar: cfg.bar_at_ms(now_ms),
-            bars_per_sample: cfg.bars_per_sample(sample_rate),
+    pub(crate) fn capture_buffer_state_at(
+        &mut self,
+        now_ms: f64,
+        sample_rate: f32,
+        num_frames: usize,
+    ) {
+        let Some(cfg) = self.config else {
+            self.buffer = None;
+            return;
+        };
+        let wall_bar = cfg.bar_at_ms(now_ms);
+        let nominal_bps = cfg.bars_per_sample(sample_rate);
+        if !(wall_bar.is_finite() && nominal_bps.is_finite() && nominal_bps > 0.0) {
+            self.buffer = None;
+            return;
+        }
+
+        let (start_bar, bars_per_sample) = match self.last_end_bar {
+            Some(prev_end) if (wall_bar - prev_end).abs() <= SNAP_THRESHOLD_BARS => {
+                // Keep bar strictly continuous from `prev_end` and gently slew
+                // rate toward `wall_bar` so callback wakeup jitter never steps
+                // backwards across bar/beat/PPQ boundaries.
+                let err = wall_bar - prev_end;
+                let slew = (err * 0.25).clamp(-MAX_PLL_SLEW, MAX_PLL_SLEW);
+                (prev_end, nominal_bps * (1.0 + slew))
+            }
+            _ => (wall_bar, nominal_bps),
+        };
+
+        self.last_end_bar = Some(start_bar + num_frames as f64 * bars_per_sample);
+        self.buffer = Some(SessionBufferSnapshot {
+            start_bar,
+            bars_per_sample,
             tempo: cfg.tempo,
         });
     }
@@ -135,12 +186,38 @@ impl SessionClockState {
     pub(crate) fn phase_at_frame(&self, cb_frame: usize) -> Option<(f64, f64)> {
         let buf = self.buffer?;
         let bar = buf.start_bar + cb_frame as f64 * buf.bars_per_sample;
-        Some((bar.rem_euclid(1.0), buf.tempo))
+        let raw = bar.rem_euclid(1.0);
+        // IEEE-754: `(-1e-17_f64).rem_euclid(1.0)` rounds up to `1.0`.
+        let phase = if raw >= 1.0 || !raw.is_finite() {
+            0.0
+        } else {
+            raw
+        };
+        Some((phase, buf.tempo))
+    }
+
+    /// Estimated samples after `cb_frame` until the timeline reaches `target_bar`.
+    pub(crate) fn slots_until_bar(&self, target_bar: f64, cb_frame: usize) -> Option<usize> {
+        if !target_bar.is_finite() {
+            return None;
+        }
+        let buf = self.buffer?;
+        let now_bar = buf.start_bar + cb_frame as f64 * buf.bars_per_sample;
+        if now_bar >= target_bar {
+            return Some(0);
+        }
+        let samples = ((target_bar - now_bar) / buf.bars_per_sample).ceil();
+        if !samples.is_finite() || samples <= 0.0 {
+            return Some(0);
+        }
+        Some(samples.min(usize::MAX as f64) as usize)
     }
 
     #[inline]
     pub(crate) fn request_start_at_bar(&mut self, target_bar: f64) {
-        self.pending_start_bar = Some(target_bar);
+        if target_bar.is_finite() {
+            self.pending_start_bar = Some(target_bar);
+        }
     }
 
     #[inline]
@@ -148,17 +225,16 @@ impl SessionClockState {
         self.pending_start_bar = None;
     }
 
-    /// Release a pending quantized start once this buffer reaches `target_bar`.
-    pub(crate) fn check_pending_start_release(&mut self, num_frames: usize) -> bool {
+    /// Release a pending quantized start once this buffer's start has reached
+    /// `target_bar`, so frame 0 begins at phase >= 0.0 without wrapping bar 0.
+    pub(crate) fn check_pending_start_release(&mut self) -> bool {
         let Some(target) = self.pending_start_bar else {
             return false;
         };
         let Some(buf) = self.buffer else {
-            self.pending_start_bar = None;
-            return true;
+            return false;
         };
-        let end_bar = buf.start_bar + num_frames as f64 * buf.bars_per_sample;
-        if end_bar >= target {
+        if buf.start_bar >= target {
             self.pending_start_bar = None;
             true
         } else {
@@ -168,9 +244,13 @@ impl SessionClockState {
 
     /// Publish session clock state into the lock-free transport meter.
     pub(crate) fn write_meter(&self, meter: &TransportMeter) {
-        let active = self.config.is_some();
-        let bar = self.buffer.map(|b| b.start_bar).unwrap_or(0.0);
-        meter.write_session_clock(active, bar, self.pending_start_bar.is_some());
+        let Some(cfg) = self.config else {
+            meter.write_session_clock(false, 0.0, false);
+            return;
+        };
+        let bar = self.buffer.map(|b| b.start_bar).unwrap_or(cfg.origin_bar);
+        meter.write_session_clock(true, bar, self.pending_start_bar.is_some());
+        meter.write_tempo(cfg.tempo, cfg.numerator, cfg.denominator);
     }
 }
 
@@ -193,7 +273,7 @@ mod tests {
         let mut clock = SessionClockState::new();
         clock.install(Some(cfg_120_4_4(10_000.0, 4.0)));
         // At 120 BPM 4/4, 1 bar = 2000 ms. 1500 ms later = bar 4.75.
-        clock.capture_buffer_state_at(11_500.0, 48_000.0);
+        clock.capture_buffer_state_at(11_500.0, 48_000.0, 256);
         let bar0 = clock.bar_at_frame(0).unwrap();
         assert!((bar0 - 4.75).abs() < 1e-9);
         // 48_000 samples = 1 second = 0.5 bars → bar 5.25 (phase 0.25).
@@ -213,36 +293,98 @@ mod tests {
             numerator: 3,
             denominator: 4,
         }));
-        clock.capture_buffer_state_at(1_500.0, 48_000.0);
+        clock.capture_buffer_state_at(1_500.0, 48_000.0, 256);
         assert!((clock.bar_at_frame(0).unwrap() - 1.0).abs() < 1e-9);
     }
 
     #[test]
-    fn pending_start_releases_on_target_bar() {
+    fn pending_start_waits_until_buffer_start_reaches_target_bar() {
         let mut clock = SessionClockState::new();
         clock.install(Some(cfg_120_4_4(0.0, 0.0)));
         clock.request_start_at_bar(2.0);
-        // 1.99 bars — 256 samples at 48kHz is ~0.00267 bars, still before 2.0.
-        clock.capture_buffer_state_at(3_980.0, 48_000.0);
-        assert!(!clock.check_pending_start_release(256));
-        // 1.999 bars — 256 samples crosses 2.0.
-        clock.capture_buffer_state_at(3_998.0, 48_000.0);
-        assert!(clock.check_pending_start_release(256));
+        // Buffer starts at 1.999 bars (before 2.0) — must NOT release early and wrap bar 0.
+        clock.capture_buffer_state_at(3_998.0, 48_000.0, 256);
+        assert!(!clock.check_pending_start_release());
+        // Next buffer starts at >= 2.0 bars — releases cleanly at phase >= 0.0.
+        clock.capture_buffer_state_at(4_003.333, 48_000.0, 256);
+        assert!(clock.check_pending_start_release());
+        assert!(clock.phase_at_frame(0).unwrap().0 < 0.05);
         // Cleared after release.
-        assert!(!clock.check_pending_start_release(256));
+        assert!(!clock.check_pending_start_release());
     }
 
     #[test]
-    fn invalid_config_disables_clock() {
+    fn callback_jitter_never_steps_bar_backwards() {
         let mut clock = SessionClockState::new();
-        clock.install(Some(SessionClockConfig {
-            origin_ms: 0.0,
-            origin_bar: 0.0,
-            tempo: 0.0,
-            numerator: 4,
-            denominator: 4,
-        }));
-        assert!(!clock.is_active());
-        assert!(clock.bar_at_frame(0).is_none());
+        clock.install(Some(cfg_120_4_4(0.0, 0.0)));
+        // Callback 1: at 2000 ms (bar 1.0), 256 frames (~5.333 ms).
+        clock.capture_buffer_state_at(2_000.0, 48_000.0, 256);
+        let end_1 = clock.bar_at_frame(256).unwrap();
+        // Callback 2 wakes 2 ms early (wall time 2003 ms < 2005.333 ms).
+        clock.capture_buffer_state_at(2_003.0, 48_000.0, 256);
+        let start_2 = clock.bar_at_frame(0).unwrap();
+        assert!(
+            start_2 >= end_1 - 1e-12,
+            "bar stepped backwards: {start_2} < {end_1}"
+        );
+    }
+
+    #[test]
+    fn tiny_negative_bar_wraps_phase_strictly_below_one() {
+        let mut clock = SessionClockState::new();
+        clock.install(Some(cfg_120_4_4(0.0, -1e-17)));
+        clock.capture_buffer_state_at(0.0, 48_000.0, 64);
+        let (phase, _) = clock.phase_at_frame(0).unwrap();
+        assert!((0.0..1.0).contains(&phase), "phase out of [0, 1): {phase}");
+    }
+
+    #[test]
+    fn invalid_and_extreme_configs_disable_clock() {
+        let mut clock = SessionClockState::new();
+        for bad in [
+            SessionClockConfig {
+                origin_ms: 0.0,
+                origin_bar: 0.0,
+                tempo: 0.0,
+                numerator: 4,
+                denominator: 4,
+            },
+            SessionClockConfig {
+                origin_ms: 0.0,
+                origin_bar: 0.0,
+                tempo: 1e308,
+                numerator: 4,
+                denominator: 4,
+            },
+            SessionClockConfig {
+                origin_ms: f64::NAN,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+            },
+            SessionClockConfig {
+                origin_ms: 0.0,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 0,
+                denominator: 4,
+            },
+        ] {
+            clock.install(Some(bad));
+            assert!(!clock.is_active());
+            assert!(clock.bar_at_frame(0).is_none());
+        }
+    }
+
+    #[test]
+    fn slots_until_bar_estimates_samples_and_handles_non_finite() {
+        let mut clock = SessionClockState::new();
+        clock.install(Some(cfg_120_4_4(0.0, 0.0)));
+        clock.capture_buffer_state_at(1_000.0, 48_000.0, 256); // bar 0.5
+        // 0.5 bars left at 120 BPM 4/4 = 1 second = 48_000 samples.
+        assert_eq!(clock.slots_until_bar(1.0, 0), Some(48_000));
+        assert_eq!(clock.slots_until_bar(0.25, 0), Some(0));
+        assert_eq!(clock.slots_until_bar(f64::NAN, 0), None);
     }
 }

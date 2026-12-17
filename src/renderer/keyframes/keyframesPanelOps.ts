@@ -30,6 +30,7 @@ import {
     viewLane,
     wraps,
 } from './keyframesModel';
+import { markLocalControlsDiverged } from '../session/sessionBridge';
 import { keyframesWriter } from './keyframesCodeWriter';
 import type {
     KeyframeMove,
@@ -126,6 +127,7 @@ function structural(
         (bufferPath, callIndex) => ({
             bufferPath,
             callIndex,
+            expectedCount: length,
             kind: 'keyframes',
             ops: [{ kind: 'structural', op }],
         }),
@@ -276,7 +278,20 @@ export function drawStroke(
                 kind: 'rewrite',
             };
             const { length } = stroke.base;
-            keyframesWriter.applyEdit(ctx, panel, sourceEdit(op, length));
+            markLocalControlsDiverged();
+            keyframesWriter.applyEdit(
+                ctx,
+                panel,
+                sourceEdit(op, length),
+                false,
+                (bufferPath, callIndex) => ({
+                    bufferPath,
+                    callIndex,
+                    expectedCount: length,
+                    kind: 'keyframes',
+                    ops: [{ kind: 'structural', op }],
+                }),
+            );
         }
         keyframesWriter.sendEngineNow(ctx, panel);
     } else {

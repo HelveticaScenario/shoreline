@@ -1,9 +1,9 @@
 import type {
     EqField,
+    EqLaneOp,
     EqListTarget,
     KeyframesSourceOp,
     ScopeConfigPatch,
-    TrackState,
 } from '@shoreline/lang';
 import type { QueuedTrigger } from '@modular/core';
 import type { AssetKind } from './assetFiles';
@@ -78,11 +78,11 @@ export type SessionPlaybackCommand =
       };
 
 export type MixerControlAction =
-    | { type: 'state'; state: TrackState }
-    | { type: 'gain'; value: number }
-    | { type: 'pan'; value: number }
-    | { type: 'send'; target: string; value: number }
-    | { type: 'removeSend'; target: string };
+    | { type: 'state'; prop: 'mute' | 'solo'; value: boolean }
+    | { type: 'gain'; value: number | null; fromTrack?: boolean }
+    | { type: 'pan'; value: number | null; fromTrack?: boolean }
+    | { type: 'send'; target: string; value: number; fromTrack?: boolean }
+    | { type: 'removeSend'; target: string; fromTrack?: boolean };
 
 export interface SerializedFieldValue {
     /** Raw literal text (e.g. `'1200'`, `'0.7'`) or unquoted string content when `quoted` is true. */
@@ -107,10 +107,8 @@ export type SerializedKeyframesOp =
     | {
           kind: 'setLiteral';
           index: number;
-          field: 'value' | 'position' | 'curve';
+          field: 'value' | 'position';
           lane?: number;
-          part?: number;
-          parts?: number;
           text: string;
       }
     | {
@@ -155,16 +153,19 @@ export type SemanticControlIntent =
     | {
           kind: 'eq';
           bufferPath: string;
-          /** 0-based index of the `$eq(...)` call in source order. */
+          /** 0-based index of the `$eq(...)` / `.eq(...)` call in source order. */
           callIndex: number;
           target: EqListTarget;
           ops: SerializedEqOp[];
+          laneOp?: { listCount: number; op: EqLaneOp };
       }
     | {
           kind: 'keyframes';
           bufferPath: string;
           /** 0-based index of the `$keyframes(...)` call in source order. */
           callIndex: number;
+          /** Number of keyframes the client expected before this commit. */
+          expectedCount: number;
           ops: SerializedKeyframesOp[];
       }
     | {
@@ -177,30 +178,32 @@ export type SemanticControlIntent =
 
 export interface ControlCommitResult {
     applied: boolean;
-    reason?: 'missing' | 'stale' | 'syntax-guard' | 'no-change';
+    reason?: 'missing' | 'stale' | 'syntax-guard' | 'no-change' | 'invalid';
 }
 
-/** Minimal character delta emitted by Yjs when applying remote edits to Monaco. */
-export interface TextDeltaOp {
-    startOffset: number;
-    deleteCount: number;
-    insertText: string;
-}
-
-/** Remote text patch event pushed from main to renderer. */
-export interface SessionTextDeltaEvent {
+/** Opaque Yjs CRDT update exchanged between Renderer and Main over IPC. */
+export interface SessionYjsUpdateEvent {
     /** Workspace-relative path. */
     filePath: string;
-    ops: TextDeltaOp[];
-    /** True when the entire content was initialized/replaced from host snapshot. */
-    fullContent?: string;
+    update: Uint8Array;
 }
 
-/** Local Monaco edit sent from renderer to main's Yjs doc. */
-export interface LocalTextChange {
-    startOffset: number;
-    deleteCount: number;
-    insertText: string;
+/** Broadcast when the Host renames a file or folder so peers update open tabs. */
+export interface SessionPathRenamedEvent {
+    oldPath: string;
+    newPath: string;
+}
+
+/** Broadcast when the Host deletes a file or folder so peers close stale tabs. */
+export interface SessionPathDeletedEvent {
+    path: string;
+}
+
+/** Initial dirty buffer snapshot seeded into the Host before opening the swarm. */
+export interface InitialHostBuffer {
+    path: string;
+    content: string;
+    savedContent: string;
 }
 
 /** Complete session state snapshot pushed from main to renderer. */
@@ -224,6 +227,7 @@ export interface SessionSnapshot {
 export interface HostSessionOptions {
     displayName: string;
     roomCode?: string;
+    initialBuffers?: InitialHostBuffer[];
 }
 
 export interface JoinSessionOptions {

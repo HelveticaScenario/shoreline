@@ -47,12 +47,13 @@ export class MixerController {
         anchors: ModelAnchors | null,
         sourceId: string | null,
         clickMark: number | null = null,
+        bufferPath?: string | null,
     ): void {
         const sameSource =
             sourceId === null ||
             this.edits.sourceId === null ||
             sourceId === this.edits.sourceId;
-        this.edits.setSource(anchors, sourceId);
+        this.edits.setSource(anchors, sourceId, bufferPath);
         if (this.store.commit(outputs, sameSource ? clickMark : null)) {
             this.tracks.reconcileGates(outputs, this.store.outputs);
         }

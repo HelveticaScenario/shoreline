@@ -21,7 +21,7 @@ import {
     findModuleCallIndex,
     isInMultiplayerSession,
     markLocalControlsDiverged,
-    toSessionBufferPath,
+    modelUriToSessionBufferPath,
 } from '../session/sessionBridge';
 import type { ChangePhase } from './gestures';
 import type { PanelDef } from './panelSetup';
@@ -204,6 +204,23 @@ export class PanelWriter<
     /** Write pending code now; `end` closes the undo step. */
     flush(ctx: PanelContext<P>, panel: P, end: boolean): void {
         cancelFrame(panel, 'codeFrame');
+        const target = this.sessionTarget(ctx, panel);
+        if (target) {
+            const writes = this.kind.pendingWrites(panel);
+            panel.pendingCode.clear();
+            if (end && writes.length > 0 && this.kind.toSessionCommit) {
+                const intent = this.kind.toSessionCommit(
+                    panel,
+                    writes,
+                    target.bufferPath,
+                    target.callIndex,
+                );
+                if (intent) {
+                    void commitSessionControl(intent);
+                }
+            }
+            return;
+        }
         const writes = this.kind.pendingWrites(panel);
         panel.pendingCode.clear();
         const gesture = writes.length > 0 ? gestureOf(ctx, panel) : null;
@@ -240,7 +257,25 @@ export class PanelWriter<
         panel: P,
         compute: ComputeEdit,
         inGesture = false,
+        sessionIntent?: (
+            bufferPath: string,
+            callIndex: number,
+        ) => SemanticControlIntent | null,
     ): boolean {
+        const target = this.sessionTarget(ctx, panel);
+        if (target) {
+            if (sessionIntent) {
+                const intent = sessionIntent(
+                    target.bufferPath,
+                    target.callIndex,
+                );
+                if (intent) {
+                    void commitSessionControl(intent);
+                    return true;
+                }
+            }
+            return false;
+        }
         const gesture = gestureOf(ctx, panel);
         if (!ctx.codeStyle || !gesture) {
             return false;
@@ -278,13 +313,15 @@ export class PanelWriter<
             callIndex: number,
         ) => SemanticControlIntent | null,
     ): void {
-        if (isInMultiplayerSession()) {
+        const target = this.sessionTarget(ctx, panel);
+        if (target) {
+            cancelFrame(panel, 'codeFrame');
+            panel.pendingCode.clear();
             markLocalControlsDiverged();
-            const target = this.sessionTarget(ctx, panel);
             apply();
             this.kind.restructured?.(ctx, panel);
             this.sendEngineNow(ctx, panel);
-            if (target && sessionIntent) {
+            if (sessionIntent) {
                 const intent = sessionIntent(
                     target.bufferPath,
                     target.callIndex,
@@ -318,24 +355,13 @@ export class PanelWriter<
         if (changed) {
             this.scheduleEngine(ctx, panel);
         }
-        if (isInMultiplayerSession()) {
-            markLocalControlsDiverged();
+        const target = this.sessionTarget(ctx, panel);
+        if (target) {
+            if (changed) {
+                markLocalControlsDiverged();
+            }
             if (phase === 'commit' && editable(ctx, panel)) {
-                cancelFrame(panel, 'codeFrame');
-                const writes = this.kind.pendingWrites(panel);
-                panel.pendingCode.clear();
-                const target = this.sessionTarget(ctx, panel);
-                if (target && writes.length > 0 && this.kind.toSessionCommit) {
-                    const intent = this.kind.toSessionCommit(
-                        panel,
-                        writes,
-                        target.bufferPath,
-                        target.callIndex,
-                    );
-                    if (intent) {
-                        void commitSessionControl(intent);
-                    }
-                }
+                this.flush(ctx, panel, true);
             }
             ctx.render(panel);
             return;
@@ -356,13 +382,14 @@ export class PanelWriter<
         ctx: PanelContext<P>,
         panel: P,
     ): { bufferPath: string; callIndex: number } | null {
+        if (!isInMultiplayerSession()) {
+            return null;
+        }
         const model = ctx.setup?.model;
         if (!model || model.isDisposed()) {
             return null;
         }
-        const bufferPath = toSessionBufferPath(
-            model.uri?.fsPath ?? model.uri?.path,
-        );
+        const bufferPath = modelUriToSessionBufferPath(model.uri);
         if (!bufferPath) {
             return null;
         }

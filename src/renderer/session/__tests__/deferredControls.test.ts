@@ -5,13 +5,107 @@ vi.mock('../../components/monaco/languageServer/formatStatement', () => ({
     requestStatementFormat: vi.fn(async () => null),
 }));
 
+import {
+    formatPath,
+    unformatPath,
+} from '../../components/monaco/monacoHelpers';
+import { createScopeConfigWriter } from '../../components/monaco/scopeZoneSourceEdits';
 import { MixerController } from '../../mixer/MixerController';
 import {
     clearLocalControlsDiverged,
+    fromSessionBufferPath,
     getSessionBridgeState,
+    modelUriToSessionBufferPath,
     setControlCommitHandler,
     setSessionSnapshot,
+    toSessionBufferPath,
 } from '../sessionBridge';
+
+function connectSession(workspaceRoot = '/tmp/session-ws'): void {
+    setSessionSnapshot({
+        clockOffsetMs: 0,
+        fileTree: [],
+        hostName: 'Alice',
+        peers: [],
+        role: 'guest',
+        roomCode: 'reef-tide-a1b2c3d4',
+        selfId: 'guest-1',
+        selfName: 'Bob',
+        status: 'connected',
+        workspaceRoot,
+    });
+}
+
+describe('sessionBridge path normalization', () => {
+    afterEach(() => {
+        setControlCommitHandler(null);
+        setSessionSnapshot({
+            clockOffsetMs: 0,
+            fileTree: [],
+            hostName: null,
+            peers: [],
+            role: null,
+            roomCode: null,
+            selfId: null,
+            selfName: '',
+            status: 'disconnected',
+            workspaceRoot: null,
+        });
+    });
+
+    it('strips virtual .mts suffix from Monaco URIs while preserving .json and rejecting untitled buffers', () => {
+        connectSession('/tmp/session-ws');
+
+        expect(unformatPath(formatPath('/tmp/session-ws/main.sl'))).toBe(
+            '/tmp/session-ws/main.sl',
+        );
+        expect(unformatPath(formatPath('/tmp/session-ws/config.json'))).toBe(
+            '/tmp/session-ws/config.json',
+        );
+
+        const slUriPath = formatPath('/tmp/session-ws/sub/main.sl').slice(
+            'file://'.length,
+        );
+        expect(
+            modelUriToSessionBufferPath({ fsPath: slUriPath, path: slUriPath }),
+        ).toBe('sub/main.sl');
+
+        // Untitled buffers never map to a session workspace path.
+        expect(toSessionBufferPath('untitled-1')).toBeNull();
+        expect(toSessionBufferPath('/untitled-2')).toBeNull();
+        expect(toSessionBufferPath('untitled:1')).toBeNull();
+        expect(
+            modelUriToSessionBufferPath({
+                fsPath: '/untitled-1.mts',
+                path: '/untitled-1.mts',
+            }),
+        ).toBeNull();
+
+        // Out-of-workspace files return null.
+        expect(toSessionBufferPath('/other/keybindings.json')).toBeNull();
+
+        // POSIX round-trip via fromSessionBufferPath.
+        expect(fromSessionBufferPath('sub/main.sl')).toBe(
+            '/tmp/session-ws/sub/main.sl',
+        );
+    });
+
+    it('normalizes Windows drive letter casing and backslashes consistently', () => {
+        connectSession('C:\\Users\\alice\\ws');
+        expect(toSessionBufferPath('c:\\Users\\alice\\ws\\songs\\a.sl')).toBe(
+            'songs/a.sl',
+        );
+        expect(
+            modelUriToSessionBufferPath({
+                fsPath: 'c:\\Users\\alice\\ws\\songs\\a.sl.mts',
+                path: '/c:/Users/alice/ws/songs/a.sl.mts',
+            }),
+        ).toBe('songs/a.sl');
+        expect(fromSessionBufferPath('songs/a.sl')).toBe(
+            'C:/Users/alice/ws/songs/a.sl',
+        );
+    });
+});
 
 describe('deferred multiplayer live controls', () => {
     afterEach(() => {
@@ -30,42 +124,34 @@ describe('deferred multiplayer live controls', () => {
         });
     });
 
-    it('updates local mixer audio live during drag, writes zero code mid-drag, marks diverged, and sends semantic commit on release', () => {
+    it('updates local mixer audio live during drag, strips .mts, targets the running patch file even from another tab, and avoids diverging on codeOnly', () => {
         const commitControlMock = vi.fn(
             async (_intent: SemanticControlIntent) => ({ applied: true }),
         );
         setControlCommitHandler(commitControlMock);
-        setSessionSnapshot({
-            clockOffsetMs: 0,
-            fileTree: [],
-            hostName: 'Alice',
-            peers: [],
-            role: 'guest',
-            roomCode: 'reef-1234-tide',
-            selfId: 'guest-1',
-            selfName: 'Bob',
-            status: 'connected',
-            workspaceRoot: '/tmp/session-ws',
-        });
+        connectSession('/tmp/session-ws');
 
         const setModuleParam = vi.fn(async () => {});
         const mixer = new MixerController({ setModuleParam });
 
         const pushEditOperations = vi.fn();
+        // Active tab is other.sl, while the running patch is main.sl!
+        const otherUriPath = formatPath('/tmp/session-ws/other.sl').slice(
+            'file://'.length,
+        );
         const fakeEditor = {
             getModel: () => ({
-                getValue: () => "bass: $saw('c2')",
+                getValue: () => "lead: $sine('c4')",
                 isDisposed: () => false,
                 pushEditOperations,
                 uri: {
-                    fsPath: '/tmp/session-ws/main.sl',
-                    path: '/tmp/session-ws/main.sl',
+                    fsPath: otherUriPath,
+                    path: otherUriPath,
                 },
             }),
             getSelections: () => [],
         };
         mixer.edits.attachEditor(fakeEditor as never);
-        mixer.edits.setVisibleBuffer('/tmp/session-ws/main.sl');
         mixer.commit(
             [
                 {
@@ -86,10 +172,27 @@ describe('deferred multiplayer live controls', () => {
                 },
             ],
             null,
+            'source-uuid-1',
+            null,
             '/tmp/session-ws/main.sl',
         );
 
-        // Dragging fader updates local engine immediately, never mutates Monaco,
+        // Code-only gesture does not change local audio, so diverged stays false.
+        mixer.gain.change('bass', -3, true);
+        expect(setModuleParam).not.toHaveBeenCalled();
+        expect(getSessionBridgeState().diverged).toBe(false);
+        mixer.gain.commit('bass', true);
+        expect(commitControlMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: expect.objectContaining({ type: 'gain' }),
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+        );
+        commitControlMock.mockClear();
+
+        // Live drag updates local engine immediately, never mutates Monaco,
         // sends zero network commits mid-drag, and flags local divergence.
         mixer.gain.change('bass', -6, false);
         expect(setModuleParam).toHaveBeenCalledTimes(1);
@@ -97,7 +200,11 @@ describe('deferred multiplayer live controls', () => {
         expect(commitControlMock).not.toHaveBeenCalled();
         expect(getSessionBridgeState().diverged).toBe(true);
 
-        // Mouse-up commits a semantic mixer gain intent to the host.
+        // Flushing during multiplayer never writes directly to Monaco.
+        mixer.edits.flush();
+        expect(pushEditOperations).not.toHaveBeenCalled();
+
+        // Mouse-up commits a semantic mixer gain intent targeting main.sl (NOT other.sl!).
         mixer.gain.commit('bass', false);
         expect(pushEditOperations).not.toHaveBeenCalled();
         expect(commitControlMock).toHaveBeenCalledTimes(1);
@@ -110,8 +217,62 @@ describe('deferred multiplayer live controls', () => {
             }),
         );
 
+        // Single-property mute toggle sends `{ type: 'state', prop: 'mute', value: true }`.
+        commitControlMock.mockClear();
+        mixer.tracks.toggle('bass', 'mute', false);
+        expect(commitControlMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+                action: { prop: 'mute', type: 'state', value: true },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+        );
+
         // Synced Update clears the divergence indicator.
         clearLocalControlsDiverged();
         expect(getSessionBridgeState().diverged).toBe(false);
+    });
+
+    it('defers scope config edits using stripped .mts URI without marking audio diverged', () => {
+        const commitControlMock = vi.fn(
+            async (_intent: SemanticControlIntent) => ({ applied: true }),
+        );
+        setControlCommitHandler(commitControlMock);
+        connectSession('/tmp/session-ws');
+
+        const source = "out: $saw('c2').scope({ height: 80 })";
+        const scopeOffset = source.indexOf('.scope(');
+        const pushEditOperations = vi.fn();
+        const slUriPath = formatPath('/tmp/session-ws/main.sl').slice(
+            'file://'.length,
+        );
+        const fakeEditor = {
+            getModel: () => ({
+                getOffsetAt: () => scopeOffset,
+                getValue: () => source,
+                pushEditOperations,
+                uri: { fsPath: slUriPath, path: slUriPath },
+            }),
+            getSelections: () => [],
+        };
+        const writeScope = createScopeConfigWriter(
+            fakeEditor as never,
+            () =>
+                ({
+                    getStartPosition: () => ({ column: 1, lineNumber: 1 }),
+                    isEmpty: () => false,
+                }) as never,
+        );
+
+        writeScope(0, { height: 160 });
+        expect(pushEditOperations).not.toHaveBeenCalled();
+        expect(getSessionBridgeState().diverged).toBe(false);
+        expect(commitControlMock).toHaveBeenCalledWith({
+            bufferPath: 'main.sl',
+            kind: 'scope',
+            patch: { height: 160 },
+            scopeIndex: 0,
+        });
     });
 });

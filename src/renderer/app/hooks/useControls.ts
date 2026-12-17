@@ -20,7 +20,7 @@ import {
     commitSessionControl,
     isInMultiplayerSession,
     markLocalControlsDiverged,
-    toSessionBufferPath,
+    modelUriToSessionBufferPath,
 } from '../../session/sessionBridge';
 
 export type HistoryCommand = 'redo' | 'undo';
@@ -185,10 +185,10 @@ export function useControlActions({
         return edit;
     };
 
-    const sessionPath = () => {
-        const uri = model()?.uri;
-        return toSessionBufferPath(uri?.fsPath ?? uri?.path);
-    };
+    const sessionPath = () =>
+        isInMultiplayerSession()
+            ? modelUriToSessionBufferPath(model()?.uri)
+            : null;
 
     const changeSlider = (
         callStart: number,
@@ -198,32 +198,29 @@ export function useControlActions({
         const slider = views.sliders.find((s) => s.callStart === callStart);
         if (slider) {
             onUse(slider.argsStart);
-            const inSession = isInMultiplayerSession();
+            const bufferPath = sessionPath();
             const written = applySliderChange(
                 slider,
                 views.sliders,
                 newValue,
                 slider.moduleId,
-                inSession ? null : dragOf(slider),
+                bufferPath ? null : dragOf(slider),
                 electronAPI.synthesizer.setModuleParam,
             );
             if (slider.moduleId !== null) {
                 setSliderValue(slider.moduleId, written);
-            }
-            if (inSession) {
-                markLocalControlsDiverged();
-                if (phase === 'commit') {
-                    const bufferPath = sessionPath();
-                    if (bufferPath) {
-                        void commitSessionControl({
-                            bufferPath,
-                            group: slider.group,
-                            kind: 'slider',
-                            label: slider.label,
-                            value: written,
-                        });
-                    }
+                if (bufferPath) {
+                    markLocalControlsDiverged();
                 }
+            }
+            if (bufferPath && phase === 'commit') {
+                void commitSessionControl({
+                    bufferPath,
+                    group: slider.group,
+                    kind: 'slider',
+                    label: slider.label,
+                    value: written,
+                });
             }
         }
         if (phase === 'commit') {
@@ -239,8 +236,8 @@ export function useControlActions({
         if (pressed || button.mode === 'toggle') {
             onUse(button.argsStart);
         }
-        const inSession = isInMultiplayerSession();
-        const edit = inSession ? null : newGesture();
+        const bufferPath = sessionPath();
+        const edit = bufferPath ? null : newGesture();
         applyButtonChange(
             button,
             views.buttons,
@@ -252,36 +249,31 @@ export function useControlActions({
         edit?.end();
         if (button.moduleId !== null) {
             setButtonValue(button.moduleId, pressed);
-        }
-        if (inSession) {
-            markLocalControlsDiverged();
-            if (button.mode === 'toggle') {
-                const bufferPath = sessionPath();
-                if (bufferPath) {
-                    void commitSessionControl({
-                        bufferPath,
-                        group: button.group,
-                        kind: 'button',
-                        label: button.label,
-                        pressed,
-                    });
-                }
+            if (bufferPath && button.mode === 'toggle') {
+                markLocalControlsDiverged();
             }
+        }
+        if (bufferPath && button.mode === 'toggle') {
+            void commitSessionControl({
+                bufferPath,
+                group: button.group,
+                kind: 'button',
+                label: button.label,
+                pressed,
+            });
         }
     };
 
     const toggleGroup = (group: ControlName, collapsed: boolean) => {
-        if (isInMultiplayerSession()) {
-            const bufferPath = sessionPath();
-            if (bufferPath) {
-                void commitSessionControl({
-                    bufferPath,
-                    collapsed,
-                    group: group.group,
-                    kind: 'groupCollapse',
-                    label: group.label,
-                });
-            }
+        const bufferPath = sessionPath();
+        if (bufferPath) {
+            void commitSessionControl({
+                bufferPath,
+                collapsed,
+                group: group.group,
+                kind: 'groupCollapse',
+                label: group.label,
+            });
             return;
         }
         const edit = newGesture();

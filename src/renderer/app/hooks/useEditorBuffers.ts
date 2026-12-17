@@ -80,12 +80,35 @@ export function useEditorBuffers({
 
     const closeAllFiles = () => dispatch({ type: 'closeAllFiles' });
 
+    const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
+        const prefix = `${oldPath}/`;
+        for (const buf of buffers) {
+            if (buf.kind !== 'file') {
+                continue;
+            }
+            if (buf.filePath === oldPath) {
+                viewStates.move(oldPath, newPath);
+            } else if (buf.filePath.startsWith(prefix)) {
+                viewStates.move(
+                    buf.filePath,
+                    `${newPath}${buf.filePath.slice(oldPath.length)}`,
+                );
+            }
+        }
+        dispatch({ newPath, oldPath, type: 'remotePathRenamed' });
+    };
+
+    const applyRemotePathDeleted = (filePath: string) =>
+        dispatch({ filePath, type: 'remotePathDeleted' });
+
     return {
         ...saving,
         ...files,
         ...tabs,
         activeBufferId,
         applyRemoteContent,
+        applyRemotePathDeleted,
+        applyRemotePathRenamed,
         buffers,
         closeAllFiles,
         markRemoteFileSaved,

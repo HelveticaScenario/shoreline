@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, LogOut, Radio, Users } from 'lucide-react';
 import type {
     HostSessionOptions,
@@ -13,7 +13,7 @@ interface SessionControlsProps {
     diverged: boolean;
     hasWorkspace: boolean;
     onHost: (options: HostSessionOptions) => Promise<SessionSnapshot>;
-    onJoin: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
+    onJoin: (options: JoinSessionOptions) => Promise<SessionSnapshot | null>;
     onLeave: () => Promise<void>;
     onSyncUpdate: () => void;
 }
@@ -44,6 +44,43 @@ export function SessionControls({
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(
+        () => () => {
+            if (copyTimerRef.current) {
+                clearTimeout(copyTimerRef.current);
+            }
+        },
+        [],
+    );
+
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !busy) {
+                setOpen(false);
+            }
+        };
+        const onPointerDown = (e: PointerEvent) => {
+            if (
+                !busy &&
+                containerRef.current &&
+                !containerRef.current.contains(e.target as Node)
+            ) {
+                setOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('pointerdown', onPointerDown);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('pointerdown', onPointerDown);
+        };
+    }, [open, busy]);
 
     const saveName = (name: string) => {
         setDisplayName(name);
@@ -55,6 +92,9 @@ export function SessionControls({
     };
 
     const handleHost = async () => {
+        if (busy || !hasWorkspace) {
+            return;
+        }
         setBusy(true);
         setError(null);
         const options: HostSessionOptions = {
@@ -75,6 +115,9 @@ export function SessionControls({
     };
 
     const handleJoin = async () => {
+        if (busy) {
+            return;
+        }
         const trimmedCode = roomCode.trim();
         if (!trimmedCode) {
             setError('Enter a room code to join');
@@ -96,13 +139,27 @@ export function SessionControls({
         setBusy(false);
     };
 
+    const handleCancel = () => {
+        if (busy) {
+            void onLeave();
+            setBusy(false);
+        }
+        setOpen(false);
+    };
+
     const handleCopyRoom = () => {
         if (!snapshot.roomCode) {
             return;
         }
         void electronAPI.clipboard.writeText(snapshot.roomCode);
         setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        if (copyTimerRef.current) {
+            clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => {
+            copyTimerRef.current = null;
+            setCopied(false);
+        }, 1500);
     };
 
     if (snapshot.status === 'connected') {
@@ -135,6 +192,7 @@ export function SessionControls({
                         className="session-code-btn"
                         onClick={handleCopyRoom}
                         title="Copy room code"
+                        aria-label={`Copy room code ${snapshot.roomCode ?? ''}`}
                     >
                         <span>{snapshot.roomCode}</span>
                         {copied ? <Check size={11} /> : <Copy size={11} />}
@@ -157,6 +215,7 @@ export function SessionControls({
                         className="session-leave-btn"
                         onClick={() => void onLeave()}
                         title="Leave session"
+                        aria-label="Leave session"
                     >
                         <LogOut size={12} />
                     </button>
@@ -166,10 +225,12 @@ export function SessionControls({
     }
 
     return (
-        <div className="session-controls">
+        <div className="session-controls" ref={containerRef}>
             <button
                 type="button"
                 className="session-trigger-btn"
+                aria-expanded={open}
+                aria-haspopup="dialog"
                 onClick={() => {
                     setError(snapshot.error ?? null);
                     setOpen((prev) => !prev);
@@ -183,11 +244,18 @@ export function SessionControls({
             </button>
 
             {open && (
-                <div className="session-popover" role="dialog">
-                    <div className="session-tabs">
+                <div
+                    className="session-popover"
+                    role="dialog"
+                    aria-label="Multiplayer live session"
+                >
+                    <div className="session-tabs" role="tablist">
                         <button
                             type="button"
+                            role="tab"
+                            aria-selected={mode === 'host'}
                             className={mode === 'host' ? 'active' : ''}
+                            disabled={busy}
                             onClick={() => {
                                 setMode('host');
                                 setError(null);
@@ -197,7 +265,10 @@ export function SessionControls({
                         </button>
                         <button
                             type="button"
+                            role="tab"
+                            aria-selected={mode === 'join'}
                             className={mode === 'join' ? 'active' : ''}
+                            disabled={busy}
                             onClick={() => {
                                 setMode('join');
                                 setError(null);
@@ -231,11 +302,15 @@ export function SessionControls({
                             placeholder={
                                 mode === 'host'
                                     ? 'Auto-generated if blank'
-                                    : 'e.g. reef-4829-tide'
+                                    : 'e.g. reef-tide-a1b2c3d4'
                             }
                             disabled={busy}
                             onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (
+                                    e.key === 'Enter' &&
+                                    !busy &&
+                                    (mode === 'join' || hasWorkspace)
+                                ) {
                                     void (mode === 'host'
                                         ? handleHost()
                                         : handleJoin());
@@ -250,14 +325,17 @@ export function SessionControls({
                         </p>
                     )}
 
-                    {error && <p className="session-error">{error}</p>}
+                    {error && (
+                        <p className="session-error" role="alert">
+                            {error}
+                        </p>
+                    )}
 
                     <div className="session-actions">
                         <button
                             type="button"
                             className="session-secondary"
-                            onClick={() => setOpen(false)}
-                            disabled={busy}
+                            onClick={handleCancel}
                         >
                             Cancel
                         </button>

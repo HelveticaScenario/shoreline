@@ -37,12 +37,13 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
-    LocalTextChange,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
-    SessionTextDeltaEvent,
+    SessionYjsUpdateEvent,
 } from '../shared/sessionTypes';
 
 /**
@@ -337,17 +338,20 @@ export interface ElectronAPI {
         join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
         leave: () => Promise<void>;
         getState: () => Promise<SessionSnapshot>;
-        openFile: (
-            relativePath: string,
-        ) => Promise<{ content: string; savedContent: string }>;
+        openFile: (relativePath: string) => Promise<{
+            content: string;
+            savedContent: string;
+            state: Uint8Array;
+        }>;
+        getDocState: (relativePath: string) => Promise<Uint8Array | null>;
         seedHostBuffer: (
             relativePath: string,
             content: string,
             savedContent: string,
         ) => Promise<void>;
-        applyLocalEdits: (
+        applyYjsUpdate: (
             relativePath: string,
-            changes: LocalTextChange[],
+            update: Uint8Array,
         ) => Promise<void>;
         updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
         commitControl: (
@@ -364,14 +368,20 @@ export interface ElectronAPI {
         ) => Promise<SessionPlaybackCommand>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
-        onTextDelta: (
-            callback: (event: SessionTextDeltaEvent) => void,
+        onYjsUpdate: (
+            callback: (event: SessionYjsUpdateEvent) => void,
         ) => () => void;
         onPlayback: (
             callback: (command: SessionPlaybackCommand) => void,
         ) => () => void;
         onFileSaved: (
             callback: (event: { filePath: string; content: string }) => void,
+        ) => () => void;
+        onPathRenamed: (
+            callback: (event: SessionPathRenamedEvent) => void,
+        ) => () => void;
+        onPathDeleted: (
+            callback: (event: SessionPathDeletedEvent) => void,
         ) => () => void;
     };
 }
@@ -657,6 +667,8 @@ const electronAPI: ElectronAPI = {
         getState: () => invokeIPC('SESSION_GET_STATE'),
         openFile: (relativePath) =>
             invokeIPC('SESSION_OPEN_FILE', relativePath),
+        getDocState: (relativePath) =>
+            invokeIPC('SESSION_GET_DOC_STATE', relativePath),
         seedHostBuffer: (relativePath, content, savedContent) =>
             invokeIPC(
                 'SESSION_SEED_HOST_BUFFER',
@@ -664,8 +676,8 @@ const electronAPI: ElectronAPI = {
                 content,
                 savedContent,
             ),
-        applyLocalEdits: (relativePath, changes) =>
-            invokeIPC('SESSION_APPLY_LOCAL_EDITS', relativePath, changes),
+        applyYjsUpdate: (relativePath, update) =>
+            invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update),
         updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         playbackRun: (bufferPath, trigger, tempoMeta) =>
@@ -674,14 +686,20 @@ const electronAPI: ElectronAPI = {
         onState: menuEventHandler<[SessionSnapshot]>(
             IPC_CHANNELS.SESSION_ON_STATE,
         ),
-        onTextDelta: menuEventHandler<[SessionTextDeltaEvent]>(
-            IPC_CHANNELS.SESSION_ON_TEXT_DELTA,
+        onYjsUpdate: menuEventHandler<[SessionYjsUpdateEvent]>(
+            IPC_CHANNELS.SESSION_ON_YJS_UPDATE,
         ),
         onPlayback: menuEventHandler<[SessionPlaybackCommand]>(
             IPC_CHANNELS.SESSION_ON_PLAYBACK,
         ),
         onFileSaved: menuEventHandler<[{ filePath: string; content: string }]>(
             IPC_CHANNELS.SESSION_ON_FILE_SAVED,
+        ),
+        onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
+            IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
+        ),
+        onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
+            IPC_CHANNELS.SESSION_ON_PATH_DELETED,
         ),
     },
 };

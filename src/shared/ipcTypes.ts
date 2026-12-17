@@ -16,12 +16,13 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
-    LocalTextChange,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
-    SessionTextDeltaEvent,
+    SessionYjsUpdateEvent,
 } from './sessionTypes';
 import type {
     ApplyPatchError,
@@ -524,16 +525,19 @@ export const IPC_CHANNELS = {
     SESSION_LEAVE: 'modular:session:leave',
     SESSION_GET_STATE: 'modular:session:get-state',
     SESSION_OPEN_FILE: 'modular:session:open-file',
+    SESSION_GET_DOC_STATE: 'modular:session:get-doc-state',
     SESSION_SEED_HOST_BUFFER: 'modular:session:seed-host-buffer',
-    SESSION_APPLY_LOCAL_EDITS: 'modular:session:apply-local-edits',
+    SESSION_APPLY_YJS_UPDATE: 'modular:session:apply-yjs-update',
     SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
     SESSION_COMMIT_CONTROL: 'modular:session:commit-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
     SESSION_ON_STATE: 'modular:session:on-state',
-    SESSION_ON_TEXT_DELTA: 'modular:session:on-text-delta',
+    SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_PLAYBACK: 'modular:session:on-playback',
     SESSION_ON_FILE_SAVED: 'modular:session:on-file-saved',
+    SESSION_ON_PATH_RENAMED: 'modular:session:on-path-renamed',
+    SESSION_ON_PATH_DELETED: 'modular:session:on-path-deleted',
 } as const;
 
 export const MENU_CHANNELS = {
@@ -782,15 +786,18 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_GET_STATE]: () => SessionSnapshot;
     [IPC_CHANNELS.SESSION_OPEN_FILE]: (
         relativePath: string,
-    ) => Promise<{ content: string; savedContent: string }>;
+    ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
+    [IPC_CHANNELS.SESSION_GET_DOC_STATE]: (
+        relativePath: string,
+    ) => Uint8Array | null;
     [IPC_CHANNELS.SESSION_SEED_HOST_BUFFER]: (
         relativePath: string,
         content: string,
         savedContent: string,
     ) => void;
-    [IPC_CHANNELS.SESSION_APPLY_LOCAL_EDITS]: (
+    [IPC_CHANNELS.SESSION_APPLY_YJS_UPDATE]: (
         relativePath: string,
-        changes: LocalTextChange[],
+        update: Uint8Array,
     ) => void;
     [IPC_CHANNELS.SESSION_UPDATE_CURSOR]: (
         cursor: RemoteCursorState | null,
@@ -806,8 +813,8 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
     // Multiplayer session (push from main to renderer)
     [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;
-    [IPC_CHANNELS.SESSION_ON_TEXT_DELTA]: (
-        event: SessionTextDeltaEvent,
+    [IPC_CHANNELS.SESSION_ON_YJS_UPDATE]: (
+        event: SessionYjsUpdateEvent,
     ) => void;
     [IPC_CHANNELS.SESSION_ON_PLAYBACK]: (
         command: SessionPlaybackCommand,
@@ -816,6 +823,12 @@ export interface IPCHandlers {
         filePath: string;
         content: string;
     }) => void;
+    [IPC_CHANNELS.SESSION_ON_PATH_RENAMED]: (
+        event: SessionPathRenamedEvent,
+    ) => void;
+    [IPC_CHANNELS.SESSION_ON_PATH_DELETED]: (
+        event: SessionPathDeletedEvent,
+    ) => void;
 }
 
 /**

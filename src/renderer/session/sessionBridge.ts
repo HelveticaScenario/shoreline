@@ -1,10 +1,15 @@
-import { isIdentifier, parseShoreline, walkAst } from '@shoreline/lang';
-import { calledName } from '../../lang/runTable/callAnchor';
+import {
+    findModuleCallIndex,
+    findScopeCallIndex,
+} from '../../shared/sessionAst';
 import type {
     ControlCommitResult,
     SemanticControlIntent,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
+import { unformatPath } from '../components/monaco/monacoHelpers';
+
+export { findModuleCallIndex, findScopeCallIndex };
 
 const DISCONNECTED_SNAPSHOT: SessionSnapshot = {
     clockOffsetMs: 0,
@@ -76,40 +81,85 @@ export function clearLocalControlsDiverged(): void {
     notify();
 }
 
+const UNTITLED_RE = /^\/?untitled(?:-\d+|:)/i;
+
+function normalizeSlashesAndDrive(p: string): string {
+    const slashed = p.replace(/\\/g, '/');
+    // Normalize Windows drive letter casing (e.g. `c:/...` and `C:/...`).
+    return /^\/?[a-zA-Z]:\//.test(slashed)
+        ? slashed.replace(
+              /^\/?([a-zA-Z]):\//,
+              (_, d: string) => `${d.toUpperCase()}:/`,
+          )
+        : slashed;
+}
+
 /**
  * Convert a buffer's absolute path (or workspace-relative path) into a POSIX
  * workspace-relative path for session RPCs. Returns null for untitled buffers
- * or paths outside the session workspace.
+ * or paths outside the active session workspace.
  */
 export function toSessionBufferPath(
     filePath: string | null | undefined,
 ): string | null {
-    if (!filePath || filePath.startsWith('untitled:')) {
+    if (!filePath) {
         return null;
     }
-    const normalized = filePath.replace(/\\/g, '/');
-    const root = state.snapshot.workspaceRoot
-        ?.replace(/\\/g, '/')
-        .replace(/\/+$/, '');
-    if (root && normalized.startsWith(root + '/')) {
-        return normalized.slice(root.length + 1);
+    const normalized = normalizeSlashesAndDrive(filePath);
+    if (UNTITLED_RE.test(normalized)) {
+        return null;
     }
-    if (!normalized.startsWith('/') && !/^[a-zA-Z]:\//.test(normalized)) {
+    const rootRaw = state.snapshot.workspaceRoot;
+    if (rootRaw) {
+        const root = normalizeSlashesAndDrive(rootRaw).replace(/\/+$/, '');
+        if (normalized.startsWith(root + '/')) {
+            const rel = normalized.slice(root.length + 1);
+            return rel && !UNTITLED_RE.test(rel) ? rel : null;
+        }
+    }
+    if (!normalized.startsWith('/') && !/^[A-Z]:\//.test(normalized)) {
         return normalized;
     }
     return null;
 }
 
-/** Convert a session workspace-relative path into an absolute buffer path. */
+/**
+ * Convert a Monaco model URI (which carries the synthetic `.mts` suffix added
+ * by `formatPath`) into a session workspace-relative path, or `null` for
+ * untitled / out-of-workspace models.
+ */
+export function modelUriToSessionBufferPath(
+    uri: { fsPath?: string; path?: string } | null | undefined,
+): string | null {
+    const raw = uri?.fsPath ?? uri?.path;
+    if (!raw) {
+        return null;
+    }
+    return toSessionBufferPath(unformatPath(raw));
+}
+
+/**
+ * Returns the workspace-relative path iff we are connected to a multiplayer
+ * session AND `filePath` belongs to the session workspace; `null` otherwise.
+ */
+export function activeSessionBufferPath(
+    filePath: string | null | undefined,
+): string | null {
+    return isInMultiplayerSession() ? toSessionBufferPath(filePath) : null;
+}
+
+/**
+ * Convert a session workspace-relative path into an absolute buffer path
+ * matching `toAbsoluteWorkspacePath` separator conventions (`/`).
+ */
 export function fromSessionBufferPath(relativePath: string): string | null {
     const root = state.snapshot.workspaceRoot;
     if (!root) {
         return null;
     }
-    const sep = root.includes('\\') ? '\\' : '/';
-    const cleanRoot = root.replace(/[\\/]+$/, '');
-    const cleanRel = relativePath.replace(/^\/+/, '').replace(/\//g, sep);
-    return `${cleanRoot}${sep}${cleanRel}`;
+    const cleanRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
+    const cleanRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+    return `${cleanRoot}/${cleanRel}`;
 }
 
 type ControlCommitHandler = (
@@ -139,61 +189,4 @@ export function commitSessionControl(
         applied: false,
         reason: 'missing' as const,
     }));
-}
-
-/**
- * Compute the 0-based source-order index of a module call (`$eq`/`.eq`,
- * `$keyframes`/`.keyframes`) whose callee starts at `anchorOffset`.
- */
-export function findModuleCallIndex(
-    source: string,
-    globalName: string,
-    anchorOffset: number,
-): number {
-    const methodName = globalName.startsWith('$')
-        ? globalName.slice(1)
-        : globalName;
-    const parsed = parseShoreline(source, { cache: false });
-    const anchors: number[] = [];
-    walkAst(parsed.program, (node) => {
-        if (node.type !== 'CallExpression' || node.optional) {
-            return;
-        }
-        if (isIdentifier(node.callee) && node.callee.name === globalName) {
-            anchors.push(node.callee.start);
-        } else if (
-            node.callee.type === 'MemberExpression' &&
-            !node.callee.computed
-        ) {
-            const called = calledName(node);
-            if (called && called.name === methodName) {
-                anchors.push(called.start);
-            }
-        }
-    });
-    anchors.sort((a, b) => a - b);
-    return anchors.findIndex((a) => Math.abs(a - anchorOffset) <= 1);
-}
-
-/** Compute the 0-based source-order index of a `.scope(...)` call near `anchorOffset`. */
-export function findScopeCallIndex(
-    source: string,
-    anchorOffset: number,
-): number {
-    const parsed = parseShoreline(source, { cache: false });
-    const anchors: number[] = [];
-    walkAst(parsed.program, (node) => {
-        if (
-            node.type === 'CallExpression' &&
-            node.callee.type === 'MemberExpression' &&
-            !node.callee.computed
-        ) {
-            const called = calledName(node);
-            if (called && called.name === 'scope') {
-                anchors.push(called.start);
-            }
-        }
-    });
-    anchors.sort((a, b) => a - b);
-    return anchors.findIndex((a) => Math.abs(a - anchorOffset) <= 1);
 }

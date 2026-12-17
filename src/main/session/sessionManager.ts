@@ -7,23 +7,26 @@ import Hyperswarm from 'hyperswarm';
 import type { QueuedTrigger, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import { extractPatchTempoMeta } from '../../shared/sessionAst';
 import type {
     AssetManifestEntry,
     ControlCommitResult,
     HostSessionOptions,
     JoinSessionOptions,
-    LocalTextChange,
     RemoteCursorState,
     SemanticControlIntent,
     SessionClockState,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
     SessionPeer,
     SessionPlaybackCommand,
     SessionRole,
     SessionSnapshot,
     SessionStatus,
-    SessionTextDeltaEvent,
+    SessionYjsUpdateEvent,
 } from '../../shared/sessionTypes';
-import { GuestAssetCache, HostAssetStore } from './assetStore';
+import { isIgnoredName } from '../workspaceTree';
+import { GuestAssetCache, HostAssetStore, MAX_ASSET_BYTES } from './assetStore';
 import { barAtHostMs, ClockSyncFilter, toLocalClockConfig } from './clockSync';
 import { computeSemanticControlCommit } from './controlCommit';
 import {
@@ -40,7 +43,7 @@ import {
     normalizeRoomCode,
     topicFromRoomCode,
 } from './roomCode';
-import { WorkspaceDocStore } from './workspaceDoc';
+import { normalizeLf, WorkspaceDocStore } from './workspaceDoc';
 
 const PEER_COLORS = [
     '#5ec2f2',
@@ -63,21 +66,34 @@ export interface SessionHostBridge {
     getHostWorkspaceRoot: () => string | null;
     listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
     getCodeStyle: () => CodeStyle;
+    /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
+    readFileForEditor?: (absPath: string) => Promise<string>;
+    /** Write a workspace file from editor/Yjs content (adding any version stamp). */
+    writeFileFromEditor?: (absPath: string, content: string) => Promise<void>;
+    /** Delete/trash a workspace path safely. */
+    trashPath?: (absPath: string) => Promise<void>;
     onStateChange: (snapshot: SessionSnapshot) => void;
-    onTextDelta: (event: SessionTextDeltaEvent) => void;
+    /** Called only when workspace root or file tree actually changes. */
+    onWorkspaceTreeChanged?: () => void;
+    /** Opaque Yjs update emitted by remote peers or Host semantic control commits. */
+    onYjsUpdate: (event: SessionYjsUpdateEvent) => void;
     onPlaybackCommand: (command: SessionPlaybackCommand) => void;
     onClockConfig: (config: SessionClockConfig | null) => void;
     onFileSaved: (filePath: string, content: string) => void;
-    onHostFileMutated?: () => void;
+    onPathRenamed?: (event: SessionPathRenamedEvent) => void;
+    onPathDeleted?: (event: SessionPathDeletedEvent) => void;
 }
 
 type ControlMessage =
-    | { type: 'hello'; peerId: string; name: string }
+    | { type: 'hello'; name: string; t0: number }
     | {
           type: 'welcome';
+          assignedPeerId: string;
+          assignedColor: string;
           hostId: string;
           hostName: string;
-          assignedColor: string;
+          t0: number;
+          t1: number;
           peers: SessionPeer[];
           fileTree: FileTreeEntry[];
           manifest: AssetManifestEntry[];
@@ -89,10 +105,11 @@ type ControlMessage =
     | { type: 'manifest'; manifest: AssetManifestEntry[] }
     | { type: 'ping'; id: number; t0: number }
     | { type: 'pong'; id: number; t0: number; t1: number }
-    | { type: 'clock'; clock: SessionClockState }
     | { type: 'playback'; command: SessionPlaybackCommand }
     | { type: 'cursor'; peerId: string; cursor: RemoteCursorState | null }
     | { type: 'fileSaved'; filePath: string; content: string }
+    | { type: 'pathRenamed'; oldPath: string; newPath: string }
+    | { type: 'pathDeleted'; path: string }
     | { type: 'rpcReq'; reqId: string; method: string; params: unknown }
     | {
           type: 'rpcRes';
@@ -109,6 +126,8 @@ interface ConnectedGuest {
     socket: Duplex;
     peer: SessionPeer;
     decoder: FrameDecoder;
+    /** Workspace-relative paths this guest has opened and subscribed to. */
+    openFiles: Set<string>;
 }
 
 interface PendingRpc {
@@ -118,7 +137,9 @@ interface PendingRpc {
 }
 
 interface PendingAssetDownload {
-    chunks: Array<{ offset: number; data: Uint8Array }>;
+    maxBytes: number;
+    receivedBytes: number;
+    chunks: Uint8Array[];
     resolve: (data: Uint8Array) => void;
     reject: (err: Error) => void;
     timer: ReturnType<typeof setTimeout>;
@@ -146,7 +167,7 @@ function parseBootstrapEnv():
     return nodes.length > 0 ? nodes : undefined;
 }
 
-/** Normalize a workspace-relative path to POSIX format without leading slash. */
+/** Normalize a workspace-relative path to POSIX format without leading slash or hidden segments. */
 export function normalizeRelativePath(relPath: string): string {
     const posix = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
     const normalized = path.posix.normalize(posix);
@@ -154,22 +175,49 @@ export function normalizeRelativePath(relPath: string): string {
         normalized === '.' ||
         normalized === '' ||
         normalized.startsWith('..') ||
-        path.posix.isAbsolute(normalized)
+        path.posix.isAbsolute(normalized) ||
+        /^[a-zA-Z]:/.test(normalized)
     ) {
         throw new Error(`Invalid workspace-relative path: ${relPath}`);
+    }
+    const segments = normalized.split('/');
+    if (segments.some((seg) => seg === '..' || isIgnoredName(seg))) {
+        throw new Error(`Disallowed workspace path: ${relPath}`);
     }
     return normalized;
 }
 
+/**
+ * Resolve `relPath` inside `workspaceRoot` and verify via `realpathSync` that
+ * existing ancestor symlinks cannot escape the workspace root.
+ */
 function resolveInsideWorkspace(
     workspaceRoot: string,
     relPath: string,
 ): string {
     const normalized = normalizeRelativePath(relPath);
-    const rootResolved = path.resolve(workspaceRoot);
-    const full = path.resolve(rootResolved, normalized);
-    if (full !== rootResolved && !full.startsWith(rootResolved + path.sep)) {
+    const rootReal = fs.realpathSync(path.resolve(workspaceRoot));
+    const full = path.resolve(rootReal, normalized);
+    if (full !== rootReal && !full.startsWith(rootReal + path.sep)) {
         throw new Error(`Path escapes workspace: ${relPath}`);
+    }
+    // Walk up to the deepest existing ancestor and verify its realpath stays inside rootReal.
+    let probe = full;
+    while (!fs.existsSync(probe)) {
+        const parent = path.dirname(probe);
+        if (parent === probe) {
+            break;
+        }
+        probe = parent;
+    }
+    if (fs.existsSync(probe)) {
+        const probeReal = fs.realpathSync(probe);
+        if (
+            probeReal !== rootReal &&
+            !probeReal.startsWith(rootReal + path.sep)
+        ) {
+            throw new Error(`Symlink escapes workspace: ${relPath}`);
+        }
     }
     return full;
 }
@@ -185,6 +233,10 @@ function defaultClock(): SessionClockState {
     };
 }
 
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /**
  * Host-authoritative P2P multiplayer session manager over Hyperswarm + Yjs.
  */
@@ -198,6 +250,9 @@ export class SessionManager {
     private hostName: string | null = null;
     private lastError: string | undefined;
 
+    /** Monotonic counter invalidated on every leave/host/join to cancel stale async setup. */
+    private sessionGen = 0;
+
     private swarm: Hyperswarm | null = null;
     private hostSocket: Duplex | null = null;
     private readonly guests = new Map<string, ConnectedGuest>();
@@ -209,9 +264,20 @@ export class SessionManager {
     private guestAssetCache: GuestAssetCache | null = null;
     private docs: WorkspaceDocStore | null = null;
 
+    /** Deduplicate concurrent openFile/hostLoadFile calls per path. */
+    private readonly inFlightOpens = new Map<
+        string,
+        Promise<{ content: string; savedContent: string; state: Uint8Array }>
+    >();
+    /** Buffer Yjs updates that arrive on a Guest while `openFile(path)` is in flight. */
+    private readonly pendingGuestUpdates = new Map<string, Uint8Array[]>();
+
     private clock: SessionClockState = defaultClock();
     private readonly clockFilter = new ClockSyncFilter();
     private pingTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly burstPingTimers = new Set<ReturnType<typeof setTimeout>>();
+    private readonly pingPerfStart = new Map<number, number>();
+    private helloPerfStart = 0;
     private pingSeq = 0;
     private playbackSeq = 0;
     private lastPlayback: SessionPlaybackCommand | null = null;
@@ -226,6 +292,10 @@ export class SessionManager {
 
     /** Strict FIFO serialization queue for semantic control commits on the Host. */
     private controlCommitQueue: Promise<unknown> = Promise.resolve();
+
+    /** Coalescing state for serialized Host workspace refreshes. */
+    private refreshInFlight = false;
+    private refreshDirty = false;
 
     constructor(private readonly bridge: SessionHostBridge) {}
 
@@ -269,33 +339,50 @@ export class SessionManager {
         );
     }
 
-    private emitState(): void {
+    /** Encode full Yjs state for a file so the renderer's `Y.Doc` can hydrate cleanly. */
+    getDocState(relativePath: string): Uint8Array | null {
+        return (
+            this.docs?.encodeState(normalizeRelativePath(relativePath)) ?? null
+        );
+    }
+
+    private emitState(treeChanged = false): void {
         this.bridge.onStateChange(this.getSnapshot());
+        if (treeChanged) {
+            this.bridge.onWorkspaceTreeChanged?.();
+        }
     }
 
     private createDocStore(): WorkspaceDocStore {
         return new WorkspaceDocStore({
-            onLocalUpdate: (filePath, update) => {
+            onNetworkUpdate: (filePath, update) => {
                 const frame = encodeYjsFrame(filePath, update);
                 if (this.role === 'host') {
-                    this.broadcastRaw(frame);
+                    this.broadcastYjsToSubscribers(filePath, frame);
                 } else if (this.hostSocket) {
                     this.safeWrite(this.hostSocket, frame);
                 }
             },
-            onTextDelta: (filePath, ops, fullContent) => {
-                this.bridge.onTextDelta({ filePath, fullContent, ops });
+            onRendererUpdate: (filePath, update) => {
+                this.bridge.onYjsUpdate({ filePath, update });
             },
         });
     }
 
     private createSwarm(): Hyperswarm {
         const bootstrap = parseBootstrapEnv();
-        return bootstrap ? new Hyperswarm({ bootstrap }) : new Hyperswarm();
+        const swarm = bootstrap
+            ? new Hyperswarm({ bootstrap })
+            : new Hyperswarm();
+        swarm.on('error', (err) => {
+            console.warn('[session] swarm error:', err);
+        });
+        return swarm;
     }
 
     async hostSession(options: HostSessionOptions): Promise<SessionSnapshot> {
         await this.leaveSession();
+        const gen = ++this.sessionGen;
 
         const workspaceRoot = this.bridge.getHostWorkspaceRoot();
         if (!workspaceRoot) {
@@ -333,11 +420,32 @@ export class SessionManager {
         ];
 
         this.docs = this.createDocStore();
-        this.fileTree = await this.bridge.listWorkspaceTree(workspaceRoot);
+        // Seed any open dirty Host buffers BEFORE announcing on the swarm so
+        // early-joining guests never read stale disk text for an edited file.
+        if (options.initialBuffers) {
+            for (const buf of options.initialBuffers) {
+                try {
+                    const norm = normalizeRelativePath(buf.path);
+                    this.docs.ensureDoc(norm, buf.content);
+                    this.docs.markSaved(norm, buf.savedContent);
+                } catch {
+                    // Skip paths outside the workspace.
+                }
+            }
+        }
+
+        const tree = await this.bridge.listWorkspaceTree(workspaceRoot);
+        if (this.sessionGen !== gen) {
+            throw new Error('Session cancelled');
+        }
+        this.fileTree = tree;
         this.hostAssetStore = new HostAssetStore(workspaceRoot);
         await this.hostAssetStore.rebuildManifest(this.fileTree);
+        if (this.sessionGen !== gen) {
+            throw new Error('Session cancelled');
+        }
 
-        this.emitState();
+        this.emitState(true);
 
         const swarm = this.createSwarm();
         this.swarm = swarm;
@@ -348,15 +456,20 @@ export class SessionManager {
 
         const discovery = swarm.join(topic, { client: false, server: true });
         await discovery.flushed();
+        if (this.sessionGen !== gen) {
+            await swarm.destroy().catch(() => {});
+            throw new Error('Session cancelled');
+        }
 
         this.status = 'connected';
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
-        this.emitState();
+        this.emitState(true);
         return this.getSnapshot();
     }
 
     async joinSession(options: JoinSessionOptions): Promise<SessionSnapshot> {
         await this.leaveSession();
+        const gen = ++this.sessionGen;
 
         const roomCode = normalizeRoomCode(options.roomCode);
         const topic = topicFromRoomCode(roomCode);
@@ -403,7 +516,7 @@ export class SessionManager {
         });
 
         swarm.on('connection', (socket: Duplex) => {
-            if (this.hostSocket) {
+            if (this.sessionGen !== gen || this.hostSocket) {
                 socket.destroy();
                 return;
             }
@@ -415,6 +528,9 @@ export class SessionManager {
 
         try {
             await connectedPromise;
+            if (this.sessionGen !== gen) {
+                throw new Error('Session cancelled');
+            }
         } catch (err) {
             await this.leaveSession();
             this.lastError = err instanceof Error ? err.message : String(err);
@@ -426,13 +542,28 @@ export class SessionManager {
     }
 
     async leaveSession(): Promise<void> {
+        this.sessionGen++;
         if (this.pingTimer) {
             clearInterval(this.pingTimer);
             this.pingTimer = null;
         }
-        if (this.role === 'host') {
-            this.broadcastJson({ type: 'hostLeaving' });
+        for (const t of this.burstPingTimers) {
+            clearTimeout(t);
         }
+        this.burstPingTimers.clear();
+        this.pingPerfStart.clear();
+
+        if (this.role === 'host' && this.guests.size > 0) {
+            const goodbye = encodeJsonFrame({ type: 'hostLeaving' });
+            for (const guest of this.guests.values()) {
+                if (!guest.socket.destroyed && !guest.socket.writableEnded) {
+                    guest.socket.end(goodbye);
+                }
+            }
+            // Brief yield so kernel buffers can flush `hostLeaving` before teardown.
+            await new Promise((r) => setTimeout(r, 30));
+        }
+
         for (const pending of this.pendingRpcs.values()) {
             clearTimeout(pending.timer);
             pending.reject(new Error('Session closed'));
@@ -443,6 +574,8 @@ export class SessionManager {
             pending.reject(new Error('Session closed'));
         }
         this.pendingAssets.clear();
+        this.inFlightOpens.clear();
+        this.pendingGuestUpdates.clear();
 
         if (this.welcomeWaiter) {
             this.welcomeWaiter.reject(new Error('Session cancelled'));
@@ -488,8 +621,13 @@ export class SessionManager {
         this.bridge.onClockConfig(null);
 
         if (wasActive) {
-            this.emitState();
+            this.emitState(true);
         }
+    }
+
+    /** Synchronous best-effort cleanup for `app.on('will-quit')`. */
+    cleanupSyncOnQuit(): void {
+        this.guestAssetCache?.cleanupSessionMirrorSync();
     }
 
     // -------------------------------------------------------------------------
@@ -498,11 +636,11 @@ export class SessionManager {
 
     /**
      * Open a workspace-relative file in the session, ensuring its Yjs doc is
-     * hydrated and returning its live content + last-saved content.
+     * hydrated and returning its live content, saved content, and encoded Yjs state.
      */
     async openFile(
         relativePath: string,
-    ): Promise<{ content: string; savedContent: string }> {
+    ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
         const normalized = normalizeRelativePath(relativePath);
         if (!this.docs) {
             throw new Error('No active session');
@@ -511,26 +649,59 @@ export class SessionManager {
             return this.hostLoadFile(normalized);
         }
         const existing = this.docs.getContent(normalized);
-        if (existing !== null) {
+        const existingState = this.docs.encodeState(normalized);
+        if (existing !== null && existingState !== null) {
             return {
                 content: existing,
                 savedContent: this.docs.getSavedContent(normalized) ?? existing,
+                state: existingState,
             };
         }
-        const res = (await this.sendRpcToHost('openFile', {
-            path: normalized,
-        })) as {
-            stateBase64: string;
-            savedContent: string;
-        };
-        const state = Buffer.from(res.stateBase64, 'base64');
-        this.docs.applyRemoteUpdate(normalized, new Uint8Array(state), true);
-        this.docs.markSaved(normalized, res.savedContent);
-        const content = this.docs.getContent(normalized) ?? res.savedContent;
-        return { content, savedContent: res.savedContent };
+        const inFlight = this.inFlightOpens.get(normalized);
+        if (inFlight) {
+            return inFlight;
+        }
+
+        const buffered: Uint8Array[] = [];
+        this.pendingGuestUpdates.set(normalized, buffered);
+
+        const task = (async () => {
+            const res = (await this.sendRpcToHost('openFile', {
+                path: normalized,
+            })) as {
+                stateBase64: string;
+                savedContent: string;
+            };
+            if (!this.docs) {
+                throw new Error('Session closed');
+            }
+            const initial = Buffer.from(res.stateBase64, 'base64');
+            this.docs.applyRemoteUpdate(
+                normalized,
+                new Uint8Array(initial),
+                true,
+            );
+            this.docs.markSaved(normalized, res.savedContent);
+            // Replay any live Yjs updates that arrived while `openFile` was in flight.
+            const queued = this.pendingGuestUpdates.get(normalized) ?? [];
+            this.pendingGuestUpdates.delete(normalized);
+            for (const u of queued) {
+                this.docs.applyRemoteUpdate(normalized, u);
+            }
+            const content =
+                this.docs.getContent(normalized) ?? res.savedContent;
+            const state = this.docs.encodeState(normalized) ?? new Uint8Array();
+            return { content, savedContent: res.savedContent, state };
+        })().finally(() => {
+            this.inFlightOpens.delete(normalized);
+            this.pendingGuestUpdates.delete(normalized);
+        });
+
+        this.inFlightOpens.set(normalized, task);
+        return task;
     }
 
-    /** Seed or sync a file the Host already had open locally (including dirty text). */
+    /** Seed a file the Host already had open locally (including dirty text). */
     seedHostBuffer(
         relativePath: string,
         content: string,
@@ -546,24 +717,46 @@ export class SessionManager {
         }
     }
 
-    applyLocalTextChanges(
-        relativePath: string,
-        changes: readonly LocalTextChange[],
-    ): void {
+    /** Apply a native Yjs CRDT update produced by the local renderer's Monaco editor. */
+    applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
         if (!this.docs || !this.isConnected()) {
             return;
         }
         const normalized = normalizeRelativePath(relativePath);
-        this.docs.applyLocalChanges(normalized, changes);
+        if (!this.docs.has(normalized)) {
+            return;
+        }
+        this.docs.applyLocalRendererUpdate(normalized, update);
+    }
+
+    /** Mirror an external Host disk edit into the open Yjs doc so peers stay synced. */
+    syncHostFileFromDisk(relativePath: string, diskContent: string): void {
+        if (this.role !== 'host' || !this.docs) {
+            return;
+        }
+        try {
+            const normalized = normalizeRelativePath(relativePath);
+            this.docs.syncFromDisk(normalized, diskContent);
+        } catch {
+            // Ignore paths outside workspace or ignored names.
+        }
     }
 
     updateLocalCursor(cursor: RemoteCursorState | null): void {
         if (!this.isConnected() || !this.selfId) {
             return;
         }
-        const normalizedCursor = cursor
-            ? { ...cursor, filePath: normalizeRelativePath(cursor.filePath) }
-            : null;
+        let normalizedCursor: RemoteCursorState | null = null;
+        if (cursor) {
+            try {
+                normalizedCursor = {
+                    ...cursor,
+                    filePath: normalizeRelativePath(cursor.filePath),
+                };
+            } catch {
+                normalizedCursor = null;
+            }
+        }
         this.applyPeerCursor(this.selfId, normalizedCursor);
         const msg: ControlMessage = {
             cursor: normalizedCursor,
@@ -585,6 +778,21 @@ export class SessionManager {
         return (await this.sendRpcToHost('saveFile', {
             path: normalized,
         })) as { savedContent: string };
+    }
+
+    /** Create or overwrite a file (used for Save As / untitled save / TraceTool outputs). */
+    async writeFileContent(
+        relativePath: string,
+        content: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        const normalized = normalizeRelativePath(relativePath);
+        if (this.role === 'host') {
+            return this.hostWriteFileContent(normalized, content);
+        }
+        return (await this.sendRpcToHost('writeFile', {
+            content,
+            path: normalized,
+        })) as { path: string; savedContent: string };
     }
 
     async createFile(
@@ -698,7 +906,7 @@ export class SessionManager {
         }
         await this.guestAssetCache.ensureAssetsReferencedInSource(
             source,
-            (sha256) => this.fetchAssetBlobFromHost(sha256),
+            (sha256, maxBytes) => this.fetchAssetBlobFromHost(sha256, maxBytes),
         );
     }
 
@@ -711,12 +919,12 @@ export class SessionManager {
         if (!entry) {
             return null;
         }
-        return this.guestAssetCache.ensureAsset(entry, (sha256) =>
-            this.fetchAssetBlobFromHost(sha256),
+        return this.guestAssetCache.ensureAsset(entry, (sha256, maxBytes) =>
+            this.fetchAssetBlobFromHost(sha256, maxBytes),
         );
     }
 
-    /** Refresh tree and asset manifest when Host's local disk watcher fires. */
+    /** Refresh tree and asset manifest when Host's local disk watcher fires (coalesced). */
     async refreshHostWorkspace(): Promise<void> {
         if (
             this.role !== 'host' ||
@@ -725,43 +933,92 @@ export class SessionManager {
         ) {
             return;
         }
-        this.fileTree = await this.bridge.listWorkspaceTree(
-            this.hostWorkspaceRoot,
-        );
-        const manifest = await this.hostAssetStore.rebuildManifest(
-            this.fileTree,
-        );
-        this.broadcastJson({ fileTree: this.fileTree, type: 'tree' });
-        this.broadcastJson({ manifest, type: 'manifest' });
-        this.emitState();
+        if (this.refreshInFlight) {
+            this.refreshDirty = true;
+            return;
+        }
+        this.refreshInFlight = true;
+        try {
+            do {
+                this.refreshDirty = false;
+                const root = this.hostWorkspaceRoot;
+                const store = this.hostAssetStore;
+                if (!root || !store || this.role !== 'host') {
+                    break;
+                }
+                const tree = await this.bridge.listWorkspaceTree(root);
+                const manifest = await store.rebuildManifest(tree);
+                if (this.role !== 'host') {
+                    break;
+                }
+                this.fileTree = tree;
+                this.broadcastJson({ fileTree: this.fileTree, type: 'tree' });
+                this.broadcastJson({ manifest, type: 'manifest' });
+                this.emitState(true);
+            } while (this.refreshDirty);
+        } finally {
+            this.refreshInFlight = false;
+        }
     }
 
     // -------------------------------------------------------------------------
     // Host-Side Operations
     // -------------------------------------------------------------------------
 
+    private async readDiskForEditor(absPath: string): Promise<string> {
+        const raw = this.bridge.readFileForEditor
+            ? await this.bridge.readFileForEditor(absPath)
+            : await fsp.readFile(absPath, 'utf8');
+        return normalizeLf(raw);
+    }
+
+    private async writeDiskFromEditor(
+        absPath: string,
+        content: string,
+    ): Promise<void> {
+        await fsp.mkdir(path.dirname(absPath), { recursive: true });
+        if (this.bridge.writeFileFromEditor) {
+            await this.bridge.writeFileFromEditor(absPath, content);
+        } else {
+            await fsp.writeFile(absPath, content, 'utf8');
+        }
+    }
+
     private async hostLoadFile(
         normalizedPath: string,
-    ): Promise<{ content: string; savedContent: string }> {
+    ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
         if (!this.hostWorkspaceRoot || !this.docs) {
             throw new Error('Host workspace not active');
         }
         const existing = this.docs.getContent(normalizedPath);
-        if (existing !== null) {
+        const existingState = this.docs.encodeState(normalizedPath);
+        if (existing !== null && existingState !== null) {
             return {
                 content: existing,
                 savedContent:
                     this.docs.getSavedContent(normalizedPath) ?? existing,
+                state: existingState,
             };
         }
-        const absPath = resolveInsideWorkspace(
-            this.hostWorkspaceRoot,
-            normalizedPath,
-        );
-        const diskContent = await fsp.readFile(absPath, 'utf8');
-        this.docs.ensureDoc(normalizedPath, diskContent);
-        this.docs.markSaved(normalizedPath, diskContent);
-        return { content: diskContent, savedContent: diskContent };
+        const inFlight = this.inFlightOpens.get(normalizedPath);
+        if (inFlight) {
+            return inFlight;
+        }
+        const task = (async () => {
+            const absPath = resolveInsideWorkspace(
+                this.hostWorkspaceRoot!,
+                normalizedPath,
+            );
+            const diskContent = await this.readDiskForEditor(absPath);
+            this.docs!.ensureDoc(normalizedPath, diskContent);
+            this.docs!.markSaved(normalizedPath, diskContent);
+            const state = this.docs!.encodeState(normalizedPath)!;
+            return { content: diskContent, savedContent: diskContent, state };
+        })().finally(() => {
+            this.inFlightOpens.delete(normalizedPath);
+        });
+        this.inFlightOpens.set(normalizedPath, task);
+        return task;
     }
 
     private async hostSaveFile(
@@ -776,8 +1033,7 @@ export class SessionManager {
             this.hostWorkspaceRoot,
             normalizedPath,
         );
-        await fsp.mkdir(path.dirname(absPath), { recursive: true });
-        await fsp.writeFile(absPath, content, 'utf8');
+        await this.writeDiskFromEditor(absPath, content);
         this.docs.markSaved(normalizedPath, content);
         this.bridge.onFileSaved(normalizedPath, content);
         this.broadcastJson({
@@ -785,13 +1041,44 @@ export class SessionManager {
             filePath: normalizedPath,
             type: 'fileSaved',
         });
-        this.bridge.onHostFileMutated?.();
         return { savedContent: content };
+    }
+
+    private async hostWriteFileContent(
+        normalizedPath: string,
+        rawContent: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        if (!this.hostWorkspaceRoot || !this.docs) {
+            throw new Error('Host workspace not active');
+        }
+        const content = normalizeLf(rawContent);
+        const absPath = resolveInsideWorkspace(
+            this.hostWorkspaceRoot,
+            normalizedPath,
+        );
+        const existedOnDisk = fs.existsSync(absPath);
+        await this.writeDiskFromEditor(absPath, content);
+        if (this.docs.has(normalizedPath)) {
+            this.docs.syncFromDisk(normalizedPath, content);
+        } else {
+            this.docs.ensureDoc(normalizedPath, content);
+            this.docs.markSaved(normalizedPath, content);
+        }
+        this.bridge.onFileSaved(normalizedPath, content);
+        this.broadcastJson({
+            content,
+            filePath: normalizedPath,
+            type: 'fileSaved',
+        });
+        if (!existedOnDisk) {
+            await this.refreshHostWorkspace();
+        }
+        return { path: normalizedPath, savedContent: content };
     }
 
     private async hostCreateFile(
         normalizedPath: string,
-        content: string,
+        rawContent: string,
     ): Promise<void> {
         if (!this.hostWorkspaceRoot || !this.docs) {
             throw new Error('Host workspace not active');
@@ -803,12 +1090,11 @@ export class SessionManager {
         if (fs.existsSync(absPath)) {
             throw new Error(`File already exists: ${normalizedPath}`);
         }
-        await fsp.mkdir(path.dirname(absPath), { recursive: true });
-        await fsp.writeFile(absPath, content, 'utf8');
+        const content = normalizeLf(rawContent);
+        await this.writeDiskFromEditor(absPath, content);
         this.docs.ensureDoc(normalizedPath, content);
         this.docs.markSaved(normalizedPath, content);
         await this.refreshHostWorkspace();
-        this.bridge.onHostFileMutated?.();
     }
 
     private async hostCreateFolder(normalizedPath: string): Promise<void> {
@@ -821,7 +1107,6 @@ export class SessionManager {
         );
         await fsp.mkdir(absPath, { recursive: true });
         await this.refreshHostWorkspace();
-        this.bridge.onHostFileMutated?.();
     }
 
     private async hostRenamePath(
@@ -833,11 +1118,38 @@ export class SessionManager {
         }
         const absOld = resolveInsideWorkspace(this.hostWorkspaceRoot, oldNorm);
         const absNew = resolveInsideWorkspace(this.hostWorkspaceRoot, newNorm);
+        if (fs.existsSync(absNew)) {
+            const oldStat = await fsp.stat(absOld);
+            const newStat = await fsp.stat(absNew);
+            if (oldStat.ino !== newStat.ino) {
+                throw new Error(`Destination already exists: ${newNorm}`);
+            }
+        }
         await fsp.mkdir(path.dirname(absNew), { recursive: true });
         await fsp.rename(absOld, absNew);
         this.docs.rename(oldNorm, newNorm);
+        // Remap guest subscriptions for the renamed file or folder.
+        const prefix = `${oldNorm}/`;
+        for (const guest of this.guests.values()) {
+            const nextOpen = new Set<string>();
+            for (const p of guest.openFiles) {
+                if (p === oldNorm) {
+                    nextOpen.add(newNorm);
+                } else if (p.startsWith(prefix)) {
+                    nextOpen.add(`${newNorm}/${p.slice(prefix.length)}`);
+                } else {
+                    nextOpen.add(p);
+                }
+            }
+            guest.openFiles = nextOpen;
+        }
+        this.bridge.onPathRenamed?.({ newPath: newNorm, oldPath: oldNorm });
+        this.broadcastJson({
+            newPath: newNorm,
+            oldPath: oldNorm,
+            type: 'pathRenamed',
+        });
         await this.refreshHostWorkspace();
-        this.bridge.onHostFileMutated?.();
     }
 
     private async hostDeletePath(normalizedPath: string): Promise<void> {
@@ -848,10 +1160,23 @@ export class SessionManager {
             this.hostWorkspaceRoot,
             normalizedPath,
         );
-        await fsp.rm(absPath, { force: true, recursive: true });
+        if (this.bridge.trashPath) {
+            await this.bridge.trashPath(absPath);
+        } else {
+            await fsp.rm(absPath, { force: true, recursive: true });
+        }
         this.docs.delete(normalizedPath);
+        const prefix = `${normalizedPath}/`;
+        for (const guest of this.guests.values()) {
+            for (const p of [...guest.openFiles]) {
+                if (p === normalizedPath || p.startsWith(prefix)) {
+                    guest.openFiles.delete(p);
+                }
+            }
+        }
+        this.bridge.onPathDeleted?.({ path: normalizedPath });
+        this.broadcastJson({ path: normalizedPath, type: 'pathDeleted' });
         await this.refreshHostWorkspace();
-        this.bridge.onHostFileMutated?.();
     }
 
     /**
@@ -877,12 +1202,14 @@ export class SessionManager {
                 intent,
                 this.bridge.getCodeStyle(),
             );
-            if (computed.result.applied && computed.edit) {
-                this.docs.applyHostAtomicEdit(
+            if (
+                computed.result.applied &&
+                computed.edits &&
+                computed.edits.length > 0
+            ) {
+                this.docs.applyHostAtomicEdits(
                     intent.bufferPath,
-                    computed.edit.start,
-                    computed.edit.end,
-                    computed.edit.text,
+                    computed.edits,
                 );
             }
             return computed.result;
@@ -901,14 +1228,20 @@ export class SessionManager {
         const source = this.docs?.getContent(bufferPath) ?? loaded.content;
         const now = Date.now();
 
-        const nextTempo = tempoMeta?.tempo ?? this.clock.tempo;
-        const nextNum = tempoMeta?.numerator ?? this.clock.numerator;
-        const nextDen = tempoMeta?.denominator ?? this.clock.denominator;
+        const parsedMeta = extractPatchTempoMeta(source);
+        const nextTempo =
+            tempoMeta?.tempo ?? parsedMeta.tempo ?? this.clock.tempo;
+        const nextNum =
+            tempoMeta?.numerator ??
+            parsedMeta.numerator ??
+            this.clock.numerator;
+        const nextDen =
+            tempoMeta?.denominator ??
+            parsedMeta.denominator ??
+            this.clock.denominator;
 
         let atBar: number | undefined;
         if (!this.clock.playing) {
-            // Anchor bar 0 slightly in the future so every peer receives,
-            // compiles, and releases playback on the exact same bar boundary.
             this.clock = {
                 denominator: nextDen,
                 numerator: nextNum,
@@ -920,6 +1253,12 @@ export class SessionManager {
             atBar = 0;
         } else {
             const currentBar = barAtHostMs(this.clock, now);
+            if (trigger === 'NextBar') {
+                atBar = Math.ceil(currentBar + 0.15);
+            } else if (trigger === 'NextBeat') {
+                const beatStep = 1 / Math.max(1, this.clock.numerator);
+                atBar = Math.ceil((currentBar + 0.08) / beatStep) * beatStep;
+            }
             if (
                 nextTempo !== this.clock.tempo ||
                 nextNum !== this.clock.numerator ||
@@ -933,12 +1272,6 @@ export class SessionManager {
                     playing: true,
                     tempo: nextTempo,
                 };
-            }
-            if (trigger === 'NextBar') {
-                atBar = Math.ceil(currentBar + 0.15);
-            } else if (trigger === 'NextBeat') {
-                const beatStep = 1 / Math.max(1, this.clock.numerator);
-                atBar = Math.ceil((currentBar + 0.08) / beatStep) * beatStep;
             }
         }
 
@@ -997,51 +1330,76 @@ export class SessionManager {
                 return;
             }
             for (const frame of frames) {
-                if (frame.tag === TAG_JSON) {
-                    const msg = frame.json as ControlMessage;
-                    if (msg.type === 'hello') {
-                        peerId = msg.peerId;
-                        const color =
-                            PEER_COLORS[
-                                this.colorCounter++ % PEER_COLORS.length
-                            ];
-                        const peer: SessionPeer = {
-                            color,
-                            id: msg.peerId,
-                            name: msg.name || 'Guest',
-                            role: 'guest',
-                        };
-                        this.guests.set(peer.id, { decoder, peer, socket });
-                        this.peers = [
-                            ...this.peers.filter((p) => p.id !== peer.id),
-                            peer,
-                        ];
-                        this.sendJson(socket, {
-                            assignedColor: color,
-                            clock: this.clock,
-                            fileTree: this.fileTree,
-                            hostId: this.selfId ?? 'host',
-                            hostName: this.selfName,
-                            lastPlayback: this.lastPlayback,
-                            manifest: this.hostAssetStore?.getManifest() ?? [],
-                            peers: this.peers,
-                            type: 'welcome',
-                        });
-                        this.broadcastPeers();
-                        this.emitState();
-                    } else if (peerId) {
-                        void this.handleHostMessage(peerId, socket, msg);
-                    }
-                } else if (frame.tag === TAG_YJS && peerId) {
-                    const normalized = normalizeRelativePath(frame.filePath);
-                    this.docs?.applyRemoteUpdate(normalized, frame.update);
-                    // Relay Yjs update to all other guests.
-                    const raw = encodeYjsFrame(normalized, frame.update);
-                    for (const [id, guest] of this.guests) {
-                        if (id !== peerId) {
-                            this.safeWrite(guest.socket, raw);
+                try {
+                    if (frame.tag === TAG_JSON) {
+                        if (!isObjectRecord(frame.json)) {
+                            continue;
                         }
+                        const msg = frame.json as ControlMessage;
+                        if (msg.type === 'hello' && peerId === null) {
+                            // Host authoritatively assigns peerId so guests cannot
+                            // spoof or clobber another peer (or the Host).
+                            peerId = randomUUID();
+                            const color =
+                                PEER_COLORS[
+                                    this.colorCounter++ % PEER_COLORS.length
+                                ];
+                            const rawName =
+                                typeof msg.name === 'string'
+                                    ? msg.name.trim().slice(0, 48)
+                                    : '';
+                            const peer: SessionPeer = {
+                                color,
+                                id: peerId,
+                                name: rawName || 'Guest',
+                                role: 'guest',
+                            };
+                            this.guests.set(peer.id, {
+                                decoder,
+                                openFiles: new Set(),
+                                peer,
+                                socket,
+                            });
+                            this.peers = [...this.peers, peer];
+                            this.sendJson(socket, {
+                                assignedColor: color,
+                                assignedPeerId: peer.id,
+                                clock: this.clock,
+                                fileTree: this.fileTree,
+                                hostId: this.selfId ?? 'host',
+                                hostName: this.selfName,
+                                lastPlayback: this.lastPlayback,
+                                manifest:
+                                    this.hostAssetStore?.getManifest() ?? [],
+                                peers: this.peers,
+                                t0:
+                                    typeof msg.t0 === 'number'
+                                        ? msg.t0
+                                        : Date.now(),
+                                t1: Date.now(),
+                                type: 'welcome',
+                            });
+                            this.broadcastPeers();
+                            this.emitState();
+                        } else if (peerId) {
+                            void this.handleHostMessage(peerId, socket, msg);
+                        }
+                    } else if (frame.tag === TAG_YJS && peerId) {
+                        const normalized = normalizeRelativePath(
+                            frame.filePath,
+                        );
+                        // Reject Yjs updates for files not yet loaded on Host.
+                        if (!this.docs?.has(normalized)) {
+                            continue;
+                        }
+                        const sender = this.guests.get(peerId);
+                        sender?.openFiles.add(normalized);
+                        this.docs.applyRemoteUpdate(normalized, frame.update);
+                        const raw = encodeYjsFrame(normalized, frame.update);
+                        this.broadcastYjsToSubscribers(normalized, raw, peerId);
                     }
+                } catch {
+                    // Ignore malformed individual frame without crashing main.
                 }
             }
         });
@@ -1050,7 +1408,9 @@ export class SessionManager {
             if (!peerId) {
                 return;
             }
-            if (this.guests.delete(peerId)) {
+            const active = this.guests.get(peerId);
+            if (active && active.socket === socket) {
+                this.guests.delete(peerId);
                 this.peers = this.peers.filter((p) => p.id !== peerId);
                 this.broadcastPeers();
                 this.emitState();
@@ -1067,36 +1427,71 @@ export class SessionManager {
     ): Promise<void> {
         switch (msg.type) {
             case 'ping':
-                this.sendJson(socket, {
-                    id: msg.id,
-                    t0: msg.t0,
-                    t1: Date.now(),
-                    type: 'pong',
-                });
+                if (typeof msg.id === 'number' && typeof msg.t0 === 'number') {
+                    this.sendJson(socket, {
+                        id: msg.id,
+                        t0: msg.t0,
+                        t1: Date.now(),
+                        type: 'pong',
+                    });
+                }
                 break;
-            case 'cursor':
-                this.applyPeerCursor(peerId, msg.cursor);
+            case 'cursor': {
+                let sanitized: RemoteCursorState | null = null;
+                if (
+                    msg.cursor &&
+                    typeof msg.cursor.filePath === 'string' &&
+                    Number.isFinite(msg.cursor.lineNumber) &&
+                    Number.isFinite(msg.cursor.column)
+                ) {
+                    try {
+                        sanitized = {
+                            ...msg.cursor,
+                            filePath: normalizeRelativePath(
+                                msg.cursor.filePath,
+                            ),
+                        };
+                    } catch {
+                        sanitized = null;
+                    }
+                }
+                this.applyPeerCursor(peerId, sanitized);
                 for (const [id, guest] of this.guests) {
                     if (id !== peerId) {
                         this.sendJson(guest.socket, {
-                            cursor: msg.cursor,
+                            cursor: sanitized,
                             peerId,
                             type: 'cursor',
                         });
                     }
                 }
                 break;
+            }
             case 'assetReq':
-                await this.streamAssetToGuest(socket, msg.reqId, msg.sha256);
+                if (
+                    typeof msg.reqId === 'string' &&
+                    typeof msg.sha256 === 'string'
+                ) {
+                    await this.streamAssetToGuest(
+                        socket,
+                        msg.reqId,
+                        msg.sha256,
+                    );
+                }
                 break;
             case 'rpcReq':
-                await this.handleHostRpc(
-                    peerId,
-                    socket,
-                    msg.reqId,
-                    msg.method,
-                    msg.params,
-                );
+                if (
+                    typeof msg.reqId === 'string' &&
+                    typeof msg.method === 'string'
+                ) {
+                    await this.handleHostRpc(
+                        peerId,
+                        socket,
+                        msg.reqId,
+                        msg.method,
+                        msg.params,
+                    );
+                }
                 break;
             default:
                 break;
@@ -1119,13 +1514,28 @@ export class SessionManager {
         }
         try {
             for await (const chunk of this.hostAssetStore.readChunks(sha256)) {
-                if (socket.destroyed) {
+                if (socket.destroyed || socket.writableEnded) {
                     return;
                 }
-                this.safeWrite(
-                    socket,
-                    encodeAssetChunkFrame(reqId, chunk.offset, chunk.data),
+                const frame = encodeAssetChunkFrame(
+                    reqId,
+                    chunk.offset,
+                    chunk.data,
                 );
+                const ok = socket.write(frame);
+                if (!ok) {
+                    await new Promise<void>((resolve) => {
+                        const done = () => {
+                            socket.off('drain', done);
+                            socket.off('close', done);
+                            socket.off('error', done);
+                            resolve();
+                        };
+                        socket.once('drain', done);
+                        socket.once('close', done);
+                        socket.once('error', done);
+                    });
+                }
             }
             this.sendJson(socket, { ok: true, reqId, type: 'assetEnd' });
         } catch (err) {
@@ -1147,23 +1557,29 @@ export class SessionManager {
     ): Promise<void> {
         try {
             let result: unknown;
-            const p = (params ?? {}) as Record<string, unknown>;
+            const p = isObjectRecord(params) ? params : {};
             switch (method) {
                 case 'openFile': {
                     const normalized = normalizeRelativePath(String(p.path));
                     const loaded = await this.hostLoadFile(normalized);
-                    const state = this.docs?.encodeState(normalized);
+                    this.guests.get(peerId)?.openFiles.add(normalized);
                     result = {
                         savedContent: loaded.savedContent,
-                        stateBase64: state
-                            ? Buffer.from(state).toString('base64')
-                            : '',
+                        stateBase64: Buffer.from(loaded.state).toString(
+                            'base64',
+                        ),
                     };
                     break;
                 }
                 case 'saveFile':
                     result = await this.hostSaveFile(
                         normalizeRelativePath(String(p.path)),
+                    );
+                    break;
+                case 'writeFile':
+                    result = await this.hostWriteFileContent(
+                        normalizeRelativePath(String(p.path)),
+                        typeof p.content === 'string' ? p.content : '',
                     );
                     break;
                 case 'createFile': {
@@ -1246,19 +1662,52 @@ export class SessionManager {
                 return;
             }
             for (const frame of frames) {
-                if (frame.tag === TAG_JSON) {
-                    this.handleGuestMessage(frame.json as ControlMessage);
-                } else if (frame.tag === TAG_YJS) {
-                    const normalized = normalizeRelativePath(frame.filePath);
-                    this.docs?.applyRemoteUpdate(normalized, frame.update);
-                } else if (frame.tag === TAG_ASSET_CHUNK) {
-                    const dl = this.pendingAssets.get(frame.reqId);
-                    if (dl) {
-                        dl.chunks.push({
-                            data: frame.data,
-                            offset: frame.offset,
-                        });
+                try {
+                    if (frame.tag === TAG_JSON) {
+                        if (!isObjectRecord(frame.json)) {
+                            continue;
+                        }
+                        this.handleGuestMessage(frame.json as ControlMessage);
+                    } else if (frame.tag === TAG_YJS) {
+                        const normalized = normalizeRelativePath(
+                            frame.filePath,
+                        );
+                        // Buffer updates while `openFile` is in flight; drop updates for
+                        // files the Guest has never opened so we never create a poisoned doc.
+                        const pending =
+                            this.pendingGuestUpdates.get(normalized);
+                        if (pending) {
+                            pending.push(frame.update);
+                        } else if (this.docs?.has(normalized)) {
+                            this.docs.applyRemoteUpdate(
+                                normalized,
+                                frame.update,
+                            );
+                        }
+                    } else if (frame.tag === TAG_ASSET_CHUNK) {
+                        const dl = this.pendingAssets.get(frame.reqId);
+                        if (dl) {
+                            const nextTotal =
+                                dl.receivedBytes + frame.data.byteLength;
+                            if (
+                                frame.offset !== dl.receivedBytes ||
+                                nextTotal > dl.maxBytes
+                            ) {
+                                this.pendingAssets.delete(frame.reqId);
+                                clearTimeout(dl.timer);
+                                dl.reject(
+                                    new Error(
+                                        `Invalid asset chunk offset/size (${frame.offset}, +${frame.data.byteLength})`,
+                                    ),
+                                );
+                            } else {
+                                dl.chunks.push(frame.data);
+                                dl.receivedBytes = nextTotal;
+                            }
+                        }
                     }
+                } catch {
+                    // Ignore malformed individual frame without crashing main.
                 }
             }
         });
@@ -1268,12 +1717,7 @@ export class SessionManager {
                 return;
             }
             this.hostSocket = null;
-            if (this.welcomeWaiter) {
-                this.welcomeWaiter.reject(
-                    new Error('Disconnected before joining session'),
-                );
-                this.welcomeWaiter = null;
-            } else if (this.status === 'connected') {
+            if (this.status === 'connected') {
                 this.lastError = 'Host disconnected';
                 void this.leaveSession();
             }
@@ -1281,9 +1725,10 @@ export class SessionManager {
         socket.on('close', onDisconnect);
         socket.on('error', onDisconnect);
 
+        this.helloPerfStart = performance.now();
         this.sendJson(socket, {
             name: this.selfName,
-            peerId: this.selfId ?? randomUUID(),
+            t0: Date.now(),
             type: 'hello',
         });
     }
@@ -1291,6 +1736,7 @@ export class SessionManager {
     private handleGuestMessage(msg: ControlMessage): void {
         switch (msg.type) {
             case 'welcome':
+                this.selfId = msg.assignedPeerId;
                 this.hostName = msg.hostName;
                 this.selfColor = msg.assignedColor;
                 this.peers = msg.peers;
@@ -1298,12 +1744,20 @@ export class SessionManager {
                 this.clock = msg.clock;
                 this.lastPlayback = msg.lastPlayback;
                 this.guestAssetCache?.updateManifest(msg.manifest);
+                // Seed initial clock offset from the hello/welcome handshake
+                // BEFORE installing `SessionClockConfig` and running late-join playback.
+                this.clockFilter.recordSample(
+                    msg.t0,
+                    msg.t1,
+                    Date.now(),
+                    performance.now() - this.helloPerfStart,
+                );
                 this.status = 'connected';
                 this.startGuestClockSync();
                 this.bridge.onClockConfig(
                     toLocalClockConfig(this.clock, this.clockFilter.offsetMs),
                 );
-                this.emitState();
+                this.emitState(true);
                 if (this.welcomeWaiter) {
                     const w = this.welcomeWaiter;
                     this.welcomeWaiter = null;
@@ -1319,24 +1773,25 @@ export class SessionManager {
                 break;
             case 'tree':
                 this.fileTree = msg.fileTree;
-                this.emitState();
+                this.emitState(true);
                 break;
             case 'manifest':
                 this.guestAssetCache?.updateManifest(msg.manifest);
                 break;
-            case 'pong':
-                this.clockFilter.recordSample(msg.t0, msg.t1, Date.now());
+            case 'pong': {
+                const startPerf = this.pingPerfStart.get(msg.id);
+                this.pingPerfStart.delete(msg.id);
+                const rtt =
+                    startPerf !== undefined
+                        ? performance.now() - startPerf
+                        : undefined;
+                this.clockFilter.recordSample(msg.t0, msg.t1, Date.now(), rtt);
                 this.bridge.onClockConfig(
                     toLocalClockConfig(this.clock, this.clockFilter.offsetMs),
                 );
                 this.emitState();
                 break;
-            case 'clock':
-                this.clock = msg.clock;
-                this.bridge.onClockConfig(
-                    toLocalClockConfig(this.clock, this.clockFilter.offsetMs),
-                );
-                break;
+            }
             case 'playback':
                 this.clock = msg.command.clock;
                 this.lastPlayback = msg.command;
@@ -1351,6 +1806,17 @@ export class SessionManager {
             case 'fileSaved':
                 this.docs?.markSaved(msg.filePath, msg.content);
                 this.bridge.onFileSaved(msg.filePath, msg.content);
+                break;
+            case 'pathRenamed':
+                this.docs?.rename(msg.oldPath, msg.newPath);
+                this.bridge.onPathRenamed?.({
+                    newPath: msg.newPath,
+                    oldPath: msg.oldPath,
+                });
+                break;
+            case 'pathDeleted':
+                this.docs?.delete(msg.path);
+                this.bridge.onPathDeleted?.({ path: msg.path });
                 break;
             case 'rpcRes': {
                 const pending = this.pendingRpcs.get(msg.reqId);
@@ -1377,14 +1843,11 @@ export class SessionManager {
                             new Error(msg.error ?? 'Asset transfer failed'),
                         );
                     } else {
-                        dl.chunks.sort((a, b) => a.offset - b.offset);
-                        const total = dl.chunks.reduce(
-                            (sum, c) => sum + c.data.byteLength,
-                            0,
-                        );
-                        const combined = new Uint8Array(total);
-                        for (const c of dl.chunks) {
-                            combined.set(c.data, c.offset);
+                        const combined = new Uint8Array(dl.receivedBytes);
+                        let pos = 0;
+                        for (const chunk of dl.chunks) {
+                            combined.set(chunk, pos);
+                            pos += chunk.byteLength;
                         }
                         dl.resolve(combined);
                     }
@@ -1405,15 +1868,28 @@ export class SessionManager {
             if (!this.hostSocket) {
                 return;
             }
+            const id = ++this.pingSeq;
+            this.pingPerfStart.set(id, performance.now());
+            if (this.pingPerfStart.size > 32) {
+                const oldest = this.pingPerfStart.keys().next().value;
+                if (oldest !== undefined) {
+                    this.pingPerfStart.delete(oldest);
+                }
+            }
             this.sendJson(this.hostSocket, {
-                id: ++this.pingSeq,
+                id,
                 t0: Date.now(),
                 type: 'ping',
             });
         };
         sendPing();
-        setTimeout(sendPing, 120);
-        setTimeout(sendPing, 350);
+        for (const delay of [120, 350]) {
+            const t = setTimeout(() => {
+                this.burstPingTimers.delete(t);
+                sendPing();
+            }, delay);
+            this.burstPingTimers.add(t);
+        }
         if (this.pingTimer) {
             clearInterval(this.pingTimer);
         }
@@ -1461,11 +1937,15 @@ export class SessionManager {
         });
     }
 
-    private fetchAssetBlobFromHost(sha256: string): Promise<Uint8Array> {
+    private fetchAssetBlobFromHost(
+        sha256: string,
+        maxBytes = MAX_ASSET_BYTES,
+    ): Promise<Uint8Array> {
         if (!this.hostSocket || this.role !== 'guest') {
             return Promise.reject(new Error('Not connected to session host'));
         }
         const reqId = randomUUID();
+        const capped = Math.min(MAX_ASSET_BYTES, Math.max(maxBytes, 0));
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 this.pendingAssets.delete(reqId);
@@ -1473,6 +1953,8 @@ export class SessionManager {
             }, ASSET_TIMEOUT_MS);
             this.pendingAssets.set(reqId, {
                 chunks: [],
+                maxBytes: capped,
+                receivedBytes: 0,
                 reject,
                 resolve,
                 timer,
@@ -1485,15 +1967,24 @@ export class SessionManager {
         });
     }
 
+    private broadcastYjsToSubscribers(
+        filePath: string,
+        frame: Buffer,
+        excludePeerId?: string,
+    ): void {
+        for (const [id, guest] of this.guests) {
+            if (id !== excludePeerId && guest.openFiles.has(filePath)) {
+                this.safeWrite(guest.socket, frame);
+            }
+        }
+    }
+
     private broadcastPeers(): void {
         this.broadcastJson({ peers: this.peers, type: 'peers' });
     }
 
     private broadcastJson(msg: ControlMessage): void {
-        this.broadcastRaw(encodeJsonFrame(msg));
-    }
-
-    private broadcastRaw(buf: Buffer): void {
+        const buf = encodeJsonFrame(msg);
         for (const guest of this.guests.values()) {
             this.safeWrite(guest.socket, buf);
         }
@@ -1504,7 +1995,7 @@ export class SessionManager {
     }
 
     private safeWrite(socket: Duplex, data: Buffer): void {
-        if (!socket.destroyed) {
+        if (!socket.destroyed && !socket.writableEnded) {
             socket.write(data);
         }
     }
