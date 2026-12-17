@@ -85,6 +85,7 @@ export class HostFileStore {
             path: string;
             content: string;
             savedContent: string;
+            yjsState?: Uint8Array;
         }>,
     ): void {
         if (!buffers) {
@@ -93,7 +94,7 @@ export class HostFileStore {
         for (const buf of buffers) {
             try {
                 const norm = normalizeRelativePath(buf.path);
-                this.hooks.docs.ensureDoc(norm, buf.content);
+                this.hooks.docs.ensureDoc(norm, buf.content, buf.yjsState);
                 this.hooks.docs.markSaved(norm, buf.savedContent);
             } catch {
                 // Skip paths outside the workspace.

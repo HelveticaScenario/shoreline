@@ -257,6 +257,8 @@ export interface InitialHostBuffer {
     path: string;
     content: string;
     savedContent: string;
+    /** Optional pre-existing solo `Y.Doc` state update so hosting preserves CRDT identity and undo history. */
+    yjsState?: Uint8Array;
 }
 
 export interface PendingJoinRequest {

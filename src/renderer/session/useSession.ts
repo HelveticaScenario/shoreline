@@ -12,6 +12,7 @@ import electronAPI from '../electronAPI';
 import type { EditorBuffer } from '../types/editor';
 import {
     clearLocalControlsDiverged,
+    encodeBufferYjsState,
     fromSessionBufferPath,
     getSessionBridgeState,
     setSessionSnapshot,
@@ -184,10 +185,15 @@ export function useSession({
             }
             const rel = toSessionRelativePath(workspaceRoot, buf.filePath);
             if (rel) {
+                const yjsState = encodeBufferYjsState(
+                    buf.filePath,
+                    buf.content,
+                );
                 initialBuffers.push({
                     content: buf.content,
                     path: rel,
                     savedContent: buf.savedContent ?? buf.content,
+                    ...(yjsState ? { yjsState } : {}),
                 });
             }
         }

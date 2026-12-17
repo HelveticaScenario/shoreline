@@ -75,8 +75,12 @@ export class WorkspaceDocStore {
         }
     }
 
-    /** Ensure a `Y.Doc` exists for `filePath`, optionally seeding initial LF-normalized text. */
-    ensureDoc(filePath: string, initialContent?: string): TrackedDoc {
+    /** Ensure a `Y.Doc` exists for `filePath`, optionally seeding initial LF-normalized text or an existing Yjs state update. */
+    ensureDoc(
+        filePath: string,
+        initialContent?: string,
+        initialYjsState?: Uint8Array,
+    ): TrackedDoc {
         const existing = this.docs.get(filePath);
         if (existing) {
             return existing;
@@ -93,7 +97,27 @@ export class WorkspaceDocStore {
             savedContent: normalizedInit ?? null,
             text,
         };
-        if (normalizedInit !== undefined && normalizedInit.length > 0) {
+        let seededFromYjs = false;
+        if (initialYjsState && initialYjsState.byteLength > 0) {
+            try {
+                const bytes =
+                    initialYjsState instanceof Uint8Array
+                        ? initialYjsState
+                        : new Uint8Array(initialYjsState);
+                Y.applyUpdate(doc, bytes, INIT_ORIGIN);
+                seededFromYjs = true;
+                if (entry.savedContent === null) {
+                    entry.savedContent = text.toJSON();
+                }
+            } catch {
+                // Corrupt or incompatible initial Yjs bytes: fall back to text seeding.
+            }
+        }
+        if (
+            !seededFromYjs &&
+            normalizedInit !== undefined &&
+            normalizedInit.length > 0
+        ) {
             doc.transact(() => {
                 text.insert(0, normalizedInit);
             }, INIT_ORIGIN);

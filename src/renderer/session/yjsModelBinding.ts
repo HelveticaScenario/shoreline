@@ -16,10 +16,19 @@ const CONTENT_KEY = 'content';
 const LOCAL_ORIGIN = 'monaco-local';
 const REMOTE_ORIGIN = 'session-remote';
 const HYDRATE_ORIGIN = 'session-hydrate';
+const DEFAULT_UNDO_CAPTURE_MS = 500;
 
 export interface YjsModelBindingHost {
     /** Monaco `EndOfLineSequence.LF` numeric value (always `0`). */
     readonly eolLf: number;
+    /**
+     * When true, every open buffer maintains a live `Y.Doc` + `Y.UndoManager`
+     * even while solo (`!isConnected()`), seamlessly attaching to the network
+     * session on `attachSession()` without discarding solo undo history.
+     */
+    readonly alwaysOn?: boolean;
+    /** In `alwaysOn` mode, returns whether `docKey` belongs to the active session workspace. */
+    isSessionDoc?: (docKey: string) => boolean;
     isConnected: () => boolean;
     getModel: (relPath: string) => BindableTextModel | null;
     isActiveModel: (model: BindableTextModel) => boolean;
@@ -43,6 +52,9 @@ interface RendererDocEntry {
     text: Y.Text;
     undoManager: Y.UndoManager;
     hydrated: boolean;
+    sessionBound: boolean;
+    hydrateGen: number;
+    lastEditKind: 'typing' | 'gesture' | null;
     failed: boolean;
     preHydrateText: string | null;
     pendingLocal: Array<readonly LocalContentChange[]>;
@@ -63,6 +75,7 @@ interface RendererDocEntry {
 export class YjsModelBinding {
     private readonly docs = new Map<string, RendererDocEntry>();
     private applyingRemote = false;
+    private inGestureDepth = 0;
 
     constructor(private readonly host: YjsModelBindingHost) {}
 
@@ -81,57 +94,187 @@ export class YjsModelBinding {
             : null;
     }
 
-    /** Ensure a renderer Y.Doc exists for `relPath` and hydrate it from Main. */
+    /** Ensure a renderer Y.Doc exists for `relPath` and seed/hydrate it. */
     ensureDoc(relPath: string): void {
+        const shouldUseSession = this.shouldBindToSession(relPath);
         const existing = this.docs.get(relPath);
         if (existing && !existing.disposed) {
-            if (existing.failed) {
+            if (existing.failed && shouldUseSession) {
                 existing.failed = false;
                 void this.hydrateDoc(existing);
+            } else if (shouldUseSession && !existing.sessionBound) {
+                this.rehydrateExistingForSession(existing);
             }
             return;
         }
-        const doc = new Y.Doc();
-        const text = doc.getText(CONTENT_KEY);
-        const undoManager = new Y.UndoManager(text, {
-            trackedOrigins: new Set([LOCAL_ORIGIN]),
-        });
         const initialModel = this.host.getModel(relPath);
         const preHydrateText =
             initialModel && !initialModel.isDisposed()
                 ? normalizeLf(initialModel.getValue())
                 : null;
+        // In always-on solo mode, defer creating a Y.Doc for unvisited background
+        // tabs until their Monaco model exists, so we never seed an empty doc
+        // that would later overwrite the tab's real content on activation.
+        if (
+            !shouldUseSession &&
+            this.host.alwaysOn &&
+            preHydrateText === null
+        ) {
+            return;
+        }
+        const doc = new Y.Doc();
+        const text = doc.getText(CONTENT_KEY);
+        const undoManager = new Y.UndoManager(text, {
+            captureTimeout: DEFAULT_UNDO_CAPTURE_MS,
+            trackedOrigins: new Set([LOCAL_ORIGIN]),
+        });
         const entry: RendererDocEntry = {
             disposed: false,
             doc,
             failed: false,
             hydrated: false,
+            hydrateGen: 0,
+            lastEditKind: null,
             path: relPath,
             pendingLocal: [],
             pendingRemote: [],
             preHydrateText,
+            sessionBound: false,
             text,
             undoManager,
         };
 
-        doc.on('update', (update: Uint8Array, origin: unknown) => {
-            if (
-                (origin === LOCAL_ORIGIN || origin === undoManager) &&
-                this.host.isConnected()
-            ) {
-                this.host.sendUpdate(entry.path, update);
-            }
-        });
-
-        text.observe((yEvent, tx) => {
-            if (tx.origin === LOCAL_ORIGIN || tx.origin === HYDRATE_ORIGIN) {
-                return;
-            }
-            this.handleObservedDelta(entry.path, yEvent.delta, text.toJSON());
-        });
+        this.wireEntryObservers(entry);
 
         this.docs.set(relPath, entry);
-        void this.hydrateDoc(entry);
+        if (shouldUseSession) {
+            void this.hydrateDoc(entry);
+        } else if (this.host.alwaysOn) {
+            if (preHydrateText && preHydrateText.length > 0) {
+                doc.transact(() => {
+                    text.insert(0, preHydrateText);
+                }, HYDRATE_ORIGIN);
+            }
+            entry.hydrated = true;
+        } else {
+            void this.hydrateDoc(entry);
+        }
+    }
+
+    /**
+     * Transition existing always-on solo docs into a live multiplayer session
+     * without destroying their `Y.Doc` or `Y.UndoManager` stack.
+     */
+    attachSession(): void {
+        if (!this.host.isConnected()) {
+            return;
+        }
+        for (const entry of this.docs.values()) {
+            if (
+                !entry.disposed &&
+                !entry.sessionBound &&
+                this.shouldBindToSession(entry.path)
+            ) {
+                this.rehydrateExistingForSession(entry);
+            }
+        }
+    }
+
+    /**
+     * Transition back to solo mode on session disconnect, keeping local `Y.Doc`
+     * buffers and `Y.UndoManager` history intact.
+     */
+    detachSession(): void {
+        for (const entry of this.docs.values()) {
+            if (entry.disposed) {
+                continue;
+            }
+            entry.hydrateGen += 1;
+            entry.sessionBound = false;
+            entry.failed = false;
+            entry.pendingRemote.length = 0;
+            if (!entry.hydrated) {
+                const model = this.host.getModel(entry.path);
+                const text =
+                    model && !model.isDisposed()
+                        ? normalizeLf(model.getValue())
+                        : (entry.preHydrateText ?? '');
+                if (entry.text.toJSON() !== text) {
+                    entry.doc.transact(() => {
+                        if (entry.text.length > 0) {
+                            entry.text.delete(0, entry.text.length);
+                        }
+                        if (text.length > 0) {
+                            entry.text.insert(0, text);
+                        }
+                    }, HYDRATE_ORIGIN);
+                }
+                entry.pendingLocal.length = 0;
+                entry.hydrated = true;
+            }
+        }
+    }
+
+    /**
+     * Encode full Yjs state of a hydrated buffer (used when seeding a new Host
+     * session). When `expectedContent` is supplied, returns `null` if the local
+     * doc is out of sync (e.g. a background buffer changed on disk).
+     */
+    encodeState(relPath: string, expectedContent?: string): Uint8Array | null {
+        const entry = this.docs.get(relPath);
+        if (!entry || entry.disposed || !entry.hydrated) {
+            return null;
+        }
+        if (
+            expectedContent !== undefined &&
+            entry.text.toJSON() !== normalizeLf(expectedContent)
+        ) {
+            return null;
+        }
+        return Y.encodeStateAsUpdate(entry.doc);
+    }
+
+    /** Close the current `Y.UndoManager` capture group for `relPath`. */
+    stopUndoCapturing(relPath: string): void {
+        const entry = this.docs.get(relPath);
+        if (entry && !entry.disposed) {
+            entry.undoManager.stopCapturing();
+            entry.lastEditKind = null;
+        }
+    }
+
+    /**
+     * Execute a synchronous edit belonging to a continuous UI gesture (e.g. slider/EQ drag):
+     * - First write (`!isContinuation`) closes any prior undo step.
+     * - Continuation writes coalesce into the same `Y.UndoManager` stack item regardless of elapsed time.
+     * - Any non-gesture typing immediately closes the gesture's undo step via `lastEditKind`.
+     */
+    runInGesture(
+        relPath: string,
+        isContinuation: boolean,
+        fn: () => void,
+    ): void {
+        const entry = this.docs.get(relPath);
+        if (!entry || entry.disposed || !entry.hydrated) {
+            fn();
+            return;
+        }
+        const mergeIntoGesture =
+            isContinuation && entry.lastEditKind === 'gesture';
+        if (!mergeIntoGesture) {
+            entry.undoManager.stopCapturing();
+        }
+        const prevTimeout = entry.undoManager.captureTimeout;
+        if (mergeIntoGesture) {
+            entry.undoManager.captureTimeout = Number.POSITIVE_INFINITY;
+        }
+        this.inGestureDepth += 1;
+        try {
+            fn();
+        } finally {
+            this.inGestureDepth -= 1;
+            entry.undoManager.captureTimeout = prevTimeout;
+        }
     }
 
     /** Re-key a tracked doc in place on file/folder rename without destroying its Y.Doc or UndoManager. */
@@ -148,9 +291,15 @@ export class YjsModelBinding {
         }
         for (const [rel, entry] of [...this.docs]) {
             if (!openRelPaths.has(rel)) {
+                const wasSessionBound = entry.sessionBound;
                 this.disposeEntry(entry);
                 this.docs.delete(rel);
-                this.host.closeFile(rel);
+                if (
+                    this.host.isConnected() &&
+                    (!this.host.alwaysOn || wasSessionBound)
+                ) {
+                    this.host.closeFile(rel);
+                }
             }
         }
     }
@@ -160,6 +309,9 @@ export class YjsModelBinding {
      * Yjs doc exists, and reconcile the model if the doc is already hydrated.
      */
     attachModel(relPath: string, model: BindableTextModel): void {
+        if (model.isDisposed()) {
+            return;
+        }
         setModelLfQuietly(model, this.host.eolLf, this.withApplyingRemote);
         this.ensureDoc(relPath);
         const entry = this.docs.get(relPath);
@@ -188,7 +340,7 @@ export class YjsModelBinding {
     ): void {
         if (
             this.applyingRemote ||
-            !this.host.isConnected() ||
+            (!this.host.alwaysOn && !this.host.isConnected()) ||
             changes.length === 0
         ) {
             return;
@@ -204,6 +356,11 @@ export class YjsModelBinding {
             }
             return;
         }
+        const editKind = this.inGestureDepth > 0 ? 'gesture' : 'typing';
+        if (entry.lastEditKind !== null && entry.lastEditKind !== editKind) {
+            entry.undoManager.stopCapturing();
+        }
+        entry.lastEditKind = editKind;
         applyLocalChangesToYText(entry.doc, entry.text, changes, LOCAL_ORIGIN);
         this.host.onDocChanged?.(entry.path);
     }
@@ -279,16 +436,19 @@ export class YjsModelBinding {
 
     private disposeEntry(entry: RendererDocEntry): void {
         entry.disposed = true;
+        entry.hydrateGen += 1;
         entry.undoManager.destroy();
         entry.doc.destroy();
     }
 
     private async hydrateDoc(entry: RendererDocEntry): Promise<void> {
+        const gen = ++entry.hydrateGen;
         try {
             let state = await this.host.getDocState(entry.path);
             if (
                 (!state || state.byteLength === 0) &&
                 !entry.disposed &&
+                entry.hydrateGen === gen &&
                 this.host.isConnected()
             ) {
                 const opened = await this.host.openFile(entry.path);
@@ -296,15 +456,58 @@ export class YjsModelBinding {
             }
             if (
                 entry.disposed ||
+                entry.hydrateGen !== gen ||
                 !this.host.isConnected() ||
                 this.docs.get(entry.path) !== entry
             ) {
                 return;
             }
+            let localDiffToPush: Uint8Array | null = null;
             if (state && state.byteLength > 0) {
-                Y.applyUpdate(entry.doc, state, HYDRATE_ORIGIN);
+                const localVector = Y.decodeStateVector(
+                    Y.encodeStateVector(entry.doc),
+                );
+                if (localVector.size > 0) {
+                    const probe = new Y.Doc();
+                    let sharesHistory = false;
+                    let remoteEmpty = false;
+                    let remoteSV: Uint8Array;
+                    try {
+                        Y.applyUpdate(probe, state);
+                        remoteSV = Y.encodeStateVector(probe);
+                        const remoteVector = Y.decodeStateVector(remoteSV);
+                        remoteEmpty = probe.getText(CONTENT_KEY).length === 0;
+                        for (const clientId of localVector.keys()) {
+                            if (remoteVector.has(clientId)) {
+                                sharesHistory = true;
+                                break;
+                            }
+                        }
+                    } finally {
+                        probe.destroy();
+                    }
+                    if (sharesHistory || remoteEmpty) {
+                        Y.applyUpdate(entry.doc, state, HYDRATE_ORIGIN);
+                        const diff = Y.encodeStateAsUpdate(entry.doc, remoteSV);
+                        if (diff.byteLength > 2) {
+                            localDiffToPush = diff;
+                        }
+                    } else {
+                        // Main's doc originated from a distinct CRDT history (e.g.
+                        // Guest join or reconnect to a fresh session); replace
+                        // cleanly so CRDT merge never duplicates text.
+                        this.replaceEntryDoc(entry);
+                        Y.applyUpdate(entry.doc, state, HYDRATE_ORIGIN);
+                    }
+                } else {
+                    Y.applyUpdate(entry.doc, state, HYDRATE_ORIGIN);
+                }
             }
             entry.hydrated = true;
+            entry.sessionBound = true;
+            if (localDiffToPush && this.host.isConnected()) {
+                this.host.sendUpdate(entry.path, localDiffToPush);
+            }
 
             const hydratedText = entry.text.toJSON();
             const queuedLocal = entry.pendingLocal.splice(0);
@@ -355,10 +558,15 @@ export class YjsModelBinding {
             }
             this.host.onDocChanged?.(entry.path, true);
         } catch {
-            if (!entry.disposed) {
+            if (!entry.disposed && entry.hydrateGen === gen) {
                 entry.failed = true;
+                entry.sessionBound = false;
                 entry.preHydrateText = null;
                 entry.pendingLocal.length = 0;
+                if (this.host.alwaysOn) {
+                    // Stay usable locally instead of permanently dropping edits.
+                    entry.hydrated = true;
+                }
             }
         }
     }
@@ -383,6 +591,56 @@ export class YjsModelBinding {
         }
         this.host.onRemoteContent(relPath, fullText);
         this.host.onDocChanged?.(relPath);
+    }
+
+    private wireEntryObservers(entry: RendererDocEntry): void {
+        const { doc, text, undoManager } = entry;
+        doc.on('update', (update: Uint8Array, origin: unknown) => {
+            if (
+                (origin === LOCAL_ORIGIN || origin === undoManager) &&
+                this.host.isConnected() &&
+                (!this.host.alwaysOn || entry.sessionBound)
+            ) {
+                this.host.sendUpdate(entry.path, update);
+            }
+        });
+
+        text.observe((yEvent, tx) => {
+            if (tx.origin === LOCAL_ORIGIN || tx.origin === HYDRATE_ORIGIN) {
+                return;
+            }
+            this.handleObservedDelta(entry.path, yEvent.delta, text.toJSON());
+        });
+    }
+
+    private replaceEntryDoc(entry: RendererDocEntry): void {
+        entry.undoManager.destroy();
+        entry.doc.destroy();
+        const doc = new Y.Doc();
+        const text = doc.getText(CONTENT_KEY);
+        const undoManager = new Y.UndoManager(text, {
+            captureTimeout: DEFAULT_UNDO_CAPTURE_MS,
+            trackedOrigins: new Set([LOCAL_ORIGIN]),
+        });
+        entry.doc = doc;
+        entry.text = text;
+        entry.undoManager = undoManager;
+        this.wireEntryObservers(entry);
+    }
+
+    private shouldBindToSession(docKey: string): boolean {
+        if (!this.host.isConnected()) {
+            return false;
+        }
+        return this.host.isSessionDoc ? this.host.isSessionDoc(docKey) : true;
+    }
+
+    private rehydrateExistingForSession(entry: RendererDocEntry): void {
+        entry.failed = false;
+        entry.hydrated = false;
+        entry.sessionBound = false;
+        entry.preHydrateText = entry.text.toJSON();
+        void this.hydrateDoc(entry);
     }
 
     private readonly withApplyingRemote = (fn: () => void): void => {

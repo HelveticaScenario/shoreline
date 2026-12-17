@@ -18,6 +18,10 @@ import {
 } from './modelAnchors';
 import { rangeOfSpan } from '../components/monaco/positions';
 import { requestStatementFormat } from '../components/monaco/languageServer/formatStatement';
+import {
+    runBufferGestureEdit,
+    stopBufferUndoCapturing,
+} from '../session/sessionBridge';
 
 /** How long a gesture's end waits for its statement's formatting. */
 const FORMAT_WAIT_MS = 300;
@@ -60,18 +64,24 @@ async function formatLastStep(
     const version = model.getVersionId();
     const deadline = performance.now() + FORMAT_WAIT_MS;
     const edits = await requestStatementFormat(model, offset);
-    if (
-        !edits ||
-        edits.length === 0 ||
-        performance.now() > deadline ||
-        model.isDisposed() ||
-        model.getVersionId() !== version
-    ) {
-        return;
+    try {
+        if (
+            !edits ||
+            edits.length === 0 ||
+            performance.now() > deadline ||
+            model.isDisposed() ||
+            model.getVersionId() !== version
+        ) {
+            return;
+        }
+        runBufferGestureEdit(model.uri, true, () => {
+            model.popStackElement();
+            model.pushEditOperations(null, edits, () => null);
+            model.pushStackElement();
+        });
+    } finally {
+        stopBufferUndoCapturing(model.uri);
     }
-    model.popStackElement();
-    model.pushEditOperations(null, edits, () => null);
-    model.pushStackElement();
 }
 
 /**
@@ -179,6 +189,8 @@ export class EditGesture {
         const range = reshaped?.getRange(0);
         if (range && this.version === model.getVersionId()) {
             void formatLastStep(model, this.offsetInside(range));
+        } else {
+            stopBufferUndoCapturing(model.uri);
         }
         reshaped?.clear();
         for (const { place } of this.literals.values()) {
@@ -191,7 +203,8 @@ export class EditGesture {
     /** Apply edits to the gesture's undo step; the ranges their text holds. */
     private push(edits: ModelEdit[]): IRange[] {
         const { keepSelections, model } = this;
-        if (this.version === model.getVersionId()) {
+        const isContinuation = this.version === model.getVersionId();
+        if (isContinuation) {
             model.popStackElement();
         } else {
             model.pushStackElement();
@@ -201,9 +214,11 @@ export class EditGesture {
                 ? keepSelections.getSelections()
                 : null;
         let written: IRange[] = [];
-        model.pushEditOperations(selections, edits, (inverse) => {
-            written = inverse.map((edit) => edit.range);
-            return selections;
+        runBufferGestureEdit(model.uri, isContinuation, () => {
+            model.pushEditOperations(selections, edits, (inverse) => {
+                written = inverse.map((edit) => edit.range);
+                return selections;
+            });
         });
         model.pushStackElement();
         this.version = model.getVersionId();
