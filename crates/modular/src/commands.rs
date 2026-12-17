@@ -147,6 +147,24 @@ impl PreviousIds for TransferSourceIds<'_> {
     }
 }
 
+/// Pre-built replacement modules for a single isolated `.sl2` slot whose
+/// topology and external boundary contract match the playing patch.
+///
+/// Applied on the audio thread with zero allocation by swapping each module in
+/// place, transferring state, reconnecting, and stowing every displaced module
+/// back into `modules` (the husk) for main-thread drop via `GarbageItem::SlotUpdate`.
+pub(crate) struct SlotUpdate {
+    pub(crate) slot_id: String,
+    /// The playing patch `update_id` this slot update was settled against.
+    pub(crate) base_update_id: u64,
+    /// `(module_id, new_module, skip_state_transfer)` tuples owned by `slot_id`.
+    /// After apply, this carries the displaced old modules back to the main
+    /// thread for drop.
+    pub(crate) modules: Vec<(String, Box<dyn Sampleable>, bool)>,
+    /// Optional session-clock target bar when synced in multiplayer.
+    pub(crate) at_bar: Option<f64>,
+}
+
 /// Commands sent to audio thread via the command queue.
 pub(crate) enum GraphCommand {
     /// Queued patch update - stored and applied when the trigger condition is met.
@@ -154,6 +172,14 @@ pub(crate) enum GraphCommand {
     /// ROOT_CLOCK's bar_trigger or beat_trigger output respectively.
     QueuedPatchUpdate {
         update: Box<PatchUpdate>,
+        trigger: QueuedTrigger,
+    },
+
+    /// Queued per-slot isolated update with independent quantization trigger.
+    /// Multiple distinct slots may be queued concurrently on different musical
+    /// boundaries (`Immediate`, `NextBeat`, `NextBar`, or `at_bar`).
+    QueuedSlotUpdate {
+        update: Box<SlotUpdate>,
         trigger: QueuedTrigger,
     },
 
@@ -327,6 +353,8 @@ pub(crate) enum GarbageItem {
     /// old patch, order ids, scope map, evicted profiler
     /// maps) or one superseded by a newer update before it was applied.
     PatchUpdate(Box<PatchUpdate>),
+    /// A per-slot update husk carrying displaced modules back to main thread.
+    SlotUpdate(Box<SlotUpdate>),
     /// The old patch swapped out by `ClearPatch`.
     Patch(Patch),
     /// The old processing-order id list taken by `ClearPatch`.

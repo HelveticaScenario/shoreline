@@ -1,0 +1,9 @@
+.shoreline-slot-diff-updated {
+    background-color: oklch(0.78 0.06 195 / 0.09);
+    border-left: 2px solid oklch(0.78 0.08 195 / 0.55);
+}
+
+.shoreline-slot-diff-stale {
+    background-color: oklch(0.76 0.08 75 / 0.08);
+    border-left: 2px solid oklch(0.78 0.1 75 / 0.55);
+}

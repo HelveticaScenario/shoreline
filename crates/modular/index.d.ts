@@ -125,6 +125,14 @@ export declare class Synthesizer {
   /** Snapshot of the live patch's first-class slots, mixer, and control groups. */
   getPatchStructure(): PatchStructureSnapshot | null
   /**
+   * Try to apply an isolated per-slot update on the audio thread with its
+   * own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
+   * Returns `true` if applied via the isolated audio-thread slot path, or
+   * `false` when the slot's topology/boundary changed and the caller should
+   * fall back to `update_patch`.
+   */
+  updateSlot(slotId: string, modules: Array<ModuleSpec>, trigger?: QueuedTrigger | undefined | null, atBar?: number | undefined | null): boolean
+  /**
    * Update a mixer strip's mute/solo flags in the live patch structure and
    * push the resulting `$signal` gate updates to the audio thread.
    */

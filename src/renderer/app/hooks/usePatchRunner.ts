@@ -32,6 +32,12 @@ import {
     disposePatchUi,
     releaseRunningPatchUi,
 } from '../patchUi';
+import {
+    type SlotRunPayload,
+    clearSlotRunState,
+    recordSlotRun,
+    renameSlotRunBuffer,
+} from '../slotRunState';
 import type { PatchErrors } from './usePatchErrors';
 
 /** The buffer the running patch came from: its path identity
@@ -128,6 +134,7 @@ export function usePatchRunner({
         ui: PatchUi;
         clickMark: number;
         previousRunning: RunningBuffer;
+        slotRun: SlotRunPayload;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
@@ -135,6 +142,16 @@ export function usePatchRunner({
     const syncGenRef = useRef(0);
     const runningRef = useRef(running);
     useEffect(() => {
+        const prev = runningRef.current;
+        if (
+            prev.sourceId !== null &&
+            prev.sourceId === running.sourceId &&
+            prev.bufferId !== null &&
+            running.bufferId !== null &&
+            prev.bufferId !== running.bufferId
+        ) {
+            renameSlotRunBuffer(prev.bufferId, running.bufferId);
+        }
         runningRef.current = running;
         if (running.bufferId !== null) {
             mixer.edits.setBufferPath(running.bufferId);
@@ -310,6 +327,33 @@ export function usePatchRunner({
             errors.clear();
         }
 
+        const mergedDiff =
+            sessionStaleSlots && sessionStaleSlots.length > 0
+                ? {
+                      addedSlots: result.slotDiff?.addedSlots ?? [],
+                      holeSlots: result.slotDiff?.holeSlots ?? [],
+                      pinnedDeletedSlots:
+                          result.slotDiff?.pinnedDeletedSlots ?? [],
+                      removedSlots: result.slotDiff?.removedSlots ?? [],
+                      staleSlots: Array.from(
+                          new Set([
+                              ...(result.slotDiff?.staleSlots ?? []),
+                              ...sessionStaleSlots,
+                          ]),
+                      ),
+                      unchangedSlots: result.slotDiff?.unchangedSlots ?? [],
+                      updatedSlots: result.slotDiff?.updatedSlots ?? [],
+                  }
+                : result.slotDiff;
+
+        const slotRun: SlotRunPayload = {
+            bufferId,
+            diff: mergedDiff,
+            patch: result.appliedPatch,
+            source: editorSource ?? code,
+            statuses: result.slotStatuses,
+        };
+
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
         const editorNow = getActiveEditor();
@@ -337,11 +381,13 @@ export function usePatchRunner({
             pendingRef.current = {
                 clickMark,
                 previousRunning,
+                slotRun,
                 ui,
                 updateId: result.updateId,
             };
         } else {
             pendingRef.current = null;
+            recordSlotRun(slotRun);
             show(ui, clickMark);
         }
     };
@@ -435,6 +481,7 @@ export function usePatchRunner({
         }
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
+            recordSlotRun(pending.slotRun);
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;
@@ -445,6 +492,7 @@ export function usePatchRunner({
 
     const stopLocal = async () => {
         syncGenRef.current++;
+        clearSlotRunState();
         if (pendingRef.current) {
             disposePatchUi(pendingRef.current.ui);
             pendingRef.current = null;

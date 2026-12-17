@@ -1254,6 +1254,32 @@ impl Synthesizer {
         self.state.get_patch_structure()
     }
 
+    /// Try to apply an isolated per-slot update on the audio thread with its
+    /// own quantization trigger (`Immediate`, `NextBeat`, `NextBar`, or `atBar`).
+    /// Returns `true` if applied via the isolated audio-thread slot path, or
+    /// `false` when the slot's topology/boundary changed and the caller should
+    /// fall back to `update_patch`.
+    #[napi]
+    pub fn update_slot(
+        &self,
+        slot_id: String,
+        modules: Vec<modular_core::types::ModuleSpec>,
+        trigger: Option<QueuedTrigger>,
+        at_bar: Option<f64>,
+    ) -> Result<bool> {
+        let wav_data = self.wav_cache.snapshot();
+        self.state
+            .try_apply_slot_update(
+                &slot_id,
+                &modules,
+                self.streams.sample_rate as f32,
+                &wav_data,
+                trigger.unwrap_or(QueuedTrigger::Immediate),
+                at_bar,
+            )
+            .map_err(napi::Error::from_reason)
+    }
+
     /// Update a mixer strip's mute/solo flags in the live patch structure and
     /// push the resulting `$signal` gate updates to the audio thread.
     #[napi]
