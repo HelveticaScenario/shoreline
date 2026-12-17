@@ -45,7 +45,7 @@
     background: color-mix(
         in srgb,
         var(--border-subtle) 90%,
-        var(--text-bright) 6%
+        var(--color-white) 6%
     );
     flex: 0 0 auto;
 }
@@ -290,11 +290,11 @@
     padding: 2px 4.5px;
     border-radius: var(--radius-sm);
     border: 1px solid
-        color-mix(in srgb, var(--border-subtle) 90%, var(--text-bright) 10%);
+        color-mix(in srgb, var(--border-subtle) 90%, var(--color-white) 10%);
     background: color-mix(
         in srgb,
         var(--bg-primary) 82%,
-        var(--text-bright) 4%
+        var(--color-white) 4%
     );
     font-family: inherit;
     font-size: 8.5px;
@@ -529,12 +529,12 @@
     background-color: color-mix(
         in srgb,
         var(--bg-primary) 78%,
-        var(--text-bright) 6%
+        var(--color-white) 6%
     );
     border-color: color-mix(
         in srgb,
         var(--border-subtle) 88%,
-        var(--text-bright) 14%
+        var(--color-white) 14%
     );
     transition:
         color var(--transition-fast),

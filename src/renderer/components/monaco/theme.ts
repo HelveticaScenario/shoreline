@@ -17,8 +17,8 @@ const LINE_HIGHLIGHT = `${editor.lineHighlight}66`;
 export const MONACO_THEME_DATA: MonacoNamespace.editor.IStandaloneThemeData = {
     base: 'vs-dark',
     colors: {
-        'button.background': accent.muted,
-        'button.foreground': text.bright,
+        'button.background': editor.buttonBg,
+        'button.foreground': text.white,
         'button.hoverBackground': editor.buttonHover,
         descriptionForeground: text.secondary,
         disabledForeground: text.muted,

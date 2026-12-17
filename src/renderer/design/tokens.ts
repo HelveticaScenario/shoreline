@@ -15,6 +15,7 @@ const palette = {
 
     teal900: '#1f3a3a',
     teal700: '#2d6b5f',
+    teal600: '#3d7b6f',
     teal400: '#4ec9b0',
     cyan300: '#5ce1e6',
     frost400: '#8fbcbb',
@@ -28,6 +29,7 @@ const palette = {
     coral400: '#e06c75',
     mauve400: '#b48ead',
     blue400: '#61afef',
+    blue600: '#007acc',
     sky350: '#6cb6ff',
 } as const;
 
@@ -61,13 +63,14 @@ export const tokens = {
             primary: palette.gray200,
             secondary: palette.gray400,
             muted: palette.gray500,
-            bright: palette.white,
+            bright: palette.gray200,
+            white: palette.white,
             inverse: palette.gray950,
         },
         accent: {
             primary: palette.teal400,
-            secondary: palette.cyan300,
-            muted: palette.teal700,
+            secondary: palette.blue600,
+            muted: 'rgba(78, 201, 176, 0.4)',
         },
         /**
          * Shared low-chroma accent hues tuned for dark grounds (tinted phosphor /
@@ -107,11 +110,16 @@ export const tokens = {
             inactiveSelection: palette.teal900,
             bracketMatchBg: '#2d6b5f44',
             bracketMatchBorder: palette.teal400,
-            buttonHover: '#3d7b6f',
+            buttonBg: palette.teal700,
+            buttonHover: palette.teal600,
             cursor: palette.teal400,
             lineNumber: palette.gray500,
             lineNumberActive: palette.gray400,
             activeSeqStep: 'rgba(78, 201, 176, 0.25)',
+        },
+        session: {
+            ink: '#0b0e14',
+            fallbackPeer: '#7dd3fc',
         },
         viz: {
             /** Trigger threshold line and trigger-mode amber accent on oscilloscopes. */

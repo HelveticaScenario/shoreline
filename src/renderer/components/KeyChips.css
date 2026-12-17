@@ -22,7 +22,7 @@
     padding: 3px 5px;
     text-align: center;
     color: var(--text-secondary);
-    background: color-mix(in srgb, var(--text-bright) 8%, transparent);
+    background: color-mix(in srgb, var(--color-white) 8%, transparent);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
 }

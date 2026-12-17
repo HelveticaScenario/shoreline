@@ -13,7 +13,7 @@ import type { YjsModelBinding } from './yjsModelBinding';
 
 const STYLE_ELEMENT_ID = 'shoreline-remote-cursors-style';
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const FALLBACK_PEER_COLOR = tokens.color.status.info;
+const FALLBACK_PEER_COLOR = tokens.color.session.fallbackPeer;
 
 function safeCssId(peerId: string): string {
     return peerId.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -37,7 +37,7 @@ class PeerLabelWidget implements editor.IContentWidget {
         const el = document.createElement('span');
         el.className = 'shoreline-remote-cursor-label';
         el.style.cssText = [
-            `color: ${tokens.color.text.inverse}`,
+            `color: ${tokens.color.session.ink}`,
             'font-size: var(--text-xs)',
             'font-weight: 600',
             'line-height: 14px',

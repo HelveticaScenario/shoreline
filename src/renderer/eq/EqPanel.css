@@ -36,7 +36,7 @@
 
 .eq-chip-selected {
     background: var(--chip-color) !important;
-    color: var(--text-inverse) !important;
+    color: var(--bg-secondary) !important;
 }
 
 .eq-chip-add {

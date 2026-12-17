@@ -97,11 +97,11 @@
 }
 
 .engine-health-usage.warning {
-    color: var(--color-warning);
+    color: var(--color-warning-strong);
 }
 
 .engine-health-usage.danger {
-    color: var(--color-error);
+    color: var(--color-danger);
 }
 
 .engine-health-ns {

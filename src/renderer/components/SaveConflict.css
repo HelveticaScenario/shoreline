@@ -8,9 +8,9 @@
     padding: var(--space-3) 14px;
     background: var(--bg-secondary);
     border: 1px solid var(--border-default);
-    border-left: 3px solid var(--color-error);
+    border-left: 3px solid var(--color-error-alert);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-sm);
     color: var(--text-primary);
     font-size: var(--text-base);
 }
@@ -95,7 +95,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--shadow-popover);
     outline: none;
 }
 

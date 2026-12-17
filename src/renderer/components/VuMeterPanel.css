@@ -112,7 +112,7 @@
     padding: 1px 2px;
     background: var(--bg-secondary);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
+    border-radius: 7px;
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
@@ -130,13 +130,13 @@
     border-color: color-mix(
         in srgb,
         var(--color-error) 70%,
-        var(--text-bright)
+        var(--color-white)
     );
     color: var(--text-inverse);
 }
 
 .vu-peak-readout[data-clipped='true']:hover {
-    background: color-mix(in srgb, var(--color-error) 80%, var(--text-bright));
+    background: color-mix(in srgb, var(--color-error) 80%, var(--color-white));
 }
 
 .vu-pan-knob {
@@ -155,7 +155,7 @@
     background: var(--bg-surface);
     border: 1px solid var(--bg-hover);
     border-radius: var(--radius-xs);
-    color: var(--text-primary);
+    color: var(--text-meter);
     font-family: var(--font-mono);
     font-size: var(--text-sm);
     line-height: 1;
@@ -175,24 +175,20 @@
 /* Activator semantics like a DAW track button: lit while audible. */
 .vu-btn-mute[data-code-pressed='false'] {
     background: var(--color-warning);
-    border-color: color-mix(
-        in srgb,
-        var(--color-warning) 55%,
-        var(--bg-primary)
-    );
-    color: var(--text-inverse);
+    border-color: var(--viz-meter-mute-border);
+    color: var(--viz-meter-mute-ink);
     font-weight: 600;
 }
 
 .vu-btn-mute[aria-pressed='false'] .vu-btn-inner {
     background: var(--color-warning);
-    color: var(--text-inverse);
+    color: var(--viz-meter-mute-ink);
     font-weight: 600;
 }
 
 .vu-btn-mute[aria-pressed='true'] .vu-btn-inner {
     background: var(--bg-surface);
-    color: var(--text-primary);
+    color: var(--text-meter);
     font-weight: 400;
 }
 
@@ -202,24 +198,20 @@
 
 .vu-btn-solo[data-code-pressed='true'] {
     background: var(--viz-meter-solo);
-    border-color: color-mix(
-        in srgb,
-        var(--viz-meter-solo) 55%,
-        var(--bg-primary)
-    );
-    color: var(--text-inverse);
+    border-color: var(--viz-meter-solo-border);
+    color: var(--viz-meter-solo-ink);
     font-weight: 600;
 }
 
 .vu-btn-solo[aria-pressed='true'] .vu-btn-inner {
     background: var(--viz-meter-solo);
-    color: var(--text-inverse);
+    color: var(--viz-meter-solo-ink);
     font-weight: 600;
 }
 
 .vu-btn-solo[aria-pressed='false'] .vu-btn-inner {
     background: var(--bg-surface);
-    color: var(--text-primary);
+    color: var(--text-meter);
     font-weight: 400;
 }
 
@@ -323,7 +315,7 @@
 
 /* A mixer knob: pan or a send dial. */
 .vu-knob {
-    color: var(--text-secondary);
+    color: var(--text-meter);
     cursor: ns-resize;
     touch-action: none;
 }

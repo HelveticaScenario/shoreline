@@ -11,9 +11,13 @@
     flex-direction: column;
     gap: var(--space-1);
     padding: 10px var(--space-3);
-    background: color-mix(in srgb, var(--color-warning) 12%, var(--bg-primary));
+    background: color-mix(
+        in srgb,
+        var(--session-warning) 16%,
+        var(--bg-primary)
+    );
     border-bottom: 1px solid
-        color-mix(in srgb, var(--color-warning) 45%, var(--border-subtle));
+        color-mix(in srgb, var(--session-warning) 45%, var(--border-subtle));
     flex-shrink: 0;
 }
 
@@ -26,7 +30,7 @@
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--color-warning);
+    color: var(--session-warning);
 }
 
 .session-experimental-text {
@@ -43,7 +47,7 @@
     margin-top: var(--space-1);
     padding-top: 6px;
     border-top: 1px solid
-        color-mix(in srgb, var(--color-warning) 28%, var(--border-subtle));
+        color-mix(in srgb, var(--session-warning) 28%, var(--border-subtle));
     font-size: var(--text-sm);
     line-height: 1.4;
     color: var(--text-secondary);
@@ -52,7 +56,7 @@
 .session-security-note svg {
     flex-shrink: 0;
     margin-top: 2px;
-    color: var(--color-warning);
+    color: var(--session-warning);
 }
 
 .session-security-note strong {
@@ -65,8 +69,12 @@
     padding: 7px 9px;
     border-radius: var(--radius-md);
     border: 1px solid
-        color-mix(in srgb, var(--color-info) 40%, var(--border-subtle));
-    background: color-mix(in srgb, var(--color-info) 10%, var(--bg-primary));
+        color-mix(in srgb, var(--session-accent) 40%, var(--border-subtle));
+    background: color-mix(
+        in srgb,
+        var(--session-accent) 10%,
+        var(--bg-primary)
+    );
     font-size: var(--text-sm);
     line-height: 1.4;
     color: var(--text-primary);
@@ -151,7 +159,7 @@
 
 .session-reroll-btn:hover:not(:disabled) {
     color: var(--text-primary);
-    border-color: var(--border-strong);
+    border-color: var(--border-subtle);
 }
 
 .session-reroll-btn:disabled {
@@ -162,13 +170,13 @@
 .session-hint {
     margin: 0;
     font-size: var(--text-sm);
-    color: var(--color-warning);
+    color: var(--session-warning);
 }
 
 .session-error {
     margin: 0;
     font-size: var(--text-sm);
-    color: var(--color-error);
+    color: var(--session-error);
 }
 
 .session-actions {
@@ -195,8 +203,8 @@
 .session-primary {
     flex: 1;
     border: none;
-    background: var(--accent-primary);
-    color: var(--text-inverse);
+    background: var(--session-accent);
+    color: var(--session-ink);
     font-weight: 600;
 }
 

@@ -80,8 +80,8 @@
 }
 
 .module-profile-unit-toggle button.active {
-    background: var(--accent-primary);
-    color: var(--text-inverse);
+    background: var(--color-profile-accent);
+    color: var(--color-white);
 }
 
 .module-profile-unit-toggle button:hover:not(.active) {
@@ -163,15 +163,23 @@
 }
 
 .module-profile-mode-sample {
-    color: var(--color-warning);
-    border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
-    background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+    color: var(--color-profile-sample);
+    border-color: color-mix(
+        in srgb,
+        var(--color-profile-sample) 40%,
+        transparent
+    );
+    background: color-mix(in srgb, var(--color-profile-sample) 8%, transparent);
 }
 
 .module-profile-mode-block {
-    color: var(--color-success);
-    border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
-    background: color-mix(in srgb, var(--color-success) 8%, transparent);
+    color: var(--color-profile-block);
+    border-color: color-mix(
+        in srgb,
+        var(--color-profile-block) 40%,
+        transparent
+    );
+    background: color-mix(in srgb, var(--color-profile-block) 8%, transparent);
 }
 
 .module-profile-table thead th {
@@ -234,5 +242,5 @@
 .module-profile-bar-fill {
     display: block;
     height: 100%;
-    background: var(--accent-primary);
+    background: var(--color-profile-accent);
 }

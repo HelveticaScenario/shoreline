@@ -5,7 +5,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--overlay-scrim);
+    background: var(--overlay-scrim-md);
 }
 
 .release-notes-panel {
