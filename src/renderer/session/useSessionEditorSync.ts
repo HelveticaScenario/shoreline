@@ -143,21 +143,31 @@ function syncRemoteCursorStyles(
 .remote-caret-${id}::after {
     content: "${label}";
     position: absolute;
-    top: -16px;
+    bottom: 100%;
     left: -1px;
+    margin-bottom: 1px;
     background: ${color};
     color: #0b0e14;
     font-size: 10px;
     font-weight: 600;
     line-height: 14px;
     padding: 0 4px;
-    border-radius: 2px;
+    border-radius: 3px 3px 3px 0;
     white-space: nowrap;
     pointer-events: none;
     z-index: 20;
 }
 `);
     }
+    rules.push(`
+.remote-caret-below::after {
+    bottom: auto;
+    top: 100%;
+    margin-bottom: 0;
+    margin-top: 1px;
+    border-radius: 0 3px 3px 3px;
+}
+`);
     styleEl.textContent = rules.join('\n');
 }
 
@@ -717,57 +727,92 @@ export function useSessionEditorSync({
             decorationsRef.current?.clear();
             return;
         }
-        const decorations: editor.IModelDeltaDecoration[] = [];
-        for (const peer of snapshot.peers) {
-            if (peer.id === snapshot.selfId || !peer.cursor) {
-                continue;
+        const matchingPeers = snapshot.peers.filter(
+            (peer) =>
+                peer.id !== snapshot.selfId &&
+                peer.cursor &&
+                peer.cursor.filePath === relPath,
+        );
+        if (matchingPeers.length === 0) {
+            decorationsRef.current?.clear();
+            return;
+        }
+
+        const LABEL_HEADROOM_PX = 18;
+        let lastPlacementKey = '';
+
+        const renderDecorations = (force: boolean) => {
+            if (model.isDisposed()) {
+                return;
             }
-            if (peer.cursor.filePath !== relPath) {
-                continue;
-            }
-            const id = safeCssId(peer.id);
-            const pos = model.validatePosition({
-                column: peer.cursor.column,
-                lineNumber: peer.cursor.lineNumber,
-            });
-            decorations.push({
-                options: {
-                    afterContentClassName: `remote-caret-${id}`,
-                    stickiness:
-                        monaco.editor.TrackedRangeStickiness
-                            .NeverGrowsWhenTypingAtEdges,
-                },
-                range: new monaco.Range(
-                    pos.lineNumber,
-                    pos.column,
-                    pos.lineNumber,
-                    pos.column,
-                ),
-            });
-            if (peer.cursor.selection) {
-                const clamped = model.validateRange(
-                    new monaco.Range(
-                        peer.cursor.selection.startLineNumber,
-                        peer.cursor.selection.startColumn,
-                        peer.cursor.selection.endLineNumber,
-                        peer.cursor.selection.endColumn,
-                    ),
-                );
+            const scrollTop = editor.getScrollTop();
+            const decorations: editor.IModelDeltaDecoration[] = [];
+            const placementParts: string[] = [];
+            for (const peer of matchingPeers) {
+                const cursor = peer.cursor!;
+                const id = safeCssId(peer.id);
+                const pos = model.validatePosition({
+                    column: cursor.column,
+                    lineNumber: cursor.lineNumber,
+                });
+                const below =
+                    editor.getTopForLineNumber(pos.lineNumber) - scrollTop <
+                    LABEL_HEADROOM_PX;
+                placementParts.push(`${id}:${below ? 'b' : 'a'}`);
                 decorations.push({
                     options: {
-                        className: `remote-selection-${id}`,
+                        afterContentClassName: below
+                            ? `remote-caret-${id} remote-caret-below`
+                            : `remote-caret-${id}`,
                         stickiness:
                             monaco.editor.TrackedRangeStickiness
                                 .NeverGrowsWhenTypingAtEdges,
                     },
-                    range: clamped,
+                    range: new monaco.Range(
+                        pos.lineNumber,
+                        pos.column,
+                        pos.lineNumber,
+                        pos.column,
+                    ),
                 });
+                if (cursor.selection) {
+                    const clamped = model.validateRange(
+                        new monaco.Range(
+                            cursor.selection.startLineNumber,
+                            cursor.selection.startColumn,
+                            cursor.selection.endLineNumber,
+                            cursor.selection.endColumn,
+                        ),
+                    );
+                    decorations.push({
+                        options: {
+                            className: `remote-selection-${id}`,
+                            stickiness:
+                                monaco.editor.TrackedRangeStickiness
+                                    .NeverGrowsWhenTypingAtEdges,
+                        },
+                        range: clamped,
+                    });
+                }
             }
-        }
-        if (!decorationsRef.current) {
-            decorationsRef.current = editor.createDecorationsCollection([]);
-        }
-        decorationsRef.current.set(decorations);
+            const nextPlacementKey = placementParts.join(',');
+            if (!force && nextPlacementKey === lastPlacementKey) {
+                return;
+            }
+            lastPlacementKey = nextPlacementKey;
+            if (!decorationsRef.current) {
+                decorationsRef.current = editor.createDecorationsCollection([]);
+            }
+            decorationsRef.current.set(decorations);
+        };
+
+        renderDecorations(true);
+        const scrollSub = editor.onDidScrollChange(() =>
+            renderDecorations(false),
+        );
+        return () => {
+            scrollSub.dispose();
+        };
     }, [
         editor,
         monaco,
