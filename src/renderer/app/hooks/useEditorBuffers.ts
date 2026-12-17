@@ -1,4 +1,8 @@
 import { useEffect, useReducer, useState } from 'react';
+import {
+    isGuestSession,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
 import { requote } from '../../../lang/requote';
 import { findBuffer } from '../bufferList';
@@ -41,7 +45,15 @@ export function useEditorBuffers({
         findBuffer(buffers, activeBufferId)?.content ?? defaultPatch;
 
     useEffect(() => {
-        saveUnsavedBuffers(buffers);
+        // Never persist ephemeral Guest session mirror buffers to localStorage.
+        const toPersist = isGuestSession()
+            ? buffers.filter(
+                  (b) =>
+                      b.kind !== 'file' ||
+                      toSessionBufferPath(b.filePath) === null,
+              )
+            : buffers;
+        saveUnsavedBuffers(toPersist);
     }, [buffers]);
 
     const [viewStates] = useState(createEditorViewStates);
@@ -72,12 +84,46 @@ export function useEditorBuffers({
         saveFile: saving.saveFile,
     });
 
+    const applyRemoteContent = (filePath: string, content: string) =>
+        dispatch({ bufferId: filePath, content, type: 'remoteEdit' });
+
+    const markRemoteFileSaved = (filePath: string, savedContent: string) =>
+        dispatch({ filePath, savedContent, type: 'fileSaved' });
+
+    const closeAllFiles = () => dispatch({ type: 'closeAllFiles' });
+
+    const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
+        const prefix = `${oldPath}/`;
+        for (const buf of buffers) {
+            if (buf.kind !== 'file') {
+                continue;
+            }
+            if (buf.filePath === oldPath) {
+                viewStates.move(oldPath, newPath);
+            } else if (buf.filePath.startsWith(prefix)) {
+                viewStates.move(
+                    buf.filePath,
+                    `${newPath}${buf.filePath.slice(oldPath.length)}`,
+                );
+            }
+        }
+        dispatch({ newPath, oldPath, type: 'remotePathRenamed' });
+    };
+
+    const applyRemotePathDeleted = (filePath: string) =>
+        dispatch({ filePath, type: 'remotePathDeleted' });
+
     return {
         ...saving,
         ...files,
         ...tabs,
         activeBufferId,
+        applyRemoteContent,
+        applyRemotePathDeleted,
+        applyRemotePathRenamed,
         buffers,
+        closeAllFiles,
+        markRemoteFileSaved,
         patchCode,
         viewStates,
     };

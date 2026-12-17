@@ -27,7 +27,9 @@ class TestHost extends InlinePanelHost<Panel> {
                 defsOf: () => [],
                 listKey: 'list',
                 writer: {
+                    discardPending: () => {},
                     flush: () => {},
+                    sendEngineNow: () => {},
                     sendPendingEngine: (ctx) => {
                         if (this.pending !== null) {
                             this.pending = null;

@@ -12,6 +12,7 @@ import {
     type PanelWriter,
     type WritablePanel,
 } from './codeWriter';
+import { isInMultiplayerSession } from '../session/sessionBridge';
 import type { SetModuleParam } from '../electronAPI';
 import { LivePoller } from './livePoller';
 import {
@@ -35,7 +36,10 @@ export interface InlinePanelHostDeps {
 /** What sets one kind of panel apart. */
 interface HostedKind<P extends WritablePanel> {
     zone: ZoneStyle;
-    writer: Pick<PanelWriter<P, never>, 'flush' | 'sendPendingEngine'>;
+    writer: Pick<
+        PanelWriter<P, never>,
+        'discardPending' | 'flush' | 'sendEngineNow' | 'sendPendingEngine'
+    >;
     /** The param that holds the panel's list. */
     listKey: keyof P['params'];
     defsOf(result: DSLExecuteResult): P['def'][] | undefined;
@@ -136,9 +140,52 @@ export abstract class InlinePanelHost<
         }
     }
 
-    private settlePanels(): void {
+    /** Discard interrupted local drag state without broadcasting on incoming synced runs. */
+    discardPending(): void {
         for (const panel of this.panels.values()) {
-            this.kind.writer.flush(this, panel, true);
+            this.kind.writer.discardPending(panel);
+            cancelFrames(panel);
+        }
+    }
+
+    /** Apply live module params received from a remote multiplayer peer. */
+    applyRemoteParams(
+        panelIndex: number,
+        nextParams: Record<string, unknown>,
+    ): void {
+        const sanitized = this.sanitizeRemoteParams(nextParams);
+        if (!sanitized) {
+            return;
+        }
+        for (const panel of this.panels.values()) {
+            if (panel.index !== panelIndex) {
+                continue;
+            }
+            Object.assign(panel.params, structuredClone(sanitized));
+            this.onRemoteParamsApplied(panel);
+            this.kind.writer.sendEngineNow(this, panel);
+            this.render(panel);
+            return;
+        }
+    }
+
+    /** Extract only valid, known remote param fields; return null to drop malformed payloads. */
+    protected sanitizeRemoteParams(
+        _nextParams: Record<string, unknown>,
+    ): Record<string, unknown> | null {
+        return null;
+    }
+
+    protected onRemoteParamsApplied(_panel: P): void {}
+
+    private settlePanels(): void {
+        const inSession = isInMultiplayerSession();
+        for (const panel of this.panels.values()) {
+            if (inSession) {
+                this.kind.writer.discardPending(panel);
+            } else {
+                this.kind.writer.flush(this, panel, true);
+            }
             this.kind.writer.sendPendingEngine(this, panel);
             cancelFrames(panel);
         }

@@ -1,7 +1,17 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
+import {
+    useEffect,
+    useEffectEvent,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 import type { editor } from 'monaco-editor';
 import './App.css';
-import { codeStyleFromPrettier, dialectForPath } from '@shoreline/lang';
+import {
+    codeStyleFromPrettier,
+    controlKey,
+    dialectForPath,
+} from '@shoreline/lang';
 import { formatBufferLabel, getBufferId } from './app/buffers';
 import { useAppCommands } from './app/hooks/useAppCommands';
 import { useControlActions, useControlViews } from './app/hooks/useControls';
@@ -36,11 +46,14 @@ import { ModuleProfile } from './components/ModuleProfile';
 import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor';
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
+import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
+import { GATE_HIGH_VOLTAGE } from '../shared/dsl/buttonTypes';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
+import { setValue } from '../shared/paramOps';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
@@ -52,6 +65,13 @@ import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
+import {
+    fromSessionBufferPath,
+    isGuestSession,
+    isInMultiplayerSession,
+    toSessionBufferPath,
+} from './session/sessionBridge';
+import { useSession } from './session/useSession';
 import { useTheme } from './themes/ThemeContext';
 import type { EditorBuffer } from './types/editor';
 
@@ -149,6 +169,156 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
+    const playbackGenRef = useRef(0);
+    const applyRemotePlaybackLatest = useEffectEvent(
+        (command: Parameters<typeof patch.applySessionPlayback>[0]) => {
+            patch.applySessionPlayback(command);
+        },
+    );
+    const session = useSession({
+        buffers,
+        onError: errors.show,
+        onGuestSessionEnter: () => {
+            playbackGenRef.current += 1;
+            files.closeAllFiles();
+        },
+        onGuestSessionLeave: () => {
+            playbackGenRef.current += 1;
+            files.closeAllFiles();
+            void patch.stopLocal();
+        },
+        onRemoteControlApply: (event) => {
+            if (toSessionBufferPath(patch.shownBufferId) !== event.bufferPath) {
+                return;
+            }
+            if (event.kind === 'slider') {
+                const targetKey = controlKey({
+                    group: event.group,
+                    label: event.label,
+                });
+                const def = patchUi.sliderDefs.find(
+                    (s) => controlKey(s) === targetKey,
+                );
+                if (!def) {
+                    return;
+                }
+                const clamped = Math.min(
+                    def.max,
+                    Math.max(def.min, event.value),
+                );
+                void electronAPI.synthesizer.setModuleParam(
+                    def.moduleId,
+                    '_smoothControl',
+                    setValue(clamped),
+                );
+                patch.setSliderValue(def.moduleId, clamped);
+                return;
+            }
+            if (event.kind === 'button') {
+                const targetKey = controlKey({
+                    group: event.group,
+                    label: event.label,
+                });
+                const def = patchUi.buttonDefs.find(
+                    (b) => controlKey(b) === targetKey,
+                );
+                if (!def) {
+                    return;
+                }
+                void electronAPI.synthesizer.setModuleParam(
+                    def.moduleId,
+                    '$signal',
+                    setValue(event.pressed ? GATE_HIGH_VOLTAGE : 0),
+                );
+                patch.setButtonValue(def.moduleId, event.pressed);
+                return;
+            }
+            if (event.kind === 'mixer') {
+                mixer.applyRemote(event.trackKey, event.action);
+                return;
+            }
+            if (event.kind === 'inlinePanel') {
+                if (event.panelKind === 'eq') {
+                    eqController.applyRemoteParams(
+                        event.panelIndex,
+                        event.params,
+                    );
+                } else {
+                    keyframesController.applyRemoteParams(
+                        event.panelIndex,
+                        event.params,
+                    );
+                }
+            }
+        },
+        onRemoteFileSaved: (absPath, content) => {
+            files.markRemoteFileSaved(absPath, content);
+        },
+        onRemotePathDeleted: (absPath) => {
+            files.applyRemotePathDeleted(absPath);
+        },
+        onRemotePathRenamed: (oldAbsPath, newAbsPath) => {
+            files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
+        },
+        onRemotePlayback: (command) => {
+            const gen = ++playbackGenRef.current;
+            if (command.kind === 'run') {
+                const absPath = fromSessionBufferPath(command.bufferPath);
+                const needsOpen =
+                    !activeBufferId ||
+                    (isGuestSession() &&
+                        toSessionBufferPath(activeBufferId) === null);
+                if (needsOpen) {
+                    const openPromise = absPath
+                        ? files
+                              .openAbsoluteFile(absPath)
+                              .catch(() => fileActions.open(command.bufferPath))
+                        : fileActions.open(command.bufferPath);
+                    void openPromise.finally(() => {
+                        if (
+                            playbackGenRef.current === gen &&
+                            isInMultiplayerSession()
+                        ) {
+                            applyRemotePlaybackLatest(command);
+                        }
+                    });
+                    return;
+                }
+            }
+            patch.applySessionPlayback(command);
+        },
+        workspaceRoot: workspace.root,
+    });
+    const joinSession = async (options: Parameters<typeof session.join>[0]) => {
+        if (!(await fileActions.settleDirtyFiles())) {
+            return null;
+        }
+        return session.join(options);
+    };
+    const inSession = session.snapshot.status !== 'disconnected';
+    const switchWorkspace = async () => {
+        if (inSession) {
+            await session.leave();
+        }
+        await fileActions.switchWorkspace();
+    };
+    useEffect(() => {
+        if (!inSession) {
+            return;
+        }
+        void electronAPI.synthesizer.enableLink(false);
+        updateTransport((prev) =>
+            prev.linkEnabled || prev.linkPeers > 0 || prev.linkPendingStart
+                ? {
+                      ...prev,
+                      linkEnabled: false,
+                      linkPeers: 0,
+                      linkPendingStart: false,
+                  }
+                : prev,
+        );
+    }, [inSession]);
+
     useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
@@ -231,7 +401,7 @@ function App() {
     const onDeviceNotice = useEffectEvent(
         (notice: { stopped: boolean; recordingStopped: boolean }) => {
             if (notice.stopped) {
-                void patch.stop();
+                void patch.stopLocal();
             }
             if (notice.recordingStopped) {
                 recording.markStopped();
@@ -253,7 +423,7 @@ function App() {
         openEngineHealth: () => setIsEngineHealthOpen(true),
         openKeybindings: () => void fileActions.openKeybindings(),
         openModuleProfile: () => setIsModuleProfileOpen(true),
-        openWorkspace: () => void fileActions.switchWorkspace(),
+        openWorkspace: () => void switchWorkspace(),
         save: () => void fileActions.save(),
         showCommandPalette: () => setIsPaletteOpen(true),
         stop: () => void patch.stop(),
@@ -283,7 +453,14 @@ function App() {
     return (
         <div className="app">
             <header className="app-header">
-                <TransportDisplay onToggleLink={toggleLink} />
+                <TransportDisplay
+                    linkDisabled={inSession}
+                    onToggleLink={(enabled) => {
+                        if (!inSession) {
+                            toggleLink(enabled);
+                        }
+                    }}
+                />
                 <AudioControls
                     isRunning={isClockRunning}
                     isRecording={recording.isRecording}
@@ -322,7 +499,7 @@ function App() {
                         <div className="empty-state">
                             <button
                                 className="open-folder-button"
-                                onClick={fileActions.switchWorkspace}
+                                onClick={() => void switchWorkspace()}
                             >
                                 Open Folder
                             </button>
@@ -351,6 +528,7 @@ function App() {
                                 onUnregisterScopeCanvas={
                                     scopeCanvases.unregister
                                 }
+                                onRemoteBufferContent={files.applyRemoteContent}
                             />
                             <PerformancePreview />
                         </div>
@@ -367,6 +545,36 @@ function App() {
                     config={appConfig}
                     onConfigChange={changeAppConfig}
                     configLoaded={appConfigLoaded}
+                    sessionPeerCount={
+                        session.snapshot.status === 'connected'
+                            ? session.snapshot.peers.length
+                            : 0
+                    }
+                    sessionPendingCount={
+                        session.snapshot.status === 'connected'
+                            ? (session.snapshot.pendingJoinRequests?.length ??
+                              0)
+                            : 0
+                    }
+                    sessionContent={
+                        <SessionControls
+                            snapshot={session.snapshot}
+                            diverged={session.diverged}
+                            hasWorkspace={workspace.root !== null}
+                            onHost={session.host}
+                            onJoin={joinSession}
+                            onLeave={session.leave}
+                            onUpdateName={session.updateName}
+                            onApproveJoin={session.approveJoin}
+                            onDenyJoin={session.denyJoin}
+                            onSyncUpdate={() =>
+                                void patch.submit(
+                                    undefined,
+                                    patch.runningBufferId ?? activeBufferId,
+                                )
+                            }
+                        />
+                    }
                     explorerContent={
                         <FileExplorer
                             workspaceRoot={workspace.root}

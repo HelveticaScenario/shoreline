@@ -55,6 +55,11 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
         title: 'The Shoreline language',
     },
     {
+        id: 'sessions',
+        lede: 'Live multiplayer editing, synced playback and shared workspaces (experimental).',
+        title: 'Multiplayer sessions',
+    },
+    {
         id: 'cheatsheet',
         lede: 'Everything on one page.',
         title: 'Cheat sheet',

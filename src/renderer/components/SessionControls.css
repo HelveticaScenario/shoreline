@@ -1,0 +1,204 @@
+.session-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.session-experimental-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    background: color-mix(in srgb, #f29d5e 16%, var(--bg-primary));
+    border-bottom: 1px solid
+        color-mix(in srgb, #f29d5e 45%, var(--border-subtle));
+    flex-shrink: 0;
+}
+
+.session-experimental-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono, monospace);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #f29d5e;
+}
+
+.session-experimental-text {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.session-security-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, #f29d5e 28%, var(--border-subtle));
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.session-security-note svg {
+    flex-shrink: 0;
+    margin-top: 2px;
+    color: #f29d5e;
+}
+
+.session-security-note strong {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.session-approval-status {
+    margin: 0;
+    padding: 7px 9px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, #5ec2f2 40%, var(--border-subtle));
+    background: color-mix(in srgb, #5ec2f2 10%, var(--bg-primary));
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-primary);
+}
+
+.session-panel-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding: 12px;
+    gap: 12px;
+    overflow-y: auto;
+}
+
+.session-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: var(--bg-primary);
+    padding: 3px;
+    border-radius: 4px;
+}
+
+.session-tabs button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    padding: 5px 0;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.session-tabs button.active {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.session-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.session-field input {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 12px;
+}
+
+.session-name-row {
+    display: flex;
+    gap: 6px;
+}
+
+.session-name-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.session-reroll-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.session-reroll-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--border-strong, var(--border-subtle));
+}
+
+.session-reroll-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.session-hint {
+    margin: 0;
+    font-size: 11px;
+    color: #f29d5e;
+}
+
+.session-error {
+    margin: 0;
+    font-size: 11px;
+    color: #f26d6d;
+}
+
+.session-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.session-secondary,
+.session-primary {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.session-secondary {
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+.session-primary {
+    flex: 1;
+    border: none;
+    background: #5ec2f2;
+    color: #0b0e14;
+    font-weight: 600;
+}
+
+.session-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}

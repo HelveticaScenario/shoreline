@@ -1,0 +1,503 @@
+import { createHash } from 'node:crypto';
+import * as fsp from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { codeStyleFromPrettier, parseShoreline } from '@shoreline/lang';
+import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
+import type {
+    SessionControlApplyEvent,
+    SessionCursorEvent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
+    SessionPlaybackCommand,
+    SessionSnapshot,
+    SessionYjsUpdateEvent,
+} from '../../../shared/sessionTypes';
+import { readWorkspaceTree } from '../../workspaceTree';
+import { SessionManager } from '../sessionManager';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const createTestnet = require('hyperdht/testnet') as (
+    size?: number,
+) => Promise<{
+    bootstrap: Array<{ host: string; port: number }>;
+    destroy: () => Promise<void>;
+}>;
+
+const DEFAULT_STYLE = codeStyleFromPrettier(resolvePrettierOptions());
+const VERSION_HEADER = '// @shoreline 1.0\n';
+
+async function waitFor(
+    predicate: () => boolean,
+    timeoutMs = 10_000,
+): Promise<void> {
+    const start = Date.now();
+    while (!predicate()) {
+        if (Date.now() - start > timeoutMs) {
+            throw new Error('Timed out waiting for condition');
+        }
+        await new Promise((r) => setTimeout(r, 25));
+    }
+}
+
+describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
+    const cleanups: Array<() => Promise<void>> = [];
+
+    afterEach(async () => {
+        delete process.env.MODULAR_SESSION_BOOTSTRAP;
+        while (cleanups.length > 0) {
+            await cleanups.pop()!().catch(() => {});
+        }
+    });
+
+    it('syncs 3 peers, initial dirty buffers, version stamps, Yjs isolation, SHA-256 assets, playback tempo, rename/delete, and disk sync', async () => {
+        const testnet = await createTestnet(3);
+        cleanups.push(() => testnet.destroy());
+        process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
+            .map((b) => `${b.host}:${b.port}`)
+            .join(',');
+
+        const tmpRoot = await fsp.mkdtemp(
+            path.join(os.tmpdir(), 'shoreline-session-test-'),
+        );
+        cleanups.push(() => fsp.rm(tmpRoot, { force: true, recursive: true }));
+
+        const hostWorkspace = path.join(tmpRoot, 'host-ws');
+        const hostCache = path.join(tmpRoot, 'host-cache');
+        const guestACache = path.join(tmpRoot, 'guest-a-cache');
+        const guestBCache = path.join(tmpRoot, 'guest-b-cache');
+        await fsp.mkdir(path.join(hostWorkspace, 'wavs'), { recursive: true });
+
+        const diskPatch = [
+            '$setTempo(138)',
+            '$setTimeSignature(3, 4)',
+            "const cutoff = $slider('Cutoff', 1.0, 0, 5)",
+            "const kick = $sampler('/wavs/kick.wav')",
+            "bass: $saw('c2')",
+        ].join('\n');
+        const dirtyHostPatch = diskPatch.replace('1.0', '1.5');
+        await fsp.writeFile(
+            path.join(hostWorkspace, 'main.sl'),
+            VERSION_HEADER + diskPatch,
+            'utf8',
+        );
+        await fsp.writeFile(
+            path.join(hostWorkspace, 'extra.sl'),
+            "lead: $sine('c4')\n",
+            'utf8',
+        );
+        const wavBytes = Buffer.from('RIFF-fake-wav-payload-1234567890');
+        await fsp.writeFile(
+            path.join(hostWorkspace, 'wavs', 'kick.wav'),
+            wavBytes,
+        );
+
+        const makeRecorder = () => ({
+            controlApplies: [] as SessionControlApplyEvent[],
+            cursors: [] as SessionCursorEvent[],
+            deleted: [] as SessionPathDeletedEvent[],
+            playbacks: [] as SessionPlaybackCommand[],
+            renamed: [] as SessionPathRenamedEvent[],
+            saved: [] as string[],
+            states: [] as SessionSnapshot[],
+            yjsUpdates: [] as SessionYjsUpdateEvent[],
+        });
+
+        const hostEvents = makeRecorder();
+        const guestAEvents = makeRecorder();
+        const guestBEvents = makeRecorder();
+
+        const host = new SessionManager({
+            cacheRoot: hostCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => hostWorkspace,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: (e) => hostEvents.controlApplies.push(e),
+            onCursor: (c) => hostEvents.cursors.push(c),
+            onFileSaved: (fp) => hostEvents.saved.push(fp),
+            onPathDeleted: (e) => hostEvents.deleted.push(e),
+            onPathRenamed: (e) => hostEvents.renamed.push(e),
+            onPlaybackCommand: (cmd) => hostEvents.playbacks.push(cmd),
+            onStateChange: (s) => hostEvents.states.push(s),
+            onYjsUpdate: (e) => hostEvents.yjsUpdates.push(e),
+            readFileForEditor: async (absPath) => {
+                const raw = await fsp.readFile(absPath, 'utf8');
+                return raw.startsWith(VERSION_HEADER)
+                    ? raw.slice(VERSION_HEADER.length)
+                    : raw;
+            },
+            writeFileFromEditor: async (absPath, content) => {
+                const body = content.startsWith(VERSION_HEADER)
+                    ? content
+                    : VERSION_HEADER + content;
+                await fsp.writeFile(absPath, body, 'utf8');
+            },
+        });
+        const guestA = new SessionManager({
+            cacheRoot: guestACache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: (e) => guestAEvents.controlApplies.push(e),
+            onCursor: (c) => guestAEvents.cursors.push(c),
+            onFileSaved: (fp) => guestAEvents.saved.push(fp),
+            onPathDeleted: (e) => guestAEvents.deleted.push(e),
+            onPathRenamed: (e) => guestAEvents.renamed.push(e),
+            onPlaybackCommand: (cmd) => guestAEvents.playbacks.push(cmd),
+            onStateChange: (s) => guestAEvents.states.push(s),
+            onYjsUpdate: (e) => guestAEvents.yjsUpdates.push(e),
+        });
+        const guestB = new SessionManager({
+            cacheRoot: guestBCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: (e) => guestBEvents.controlApplies.push(e),
+            onCursor: (c) => guestBEvents.cursors.push(c),
+            onFileSaved: (fp) => guestBEvents.saved.push(fp),
+            onPathDeleted: (e) => guestBEvents.deleted.push(e),
+            onPathRenamed: (e) => guestBEvents.renamed.push(e),
+            onPlaybackCommand: (cmd) => guestBEvents.playbacks.push(cmd),
+            onStateChange: (s) => guestBEvents.states.push(s),
+            onYjsUpdate: (e) => guestBEvents.yjsUpdates.push(e),
+        });
+        cleanups.push(() => guestB.leaveSession());
+        cleanups.push(() => guestA.leaveSession());
+        cleanups.push(() => host.leaveSession());
+
+        // Host seeds dirty buffer before opening swarm.
+        const hostSnap = await host.hostSession({
+            displayName: 'Alice',
+            initialBuffers: [
+                {
+                    content: dirtyHostPatch,
+                    path: 'main.sl',
+                    savedContent: diskPatch,
+                },
+            ],
+            roomCode: 'reef-1234-test',
+        });
+        expect(hostSnap.status).toBe('connected');
+        expect(hostSnap.role).toBe('host');
+
+        // Start joining Guest A & Guest B — Host must explicitly admit each guest.
+        const joinA = guestA.joinSession({
+            displayName: 'Bob',
+            roomCode: 'reef-1234-test',
+        });
+        const joinB = guestB.joinSession({
+            displayName: 'Cara',
+            roomCode: 'reef-1234-test',
+        });
+
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 2,
+        );
+        expect(guestA.getSnapshot().awaitingApproval).toBe(true);
+        expect(guestB.getSnapshot().awaitingApproval).toBe(true);
+        // Unapproved guests are not yet in `peers`.
+        expect(host.getSnapshot().peers).toHaveLength(1);
+
+        for (const req of host.getSnapshot().pendingJoinRequests ?? []) {
+            host.approveJoinRequest(req.id);
+        }
+
+        const [guestASnap, guestBSnap] = await Promise.all([joinA, joinB]);
+        expect(guestASnap.status).toBe('connected');
+        expect(guestBSnap.status).toBe('connected');
+        expect(host.getSnapshot().pendingJoinRequests ?? []).toHaveLength(0);
+        await waitFor(() => host.getSnapshot().peers.length === 3);
+
+        // Declining a guest rejects their joinSession cleanly without adding them.
+        const guestCCache = path.join(tmpRoot, 'guest-c-cache');
+        const guestC = new SessionManager({
+            cacheRoot: guestCCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onCursor: () => {},
+            onFileSaved: () => {},
+            onPathDeleted: () => {},
+            onPathRenamed: () => {},
+            onPlaybackCommand: () => {},
+            onStateChange: () => {},
+            onYjsUpdate: () => {},
+        });
+        cleanups.push(() => guestC.leaveSession());
+        const joinC = guestC.joinSession({
+            displayName: 'Intruder',
+            roomCode: 'reef-1234-test',
+        });
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 1,
+        );
+        const deniedReq = host.getSnapshot().pendingJoinRequests![0];
+        expect(deniedReq.name).toBe('Intruder');
+        host.denyJoinRequest(deniedReq.id);
+        await expect(joinC).rejects.toThrow(/declined/i);
+        expect(host.getSnapshot().peers).toHaveLength(3);
+
+        // 1. Concurrent openFile on Guest A deduplicates and returns Host's dirty buffer (not stale disk).
+        const [openedA, openedADup] = await Promise.all([
+            guestA.openFile('main.sl'),
+            guestA.openFile('main.sl'),
+        ]);
+        expect(openedA.content).toBe(dirtyHostPatch);
+        expect(openedADup.content).toBe(dirtyHostPatch);
+        expect(openedA.savedContent).toBe(diskPatch);
+
+        // 2. Concurrent control commits from Host and Guest A while Guest B has NOT opened main.sl.
+        const [r1, r2, r3, r4, r5] = await Promise.all([
+            host.commitControlIntent({
+                bufferPath: 'main.sl',
+                group: [],
+                kind: 'slider',
+                label: 'Cutoff',
+                value: 3.25,
+            }),
+            guestA.commitControlIntent({
+                action: { type: 'gain', value: 4.1 },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+            host.commitControlIntent({
+                action: { type: 'pan', value: -0.4 },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+            guestA.commitControlIntent({
+                action: { prop: 'mute', type: 'state', value: true },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+            host.commitControlIntent({
+                action: { prop: 'solo', type: 'state', value: true },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }),
+        ]);
+        expect([
+            r1.applied,
+            r2.applied,
+            r3.applied,
+            r4.applied,
+            r5.applied,
+        ]).toEqual([true, true, true, true, true]);
+
+        await waitFor(
+            () =>
+                guestA.getDocContent('main.sl') ===
+                    host.getDocContent('main.sl') &&
+                (guestA.getDocContent('main.sl')?.includes('S__bass:') ??
+                    false),
+        );
+
+        const syncedCode = guestA.getDocContent('main.sl')!;
+        expect(syncedCode).toBe(host.getDocContent('main.sl'));
+        expect(syncedCode).toContain(
+            "const cutoff = $slider('Cutoff', 3.25, 0, 5)",
+        );
+        expect(syncedCode).toContain('gain: 4.1');
+        expect(syncedCode).toContain('pan: -0.4');
+        expect(syncedCode).toContain('S__bass:');
+        const strict = parseShoreline(syncedCode, {
+            cache: false,
+            recover: false,
+        });
+        expect(strict.broken).toHaveLength(0);
+
+        // Guest B never opened main.sl, so it received zero stray Yjs updates for main.sl.
+        expect(guestBEvents.yjsUpdates).toHaveLength(0);
+        // When Guest B later opens main.sl, it receives the exact converged state cleanly.
+        const openedB = await guestB.openFile('main.sl');
+        expect(openedB.content).toBe(syncedCode);
+
+        // 3. Guest A triggers Save -> Host writes with version header without double-stamping.
+        await guestA.saveFile('main.sl');
+        const onDisk = await fsp.readFile(
+            path.join(hostWorkspace, 'main.sl'),
+            'utf8',
+        );
+        expect(onDisk).toBe(VERSION_HEADER + syncedCode);
+
+        // 4. On-demand SHA-256 asset streaming & caching on Guest A.
+        await guestA.ensureAssetsForSource(syncedCode);
+        const expectedHash = createHash('sha256')
+            .update(wavBytes)
+            .digest('hex');
+        const cachedBlob = await fsp.readFile(
+            path.join(guestACache, 'blobs', expectedHash),
+        );
+        expect(Buffer.compare(cachedBlob, wavBytes)).toBe(0);
+        const mirroredWav = await fsp.readFile(
+            path.join(guestA.getSessionWorkspaceRoot()!, 'wavs', 'kick.wav'),
+        );
+        expect(Buffer.compare(mirroredWav, wavBytes)).toBe(0);
+
+        // 5. Guest A triggers Play/Run and Stop -> all 3 peers receive synced commands with extracted tempo/time-sig.
+        await guestA.requestPlaybackRun('main.sl', 'Immediate');
+        await waitFor(
+            () =>
+                hostEvents.playbacks.length >= 1 &&
+                guestAEvents.playbacks.length >= 1 &&
+                guestBEvents.playbacks.length >= 1,
+        );
+        const hostRun = hostEvents.playbacks[0];
+        const guestARun = guestAEvents.playbacks[0];
+        const guestBRun = guestBEvents.playbacks[0];
+        expect(hostRun.kind).toBe('run');
+        expect(guestARun.kind).toBe('run');
+        expect(guestBRun.kind).toBe('run');
+        if (
+            hostRun.kind === 'run' &&
+            guestARun.kind === 'run' &&
+            guestBRun.kind === 'run'
+        ) {
+            expect(guestARun.atBar).toBe(hostRun.atBar);
+            expect(guestBRun.atBar).toBe(hostRun.atBar);
+            expect(hostRun.clock.tempo).toBe(138);
+            expect(hostRun.clock.numerator).toBe(3);
+            expect(hostRun.clock.denominator).toBe(4);
+            expect(guestARun.source).toBe(syncedCode);
+        }
+
+        await host.requestPlaybackStop();
+        await waitFor(
+            () =>
+                hostEvents.playbacks.length >= 2 &&
+                guestAEvents.playbacks.length >= 2 &&
+                guestBEvents.playbacks.length >= 2,
+        );
+        expect(guestAEvents.playbacks[1].kind).toBe('stop');
+        expect(guestBEvents.playbacks[1].kind).toBe('stop');
+
+        // 6. Rename & delete propagate onPathRenamed / onPathDeleted events to guests.
+        await guestA.renamePath('extra.sl', 'lead.sl');
+        await waitFor(() => guestBEvents.renamed.length >= 1);
+        expect(guestBEvents.renamed[0]).toEqual({
+            newPath: 'lead.sl',
+            oldPath: 'extra.sl',
+        });
+
+        await guestA.deletePath('lead.sl');
+        await waitFor(() => guestBEvents.deleted.length >= 1);
+        expect(guestBEvents.deleted[0]).toEqual({ path: 'lead.sl' });
+
+        // 7. External disk modification on Host propagates to open Guest docs.
+        const diskEdited = syncedCode + '\n// external edit';
+        host.syncHostFileFromDisk('main.sl', diskEdited);
+        await waitFor(() => guestA.getDocContent('main.sl') === diskEdited);
+        expect(guestA.getDocContent('main.sl')).toBe(diskEdited);
+
+        // 8. Live display-name updates propagate across Host and Guests without reconnecting.
+        guestA.updateDisplayName('Cobalt Otter');
+        await waitFor(() =>
+            guestB.getSnapshot().peers.some((p) => p.name === 'Cobalt Otter'),
+        );
+        expect(
+            host.getSnapshot().peers.some((p) => p.name === 'Cobalt Otter'),
+        ).toBe(true);
+
+        host.updateDisplayName('Amber Owl');
+        await waitFor(() => guestA.getSnapshot().hostName === 'Amber Owl');
+        expect(
+            guestB.getSnapshot().peers.some((p) => p.name === 'Amber Owl'),
+        ).toBe(true);
+
+        // 9. Cursor telemetry travels over `onCursor` without triggering `onStateChange` floods.
+        const statesBefore = guestBEvents.states.length;
+        guestA.updateLocalCursor({
+            column: 5,
+            filePath: 'main.sl',
+            lineNumber: 2,
+        });
+        await waitFor(() =>
+            guestBEvents.cursors.some(
+                (c) =>
+                    c.cursor?.filePath === 'main.sl' &&
+                    c.cursor.lineNumber === 2 &&
+                    c.cursor.column === 5,
+            ),
+        );
+        // Active file changed once; moving caret within the same file should NOT emit state!
+        const statesAfterFirst = guestBEvents.states.length;
+        guestA.updateLocalCursor({
+            column: 9,
+            filePath: 'main.sl',
+            lineNumber: 3,
+        });
+        await waitFor(() =>
+            guestBEvents.cursors.some(
+                (c) => c.cursor?.lineNumber === 3 && c.cursor.column === 9,
+            ),
+        );
+        expect(guestBEvents.states.length).toBe(statesAfterFirst);
+        expect(statesAfterFirst).toBeGreaterThanOrEqual(statesBefore);
+
+        // 10. Guest writeFileContent (Save Untitled) creates the file on Host and hydrates Guest's doc.
+        await guestA.writeFileContent('new-song.sl', "pad: $sine('c3')\n");
+        expect(guestA.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
+        expect(host.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
+
+        // 10b. Live control apply: Guest A slider/button broadcasts to Host & Guest B (no echo to Guest A); Host broadcasts to both Guests.
+        guestA.sendLiveControl({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'button',
+            label: 'Trigger',
+            mode: 'gate',
+            pressed: true,
+        });
+        await waitFor(
+            () =>
+                hostEvents.controlApplies.length >= 1 &&
+                guestBEvents.controlApplies.length >= 1,
+        );
+        expect(hostEvents.controlApplies[0]).toEqual({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'button',
+            label: 'Trigger',
+            mode: 'gate',
+            pressed: true,
+        });
+        expect(guestBEvents.controlApplies[0]).toEqual(
+            hostEvents.controlApplies[0],
+        );
+        expect(guestAEvents.controlApplies).toHaveLength(0);
+
+        host.sendLiveControl({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            value: 3.25,
+        });
+        await waitFor(
+            () =>
+                guestAEvents.controlApplies.length >= 1 &&
+                guestBEvents.controlApplies.length >= 2,
+        );
+        expect(guestAEvents.controlApplies[0]).toEqual({
+            bufferPath: 'main.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            value: 3.25,
+        });
+
+        // 11. Host leaving cleanly notifies Guests with hostLeaving and disconnects them.
+        await host.leaveSession();
+        await waitFor(() => guestA.getSnapshot().status === 'disconnected');
+        expect(guestA.getSnapshot().error).toMatch(/Host ended/i);
+    }, 25_000);
+});

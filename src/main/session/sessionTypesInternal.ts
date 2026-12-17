@@ -1,0 +1,39 @@
+import type { SessionClockConfig } from '@modular/core';
+import type { CodeStyle } from '@shoreline/lang';
+import type { FileTreeEntry } from '../../shared/ipcTypes';
+import type {
+    SessionControlApplyEvent,
+    SessionCursorEvent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
+    SessionPlaybackCommand,
+    SessionSnapshot,
+    SessionYjsUpdateEvent,
+} from '../../shared/sessionTypes';
+
+export interface SessionHostBridge {
+    cacheRoot: string;
+    getHostWorkspaceRoot: () => string | null;
+    listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
+    getCodeStyle: () => CodeStyle;
+    /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
+    readFileForEditor?: (absPath: string) => Promise<string>;
+    /** Write a workspace file from editor/Yjs content (adding any version stamp). */
+    writeFileFromEditor?: (absPath: string, content: string) => Promise<void>;
+    /** Delete/trash a workspace path safely. */
+    trashPath?: (absPath: string) => Promise<void>;
+    onStateChange: (snapshot: SessionSnapshot) => void;
+    /** Called only when workspace root or file tree actually changes. */
+    onWorkspaceTreeChanged?: () => void;
+    /** Opaque Yjs update emitted by remote peers or Host semantic control commits. */
+    onYjsUpdate: (event: SessionYjsUpdateEvent) => void;
+    /** High-frequency peer cursor update (kept off `SessionSnapshot` to avoid React re-renders). */
+    onCursor?: (event: SessionCursorEvent) => void;
+    /** Remote live control apply (sliders/toggle/mixer/inline panels on commit, `$btn` on press/release). */
+    onControlApply?: (event: SessionControlApplyEvent) => void;
+    onPlaybackCommand: (command: SessionPlaybackCommand) => void;
+    onClockConfig: (config: SessionClockConfig | null) => void;
+    onFileSaved: (filePath: string, content: string) => void;
+    onPathRenamed?: (event: SessionPathRenamedEvent) => void;
+    onPathDeleted?: (event: SessionPathDeletedEvent) => void;
+}

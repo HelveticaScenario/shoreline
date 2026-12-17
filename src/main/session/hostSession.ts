@@ -1,0 +1,433 @@
+import type { Duplex } from 'node:stream';
+import type { QueuedTrigger } from '@modular/core';
+import type Hyperswarm from 'hyperswarm';
+import type { FileTreeEntry } from '../../shared/ipcTypes';
+import type {
+    ControlCommitResult,
+    HostSessionOptions,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+    SessionPlaybackCommand,
+    SessionSnapshot,
+    SessionStatus,
+} from '../../shared/sessionTypes';
+import { sanitizeCursor } from './clockSync';
+import { HostAssetStore } from './hostAssetStore';
+import { HostControlCommitQueue } from './hostControlQueue';
+import { HostFileStore } from './hostFileStore';
+import { HostPeerRegistry } from './hostPeers';
+import { HostPlaybackController } from './hostPlayback';
+import {
+    handleGuestControlMessage,
+    handleGuestYjsSync,
+    registerHostRpcResponders,
+    sanitizeControlApplyEvent,
+    type HostRpcTarget,
+} from './hostRpc';
+import { normalizeRelativePath } from './hostWorkspaceFs';
+import {
+    generateRoomCode,
+    normalizeRoomCode,
+    topicFromRoomCode,
+} from './roomCode';
+import type { SessionHostBridge } from './sessionTypesInternal';
+import { WorkspaceDocStore } from './workspaceDoc';
+
+/**
+ * Host role implementation for a live multiplayer session.
+ * Coordinates workspace files, Yjs docs, semantic control commits, asset
+ * indexing, guest admission, and the shared session clock.
+ */
+export class HostSession implements HostRpcTarget {
+    readonly role = 'host' as const;
+    private readonly abortController = new AbortController();
+    private status: SessionStatus = 'connecting';
+    private readonly roomCode: string;
+    private readonly workspaceRoot: string;
+
+    private swarm: Hyperswarm | null = null;
+    private fileTree: FileTreeEntry[] = [];
+
+    private readonly assetStore: HostAssetStore;
+    readonly docs: WorkspaceDocStore;
+    private readonly files: HostFileStore;
+    readonly peerRegistry: HostPeerRegistry;
+    private readonly playback: HostPlaybackController;
+    private readonly controlQueue: HostControlCommitQueue;
+
+    private disposed = false;
+    private disposePromise: Promise<void> | null = null;
+
+    constructor(
+        private readonly bridge: SessionHostBridge,
+        private readonly createSwarm: () => Hyperswarm,
+        workspaceRoot: string,
+        options: HostSessionOptions,
+    ) {
+        this.workspaceRoot = workspaceRoot;
+        this.roomCode = options.roomCode
+            ? normalizeRoomCode(options.roomCode)
+            : generateRoomCode();
+        this.assetStore = new HostAssetStore(workspaceRoot);
+        this.docs = new WorkspaceDocStore({
+            onNetworkUpdate: (filePath, update, excludePeerId) => {
+                const payload = this.docs.encodeUpdateWire(update);
+                this.peerRegistry.broadcastYjsToSubscribers(
+                    filePath,
+                    payload,
+                    excludePeerId,
+                );
+            },
+            onRendererUpdate: (filePath, update) => {
+                this.bridge.onYjsUpdate({ filePath, update });
+            },
+        });
+        this.playback = new HostPlaybackController(bridge, (command) => {
+            this.peerRegistry.broadcastControl({ command, type: 'playback' });
+        });
+        this.files = new HostFileStore({
+            bridge,
+            docs: this.docs,
+            isDisposed: () => this.disposed,
+            onFileSaved: (filePath, content) =>
+                this.peerRegistry.broadcastControl({
+                    content,
+                    filePath,
+                    type: 'fileSaved',
+                }),
+            onPathDeleted: (normalized) => {
+                this.peerRegistry.deletePaths(normalized);
+                this.playback.deletePath(normalized);
+                this.controlQueue.deletePaths(normalized);
+                this.peerRegistry.broadcastControl({
+                    path: normalized,
+                    type: 'pathDeleted',
+                });
+            },
+            onPathRenamed: (oldNorm, newNorm) => {
+                this.peerRegistry.remapPaths(oldNorm, newNorm);
+                this.playback.remapPath(oldNorm, newNorm);
+                this.controlQueue.remapPaths(oldNorm, newNorm);
+                this.peerRegistry.broadcastControl({
+                    newPath: newNorm,
+                    oldPath: oldNorm,
+                    type: 'pathRenamed',
+                });
+            },
+            onWorkspaceRefreshed: (tree, manifest) => {
+                this.fileTree = tree;
+                this.peerRegistry.broadcastControl({
+                    fileTree: this.fileTree,
+                    type: 'tree',
+                });
+                this.peerRegistry.broadcastControl({
+                    manifest,
+                    type: 'manifest',
+                });
+                this.emitState(true);
+            },
+            rebuildAssetManifest: (tree) =>
+                this.assetStore.rebuildManifest(tree),
+            workspaceRoot,
+        });
+        this.controlQueue = new HostControlCommitQueue({
+            docs: this.docs,
+            getCodeStyle: () => this.bridge.getCodeStyle(),
+            isDisposed: () => this.disposed,
+            loadFile: (norm) => this.files.loadFile(norm),
+        });
+        this.peerRegistry = new HostPeerRegistry(
+            options.displayName,
+            this.assetStore,
+            {
+                emitState: () => this.emitState(),
+                getWelcomeState: () => ({
+                    clock: this.playback.getClock(),
+                    fileTree: this.fileTree,
+                    lastPlayback: this.playback.getLastPlayback(),
+                }),
+                isDisposed: () => this.disposed,
+                onGuestAdmitted: (peerId, guest) =>
+                    registerHostRpcResponders(this, peerId, guest),
+                onGuestControl: (peerId, msg) =>
+                    handleGuestControlMessage(this, peerId, msg),
+                onGuestYjs: (peerId, guest, msg) =>
+                    handleGuestYjsSync(this.docs, peerId, guest, msg),
+                onPeerDisconnected: (peerId) => {
+                    this.bridge.onCursor?.({ cursor: null, peerId });
+                },
+            },
+        );
+        this.files.seedInitialBuffers(options.initialBuffers);
+    }
+
+    getSnapshot(): SessionSnapshot {
+        return {
+            clockOffsetMs: 0,
+            fileTree: this.fileTree,
+            hostName: this.peerRegistry.selfName,
+            peers: this.peerRegistry.getPeersSnapshot(),
+            pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
+            role: 'host',
+            roomCode: this.roomCode,
+            selfId: this.peerRegistry.selfId,
+            selfName: this.peerRegistry.selfName,
+            status: this.status,
+            workspaceRoot: this.workspaceRoot,
+        };
+    }
+
+    isConnected(): boolean {
+        return this.status === 'connected' && !this.disposed;
+    }
+
+    getWorkspaceRoot(): string {
+        return this.workspaceRoot;
+    }
+
+    getDocContent(relativePath: string): string | null {
+        return this.docs.getContent(normalizeRelativePath(relativePath));
+    }
+
+    getDocState(relativePath: string): Uint8Array | null {
+        return this.docs.encodeState(normalizeRelativePath(relativePath));
+    }
+
+    private emitState(treeChanged = false): void {
+        if (this.disposed) {
+            return;
+        }
+        this.bridge.onStateChange(this.getSnapshot());
+        if (treeChanged) {
+            this.bridge.onWorkspaceTreeChanged?.();
+        }
+    }
+
+    async start(): Promise<SessionSnapshot> {
+        const topic = topicFromRoomCode(this.roomCode);
+        const tree = await this.bridge.listWorkspaceTree(this.workspaceRoot);
+        if (this.abortController.signal.aborted) {
+            throw new Error('Session cancelled');
+        }
+        this.fileTree = tree;
+
+        void this.assetStore
+            .rebuildManifest(this.fileTree)
+            .then((manifest) => {
+                if (!this.disposed) {
+                    this.peerRegistry.broadcastControl({
+                        manifest,
+                        type: 'manifest',
+                    });
+                }
+            })
+            .catch(() => {});
+
+        this.emitState(true);
+
+        const swarm = this.createSwarm();
+        this.swarm = swarm;
+        swarm.on('connection', (socket: Duplex) => {
+            this.peerRegistry.handleConnection(socket);
+        });
+
+        const discovery = swarm.join(topic, { client: false, server: true });
+        await discovery.flushed();
+        if (this.abortController.signal.aborted) {
+            await swarm.destroy().catch(() => {});
+            throw new Error('Session cancelled');
+        }
+
+        this.status = 'connected';
+        this.playback.publishInitialClock();
+        this.emitState(true);
+        return this.getSnapshot();
+    }
+
+    dispose(): Promise<void> {
+        if (this.disposePromise) {
+            return this.disposePromise;
+        }
+        this.disposed = true;
+        this.abortController.abort();
+        this.disposePromise = this.runDispose();
+        return this.disposePromise;
+    }
+
+    private async runDispose(): Promise<void> {
+        await this.peerRegistry.disposeAll();
+        this.files.clearPendingOpens();
+
+        const oldSwarm = this.swarm;
+        this.swarm = null;
+        if (oldSwarm) {
+            await oldSwarm.destroy().catch(() => {});
+        }
+
+        this.docs.dispose();
+        this.status = 'disconnected';
+    }
+
+    approveJoinRequest(requestId: string): boolean {
+        return this.peerRegistry.approveJoinRequest(requestId);
+    }
+
+    denyJoinRequest(requestId: string, reason?: string): boolean {
+        return this.peerRegistry.denyJoinRequest(requestId, reason);
+    }
+
+    openFile(
+        relativePath: string,
+    ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
+        return this.files.loadFile(normalizeRelativePath(relativePath));
+    }
+
+    closeFile(_relativePath: string): void {
+        // Host retains open docs while peers or local tabs may still edit them.
+    }
+
+    applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
+        if (!this.isConnected()) {
+            return;
+        }
+        const normalized = normalizeRelativePath(relativePath);
+        if (!this.docs.has(normalized)) {
+            return;
+        }
+        this.docs.applyLocalRendererUpdate(normalized, update);
+    }
+
+    syncHostFileFromDisk(relativePath: string, diskContent: string): void {
+        try {
+            const normalized = normalizeRelativePath(relativePath);
+            this.docs.syncFromDisk(normalized, diskContent);
+        } catch {
+            // Ignore paths outside workspace or ignored names.
+        }
+    }
+
+    updateDisplayName(rawName: string): void {
+        if (!this.isConnected()) {
+            return;
+        }
+        this.peerRegistry.renameHost(rawName);
+    }
+
+    updateLocalCursor(cursor: RemoteCursorState | null): void {
+        if (!this.isConnected()) {
+            return;
+        }
+        const normalized = sanitizeCursor(cursor);
+        this.peerRegistry.updatePeerActiveFile(
+            this.peerRegistry.selfId,
+            normalized?.filePath,
+        );
+        this.bridge.onCursor?.({
+            cursor: normalized,
+            peerId: this.peerRegistry.selfId,
+        });
+        this.peerRegistry.broadcastControlBestEffort({
+            cursor: normalized,
+            peerId: this.peerRegistry.selfId,
+            type: 'cursor',
+        });
+    }
+
+    sendLiveControl(event: SessionControlApplyEvent): void {
+        if (!this.isConnected()) {
+            return;
+        }
+        const sanitized = sanitizeControlApplyEvent(event);
+        if (!sanitized) {
+            return;
+        }
+        this.peerRegistry.broadcastControl({
+            event: sanitized,
+            type: 'controlApply',
+        });
+    }
+
+    saveFile(relativePath: string): Promise<{ savedContent: string }> {
+        return this.files.saveFile(relativePath);
+    }
+
+    writeFileContent(
+        relativePath: string,
+        rawContent: string,
+    ): Promise<{ path: string; savedContent: string }> {
+        return this.files.writeFileContent(relativePath, rawContent);
+    }
+
+    createFolder(relativePath: string): Promise<{ path: string }> {
+        return this.files.createFolder(relativePath);
+    }
+
+    renamePath(
+        oldPath: string,
+        newPath: string,
+    ): Promise<{ oldPath: string; newPath: string }> {
+        return this.files.renamePath(oldPath, newPath);
+    }
+
+    deletePath(relativePath: string): Promise<void> {
+        return this.files.deletePath(relativePath);
+    }
+
+    commitControlIntent(
+        intent: SemanticControlIntent,
+    ): Promise<ControlCommitResult> {
+        return this.controlQueue.enqueue(intent);
+    }
+
+    async requestPlaybackRun(
+        bufferPath: string,
+        trigger: QueuedTrigger,
+        tempoMeta?: { tempo: number; numerator: number; denominator: number },
+        senderId = this.peerRegistry.selfId,
+    ): Promise<SessionPlaybackCommand> {
+        await this.controlQueue.drain();
+        const normalized = normalizeRelativePath(bufferPath);
+        let source = this.docs.getContent(normalized);
+        if (source === null) {
+            const loaded = await this.files.loadFile(normalized);
+            source = this.docs.getContent(normalized) ?? loaded.content;
+        }
+        this.controlQueue.clearBuffer(normalized);
+        return this.playback.run(
+            normalized,
+            source,
+            trigger,
+            senderId,
+            tempoMeta,
+        );
+    }
+
+    requestPlaybackStop(
+        senderId = this.peerRegistry.selfId,
+    ): SessionPlaybackCommand {
+        return this.playback.stop(senderId);
+    }
+
+    loadFile(
+        normalizedPath: string,
+    ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
+        return this.files.loadFile(normalizedPath);
+    }
+
+    waitAssetManifest() {
+        return this.assetStore.waitReady();
+    }
+
+    onControlApply(event: SessionControlApplyEvent): void {
+        this.bridge.onControlApply?.(event);
+    }
+
+    onCursor(peerId: string, cursor: RemoteCursorState | null): void {
+        this.bridge.onCursor?.({ cursor, peerId });
+    }
+
+    refreshWorkspace(): Promise<void> {
+        return this.files.refreshWorkspace();
+    }
+}

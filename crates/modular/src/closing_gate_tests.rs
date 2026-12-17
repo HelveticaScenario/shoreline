@@ -115,7 +115,7 @@ fn mute_on(trigger: QueuedTrigger, then: Then, samples: usize) -> (Vec<f32>, Opt
                 None => None,
             };
             let end = found.unwrap_or(BLOCK);
-            processor.announce_closing_gates(pos, found, BLOCK);
+            processor.announce_closing_gates(pos, found, BLOCK, 0);
             processor.process_all_modules_to(end);
             let gate = &processor.patch.sampleables["gate"];
             out.extend((pos..end).map(|slot| gate.get_value_at("output", 0, slot)));

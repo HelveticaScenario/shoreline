@@ -33,6 +33,20 @@ import type {
     VideoShaderUpdate,
     VideoUniformUpdate,
 } from '../shared/video/videoGraph';
+import type {
+    ControlCommitResult,
+    HostSessionOptions,
+    JoinSessionOptions,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+    SessionCursorEvent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
+    SessionPlaybackCommand,
+    SessionSnapshot,
+    SessionYjsUpdateEvent,
+} from '../shared/sessionTypes';
 
 /**
  * Type-safe wrapper for IPC invoke calls
@@ -320,6 +334,62 @@ export interface ElectronAPI {
         >;
         onMenuShow: (callback: () => void) => () => void;
     };
+
+    session: {
+        host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
+        join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
+        leave: () => Promise<void>;
+        approveJoin: (requestId: string) => Promise<void>;
+        denyJoin: (requestId: string) => Promise<void>;
+        getState: () => Promise<SessionSnapshot>;
+        openFile: (relativePath: string) => Promise<{
+            content: string;
+            savedContent: string;
+            state: Uint8Array;
+        }>;
+        closeFile: (relativePath: string) => Promise<void>;
+        getDocState: (relativePath: string) => Promise<Uint8Array | null>;
+        applyYjsUpdate: (
+            relativePath: string,
+            update: Uint8Array,
+        ) => Promise<void>;
+        updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
+        updateName: (name: string) => Promise<void>;
+        commitControl: (
+            intent: SemanticControlIntent,
+        ) => Promise<ControlCommitResult>;
+        sendLiveControl: (event: SessionControlApplyEvent) => Promise<void>;
+        playbackRun: (
+            bufferPath: string,
+            trigger: QueuedTrigger,
+            tempoMeta?: {
+                tempo: number;
+                numerator: number;
+                denominator: number;
+            },
+        ) => Promise<SessionPlaybackCommand>;
+        playbackStop: () => Promise<SessionPlaybackCommand>;
+        onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
+        onYjsUpdate: (
+            callback: (event: SessionYjsUpdateEvent) => void,
+        ) => () => void;
+        onCursor: (callback: (event: SessionCursorEvent) => void) => () => void;
+        onControlApply: (
+            callback: (event: SessionControlApplyEvent) => void,
+        ) => () => void;
+        onPlayback: (
+            callback: (command: SessionPlaybackCommand) => void,
+        ) => () => void;
+        onFileSaved: (
+            callback: (event: { filePath: string; content: string }) => void,
+        ) => () => void;
+        onPathRenamed: (
+            callback: (event: SessionPathRenamedEvent) => void,
+        ) => () => void;
+        onPathDeleted: (
+            callback: (event: SessionPathDeletedEvent) => void,
+        ) => () => void;
+    };
 }
 
 const onLanguageStatus = menuEventHandler<[LanguageStatus]>(
@@ -594,6 +664,56 @@ const electronAPI: ElectronAPI = {
         whatsNew: () => invokeIPC('RELEASE_NOTES_WHATS_NEW'),
         getAll: () => invokeIPC('RELEASE_NOTES_GET_ALL'),
         onMenuShow: menuEventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
+    },
+
+    session: {
+        host: (options) => invokeIPC('SESSION_HOST', options),
+        join: (options) => invokeIPC('SESSION_JOIN', options),
+        leave: () => invokeIPC('SESSION_LEAVE'),
+        approveJoin: (requestId) =>
+            invokeIPC('SESSION_APPROVE_JOIN', requestId),
+        denyJoin: (requestId) => invokeIPC('SESSION_DENY_JOIN', requestId),
+        getState: () => invokeIPC('SESSION_GET_STATE'),
+        openFile: (relativePath) =>
+            invokeIPC('SESSION_OPEN_FILE', relativePath),
+        closeFile: (relativePath) =>
+            invokeIPC('SESSION_CLOSE_FILE', relativePath),
+        getDocState: (relativePath) =>
+            invokeIPC('SESSION_GET_DOC_STATE', relativePath),
+        applyYjsUpdate: (relativePath, update) =>
+            invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update),
+        updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
+        updateName: (name) => invokeIPC('SESSION_UPDATE_NAME', name),
+        commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
+        sendLiveControl: (event) =>
+            invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
+        playbackRun: (bufferPath, trigger, tempoMeta) =>
+            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),
+        playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
+        onState: menuEventHandler<[SessionSnapshot]>(
+            IPC_CHANNELS.SESSION_ON_STATE,
+        ),
+        onYjsUpdate: menuEventHandler<[SessionYjsUpdateEvent]>(
+            IPC_CHANNELS.SESSION_ON_YJS_UPDATE,
+        ),
+        onCursor: menuEventHandler<[SessionCursorEvent]>(
+            IPC_CHANNELS.SESSION_ON_CURSOR,
+        ),
+        onControlApply: menuEventHandler<[SessionControlApplyEvent]>(
+            IPC_CHANNELS.SESSION_ON_CONTROL_APPLY,
+        ),
+        onPlayback: menuEventHandler<[SessionPlaybackCommand]>(
+            IPC_CHANNELS.SESSION_ON_PLAYBACK,
+        ),
+        onFileSaved: menuEventHandler<[{ filePath: string; content: string }]>(
+            IPC_CHANNELS.SESSION_ON_FILE_SAVED,
+        ),
+        onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
+            IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
+        ),
+        onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
+            IPC_CHANNELS.SESSION_ON_PATH_DELETED,
+        ),
     },
 };
 

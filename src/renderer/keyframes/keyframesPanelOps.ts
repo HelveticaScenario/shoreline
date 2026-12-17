@@ -30,6 +30,13 @@ import {
     viewLane,
     wraps,
 } from './keyframesModel';
+import {
+    clearLocalControlsDiverged,
+    isInMultiplayerSession,
+    markLocalControlsDiverged,
+    modelUriToSessionBufferPath,
+    sendSessionLiveControl,
+} from '../session/sessionBridge';
 import { keyframesWriter } from './keyframesCodeWriter';
 import type {
     KeyframeMove,
@@ -118,7 +125,20 @@ function structural(
     apply: () => void,
 ): void {
     const { length } = panel.params.keyframes;
-    keyframesWriter.structural(ctx, panel, sourceEdit(op, length), apply);
+    keyframesWriter.structural(
+        ctx,
+        panel,
+        sourceEdit(op, length),
+        apply,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            expectedCount: length,
+            kind: 'keyframes',
+            ops: [{ kind: 'structural', op }],
+        }),
+    );
 }
 
 export function addKeyframe(
@@ -186,6 +206,7 @@ export function setCurve(
         curve: isStraight(q) ? null : encodeCurve(q),
     });
     if (editable(ctx, panel)) {
+        panel.curved.add(index);
         panel.pendingCode.set(index, {
             ...panel.pendingCode.get(index),
             curve: q,
@@ -251,6 +272,12 @@ export function drawStroke(
                   position: e.position,
               }),
     );
+    const sessionBuf =
+        isInMultiplayerSession() &&
+        ctx.setup?.model != null &&
+        !ctx.setup.model.isDisposed()
+            ? modelUriToSessionBufferPath(ctx.setup.model.uri)
+            : null;
     if (phase === 'commit') {
         panel.stroke = null;
         if (editable(ctx, panel)) {
@@ -265,10 +292,42 @@ export function drawStroke(
                 kind: 'rewrite',
             };
             const { length } = stroke.base;
-            keyframesWriter.applyEdit(ctx, panel, sourceEdit(op, length));
+            keyframesWriter.applyEdit(
+                ctx,
+                panel,
+                sourceEdit(op, length),
+                false,
+                (anchor) => ({
+                    anchorOffset: anchor.anchorOffset,
+                    anchorRelPos: anchor.anchorRelPos,
+                    bufferPath: anchor.bufferPath,
+                    expectedCount: length,
+                    kind: 'keyframes',
+                    ops: [{ kind: 'structural', op }],
+                }),
+            );
         }
         keyframesWriter.sendEngineNow(ctx, panel);
+        if (sessionBuf !== null) {
+            const params: Record<string, unknown> = {
+                keyframes: structuredClone(panel.params.keyframes),
+            };
+            if (typeof panel.params.wrap === 'boolean') {
+                params.wrap = panel.params.wrap;
+            }
+            sendSessionLiveControl({
+                bufferPath: sessionBuf,
+                kind: 'inlinePanel',
+                panelIndex: panel.index,
+                panelKind: 'keyframes',
+                params,
+            });
+            clearLocalControlsDiverged();
+        }
     } else {
+        if (sessionBuf !== null) {
+            markLocalControlsDiverged();
+        }
         keyframesWriter.scheduleEngine(ctx, panel);
     }
     ctx.render(panel);

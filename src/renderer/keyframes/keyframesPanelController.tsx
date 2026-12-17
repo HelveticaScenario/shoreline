@@ -72,6 +72,36 @@ export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
         return this.playing;
     }
 
+    protected override sanitizeRemoteParams(
+        nextParams: Record<string, unknown>,
+    ): Record<string, unknown> | null {
+        if (!Array.isArray(nextParams.keyframes)) {
+            return null;
+        }
+        const out: Record<string, unknown> = {
+            keyframes: nextParams.keyframes,
+        };
+        if (typeof nextParams.wrap === 'boolean') {
+            out.wrap = nextParams.wrap;
+        }
+        return out;
+    }
+
+    protected override onRemoteParamsApplied(panel: KeyframesPanel): void {
+        const lanes = laneCount(decodeKeyframes(panel.params), panel.live);
+        if (panel.lane >= lanes) {
+            panel.lane = 0;
+        }
+        if (
+            panel.selected !== null &&
+            panel.selected >= panel.params.keyframes.length
+        ) {
+            panel.selected = null;
+        }
+        panel.pendingCode.clear();
+        panel.stroke = null;
+    }
+
     /** Poll while playing; a stopped patch shows no playhead. */
     setPlaying(playing: boolean): void {
         if (playing === this.playing) {

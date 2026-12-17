@@ -38,6 +38,8 @@ export type BufferAction =
     | { type: 'setActive'; bufferId: string }
     /** Replace a buffer's content with what was typed; ends its preview. */
     | { type: 'edit'; bufferId: string | undefined; content: string }
+    /** Apply a remote peer's Yjs edit without pinning a preview tab. */
+    | { type: 'remoteEdit'; bufferId: string | undefined; content: string }
     /** End a buffer's preview so that opening another leaves it open. */
     | { type: 'keep'; bufferId: string }
     | { type: 'close'; bufferId: string }
@@ -70,7 +72,13 @@ export type BufferAction =
     /** Replace a file buffer's content with what its file holds. */
     | { type: 'revertToDisk'; bufferId: string; diskContent: string }
     /** Close every file buffer with unsaved changes, dropping the changes. */
-    | { type: 'discardUnsavedFiles' };
+    | { type: 'discardUnsavedFiles' }
+    /** Close every workspace file buffer (e.g. entering/leaving a remote session). */
+    | { type: 'closeAllFiles' }
+    /** Carry open buffers along when a remote peer renames a file or folder. */
+    | { type: 'remotePathRenamed'; oldPath: string; newPath: string }
+    /** Close open buffers when a remote peer deletes a file or folder. */
+    | { type: 'remotePathDeleted'; filePath: string };
 
 export const initialBufferState = (buffers: EditorBuffer[]): BufferState => ({
     activeBufferId: buffers.length > 0 ? getBufferId(buffers[0]) : undefined,
@@ -166,6 +174,13 @@ export const bufferReducer = (
                     withoutPreview(withBufferContent(b, action.content)),
                 ),
             };
+        case 'remoteEdit':
+            return {
+                ...state,
+                buffers: updateBuffer(buffers, action.bufferId, (b) =>
+                    withBufferContent(b, action.content),
+                ),
+            };
         case 'keep':
             return {
                 ...state,
@@ -255,5 +270,47 @@ export const bufferReducer = (
             };
         case 'discardUnsavedFiles':
             return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
+        case 'closeAllFiles':
+            return withoutBuffers(state, (b) => b.kind === 'file');
+        case 'remotePathRenamed': {
+            const prefix = `${action.oldPath}/`;
+            const remap = (p: string): string =>
+                p === action.oldPath
+                    ? action.newPath
+                    : p.startsWith(prefix)
+                      ? `${action.newPath}${p.slice(action.oldPath.length)}`
+                      : p;
+            let changed = false;
+            const nextBuffers = buffers.map((b) => {
+                if (b.kind !== 'file') {
+                    return b;
+                }
+                const nextPath = remap(b.filePath);
+                if (nextPath === b.filePath) {
+                    return b;
+                }
+                changed = true;
+                return { ...b, filePath: nextPath };
+            });
+            if (!changed) {
+                return state;
+            }
+            return {
+                activeBufferId: activeBufferId
+                    ? remap(activeBufferId)
+                    : activeBufferId,
+                buffers: nextBuffers,
+            };
+        }
+        case 'remotePathDeleted': {
+            const prefix = `${action.filePath}/`;
+            return withoutBuffers(
+                state,
+                (b) =>
+                    b.kind === 'file' &&
+                    (b.filePath === action.filePath ||
+                        b.filePath.startsWith(prefix)),
+            );
+        }
     }
 };

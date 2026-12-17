@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import electronAPI from '../../electronAPI';
 
@@ -7,30 +7,46 @@ import electronAPI from '../../electronAPI';
 export function useWorkspace() {
     const [root, setRoot] = useState<string | null>(null);
     const [fileTree, setFileTree] = useState<FileTreeEntry[]>([]);
+    const syncGenRef = useRef(0);
+    const treeGenRef = useRef(0);
 
     const refreshFileTree = async () => {
+        const gen = ++treeGenRef.current;
         try {
-            setFileTree(await electronAPI.filesystem.listFiles());
+            const entries = await electronAPI.filesystem.listFiles();
+            if (treeGenRef.current === gen) {
+                setFileTree(entries);
+            }
         } catch (error) {
             console.error('Failed to refresh file tree:', error);
         }
     };
 
     useEffect(() => {
-        electronAPI.filesystem
-            .getWorkspace()
-            .then((workspace) => {
-                if (workspace) {
-                    setRoot(workspace.path);
-                    void refreshFileTree();
-                }
-            })
-            .catch((err) => {
-                console.error('Failed to load workspace:', err);
-            });
-        return electronAPI.filesystem.onTreeChange(
-            () => void refreshFileTree(),
-        );
+        const syncWorkspace = () => {
+            const gen = ++syncGenRef.current;
+            electronAPI.filesystem
+                .getWorkspace()
+                .then((workspace) => {
+                    if (syncGenRef.current !== gen) {
+                        return;
+                    }
+                    setRoot(workspace?.path ?? null);
+                    if (workspace) {
+                        void refreshFileTree();
+                    } else {
+                        treeGenRef.current++;
+                        setFileTree([]);
+                    }
+                })
+                .catch((err) => {
+                    console.error('Failed to load workspace:', err);
+                });
+        };
+        syncWorkspace();
+        return electronAPI.filesystem.onTreeChange(() => {
+            syncWorkspace();
+        });
     }, []);
 
     /** Ask the user for a folder and open it; cancelling keeps the current

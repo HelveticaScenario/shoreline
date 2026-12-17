@@ -1,0 +1,557 @@
+import { createHash } from 'node:crypto';
+import * as fsp from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { Duplex } from 'node:stream';
+import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import type { StreamBlobToWriter } from '../assetBlobWriter';
+import { cleanupStaleSessionMirrors } from '../assetHelpers';
+import { barAtHostMs, ClockSyncFilter, toLocalClockConfig } from '../clockSync';
+import { GuestAssetCache } from '../guestAssetCache';
+import { HostAssetStore } from '../hostAssetStore';
+import {
+    attachSessionChannels,
+    type AssetChunkMessage,
+    type YjsWireMessage,
+} from '../protocol';
+import {
+    RpcControlCommitSchema,
+    SessionControlApplySchema,
+} from '../protocolControlSchemas';
+import { ControlMessageSchema, type ControlMessage } from '../protocolSchemas';
+import { resolveInsideWorkspace } from '../hostWorkspaceFs';
+import {
+    generateRoomCode,
+    normalizeRoomCode,
+    topicFromRoomCode,
+} from '../roomCode';
+import { WorkspaceDocStore } from '../workspaceDoc';
+
+/** Create a message-framed in-memory Duplex pair mimicking `@hyperswarm/secret-stream`. */
+function createFramedPair(): [Duplex, Duplex] {
+    let b!: Duplex;
+    const a = new Duplex({
+        objectMode: true,
+        read() {},
+        write(chunk, _enc, cb) {
+            b.push(chunk);
+            cb();
+        },
+    });
+    b = new Duplex({
+        objectMode: true,
+        read() {},
+        write(chunk, _enc, cb) {
+            a.push(chunk);
+            cb();
+        },
+    });
+    return [a, b];
+}
+
+describe('protomux protocol & zod schemas', () => {
+    it('multiplexes control, binary Yjs, and binary asset chunks over one stream', async () => {
+        const [a, b] = createFramedPair();
+        const recvControl: ControlMessage[] = [];
+        const recvYjs: YjsWireMessage[] = [];
+        const recvAssets: AssetChunkMessage[] = [];
+
+        const chA = attachSessionChannels(a, {
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        attachSessionChannels(b, {
+            onAssetChunk: (m) => recvAssets.push(m),
+            onControl: (m) => recvControl.push(m),
+            onYjs: (m) => recvYjs.push(m),
+        });
+
+        chA.sendControl({ name: 'Alice', t0: 1234, type: 'hello' });
+        chA.sendYjs({
+            filePath: 'main.sl',
+            payload: new Uint8Array([1, 2, 3, 4, 5]),
+        });
+        chA.sendAssetChunk({
+            data: new Uint8Array([9, 8]),
+            offset: 1024,
+            reqId: 'req-1',
+        });
+
+        await new Promise((r) => setTimeout(r, 20));
+
+        expect(recvControl).toEqual([
+            { name: 'Alice', t0: 1234, type: 'hello' },
+        ]);
+        expect(recvYjs).toEqual([
+            { filePath: 'main.sl', payload: new Uint8Array([1, 2, 3, 4, 5]) },
+        ]);
+        expect(recvAssets).toEqual([
+            { data: new Uint8Array([9, 8]), offset: 1024, reqId: 'req-1' },
+        ]);
+        a.destroy();
+        b.destroy();
+    });
+
+    it('rejects out-of-range clock tempo, invalid cursors, and unknown control message types', () => {
+        expect(
+            ControlMessageSchema.safeParse({
+                command: {
+                    clock: {
+                        denominator: 4,
+                        numerator: 4,
+                        originBar: 0,
+                        originHostMs: 1000,
+                        playing: false,
+                        tempo: 5000,
+                    },
+                    kind: 'stop',
+                    senderId: 'h',
+                    seq: 1,
+                },
+                type: 'playback',
+            }).success,
+        ).toBe(false);
+
+        expect(
+            ControlMessageSchema.safeParse({
+                cursor: { column: 0, filePath: 'a.sl', lineNumber: 1 },
+                peerId: 'p1',
+                type: 'cursor',
+            }).success,
+        ).toBe(false);
+
+        expect(
+            ControlMessageSchema.safeParse({ type: 'unknown' }).success,
+        ).toBe(false);
+
+        // Strict RPC control commit schema validates kinds & rejects huge/malformed payloads.
+        expect(
+            RpcControlCommitSchema.safeParse({
+                bufferPath: 'main.sl',
+                group: [],
+                kind: 'slider',
+                label: 'Cut',
+                value: 2.5,
+            }).success,
+        ).toBe(true);
+        expect(
+            RpcControlCommitSchema.safeParse({
+                bufferPath: 'main.sl',
+                group: [],
+                kind: 'slider',
+                label: 'Cut',
+                value: Number.POSITIVE_INFINITY,
+            }).success,
+        ).toBe(false);
+        expect(
+            RpcControlCommitSchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'unknown',
+            }).success,
+        ).toBe(false);
+
+        // SessionControlApplySchema accepts modulated cable & polyphonic EQ / Keyframes params and rejects malformed ones.
+        expect(
+            SessionControlApplySchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'inlinePanel',
+                panelIndex: 0,
+                panelKind: 'eq',
+                params: {
+                    sections: [
+                        [
+                            {
+                                freq: {
+                                    lane: 0,
+                                    module: 'lfo_1',
+                                    port: 'out',
+                                    type: 'cable',
+                                },
+                                gain: [0, 3],
+                                q: 1.5,
+                                type: 'bell',
+                            },
+                        ],
+                    ],
+                },
+            }).success,
+        ).toBe(true);
+        expect(
+            SessionControlApplySchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'inlinePanel',
+                panelIndex: 0,
+                panelKind: 'keyframes',
+                params: {
+                    keyframes: [
+                        [
+                            0,
+                            0,
+                            [
+                                {
+                                    module: 'lfo_1',
+                                    port: 'out',
+                                    type: 'cable',
+                                },
+                                4,
+                            ],
+                        ],
+                        [[1, -1], 0.5, [[1, -2]]],
+                    ],
+                    wrap: true,
+                },
+            }).success,
+        ).toBe(true);
+        expect(
+            SessionControlApplySchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'inlinePanel',
+                panelIndex: 0,
+                panelKind: 'eq',
+                params: { input: 1, sections: [] },
+            }).success,
+        ).toBe(false);
+        expect(
+            SessionControlApplySchema.safeParse({
+                action: { type: 'gain', value: 999 },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            }).success,
+        ).toBe(false);
+    });
+
+    it('resolves waitForDrain to false if the stream closes mid-transfer', async () => {
+        const [a, b] = createFramedPair();
+        const chA = attachSessionChannels(a, {
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        attachSessionChannels(b, {
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        a.destroy();
+        b.destroy();
+        expect(await chA.waitForDrain()).toBe(false);
+    });
+});
+
+describe('clockSync', () => {
+    it('filters high-RTT outliers, rejects backward wall steps and drift, and ignores congestion stalls', () => {
+        const filter = new ClockSyncFilter();
+        // True offset is +100ms (host ahead of guest by 100ms).
+        filter.recordSample(1000, 1110, 1020, 20);
+        filter.recordSample(2000, 2112, 2024, 24);
+        // High-RTT spike should be excluded by lowest-RTT half filter.
+        filter.recordSample(3000, 3500, 3600, 600);
+        expect(Math.round(filter.offsetMs)).toBe(100);
+
+        // Backward wall-clock step is rejected even if monotonic RTT is positive.
+        filter.recordSample(4000, 9999, 3900, 20);
+        expect(Math.round(filter.offsetMs)).toBe(100);
+
+        // Wall-vs-monotonic drift (>50ms) is rejected.
+        filter.recordSample(5000, 5200, 5200, 20);
+        expect(Math.round(filter.offsetMs)).toBe(100);
+
+        // Congestion stall (>2s offset skew at high RTT >=500ms) does NOT wipe clean samples.
+        filter.recordSample(6000, 10_000, 6800, 800);
+        expect(Math.round(filter.offsetMs)).toBe(100);
+
+        // Clean low-RTT >2s clock step resets stale window immediately.
+        filter.recordSample(10_000, 15_010, 10_020, 20);
+        expect(Math.round(filter.offsetMs)).toBe(5000);
+
+        const cfg = toLocalClockConfig(
+            {
+                denominator: 4,
+                numerator: 4,
+                originBar: 0,
+                originHostMs: 10_000,
+                playing: true,
+                tempo: 120,
+            },
+            filter.offsetMs,
+        );
+        expect(cfg.originMs).toBe(5000);
+        // 120 BPM in 4/4 = 2 seconds per bar -> +4000ms = bar 2.
+        expect(
+            barAtHostMs(
+                {
+                    denominator: 4,
+                    numerator: 4,
+                    originBar: 0,
+                    originHostMs: 10_000,
+                    playing: true,
+                    tempo: 120,
+                },
+                14_000,
+            ),
+        ).toBeCloseTo(2, 6);
+    });
+});
+
+describe('roomCode', () => {
+    it('generates high-entropy codes and derives deterministic normalized topics', () => {
+        const code = generateRoomCode();
+        expect(code).toMatch(/^[a-z]+-[a-z]+-[0-9a-f]{8}$/);
+        expect(normalizeRoomCode(`  ${code.toUpperCase()}  `)).toBe(code);
+        expect(
+            topicFromRoomCode(code).equals(
+                topicFromRoomCode(`  ${code.toUpperCase()} `),
+            ),
+        ).toBe(true);
+    });
+});
+
+describe('WorkspaceDocStore', () => {
+    it('normalizes CRLF, renames in place preserving clientID, supports y-protocols/sync and RelativePosition', () => {
+        let netUpdates = 0;
+        const store = new WorkspaceDocStore({
+            onNetworkUpdate: () => {
+                netUpdates++;
+            },
+            onRendererUpdate: () => {},
+        });
+        const aDoc = store.ensureDoc('sub/a.sl', 'line1\r\nline2\r\n');
+        const originalClientId = aDoc.doc.clientID;
+        store.ensureDoc('sub/nested/b.sl', 'hello');
+        store.ensureDoc('other.sl', 'keep');
+
+        expect(store.getContent('sub/a.sl')).toBe('line1\nline2\n');
+
+        netUpdates = 0;
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
+        expect(netUpdates).toBe(1);
+        expect(store.getContent('sub/a.sl')).toBe('line1\nline2-updated\n');
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
+        expect(netUpdates).toBe(1);
+
+        // In-place rename preserves Y.Doc clientID and handles folder prefixes.
+        store.rename('sub', 'renamed');
+        expect(store.has('sub/a.sl')).toBe(false);
+        expect(store.getContent('renamed/a.sl')).toBe('line1\nline2-updated\n');
+        expect(store.ensureDoc('renamed/a.sl').doc.clientID).toBe(
+            originalClientId,
+        );
+        expect(store.getContent('renamed/nested/b.sl')).toBe('hello');
+        expect(store.getContent('other.sl')).toBe('keep');
+
+        // RelativePosition resolves accurately on renamed doc.
+        const rel = Array.from(
+            Y.encodeRelativePosition(
+                Y.createRelativePositionFromTypeIndex(aDoc.text, 6),
+            ),
+        );
+        expect(store.resolveRelativePosition('renamed/a.sl', rel)).toBe(6);
+
+        // y-protocols/sync SyncStep1 -> SyncStep2 reconciles a second store cleanly.
+        const peerStore = new WorkspaceDocStore({
+            onNetworkUpdate: () => {},
+            onRendererUpdate: () => {},
+        });
+        peerStore.ensureDoc('renamed/a.sl');
+        const step1 = peerStore.encodeSyncStep1('renamed/a.sl')!;
+        const step2 = store.handleSyncMessage('renamed/a.sl', step1)?.reply;
+        expect(step2).not.toBeNull();
+        peerStore.handleSyncMessage('renamed/a.sl', step2!);
+        expect(peerStore.getContent('renamed/a.sl')).toBe(
+            'line1\nline2-updated\n',
+        );
+
+        store.delete('renamed');
+        expect(store.has('renamed/a.sl')).toBe(false);
+        expect(store.has('renamed/nested/b.sl')).toBe(false);
+        expect(store.getContent('other.sl')).toBe('keep');
+    });
+});
+
+describe('HostAssetStore & GuestAssetCache', () => {
+    const cleanups: string[] = [];
+
+    afterEach(async () => {
+        while (cleanups.length > 0) {
+            await fsp.rm(cleanups.pop()!, { force: true, recursive: true });
+        }
+    });
+
+    it('indexes assets, streams verified SHA-256 blobs to disk, skips comments, and prunes stale mirrors', async () => {
+        const tmp = await fsp.mkdtemp(
+            path.join(os.tmpdir(), 'shoreline-asset-'),
+        );
+        cleanups.push(tmp);
+        const ws = path.join(tmp, 'ws');
+        const cacheRoot = path.join(tmp, 'cache');
+        await fsp.mkdir(path.join(ws, 'Wavs'), { recursive: true });
+        await fsp.mkdir(path.join(cacheRoot, 'sessions', 'stale-old'), {
+            recursive: true,
+        });
+
+        const payload = Buffer.from('sample-audio-data-1234');
+        const expectedHash = createHash('sha256').update(payload).digest('hex');
+        await fsp.writeFile(path.join(ws, 'Wavs', 'Kick.WAV'), payload);
+
+        const hostStore = new HostAssetStore(ws);
+        const manifest = await hostStore.rebuildManifest([
+            {
+                children: [
+                    {
+                        fileType: 'wav',
+                        name: 'Kick.WAV',
+                        path: 'Wavs/Kick.WAV',
+                        type: 'file',
+                    },
+                ],
+                name: 'Wavs',
+                path: 'Wavs',
+                type: 'directory',
+            },
+        ]);
+        expect(hostStore.isReady()).toBe(true);
+        expect(await hostStore.waitReady()).toEqual(manifest);
+        expect(manifest).toHaveLength(1);
+        expect(manifest[0].sha256).toBe(expectedHash);
+
+        const guestCache = new GuestAssetCache(cacheRoot, 'live-session');
+        guestCache.updateManifest(manifest);
+
+        // Stale session mirror swept asynchronously on construction.
+        await cleanupStaleSessionMirrors(cacheRoot, 'live-session');
+        await expect(
+            fsp.stat(path.join(cacheRoot, 'sessions', 'stale-old')),
+        ).rejects.toThrow();
+
+        // Case-insensitive lookup works for both audio and media paths.
+        const entry = guestCache.getEntry('/wavs/kick.wav');
+        expect(entry?.sha256).toBe(expectedHash);
+
+        // Wrong SHA-256 payload is rejected.
+        await expect(
+            guestCache.writeBlob('0'.repeat(64), payload),
+        ).rejects.toThrow(/hash mismatch/i);
+
+        // Comments mentioning asset paths do NOT trigger downloads.
+        let fetchCount = 0;
+        const streamBlob: StreamBlobToWriter = async (writer) => {
+            fetchCount++;
+            await writer.writeChunk(0, new Uint8Array(payload));
+        };
+        await guestCache.ensureAssetsReferencedInSource(
+            "// unused: Wavs/Kick.WAV\nout: $sine('c4')",
+            streamBlob,
+        );
+        expect(fetchCount).toBe(0);
+
+        // Concurrent ensureAsset deduplicates streaming fetches and mirrors safely.
+        const [m1, m2] = await Promise.all([
+            guestCache.ensureAsset(entry!, streamBlob),
+            guestCache.ensureAsset(entry!, streamBlob),
+        ]);
+        expect(fetchCount).toBe(1);
+        expect(m1).toBe(m2);
+        expect(Buffer.compare(await fsp.readFile(m1), payload)).toBe(0);
+
+        // Updating manifest with a new SHA-256 unlinks the stale mirror so re-fetch writes fresh bytes.
+        const payloadV2 = Buffer.from('sample-audio-data-v2-updated');
+        const hashV2 = createHash('sha256').update(payloadV2).digest('hex');
+        const entryV2 = {
+            ...entry!,
+            sha256: hashV2,
+            size: payloadV2.byteLength,
+        };
+        guestCache.updateManifest([entryV2]);
+        await new Promise((r) => setTimeout(r, 20));
+        await expect(fsp.stat(m1)).rejects.toThrow();
+
+        const mV2 = await guestCache.ensureAsset(entryV2, async (writer) => {
+            await writer.writeChunk(0, new Uint8Array(payloadV2));
+        });
+        expect(Buffer.compare(await fsp.readFile(mV2), payloadV2)).toBe(0);
+
+        // Updating manifest without Kick.WAV unlinks the mirror file.
+        guestCache.updateManifest([]);
+        await new Promise((r) => setTimeout(r, 20));
+        await expect(fsp.stat(mV2)).rejects.toThrow();
+
+        // Dangling symlink pointing outside the workspace is rejected by resolveInsideWorkspace.
+        const outsideTarget = path.join(tmp, 'outside-secret.txt');
+        const linkPath = path.join(ws, 'dangling-link.sl');
+        await fsp.symlink(outsideTarget, linkPath);
+        expect(() => resolveInsideWorkspace(ws, 'dangling-link.sl')).toThrow(
+            /escapes workspace/i,
+        );
+
+        // Traversal paths are rejected.
+        await expect(
+            guestCache.ensureAsset(
+                { ...entry!, path: '../escape.wav' },
+                streamBlob,
+            ),
+        ).rejects.toThrow(/Unsafe session path/);
+
+        expect(
+            (await fsp.stat(guestCache.sessionWorkspaceDir)).isDirectory(),
+        ).toBe(true);
+        await guestCache.cleanupSessionMirror();
+        await expect(
+            fsp.stat(guestCache.sessionWorkspaceDir),
+        ).rejects.toThrow();
+    });
+
+    it('extracts and fetches assets inside .sl2 block expressions', async () => {
+        const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-sl2-asset-'));
+        cleanups.push(tmp);
+        const ws = path.join(tmp, 'host-ws');
+        const cache = path.join(tmp, 'guest-cache');
+        await fsp.mkdir(path.join(ws, 'wavs'), { recursive: true });
+        const wavBytes = Buffer.from('sl2-kick-wav-bytes');
+        await fsp.writeFile(path.join(ws, 'wavs/kick.wav'), wavBytes);
+
+        const hostStore = new HostAssetStore(ws);
+        const manifest = await hostStore.rebuildManifest([
+            {
+                children: [
+                    {
+                        fileType: 'wav',
+                        name: 'kick.wav',
+                        path: 'wavs/kick.wav',
+                        type: 'file',
+                    },
+                ],
+                name: 'wavs',
+                path: 'wavs',
+                type: 'directory',
+            },
+        ]);
+        const guestCache = new GuestAssetCache(cache, 'sess-sl2');
+        guestCache.updateManifest(manifest);
+
+        let fetches = 0;
+        const streamBlob: StreamBlobToWriter = async (writer) => {
+            fetches++;
+            for await (const chunk of hostStore.readChunks(
+                writer.expectedSha256,
+            )) {
+                await writer.writeChunk(chunk.offset, chunk.data);
+            }
+        };
+
+        const sl2Source = [
+            "lead: $saw('c2')",
+            "kick: { const s = $sampler('wavs/kick.wav'); s }.track({ gain: 4 })",
+        ].join('\n');
+        await guestCache.ensureAssetsReferencedInSource(
+            sl2Source,
+            streamBlob,
+            'song.sl2',
+        );
+        expect(fetches).toBe(1);
+        const mirrored = path.join(
+            guestCache.sessionWorkspaceDir,
+            'wavs/kick.wav',
+        );
+        expect(Buffer.compare(await fsp.readFile(mirrored), wavBytes)).toBe(0);
+    });
+});
