@@ -5,6 +5,7 @@ import {
     type LucideIcon,
     Settings,
     SlidersHorizontal,
+    Users,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AppConfig } from '../../shared/ipcTypes';
@@ -24,11 +25,7 @@ import {
 import './Sidebar.css';
 
 export type SidebarTab =
-    | 'explorer'
-    | 'control'
-    | 'perform'
-    | 'docs'
-    | 'settings';
+    'explorer' | 'control' | 'perform' | 'session' | 'docs' | 'settings';
 
 const OPEN_SETTINGS_COMMAND = 'shoreline.openSettings';
 
@@ -36,6 +33,7 @@ const TABS: { id: SidebarTab; label: string; icon: LucideIcon }[] = [
     { id: 'explorer', label: 'Explorer', icon: Files },
     { id: 'control', label: 'Control', icon: SlidersHorizontal },
     { id: 'perform', label: 'Perform', icon: Activity },
+    { id: 'session', label: 'Session', icon: Users },
     { id: 'docs', label: 'Docs', icon: BookOpen },
     { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -44,6 +42,9 @@ interface SidebarProps {
     explorerContent: ReactNode;
     controlContent: ReactNode;
     performContent: ReactNode;
+    sessionContent: ReactNode;
+    /** Number of peers currently in an active multiplayer session (0 when disconnected). */
+    sessionPeerCount?: number;
     /** The docs show as a tab here while their location is the sidebar. */
     docs: DocsState;
     /** The app's editable copy of the config file. */
@@ -57,6 +58,8 @@ export function Sidebar({
     explorerContent,
     controlContent,
     performContent,
+    sessionContent,
+    sessionPeerCount = 0,
     docs,
     config,
     onConfigChange,
@@ -128,11 +131,19 @@ export function Sidebar({
                 <div className="app-sidebar-content">
                     {activeTab !== 'docs' &&
                         activeTab !== 'settings' &&
+                        activeTab !== 'session' &&
                         {
                             control: controlContent,
                             explorer: explorerContent,
                             perform: performContent,
                         }[activeTab]}
+                    {/* Stays mounted so pending connection state and form inputs survive tab switches. */}
+                    <div
+                        className="app-sidebar-pane"
+                        hidden={shownTab !== 'session'}
+                    >
+                        {sessionContent}
+                    </div>
                     {/* Stays mounted so its page, search and expanded types survive tab switches. */}
                     {docsHere && (
                         <DocsPanel
@@ -150,17 +161,31 @@ export function Sidebar({
             <nav className="app-activity-bar" aria-label="Sidebar panels">
                 {tabs.map(({ id, label, icon: Icon }) => {
                     const shown = shownTab === id;
+                    const showBadge = id === 'session' && sessionPeerCount > 0;
+                    const tooltip = showBadge
+                        ? `${label} (${sessionPeerCount} connected)`
+                        : label;
                     return (
                         <button
                             key={id}
                             aria-pressed={shown}
                             aria-controls="app-sidebar-panel"
-                            aria-label={label}
-                            title={label}
+                            aria-label={tooltip}
+                            title={tooltip}
                             className={`app-activity-bar-item ${id} ${shown ? 'active' : ''}`}
                             onClick={() => onActivityClick(id)}
                         >
                             <Icon size={22} strokeWidth={1.5} aria-hidden />
+                            {showBadge && (
+                                <span
+                                    className="app-activity-bar-badge"
+                                    aria-hidden="true"
+                                >
+                                    {sessionPeerCount > 99
+                                        ? '99+'
+                                        : sessionPeerCount}
+                                </span>
+                            )}
                         </button>
                     );
                 })}

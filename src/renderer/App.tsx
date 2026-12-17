@@ -322,20 +322,6 @@ function App() {
         <div className="app">
             <header className="app-header">
                 <TransportDisplay onToggleLink={toggleLink} />
-                <SessionControls
-                    snapshot={session.snapshot}
-                    diverged={session.diverged}
-                    hasWorkspace={workspace.root !== null}
-                    onHost={session.host}
-                    onJoin={joinSession}
-                    onLeave={session.leave}
-                    onSyncUpdate={() =>
-                        void patch.submit(
-                            undefined,
-                            patch.runningBufferId ?? activeBufferId,
-                        )
-                    }
-                />
                 <AudioControls
                     isRunning={isClockRunning}
                     isRecording={recording.isRecording}
@@ -420,6 +406,27 @@ function App() {
                     config={appConfig}
                     onConfigChange={changeAppConfig}
                     configLoaded={appConfigLoaded}
+                    sessionPeerCount={
+                        session.snapshot.status === 'connected'
+                            ? session.snapshot.peers.length
+                            : 0
+                    }
+                    sessionContent={
+                        <SessionControls
+                            snapshot={session.snapshot}
+                            diverged={session.diverged}
+                            hasWorkspace={workspace.root !== null}
+                            onHost={session.host}
+                            onJoin={joinSession}
+                            onLeave={session.leave}
+                            onSyncUpdate={() =>
+                                void patch.submit(
+                                    undefined,
+                                    patch.runningBufferId ?? activeBufferId,
+                                )
+                            }
+                        />
+                    }
                     explorerContent={
                         <FileExplorer
                             workspaceRoot={workspace.root}
