@@ -45,6 +45,7 @@ import { polygon, shape } from './shape';
 import { source } from './source';
 import { swizzle } from './swizzle';
 import type { VideoModuleDef } from './types';
+import { unkey } from './unkey';
 import { displace, kaleid, pixelate, repeat, warp } from './warp';
 
 export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
@@ -97,6 +98,7 @@ export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
     source,
     swizzle,
     thresh,
+    unkey,
     vignette,
     voronoi,
     warp,

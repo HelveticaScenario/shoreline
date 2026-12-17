@@ -79,16 +79,22 @@ export function RangeSetting({
 
 export function ToggleSetting({
     label,
+    description,
     checked,
     onChange,
 }: {
     label: string;
+    /** A sentence under the label saying what the setting does. */
+    description?: string;
     checked: boolean;
     onChange: (checked: boolean) => void;
 }) {
     return (
         <div className="settings-section">
             <h3>{label}</h3>
+            {description !== undefined && (
+                <p className="settings-description">{description}</p>
+            )}
             <label className="settings-toggle-label">
                 <input
                     type="checkbox"

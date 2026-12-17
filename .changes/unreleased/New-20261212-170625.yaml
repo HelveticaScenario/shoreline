@@ -1,0 +1,3 @@
+kind: New
+body: 'Capture Key, in the Perform tab, draws the performance window''s code over green, in place of your picture, so another performer can capture your screen and lay your code over their own visuals with the new `$v.unkey`, backing opacity and all: `$v.osc(8).hsv().layer($v.camera({ device: ''USB Video'' }).unkey()).out()`.'
+time: 2026-12-12T17:06:25.803406-05:00

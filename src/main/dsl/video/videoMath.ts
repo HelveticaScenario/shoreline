@@ -101,6 +101,10 @@ export function mathMethods(core: VideoCore) {
             mask: VideoSource,
         ): VideoOutput => node('key', { fg, bg, mask }),
 
+        /** The code of a performer captured in capture key mode, with the key taken out. */
+        unkey: (capture: VideoSource): VideoOutput =>
+            node('unkey', { input: capture }),
+
         /** Lays `top` over `base` by the alpha of `top`. */
         layer: (base: VideoSource, top: VideoSource): VideoOutput =>
             node('layer', { a: base, b: top }),
