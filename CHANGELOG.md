@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.11.2 — December 17, 2026
+
+### Improved
+
+- Shoreline now uses Modular Dark across the editor, panels, scopes, and Performance Window; the editor and Performance Window theme pickers have been removed.
+
 ## v0.11.1 — December 17, 2026
 
 ### New
