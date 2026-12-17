@@ -39,6 +39,7 @@ import type {
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -343,6 +344,7 @@ export interface ElectronAPI {
             savedContent: string;
             state: Uint8Array;
         }>;
+        closeFile: (relativePath: string) => Promise<void>;
         getDocState: (relativePath: string) => Promise<Uint8Array | null>;
         seedHostBuffer: (
             relativePath: string,
@@ -372,6 +374,7 @@ export interface ElectronAPI {
         onYjsUpdate: (
             callback: (event: SessionYjsUpdateEvent) => void,
         ) => () => void;
+        onCursor: (callback: (event: SessionCursorEvent) => void) => () => void;
         onPlayback: (
             callback: (command: SessionPlaybackCommand) => void,
         ) => () => void;
@@ -668,6 +671,8 @@ const electronAPI: ElectronAPI = {
         getState: () => invokeIPC('SESSION_GET_STATE'),
         openFile: (relativePath) =>
             invokeIPC('SESSION_OPEN_FILE', relativePath),
+        closeFile: (relativePath) =>
+            invokeIPC('SESSION_CLOSE_FILE', relativePath),
         getDocState: (relativePath) =>
             invokeIPC('SESSION_GET_DOC_STATE', relativePath),
         seedHostBuffer: (relativePath, content, savedContent) =>
@@ -690,6 +695,9 @@ const electronAPI: ElectronAPI = {
         ),
         onYjsUpdate: menuEventHandler<[SessionYjsUpdateEvent]>(
             IPC_CHANNELS.SESSION_ON_YJS_UPDATE,
+        ),
+        onCursor: menuEventHandler<[SessionCursorEvent]>(
+            IPC_CHANNELS.SESSION_ON_CURSOR,
         ),
         onPlayback: menuEventHandler<[SessionPlaybackCommand]>(
             IPC_CHANNELS.SESSION_ON_PLAYBACK,

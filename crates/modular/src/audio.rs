@@ -1794,15 +1794,9 @@ impl AudioState {
 
     /// Request transport start. Does NOT flip the atomic — the audio thread's
     /// Start handler owns that, immediately in free-run and at the next bar
-    /// boundary when Link is enabled. This avoids a one-buffer leak window
-    /// where the main thread's flip could be observed before the Start handler
-    /// re-armed the quantize.
-    pub(crate) fn request_start(&self) {
-        let _ = self.send_command(GraphCommand::Start);
-    }
-
-    pub(crate) fn request_start_at_bar(&self, target_bar: f64) -> napi::Result<()> {
-        self.send_command(GraphCommand::StartAtBar(target_bar))
+    /// boundary when Link or the session clock is active.
+    pub(crate) fn request_start(&self, at_bar: Option<f64>) {
+        let _ = self.send_command(GraphCommand::Start { at_bar });
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -2222,6 +2216,7 @@ impl AudioState {
     pub(crate) fn apply_patch(
         &self,
         submission: PatchSubmission,
+        start_from_stopped: Option<Option<f64>>,
     ) -> std::result::Result<(), ApplyPatchError> {
         let PatchSubmission {
             graph: desired_graph,
@@ -2526,10 +2521,11 @@ impl AudioState {
         update
             .new_patch
             .store_bounds_for_taps(&mut settlement, scope_taps);
+        let session_clock_active = self.transport_meter.read_session_clock_active();
         let settled = SettledPatch {
             update_id: update.update_id,
             immediate: matches!(trigger, QueuedTrigger::Immediate)
-                && !(at_bar.is_some() && !self.is_stopped()),
+                && !(at_bar.is_some() && session_clock_active),
             cancel_requested: false,
             settlement,
             modules: settled_modules,
@@ -2588,29 +2584,10 @@ impl AudioState {
             meta.pending.push((update_id, state_metas));
         }
 
-        // Send the update to audio thread
-        self.send_command(GraphCommand::QueuedPatchUpdate {
-            update: Box::new(update),
-            trigger,
-        })?;
-        let mut state = self.patch_edits.lock();
-        state.patches.push(settled);
-        self.prune_patches(&mut state);
-        Ok(())
-    }
-
-    pub(crate) fn handle_set_patch(&self, submission: PatchSubmission) -> Vec<ApplyPatchError> {
-        // Validate patch
-        let schemas = schema();
-        if let Err(errors) = validate_patch(&submission.graph, &schemas) {
-            return vec![ApplyPatchError::validation(errors)];
-        }
-
-        // If stopped, clear audio-thread state and request a start. The audio
-        // thread's Start handler flips `stopped`: immediately when free-running,
-        // at the next bar boundary when Link is enabled (the quantize also
-        // surfaces in the UI via `link_pending_start`).
-        if self.is_stopped() {
+        // If starting from stopped, clear the old audio-thread state right
+        // before sending the new patch and Start command back-to-back, only
+        // after module construction and resource preparation succeeded.
+        if let Some(start_at_bar) = start_from_stopped {
             let _ = self.send_command(GraphCommand::ClearPatch {
                 fresh_patch: Patch::new(),
             });
@@ -2621,15 +2598,45 @@ impl AudioState {
             }
             self.scope_ring_pool.lock().clear();
             self.vu_collection.lock().clear();
-            if let Some(target_bar) = submission.at_bar.filter(|b| b.is_finite()) {
-                let _ = self.request_start_at_bar(target_bar);
-            } else {
-                self.request_start();
-            }
+            self.send_command(GraphCommand::QueuedPatchUpdate {
+                update: Box::new(update),
+                trigger,
+            })?;
+            self.request_start(start_at_bar);
+        } else {
+            self.send_command(GraphCommand::QueuedPatchUpdate {
+                update: Box::new(update),
+                trigger,
+            })?;
+        }
+        let mut state = self.patch_edits.lock();
+        state.push_patch(settled);
+        self.prune_patches(&mut state);
+        Ok(())
+    }
+
+    pub(crate) fn handle_set_patch(&self, mut submission: PatchSubmission) -> Vec<ApplyPatchError> {
+        // Validate patch
+        let schemas = schema();
+        if let Err(errors) = validate_patch(&submission.graph, &schemas) {
+            return vec![ApplyPatchError::validation(errors)];
         }
 
+        // When starting from stopped with an explicit session `at_bar`,
+        // `Start { at_bar }` owns waiting for the target bar while the initial
+        // patch itself installs immediately.
+        let start_from_stopped = if self.is_stopped() {
+            let start_at_bar = submission.at_bar.take().filter(|b| b.is_finite());
+            if start_at_bar.is_some() {
+                submission.trigger = QueuedTrigger::Immediate;
+            }
+            Some(start_at_bar)
+        } else {
+            None
+        };
+
         // Apply patch
-        if let Err(e) = self.apply_patch(submission) {
+        if let Err(e) = self.apply_patch(submission, start_from_stopped) {
             return vec![e];
         }
 
@@ -2661,12 +2668,135 @@ fn chrono_simple_timestamp() -> String {
 }
 
 // ============================================================================
+// ExternalClock - Coordinates multiplayer session clock & Ableton Link
+// ============================================================================
+
+/// Audio-thread coordinator for external transport clocks.
+///
+/// The multiplayer session clock always takes precedence over Ableton Link when
+/// both are configured; all capture, release, meter, and timing-reset operations
+/// flow through this single wrapper so precedence cannot drift across sites.
+struct ExternalClock {
+    link: crate::link::LinkState,
+    session: crate::session_clock::SessionClockState,
+}
+
+impl ExternalClock {
+    fn new() -> Self {
+        Self {
+            link: crate::link::LinkState::new(),
+            session: crate::session_clock::SessionClockState::new(),
+        }
+    }
+
+    #[inline]
+    fn is_active(&self) -> bool {
+        self.session.is_active() || self.link.is_active()
+    }
+
+    #[inline]
+    fn is_session_active(&self) -> bool {
+        self.session.is_active()
+    }
+
+    fn install_link(
+        &mut self,
+        resources: Option<Box<crate::link::LinkResources>>,
+    ) -> Option<Box<crate::link::LinkResources>> {
+        self.link.install(resources)
+    }
+
+    fn install_session_clock(&mut self, config: Option<crate::session_clock::SessionClockConfig>) {
+        self.session.install(config);
+    }
+
+    fn set_link_tempo_now(&mut self, bpm: f64) {
+        self.link.set_tempo_now(bpm);
+    }
+
+    fn reset_timing(&mut self) {
+        self.link.reset_timing();
+        self.session.reset_timing();
+    }
+
+    /// Arm a quantized start if an external clock should delay playback.
+    /// Returns `true` when playback stays stopped until `check_pending_start_release`.
+    fn request_start(&mut self, at_bar: Option<f64>) -> bool {
+        self.session.clear_pending_start();
+        self.link.clear_pending_start();
+        if let Some(target_bar) = at_bar.filter(|b| b.is_finite())
+            && self.session.is_active()
+        {
+            self.session.request_start_at_bar(target_bar);
+            true
+        } else if self.link.is_active() && !self.session.is_active() {
+            self.link.request_quantized_start();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn on_stop(&mut self) {
+        self.link.clear_pending_start();
+        self.link.signal_stop();
+        self.session.clear_pending_start();
+    }
+
+    fn capture_buffer_state(&mut self, sample_rate: f32, num_frames: usize, is_playing: bool) {
+        self.session
+            .capture_buffer_state(sample_rate, num_frames, is_playing);
+        self.link.capture_buffer_state(sample_rate);
+    }
+
+    fn check_pending_start_release(&mut self) -> bool {
+        let released = if self.session.is_active() {
+            self.session.check_pending_start_release()
+        } else {
+            self.link.check_pending_start_release()
+        };
+        if released {
+            self.session.clear_pending_start();
+            self.link.clear_pending_start();
+        }
+        released
+    }
+
+    #[inline]
+    fn external_clock_at_frame(
+        &self,
+        cb_frame: usize,
+    ) -> Option<modular_core::types::ExternalClockState> {
+        self.session
+            .external_clock_at_frame(cb_frame)
+            .or_else(|| self.link.external_clock_at_frame(cb_frame))
+    }
+
+    #[inline]
+    fn session_bar_at_frame(&self, cb_frame: usize) -> Option<f64> {
+        self.session.bar_at_frame(cb_frame)
+    }
+
+    #[inline]
+    fn slots_until_session_bar(&self, target_bar: f64, cb_frame: usize) -> Option<usize> {
+        self.session.slots_until_bar(target_bar, cb_frame)
+    }
+
+    fn write_meter(&self, meter: &TransportMeter) {
+        // Write Link first so an active session clock owns the meter tempo/time-sig.
+        self.link.write_meter(meter);
+        self.session.write_meter(meter);
+    }
+
+    #[inline]
+    fn add_samples(&mut self, n: u64) {
+        self.link.add_samples(n);
+    }
+}
+
+// ============================================================================
 // AudioProcessor - Audio thread side
 // ============================================================================
-//
-// Ableton Link integration lives in `crate::link`. The audio thread holds a
-// `LinkState` that owns the live `rusty_link` resources and exposes only
-// realtime-safe operations.
 
 /// Audio processor that runs on the audio thread.
 /// Owns the Patch directly and processes commands from the main thread.
@@ -2741,11 +2871,9 @@ struct AudioProcessor {
     /// injected into `HiddenAudioIn` via `inject_audio_in`. Sized to
     /// `block_size` once in `new()` so the audio thread never allocates.
     input_block_scratch: Vec<[f32; PORT_MAX_LANES]>,
-    /// Ableton Link integration (audio-thread side). Owns the live
-    /// `rusty_link` resources when active and exposes only RT-safe operations.
-    link: crate::link::LinkState,
-    /// Networked session clock (audio-thread side, allocation-free).
-    session_clock: crate::session_clock::SessionClockState,
+    /// Coordinates external transport clocks (multiplayer session clock and
+    /// Ableton Link) on the audio thread with single-point precedence.
+    external_clock: ExternalClock,
     /// Shared per-module profile snapshot — flushed at end of each callback.
     module_profile_collection: ModuleProfileCollection,
     /// Profiler shared-map seed whose swap lost the `try_lock` race with the
@@ -2801,8 +2929,7 @@ impl AudioProcessor {
             block_size,
             block_pos: block_size,
             input_block_scratch: vec![[0.0f32; PORT_MAX_LANES]; block_size],
-            link: crate::link::LinkState::new(),
-            session_clock: crate::session_clock::SessionClockState::new(),
+            external_clock: ExternalClock::new(),
             module_profile_collection: shared.module_profile_collection,
             pending_profile_shared_seed: None,
             pending_profile_records_seed: None,
@@ -2890,14 +3017,13 @@ impl AudioProcessor {
                     // tempo while the update is only queued would advance the
                     // still-playing patch's phase at the new tempo before its swap.
 
-                    // If there's already a queued update, discard it and apply the new one
-                    // immediately. This is intentional: when the user triggers a second
-                    // update before the first one fires (e.g. pressing Ctrl+Enter twice),
-                    // we treat it as "apply now" rather than re-queuing for the next
-                    // bar/beat.
+                    // Discard any previous queued update. Under an active
+                    // session clock with an explicit `at_bar`, keep the new
+                    // target bar (cancelling the old update's closing gates);
+                    // otherwise apply the superseding update immediately.
                     if let Some((old_update, _)) = self.queued_update.take() {
                         let next_trigger =
-                            if update.at_bar.is_some() && self.session_clock.is_active() {
+                            if update.at_bar.is_some() && self.external_clock.is_session_active() {
                                 message_closing_gates(
                                     &self.patch,
                                     &old_update,
@@ -2999,34 +3125,10 @@ impl AudioProcessor {
                         self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
                     }
                 }
-                GraphCommand::Start => {
-                    self.session_clock.clear_pending_start();
-                    if self.link.is_active() {
-                        // With Link: keep `stopped=true` and arm a pending start.
-                        // The buffer-level phase check releases `stopped` when the
-                        // shared Link timeline reaches a bar boundary.
+                GraphCommand::Start { at_bar } => {
+                    if self.external_clock.request_start(at_bar) {
                         self.stopped
                             .store(true, std::sync::atomic::Ordering::SeqCst);
-                        self.link.request_quantized_start();
-                    } else {
-                        // Free-run: flip immediately and reset the clock.
-                        self.stopped
-                            .store(false, std::sync::atomic::Ordering::SeqCst);
-                        let _ = self
-                            .patch
-                            .dispatch_message(&Message::Clock(ClockMessages::Start));
-                    }
-                }
-                GraphCommand::StartAtBar(target_bar) => {
-                    self.link.clear_pending_start();
-                    if self.session_clock.is_active() && target_bar.is_finite() {
-                        self.stopped
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                        self.session_clock.request_start_at_bar(target_bar);
-                    } else if self.link.is_active() {
-                        self.stopped
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                        self.link.request_quantized_start();
                     } else {
                         self.stopped
                             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -3036,12 +3138,20 @@ impl AudioProcessor {
                     }
                 }
                 GraphCommand::Stop => {
-                    // Stop is handled via the stopped flag.
-                    // Also clear any pending start so a later peer-start does not
-                    // resurrect a cancelled patch, and propagate stop to peers.
-                    self.link.clear_pending_start();
-                    self.link.signal_stop();
-                    self.session_clock.clear_pending_start();
+                    // Clear any armed start and any queued patch update so a
+                    // stopped transport never holds stale closing gates or swaps.
+                    self.external_clock.on_stop();
+                    if let Some((update, _)) = self.queued_update.take() {
+                        message_closing_gates(
+                            &self.patch,
+                            &update,
+                            |_| true,
+                            &Message::CloseGate(None),
+                        );
+                        self.transport_meter
+                            .write_cancelled_update_id(update.update_id);
+                        self.try_push_garbage_item(GarbageItem::PatchUpdate(update));
+                    }
                 }
                 GraphCommand::ClearPatch { mut fresh_patch } => {
                     // Discard any pending queued update and any scope
@@ -3067,19 +3177,11 @@ impl AudioProcessor {
                     self.try_push_garbage_item(GarbageItem::OrderIds(order_ids));
                 }
                 GraphCommand::SetLink(new_resources) => {
-                    // Construction/destruction of `AblLink` (and `enable()`) are
-                    // realtime-unsafe per Ableton's documentation. They run on the
-                    // main thread; the audio thread only swaps the prepared resources
-                    // in/out and ships any old set off to the garbage queue for
-                    // main-thread drop.
-                    let was_active = self.link.is_active();
-                    if let Some(old) = self.link.install(new_resources) {
+                    let was_active = self.external_clock.is_active();
+                    if let Some(old) = self.external_clock.install_link(new_resources) {
                         self.try_push_garbage_item(GarbageItem::Link(old));
                     }
-
-                    // When the live instance changes, clear any external clock sync
-                    // on ROOT_CLOCK so the patch's own clock takes over.
-                    if was_active && !self.session_clock.is_active() {
+                    if was_active && !self.external_clock.is_active() {
                         use modular_core::types::ROOT_CLOCK_ID;
                         if let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) {
                             root_clock.clear_external_sync();
@@ -3087,9 +3189,9 @@ impl AudioProcessor {
                     }
                 }
                 GraphCommand::SetSessionClock(config) => {
-                    let was_active = self.session_clock.is_active();
-                    self.session_clock.install(config);
-                    if was_active && !self.session_clock.is_active() && !self.link.is_active() {
+                    let was_active = self.external_clock.is_active();
+                    self.external_clock.install_session_clock(config);
+                    if was_active && !self.external_clock.is_active() {
                         use modular_core::types::ROOT_CLOCK_ID;
                         if let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) {
                             root_clock.clear_external_sync();
@@ -3183,13 +3285,10 @@ impl AudioProcessor {
         // ROOT_CLOCK's message listener is registered; the swap-site eager-fill
         // then refills the block.
         if update.reset_clock {
-            if self.session_clock.is_active() || self.link.is_active() {
-                // Under Ableton Link the shared session timeline owns the bar phase —
-                // a full Clock::Start would be re-overridden by the next synced sample
-                // and would spuriously re-fire the bar/beat triggers. The swap is
-                // quantized to a bar boundary (NextBar; see `update_patch`), so reset
-                // only the local bar (loop) index: the incoming song's bar count
-                // restarts at zero while the phase stays locked to the peer timeline.
+            if self.external_clock.is_active() {
+                // Under an external clock (Link or multiplayer session clock) the
+                // shared timeline owns the bar phase — reset only the local bar
+                // index so the incoming song restarts its bar count cleanly.
                 use modular_core::types::ROOT_CLOCK_ID;
                 if let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) {
                     root_clock.reset_loop_index();
@@ -3203,15 +3302,15 @@ impl AudioProcessor {
             }
         }
 
-        // Apply tempo/time-sig now, atomically with the swap. The meter readout
-        // always reflects the patch that just applied; the Link push only happens
-        // when the DSL explicitly set the tempo, so a plain live-coding edit never
-        // overrides a peer-driven Link tempo.
-        if let Some(t) = &update.transport_meta {
+        // Apply tempo/time-sig now, atomically with the swap (unless an active
+        // session clock owns the meter tempo/time-sig).
+        if let Some(t) = &update.transport_meta
+            && !self.external_clock.is_session_active()
+        {
             self.transport_meter
                 .write_tempo(t.tempo, t.numerator, t.denominator);
             if t.tempo_set {
-                self.link.set_tempo_now(t.tempo);
+                self.external_clock.set_link_tempo_now(t.tempo);
             }
         }
 
@@ -3430,51 +3529,36 @@ impl AudioProcessor {
         }
     }
 
-    /// Eager-fill ROOT_CLOCK from per-block slot `from` (inclusive) to `end`
-    /// (exclusive). Each slot is synced under this callback's Link host-time
-    /// anchor — the cpal-frame index for in-block slot `i` is
-    /// `written_at_call + (i - from)`. Subsequent `get_value_at(port, ch, i)`
-    /// reads on ROOT_CLOCK are pure cache hits.
+    /// Sync and process `ROOT_CLOCK` for a single in-block slot `slot` at callback
+    /// frame `cb_frame`.
     #[inline]
-    fn external_clock_phase_at_frame(&self, cb_frame: usize) -> Option<(f64, f64)> {
-        self.session_clock
-            .phase_at_frame(cb_frame)
-            .or_else(|| self.link.phase_at_frame(cb_frame))
+    fn step_root_clock(
+        &self,
+        clock: &dyn modular_core::types::Sampleable,
+        slot: usize,
+        cb_frame: usize,
+    ) {
+        if let Some(state) = self.external_clock.external_clock_at_frame(cb_frame) {
+            clock.sync_external_clock(state);
+        }
+        clock.ensure_processed_to(slot + 1);
     }
 
+    /// Eager-fill ROOT_CLOCK from per-block slot `from` (inclusive) to `end`
+    /// (exclusive) under the active external clock (if any).
     fn eager_fill_clock(&self, from: usize, end: usize, written_at_call: usize) {
         use modular_core::types::ROOT_CLOCK_ID;
         let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) else {
             return;
         };
         for i in from..end {
-            let cb_frame = written_at_call + (i - from);
-            if let Some((bar_phase, tempo)) = self.external_clock_phase_at_frame(cb_frame) {
-                root_clock.sync_external_clock(modular_core::types::ExternalClockState {
-                    bar_phase,
-                    bpm: tempo,
-                });
-            }
-            root_clock.ensure_processed_to(i + 1);
+            self.step_root_clock(root_clock.as_ref(), i, written_at_call + (i - from));
         }
     }
 
     /// Advance ROOT_CLOCK one slot at a time through `[from, end)`, watching
     /// its `port` trigger output for the first slot that goes `>= 1.0`, and
-    /// stop filling the moment it fires. Runs only while a queued update is
-    /// armed: the swap transfers the clock's state to the new patch, so the
-    /// clock must not run past the swap point — any slot filled beyond the
-    /// trigger would be integrated a second time when the post-swap refill
-    /// re-renders the block tail. The trigger slot itself is necessarily
-    /// processed (detecting the edge computes it) and is recomputed under the
-    /// new patch's params by the refill.
-    ///
-    /// `written_at_call` anchors Link sync: the cpal-frame index for in-block
-    /// slot `i` is `written_at_call + (i - from)`.
-    ///
-    /// Fallback: when ROOT_CLOCK is absent (e.g. immediately after a clear
-    /// patch leaves only `HiddenAudioIn`), returns `Some(from)` so queued
-    /// patches still apply rather than sticking around forever.
+    /// stop filling the moment it fires.
     fn fill_and_scan_trigger(
         &self,
         port: &str,
@@ -3487,14 +3571,7 @@ impl AudioProcessor {
             return Some(from);
         };
         for i in from..end {
-            let cb_frame = written_at_call + (i - from);
-            if let Some((bar_phase, tempo)) = self.external_clock_phase_at_frame(cb_frame) {
-                root_clock.sync_external_clock(modular_core::types::ExternalClockState {
-                    bar_phase,
-                    bpm: tempo,
-                });
-            }
-            root_clock.ensure_processed_to(i + 1);
+            self.step_root_clock(root_clock.as_ref(), i, written_at_call + (i - from));
             if root_clock.get_value_at(port, 0, i) >= 1.0 {
                 return Some(i);
             }
@@ -3519,18 +3596,12 @@ impl AudioProcessor {
         for i in from..end {
             let cb_frame = written_at_call + (i - from);
             let reached = self
-                .session_clock
-                .bar_at_frame(cb_frame)
+                .external_clock
+                .session_bar_at_frame(cb_frame)
                 .map(|bar| bar >= target_bar)
                 .unwrap_or(true);
             if let Some(clock) = root_clock {
-                if let Some((bar_phase, tempo)) = self.external_clock_phase_at_frame(cb_frame) {
-                    clock.sync_external_clock(modular_core::types::ExternalClockState {
-                        bar_phase,
-                        bpm: tempo,
-                    });
-                }
-                clock.ensure_processed_to(i + 1);
+                self.step_root_clock(clock.as_ref(), i, cb_frame);
             }
             if reached {
                 return Some(i);
@@ -3562,14 +3633,16 @@ impl AudioProcessor {
             None => {
                 let last = scanned_to - 1;
                 if let Some(target_bar) = update.at_bar
-                    && self.session_clock.is_active()
+                    && self.external_clock.is_session_active()
                 {
                     let cb_frame = written_at_call + (last - from);
-                    let Some(ahead) = self.session_clock.slots_until_bar(target_bar, cb_frame)
+                    let Some(ahead) = self
+                        .external_clock
+                        .slots_until_session_bar(target_bar, cb_frame)
                     else {
                         return;
                     };
-                    last - from + ahead
+                    (last - from).saturating_add(ahead)
                 } else {
                     let period = match trigger_kind {
                         QueuedTrigger::Immediate => return,
@@ -3581,7 +3654,7 @@ impl AudioProcessor {
                     let Some(ahead) = self.slots_to_next_boundary(period, last) else {
                         return;
                     };
-                    last - from + ahead
+                    (last - from).saturating_add(ahead)
                 }
             }
         };
@@ -3663,7 +3736,7 @@ impl Engine {
     /// the last one the old stream played after a gap. Main thread only: it
     /// allocates.
     pub(crate) fn resume_on_new_stream(&mut self) {
-        self.processor.link.reset_timing();
+        self.processor.external_clock.reset_timing();
         self.processor.seed_profile_records_for_new_thread();
         self.final_state.resume_gain = 0.0;
     }
@@ -3808,33 +3881,24 @@ where
 
                     let num_frames = output.len() / num_channels;
 
-                    // Capture session clock and Link state once per buffer.
-                    audio_processor
-                        .session_clock
-                        .capture_buffer_state(audio_processor.sample_rate, num_frames);
-                    audio_processor
-                        .link
-                        .capture_buffer_state(audio_processor.sample_rate);
+                    let is_playing = !audio_processor.is_stopped();
+                    audio_processor.external_clock.capture_buffer_state(
+                        audio_processor.sample_rate,
+                        num_frames,
+                        is_playing,
+                    );
 
-                    let session_released =
-                        audio_processor.session_clock.check_pending_start_release();
-                    let link_released = audio_processor.link.check_pending_start_release();
-                    if session_released || link_released {
-                        audio_processor.session_clock.clear_pending_start();
-                        audio_processor.link.clear_pending_start();
+                    if audio_processor.external_clock.check_pending_start_release() {
                         audio_processor
                             .stopped
                             .store(false, std::sync::atomic::Ordering::SeqCst);
+                        audio_processor.block_pos = audio_processor.block_size;
                         let msg = modular_core::types::Message::Clock(ClockMessages::Start);
                         let _ = audio_processor.patch.dispatch_message(&msg);
                     }
 
-                    // Write Link first so an active session clock owns the meter tempo.
                     audio_processor
-                        .link
-                        .write_meter(&audio_processor.transport_meter);
-                    audio_processor
-                        .session_clock
+                        .external_clock
                         .write_meter(&audio_processor.transport_meter);
 
                     let block_size = audio_processor.block_size;
@@ -3895,25 +3959,14 @@ where
                                 .map(|(u, t)| (u.at_bar, t))
                             {
                                 Some((Some(target_bar), _))
-                                    if audio_processor.session_clock.is_active() =>
+                                    if audio_processor.external_clock.is_session_active() =>
                                 {
-                                    if !audio_processor.is_stopped() {
-                                        audio_processor.fill_and_scan_target_bar(
-                                            target_bar,
-                                            audio_processor.block_pos,
-                                            scan_end,
-                                            written,
-                                        )
-                                    } else if !audio_processor
-                                        .patch
-                                        .sampleables
-                                        .contains_key(&*modular_core::types::ROOT_CLOCK_ID)
-                                    {
-                                        // Initial patch install while waiting for StartAtBar.
-                                        Some(audio_processor.block_pos)
-                                    } else {
-                                        None
-                                    }
+                                    audio_processor.fill_and_scan_target_bar(
+                                        target_bar,
+                                        audio_processor.block_pos,
+                                        scan_end,
+                                        written,
+                                    )
                                 }
                                 Some((_, QueuedTrigger::Immediate)) => {
                                     Some(audio_processor.block_pos)
@@ -4158,7 +4211,9 @@ where
                     }
 
                     // Increment Link sample count for HostTimeFilter
-                    audio_processor.link.add_samples(num_frames as u64);
+                    audio_processor
+                        .external_clock
+                        .add_samples(num_frames as u64);
 
                     // Collect module states for UI (e.g., seq step highlighting)
                     // Done once per buffer, not per frame, to minimize overhead
@@ -4588,13 +4643,6 @@ impl TransportMeter {
     #[inline]
     pub(crate) fn write_link_pending_start(&self, armed: bool) {
         self.link_pending_start.store(armed, Ordering::Relaxed);
-    }
-
-    /// Read the current Link enabled flag (used by the main thread for
-    /// idempotency checks before constructing/destroying Link resources).
-    #[inline]
-    pub(crate) fn read_link_enabled(&self) -> bool {
-        self.link_enabled.load(Ordering::Relaxed)
     }
 
     #[inline]
@@ -7344,5 +7392,145 @@ mod tests {
         assert_eq!(safety_clip(f32::NAN), 0.0);
         assert_eq!(safety_clip(f32::INFINITY), 0.0);
         assert_eq!(safety_clip(f32::NEG_INFINITY), 0.0);
+    }
+
+    // ============================================================================
+    // Session clock & ExternalClock audio-thread tests
+    // ============================================================================
+
+    fn now_wall_ms() -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            * 1000.0
+    }
+
+    #[test]
+    fn session_clock_set_and_clear_updates_meter_and_suppresses_link() {
+        let (mut cmd_tx, mut processor) = create_test_processor();
+        let now_ms = now_wall_ms();
+
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms,
+                origin_bar: 1.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+            },
+        )));
+        processor.process_commands();
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, false);
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+
+        let snap = processor.transport_meter.snapshot();
+        assert!(snap.session_clock_active);
+        assert!(!snap.link_enabled);
+
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(None));
+        processor.process_commands();
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, false);
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+
+        let snap_after = processor.transport_meter.snapshot();
+        assert!(!snap_after.session_clock_active);
+    }
+
+    #[test]
+    fn session_clock_stop_clears_queued_at_bar_update() {
+        let (mut cmd_tx, mut processor) = create_test_processor();
+        let now_ms = now_wall_ms();
+
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+            },
+        )));
+        let _ = cmd_tx.push(GraphCommand::Start { at_bar: None });
+        processor.process_commands();
+
+        let update = PatchUpdate {
+            update_id: 42,
+            at_bar: Some(100.0),
+            ..Default::default()
+        };
+        let _ = cmd_tx.push(GraphCommand::QueuedPatchUpdate {
+            update: Box::new(update),
+            trigger: QueuedTrigger::NextBar,
+        });
+        processor.process_commands();
+        assert!(processor.queued_update.is_some());
+
+        // Stop must cancel and drop the pending queued update immediately.
+        let _ = cmd_tx.push(GraphCommand::Stop);
+        processor.process_commands();
+        let snap = processor.transport_meter.snapshot();
+        assert!(!snap.has_queued_update);
+        assert_eq!(snap.last_cancelled_update_id as u64, 42);
+        assert!(processor.queued_update.is_none());
+    }
+
+    #[test]
+    fn session_clock_start_at_bar_arms_before_target_and_releases_on_crossing() {
+        let (mut cmd_tx, mut processor) = create_test_processor();
+        let now_ms = now_wall_ms();
+
+        // Origin is 5 seconds in the future -> currently at bar -2.5 (120 BPM 4/4).
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms + 5_000.0,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+            },
+        )));
+        let _ = cmd_tx.push(GraphCommand::Start { at_bar: Some(0.0) });
+        processor.process_commands();
+
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, !processor.is_stopped());
+        assert!(!processor.external_clock.check_pending_start_release());
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+        let armed = processor.transport_meter.snapshot();
+        assert!(armed.session_pending_start);
+
+        // Move origin into the past -> session clock has crossed bar 0 and releases.
+        let _ = cmd_tx.push(GraphCommand::SetSessionClock(Some(
+            crate::session_clock::SessionClockConfig {
+                origin_ms: now_ms - 500.0,
+                origin_bar: 0.0,
+                tempo: 120.0,
+                numerator: 4,
+                denominator: 4,
+            },
+        )));
+        processor.process_commands();
+
+        processor
+            .external_clock
+            .capture_buffer_state(44_100.0, 128, !processor.is_stopped());
+        assert!(processor.external_clock.check_pending_start_release());
+        processor
+            .external_clock
+            .write_meter(&processor.transport_meter);
+        let released = processor.transport_meter.snapshot();
+        assert!(!released.session_pending_start);
     }
 }

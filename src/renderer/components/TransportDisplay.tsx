@@ -151,7 +151,7 @@ export function TransportDisplay({
             <KeyboardMidiButton />
 
             {/* Armed-start indicator: start requested, waiting for next Link bar */}
-            {linkPendingStart && (
+            {!linkDisabled && linkPendingStart && (
                 <span
                     className="transport-armed"
                     title="Waiting for Link bar boundary to start"

@@ -33,26 +33,12 @@ import {
     quantizedLive,
     sectionKey,
 } from './eqPanelRuntime';
-import { eqWriter, listTarget } from './eqCodeWriter';
+import { eqWriter, listTarget, serializeEqField } from './eqCodeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
 
 /** The list being edited — the params' own array. */
 function editedList(panel: PanelRuntime): RawEqSection[] {
     return sectionLists(panel.params)[panel.lane] ?? [];
-}
-
-function serializeEqField(
-    literal: (quote: "'" | '"') => string,
-): SerializedFieldValue {
-    const raw = literal("'");
-    if (
-        raw.length >= 2 &&
-        ((raw.startsWith("'") && raw.endsWith("'")) ||
-            (raw.startsWith('"') && raw.endsWith('"')))
-    ) {
-        return { quoted: true, text: raw.slice(1, -1) };
-    }
-    return { text: raw };
 }
 
 function serializeEqOp(op: EqSourceOp): SerializedEqOp {
@@ -91,9 +77,10 @@ function structural(
         (source, anchor, layout) =>
             computeEqSourceEdit(source, anchor, target, op, layout),
         apply,
-        (bufferPath, callIndex) => ({
-            bufferPath,
-            callIndex,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
             kind: 'eq',
             ops: [serializeEqOp(op)],
             target,

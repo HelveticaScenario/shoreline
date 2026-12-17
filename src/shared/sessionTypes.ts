@@ -25,7 +25,11 @@ export interface RemoteCursorState {
     filePath: string;
     lineNumber: number;
     column: number;
+    /** Encoded Yjs RelativePosition for the caret so edits above never snap cursors back. */
+    relPos?: number[];
     selection?: RemoteSelectionRange;
+    selectionStartRelPos?: number[];
+    selectionEndRelPos?: number[];
 }
 
 export interface SessionPeer {
@@ -33,8 +37,14 @@ export interface SessionPeer {
     name: string;
     color: string;
     role: SessionRole;
+    /** Workspace-relative path the peer is currently focused on (low-frequency). */
     activeFile?: string;
-    cursor?: RemoteCursorState;
+}
+
+/** High-frequency cursor presence update kept separate from `SessionSnapshot`. */
+export interface SessionCursorEvent {
+    peerId: string;
+    cursor: RemoteCursorState | null;
 }
 
 /** Shared linear bar-clock timeline anchored in Host wall-clock ms. */
@@ -153,8 +163,10 @@ export type SemanticControlIntent =
     | {
           kind: 'eq';
           bufferPath: string;
-          /** 0-based index of the `$eq(...)` / `.eq(...)` call in source order. */
-          callIndex: number;
+          /** Encoded Yjs RelativePosition at the `$eq(...)` / `.eq(...)` call anchor. */
+          anchorRelPos?: number[];
+          /** Fallback offset when no Yjs doc is active (e.g. direct unit tests). */
+          anchorOffset?: number;
           target: EqListTarget;
           ops: SerializedEqOp[];
           laneOp?: { listCount: number; op: EqLaneOp };
@@ -162,8 +174,10 @@ export type SemanticControlIntent =
     | {
           kind: 'keyframes';
           bufferPath: string;
-          /** 0-based index of the `$keyframes(...)` call in source order. */
-          callIndex: number;
+          /** Encoded Yjs RelativePosition at the `$keyframes(...)` call anchor. */
+          anchorRelPos?: number[];
+          /** Fallback offset when no Yjs doc is active (e.g. direct unit tests). */
+          anchorOffset?: number;
           /** Number of keyframes the client expected before this commit. */
           expectedCount: number;
           ops: SerializedKeyframesOp[];
@@ -171,14 +185,18 @@ export type SemanticControlIntent =
     | {
           kind: 'scope';
           bufferPath: string;
-          /** 0-based index of the `.scope(...)` call in source order. */
-          scopeIndex: number;
+          /** Encoded Yjs RelativePosition at the `.scope(...)` call anchor. */
+          anchorRelPos?: number[];
+          /** Fallback offset when no Yjs doc is active (e.g. direct unit tests). */
+          anchorOffset?: number;
           patch: ScopeConfigPatch;
       };
 
 export interface ControlCommitResult {
     applied: boolean;
     reason?: 'missing' | 'stale' | 'syntax-guard' | 'no-change' | 'invalid';
+    /** True when a mixer commit removed the track's `.track(...)` call. */
+    dropsTrack?: boolean;
 }
 
 /** Opaque Yjs CRDT update exchanged between Renderer and Main over IPC. */

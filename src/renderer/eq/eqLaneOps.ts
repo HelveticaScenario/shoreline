@@ -54,9 +54,10 @@ function structural(
             apply();
             panel.live = null;
         },
-        (bufferPath, callIndex) => ({
-            bufferPath,
-            callIndex,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
             kind: 'eq',
             laneOp: { listCount, op },
             ops: [],

@@ -53,7 +53,11 @@ import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
 import { useMixerJump } from './mixer/useMixerJump';
-import { fromSessionBufferPath } from './session/sessionBridge';
+import {
+    fromSessionBufferPath,
+    isGuestSession,
+    toSessionBufferPath,
+} from './session/sessionBridge';
 import { useSession } from './session/useSession';
 import { useTheme } from './themes/ThemeContext';
 import type { EditorBuffer } from './types/editor';
@@ -172,14 +176,20 @@ function App() {
             files.applyRemotePathRenamed(oldAbsPath, newAbsPath);
         },
         onRemotePlayback: (command) => {
-            if (command.kind === 'run' && !activeBufferId) {
+            if (command.kind === 'run') {
                 const absPath = fromSessionBufferPath(command.bufferPath);
-                if (absPath) {
-                    void files.openAbsoluteFile(absPath).catch(() => {
+                const needsOpen =
+                    !activeBufferId ||
+                    (isGuestSession() &&
+                        toSessionBufferPath(activeBufferId) === null);
+                if (needsOpen) {
+                    if (absPath) {
+                        void files.openAbsoluteFile(absPath).catch(() => {
+                            void fileActions.open(command.bufferPath);
+                        });
+                    } else {
                         void fileActions.open(command.bufferPath);
-                    });
-                } else {
-                    void fileActions.open(command.bufferPath);
+                    }
                 }
             }
             patch.applySessionPlayback(command);
@@ -193,14 +203,25 @@ function App() {
         return session.join(options);
     };
     const inSession = session.snapshot.status !== 'disconnected';
+    const switchWorkspace = async () => {
+        if (inSession) {
+            await session.leave();
+        }
+        await fileActions.switchWorkspace();
+    };
     useEffect(() => {
         if (!inSession) {
             return;
         }
         void electronAPI.synthesizer.enableLink(false);
         updateTransport((prev) =>
-            prev.linkEnabled || prev.linkPeers > 0
-                ? { ...prev, linkEnabled: false, linkPeers: 0 }
+            prev.linkEnabled || prev.linkPeers > 0 || prev.linkPendingStart
+                ? {
+                      ...prev,
+                      linkEnabled: false,
+                      linkPeers: 0,
+                      linkPendingStart: false,
+                  }
                 : prev,
         );
     }, [inSession]);
@@ -282,7 +303,7 @@ function App() {
     const onDeviceNotice = useEffectEvent(
         (notice: { stopped: boolean; recordingStopped: boolean }) => {
             if (notice.stopped) {
-                void patch.stop();
+                void patch.stopLocal();
             }
             if (notice.recordingStopped) {
                 recording.markStopped();
@@ -304,7 +325,7 @@ function App() {
         openEngineHealth: () => setIsEngineHealthOpen(true),
         openKeybindings: () => void fileActions.openKeybindings(),
         openModuleProfile: () => setIsModuleProfileOpen(true),
-        openWorkspace: () => void fileActions.switchWorkspace(),
+        openWorkspace: () => void switchWorkspace(),
         save: () => void fileActions.save(),
         showCommandPalette: () => setIsPaletteOpen(true),
         stop: () => void patch.stop(),
@@ -380,7 +401,7 @@ function App() {
                         <div className="empty-state">
                             <button
                                 className="open-folder-button"
-                                onClick={fileActions.switchWorkspace}
+                                onClick={() => void switchWorkspace()}
                             >
                                 Open Folder
                             </button>

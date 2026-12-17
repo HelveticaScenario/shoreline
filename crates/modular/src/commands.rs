@@ -172,11 +172,9 @@ pub(crate) enum GraphCommand {
         update_id: u64,
     },
 
-    /// Transport control: start playback
-    Start,
-
-    /// Start playback when the active session clock reaches `target_bar`.
-    StartAtBar(f64),
+    /// Transport control: start playback. When `at_bar` is `Some(bar)` and the
+    /// multiplayer session clock is active, arms playback to release at `bar`.
+    Start { at_bar: Option<f64> },
 
     /// Transport control: stop playback
     Stop,

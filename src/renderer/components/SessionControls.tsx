@@ -78,9 +78,27 @@ export function SessionControls({
     const [displayName, setDisplayName] = useState(loadDisplayName);
     const [roomCode, setRoomCode] = useState('');
     const [busy, setBusy] = useState(false);
+    const [leaving, setLeaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [dismissedSnapshotError, setDismissedSnapshotError] = useState<
+        string | null
+    >(null);
     const [copied, setCopied] = useState(false);
     const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastCommittedNameRef = useRef(snapshot.selfName || displayName);
+
+    const isBusy = busy || snapshot.status === 'connecting';
+
+    const markCopied = () => {
+        setCopied(true);
+        if (copyTimerRef.current) {
+            clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => {
+            copyTimerRef.current = null;
+            setCopied(false);
+        }, 1500);
+    };
 
     useEffect(
         () => () => {
@@ -111,27 +129,35 @@ export function SessionControls({
     };
 
     const handleHost = async () => {
-        if (busy || !hasWorkspace) {
+        if (isBusy || !hasWorkspace) {
             return;
         }
         setBusy(true);
         setError(null);
+        setDismissedSnapshotError(null);
+        const name = resolveDisplayName();
+        lastCommittedNameRef.current = name;
         const options: HostSessionOptions = {
-            displayName: resolveDisplayName(),
+            displayName: name,
             roomCode: roomCode.trim() || undefined,
         };
         const res = await onHost(options).catch((err: unknown) => {
-            setError(err instanceof Error ? err.message : String(err));
+            if (!(
+                err instanceof Error && err.message === 'Session cancelled'
+            )) {
+                setError(err instanceof Error ? err.message : String(err));
+            }
             return null;
         });
         if (res?.roomCode) {
             void electronAPI.clipboard.writeText(res.roomCode);
+            markCopied();
         }
         setBusy(false);
     };
 
     const handleJoin = async () => {
-        if (busy) {
+        if (isBusy) {
             return;
         }
         const trimmedCode = roomCode.trim();
@@ -141,26 +167,49 @@ export function SessionControls({
         }
         setBusy(true);
         setError(null);
+        setDismissedSnapshotError(null);
+        const name = resolveDisplayName();
+        lastCommittedNameRef.current = name;
         const options: JoinSessionOptions = {
-            displayName: resolveDisplayName(),
+            displayName: name,
             roomCode: trimmedCode,
         };
         await onJoin(options).catch((err: unknown) => {
-            setError(err instanceof Error ? err.message : String(err));
+            if (!(
+                err instanceof Error && err.message === 'Session cancelled'
+            )) {
+                setError(err instanceof Error ? err.message : String(err));
+            }
             return null;
         });
         setBusy(false);
     };
 
     const handleCancelConnect = () => {
-        void onLeave();
-        setBusy(false);
+        setError(null);
+        void onLeave().finally(() => {
+            setBusy(false);
+        });
+    };
+
+    const handleLeave = async () => {
+        if (leaving) {
+            return;
+        }
+        setLeaving(true);
+        await onLeave().finally(() => {
+            setLeaving(false);
+        });
     };
 
     const commitLiveName = (raw: string) => {
-        const trimmed = raw.trim();
+        const trimmed = raw.trim().slice(0, 48);
         const next = trimmed || generateDisplayName();
         saveName(next);
+        if (next === lastCommittedNameRef.current) {
+            return;
+        }
+        lastCommittedNameRef.current = next;
         if (snapshot.status === 'connected') {
             void onUpdateName(next);
         }
@@ -171,14 +220,7 @@ export function SessionControls({
             return;
         }
         void electronAPI.clipboard.writeText(snapshot.roomCode);
-        setCopied(true);
-        if (copyTimerRef.current) {
-            clearTimeout(copyTimerRef.current);
-        }
-        copyTimerRef.current = setTimeout(() => {
-            copyTimerRef.current = null;
-            setCopied(false);
-        }, 1500);
+        markCopied();
     };
 
     if (snapshot.status === 'connected') {
@@ -236,6 +278,7 @@ export function SessionControls({
                         <div className="session-name-row">
                             <input
                                 type="text"
+                                maxLength={48}
                                 value={displayName}
                                 onChange={(e) => saveName(e.target.value)}
                                 onBlur={(e) => commitLiveName(e.target.value)}
@@ -292,9 +335,9 @@ export function SessionControls({
                                                     </span>
                                                 )}
                                             </span>
-                                            {peer.cursor?.filePath && (
+                                            {peer.activeFile && (
                                                 <span className="session-peer-file">
-                                                    {peer.cursor.filePath}
+                                                    {peer.activeFile}
                                                 </span>
                                             )}
                                         </div>
@@ -313,10 +356,13 @@ export function SessionControls({
                         <button
                             type="button"
                             className="session-leave-btn"
-                            onClick={() => void onLeave()}
+                            disabled={leaving}
+                            onClick={() => void handleLeave()}
                         >
                             <LogOut size={13} />
-                            <span>Leave Session</span>
+                            <span>
+                                {leaving ? 'Leaving…' : 'Leave Session'}
+                            </span>
                         </button>
                     </div>
                 </div>
@@ -324,7 +370,11 @@ export function SessionControls({
         );
     }
 
-    const displayError = error ?? snapshot.error ?? null;
+    const visibleSnapshotError =
+        snapshot.error && snapshot.error !== dismissedSnapshotError
+            ? snapshot.error
+            : null;
+    const displayError = error ?? visibleSnapshotError;
 
     return (
         <div className="session-panel">
@@ -336,10 +386,13 @@ export function SessionControls({
                         role="tab"
                         aria-selected={mode === 'host'}
                         className={mode === 'host' ? 'active' : ''}
-                        disabled={busy}
+                        disabled={isBusy}
                         onClick={() => {
                             setMode('host');
                             setError(null);
+                            if (snapshot.error) {
+                                setDismissedSnapshotError(snapshot.error);
+                            }
                         }}
                     >
                         Host
@@ -349,10 +402,13 @@ export function SessionControls({
                         role="tab"
                         aria-selected={mode === 'join'}
                         className={mode === 'join' ? 'active' : ''}
-                        disabled={busy}
+                        disabled={isBusy}
                         onClick={() => {
                             setMode('join');
                             setError(null);
+                            if (snapshot.error) {
+                                setDismissedSnapshotError(snapshot.error);
+                            }
                         }}
                     >
                         Join
@@ -364,17 +420,18 @@ export function SessionControls({
                     <div className="session-name-row">
                         <input
                             type="text"
+                            maxLength={48}
                             value={displayName}
                             onChange={(e) => saveName(e.target.value)}
                             placeholder="Your name"
-                            disabled={busy}
+                            disabled={isBusy}
                         />
                         <button
                             type="button"
                             className="session-reroll-btn"
                             title="Generate random name"
                             aria-label="Generate random name"
-                            disabled={busy}
+                            disabled={isBusy}
                             onClick={() => saveName(generateDisplayName())}
                         >
                             <Dices size={14} />
@@ -395,11 +452,11 @@ export function SessionControls({
                                 ? 'Auto-generated if blank'
                                 : 'e.g. reef-tide-a1b2c3d4'
                         }
-                        disabled={busy}
+                        disabled={isBusy}
                         onKeyDown={(e) => {
                             if (
                                 e.key === 'Enter' &&
-                                !busy &&
+                                !isBusy &&
                                 (mode === 'join' || hasWorkspace)
                             ) {
                                 void (mode === 'host'
@@ -423,7 +480,7 @@ export function SessionControls({
                 )}
 
                 <div className="session-actions">
-                    {busy && (
+                    {isBusy && (
                         <button
                             type="button"
                             className="session-secondary"
@@ -435,12 +492,12 @@ export function SessionControls({
                     <button
                         type="button"
                         className="session-primary"
-                        disabled={busy || (mode === 'host' && !hasWorkspace)}
+                        disabled={isBusy || (mode === 'host' && !hasWorkspace)}
                         onClick={() =>
                             void (mode === 'host' ? handleHost() : handleJoin())
                         }
                     >
-                        {busy || snapshot.status === 'connecting'
+                        {isBusy
                             ? mode === 'host'
                                 ? 'Creating session…'
                                 : 'Connecting…'

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 
 const ADJECTIVES = [
     'amber',
@@ -61,10 +61,9 @@ const TOPIC_NAMESPACE = 'shoreline-session-v1:';
  * (`adj-noun-xxxxxxxx`, 24 * 24 * 2^32 ≈ 2.47e12 combinations).
  */
 export function generateRoomCode(): string {
-    const bytes = randomBytes(6);
-    const adj = ADJECTIVES[bytes[0] % ADJECTIVES.length];
-    const noun = NOUNS[bytes[1] % NOUNS.length];
-    const token = bytes.subarray(2, 6).toString('hex');
+    const adj = ADJECTIVES[randomInt(ADJECTIVES.length)];
+    const noun = NOUNS[randomInt(NOUNS.length)];
+    const token = randomBytes(4).toString('hex');
     return `${adj}-${noun}-${token}`;
 }
 

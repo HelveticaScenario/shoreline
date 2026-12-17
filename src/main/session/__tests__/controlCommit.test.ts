@@ -217,10 +217,10 @@ describe('computeSemanticControlCommit', () => {
             'out: eq.scope({ height: 80 })',
         ].join('\n');
 
-        const after = applySequence(initial, [
+        let after = applySequence(initial, [
             {
+                anchorOffset: initial.indexOf('$eq('),
                 bufferPath: 'main.sl',
-                callIndex: 0,
                 kind: 'eq',
                 ops: [
                     {
@@ -238,9 +238,11 @@ describe('computeSemanticControlCommit', () => {
                 ],
                 target: { count: 1, list: null, listCount: 0 },
             },
+        ]);
+        after = applySequence(after, [
             {
+                anchorOffset: after.indexOf('$keyframes('),
                 bufferPath: 'main.sl',
-                callIndex: 0,
                 expectedCount: 3,
                 kind: 'keyframes',
                 ops: [
@@ -256,11 +258,13 @@ describe('computeSemanticControlCommit', () => {
                     },
                 ],
             },
+        ]);
+        after = applySequence(after, [
             {
+                anchorOffset: after.indexOf('.scope(') + 1,
                 bufferPath: 'main.sl',
                 kind: 'scope',
                 patch: { height: 140, timebase: 'beat' },
-                scopeIndex: 0,
             },
         ]);
 
@@ -273,8 +277,8 @@ describe('computeSemanticControlCommit', () => {
 
         // Stale keyframes expectedCount is rejected cleanly instead of mutating the wrong point.
         const staleKf = computeSemanticControlCommit(after, {
+            anchorOffset: after.indexOf('$keyframes('),
             bufferPath: 'main.sl',
-            callIndex: 0,
             expectedCount: 99,
             kind: 'keyframes',
             ops: [
@@ -291,8 +295,8 @@ describe('computeSemanticControlCommit', () => {
 
         // EQ lane split op transitions single section list into per-lane lists cleanly.
         const laneSplit = computeSemanticControlCommit(after, {
+            anchorOffset: after.indexOf('$eq('),
             bufferPath: 'main.sl',
-            callIndex: 0,
             kind: 'eq',
             laneOp: { listCount: 0, op: { kind: 'split' } },
             ops: [],
@@ -302,17 +306,78 @@ describe('computeSemanticControlCommit', () => {
         assertWellFormed(laneSplit.nextSource!);
     });
 
-    it('rejects malicious or syntactically invalid raw literal payloads in EQ and keyframes', () => {
+    it('tracks call-site anchors through Y.RelativePosition even when a peer inserts another call above', () => {
         const initial = [
             "const s = $saw('c2')",
             "const eq = $eq(s, { sections: [{ type: 'bell', freq: 1000, gain: 0, q: 1 }] })",
-            'const env = $keyframes([0, [1, 0.5], 0])',
             'out: eq',
         ].join('\n');
 
+        const store = new WorkspaceDocStore({
+            onNetworkUpdate: () => {},
+            onRendererUpdate: () => {},
+        });
+        const tracked = store.ensureDoc('main.sl', initial);
+        const origOffset = initial.indexOf('$eq(');
+        const relPos = Array.from(
+            Y.encodeRelativePosition(
+                Y.createRelativePositionFromTypeIndex(tracked.text, origOffset),
+            ),
+        );
+
+        // Another peer inserts a brand-new $eq call ABOVE the original one.
+        tracked.doc.transact(() => {
+            tracked.text.insert(
+                0,
+                "const firstEq = $eq($sine('c3'), { sections: [{ type: 'bell', freq: 200, gain: 0, q: 1 }] })\n",
+            );
+        }, 'remote');
+
+        const updatedSource = store.getContent('main.sl')!;
+        const resolvedAnchor = store.resolveRelativePosition('main.sl', relPos);
+        expect(resolvedAnchor).not.toBeNull();
+        expect(updatedSource.slice(resolvedAnchor!, resolvedAnchor! + 4)).toBe(
+            '$eq(',
+        );
+
+        const commit = computeSemanticControlCommit(
+            updatedSource,
+            {
+                anchorOffset: origOffset,
+                anchorRelPos: relPos,
+                bufferPath: 'main.sl',
+                kind: 'eq',
+                ops: [
+                    {
+                        field: 'freq',
+                        index: 0,
+                        kind: 'set',
+                        value: { text: '2400' },
+                    },
+                ],
+                target: { count: 1, list: null, listCount: 0 },
+            },
+            { resolvedAnchor: resolvedAnchor! },
+        );
+        expect(commit.result.applied).toBe(true);
+        // First EQ stayed at 200; original second EQ moved to 2400!
+        expect(commit.nextSource).toContain('freq: 200');
+        expect(commit.nextSource).toContain('freq: 2400');
+        assertWellFormed(commit.nextSource!);
+    });
+
+    it('rejects malicious or syntactically invalid payloads across mixer, EQ, keyframes, and scope', () => {
+        const initial = [
+            'reverb: $bus($reverb($in))',
+            "const s = $saw('c2')",
+            "const eq = $eq(s, { sections: [{ type: 'bell', freq: 1000, gain: 0, q: 1 }] })",
+            'const env = $keyframes([0, [1, 0.5], 0])',
+            'out: eq.scope({ height: 80 })',
+        ].join('\n');
+
         const badEq = computeSemanticControlCommit(initial, {
+            anchorOffset: initial.indexOf('$eq('),
             bufferPath: 'main.sl',
-            callIndex: 0,
             kind: 'eq',
             ops: [
                 {
@@ -327,9 +392,26 @@ describe('computeSemanticControlCommit', () => {
         expect(badEq.result.applied).toBe(false);
         expect(badEq.result.reason).toBe('invalid');
 
-        const badKf = computeSemanticControlCommit(initial, {
+        const badEqField = computeSemanticControlCommit(initial, {
+            anchorOffset: initial.indexOf('$eq('),
             bufferPath: 'main.sl',
-            callIndex: 0,
+            kind: 'eq',
+            ops: [
+                {
+                    field: '__proto__' as never,
+                    index: 0,
+                    kind: 'set',
+                    value: { text: '1000' },
+                },
+            ],
+            target: { count: 1, list: null, listCount: 0 },
+        });
+        expect(badEqField.result.applied).toBe(false);
+        expect(badEqField.result.reason).toBe('invalid');
+
+        const badKf = computeSemanticControlCommit(initial, {
+            anchorOffset: initial.indexOf('$keyframes('),
+            bufferPath: 'main.sl',
             expectedCount: 3,
             kind: 'keyframes',
             ops: [
@@ -343,6 +425,67 @@ describe('computeSemanticControlCommit', () => {
         });
         expect(badKf.result.applied).toBe(false);
         expect(badKf.result.reason).toBe('invalid');
+
+        const oomSplit = computeSemanticControlCommit(initial, {
+            anchorOffset: initial.indexOf('$keyframes('),
+            bufferPath: 'main.sl',
+            expectedCount: 3,
+            kind: 'keyframes',
+            ops: [
+                {
+                    kind: 'structural',
+                    op: { index: 0, kind: 'split', lanes: 1_000_000 },
+                },
+            ],
+        });
+        expect(oomSplit.result.applied).toBe(false);
+        expect(oomSplit.result.reason).toBe('invalid');
+
+        const badSendTarget = computeSemanticControlCommit(initial, {
+            action: { target: 'evil()', type: 'send', value: 2 },
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            trackKey: 'out',
+        });
+        expect(badSendTarget.result.applied).toBe(false);
+        expect(badSendTarget.result.reason).toBe('invalid');
+
+        const badScope = computeSemanticControlCommit(initial, {
+            anchorOffset: initial.indexOf('.scope(') + 1,
+            bufferPath: 'main.sl',
+            kind: 'scope',
+            patch: { triggerSource: 'evil' as never },
+        });
+        expect(badScope.result.applied).toBe(false);
+        expect(badScope.result.reason).toBe('invalid');
+    });
+
+    it('reports dropsTrack when resetting the last .track() option and honors fromTrackOverride', () => {
+        const initial = "bass: $saw('c2').track({ gain: 3.5 })";
+        const first = computeSemanticControlCommit(initial, {
+            action: { fromTrack: true, type: 'gain', value: null },
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        expect(first.result.applied).toBe(true);
+        expect(first.result.dropsTrack).toBe(true);
+        expect(first.nextSource).toBe("bass: $saw('c2')");
+
+        // Second commit sent with stale `fromTrack: true`, overridden by Host tracking.
+        const second = computeSemanticControlCommit(
+            first.nextSource!,
+            {
+                action: { fromTrack: true, type: 'pan', value: -0.5 },
+                bufferPath: 'main.sl',
+                kind: 'mixer',
+                trackKey: 'bass',
+            },
+            { fromTrackOverride: false },
+        );
+        expect(second.result.applied).toBe(true);
+        expect(second.nextSource).toContain('pan: -0.5');
+        assertWellFormed(second.nextSource!);
     });
 
     it('emits surgical per-op edits that merge cleanly in Yjs with concurrent typing on other lines', () => {

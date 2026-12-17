@@ -13,7 +13,7 @@ import type * as Monaco from 'monaco-editor';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import {
     commitSessionControl,
-    findScopeCallIndex,
+    encodeSessionRelPos,
     isInMultiplayerSession,
     modelUriToSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -48,15 +48,13 @@ export function createScopeConfigWriter(
             ? modelUriToSessionBufferPath(model.uri)
             : null;
         if (bufferPath) {
-            const scopeIndex = findScopeCallIndex(model.getValue(), anchor);
-            if (scopeIndex >= 0) {
-                void commitSessionControl({
-                    bufferPath,
-                    kind: 'scope',
-                    patch,
-                    scopeIndex,
-                });
-            }
+            void commitSessionControl({
+                anchorOffset: anchor,
+                anchorRelPos: encodeSessionRelPos(bufferPath, anchor),
+                bufferPath,
+                kind: 'scope',
+                patch,
+            });
             return;
         }
         const layout = getCodeStyle?.() ?? DEFAULT_CODE_STYLE;

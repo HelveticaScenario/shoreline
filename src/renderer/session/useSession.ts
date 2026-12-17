@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react';
+import { toSessionRelativePath } from '../../shared/sessionPaths';
 import type {
     HostSessionOptions,
     JoinSessionOptions,
@@ -14,28 +15,8 @@ import {
     getSessionBridgeState,
     setSessionSnapshot,
     subscribeSessionBridge,
+    updateSessionPeerCursor,
 } from './sessionBridge';
-
-function toWorkspaceRelative(
-    workspaceRoot: string | null,
-    filePath: string,
-): string | null {
-    if (!workspaceRoot) {
-        return null;
-    }
-    const cleanRoot = workspaceRoot.replace(/\\/g, '/').replace(/\/+$/, '');
-    const cleanPath = filePath.replace(/\\/g, '/');
-    const normRoot = /^[a-zA-Z]:\//.test(cleanRoot)
-        ? cleanRoot[0].toUpperCase() + cleanRoot.slice(1)
-        : cleanRoot;
-    const normPath = /^[a-zA-Z]:\//.test(cleanPath)
-        ? cleanPath[0].toUpperCase() + cleanPath.slice(1)
-        : cleanPath;
-    if (!normPath.startsWith(normRoot + '/')) {
-        return null;
-    }
-    return normPath.slice(normRoot.length + 1) || null;
-}
 
 interface UseSessionParams {
     buffers: EditorBuffer[];
@@ -155,6 +136,9 @@ export function useSession({
             receivedPushRef.current = true;
             handleState(s);
         });
+        const offCursor = electronAPI.session.onCursor(({ peerId, cursor }) => {
+            updateSessionPeerCursor(peerId, cursor);
+        });
         const offPlayback = electronAPI.session.onPlayback((cmd) =>
             handlePlayback(cmd),
         );
@@ -169,6 +153,7 @@ export function useSession({
         );
         return () => {
             offState();
+            offCursor();
             offPlayback();
             offSaved();
             offRenamed();
@@ -184,7 +169,7 @@ export function useSession({
             if (buf.kind !== 'file') {
                 continue;
             }
-            const rel = toWorkspaceRelative(workspaceRoot, buf.filePath);
+            const rel = toSessionRelativePath(workspaceRoot, buf.filePath);
             if (rel) {
                 initialBuffers.push({
                     content: buf.content,

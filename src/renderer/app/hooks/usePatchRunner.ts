@@ -133,7 +133,8 @@ export function usePatchRunner({
     const runningRef = useRef(running);
     useEffect(() => {
         runningRef.current = running;
-    }, [running]);
+        mixer.edits.setBufferPath(running.bufferId);
+    }, [mixer, running]);
 
     // Saving an untitled buffer or renaming a file changes the running
     // buffer's path identity, which follows it here. An untitled buffer's
@@ -366,6 +367,10 @@ export function usePatchRunner({
 
     const stopLocal = async () => {
         syncGenRef.current++;
+        if (pendingRef.current) {
+            disposePatchUi(pendingRef.current.ui);
+            pendingRef.current = null;
+        }
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);

@@ -141,8 +141,6 @@ export declare class Synthesizer {
   enableLink(enabled: boolean): void
   /** Install or clear the networked session clock on the audio thread. */
   setSessionClock(config?: SessionClockConfig | undefined | null): void
-  /** Arm playback to begin when the active session clock reaches `target_bar`. */
-  startAtBar(targetBar: number): void
   /**
    * Re-enumerate audio devices. The devices this synthesizer's running
    * streams have open stay listed even where ALSA cannot report them while

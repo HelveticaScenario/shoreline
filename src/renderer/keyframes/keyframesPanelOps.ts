@@ -124,9 +124,10 @@ function structural(
         panel,
         sourceEdit(op, length),
         apply,
-        (bufferPath, callIndex) => ({
-            bufferPath,
-            callIndex,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
             expectedCount: length,
             kind: 'keyframes',
             ops: [{ kind: 'structural', op }],
@@ -266,6 +267,7 @@ export function drawStroke(
     );
     if (phase === 'commit') {
         panel.stroke = null;
+        markLocalControlsDiverged();
         if (editable(ctx, panel)) {
             const op: KeyframesSourceOp = {
                 entries: entries.map((e) =>
@@ -278,15 +280,15 @@ export function drawStroke(
                 kind: 'rewrite',
             };
             const { length } = stroke.base;
-            markLocalControlsDiverged();
             keyframesWriter.applyEdit(
                 ctx,
                 panel,
                 sourceEdit(op, length),
                 false,
-                (bufferPath, callIndex) => ({
-                    bufferPath,
-                    callIndex,
+                (anchor) => ({
+                    anchorOffset: anchor.anchorOffset,
+                    anchorRelPos: anchor.anchorRelPos,
+                    bufferPath: anchor.bufferPath,
                     expectedCount: length,
                     kind: 'keyframes',
                     ops: [{ kind: 'structural', op }],
@@ -295,6 +297,7 @@ export function drawStroke(
         }
         keyframesWriter.sendEngineNow(ctx, panel);
     } else {
+        markLocalControlsDiverged();
         keyframesWriter.scheduleEngine(ctx, panel);
     }
     ctx.render(panel);

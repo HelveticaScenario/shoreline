@@ -38,6 +38,8 @@ export type BufferAction =
     | { type: 'setActive'; bufferId: string }
     /** Replace a buffer's content with what was typed; ends its preview. */
     | { type: 'edit'; bufferId: string | undefined; content: string }
+    /** Apply a remote peer's Yjs edit without pinning a preview tab. */
+    | { type: 'remoteEdit'; bufferId: string | undefined; content: string }
     /** End a buffer's preview so that opening another leaves it open. */
     | { type: 'keep'; bufferId: string }
     | { type: 'close'; bufferId: string }
@@ -170,6 +172,13 @@ export const bufferReducer = (
                 ...state,
                 buffers: updateBuffer(buffers, action.bufferId, (b) =>
                     withoutPreview(withBufferContent(b, action.content)),
+                ),
+            };
+        case 'remoteEdit':
+            return {
+                ...state,
+                buffers: updateBuffer(buffers, action.bufferId, (b) =>
+                    withBufferContent(b, action.content),
                 ),
             };
         case 'keep':

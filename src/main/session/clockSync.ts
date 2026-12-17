@@ -24,11 +24,20 @@ export class ClockSyncFilter {
         clientRecvMs: number,
         monotonicRttMs?: number,
     ): number {
-        const rttMs =
-            monotonicRttMs !== undefined
-                ? monotonicRttMs
-                : clientRecvMs - clientSendMs;
+        const wallRttMs = clientRecvMs - clientSendMs;
+        if (!Number.isFinite(wallRttMs) || wallRttMs < 0) {
+            // Reject OS backward wall-clock steps during the round-trip.
+            return this.currentOffsetMs;
+        }
+        const rttMs = monotonicRttMs !== undefined ? monotonicRttMs : wallRttMs;
         if (!Number.isFinite(rttMs) || rttMs < 0) {
+            return this.currentOffsetMs;
+        }
+        if (
+            monotonicRttMs !== undefined &&
+            Math.abs(wallRttMs - monotonicRttMs) > 50
+        ) {
+            // Wall clock stepped mid-ping; midpoint is unreliable for this sample.
             return this.currentOffsetMs;
         }
         const midpoint = (clientSendMs + clientRecvMs) / 2;
@@ -38,9 +47,10 @@ export class ClockSyncFilter {
         }
         if (
             this.samples.length > 0 &&
-            Math.abs(offsetMs - this.currentOffsetMs) > 2_000
+            Math.abs(offsetMs - this.currentOffsetMs) > 2_000 &&
+            rttMs < 500
         ) {
-            // Wall clock stepped abruptly: reset stale samples immediately.
+            // Wall clock stepped abruptly on a clean low-RTT sample: reset stale history.
             this.samples.length = 0;
         }
         this.samples.push({ offsetMs, rttMs });

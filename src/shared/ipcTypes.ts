@@ -18,6 +18,7 @@ import type {
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -525,6 +526,7 @@ export const IPC_CHANNELS = {
     SESSION_LEAVE: 'modular:session:leave',
     SESSION_GET_STATE: 'modular:session:get-state',
     SESSION_OPEN_FILE: 'modular:session:open-file',
+    SESSION_CLOSE_FILE: 'modular:session:close-file',
     SESSION_GET_DOC_STATE: 'modular:session:get-doc-state',
     SESSION_SEED_HOST_BUFFER: 'modular:session:seed-host-buffer',
     SESSION_APPLY_YJS_UPDATE: 'modular:session:apply-yjs-update',
@@ -535,6 +537,7 @@ export const IPC_CHANNELS = {
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
+    SESSION_ON_CURSOR: 'modular:session:on-cursor',
     SESSION_ON_PLAYBACK: 'modular:session:on-playback',
     SESSION_ON_FILE_SAVED: 'modular:session:on-file-saved',
     SESSION_ON_PATH_RENAMED: 'modular:session:on-path-renamed',
@@ -788,6 +791,7 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_OPEN_FILE]: (
         relativePath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
+    [IPC_CHANNELS.SESSION_CLOSE_FILE]: (relativePath: string) => void;
     [IPC_CHANNELS.SESSION_GET_DOC_STATE]: (
         relativePath: string,
     ) => Uint8Array | null;
@@ -818,6 +822,7 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_ON_YJS_UPDATE]: (
         event: SessionYjsUpdateEvent,
     ) => void;
+    [IPC_CHANNELS.SESSION_ON_CURSOR]: (event: SessionCursorEvent) => void;
     [IPC_CHANNELS.SESSION_ON_PLAYBACK]: (
         command: SessionPlaybackCommand,
     ) => void;

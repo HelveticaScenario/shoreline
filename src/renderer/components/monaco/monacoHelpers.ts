@@ -17,7 +17,7 @@ export function formatPath(currentFile: string) {
  */
 export function unformatPath(raw: string): string {
     let p = raw.startsWith('file://') ? raw.slice('file://'.length) : raw;
-    if (p.endsWith('.mts') && !p.endsWith('.json')) {
+    if (p.endsWith('.mts')) {
         p = p.slice(0, -'.mts'.length);
     }
     return p;

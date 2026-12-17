@@ -5,6 +5,7 @@ import {
     type EqListTarget,
     eqLiteralSpans,
 } from '@shoreline/lang';
+import type { SerializedFieldValue } from '../../shared/sessionTypes';
 import { EQ_MODULE_TYPE } from '../../shared/dsl/eqPanelTypes';
 import type { LiteralWrite } from '../app/editGesture';
 import { PanelWriter } from '../inlinePanel/codeWriter';
@@ -32,6 +33,20 @@ export function listTarget(
         list: isPerLane(params) ? list : null,
         listCount: sectionLists(params).length,
     };
+}
+
+export function serializeEqField(
+    literal: (quote: "'" | '"') => string,
+): SerializedFieldValue {
+    const raw = literal("'");
+    if (
+        raw.length >= 2 &&
+        ((raw.startsWith("'") && raw.endsWith("'")) ||
+            (raw.startsWith('"') && raw.endsWith('"')))
+    ) {
+        return { quoted: true, text: raw.slice(1, -1) };
+    }
+    return { text: raw };
 }
 
 export const eqWriter = new PanelWriter<PanelRuntime, EqFieldWrite>({
@@ -64,29 +79,21 @@ export const eqWriter = new PanelWriter<PanelRuntime, EqFieldWrite>({
     restructured(_ctx, panel) {
         panel.modulated = paramsAreModulated(panel.params);
     },
-    toSessionCommit(_panel, writes, bufferPath, callIndex) {
+    toSessionCommit(_panel, writes, anchor) {
         if (writes.length === 0) {
             return null;
         }
         return {
-            bufferPath,
-            callIndex,
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
             kind: 'eq',
-            ops: writes.map((w) => {
-                const raw = w.text("'");
-                const quoted =
-                    raw.length >= 2 &&
-                    ((raw.startsWith("'") && raw.endsWith("'")) ||
-                        (raw.startsWith('"') && raw.endsWith('"')));
-                return {
-                    field: w.field,
-                    index: w.index,
-                    kind: 'set',
-                    value: quoted
-                        ? { quoted: true, text: raw.slice(1, -1) }
-                        : { text: raw },
-                };
-            }),
+            ops: writes.map((w) => ({
+                field: w.field,
+                index: w.index,
+                kind: 'set',
+                value: serializeEqField(w.text),
+            })),
             target: writes[0].target,
         };
     },

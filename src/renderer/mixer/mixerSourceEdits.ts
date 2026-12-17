@@ -196,6 +196,11 @@ export class MixerSourceEdits {
         }
     }
 
+    /** Update the path identity of the running patch buffer (e.g. after rename). */
+    setBufferPath(bufferPath: string | null): void {
+        this.tracksBufferPath = bufferPath;
+    }
+
     /** Write a control's final value and end its drag, if it is in one. */
     release(
         key: string,
@@ -215,6 +220,13 @@ export class MixerSourceEdits {
                     kind: 'mixer',
                     main: this.store.output(key)?.main,
                     trackKey: key,
+                }).then((res) => {
+                    if (res.applied && res.dropsTrack) {
+                        this.store.updateOutput(key, (o) => ({
+                            ...o,
+                            fromTrack: false,
+                        }));
+                    }
                 });
             }
             return;

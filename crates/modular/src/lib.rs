@@ -812,6 +812,7 @@ pub struct Synthesizer {
     next_update_id: u64,
     wav_cache: WavCache,
     drawing_cache: drawing_cache::DrawingCache,
+    link_enabled: bool,
     session_clock_config: Option<crate::session_clock::SessionClockConfig>,
 }
 
@@ -874,6 +875,7 @@ impl Synthesizer {
             next_update_id: 0,
             wav_cache: WavCache::new(PathBuf::new()),
             drawing_cache: drawing_cache::DrawingCache::default(),
+            link_enabled: false,
             session_clock_config: None,
         })
     }
@@ -1055,16 +1057,13 @@ impl Synthesizer {
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
 
-        // Under Ableton Link, a buffer switch (reset_clock) must land on a Link bar
-        // boundary so the incoming song aligns to the shared timeline. Force the
-        // quantized NextBar trigger regardless of what the caller requested; the
-        // apply then resets ROOT_CLOCK's bar (loop) index to zero (see
-        // `apply_patch_update`). Without Link the caller's trigger stands.
+        // Under Ableton Link or the multiplayer session clock, a buffer switch
+        // (`reset_clock`) without an explicit `at_bar` quantizes to the next bar
+        // boundary so the incoming song aligns to the shared timeline.
         let at_bar = at_bar.filter(|b| b.is_finite());
         let trigger = if reset_clock
             && at_bar.is_none()
-            && (self.state.transport_meter.read_link_enabled()
-                || self.state.transport_meter.read_session_clock_active())
+            && (self.link_enabled || self.session_clock_config.is_some())
         {
             QueuedTrigger::NextBar
         } else {
@@ -1332,12 +1331,10 @@ impl Synthesizer {
     }
 
     #[napi]
-    pub fn enable_link(&self, enabled: bool) -> Result<()> {
+    pub fn enable_link(&mut self, enabled: bool) -> Result<()> {
         if enabled {
             // Ableton Link is disabled while a multiplayer session clock is active.
-            if self.session_clock_config.is_some()
-                || self.state.transport_meter.read_session_clock_active()
-            {
+            if self.session_clock_config.is_some() {
                 return Ok(());
             }
             // Start at the last known tempo so toggling Link doesn't reset
@@ -1349,11 +1346,8 @@ impl Synthesizer {
     }
 
     /// Join Link at `bpm`, the tempo a session with no other peers starts at.
-    fn enable_link_at(&self, bpm: f64) -> Result<()> {
-        // Constructing an `AblLink` opens a socket and spawns its networking
-        // thread, and a second one would tear down the live session, so an
-        // enabled Link is left alone.
-        if self.state.transport_meter.read_link_enabled() {
+    fn enable_link_at(&mut self, bpm: f64) -> Result<()> {
+        if self.session_clock_config.is_some() || self.link_enabled {
             return Ok(());
         }
         // Construct + enable on the main thread. Per Ableton's documentation
@@ -1369,17 +1363,13 @@ impl Synthesizer {
         })))
     }
 
-    fn set_link(&self, resources: Option<Box<crate::link::LinkResources>>) -> Result<()> {
+    fn set_link(&mut self, resources: Option<Box<crate::link::LinkResources>>) -> Result<()> {
         let enabled = resources.is_some();
-        if self.state.transport_meter.read_link_enabled() == enabled {
+        if self.link_enabled == enabled {
             return Ok(());
         }
         self.state.send_command(GraphCommand::SetLink(resources))?;
-
-        // Update the meter immediately so the UI flips state without waiting
-        // for the next audio callback. Peer count starts at 0 in both cases:
-        // on disable there are no peers; on a fresh enable the live peer count
-        // is 0 until the audio thread overwrites it from `link.num_peers()`.
+        self.link_enabled = enabled;
         self.state.transport_meter.write_link_state(enabled, 0);
         Ok(())
     }
@@ -1391,24 +1381,25 @@ impl Synthesizer {
         config: Option<crate::session_clock::SessionClockConfig>,
     ) -> Result<()> {
         let valid = config.filter(crate::session_clock::SessionClockConfig::is_valid);
-        self.session_clock_config = valid;
-        if valid.is_some() && self.state.transport_meter.read_link_enabled() {
+        if valid.is_some() && self.link_enabled {
             self.set_link(None)?;
         }
         self.state
             .send_command(GraphCommand::SetSessionClock(valid))?;
-        if valid.is_none() {
-            self.state
-                .transport_meter
-                .write_session_clock(false, 0.0, false);
+        self.session_clock_config = valid;
+        match valid {
+            Some(cfg) => {
+                self.state
+                    .transport_meter
+                    .write_session_clock(true, cfg.origin_bar, false);
+            }
+            None => {
+                self.state
+                    .transport_meter
+                    .write_session_clock(false, 0.0, false);
+            }
         }
         Ok(())
-    }
-
-    /// Arm playback to begin when the active session clock reaches `target_bar`.
-    #[napi]
-    pub fn start_at_bar(&self, target_bar: f64) -> Result<()> {
-        self.state.request_start_at_bar(target_bar)
     }
 
     // =========================================================================

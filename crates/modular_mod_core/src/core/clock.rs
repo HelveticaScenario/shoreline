@@ -43,6 +43,8 @@ fn validate_clock_params(
 struct ExternalClockSync {
     bar_phase: f64,
     bpm: f64,
+    bar_index: Option<u64>,
+    time_signature: Option<(u32, u32)>,
 }
 
 struct ClockState {
@@ -160,6 +162,8 @@ impl Clock {
         self.state.external_sync = Some(ExternalClockSync {
             bar_phase: state.bar_phase,
             bpm: state.bpm,
+            bar_index: state.bar_index,
+            time_signature: state.time_signature,
         });
     }
 
@@ -212,29 +216,27 @@ impl Clock {
         let denominator = self.params.denominator.max(1) as f64;
         self.outputs.bar_length = (numerator * 4.0 / denominator) as f32;
 
-        // External clock sync: override free-running clock with Link data.
+        // External clock sync: override free-running clock with Link or session clock data.
         if let Some(sync) = self.state.external_sync.take() {
+            let (numerator, denominator) = match sync.time_signature {
+                Some((n, d)) => (n.max(1) as f64, d.max(1) as f64),
+                None => (numerator, denominator),
+            };
+            self.outputs.bar_length = (numerator * 4.0 / denominator) as f32;
             self.state.running = true;
             self.params.tempo = sync.bpm;
             self.outputs.tempo = sync.bpm as f32;
 
             let old_phase = self.state.phase;
+            let first_sync_frame = old_phase == 0.0 && self.state.loop_index == 0;
             self.state.phase = sync.bar_phase;
-            // A genuine Link bar wrap drops the phase by nearly a full cycle
-            // (from ~1.0 back to ~0.0). Detect the wrap by the *size* of that
-            // drop rather than merely "the old phase was past the midpoint":
-            // a small backward step is not a wrap. This matters when a patch
-            // swap re-fills ROOT_CLOCK from an earlier slot — the audio
-            // callback speculatively advances the clock across the whole block,
-            // then on an immediate swap rewinds and re-syncs from slot 0, so
-            // `old_phase` (the block's last slot) sits just ahead of the
-            // incoming `bar_phase`. The old `old_phase > 0.5` test misread that
-            // tiny rewind as a bar boundary, double-counting `loop_index`.
             let bar_wrapped = old_phase - sync.bar_phase > 0.5;
-            self.state.loop_index = if bar_wrapped {
-                self.state.loop_index + 1
-            } else {
-                self.state.loop_index
+            let fire_bar_gate = bar_wrapped
+                || (sync.bar_index.is_some() && first_sync_frame && sync.bar_phase < 0.05);
+            self.state.loop_index = match sync.bar_index {
+                Some(idx) => idx,
+                None if bar_wrapped => self.state.loop_index + 1,
+                None => self.state.loop_index,
             };
 
             // Derive beat and PPQ phases from bar phase
@@ -247,7 +249,7 @@ impl Clock {
 
             // Detect bar boundary crossing
             let hold = min_gate_samples(sample_rate);
-            if bar_wrapped {
+            if fire_bar_gate {
                 self.state
                     .bar_gate
                     .set_state(TempGateState::High, TempGateState::Low, hold);
@@ -257,7 +259,6 @@ impl Clock {
             // Detect beat boundary crossing
             let old_beat = (old_phase / beat_period).floor();
             let new_beat = (sync.bar_phase / beat_period).floor();
-            let first_sync_frame = old_phase == 0.0 && self.state.loop_index == 0;
             if new_beat != old_beat || bar_wrapped || first_sync_frame {
                 self.state
                     .beat_gate
@@ -677,6 +678,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.75,
             bpm: 140.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -704,6 +706,7 @@ mod tests {
             c.sync_external_clock_impl(ExternalClockState {
                 bar_phase,
                 bpm: 120.0,
+                ..Default::default()
             });
             c.update(sr);
 
@@ -735,6 +738,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.70,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         let loop_before = c.state.loop_index;
@@ -744,6 +748,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.6993,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -767,6 +772,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.99,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         let loop_before = c.state.loop_index;
@@ -774,6 +780,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.01,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -797,11 +804,13 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.99,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.05,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(c.state.loop_index, 1, "one wrap should advance loop_index");
@@ -815,6 +824,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.10,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -831,11 +841,13 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.99,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.02,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -863,11 +875,13 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 1.0 - step,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.0,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -885,6 +899,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.0,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -904,6 +919,7 @@ mod tests {
             c.sync_external_clock_impl(ExternalClockState {
                 bar_phase: i as f64 * step,
                 bpm: 120.0,
+                ..Default::default()
             });
             c.update(sr);
             assert_eq!(
@@ -997,6 +1013,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.5,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -1059,6 +1076,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.25,
             bpm: 128.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(c.outputs.tempo, 128.0);
@@ -1067,6 +1085,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.26,
             bpm: 174.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(c.outputs.tempo, 174.0);
@@ -1082,6 +1101,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.5,
             bpm: 100.0,
+            ..Default::default()
         });
         c.update(sr);
 

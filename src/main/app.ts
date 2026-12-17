@@ -1275,16 +1275,20 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
     // compiles keeps its new value.
     const stamp = synth.beginPatchUpdate();
     try {
-        if (
-            sessionManager.isConnected() &&
-            sessionManager.getRole() === 'guest'
-        ) {
-            await sessionManager.ensureAssetsForSource(source);
-        }
         const result = await patchRuns.run(
             isQueued(trigger),
-            (signal) =>
-                lspSupervisor.compileForRuntime({ source, uri }, signal),
+            async (signal) => {
+                if (
+                    sessionManager.isConnected() &&
+                    sessionManager.getRole() === 'guest'
+                ) {
+                    await sessionManager.ensureAssetsForSource(source);
+                    if (signal.aborted) {
+                        throw new Error('Cancelled');
+                    }
+                }
+                return lspSupervisor.compileForRuntime({ source, uri }, signal);
+            },
             (compile) => runPatch(request, stamp, compile),
         );
         return result ?? { cancelled: true, success: false };
@@ -1792,26 +1796,31 @@ const openFileWatcher = createOpenFileWatcher((absolutePath) => {
         // Deleted or unreadable: the buffer keeps its content.
         return;
     }
+    if (sessionManager.isConnected() && sessionManager.getRole() === 'host') {
+        const rel = trySessionRelativePath(absolutePath);
+        if (rel) {
+            if (content !== lastWrittenContent.get(absolutePath)) {
+                sessionManager.syncHostFileFromDisk(rel, content);
+            }
+            // During a Host session, disk changes flow exclusively through Yjs
+            // so Monaco never applies a duplicate `setValue` + CRDT edit.
+            return;
+        }
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC_CHANNELS.FS_ON_FILE_CHANGED, {
             content,
             filePath,
         });
     }
-    if (
-        sessionManager.isConnected() &&
-        sessionManager.getRole() === 'host' &&
-        content !== lastWrittenContent.get(absolutePath)
-    ) {
-        const rel = trySessionRelativePath(absolutePath);
-        if (rel) {
-            sessionManager.syncHostFileFromDisk(rel, content);
-        }
-    }
 });
 
 registerIPCHandler('FS_WATCH_OPEN_FILES', (filePaths) => {
     watchedPathSpellings.clear();
+    if (sessionManager.isConnected() && sessionManager.getRole() === 'guest') {
+        openFileWatcher.setFiles([]);
+        return;
+    }
     for (const filePath of filePaths) {
         const absolutePath = validatePathInWorkspace(filePath);
         if (absolutePath) {
@@ -1842,6 +1851,9 @@ registerIPCHandler('FS_READ_FILE', async (relativePath) => {
             const opened = await sessionManager.openFile(rel);
             return opened.content;
         }
+        if (sessionManager.getRole() === 'guest') {
+            throw new Error(`Path outside session workspace: ${relativePath}`);
+        }
     }
     const absolutePath = validatePathInWorkspace(relativePath);
     if (!absolutePath) {
@@ -1867,9 +1879,11 @@ registerIPCHandler(
             if (rel) {
                 try {
                     const existing = sessionManager.getDocContent(rel);
-                    if (existing === null || existing !== content) {
+                    if (existing === null) {
                         await sessionManager.writeFileContent(rel, content);
                     } else {
+                        // Save the authoritative merged Yjs doc on Host so an
+                        // in-flight remote peer edit is never clobbered.
                         await sessionManager.saveFile(rel);
                     }
                     return { success: true };
@@ -1882,6 +1896,12 @@ registerIPCHandler(
                         success: false,
                     };
                 }
+            }
+            if (sessionManager.getRole() === 'guest') {
+                return {
+                    error: `Path outside session workspace: ${relativePath}`,
+                    success: false,
+                };
             }
         }
         const absolutePath = validatePathInWorkspace(relativePath);
@@ -1961,6 +1981,12 @@ registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
                 };
             }
         }
+        if (sessionManager.getRole() === 'guest') {
+            return {
+                error: 'Path outside session workspace',
+                success: false,
+            };
+        }
     }
     const oldAbsolutePath = validatePathInWorkspace(oldPath);
     const newAbsolutePath = validatePathInWorkspace(newPath);
@@ -2031,6 +2057,12 @@ registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
                 };
             }
         }
+        if (sessionManager.getRole() === 'guest') {
+            return {
+                error: 'Path outside session workspace',
+                success: false,
+            };
+        }
     }
     const absolutePath = validatePathInWorkspace(filePath);
     if (!absolutePath) {
@@ -2067,6 +2099,12 @@ registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
                     success: false,
                 };
             }
+        }
+        if (sessionManager.getRole() === 'guest') {
+            return {
+                error: 'Path outside session workspace',
+                success: false,
+            };
         }
     }
     const sourceAbsolutePath = validatePathInWorkspace(sourcePath);
@@ -2111,6 +2149,12 @@ registerIPCHandler('FS_CREATE_FOLDER', async (relativePath) => {
                     success: false,
                 };
             }
+        }
+        if (sessionManager.getRole() === 'guest') {
+            return {
+                error: 'Path outside session workspace',
+                success: false,
+            };
         }
     }
     const absolutePath = validatePathInWorkspace(relativePath);
@@ -2923,6 +2967,12 @@ registerIPCHandler('MENU_SET_ACCELERATORS', (accelerators) => {
 // The scheme that serves workspace media must be declared before the app is ready.
 registerMediaScheme();
 
+function sendToMainWindow(channel: string, ...args: unknown[]): void {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, ...args);
+    }
+}
+
 const sessionManager = new SessionManager({
     cacheRoot: path.join(app.getPath('userData'), 'session-cache'),
     getCodeStyle: () =>
@@ -2941,58 +2991,39 @@ const sessionManager = new SessionManager({
             console.warn('Failed to update session clock:', err);
         }
     },
+    onCursor: (event) => {
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_CURSOR, event);
+    },
     onFileSaved: (filePath, content) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(IPC_CHANNELS.SESSION_ON_FILE_SAVED, {
-                content,
-                filePath,
-            });
-        }
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_FILE_SAVED, {
+            content,
+            filePath,
+        });
     },
     onPathDeleted: (event) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(
-                IPC_CHANNELS.SESSION_ON_PATH_DELETED,
-                event,
-            );
-        }
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_DELETED, event);
     },
     onPathRenamed: (event) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(
-                IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
-                event,
-            );
-        }
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_RENAMED, event);
     },
     onPlaybackCommand: (command) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(
-                IPC_CHANNELS.SESSION_ON_PLAYBACK,
-                command,
-            );
-        }
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_PLAYBACK, command);
     },
     onStateChange: (snapshot) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(
-                IPC_CHANNELS.SESSION_ON_STATE,
-                snapshot,
-            );
+        if (snapshot.status === 'connecting') {
+            try {
+                synth.enableLink(false);
+            } catch {
+                // Ignore if audio engine isn't initialized yet.
+            }
         }
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_STATE, snapshot);
     },
     onWorkspaceTreeChanged: () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(IPC_CHANNELS.FS_TREE_ON_CHANGE);
-        }
+        sendToMainWindow(IPC_CHANNELS.FS_TREE_ON_CHANGE);
     },
     onYjsUpdate: (event) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(
-                IPC_CHANNELS.SESSION_ON_YJS_UPDATE,
-                event,
-            );
-        }
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
     readFileForEditor: async (absPath) => readEditorContent(absPath),
     trashPath: async (absPath) => {
@@ -3018,6 +3049,9 @@ registerIPCHandler('SESSION_GET_STATE', () => sessionManager.getSnapshot());
 registerIPCHandler('SESSION_OPEN_FILE', (relativePath) =>
     sessionManager.openFile(relativePath),
 );
+registerIPCHandler('SESSION_CLOSE_FILE', (relativePath) => {
+    sessionManager.closeFile(relativePath);
+});
 registerIPCHandler('SESSION_GET_DOC_STATE', (relativePath) =>
     sessionManager.getDocState(relativePath),
 );
@@ -3113,9 +3147,22 @@ app.on('ready', () => {
     }
 });
 
+let sessionQuitFlushed = false;
+app.on('before-quit', (event) => {
+    if (!sessionQuitFlushed && sessionManager.isActive()) {
+        sessionQuitFlushed = true;
+        event.preventDefault();
+        void Promise.race([
+            sessionManager.leaveSession(),
+            new Promise<void>((resolve) => setTimeout(resolve, 150)),
+        ]).finally(() => {
+            app.quit();
+        });
+    }
+});
+
 app.on('will-quit', () => {
     sessionManager.cleanupSyncOnQuit();
-    void sessionManager.leaveSession();
     lspSupervisor.shutdown();
     globalShortcut.unregisterAll();
     openFileWatcher.close();

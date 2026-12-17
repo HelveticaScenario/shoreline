@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ButtonView } from '../../app/controlBinding';
 import {
     controlTooltip,
@@ -25,6 +25,14 @@ export function ButtonControl({
         base: boolean;
         value: boolean;
     } | null>(null);
+    useEffect(() => {
+        if (!optimistic) {
+            return;
+        }
+        // Expire optimistic toggle if a session commit was rejected or no-op'd.
+        const timer = setTimeout(() => setOptimistic(null), 1500);
+        return () => clearTimeout(timer);
+    }, [optimistic]);
     const toggleValue =
         optimistic && optimistic.base === button.value
             ? optimistic.value

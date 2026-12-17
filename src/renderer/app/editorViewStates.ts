@@ -87,11 +87,12 @@ export function createEditorViewStates(): EditorViewStates {
                 restorePending = true;
             } else {
                 const state = states.get(fromId);
-                if (state) {
-                    states.set(toId, state);
-                } else {
-                    states.delete(toId);
+                if (!state) {
+                    // Duplicate rename echo after an earlier move already carried
+                    // `fromId` to `toId` — leave `toId`'s view state intact.
+                    return;
                 }
+                states.set(toId, state);
                 if (toId === shownId) {
                     restorePending = true;
                 }

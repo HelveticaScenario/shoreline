@@ -66,7 +66,11 @@ function copyExternalNodeDeps(
     arch: string,
 ): void {
     const nodeModulesRoot = path.join(__dirname, 'node_modules');
-    const targetPrebuildDir = `${platform}-${arch}`;
+    const targetPrebuildDirs = new Set(
+        platform === 'darwin' && arch === 'universal'
+            ? ['darwin-arm64', 'darwin-x64']
+            : [`${platform}-${arch}`],
+    );
     const seen = new Set<string>();
     const queue = [...roots];
 
@@ -85,7 +89,7 @@ function copyExternalNodeDeps(
                     if (parts.length === prebuildIdx + 1) {
                         return true;
                     }
-                    if (parts[prebuildIdx + 1] !== targetPrebuildDir) {
+                    if (!targetPrebuildDirs.has(parts[prebuildIdx + 1])) {
                         return false;
                     }
                     if (
@@ -211,7 +215,7 @@ const config: ForgeConfig = {
         extraResource: ['assets/builtin'],
         extendInfo: {
             NSLocalNetworkUsageDescription:
-                'Shoreline uses the local network to sync tempo with other music apps via Ableton Link.',
+                'Shoreline uses the local network to sync tempo via Ableton Link and connect peers in multiplayer live sessions.',
             NSBonjourServices: ['_SessionStatus._tcp'],
             NSCameraUsageDescription:
                 'Shoreline shows the camera in video patches that use $v.camera.',
@@ -269,7 +273,12 @@ const config: ForgeConfig = {
             arch,
         ) => {
             copyTypeScript(buildPath, platform, arch);
-            copyExternalNodeDeps(buildPath, ['hyperswarm'], platform, arch);
+            copyExternalNodeDeps(
+                buildPath,
+                ['hyperswarm', 'protomux', 'compact-encoding'],
+                platform,
+                arch,
+            );
 
             const sourceDir = path.join(__dirname, 'crates', 'modular');
             const targetDir = path.join(

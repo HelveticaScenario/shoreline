@@ -141,19 +141,15 @@ export function handleMediaProtocol(
         let resolved = resolveMediaFile(root, request.url);
         let file = servableFile(resolved);
         if (file === null && ensureFile && root) {
-            try {
-                const parsed = new URL(request.url);
-                const rel = decodeURIComponent(parsed.pathname).replace(
-                    /^\/+/,
-                    '',
-                );
-                if (rel) {
+            const rel = parseMediaUrl(request.url);
+            if (rel) {
+                try {
                     await ensureFile(rel);
                     resolved = resolveMediaFile(root, request.url);
                     file = servableFile(resolved);
+                } catch {
+                    // Fall through to 404.
                 }
-            } catch {
-                // Fall through to 404.
             }
         }
         if (file === null) return new Response('Not found', { status: 404 });

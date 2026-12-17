@@ -1,15 +1,14 @@
 import {
-    findModuleCallIndex,
-    findScopeCallIndex,
-} from '../../shared/sessionAst';
+    fromSessionRelativePath,
+    toSessionRelativePath,
+} from '../../shared/sessionPaths';
 import type {
     ControlCommitResult,
+    RemoteCursorState,
     SemanticControlIntent,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
 import { unformatPath } from '../components/monaco/monacoHelpers';
-
-export { findModuleCallIndex, findScopeCallIndex };
 
 const DISCONNECTED_SNAPSHOT: SessionSnapshot = {
     clockOffsetMs: 0,
@@ -56,12 +55,34 @@ export function getSessionBridgeState(): BridgeState {
 export function setSessionSnapshot(snapshot: SessionSnapshot): void {
     const diverged = snapshot.status === 'connected' ? state.diverged : false;
     state = { diverged, snapshot };
+    if (snapshot.status !== 'connected') {
+        clearSessionCursors();
+    } else {
+        // Prune cursors for peers that left the session.
+        const liveIds = new Set(snapshot.peers.map((p) => p.id));
+        let changed = false;
+        for (const id of cursors.keys()) {
+            if (!liveIds.has(id)) {
+                cursors.delete(id);
+                changed = true;
+            }
+        }
+        if (changed) {
+            notifyCursors();
+        }
+    }
     notify();
 }
 
 export function isInMultiplayerSession(): boolean {
     return (
         state.snapshot.status === 'connected' && state.snapshot.role !== null
+    );
+}
+
+export function isGuestSession(): boolean {
+    return (
+        state.snapshot.status === 'connected' && state.snapshot.role === 'guest'
     );
 }
 
@@ -81,53 +102,61 @@ export function clearLocalControlsDiverged(): void {
     notify();
 }
 
-const UNTITLED_RE = /^\/?untitled(?:-\d+|:)/i;
+// ---------------------------------------------------------------------------
+// Dedicated high-frequency cursor store (decoupled from SessionSnapshot so
+// peer cursor movements never trigger React re-renders of `<App />`).
+// ---------------------------------------------------------------------------
 
-function normalizeSlashesAndDrive(p: string): string {
-    const slashed = p.replace(/\\/g, '/');
-    // Normalize Windows drive letter casing (e.g. `c:/...` and `C:/...`).
-    return /^\/?[a-zA-Z]:\//.test(slashed)
-        ? slashed.replace(
-              /^\/?([a-zA-Z]):\//,
-              (_, d: string) => `${d.toUpperCase()}:/`,
-          )
-        : slashed;
+const cursors = new Map<string, RemoteCursorState>();
+const cursorListeners = new Set<() => void>();
+
+function notifyCursors(): void {
+    for (const listener of cursorListeners) {
+        listener();
+    }
 }
 
-/**
- * Convert a buffer's absolute path (or workspace-relative path) into a POSIX
- * workspace-relative path for session RPCs. Returns null for untitled buffers
- * or paths outside the active session workspace.
- */
+export function subscribeSessionCursors(listener: () => void): () => void {
+    cursorListeners.add(listener);
+    return () => {
+        cursorListeners.delete(listener);
+    };
+}
+
+export function getSessionCursors(): ReadonlyMap<string, RemoteCursorState> {
+    return cursors;
+}
+
+export function updateSessionPeerCursor(
+    peerId: string,
+    cursor: RemoteCursorState | null,
+): void {
+    if (cursor) {
+        cursors.set(peerId, cursor);
+    } else {
+        cursors.delete(peerId);
+    }
+    notifyCursors();
+}
+
+export function clearSessionCursors(): void {
+    if (cursors.size === 0) {
+        return;
+    }
+    cursors.clear();
+    notifyCursors();
+}
+
+// ---------------------------------------------------------------------------
+// Path helpers (backed by `src/shared/sessionPaths.ts`)
+// ---------------------------------------------------------------------------
+
 export function toSessionBufferPath(
     filePath: string | null | undefined,
 ): string | null {
-    if (!filePath) {
-        return null;
-    }
-    const normalized = normalizeSlashesAndDrive(filePath);
-    if (UNTITLED_RE.test(normalized)) {
-        return null;
-    }
-    const rootRaw = state.snapshot.workspaceRoot;
-    if (rootRaw) {
-        const root = normalizeSlashesAndDrive(rootRaw).replace(/\/+$/, '');
-        if (normalized.startsWith(root + '/')) {
-            const rel = normalized.slice(root.length + 1);
-            return rel && !UNTITLED_RE.test(rel) ? rel : null;
-        }
-    }
-    if (!normalized.startsWith('/') && !/^[A-Z]:\//.test(normalized)) {
-        return normalized;
-    }
-    return null;
+    return toSessionRelativePath(state.snapshot.workspaceRoot, filePath);
 }
 
-/**
- * Convert a Monaco model URI (which carries the synthetic `.mts` suffix added
- * by `formatPath`) into a session workspace-relative path, or `null` for
- * untitled / out-of-workspace models.
- */
 export function modelUriToSessionBufferPath(
     uri: { fsPath?: string; path?: string } | null | undefined,
 ): string | null {
@@ -138,29 +167,41 @@ export function modelUriToSessionBufferPath(
     return toSessionBufferPath(unformatPath(raw));
 }
 
-/**
- * Returns the workspace-relative path iff we are connected to a multiplayer
- * session AND `filePath` belongs to the session workspace; `null` otherwise.
- */
 export function activeSessionBufferPath(
     filePath: string | null | undefined,
 ): string | null {
     return isInMultiplayerSession() ? toSessionBufferPath(filePath) : null;
 }
 
-/**
- * Convert a session workspace-relative path into an absolute buffer path
- * matching `toAbsoluteWorkspacePath` separator conventions (`/`).
- */
 export function fromSessionBufferPath(relativePath: string): string | null {
-    const root = state.snapshot.workspaceRoot;
-    if (!root) {
-        return null;
-    }
-    const cleanRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
-    const cleanRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
-    return `${cleanRoot}/${cleanRel}`;
+    return fromSessionRelativePath(state.snapshot.workspaceRoot, relativePath);
 }
+
+// ---------------------------------------------------------------------------
+// Yjs RelativePosition encoder hook (registered by yjsModelBinding)
+// ---------------------------------------------------------------------------
+
+type RelPosEncoder = (
+    bufferPath: string,
+    offset: number,
+) => number[] | undefined;
+
+let relPosEncoder: RelPosEncoder | null = null;
+
+export function setSessionRelPosEncoder(encoder: RelPosEncoder | null): void {
+    relPosEncoder = encoder;
+}
+
+export function encodeSessionRelPos(
+    bufferPath: string,
+    offset: number,
+): number[] | undefined {
+    return relPosEncoder ? relPosEncoder(bufferPath, offset) : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Semantic control commit transport + test hook
+// ---------------------------------------------------------------------------
 
 type ControlCommitHandler = (
     intent: SemanticControlIntent,

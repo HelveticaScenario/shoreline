@@ -70,10 +70,14 @@ describe('sessionBridge path normalization', () => {
             modelUriToSessionBufferPath({ fsPath: slUriPath, path: slUriPath }),
         ).toBe('sub/main.sl');
 
-        // Untitled buffers never map to a session workspace path.
+        // Untitled buffers never map to a session workspace path, while a real
+        // workspace file named `untitled-1.sl` DOES map cleanly.
         expect(toSessionBufferPath('untitled-1')).toBeNull();
         expect(toSessionBufferPath('/untitled-2')).toBeNull();
         expect(toSessionBufferPath('untitled:1')).toBeNull();
+        expect(toSessionBufferPath('/tmp/session-ws/untitled-1.sl')).toBe(
+            'untitled-1.sl',
+        );
         expect(
             modelUriToSessionBufferPath({
                 fsPath: '/untitled-1.mts',
@@ -101,8 +105,9 @@ describe('sessionBridge path normalization', () => {
                 path: '/c:/Users/alice/ws/songs/a.sl.mts',
             }),
         ).toBe('songs/a.sl');
+        // Matches `toAbsoluteWorkspacePath(workspaceRoot, 'songs/a.sl')` exactly on Windows.
         expect(fromSessionBufferPath('songs/a.sl')).toBe(
-            'C:/Users/alice/ws/songs/a.sl',
+            'C:\\Users\\alice\\ws/songs/a.sl',
         );
     });
 });
@@ -269,10 +274,11 @@ describe('deferred multiplayer live controls', () => {
         expect(pushEditOperations).not.toHaveBeenCalled();
         expect(getSessionBridgeState().diverged).toBe(false);
         expect(commitControlMock).toHaveBeenCalledWith({
+            anchorOffset: scopeOffset,
+            anchorRelPos: undefined,
             bufferPath: 'main.sl',
             kind: 'scope',
             patch: { height: 160 },
-            scopeIndex: 0,
         });
     });
 });

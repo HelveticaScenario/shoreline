@@ -2,22 +2,23 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import {
     cleanupStaleSessionMirrors,
     GuestAssetCache,
     HostAssetStore,
+    type StreamBlobToWriter,
 } from '../assetStore';
 import { barAtHostMs, ClockSyncFilter, toLocalClockConfig } from '../clockSync';
 import {
-    encodeAssetChunkFrame,
-    encodeJsonFrame,
-    encodeYjsFrame,
-    FrameDecoder,
-    TAG_ASSET_CHUNK,
-    TAG_JSON,
-    TAG_YJS,
-} from '../framing';
+    attachSessionChannels,
+    ControlMessageSchema,
+    type AssetChunkMessage,
+    type ControlMessage,
+    type YjsWireMessage,
+} from '../protocol';
 import {
     generateRoomCode,
     normalizeRoomCode,
@@ -25,54 +26,107 @@ import {
 } from '../roomCode';
 import { WorkspaceDocStore } from '../workspaceDoc';
 
-describe('framing', () => {
-    it('decodes JSON, Yjs, and asset chunk frames across byte-by-byte chunk boundaries', () => {
-        const f1 = encodeJsonFrame({ hello: 'world', n: 42 });
-        const f2 = encodeYjsFrame('main.sl', new Uint8Array([1, 2, 3, 4, 5]));
-        const f3 = encodeAssetChunkFrame('req-1', 1024, new Uint8Array([9, 8]));
-        const combined = Buffer.concat([f1, f2, f3]);
+/** Create a message-framed in-memory Duplex pair mimicking `@hyperswarm/secret-stream`. */
+function createFramedPair(): [Duplex, Duplex] {
+    let b!: Duplex;
+    const a = new Duplex({
+        objectMode: true,
+        read() {},
+        write(chunk, _enc, cb) {
+            b.push(chunk);
+            cb();
+        },
+    });
+    b = new Duplex({
+        objectMode: true,
+        read() {},
+        write(chunk, _enc, cb) {
+            a.push(chunk);
+            cb();
+        },
+    });
+    return [a, b];
+}
 
-        const decoder = new FrameDecoder();
-        const frames = [];
-        for (let i = 0; i < combined.length; i++) {
-            frames.push(...decoder.push(combined.subarray(i, i + 1)));
-        }
+describe('protomux protocol & zod schemas', () => {
+    it('multiplexes control, binary Yjs, and binary asset chunks over one stream', async () => {
+        const [a, b] = createFramedPair();
+        const recvControl: ControlMessage[] = [];
+        const recvYjs: YjsWireMessage[] = [];
+        const recvAssets: AssetChunkMessage[] = [];
 
-        expect(frames).toHaveLength(3);
-        expect(frames[0]).toEqual({
-            json: { hello: 'world', n: 42 },
-            tag: TAG_JSON,
+        const chA = attachSessionChannels(a, {
+            onControl: () => {},
+            onYjs: () => {},
         });
-        expect(frames[1]).toEqual({
+        attachSessionChannels(b, {
+            onAssetChunk: (m) => recvAssets.push(m),
+            onControl: (m) => recvControl.push(m),
+            onYjs: (m) => recvYjs.push(m),
+        });
+
+        chA.sendControl({ name: 'Alice', t0: 1234, type: 'hello' });
+        chA.sendYjs({
             filePath: 'main.sl',
-            tag: TAG_YJS,
-            update: new Uint8Array([1, 2, 3, 4, 5]),
+            payload: new Uint8Array([1, 2, 3, 4, 5]),
         });
-        expect(frames[2]).toEqual({
+        chA.sendAssetChunk({
             data: new Uint8Array([9, 8]),
             offset: 1024,
             reqId: 'req-1',
-            tag: TAG_ASSET_CHUNK,
         });
+
+        await new Promise((r) => setTimeout(r, 20));
+
+        expect(recvControl).toEqual([
+            { name: 'Alice', t0: 1234, type: 'hello' },
+        ]);
+        expect(recvYjs).toEqual([
+            { filePath: 'main.sl', payload: new Uint8Array([1, 2, 3, 4, 5]) },
+        ]);
+        expect(recvAssets).toEqual([
+            { data: new Uint8Array([9, 8]), offset: 1024, reqId: 'req-1' },
+        ]);
+        a.destroy();
+        b.destroy();
     });
 
-    it('rejects oversized paths, negative chunk offsets, and zero-length frames', () => {
-        expect(() =>
-            encodeYjsFrame('a'.repeat(70_000), new Uint8Array([1])),
-        ).toThrow();
-        expect(() =>
-            encodeAssetChunkFrame('r1', -1, new Uint8Array([1])),
-        ).toThrow();
+    it('rejects out-of-range clock tempo, invalid cursors, and unknown control message types', () => {
+        expect(
+            ControlMessageSchema.safeParse({
+                command: {
+                    clock: {
+                        denominator: 4,
+                        numerator: 4,
+                        originBar: 0,
+                        originHostMs: 1000,
+                        playing: false,
+                        tempo: 5000,
+                    },
+                    kind: 'stop',
+                    senderId: 'h',
+                    seq: 1,
+                },
+                type: 'playback',
+            }).success,
+        ).toBe(false);
 
-        const decoder = new FrameDecoder();
-        const badLen = Buffer.alloc(4);
-        badLen.writeUInt32BE(0, 0);
-        expect(() => decoder.push(badLen)).toThrow();
+        expect(
+            ControlMessageSchema.safeParse({
+                cursor: { column: 0, filePath: 'a.sl', lineNumber: 1 },
+                peerId: 'p1',
+                type: 'cursor',
+            }).success,
+        ).toBe(false);
+
+        expect(
+            ControlMessageSchema.safeParse({ type: 'unknown' }).success,
+        ).toBe(false);
     });
 });
 
 describe('clockSync', () => {
-    it('filters high-RTT outliers, rejects negative RTT, and resets on >2s wall-clock jumps', () => {
+    it('filters high-RTT outliers, rejects backward wall steps and drift, and ignores congestion stalls', () => {
         const filter = new ClockSyncFilter();
         // True offset is +100ms (host ahead of guest by 100ms).
         filter.recordSample(1000, 1110, 1020, 20);
@@ -81,11 +135,19 @@ describe('clockSync', () => {
         filter.recordSample(3000, 3500, 3600, 600);
         expect(Math.round(filter.offsetMs)).toBe(100);
 
-        // Negative RTT is rejected without corrupting offset.
-        filter.recordSample(4000, 9999, 3900, -5);
+        // Backward wall-clock step is rejected even if monotonic RTT is positive.
+        filter.recordSample(4000, 9999, 3900, 20);
         expect(Math.round(filter.offsetMs)).toBe(100);
 
-        // Abrupt >2s clock step resets stale window immediately.
+        // Wall-vs-monotonic drift (>50ms) is rejected.
+        filter.recordSample(5000, 5200, 5200, 20);
+        expect(Math.round(filter.offsetMs)).toBe(100);
+
+        // Congestion stall (>2s offset skew at high RTT >=500ms) does NOT wipe clean samples.
+        filter.recordSample(6000, 10_000, 6800, 800);
+        expect(Math.round(filter.offsetMs)).toBe(100);
+
+        // Clean low-RTT >2s clock step resets stale window immediately.
         filter.recordSample(10_000, 15_010, 10_020, 20);
         expect(Math.round(filter.offsetMs)).toBe(5000);
 
@@ -132,7 +194,7 @@ describe('roomCode', () => {
 });
 
 describe('WorkspaceDocStore', () => {
-    it('normalizes CRLF, renames/deletes folder prefixes, and syncs from disk', () => {
+    it('normalizes CRLF, renames in place preserving clientID, supports y-protocols/sync and RelativePosition', () => {
         let netUpdates = 0;
         const store = new WorkspaceDocStore({
             onNetworkUpdate: () => {
@@ -140,7 +202,8 @@ describe('WorkspaceDocStore', () => {
             },
             onRendererUpdate: () => {},
         });
-        store.ensureDoc('sub/a.sl', 'line1\r\nline2\r\n');
+        const aDoc = store.ensureDoc('sub/a.sl', 'line1\r\nline2\r\n');
+        const originalClientId = aDoc.doc.clientID;
         store.ensureDoc('sub/nested/b.sl', 'hello');
         store.ensureDoc('other.sl', 'keep');
 
@@ -153,11 +216,37 @@ describe('WorkspaceDocStore', () => {
         store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n');
         expect(netUpdates).toBe(1);
 
+        // In-place rename preserves Y.Doc clientID and handles folder prefixes.
         store.rename('sub', 'renamed');
         expect(store.has('sub/a.sl')).toBe(false);
         expect(store.getContent('renamed/a.sl')).toBe('line1\nline2-updated\n');
+        expect(store.ensureDoc('renamed/a.sl').doc.clientID).toBe(
+            originalClientId,
+        );
         expect(store.getContent('renamed/nested/b.sl')).toBe('hello');
         expect(store.getContent('other.sl')).toBe('keep');
+
+        // RelativePosition resolves accurately on renamed doc.
+        const rel = Array.from(
+            Y.encodeRelativePosition(
+                Y.createRelativePositionFromTypeIndex(aDoc.text, 6),
+            ),
+        );
+        expect(store.resolveRelativePosition('renamed/a.sl', rel)).toBe(6);
+
+        // y-protocols/sync SyncStep1 -> SyncStep2 reconciles a second store cleanly.
+        const peerStore = new WorkspaceDocStore({
+            onNetworkUpdate: () => {},
+            onRendererUpdate: () => {},
+        });
+        peerStore.ensureDoc('renamed/a.sl');
+        const step1 = peerStore.encodeSyncStep1('renamed/a.sl')!;
+        const step2 = store.handleSyncMessage('renamed/a.sl', step1)?.reply;
+        expect(step2).not.toBeNull();
+        peerStore.handleSyncMessage('renamed/a.sl', step2!);
+        expect(peerStore.getContent('renamed/a.sl')).toBe(
+            'line1\nline2-updated\n',
+        );
 
         store.delete('renamed');
         expect(store.has('renamed/a.sl')).toBe(false);
@@ -175,7 +264,7 @@ describe('HostAssetStore & GuestAssetCache', () => {
         }
     });
 
-    it('indexes assets, verifies SHA-256 blobs, rejects traversal, and cleans stale mirrors', async () => {
+    it('indexes assets, streams verified SHA-256 blobs to disk, skips comments, and prunes stale mirrors', async () => {
         const tmp = await fsp.mkdtemp(
             path.join(os.tmpdir(), 'shoreline-asset-'),
         );
@@ -207,13 +296,16 @@ describe('HostAssetStore & GuestAssetCache', () => {
                 type: 'directory',
             },
         ]);
+        expect(hostStore.isReady()).toBe(true);
+        expect(await hostStore.waitReady()).toEqual(manifest);
         expect(manifest).toHaveLength(1);
         expect(manifest[0].sha256).toBe(expectedHash);
 
         const guestCache = new GuestAssetCache(cacheRoot, 'live-session');
         guestCache.updateManifest(manifest);
 
-        // Stale session mirror was swept on construction.
+        // Stale session mirror swept asynchronously on construction.
+        await cleanupStaleSessionMirrors(cacheRoot, 'live-session');
         await expect(
             fsp.stat(path.join(cacheRoot, 'sessions', 'stale-old')),
         ).rejects.toThrow();
@@ -227,30 +319,40 @@ describe('HostAssetStore & GuestAssetCache', () => {
             guestCache.writeBlob('0'.repeat(64), payload),
         ).rejects.toThrow(/hash mismatch/i);
 
-        // Concurrent ensureAsset deduplicates fetches and mirrors safely.
+        // Comments mentioning asset paths do NOT trigger downloads.
         let fetchCount = 0;
-        const fetcher = async () => {
+        const streamBlob: StreamBlobToWriter = async (writer) => {
             fetchCount++;
-            return new Uint8Array(payload);
+            await writer.writeChunk(0, new Uint8Array(payload));
         };
+        await guestCache.ensureAssetsReferencedInSource(
+            "// unused: Wavs/Kick.WAV\nout: $sine('c4')",
+            streamBlob,
+        );
+        expect(fetchCount).toBe(0);
+
+        // Concurrent ensureAsset deduplicates streaming fetches and mirrors safely.
         const [m1, m2] = await Promise.all([
-            guestCache.ensureAsset(entry!, fetcher),
-            guestCache.ensureAsset(entry!, fetcher),
+            guestCache.ensureAsset(entry!, streamBlob),
+            guestCache.ensureAsset(entry!, streamBlob),
         ]);
         expect(fetchCount).toBe(1);
         expect(m1).toBe(m2);
         expect(Buffer.compare(await fsp.readFile(m1), payload)).toBe(0);
 
+        // Updating manifest without Kick.WAV unlinks the stale mirror file.
+        guestCache.updateManifest([]);
+        await new Promise((r) => setTimeout(r, 20));
+        await expect(fsp.stat(m1)).rejects.toThrow();
+
         // Traversal paths are rejected.
         await expect(
             guestCache.ensureAsset(
                 { ...entry!, path: '../escape.wav' },
-                fetcher,
+                streamBlob,
             ),
-        ).rejects.toThrow(/Unsafe asset path/);
+        ).rejects.toThrow(/Unsafe session path/);
 
-        // Stale cleanup preserves specified session and removes others.
-        cleanupStaleSessionMirrors(cacheRoot, 'live-session');
         expect(
             (await fsp.stat(guestCache.sessionWorkspaceDir)).isDirectory(),
         ).toBe(true);

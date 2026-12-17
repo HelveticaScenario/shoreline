@@ -6,6 +6,7 @@ import {
 } from '@shoreline/lang';
 
 import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
+import type { SerializedKeyframesOp } from '../../shared/sessionTypes';
 import type { LiteralWrite } from '../app/editGesture';
 import { PanelWriter } from '../inlinePanel/codeWriter';
 import { isStraight } from './keyframesCurve';
@@ -104,6 +105,9 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
             writes,
         ),
     moduleType: KEYFRAMES_MODULE_TYPE,
+    clearPending(panel) {
+        panel.curved.clear();
+    },
     pendingWrites: (panel) =>
         [...panel.pendingCode].flatMap(([index, code]) => {
             if (code.curve) {
@@ -111,12 +115,11 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
             }
             return keyframeWrites(index, code);
         }),
-    toSessionCommit(panel, writes, bufferPath, callIndex) {
+    toSessionCommit(panel, writes, anchor) {
         if (writes.length === 0) {
             return null;
         }
-        const ops: import('../../shared/sessionTypes').SerializedKeyframesOp[] =
-            [];
+        const ops: SerializedKeyframesOp[] = [];
         const seenCurveIndices = new Set<number>();
         for (const w of writes) {
             if (w.op.kind === 'curve') {
@@ -143,8 +146,9 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
             }
         }
         return {
-            bufferPath,
-            callIndex,
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
             expectedCount: panel.params.keyframes.length,
             kind: 'keyframes',
             ops,

@@ -89,6 +89,16 @@ impl PatchEditState {
         current.is_some()
     }
 
+    /// Record a newly submitted patch. The audio thread holds at most one
+    /// queued update slot, so a new queued patch supersedes any previous queued
+    /// entry instead of leaving ghost entries behind.
+    pub(crate) fn push_patch(&mut self, settled: SettledPatch) {
+        if !settled.immediate && self.patches.len() > 1 {
+            self.patches.truncate(1);
+        }
+        self.patches.push(settled);
+    }
+
     /// Mark every queued patch as cancelled, so no edit sent from now on
     /// reaches it. Call after `prune`.
     pub(crate) fn cancel_queued(&mut self) {

@@ -342,16 +342,15 @@ impl Synthesizer {
         // refcount able to clear it; the UI panel re-enables on its next open.
         modular_core::profiling::set_enabled(false);
 
-        if previous_state.transport_meter.read_link_enabled()
-            && let Err(error) = self.enable_link_at(bpm)
-        {
+        // Session clock and Ableton Link are mutually exclusive on the new engine.
+        let restore_link = self.link_enabled;
+        self.link_enabled = false;
+        if let Some(cfg) = self.session_clock_config {
+            if let Err(error) = self.set_session_clock(Some(cfg)) {
+                eprintln!("Session clock did not rejoin on the new streams: {}", error);
+            }
+        } else if restore_link && let Err(error) = self.enable_link_at(bpm) {
             eprintln!("Link did not rejoin on the new streams: {}", error);
-        }
-
-        if let Some(cfg) = self.session_clock_config
-            && let Err(error) = self.set_session_clock(Some(cfg))
-        {
-            eprintln!("Session clock did not rejoin on the new streams: {}", error);
         }
 
         let recording_path = if std::mem::take(&mut self.is_recording) {

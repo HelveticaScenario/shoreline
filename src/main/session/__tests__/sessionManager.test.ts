@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { codeStyleFromPrettier, parseShoreline } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import type {
+    SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -92,6 +93,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
 
         const makeRecorder = () => ({
+            cursors: [] as SessionCursorEvent[],
             deleted: [] as SessionPathDeletedEvent[],
             playbacks: [] as SessionPlaybackCommand[],
             renamed: [] as SessionPathRenamedEvent[],
@@ -110,6 +112,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             getHostWorkspaceRoot: () => hostWorkspace,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
+            onCursor: (c) => hostEvents.cursors.push(c),
             onFileSaved: (fp) => hostEvents.saved.push(fp),
             onPathDeleted: (e) => hostEvents.deleted.push(e),
             onPathRenamed: (e) => hostEvents.renamed.push(e),
@@ -135,6 +138,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             getHostWorkspaceRoot: () => null,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
+            onCursor: (c) => guestAEvents.cursors.push(c),
             onFileSaved: (fp) => guestAEvents.saved.push(fp),
             onPathDeleted: (e) => guestAEvents.deleted.push(e),
             onPathRenamed: (e) => guestAEvents.renamed.push(e),
@@ -148,6 +152,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             getHostWorkspaceRoot: () => null,
             listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
             onClockConfig: () => {},
+            onCursor: (c) => guestBEvents.cursors.push(c),
             onFileSaved: (fp) => guestBEvents.saved.push(fp),
             onPathDeleted: (e) => guestBEvents.deleted.push(e),
             onPathRenamed: (e) => guestBEvents.renamed.push(e),
@@ -354,5 +359,40 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(
             guestB.getSnapshot().peers.some((p) => p.name === 'Amber Owl'),
         ).toBe(true);
+
+        // 9. Cursor telemetry travels over `onCursor` without triggering `onStateChange` floods.
+        const statesBefore = guestBEvents.states.length;
+        guestA.updateLocalCursor({
+            column: 5,
+            filePath: 'main.sl',
+            lineNumber: 2,
+        });
+        await waitFor(() =>
+            guestBEvents.cursors.some(
+                (c) =>
+                    c.cursor?.filePath === 'main.sl' &&
+                    c.cursor.lineNumber === 2 &&
+                    c.cursor.column === 5,
+            ),
+        );
+        // Active file changed once; moving caret within the same file should NOT emit state!
+        const statesAfterFirst = guestBEvents.states.length;
+        guestA.updateLocalCursor({
+            column: 9,
+            filePath: 'main.sl',
+            lineNumber: 3,
+        });
+        await waitFor(() =>
+            guestBEvents.cursors.some(
+                (c) => c.cursor?.lineNumber === 3 && c.cursor.column === 9,
+            ),
+        );
+        expect(guestBEvents.states.length).toBe(statesAfterFirst);
+        expect(statesAfterFirst).toBeGreaterThanOrEqual(statesBefore);
+
+        // 10. Guest writeFileContent (Save Untitled) creates the file on Host and hydrates Guest's doc.
+        await guestA.writeFileContent('new-song.sl', "pad: $sine('c3')\n");
+        expect(guestA.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
+        expect(host.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
     }, 25_000);
 });

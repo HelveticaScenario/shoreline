@@ -14,7 +14,12 @@ export default defineConfig({
     build: {
         sourcemap: true,
         rollupOptions: {
-            external: ['@modular/core', 'hyperswarm'],
+            external: [
+                '@modular/core',
+                'hyperswarm',
+                'protomux',
+                'compact-encoding',
+            ],
         },
     },
 });

@@ -1,0 +1,247 @@
+import { describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import {
+    YjsModelBinding,
+    type BindableTextModel,
+    type LocalContentChange,
+} from '../yjsModelBinding';
+
+/** Minimal LF/CRLF-aware fake Monaco `ITextModel` for deterministic unit tests. */
+class FakeTextModel implements BindableTextModel {
+    private text: string;
+    private eol: '\n' | '\r\n';
+    private disposed = false;
+
+    constructor(initial: string, eol: '\n' | '\r\n' = '\n') {
+        this.text = initial;
+        this.eol = eol;
+    }
+
+    isDisposed(): boolean {
+        return this.disposed;
+    }
+
+    dispose(): void {
+        this.disposed = true;
+    }
+
+    getEOL(): string {
+        return this.eol;
+    }
+
+    setEOL(eol: number): void {
+        this.eol = eol === 0 ? '\n' : '\r\n';
+        this.text =
+            this.eol === '\n'
+                ? this.text.replace(/\r\n/g, '\n')
+                : this.text.replace(/\r?\n/g, '\r\n');
+    }
+
+    getValue(): string {
+        return this.text;
+    }
+
+    getFullModelRange() {
+        const end = this.getPositionAt(this.text.length);
+        return {
+            endColumn: end.column,
+            endLineNumber: end.lineNumber,
+            startColumn: 1,
+            startLineNumber: 1,
+        };
+    }
+
+    getPositionAt(offset: number): { lineNumber: number; column: number } {
+        const clamped = Math.max(0, Math.min(offset, this.text.length));
+        let lineNumber = 1;
+        let lastNl = -1;
+        for (let i = 0; i < clamped; i++) {
+            if (this.text[i] === '\n') {
+                lineNumber++;
+                lastNl = i;
+            }
+        }
+        return { column: clamped - lastNl, lineNumber };
+    }
+
+    getOffsetAt(pos: { lineNumber: number; column: number }): number {
+        let line = 1;
+        let idx = 0;
+        while (line < pos.lineNumber && idx < this.text.length) {
+            if (this.text[idx] === '\n') {
+                line++;
+            }
+            idx++;
+        }
+        return Math.min(this.text.length, idx + pos.column - 1);
+    }
+
+    applyEdits(
+        operations: Array<{
+            range: {
+                startLineNumber: number;
+                startColumn: number;
+                endLineNumber: number;
+                endColumn: number;
+            };
+            text: string | null;
+        }>,
+    ): void {
+        const indexed = operations
+            .map((op) => ({
+                end: this.getOffsetAt({
+                    column: op.range.endColumn,
+                    lineNumber: op.range.endLineNumber,
+                }),
+                start: this.getOffsetAt({
+                    column: op.range.startColumn,
+                    lineNumber: op.range.startLineNumber,
+                }),
+                text: op.text ?? '',
+            }))
+            .sort((a, b) => b.start - a.start);
+        for (const op of indexed) {
+            this.text =
+                this.text.slice(0, op.start) +
+                op.text +
+                this.text.slice(op.end);
+        }
+    }
+
+    /** Simulate a local user edit and return the Monaco content change descriptor. */
+    userEdit(
+        rangeOffset: number,
+        rangeLength: number,
+        text: string,
+    ): LocalContentChange {
+        this.text =
+            this.text.slice(0, rangeOffset) +
+            text +
+            this.text.slice(rangeOffset + rangeLength);
+        return { rangeLength, rangeOffset, text };
+    }
+}
+
+async function flushMicrotasks(): Promise<void> {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+}
+
+describe('YjsModelBinding', () => {
+    it('isolates per-user Cmd+Z undo/redo so local undo never deletes remote peer edits', async () => {
+        const hostDoc = new Y.Doc();
+        hostDoc.getText('content').insert(0, 'line1\nline2\n');
+        const initialState = Y.encodeStateAsUpdate(hostDoc);
+
+        const modelA = new FakeTextModel('line1\nline2\n');
+        const sentUpdates: Uint8Array[] = [];
+
+        const binding = new YjsModelBinding({
+            closeFile: vi.fn(),
+            eolLf: 0,
+            getDocState: async () => initialState,
+            getModel: (rel) => (rel === 'main.sl' ? modelA : null),
+            isActiveModel: (m) => m === modelA,
+            isConnected: () => true,
+            onModelSynced: vi.fn(),
+            onRemoteContent: vi.fn(),
+            openFile: async () => ({
+                content: 'line1\nline2\n',
+                savedContent: 'line1\nline2\n',
+                state: initialState,
+            }),
+            sendUpdate: (_rel, u) => {
+                sentUpdates.push(u);
+                Y.applyUpdate(hostDoc, u);
+            },
+        });
+
+        binding.attachModel('main.sl', modelA);
+        await flushMicrotasks();
+
+        // Local user A inserts "LOCAL " at start of line 1.
+        const changeA = modelA.userEdit(0, 0, 'LOCAL ');
+        binding.applyLocalChanges('main.sl', [changeA]);
+        expect(modelA.getValue()).toBe('LOCAL line1\nline2\n');
+
+        // Remote peer B concurrently appends " REMOTE" at end of line 2.
+        const peerB = new Y.Doc();
+        Y.applyUpdate(peerB, Y.encodeStateAsUpdate(hostDoc));
+        const peerText = peerB.getText('content');
+        let remoteUpdate!: Uint8Array;
+        peerB.on('update', (u) => {
+            remoteUpdate = u;
+        });
+        peerText.insert(peerText.length - 1, ' REMOTE');
+        binding.applyRemoteUpdate('main.sl', remoteUpdate);
+
+        expect(modelA.getValue()).toBe('LOCAL line1\nline2 REMOTE\n');
+
+        // Local user A presses Cmd+Z -> ONLY "LOCAL " is undone; " REMOTE" survives!
+        expect(binding.undo('main.sl')).toBe(true);
+        expect(modelA.getValue()).toBe('line1\nline2 REMOTE\n');
+
+        // Redo restores "LOCAL " while keeping " REMOTE" intact.
+        expect(binding.redo('main.sl')).toBe(true);
+        expect(modelA.getValue()).toBe('LOCAL line1\nline2 REMOTE\n');
+    });
+
+    it('normalizes CRLF models to LF, tracks RelativePositions, hydrates background tabs, and prunes closed docs', async () => {
+        const hostDoc = new Y.Doc();
+        hostDoc.getText('content').insert(0, 'aaa\nbbb\n');
+        const initialState = Y.encodeStateAsUpdate(hostDoc);
+
+        const bgModel = new FakeTextModel('aaa\r\nbbb\r\n', '\r\n');
+        let mounted = false;
+        const closeFile = vi.fn();
+        const onRemoteContent = vi.fn();
+
+        const binding = new YjsModelBinding({
+            closeFile,
+            eolLf: 0,
+            getDocState: async () => initialState,
+            getModel: (rel) => (rel === 'bg.sl' && mounted ? bgModel : null),
+            isActiveModel: () => false,
+            isConnected: () => true,
+            onModelSynced: vi.fn(),
+            onRemoteContent,
+            openFile: async () => ({
+                content: 'aaa\nbbb\n',
+                savedContent: 'aaa\nbbb\n',
+                state: initialState,
+            }),
+            sendUpdate: vi.fn(),
+        });
+
+        // Background tab hydrates even when Monaco model is not yet mounted.
+        binding.syncOpenFiles(new Set(['bg.sl']));
+        await flushMicrotasks();
+        expect(onRemoteContent).toHaveBeenCalledWith('bg.sl', 'aaa\nbbb\n');
+
+        // Encode RelativePosition pointing at "bbb" (offset 4).
+        const relBytes = binding.encodeRelPos('bg.sl', 4);
+        expect(relBytes).toBeDefined();
+
+        // Mount CRLF model and apply a remote insertion of "prefix\n" at offset 0.
+        mounted = true;
+        let remoteUpdate!: Uint8Array;
+        hostDoc.on('update', (u) => {
+            remoteUpdate = u;
+        });
+        hostDoc.getText('content').insert(0, 'prefix\n');
+        binding.applyRemoteUpdate('bg.sl', remoteUpdate);
+
+        expect(bgModel.getEOL()).toBe('\n');
+        expect(bgModel.getValue()).toBe('prefix\naaa\nbbb\n');
+        // RelativePosition shifted forward by "prefix\n".length (7) -> offset 11!
+        expect(binding.resolveRelPos('bg.sl', relBytes)).toBe(11);
+
+        // Closing the tab disposes the doc, notifies Main, and ignores stray updates.
+        binding.syncOpenFiles(new Set());
+        expect(closeFile).toHaveBeenCalledWith('bg.sl');
+        expect(binding.hasDoc('bg.sl')).toBe(false);
+        binding.applyRemoteUpdate('bg.sl', remoteUpdate);
+        expect(binding.hasDoc('bg.sl')).toBe(false);
+    });
+});

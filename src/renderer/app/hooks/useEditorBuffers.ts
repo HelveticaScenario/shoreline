@@ -1,4 +1,8 @@
 import { useEffect, useReducer, useState } from 'react';
+import {
+    isGuestSession,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
 import { requote } from '../../../lang/requote';
 import { findBuffer } from '../bufferList';
@@ -41,7 +45,15 @@ export function useEditorBuffers({
         findBuffer(buffers, activeBufferId)?.content ?? defaultPatch;
 
     useEffect(() => {
-        saveUnsavedBuffers(buffers);
+        // Never persist ephemeral Guest session mirror buffers to localStorage.
+        const toPersist = isGuestSession()
+            ? buffers.filter(
+                  (b) =>
+                      b.kind !== 'file' ||
+                      toSessionBufferPath(b.filePath) === null,
+              )
+            : buffers;
+        saveUnsavedBuffers(toPersist);
     }, [buffers]);
 
     const [viewStates] = useState(createEditorViewStates);
@@ -73,7 +85,7 @@ export function useEditorBuffers({
     });
 
     const applyRemoteContent = (filePath: string, content: string) =>
-        dispatch({ bufferId: filePath, content, type: 'edit' });
+        dispatch({ bufferId: filePath, content, type: 'remoteEdit' });
 
     const markRemoteFileSaved = (filePath: string, savedContent: string) =>
         dispatch({ filePath, savedContent, type: 'fileSaved' });
