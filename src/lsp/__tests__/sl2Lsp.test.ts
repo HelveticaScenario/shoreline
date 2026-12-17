@@ -34,9 +34,11 @@ describe('.sl2 in shoreline-lsp', () => {
         await client?.dispose();
     });
 
-    it('type-checks top-level const bindings, void global calls, anonymous blocks, and new pattern methods', async () => {
+    it('type-checks top-level const bindings, void global calls, types, interfaces, anonymous blocks, and new pattern methods', async () => {
         const uri = 'file:///workspace/valid.sl2.mts';
         const text = [
+            'type Cutoff = number',
+            'interface VoiceConfig { cutoff: Cutoff }',
             '$setTempo(124)',
             '$setMainGain(5)',
             '$setGroove($swing(0.55))',
@@ -44,13 +46,13 @@ describe('.sl2 in shoreline-lsp', () => {
             'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })',
             'const seq = $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(g).velocity(g._velocity).lanes(2).ribbon(0, 2)',
             'const shifted = seq.trans("12")',
-            'const cutoff = {',
-            '  const base = 400',
-            '  base * 2',
+            'const config: VoiceConfig = {',
+            '  const base: Cutoff = 400',
+            '  { cutoff: base * 2 }',
             '}',
             'bass: {',
             '  const osc = $saw(shifted)',
-            '  osc.lpf(cutoff)',
+            '  osc.lpf(config.cutoff)',
             '}',
             'melody: $sine(seq).amp($adsr(seq)).amp(seq._velocity)',
         ].join('\n');

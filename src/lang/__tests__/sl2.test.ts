@@ -55,15 +55,18 @@ describe('dialectForPath', () => {
 });
 
 describe('.sl2 top-level const bindings and void global calls', () => {
-    it('allows top-level single-named const bindings, track labels, and global calls', () => {
+    it('allows top-level single-named const bindings, track labels, void global calls, type aliases, and interfaces', () => {
         const src = [
+            'type Pitch = string',
+            'interface VoiceOpts { cutoff: number }',
             '$setTempo(128)',
             '$setMainGain(4.5)',
             'console.log("hi")',
             'const _hidden = 42',
-            'const scale: string = "c3(min)"',
+            'const scale: Pitch = "c3(min)"',
+            'const opts: VoiceOpts = { cutoff: 800 }',
             'const melody = $`c4 e4 g4`',
-            'lead: $saw(melody).lpf(800)',
+            'lead: $saw(melody).lpf(opts.cutoff)',
         ].join('\n');
         const parsed = parseV2(src);
         expect(parsed.recovered).toBe(false);
@@ -73,14 +76,14 @@ describe('.sl2 top-level const bindings and void global calls', () => {
             'lead',
         ]);
         const scopes = buildScopes(parsed.program);
-        expect(sl2GlobalCall(parsed.program.body[0], scopes)?.calleeName).toBe(
+        expect(sl2GlobalCall(parsed.program.body[2], scopes)?.calleeName).toBe(
             '$setTempo',
         );
-        expect(sl2GlobalCall(parsed.program.body[2], scopes)?.calleeName).toBe(
+        expect(sl2GlobalCall(parsed.program.body[4], scopes)?.calleeName).toBe(
             'console.log',
         );
-        expect(sl2ConstBinding(parsed.program.body[3])?.name).toBe('_hidden');
-        expect(sl2ConstBinding(parsed.program.body[4])?.name).toBe('scale');
+        expect(sl2ConstBinding(parsed.program.body[5])?.name).toBe('_hidden');
+        expect(sl2ConstBinding(parsed.program.body[6])?.name).toBe('scale');
     });
 
     it('lowers top-level const bindings and global calls properly in check and runtime modes', () => {
@@ -113,7 +116,7 @@ describe('.sl2 top-level const bindings and void global calls', () => {
         );
     });
 
-    it('rejects disallowed top-level constructs including var, let, function, class, control flow, types, destructuring/multi const, and non-global calls', () => {
+    it('rejects disallowed top-level constructs including var, let, function, class, control flow, enums, namespaces, destructuring/multi const, and non-global calls', () => {
         for (const bad of [
             'let x = 1',
             'var x = 1',
@@ -122,8 +125,6 @@ describe('.sl2 top-level const bindings and void global calls', () => {
             'const a = 1, b = 2',
             'function f() { return 1 }',
             'class C {}',
-            'type Foo = number',
-            'interface Bar { a: number }',
             'enum E { A }',
             'namespace N {}',
             'if (true) {}',

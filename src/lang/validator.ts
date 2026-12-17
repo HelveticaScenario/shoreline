@@ -135,7 +135,7 @@ function misplacedLabelMessage({ body, label }: LabeledStatement): string {
 }
 
 const SL2_TOP_LEVEL_MESSAGE =
-    'Only `const` bindings, track labels, and top-level void global calls are allowed at the top level of a .sl2 patch.';
+    'Only `const` bindings, track labels, top-level void global calls, `type`, and `interface` declarations are allowed at the top level of a .sl2 patch.';
 
 const SL2_CONST_SINGLE_NAME_MESSAGE =
     'Top-level `const` bindings in .sl2 must declare a single named identifier (`const name = ...`).';
@@ -190,6 +190,8 @@ function readTopLevelTracks(
             );
         } else if (sl2) {
             if (
+                statement.type === 'TSTypeAliasDeclaration' ||
+                statement.type === 'TSInterfaceDeclaration' ||
                 sl2ConstBinding(statement) ||
                 sl2GlobalCall(statement, scopes)
             ) {
