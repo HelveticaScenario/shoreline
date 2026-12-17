@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import {
-    YjsModelBinding,
-    type BindableTextModel,
-    type LocalContentChange,
-} from '../yjsModelBinding';
+import { YjsModelBinding } from '../yjsModelBinding';
+import type { BindableTextModel, LocalContentChange } from '../yjsModelOps';
 
 /** Minimal LF/CRLF-aware fake Monaco `ITextModel` for deterministic unit tests. */
 class FakeTextModel implements BindableTextModel {

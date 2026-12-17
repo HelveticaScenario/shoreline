@@ -101,3 +101,55 @@ declare module 'protomux' {
         destroy(err?: Error): void;
     }
 }
+
+declare module 'protomux-rpc' {
+    import type { EventEmitter } from 'node:events';
+    import type { Duplex } from 'node:stream';
+    import type { Encoder } from 'compact-encoding';
+    import type Protomux from 'protomux';
+
+    export interface ProtomuxRPCOptions<T = unknown> {
+        id?: Buffer;
+        protocol?: string;
+        valueEncoding?: Encoder<T>;
+        handshake?: unknown;
+        handshakeEncoding?: Encoder;
+    }
+
+    export interface ProtomuxRPCRequestOptions<Req = unknown, Res = unknown> {
+        valueEncoding?: Encoder;
+        requestEncoding?: Encoder<Req>;
+        responseEncoding?: Encoder<Res>;
+        timeout?: number;
+    }
+
+    export default class ProtomuxRPC extends EventEmitter {
+        readonly opened: boolean;
+        readonly closed: boolean;
+        readonly mux: Protomux;
+        readonly stream: Duplex;
+        constructor(stream: Duplex | Protomux, options?: ProtomuxRPCOptions);
+        respond<Req = unknown, Res = unknown>(
+            method: string,
+            handler: (req: Req) => Res | Promise<Res>,
+        ): this;
+        respond<Req = unknown, Res = unknown>(
+            method: string,
+            options: ProtomuxRPCRequestOptions<Req, Res>,
+            handler: (req: Req) => Res | Promise<Res>,
+        ): this;
+        unrespond(method: string): this;
+        request<Req = unknown, Res = unknown>(
+            method: string,
+            value?: Req,
+            options?: ProtomuxRPCRequestOptions<Req, Res>,
+        ): Promise<Res>;
+        event<Req = unknown>(
+            method: string,
+            value?: Req,
+            options?: ProtomuxRPCRequestOptions<Req>,
+        ): void;
+        end(): Promise<void>;
+        destroy(err?: Error): void;
+    }
+}

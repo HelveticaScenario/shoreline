@@ -140,6 +140,7 @@
         "monaco-languageclient": "11.0.3",
         "prettier": "^3.10.1",
         "protomux": "^3.13.1",
+        "protomux-rpc": "^1.10.1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-markdown": "^10.1.0",

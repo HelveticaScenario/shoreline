@@ -1,0 +1,249 @@
+import type { QueuedTrigger } from '@modular/core';
+import type {
+    AssetManifestEntry,
+    ControlCommitResult,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+    SessionPlaybackCommand,
+} from '../../shared/sessionTypes';
+import { sanitizeCursor } from './clockSync';
+import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
+import { normalizeRelativePath } from './hostWorkspaceFs';
+import type { YjsWireMessage } from './protocol';
+import {
+    RpcControlCommitSchema,
+    SessionControlApplySchema,
+} from './protocolControlSchemas';
+import {
+    RpcPathParamSchema,
+    RpcPlaybackRunParamSchema,
+    RpcRenamePathParamSchema,
+    RpcWriteFileParamSchema,
+    type ControlMessage,
+} from './protocolSchemas';
+import type { WorkspaceDocStore } from './workspaceDoc';
+
+export function handleGuestYjsSync(
+    docs: WorkspaceDocStore,
+    peerId: string,
+    guest: ConnectedGuest,
+    msg: YjsWireMessage,
+): void {
+    if (!docs.has(msg.filePath)) {
+        return;
+    }
+    const result = docs.handleSyncMessage(msg.filePath, msg.payload, peerId);
+    if (result?.reply) {
+        guest.channels.sendYjs({
+            filePath: msg.filePath,
+            payload: result.reply,
+        });
+    }
+}
+
+export function sanitizeControlApplyEvent(
+    event: SessionControlApplyEvent,
+): SessionControlApplyEvent | null {
+    try {
+        const bufferPath = normalizeRelativePath(event.bufferPath);
+        const parsed = SessionControlApplySchema.safeParse({
+            ...event,
+            bufferPath,
+        });
+        return parsed.success ? parsed.data : null;
+    } catch {
+        return null;
+    }
+}
+
+export interface HostRpcTarget {
+    readonly peerRegistry: HostPeerRegistry;
+    readonly docs: WorkspaceDocStore;
+    loadFile: (
+        normalizedPath: string,
+    ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
+    saveFile: (relativePath: string) => Promise<{ savedContent: string }>;
+    writeFileContent: (
+        relativePath: string,
+        content: string,
+    ) => Promise<{ path: string; savedContent: string }>;
+    createFolder: (relativePath: string) => Promise<{ path: string }>;
+    renamePath: (
+        oldPath: string,
+        newPath: string,
+    ) => Promise<{ oldPath: string; newPath: string }>;
+    deletePath: (relativePath: string) => Promise<void>;
+    commitControlIntent: (
+        intent: SemanticControlIntent,
+    ) => Promise<ControlCommitResult>;
+    requestPlaybackRun: (
+        bufferPath: string,
+        trigger: QueuedTrigger,
+        tempoMeta:
+            | { tempo: number; numerator: number; denominator: number }
+            | undefined,
+        senderId: string,
+    ) => Promise<SessionPlaybackCommand>;
+    requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
+    waitAssetManifest: () => Promise<AssetManifestEntry[]>;
+    onControlApply: (event: SessionControlApplyEvent) => void;
+    onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
+}
+
+/**
+ * Register all `protomux-rpc` responders on an admitted guest's RPC channel.
+ * Registered only after host admission so unapproved peers cannot invoke RPCs.
+ */
+export function registerHostRpcResponders(
+    target: HostRpcTarget,
+    peerId: string,
+    guest: ConnectedGuest,
+): void {
+    const { rpc } = guest.channels;
+
+    rpc.respond('openFile', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        const normalized = normalizeRelativePath(rawPath);
+        const loaded = await target.loadFile(normalized);
+        guest.openFiles.add(normalized);
+        const step2 = target.docs.encodeSyncStep2(normalized);
+        const step1 = target.docs.encodeSyncStep1(normalized);
+        if (step2) {
+            guest.channels.sendYjs({ filePath: normalized, payload: step2 });
+        }
+        if (step1) {
+            guest.channels.sendYjs({ filePath: normalized, payload: step1 });
+        }
+        return { savedContent: loaded.savedContent };
+    });
+
+    rpc.respond('closeFile', (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        guest.openFiles.delete(normalizeRelativePath(rawPath));
+        return { ok: true };
+    });
+
+    rpc.respond('saveFile', (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        return target.saveFile(rawPath);
+    });
+
+    rpc.respond('writeFile', async (params) => {
+        const { path: rawPath, content } =
+            RpcWriteFileParamSchema.parse(params);
+        const normalized = normalizeRelativePath(rawPath);
+        const res = await target.writeFileContent(normalized, content);
+        guest.openFiles.add(normalized);
+        const step2 = target.docs.encodeSyncStep2(normalized);
+        if (step2) {
+            guest.channels.sendYjs({ filePath: normalized, payload: step2 });
+        }
+        return res;
+    });
+
+    rpc.respond('createFolder', (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        return target.createFolder(rawPath);
+    });
+
+    rpc.respond('renamePath', (params) => {
+        const { oldPath, newPath } = RpcRenamePathParamSchema.parse(params);
+        return target.renamePath(oldPath, newPath);
+    });
+
+    rpc.respond('deletePath', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        await target.deletePath(rawPath);
+        return { ok: true };
+    });
+
+    rpc.respond('controlCommit', (params) => {
+        const intent = RpcControlCommitSchema.parse(params);
+        return target.commitControlIntent(intent);
+    });
+
+    rpc.respond('playbackRun', (params) => {
+        const { bufferPath, trigger, tempoMeta } =
+            RpcPlaybackRunParamSchema.parse(params);
+        return target.requestPlaybackRun(
+            bufferPath,
+            trigger as QueuedTrigger,
+            tempoMeta,
+            peerId,
+        );
+    });
+
+    rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
+
+    rpc.respond('waitManifest', async () => {
+        const manifest = await target.waitAssetManifest();
+        return { manifest };
+    });
+}
+
+export function handleGuestControlMessage(
+    target: HostRpcTarget,
+    peerId: string,
+    msg: ControlMessage,
+): void {
+    const guest = target.peerRegistry.guests.get(peerId);
+    if (!guest) {
+        return;
+    }
+    switch (msg.type) {
+        case 'ping':
+            guest.channels.sendControl({
+                id: msg.id,
+                t0: msg.t0,
+                t1: Date.now(),
+                type: 'pong',
+            });
+            break;
+        case 'renamePeer':
+            target.peerRegistry.renameGuest(peerId, msg.name);
+            break;
+        case 'controlApply': {
+            const sanitized = sanitizeControlApplyEvent(msg.event);
+            if (!sanitized) {
+                break;
+            }
+            target.onControlApply(sanitized);
+            target.peerRegistry.broadcastControl(
+                { event: sanitized, type: 'controlApply' },
+                peerId,
+            );
+            break;
+        }
+        case 'cursor': {
+            const sanitized = sanitizeCursor(msg.cursor);
+            target.peerRegistry.updatePeerActiveFile(
+                peerId,
+                sanitized?.filePath,
+            );
+            target.onCursor(peerId, sanitized);
+            target.peerRegistry.broadcastControlBestEffort(
+                { cursor: sanitized, peerId, type: 'cursor' },
+                peerId,
+            );
+            break;
+        }
+        case 'assetReq':
+            void target.peerRegistry.streamAssetToGuest(
+                guest,
+                msg.reqId,
+                msg.sha256,
+            );
+            break;
+        case 'assetCancel': {
+            const ac = guest.activeAssetStreams.get(msg.reqId);
+            if (ac) {
+                ac.abort();
+                guest.activeAssetStreams.delete(msg.reqId);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}

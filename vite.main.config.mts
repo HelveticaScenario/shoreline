@@ -18,6 +18,7 @@ export default defineConfig({
                 '@modular/core',
                 'hyperswarm',
                 'protomux',
+                'protomux-rpc',
                 'compact-encoding',
             ],
         },

@@ -1,26 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-    Check,
-    Copy,
-    Dices,
-    FlaskConical,
-    LogOut,
-    Radio,
-    ShieldAlert,
-    UserCheck,
-    X,
-} from 'lucide-react';
-import {
-    adjectives,
-    animals,
-    uniqueNamesGenerator,
-} from 'unique-names-generator';
+import { Dices } from 'lucide-react';
 import type {
     HostSessionOptions,
     JoinSessionOptions,
     SessionSnapshot,
 } from '../../shared/sessionTypes';
 import electronAPI from '../electronAPI';
+import { SessionActiveView } from './SessionActiveView';
+import {
+    ExperimentalBanner,
+    generateDisplayName,
+    loadDisplayName,
+    persistDisplayName,
+} from './SessionBanner';
 import './SessionControls.css';
 
 interface SessionControlsProps {
@@ -46,55 +38,6 @@ function formatSessionError(err: unknown): string {
 
 function isCancelledError(err: unknown): boolean {
     return /Session cancelled/.test(formatSessionError(err));
-}
-
-const DEFAULT_NAME_KEY = 'shoreline.session.displayName';
-
-function generateDisplayName(): string {
-    return uniqueNamesGenerator({
-        dictionaries: [adjectives, animals],
-        length: 2,
-        separator: ' ',
-        style: 'capital',
-    });
-}
-
-function loadDisplayName(): string {
-    try {
-        const stored = localStorage.getItem(DEFAULT_NAME_KEY)?.trim();
-        if (stored) {
-            return stored;
-        }
-        const generated = generateDisplayName();
-        localStorage.setItem(DEFAULT_NAME_KEY, generated);
-        return generated;
-    } catch {
-        return generateDisplayName();
-    }
-}
-
-function ExperimentalBanner() {
-    return (
-        <div className="session-experimental-banner" role="note">
-            <div className="session-experimental-heading">
-                <FlaskConical size={15} aria-hidden="true" />
-                <span>Experimental</span>
-            </div>
-            <p className="session-experimental-text">
-                Multiplayer live sessions are an early preview. Ableton Link is
-                disabled while in a session.
-            </p>
-            <div className="session-security-note">
-                <ShieldAlert size={13} aria-hidden="true" />
-                <span>
-                    <strong>Only join or host with people you trust.</strong>{' '}
-                    Session peers can edit and save files in the host&apos;s
-                    workspace, and synced patches execute JavaScript on every
-                    participant&apos;s machine.
-                </span>
-            </div>
-        </div>
-    );
 }
 
 export function SessionControls({
@@ -146,11 +89,7 @@ export function SessionControls({
 
     const saveName = (name: string) => {
         setDisplayName(name);
-        try {
-            localStorage.setItem(DEFAULT_NAME_KEY, name);
-        } catch {
-            // Ignore storage errors in restricted contexts.
-        }
+        persistDisplayName(name);
     };
 
     const resolveDisplayName = (): string => {
@@ -255,201 +194,24 @@ export function SessionControls({
     };
 
     if (snapshot.status === 'connected') {
-        const pendingRequests = snapshot.pendingJoinRequests ?? [];
         return (
             <div className="session-panel">
                 <ExperimentalBanner />
-                <div className="session-panel-body">
-                    <div className="session-status-card">
-                        <div className="session-status-row">
-                            <span className="session-status-badge">
-                                <Radio
-                                    size={12}
-                                    className="session-live-icon"
-                                />
-                                <span>Live</span>
-                            </span>
-                            <span className="session-role">
-                                {snapshot.role === 'host' ? 'Host' : 'Guest'}
-                            </span>
-                        </div>
-
-                        <div className="session-room-row">
-                            <span className="session-room-label">Room</span>
-                            <button
-                                type="button"
-                                className="session-code-btn"
-                                onClick={handleCopyRoom}
-                                title="Copy room code"
-                                aria-label={`Copy room code ${snapshot.roomCode ?? ''}`}
-                            >
-                                <span>{snapshot.roomCode}</span>
-                                {copied ? (
-                                    <Check size={12} />
-                                ) : (
-                                    <Copy size={12} />
-                                )}
-                            </button>
-                        </div>
-                    </div>
-
-                    {snapshot.role === 'host' && pendingRequests.length > 0 && (
-                        <div
-                            className="session-section session-requests-card"
-                            role="region"
-                            aria-label="Join requests"
-                        >
-                            <div className="session-section-header">
-                                <span className="session-requests-title">
-                                    Waiting to join
-                                </span>
-                                <span className="session-requests-count">
-                                    {pendingRequests.length}
-                                </span>
-                            </div>
-                            <ul className="session-peer-list">
-                                {pendingRequests.map((req) => (
-                                    <li
-                                        key={req.id}
-                                        className="session-request-row"
-                                    >
-                                        <span className="session-peer-name">
-                                            {req.name}
-                                        </span>
-                                        <div className="session-request-actions">
-                                            <button
-                                                type="button"
-                                                className="session-admit-btn"
-                                                onClick={() =>
-                                                    void onApproveJoin(req.id)
-                                                }
-                                            >
-                                                <UserCheck size={12} />
-                                                <span>Admit</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="session-decline-btn"
-                                                title="Decline join request"
-                                                aria-label={`Decline ${req.name}`}
-                                                onClick={() =>
-                                                    void onDenyJoin(req.id)
-                                                }
-                                            >
-                                                <X size={12} />
-                                            </button>
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        </div>
-                    )}
-
-                    {diverged && (
-                        <button
-                            type="button"
-                            className="session-diverged-banner"
-                            title="Your live controls differ from the last synced Update. Click to sync all peers."
-                            onClick={onSyncUpdate}
-                        >
-                            <span className="session-diverged-dot" />
-                            <span>Local controls ahead — Sync all</span>
-                        </button>
-                    )}
-
-                    <label className="session-field">
-                        <span>Your name</span>
-                        <div className="session-name-row">
-                            <input
-                                type="text"
-                                maxLength={48}
-                                value={displayName}
-                                onChange={(e) => saveName(e.target.value)}
-                                onBlur={(e) => commitLiveName(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        commitLiveName(displayName);
-                                        e.currentTarget.blur();
-                                    }
-                                }}
-                                placeholder="Your name"
-                            />
-                            <button
-                                type="button"
-                                className="session-reroll-btn"
-                                title="Generate random name"
-                                aria-label="Generate random name"
-                                onClick={() =>
-                                    commitLiveName(generateDisplayName())
-                                }
-                            >
-                                <Dices size={14} />
-                            </button>
-                        </div>
-                    </label>
-
-                    <div className="session-section">
-                        <div className="session-section-header">
-                            <span>Participants</span>
-                            <span className="session-peer-count">
-                                {snapshot.peers.length}
-                            </span>
-                        </div>
-                        <ul className="session-peer-list">
-                            {snapshot.peers.map((peer) => {
-                                const isSelf = peer.id === snapshot.selfId;
-                                return (
-                                    <li
-                                        key={peer.id}
-                                        className="session-peer-row"
-                                    >
-                                        <span
-                                            className="session-peer-dot"
-                                            style={{
-                                                backgroundColor: peer.color,
-                                            }}
-                                        />
-                                        <div className="session-peer-info">
-                                            <span className="session-peer-name">
-                                                {peer.name}
-                                                {isSelf && (
-                                                    <span className="session-peer-self">
-                                                        {' '}
-                                                        (you)
-                                                    </span>
-                                                )}
-                                            </span>
-                                            {peer.activeFile && (
-                                                <span className="session-peer-file">
-                                                    {peer.activeFile}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <span className="session-peer-role">
-                                            {peer.role === 'host'
-                                                ? 'Host'
-                                                : 'Guest'}
-                                        </span>
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                    </div>
-
-                    <div className="session-footer">
-                        <button
-                            type="button"
-                            className="session-leave-btn"
-                            disabled={leaving}
-                            onClick={() => void handleLeave()}
-                        >
-                            <LogOut size={13} />
-                            <span>
-                                {leaving ? 'Leaving…' : 'Leave Session'}
-                            </span>
-                        </button>
-                    </div>
-                </div>
+                <SessionActiveView
+                    snapshot={snapshot}
+                    diverged={diverged}
+                    displayName={displayName}
+                    copied={copied}
+                    leaving={leaving}
+                    onCopyRoom={handleCopyRoom}
+                    onNameChange={saveName}
+                    onCommitName={commitLiveName}
+                    onRerollName={() => commitLiveName(generateDisplayName())}
+                    onApproveJoin={onApproveJoin}
+                    onDenyJoin={onDenyJoin}
+                    onSyncUpdate={onSyncUpdate}
+                    onLeave={() => void handleLeave()}
+                />
             </div>
         );
     }

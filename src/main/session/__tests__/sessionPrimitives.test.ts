@@ -5,22 +5,21 @@ import * as path from 'node:path';
 import { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import {
-    cleanupStaleSessionMirrors,
-    GuestAssetCache,
-    HostAssetStore,
-    type StreamBlobToWriter,
-} from '../assetStore';
+import type { StreamBlobToWriter } from '../assetBlobWriter';
+import { cleanupStaleSessionMirrors } from '../assetHelpers';
 import { barAtHostMs, ClockSyncFilter, toLocalClockConfig } from '../clockSync';
+import { GuestAssetCache } from '../guestAssetCache';
+import { HostAssetStore } from '../hostAssetStore';
 import {
     attachSessionChannels,
-    ControlMessageSchema,
-    RpcControlCommitSchema,
-    SessionControlApplySchema,
     type AssetChunkMessage,
-    type ControlMessage,
     type YjsWireMessage,
 } from '../protocol';
+import {
+    RpcControlCommitSchema,
+    SessionControlApplySchema,
+} from '../protocolControlSchemas';
+import { ControlMessageSchema, type ControlMessage } from '../protocolSchemas';
 import { resolveInsideWorkspace } from '../hostWorkspaceFs';
 import {
     generateRoomCode,

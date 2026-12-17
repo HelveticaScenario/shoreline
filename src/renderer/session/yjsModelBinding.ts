@@ -1,43 +1,21 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import {
+    applyLocalChangesToYText,
+    applyYDeltaToModel,
+    encodeRelPosFromText,
+    renameDocEntries,
+    replaceModelText,
+    resolveRelPosInDoc,
+    setModelLfQuietly,
+    type BindableTextModel,
+    type LocalContentChange,
+} from './yjsModelOps';
 
 const CONTENT_KEY = 'content';
 const LOCAL_ORIGIN = 'monaco-local';
 const REMOTE_ORIGIN = 'session-remote';
 const HYDRATE_ORIGIN = 'session-hydrate';
-
-/** Minimal subset of Monaco `ITextModel` needed by `YjsModelBinding` (easy to mock in unit tests). */
-export interface BindableTextModel {
-    isDisposed(): boolean;
-    getEOL(): string;
-    setEOL(eol: number): void;
-    getValue(): string;
-    getFullModelRange(): {
-        startLineNumber: number;
-        startColumn: number;
-        endLineNumber: number;
-        endColumn: number;
-    };
-    getPositionAt(offset: number): { lineNumber: number; column: number };
-    applyEdits(
-        operations: Array<{
-            range: {
-                startLineNumber: number;
-                startColumn: number;
-                endLineNumber: number;
-                endColumn: number;
-            };
-            text: string | null;
-            forceMoveMarkers?: boolean;
-        }>,
-    ): unknown;
-}
-
-export interface LocalContentChange {
-    rangeOffset: number;
-    rangeLength: number;
-    text: string;
-}
 
 export interface YjsModelBindingHost {
     /** Monaco `EndOfLineSequence.LF` numeric value (always `0`). */
@@ -70,38 +48,6 @@ interface RendererDocEntry {
     pendingLocal: Array<readonly LocalContentChange[]>;
     pendingRemote: Uint8Array[];
     disposed: boolean;
-}
-
-interface RawEditOp {
-    startOffset: number;
-    endOffset: number;
-    text: string;
-}
-
-function yDeltaToEditOps(delta: Y.YTextEvent['delta']): RawEditOp[] {
-    const ops: RawEditOp[] = [];
-    let preOffset = 0;
-    for (const item of delta) {
-        if (typeof item.retain === 'number') {
-            preOffset += item.retain;
-        } else if (typeof item.delete === 'number') {
-            const startOffset = preOffset;
-            preOffset += item.delete;
-            ops.push({ endOffset: preOffset, startOffset, text: '' });
-        } else if (typeof item.insert === 'string') {
-            const prev = ops.at(-1);
-            if (prev && prev.endOffset === preOffset) {
-                prev.text += item.insert;
-            } else {
-                ops.push({
-                    endOffset: preOffset,
-                    startOffset: preOffset,
-                    text: item.insert,
-                });
-            }
-        }
-    }
-    return ops;
 }
 
 /**
@@ -190,33 +136,9 @@ export class YjsModelBinding {
 
     /** Re-key a tracked doc in place on file/folder rename without destroying its Y.Doc or UndoManager. */
     rename(oldRel: string, newRel: string): void {
-        if (oldRel === newRel) {
-            return;
-        }
-        const direct = this.docs.get(oldRel);
-        if (direct && !direct.disposed) {
-            const existingDest = this.docs.get(newRel);
-            if (existingDest && existingDest !== direct) {
-                this.disposeEntry(existingDest);
-            }
-            this.docs.delete(oldRel);
-            direct.path = newRel;
-            this.docs.set(newRel, direct);
-        }
-        const prefix = `${oldRel}/`;
-        for (const [key, entry] of [...this.docs]) {
-            if (!key.startsWith(prefix)) {
-                continue;
-            }
-            const nextKey = `${newRel}${key.slice(oldRel.length)}`;
-            const existingDest = this.docs.get(nextKey);
-            if (existingDest && existingDest !== entry) {
-                this.disposeEntry(existingDest);
-            }
-            this.docs.delete(key);
-            entry.path = nextKey;
-            this.docs.set(nextKey, entry);
-        }
+        renameDocEntries(this.docs, oldRel, newRel, (entry) =>
+            this.disposeEntry(entry),
+        );
     }
 
     /** Synchronize tracked docs against the currently open session files, closing dropped tabs. */
@@ -238,14 +160,14 @@ export class YjsModelBinding {
      * Yjs doc exists, and reconcile the model if the doc is already hydrated.
      */
     attachModel(relPath: string, model: BindableTextModel): void {
-        this.setModelLfQuietly(model);
+        setModelLfQuietly(model, this.host.eolLf, this.withApplyingRemote);
         this.ensureDoc(relPath);
         const entry = this.docs.get(relPath);
         if (entry && !entry.disposed) {
             if (entry.hydrated) {
                 const text = entry.text.toJSON();
                 if (normalizeLf(model.getValue()) !== text) {
-                    this.replaceModelText(model, text);
+                    replaceModelText(model, text, this.withApplyingRemote);
                     if (this.host.isActiveModel(model)) {
                         this.host.onModelSynced(text);
                     }
@@ -282,37 +204,8 @@ export class YjsModelBinding {
             }
             return;
         }
-        this.applyChangeBatch(entry, changes);
+        applyLocalChangesToYText(entry.doc, entry.text, changes, LOCAL_ORIGIN);
         this.host.onDocChanged?.(entry.path);
-    }
-
-    private applyChangeBatch(
-        entry: RendererDocEntry,
-        changes: readonly LocalContentChange[],
-    ): void {
-        entry.doc.transact(() => {
-            const sorted = [...changes].sort(
-                (a, b) => b.rangeOffset - a.rangeOffset,
-            );
-            for (const change of sorted) {
-                if (
-                    change.rangeOffset >= 0 &&
-                    change.rangeOffset <= entry.text.length
-                ) {
-                    const maxDel = Math.min(
-                        change.rangeLength,
-                        entry.text.length - change.rangeOffset,
-                    );
-                    if (maxDel > 0) {
-                        entry.text.delete(change.rangeOffset, maxDel);
-                    }
-                    const text = normalizeLf(change.text);
-                    if (text.length > 0) {
-                        entry.text.insert(change.rangeOffset, text);
-                    }
-                }
-            }
-        }, LOCAL_ORIGIN);
     }
 
     /** Apply an incoming remote Yjs update only if `relPath` is currently tracked. */
@@ -362,9 +255,7 @@ export class YjsModelBinding {
         if (!entry || entry.disposed || !entry.hydrated) {
             return undefined;
         }
-        const clamped = Math.max(0, Math.min(offset, entry.text.length));
-        const rel = Y.createRelativePositionFromTypeIndex(entry.text, clamped);
-        return Array.from(Y.encodeRelativePosition(rel));
+        return encodeRelPosFromText(entry.text, offset);
     }
 
     /** Resolve an encoded Yjs `RelativePosition` byte array back to a character offset. */
@@ -373,22 +264,10 @@ export class YjsModelBinding {
         bytes: readonly number[] | undefined,
     ): number | null {
         const entry = this.docs.get(relPath);
-        if (!entry || entry.disposed || !entry.hydrated || !bytes?.length) {
+        if (!entry || entry.disposed || !entry.hydrated) {
             return null;
         }
-        try {
-            const rel = Y.decodeRelativePosition(new Uint8Array(bytes));
-            const abs = Y.createAbsolutePositionFromRelativePosition(
-                rel,
-                entry.doc,
-            );
-            if (!abs || abs.type !== entry.text) {
-                return null;
-            }
-            return abs.index;
-        } catch {
-            return null;
-        }
+        return resolveRelPosInDoc(entry.doc, entry.text, bytes);
     }
 
     disposeAll(): void {
@@ -397,10 +276,6 @@ export class YjsModelBinding {
         }
         this.docs.clear();
     }
-
-    // -------------------------------------------------------------------------
-    // Internals
-    // -------------------------------------------------------------------------
 
     private disposeEntry(entry: RendererDocEntry): void {
         entry.disposed = true;
@@ -440,7 +315,12 @@ export class YjsModelBinding {
 
             if (canReplayLocal) {
                 for (const batch of queuedLocal) {
-                    this.applyChangeBatch(entry, batch);
+                    applyLocalChangesToYText(
+                        entry.doc,
+                        entry.text,
+                        batch,
+                        LOCAL_ORIGIN,
+                    );
                 }
             }
 
@@ -448,15 +328,22 @@ export class YjsModelBinding {
                 const currentDocText = entry.text.toJSON();
                 const model = this.host.getModel(entry.path);
                 if (model && !model.isDisposed()) {
-                    this.setModelLfQuietly(model);
+                    setModelLfQuietly(
+                        model,
+                        this.host.eolLf,
+                        this.withApplyingRemote,
+                    );
                     if (normalizeLf(model.getValue()) !== currentDocText) {
-                        this.replaceModelText(model, currentDocText);
+                        replaceModelText(
+                            model,
+                            currentDocText,
+                            this.withApplyingRemote,
+                        );
                         if (this.host.isActiveModel(model)) {
                             this.host.onModelSynced(currentDocText);
                         }
                     }
                 }
-                // Always notify buffer state even when `model === null` (background tab).
                 this.host.onRemoteContent(entry.path, currentDocText);
             }
 
@@ -483,7 +370,13 @@ export class YjsModelBinding {
     ): void {
         const model = this.host.getModel(relPath);
         if (model && !model.isDisposed()) {
-            this.applyYDeltaToModel(model, delta, fullText);
+            applyYDeltaToModel(
+                model,
+                delta,
+                fullText,
+                this.host.eolLf,
+                this.withApplyingRemote,
+            );
             if (this.host.isActiveModel(model)) {
                 this.host.onModelSynced(fullText);
             }
@@ -492,7 +385,7 @@ export class YjsModelBinding {
         this.host.onDocChanged?.(relPath);
     }
 
-    private withApplyingRemote(fn: () => void): void {
+    private readonly withApplyingRemote = (fn: () => void): void => {
         this.applyingRemote = true;
         this.host.onApplyingRemoteChange?.(true);
         try {
@@ -501,66 +394,5 @@ export class YjsModelBinding {
             this.applyingRemote = false;
             this.host.onApplyingRemoteChange?.(false);
         }
-    }
-
-    private setModelLfQuietly(model: BindableTextModel): void {
-        if (model.getEOL() === '\n') {
-            return;
-        }
-        this.withApplyingRemote(() => {
-            model.setEOL(this.host.eolLf);
-        });
-    }
-
-    private replaceModelText(model: BindableTextModel, nextText: string): void {
-        if (normalizeLf(model.getValue()) === nextText) {
-            return;
-        }
-        this.withApplyingRemote(() => {
-            model.applyEdits([
-                {
-                    forceMoveMarkers: false,
-                    range: model.getFullModelRange(),
-                    text: nextText,
-                },
-            ]);
-        });
-    }
-
-    private applyYDeltaToModel(
-        model: BindableTextModel,
-        delta: Y.YTextEvent['delta'],
-        expectedText: string,
-    ): void {
-        this.setModelLfQuietly(model);
-        const ops = yDeltaToEditOps(delta);
-        this.withApplyingRemote(() => {
-            if (ops.length > 0) {
-                const edits = ops.map((op) => {
-                    const start = model.getPositionAt(op.startOffset);
-                    const end = model.getPositionAt(op.endOffset);
-                    return {
-                        forceMoveMarkers: false,
-                        range: {
-                            endColumn: end.column,
-                            endLineNumber: end.lineNumber,
-                            startColumn: start.column,
-                            startLineNumber: start.lineNumber,
-                        },
-                        text: op.text,
-                    };
-                });
-                model.applyEdits(edits);
-            }
-            if (normalizeLf(model.getValue()) !== expectedText) {
-                model.applyEdits([
-                    {
-                        forceMoveMarkers: false,
-                        range: model.getFullModelRange(),
-                        text: expectedText,
-                    },
-                ]);
-            }
-        });
-    }
+    };
 }

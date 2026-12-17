@@ -275,7 +275,7 @@ const config: ForgeConfig = {
             copyTypeScript(buildPath, platform, arch);
             copyExternalNodeDeps(
                 buildPath,
-                ['hyperswarm', 'protomux', 'compact-encoding'],
+                ['hyperswarm', 'protomux', 'protomux-rpc', 'compact-encoding'],
                 platform,
                 arch,
             );

@@ -1,0 +1,190 @@
+import { randomUUID } from 'node:crypto';
+import type { AssetBlobWriter } from './assetBlobWriter';
+import type { AssetChunkMessage, SessionChannels } from './protocol';
+
+const RPC_TIMEOUT_MS = 15_000;
+const ASSET_INACTIVITY_TIMEOUT_MS = 20_000;
+
+interface PendingAssetDownload {
+    writer: AssetBlobWriter;
+    receivedWireBytes: number;
+    writeQueue: Promise<void>;
+    failed: boolean;
+    resolve: () => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+    resetTimer: () => void;
+}
+
+function unwrapRpcError(err: unknown): Error {
+    if (err instanceof Error) {
+        if (err.cause instanceof Error && err.cause.message) {
+            return err.cause;
+        }
+        return err;
+    }
+    return new Error(String(err));
+}
+
+/**
+ * Guest-side RPC wrapper (over `protomux-rpc`) and streaming asset downloader.
+ */
+export class GuestTransport {
+    private readonly pendingAssets = new Map<string, PendingAssetDownload>();
+
+    constructor(private readonly getChannels: () => SessionChannels | null) {}
+
+    async sendRpc(method: string, params: unknown): Promise<unknown> {
+        const channels = this.getChannels();
+        if (!channels) {
+            throw new Error('Not connected to session host');
+        }
+        try {
+            return await channels.rpc.request(method, params, {
+                timeout: RPC_TIMEOUT_MS,
+            });
+        } catch (err) {
+            throw unwrapRpcError(err);
+        }
+    }
+
+    streamAssetFromHost(writer: AssetBlobWriter): Promise<void> {
+        const channels = this.getChannels();
+        if (!channels) {
+            return Promise.reject(new Error('Not connected to session host'));
+        }
+        const reqId = randomUUID();
+        return new Promise<void>((resolve, reject) => {
+            const onTimeout = () => {
+                const active = this.pendingAssets.get(reqId);
+                if (!active) {
+                    return;
+                }
+                active.failed = true;
+                this.pendingAssets.delete(reqId);
+                this.getChannels()?.sendControl({
+                    reqId,
+                    type: 'assetCancel',
+                });
+                reject(
+                    new Error(
+                        `Timed out downloading asset ${writer.expectedSha256}`,
+                    ),
+                );
+            };
+            const dl: PendingAssetDownload = {
+                failed: false,
+                receivedWireBytes: 0,
+                reject,
+                resetTimer: () => {
+                    clearTimeout(dl.timer);
+                    dl.timer = setTimeout(
+                        onTimeout,
+                        ASSET_INACTIVITY_TIMEOUT_MS,
+                    );
+                },
+                resolve,
+                timer: setTimeout(onTimeout, ASSET_INACTIVITY_TIMEOUT_MS),
+                writeQueue: Promise.resolve(),
+                writer,
+            };
+            this.pendingAssets.set(reqId, dl);
+            channels.sendControl({
+                reqId,
+                sha256: writer.expectedSha256,
+                type: 'assetReq',
+            });
+        });
+    }
+
+    handleAssetChunk(msg: AssetChunkMessage): void {
+        const dl = this.pendingAssets.get(msg.reqId);
+        if (!dl || dl.failed) {
+            return;
+        }
+        // Validate offset & size cap synchronously before copying into writeQueue
+        // so a flood of oversized chunks can never exhaust RAM.
+        const nextTotal = dl.receivedWireBytes + msg.data.byteLength;
+        if (
+            msg.offset !== dl.receivedWireBytes ||
+            nextTotal > dl.writer.maxBytes
+        ) {
+            dl.failed = true;
+            this.pendingAssets.delete(msg.reqId);
+            clearTimeout(dl.timer);
+            this.getChannels()?.sendControl({
+                reqId: msg.reqId,
+                type: 'assetCancel',
+            });
+            dl.reject(
+                new Error(
+                    `Invalid asset chunk offset/size (${msg.offset}, +${msg.data.byteLength})`,
+                ),
+            );
+            return;
+        }
+        dl.receivedWireBytes = nextTotal;
+        dl.resetTimer();
+
+        const copy = new Uint8Array(msg.data);
+        dl.writeQueue = dl.writeQueue.then(async () => {
+            if (dl.failed) {
+                return;
+            }
+            try {
+                await dl.writer.writeChunk(msg.offset, copy);
+            } catch (err) {
+                dl.failed = true;
+                this.pendingAssets.delete(msg.reqId);
+                clearTimeout(dl.timer);
+                this.getChannels()?.sendControl({
+                    reqId: msg.reqId,
+                    type: 'assetCancel',
+                });
+                dl.reject(err instanceof Error ? err : new Error(String(err)));
+            }
+        });
+    }
+
+    handleAssetEnd(reqId: string, ok: boolean, error?: string): void {
+        const dl = this.pendingAssets.get(reqId);
+        if (!dl) {
+            return;
+        }
+        this.pendingAssets.delete(reqId);
+        clearTimeout(dl.timer);
+        if (!ok) {
+            dl.failed = true;
+            dl.reject(new Error(error ?? 'Asset transfer failed'));
+            return;
+        }
+        void dl.writeQueue.then(
+            () => {
+                if (!dl.failed) {
+                    dl.resolve();
+                }
+            },
+            (err) => {
+                if (!dl.failed) {
+                    dl.failed = true;
+                    dl.reject(
+                        err instanceof Error ? err : new Error(String(err)),
+                    );
+                }
+            },
+        );
+    }
+
+    dispose(): void {
+        const channels = this.getChannels();
+        channels?.rpc.destroy(new Error('Session closed'));
+
+        for (const [reqId, dl] of this.pendingAssets) {
+            clearTimeout(dl.timer);
+            dl.failed = true;
+            channels?.sendControl({ reqId, type: 'assetCancel' });
+            dl.reject(new Error('Session closed'));
+        }
+        this.pendingAssets.clear();
+    }
+}
