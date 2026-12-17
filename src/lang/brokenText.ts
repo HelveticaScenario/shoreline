@@ -107,11 +107,15 @@ export class BrokenNames {
     constructor(
         private readonly emitter: SpanEmitter,
         private readonly scopes: ScopeIndex,
+        private readonly sl2 = false,
     ) {}
 
     /** Declares the names in `start` to `end` of `broken`, and returns the text. */
     declare(broken: SourceSpan, start: number, end: number): BrokenText {
         const text = readBrokenText(this.emitter.source, { end, start });
+        if (this.sl2) {
+            return text;
+        }
         for (const binding of text.bindings) {
             if (!this.isDeclared(binding.name, broken)) {
                 this.declared.add(binding.name);

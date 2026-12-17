@@ -3,7 +3,12 @@
  * replacing an existing string literal at the drop point or inserting a new one.
  */
 import type { editor } from 'monaco-editor';
-import { parseShoreline, quoteFreely, stringAt } from '@shoreline/lang';
+import {
+    dialectForPath,
+    parseShoreline,
+    quoteFreely,
+    stringAt,
+} from '@shoreline/lang';
 import { rangeOfSpan } from './positions';
 
 /** Drag data type the file explorer sets to a file's `/`-rooted path. */
@@ -41,7 +46,12 @@ export function installWorkspacePathDrop(
         if (!path || !model || !position) return;
 
         const offset = model.getOffsetAt(position);
-        const span = stringAt(parseShoreline(model.getValue()), offset)?.span;
+        const span = stringAt(
+            parseShoreline(model.getValue(), {
+                dialect: dialectForPath(model.uri.toString()),
+            }),
+            offset,
+        )?.span;
         const isClosed = span !== undefined && offset < span.end;
         const range = rangeOfSpan(
             model,

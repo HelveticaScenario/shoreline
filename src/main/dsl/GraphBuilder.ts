@@ -9,6 +9,7 @@ import type {
     ScopeMode,
     ScopeSplit,
 } from '@modular/core';
+import type { PatchDialect } from '@shoreline/lang';
 import {
     type ControlRange,
     GATE_RANGE,
@@ -1110,12 +1111,48 @@ export class GraphBuilder implements ChainHost {
     private endOfChainCb: (
         mixed: Collection,
     ) => Collection | CollectionWithRange = (e) => e;
+    private endOfChainBinding: string | null = null;
     private processingEndOfChain: boolean = false;
+    readonly dialect: PatchDialect;
+    private activeBinding: string | null = null;
+    private internalIdDepth = 0;
 
-    constructor(schemas: ModuleSchema[]) {
+    constructor(schemas: ModuleSchema[], dialect: PatchDialect = 'sl') {
+        this.dialect = dialect;
         this.schemas = processSchemas(schemas);
         this.schemaByName = new Map(this.schemas.map((s) => [s.name, s]));
         chains.addModules(this.schemas);
+    }
+
+    /** The top-level `.sl2` binding currently executing, or null. */
+    get currentBinding(): string | null {
+        return this.activeBinding;
+    }
+
+    /** Whether host-internal explicit module IDs are currently permitted. */
+    get allowsInternalId(): boolean {
+        return this.internalIdDepth > 0;
+    }
+
+    /** Run `fn` with `binding` as the active top-level `.sl2` binding name. */
+    withBinding<T>(binding: string | null, fn: () => T): T {
+        const prev = this.activeBinding;
+        this.activeBinding = binding;
+        try {
+            return fn();
+        } finally {
+            this.activeBinding = prev;
+        }
+    }
+
+    /** Run `fn` permitting host-internal explicit module IDs in `.sl2`. */
+    withInternalId<T>(fn: () => T): T {
+        this.internalIdDepth++;
+        try {
+            return fn();
+        } finally {
+            this.internalIdDepth--;
+        }
     }
 
     /** The function behind chain path `path`: `lpf` is the `$lpf` factory. */
@@ -1135,25 +1172,33 @@ export class GraphBuilder implements ChainHost {
         chains.addMethod(name);
     }
 
+    private counterKeyFor(moduleType: string): string {
+        return this.dialect === 'sl2' && this.activeBinding !== null
+            ? `${this.activeBinding}/${moduleType}`
+            : moduleType;
+    }
+
     /**
-     * Generate a deterministic ID for a module type
+     * Generate a deterministic ID for a module type. In `.sl2`, IDs are
+     * prefixed by the active top-level binding with per-binding counters.
      */
     private generateId(moduleType: string, explicitId?: string): string {
         if (explicitId) {
             return explicitId;
         }
 
-        let counter = (this.counters.get(moduleType) || 0) + 1;
-        let id = `${moduleType}-${counter}`;
+        const key = this.counterKeyFor(moduleType);
+        let counter = (this.counters.get(key) || 0) + 1;
+        let id = `${key}-${counter}`;
 
         // If the generated ID is already taken (e.g. by an explicit ID),
-        // Keep incrementing until we find a free one.
+        // keep incrementing until we find a free one.
         while (this.modules.has(id)) {
             counter++;
-            id = `${moduleType}-${counter}`;
+            id = `${key}-${counter}`;
         }
 
-        this.counters.set(moduleType, counter);
+        this.counters.set(key, counter);
         return id;
     }
 
@@ -1204,9 +1249,10 @@ export class GraphBuilder implements ChainHost {
         sourceLocation: PatchLocation | undefined,
         build: (node: ModuleNode) => T,
     ): T {
-        const previousCounter = this.counters.get(moduleType);
+        const key = this.counterKeyFor(moduleType);
+        const previousCounter = this.counters.get(key);
         const node = this.addModule(moduleType, explicitId, sourceLocation);
-        const counterAfterAdd = this.counters.get(moduleType);
+        const counterAfterAdd = this.counters.get(key);
         try {
             return build(node);
         } catch (error) {
@@ -1220,11 +1266,11 @@ export class GraphBuilder implements ChainHost {
                     this.rangedPorts.delete(port);
                 }
             }
-            if (this.counters.get(moduleType) === counterAfterAdd) {
+            if (this.counters.get(key) === counterAfterAdd) {
                 if (previousCounter === undefined) {
-                    this.counters.delete(moduleType);
+                    this.counters.delete(key);
                 } else {
-                    this.counters.set(moduleType, previousCounter);
+                    this.counters.set(key, previousCounter);
                 }
             }
             throw error;
@@ -1569,6 +1615,7 @@ export class GraphBuilder implements ChainHost {
             );
         }
         this.endOfChainCb = cb;
+        this.endOfChainBinding = this.activeBinding;
     }
 
     /**
@@ -1685,17 +1732,21 @@ export class GraphBuilder implements ChainHost {
                           1,
                       ).items
                     : setLanesFactory(monoFactory(outputs), 1).items;
-            return gainFactory(
-                mixed,
-                stage.gain,
-                tapId === undefined ? undefined : { id: tapId },
+            return this.withInternalId(() =>
+                gainFactory(
+                    mixed,
+                    stage.gain,
+                    tapId === undefined ? undefined : { id: tapId },
+                ),
             ).items;
         };
         // A gate's id names the track it gates (and, on a send, the group
         // whose gate it applies) rather than its place in the patch, so its
         // fade carries over a swap and a queued update's closes find it.
         const gated = (signal: ModuleOutput[], gate: Collection, id: string) =>
-            (trackGateFactory(signal, gate, { id }) as Collection).items;
+            this.withInternalId(
+                () => trackGateFactory(signal, gate, { id }) as Collection,
+            ).items;
         // Each track's stage and the group it plays into, by name, and each
         // sending track's final signal.
         const stagesByLabel = new Map<
@@ -1725,7 +1776,9 @@ export class GraphBuilder implements ChainHost {
             if (typeof v === 'number') {
                 return {
                     control: { locked: false, moduleId: id, value: v },
-                    signal: smoothControlFactory(v, { ...range, id }),
+                    signal: this.withInternalId(() =>
+                        smoothControlFactory(v, { ...range, id }),
+                    ),
                 };
             }
             const control: VuControl = {
@@ -1862,10 +1915,13 @@ export class GraphBuilder implements ChainHost {
                     // fresh on a swap: carried over, it would glide to its
                     // new state, and the gate would switch late.
                     const gate = gates.get(group.label) ? 5 : 0;
-                    const muteSig = signalFactory(gate, {
-                        ...GATE_RANGE,
-                        id: `__vuMute_${sk}`,
-                    }) as Collection;
+                    const muteSig = this.withInternalId(
+                        () =>
+                            signalFactory(gate, {
+                                ...GATE_RANGE,
+                                id: `__vuMute_${sk}`,
+                            }) as Collection,
+                    );
                     const muteSpec = this.modules.get(`__vuMute_${sk}`);
                     if (muteSpec) {
                         muteSpec.skipStateTransfer = true;
@@ -2041,14 +2097,18 @@ export class GraphBuilder implements ChainHost {
                 '__vuGain_main',
             );
             const gainedMix = gainFactory(
-                this.endOfChainCb(finalMix),
+                this.withBinding(this.endOfChainBinding, () =>
+                    this.endOfChainCb(finalMix),
+                ),
                 mainGain.signal,
             );
 
             // The root output's lanes are device channels, so whatever stereo
             // the end-of-chain callback or a signal main gain brings in is
             // folded, keeping each lane on its own channel.
-            signalFactory(monoFactory(gainedMix), { id: 'ROOT_OUTPUT' });
+            this.withInternalId(() =>
+                signalFactory(monoFactory(gainedMix), { id: 'ROOT_OUTPUT' }),
+            );
 
             // End-of-chain master meter, pinned to the panel's right side.
             // Taps ROOT_OUTPUT itself (post end-of-chain + global gain), so
@@ -2074,7 +2134,7 @@ export class GraphBuilder implements ChainHost {
                 group.finalize();
             }
             // No outputs registered - create silent root signal (0V)
-            signalFactory(0, { id: 'ROOT_OUTPUT' });
+            this.withInternalId(() => signalFactory(0, { id: 'ROOT_OUTPUT' }));
             for (const bus of this.busses) {
                 bus.finalize();
             }
@@ -2391,6 +2451,7 @@ export class GraphBuilder implements ChainHost {
         }
         const gate = Array.isArray(rawGate) ? [...rawGate] : rawGate;
         this.pianorollRequests.push({
+            binding: this.activeBinding,
             gate,
             items,
             settings,
@@ -2424,6 +2485,7 @@ export class GraphBuilder implements ChainHost {
         this.keyframesPanels = [];
         this.counters.clear();
         this.outGroups.clear();
+        this.busses = [];
         this.bussesByName.clear();
         this.groups = [];
         this.groupsByName.clear();
@@ -2437,6 +2499,11 @@ export class GraphBuilder implements ChainHost {
         this.timeSignatureNumerator = 4;
         this.timeSignatureDenominator = 4;
         this.groove = undefined;
+        this.activeBinding = null;
+        this.internalIdDepth = 0;
+        this.endOfChainCb = (e) => e;
+        this.endOfChainBinding = null;
+        this.processingEndOfChain = false;
     }
 
     /**

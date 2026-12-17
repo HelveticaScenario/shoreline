@@ -17,6 +17,7 @@ import {
     signedNumericLiteral,
     stringLiteral,
 } from '../astLiterals';
+import type { PatchDialect } from '../dialect';
 import { parseShoreline, type ParseResult } from '../parser';
 import { quoteText } from '../quoteText';
 import { calledName } from '../runTable/callAnchor';
@@ -54,8 +55,12 @@ export interface ScopeConfigPatch {
  * character after it (V8 may report the column of the `.`), as the strict
  * parser reads it.
  */
-function findScopeCall(source: string, anchor: number): ScopeCall | null {
-    const parsed = parseShoreline(source);
+function findScopeCall(
+    source: string,
+    anchor: number,
+    dialect?: PatchDialect,
+): ScopeCall | null {
+    const parsed = parseShoreline(source, { dialect });
     const around = nodesAround(
         parsed.program,
         { end: anchor, start: anchor },
@@ -245,10 +250,11 @@ export function editScopeConfig(
     anchor: number,
     patch: ScopeConfigPatch,
     layout: CodeStyle,
+    dialect?: PatchDialect,
 ): SourceEdit | null {
     let cur = source;
     const step = (op: (found: ScopeCall) => SourceEdit | null): void => {
-        const found = findScopeCall(cur, anchor);
+        const found = findScopeCall(cur, anchor, dialect);
         const edit = found && op(found);
         if (edit) {
             cur = applyEdit(cur, edit);

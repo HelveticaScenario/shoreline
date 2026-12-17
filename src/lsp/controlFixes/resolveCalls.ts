@@ -34,13 +34,14 @@ import type { ResolvedCall } from './resolvedCall';
 
 /** What one set of declarations has told the server so far. */
 interface LibCache {
-    index?: LibIndex;
+    indices: Map<string, LibIndex>;
     /** By the declaration's file and place in it. */
     callables: Map<string, LibCallable | null>;
 }
 
 const cacheOf = oncePer((_schemas: readonly ModuleSchema[]): LibCache => ({
     callables: new Map(),
+    indices: new Map(),
 }));
 
 async function indexOf(
@@ -48,11 +49,18 @@ async function indexOf(
     program: Program,
     libPath: string,
 ): Promise<LibIndex | null> {
-    if (!cache.index) {
-        const file = await program.getSourceFile(libPath);
-        cache.index = file && new LibIndex(file);
+    const known = cache.indices.get(libPath);
+    if (known) {
+        return known;
     }
-    return cache.index ?? null;
+    const file = await program.getSourceFile(libPath);
+    if (!file) {
+        return null;
+    }
+    const index = new LibIndex(file);
+    cache.indices.set(libPath, index);
+    cache.indices.set(file.fileName, index);
+    return index;
 }
 
 /** The calls in `root`, by where their argument lists start. */
@@ -167,8 +175,12 @@ export async function resolveCalls(
         if (!node || !file) {
             return null;
         }
-        cache.index ??= new LibIndex(file);
-        const callable = cache.index.at(node.pos);
+        let index = cache.indices.get(file.fileName);
+        if (!index) {
+            index = new LibIndex(file);
+            cache.indices.set(file.fileName, index);
+        }
+        const callable = index.at(node.pos);
         cache.callables.set(key, callable);
         return callable;
     };

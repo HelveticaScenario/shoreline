@@ -64,6 +64,7 @@ const TYPE_DECLARATIONS = new Set([
 
 /** Each kind of node that holds a list of statements, and the key of the list. */
 const STATEMENT_LISTS: ReadonlyMap<string, string> = new Map([
+    ['BlockExpression', 'body'],
     ['BlockStatement', 'body'],
     ['Program', 'body'],
     ['StaticBlock', 'body'],
@@ -264,6 +265,12 @@ export function unwrapExpression(node: ShorelineNode): ShorelineNode {
 export function resultsOf(node: ShorelineNode): ShorelineNode[] {
     const value = unwrapAssertions(node);
     switch (value.type) {
+        case 'BlockExpression': {
+            const last = value.body.at(-1);
+            return last?.type === 'ExpressionStatement'
+                ? resultsOf(last.expression)
+                : [];
+        }
         case 'ConditionalExpression':
             return [value.consequent, value.alternate].flatMap(resultsOf);
         case 'LogicalExpression':

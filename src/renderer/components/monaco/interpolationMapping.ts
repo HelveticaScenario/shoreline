@@ -4,6 +4,7 @@
  */
 import {
     expressionOf,
+    type PatchDialect,
     type ResolvedInterpolation,
     type SourceSpan,
 } from '@shoreline/lang';
@@ -17,8 +18,11 @@ export interface InterpolationRegion {
 }
 
 /** Each `${...}` of a literal, counted from after its opening quote. */
-function interpolationsOf(literal: string): SourceSpan[] {
-    const node = expressionOf(literal);
+function interpolationsOf(
+    literal: string,
+    dialect?: PatchDialect,
+): SourceSpan[] {
+    const node = expressionOf(literal, dialect);
     if (node?.type !== 'TemplateLiteral') {
         return [];
     }
@@ -36,9 +40,10 @@ function interpolationsOf(literal: string): SourceSpan[] {
 export function regionsByText(
     literal: string,
     evaluated: string,
+    dialect?: PatchDialect,
 ): InterpolationRegion[] | null {
     const content = literal.slice(1, -1);
-    const spans = interpolationsOf(literal);
+    const spans = interpolationsOf(literal, dialect);
     const textAfter = (i: number) =>
         content.slice(spans[i]?.end ?? 0, spans[i + 1]?.start);
     if (spans.length === 0 || !evaluated.startsWith(textAfter(-1))) {
@@ -66,8 +71,9 @@ export function regionsByText(
 function regionsByResolution(
     literal: string,
     resolutions: readonly ResolvedInterpolation[],
+    dialect?: PatchDialect,
 ): InterpolationRegion[] | null {
-    const spans = interpolationsOf(literal);
+    const spans = interpolationsOf(literal, dialect);
     return spans.length > 0 && spans.length === resolutions.length
         ? spans.map((source, i) => ({
               evaluatedLength: resolutions[i].evaluatedLength,
@@ -110,6 +116,7 @@ function placeInValue(
     resolutions: readonly ResolvedInterpolation[],
     textIn: (span: SourceSpan) => string,
     edge: 'start' | 'end',
+    dialect?: PatchDialect,
 ): number | null {
     const found = resolutions.find(({ evaluatedLength, evaluatedStart }) => {
         const offset = evaluated - evaluatedStart;
@@ -122,13 +129,20 @@ function placeInValue(
     }
     const { constLiteralSpan, nestedResolutions = [] } = found;
     const offset = evaluated - found.evaluatedStart;
-    const nested = placeInValue(offset, nestedResolutions, textIn, edge);
+    const nested = placeInValue(
+        offset,
+        nestedResolutions,
+        textIn,
+        edge,
+        dialect,
+    );
     if (nested !== null) {
         return nested;
     }
     const regions = regionsByResolution(
         textIn(constLiteralSpan),
         nestedResolutions,
+        dialect,
     );
     const inLiteral = regions && toSourceOffset(regions, offset);
     return constLiteralSpan.start + 1 + (inLiteral ?? offset);
@@ -143,18 +157,19 @@ export function spanLocator(
     evaluated: string,
     resolutions: readonly ResolvedInterpolation[],
     textIn: (span: SourceSpan) => string,
+    dialect?: PatchDialect,
 ): (start: number, end: number) => SourceSpan | null {
     const literal = textIn(literalSpan);
     const contentStart = literalSpan.start + 1;
-    if (interpolationsOf(literal).length === 0) {
+    if (interpolationsOf(literal, dialect).length === 0) {
         return (start, end) => ({
             end: contentStart + end,
             start: contentStart + start,
         });
     }
     const regions =
-        regionsByResolution(literal, resolutions) ??
-        regionsByText(literal, evaluated);
+        regionsByResolution(literal, resolutions, dialect) ??
+        regionsByText(literal, evaluated, dialect);
     return (start, end) => {
         if (!regions) {
             return null;
@@ -164,8 +179,14 @@ export function spanLocator(
         if (from !== null && to !== null) {
             return { end: contentStart + to, start: contentStart + from };
         }
-        const valueStart = placeInValue(start, resolutions, textIn, 'start');
-        const valueEnd = placeInValue(end, resolutions, textIn, 'end');
+        const valueStart = placeInValue(
+            start,
+            resolutions,
+            textIn,
+            'start',
+            dialect,
+        );
+        const valueEnd = placeInValue(end, resolutions, textIn, 'end', dialect);
         return valueStart === null || valueEnd === null
             ? null
             : { end: valueEnd, start: valueStart };

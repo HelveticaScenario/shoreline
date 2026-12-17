@@ -4,7 +4,7 @@
  * payload behind it.
  */
 
-import type { PatchLocation } from '@shoreline/lang';
+import type { PatchDialect, PatchLocation } from '@shoreline/lang';
 import {
     captureSourceLocation,
     withSourceLocation,
@@ -23,16 +23,40 @@ const PAYLOADS = new WeakMap<object, object>();
 const BUILT_AT = new WeakMap<object, PatchLocation | undefined>();
 
 /**
- * `$cycle` params a pattern carries from `.playhead` and `.ribbon`. Every
- * `$cycle` that plays the pattern takes them, unless its own config names
- * them too.
+ * Every pattern payload, with the top-level `.sl2` binding active when it was built.
+ */
+const BUILT_IN_BINDING = new WeakMap<object, string | null>();
+
+/**
+ * `$cycle` params a pattern carries from `.playhead`, `.ribbon`, `.groove`,
+ * `.velocity`, and `.lanes`. Every `$cycle` that plays the pattern takes them,
+ * unless its own config names them too.
  */
 export interface CycleSettings {
     playhead?: unknown;
     ribbon?: unknown;
+    groove?: unknown;
+    velocity?: unknown;
+    lanes?: unknown;
 }
 
 const CYCLE_SETTINGS = new WeakMap<object, CycleSettings>();
+
+export interface PatternRuntimeHooks {
+    dialect?: PatchDialect;
+    currentBinding?: () => string | null;
+    withBinding?: <T>(binding: string | null, fn: () => T) => T;
+}
+
+let activeDialect: PatchDialect = 'sl';
+let activeBindingReader: (() => string | null) | null = null;
+let activeBindingRunner:
+    (<T>(binding: string | null, fn: () => T) => T) | null = null;
+
+/** Whether the active DSL execution is running a `.sl2` patch. */
+export function isSl2PatternRuntime(): boolean {
+    return activeDialect === 'sl2';
+}
 
 /**
  * Record `payload` as the wire payload of the pattern `handle`, built by the
@@ -45,6 +69,10 @@ export function registerPattern(
 ): void {
     PAYLOADS.set(handle, payload);
     BUILT_AT.set(payload, captureSourceLocation());
+    BUILT_IN_BINDING.set(
+        payload,
+        activeBindingReader ? activeBindingReader() : null,
+    );
     CYCLE_SETTINGS.set(payload, settings);
 }
 
@@ -89,9 +117,15 @@ let activeCycleFactory: CycleFactory | null = null;
 /** The `$cycle` each pattern plays through in the active DSL execution. */
 let sharedCycles = new WeakMap<object, unknown>();
 
-export function setActiveCycleFactory(factory: CycleFactory | null): void {
+export function setActiveCycleFactory(
+    factory: CycleFactory | null,
+    hooks?: PatternRuntimeHooks,
+): void {
     activeCycleFactory = factory;
     sharedCycles = new WeakMap();
+    activeDialect = factory ? (hooks?.dialect ?? 'sl') : 'sl';
+    activeBindingReader = factory ? (hooks?.currentBinding ?? null) : null;
+    activeBindingRunner = factory ? (hooks?.withBinding ?? null) : null;
 }
 
 /** A new `$cycle` playing `pattern`, given `$cycle`'s remaining arguments. */
@@ -106,13 +140,17 @@ export function makeCycle(pattern: object, rest: unknown[]): unknown {
  * The one `$cycle` a pattern plays through when it is used as a module: read
  * as a signal, or through any collection member. Made on first use, as a
  * module of the call that built the pattern, so its errors point there.
+ * In `.sl2`, the `$cycle` is created under the binding captured when the
+ * pattern was declared or transformed.
  */
 export function cycleOf(pattern: object): unknown {
     const payload = patternPayload(pattern);
     let cycle = sharedCycles.get(payload);
     if (cycle === undefined) {
+        const binding = BUILT_IN_BINDING.get(payload) ?? null;
+        const build = () => makeCycle(payload, []);
         cycle = withSourceLocation(BUILT_AT.get(payload), () =>
-            makeCycle(payload, []),
+            activeBindingRunner ? activeBindingRunner(binding, build) : build(),
         );
         sharedCycles.set(payload, cycle);
     }

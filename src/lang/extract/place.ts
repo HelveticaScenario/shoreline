@@ -71,7 +71,8 @@ export function constantPlace(value: PlacedNode): Place | null {
                 (step) =>
                     step.node.type === 'PropertyDefinition' ||
                     step.childKey === 'params' ||
-                    step.node.type === 'BlockStatement',
+                    step.node.type === 'BlockStatement' ||
+                    step.node.type === 'BlockExpression',
             );
             if (path[outer]?.node.type !== 'PropertyDefinition') {
                 return null;
@@ -118,9 +119,11 @@ export function insertionOffset(
         return guard ? at - guard[1].length : at;
     }
     // Comments that open the patch are about all of it, unless one steers the
-    // checker and has to stay next to its line.
+    // checker or control panel and has to stay next to its line.
     return source.slice(0, at).trim() === '' &&
-        !/@ts-(?:ignore|expect-error)/.test(source.slice(at, statement.start))
+        !/@(?:ts-(?:ignore|expect-error)|collapsed)\b/.test(
+            source.slice(at, statement.start),
+        )
         ? statement.start
         : at;
 }

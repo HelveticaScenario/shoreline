@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileNameToDocumentURI } from 'typescript-7/async';
-import { SHORELINE_PRELUDE_DTS } from '@shoreline/lang';
+import { SHORELINE_PRELUDE_DTS, type PatchDialect } from '@shoreline/lang';
 import { SESSION_DIR_PREFIX } from '../shared/languageTooling';
 
 export interface SessionDirPaths {
@@ -10,8 +10,19 @@ export interface SessionDirPaths {
     rootUri: string;
     libPath: string;
     libUri: string;
+    libPathV2: string;
+    libUriV2: string;
     preludePath: string;
     patchesDir: string;
+    patchesDirV2: string;
+}
+
+/** The declaration file path for `dialect`. */
+export function libPathFor(
+    paths: SessionDirPaths,
+    dialect: PatchDialect,
+): string {
+    return dialect === 'sl2' ? paths.libPathV2 : paths.libPath;
 }
 
 const SHARED_COMPILER_OPTIONS = {
@@ -84,15 +95,18 @@ function createSessionRoot(parent: string): string {
 /**
  * Manages the isolated temporary session directory for `tsc --lsp`:
  *   `<root>/shoreline.d.ts`
+ *   `<root>/shoreline-v2.d.ts`
  *   `<root>/prelude.d.ts`
  *   `<root>/patches/tsconfig.json`
+ *   `<root>/patches-v2/tsconfig.json`
  *
  * Open patches live strictly in `tsc --lsp`'s in-memory `OverlayFS` under
- * `<root>/patches/<id>.ts`.
+ * `<root>/patches/<id>.ts` (`.sl`) or `<root>/patches-v2/<id>.ts` (`.sl2`).
  */
 export class SessionDirectory {
     readonly paths: SessionDirPaths;
     private libSource = 'export {};\n';
+    private libSourceV2 = 'export {};\n';
     private removed = false;
 
     /** `baseDir` is the directory to use, by default a new one in `tempDir`. */
@@ -101,14 +115,19 @@ export class SessionDirectory {
         fs.mkdirSync(rawRoot, { recursive: true });
         const root = fs.realpathSync(rawRoot);
         const patchesDir = path.join(root, 'patches');
+        const patchesDirV2 = path.join(root, 'patches-v2');
 
         const libPath = path.join(root, 'shoreline.d.ts');
+        const libPathV2 = path.join(root, 'shoreline-v2.d.ts');
         const preludePath = path.join(root, 'prelude.d.ts');
 
         this.paths = {
             libPath,
+            libPathV2,
             libUri: tscUri(libPath),
+            libUriV2: tscUri(libPathV2),
             patchesDir,
+            patchesDirV2,
             preludePath,
             root,
             rootUri: tscUri(root),
@@ -116,6 +135,10 @@ export class SessionDirectory {
 
         if (fs.existsSync(libPath)) {
             this.libSource = fs.readFileSync(libPath, 'utf8');
+            this.libSourceV2 = this.libSource;
+        }
+        if (fs.existsSync(libPathV2)) {
+            this.libSourceV2 = fs.readFileSync(libPathV2, 'utf8');
         }
         this.restore();
     }
@@ -144,23 +167,45 @@ export class SessionDirectory {
                 2,
             ),
         );
+        atomicWriteFile(
+            path.join(paths.patchesDirV2, 'tsconfig.json'),
+            JSON.stringify(
+                {
+                    compilerOptions: SHARED_COMPILER_OPTIONS,
+                    include: [
+                        '../shoreline-v2.d.ts',
+                        '../prelude.d.ts',
+                        './**/*.ts',
+                    ],
+                },
+                null,
+                2,
+            ),
+        );
         atomicWriteFile(paths.preludePath, SHORELINE_PRELUDE_DTS);
         if (!fs.existsSync(paths.libPath)) {
             atomicWriteFile(paths.libPath, this.libSource);
         }
+        if (!fs.existsSync(paths.libPathV2)) {
+            atomicWriteFile(paths.libPathV2, this.libSourceV2);
+        }
     }
 
-    updateDeclarations(libSource: string): void {
+    updateDeclarations(libSource: string, libSourceV2?: string): void {
         this.libSource = libSource;
+        this.libSourceV2 = libSourceV2 ?? libSource;
         if (this.removed) {
             return;
         }
         atomicWriteFile(this.paths.libPath, this.libSource);
+        atomicWriteFile(this.paths.libPathV2, this.libSourceV2);
     }
 
     /** The URI of the file tsc has open for a patch. */
-    virtualUri(id: string): string {
-        return tscUri(path.join(this.paths.patchesDir, `${id}.ts`));
+    virtualUri(id: string, dialect: PatchDialect = 'sl'): string {
+        const dir =
+            dialect === 'sl2' ? this.paths.patchesDirV2 : this.paths.patchesDir;
+        return tscUri(path.join(dir, `${id}.ts`));
     }
 
     /** Deletes the directory for good: nothing is written to it after. */

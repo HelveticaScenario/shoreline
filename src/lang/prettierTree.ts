@@ -3,6 +3,7 @@
  * printer reads.
  */
 import {
+    isBlockExpression,
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
@@ -13,6 +14,7 @@ import { isOpenNode, openNode, type OpenNode } from './nodeBase';
 import type { ParseResult } from './parser';
 import { identifier, make, type TreeSource } from './prettierNodes';
 import {
+    blockExpression,
     inlineBinding,
     keepBrackets,
     patternQuote,
@@ -305,6 +307,9 @@ function adaptOne(
 ): OpenNode {
     if (isTrackStatement(node)) {
         return trackStatement(node);
+    }
+    if (isBlockExpression(node)) {
+        return blockExpression(node);
     }
     if (isInlineBindingExpression(node)) {
         return inlineBinding(node);

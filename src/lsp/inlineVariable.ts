@@ -112,8 +112,8 @@ function wordsOf(schemas: readonly ModuleSchema[]): Set<string> {
 }
 
 /**
- * Puts the value of the variable `name` in place of each use.
- * Null when it names none, or the patch could then do something else.
+ * Puts the value of the variable `name` names in place of each use. Null when
+ * it names none, or the patch could then do something else.
  */
 export async function computeInlineVariableRefactor(
     { services, signal }: RequestContext,
@@ -153,6 +153,7 @@ export async function computeInlineVariableRefactor(
         inlined.text,
         inlined.spans,
         services.getSettings(),
+        parsed.dialect,
     );
     return {
         edit: versionedWorkspaceEdit(doc, minimalTextEdits(doc, formatted)),

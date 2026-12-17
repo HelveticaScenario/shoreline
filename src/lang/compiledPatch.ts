@@ -1,11 +1,13 @@
 import type { SpanMapSegment } from 'typescript-7/ast';
 import type { ShorelineDiagnostic } from './ast';
+import type { PatchDialect } from './dialect';
 import type { TrackCallSpan } from './lower';
 import type { RunTable } from './runTable';
 
 /** A patch ready to run, and what maps its positions back to its text. */
 export interface CompiledPatch {
     source: string;
+    dialect?: PatchDialect;
     /** Ends without a source map comment. */
     jsCode: string;
     /** Maps `jsCode` to `loweredCode`. */

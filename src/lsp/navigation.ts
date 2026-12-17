@@ -80,9 +80,15 @@ function toLinks(
             ? (toPatchRange(doc, link.originSelectionRange, feature) ??
               undefined)
             : undefined;
-        if (link.targetUri === paths.libUri) {
+        if (
+            link.targetUri === paths.libUri ||
+            link.targetUri === paths.libUriV2
+        ) {
             const { character, line } = link.targetSelectionRange.start;
-            const page = docRewriter.lookupDocsAtLibPosition(line, character);
+            const page =
+                link.targetUri === paths.libUriV2
+                    ? docRewriter.lookupDocsAtLibV2Position(line, character)
+                    : docRewriter.lookupDocsAtLibPosition(line, character);
             if (page) {
                 const targetUri = docsPageUri(page);
                 links.set(targetUri, {

@@ -15,7 +15,12 @@ export function diagnosticFix(
     edit: SourceEdit,
     { isPreferred, title }: { isPreferred: boolean; title: string },
 ): CodeAction | null {
-    return addsSyntaxError(doc.text, doc.parsed.diagnostics, edit)
+    return addsSyntaxError(
+        doc.text,
+        doc.parsed.diagnostics,
+        edit,
+        doc.parsed.dialect,
+    )
         ? null
         : {
               diagnostics: [diagnostic],
