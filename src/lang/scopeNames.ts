@@ -2,8 +2,6 @@ import {
     isIdentifier,
     isNode,
     isTrackStatement,
-    isValueBindingReference,
-    isValueBindingStatement,
     type Identifier,
     type Program,
     type ShorelineNode,
@@ -164,9 +162,9 @@ export function nameMeaning(
 export function namesIn(program: Program): Set<string> {
     const names = new Set<string>();
     walkAst(program, (node) => {
-        if (isIdentifier(node) || isValueBindingReference(node)) {
+        if (isIdentifier(node)) {
             names.add(node.name);
-        } else if (isTrackStatement(node) || isValueBindingStatement(node)) {
+        } else if (isTrackStatement(node)) {
             names.add(node.name.value);
         }
     });

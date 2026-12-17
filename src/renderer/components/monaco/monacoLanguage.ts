@@ -43,11 +43,6 @@ function configurePatchPairs(monaco: Monaco) {
             { close: '`', open: '`' },
             { close: '>', open: '<' },
         ],
-        // Include an optional leading `~` so `getWordAtPosition` (completions,
-        // hover, rename word ranges) keeps `.sl2` `~groove` names intact.
-        // Double-click / word selection uses `wordSeparators` in editorOptions.
-        wordPattern:
-            /(-?\d*\.\d\w*)|(~?[^`~!@#%^&*()\-=+[{\]}\\|;:'",.<>/?\s]+)/,
     });
 }
 

@@ -1,7 +1,6 @@
 import {
     isIdentifier,
     isInlineBindingExpression,
-    isValueBindingReference,
     type ShorelineNode,
 } from '../ast';
 import { isRewritableLiteral } from '../astLiterals';
@@ -37,14 +36,8 @@ export function readLiteral(
     const value = unwrapAssertions(node);
     const inline = isInlineBindingExpression(value) ? value : null;
     const name = inline ? inline.id : value;
-    const binding =
-        isIdentifier(name) || isValueBindingReference(name)
-            ? scopes.resolve(name)
-            : null;
-    const named =
-        inline !== null ||
-        isIdentifier(value) ||
-        isValueBindingReference(value);
+    const binding = isIdentifier(name) ? scopes.resolve(name) : null;
+    const named = inline !== null || isIdentifier(value);
     const held = inline ? inline.right : binding?.init;
     const literal = named ? held && unwrapAssertions(held) : value;
     return literal && isLiteral(literal) ? { binding, literal, named } : null;

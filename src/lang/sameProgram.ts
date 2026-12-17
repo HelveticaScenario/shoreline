@@ -1,4 +1,4 @@
-import { isTrackStatement, isValueBindingStatement } from './ast';
+import { isTrackStatement } from './ast';
 import { blankComments, isCastArrow } from './castArrow';
 import { isOpenNode, openNode, type BaseNode, type OpenNode } from './nodeBase';
 import type { ParseResult } from './parser';
@@ -110,12 +110,6 @@ function canonical(node: OpenNode): unknown {
             label: canonicalizeTrackLabel(node.label.raw),
         };
     }
-    if (isValueBindingStatement(node)) {
-        return {
-            body: canonical(openNode(node.body)),
-            valueLabel: node.label.raw,
-        };
-    }
     switch (node.type) {
         case 'ClassDeclaration':
         case 'ClassExpression':
@@ -171,7 +165,7 @@ function words({ comments: found, program, source }: ParseResult): string[] {
         ) {
             spelled.push(node);
         }
-        if (isTrackStatement(node) || isValueBindingStatement(node)) {
+        if (isTrackStatement(node)) {
             spelled.push(node.label);
         }
     });

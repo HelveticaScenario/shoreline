@@ -43,9 +43,6 @@ const ASSIGNMENT_CODES: ReadonlySet<unknown> = new Set([
 /** "Does not satisfy", which lowered code checks each expected type with. */
 const SATISFIES_CODE = 1360;
 
-/** "'x' is declared but its value is never read." */
-const UNUSED_LOCAL_CODE = 6133;
-
 /** The patch's own errors on text that tsc reads as something else. */
 const MISREAD_CODES: ReadonlySet<string> = new Set([
     DIAGNOSTIC_CODES.PATCH_SYNTAX,
@@ -84,7 +81,6 @@ export class TscDiagnosticReader {
         private readonly doc: OpenDocumentState,
         private readonly ownErrors: readonly ShorelineDiagnostic[],
         kinds: ReadonlyMap<string, TrackKind>,
-        private readonly voidValueBindings: ReadonlySet<number> = new Set(),
     ) {
         this.rewording = new TscRewording(doc, kinds);
         this.refusedNames = refusedNames(
@@ -150,8 +146,6 @@ export class TscDiagnosticReader {
         const span = this.locate(item);
         if (
             !span ||
-            (Number(item.code) === UNUSED_LOCAL_CODE &&
-                this.voidValueBindings.has(span.start)) ||
             this.doc.parsed.broken.some((broken) => overlaps(broken, span)) ||
             this.isRepeated(item, span) ||
             this.takenNames.isUsedAt(span)

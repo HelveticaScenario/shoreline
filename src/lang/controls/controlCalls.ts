@@ -2,12 +2,7 @@
  * Locates DSL control calls (`$slider`, `$btn`, `$toggleBtn`, `$cGroup`) and
  * resolves the statically known control group path each belongs to.
  */
-import {
-    isIdentifier,
-    isValueBindingReference,
-    type Program,
-    type ShorelineNode,
-} from '../ast';
+import { isIdentifier, type Program, type ShorelineNode } from '../ast';
 import { callArguments, stringLiteral } from '../astLiterals';
 import { isGlobal } from '../effects/values';
 import { isField, propertiesOf } from '../edits/nodeLists';
@@ -99,7 +94,7 @@ function groupPathOf(
     reading: readonly Binding[] = [],
 ): string[] | null {
     const node = unwrapExpression(expr);
-    if (isIdentifier(node) || isValueBindingReference(node)) {
+    if (isIdentifier(node)) {
         const binding = scopes.resolve(node);
         return binding?.init && !reading.includes(binding)
             ? groupPathOf(binding.init, scopes, program, [...reading, binding])

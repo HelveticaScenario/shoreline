@@ -10,6 +10,7 @@ import {
     SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VOID_FN,
     unwrittenMixerMessage,
     type PatchPositions,
     type TrackCallSpan,
@@ -100,6 +101,19 @@ export function installTracks(
         enumerable: false,
         value: <T>(name: string, fn: () => T): T =>
             builder.withBinding(name, fn),
+        writable: false,
+    });
+    Object.defineProperty(sandbox, SL_VOID_FN, {
+        configurable: false,
+        enumerable: false,
+        value: <T>(name: string, fn: () => T): void => {
+            const result = builder.withBinding(name, fn);
+            if (result !== undefined) {
+                throw new Error(
+                    `Top-level call to ${name} must return void in .sl2; assign it to a track or const`,
+                );
+            }
+        },
         writable: false,
     });
 }

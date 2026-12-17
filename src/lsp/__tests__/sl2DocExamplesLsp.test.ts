@@ -10,7 +10,7 @@ import { setUpDiagnostics } from './diagnosticsHarness';
 
 const { problemsIn } = setUpDiagnostics('.sl2');
 
-const PROBE = "~__sl2Probe: 'probe' satisfies number";
+const PROBE = "const _sl2Probe = 'probe' satisfies number";
 const PROBE_ERROR = [
     1360,
     'satisfies',

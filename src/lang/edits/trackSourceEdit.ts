@@ -13,7 +13,6 @@ import {
     isIdentifier,
     isNode,
     isTrackStatement,
-    isValueBindingStatement,
     outerRange,
     type MemberExpression,
     type ShorelineNode,
@@ -30,7 +29,6 @@ import {
 } from '../nodeQueries';
 import { numberText } from '../quoteText';
 import { brokenAt, parseShoreline, type ParseResult } from '../parser';
-import { namesIn, unusedName } from '../scopeNames';
 import { withTrackState, type TrackState } from '../trackLabels';
 import { walkAst } from '../walk';
 import {
@@ -158,7 +156,6 @@ const CHAINABLE_TYPES = new Set([
     'Identifier',
     'MemberExpression',
     'TaggedTemplateExpression',
-    'ValueBindingReference',
 ]);
 
 /** Whether `.name` can be written straight after `e`. */
@@ -259,20 +256,6 @@ function lastMainGain({
         ) {
             expressions.add(unwrapAssertions(node.expression));
         }
-        if (isValueBindingStatement(node) && statements.has(node)) {
-            const body = unwrapAssertions(node.body);
-            expressions.add(body);
-            if (body.type === 'BlockExpression') {
-                for (const stmt of body.body) {
-                    if (
-                        stmt.type === 'ExpressionStatement' &&
-                        isNode(stmt.expression)
-                    ) {
-                        expressions.add(unwrapAssertions(stmt.expression));
-                    }
-                }
-            }
-        }
         if (
             node.type === 'CallExpression' &&
             isIdentifier(node.callee) &&
@@ -313,11 +296,7 @@ export function computeSetMainGainEdit(
     }
     const needsNewline = source.length > 0 && !source.endsWith('\n');
     const end = source.length;
-    const prefix =
-        dialect === 'sl2'
-            ? `~${unusedName('mainGain', namesIn(parsed.program), '', 1)}: `
-            : '';
-    const text = `${needsNewline ? '\n' : ''}${prefix}$setMainGain(${newText})\n`;
+    const text = `${needsNewline ? '\n' : ''}$setMainGain(${newText})\n`;
     if (parsed.recovered) {
         // Broken text at the end of the patch may take in what follows it.
         const appended = parseShoreline(source + text, {

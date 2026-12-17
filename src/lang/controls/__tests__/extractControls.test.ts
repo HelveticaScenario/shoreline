@@ -271,24 +271,26 @@ describe('extractControls groups', () => {
 });
 
 describe('.sl2 automatic binding cGroups', () => {
-    test('creates automatic cGroups only for bindings that define a control', () => {
+    test('creates automatic cGroups only for const/track bindings that define a control, leaving top-level void calls at root', () => {
         const source = [
-            `~tempo: $setTempo(120)`,
-            `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            `$setTempo(120)`,
+            `$setMainGain($slider('main', 5, 0, 5))`,
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
             `bass: $saw('c2')`,
-            `kick: $tr808.kick(~map._bd, { decay: $slider('decay', 3, 0, 5) }).amp($toggleBtn('on', true))`,
+            `kick: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) }).amp($toggleBtn('on', true))`,
             `snare: $tr808.snare($btn('hit'))`,
         ].join('\n');
         const { buttons, groups, sliders } = extractControls(source, 'sl2');
         expect(
             groups.map((g) => [g.group, g.label, g.collapsed, g.collapsible]),
         ).toEqual([
-            [[], '~map', false, true],
+            [[], 'map', false, true],
             [[], 'kick', false, true],
             [[], 'snare', false, true],
         ]);
         expect(sliders.map((s) => [s.group, s.label])).toEqual([
-            [['~map'], 'chaos'],
+            [[], 'main'],
+            [['map'], 'chaos'],
             [['kick'], 'decay'],
         ]);
         expect(buttons.map((b) => [b.group, b.label])).toEqual([
@@ -338,9 +340,9 @@ describe('.sl2 automatic binding cGroups', () => {
 
     test('explicit $cGroup overrides automatic binding cGroup and suppresses unused auto group', () => {
         const source = [
-            `~fx: $cGroup('fx', { collapsed: true })`,
+            `const fx = $cGroup('fx', { collapsed: true })`,
             `drums: $group()`,
-            `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, ~fx) })`,
+            `kick$drums: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, fx) })`,
         ].join('\n');
         const { groups, sliders } = extractControls(source, 'sl2');
         expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
@@ -351,10 +353,10 @@ describe('.sl2 automatic binding cGroups', () => {
         ]);
     });
 
-    test('reads // @collapsed above bindings and ignores detached or trailing comments', () => {
+    test('reads // @collapsed above const and track bindings and ignores detached or trailing comments', () => {
         const source = [
             `// @collapsed`,
-            `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
             ``,
             `// Main drums bus`,
             `// @collapsed`,
@@ -362,7 +364,7 @@ describe('.sl2 automatic binding cGroups', () => {
             ``,
             `// @collapsed`,
             `// Kick track`,
-            `_kick$drums: $tr808.kick(~map._bd, { decay: $slider('decay', 3, 0, 5) })`,
+            `_kick$drums: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) })`,
             ``,
             `// @collapsed`,
             ``,
@@ -371,7 +373,7 @@ describe('.sl2 automatic binding cGroups', () => {
         ].join('\n');
         const { groups } = extractControls(source, 'sl2');
         expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
-            [[], '~map', true],
+            [[], 'map', true],
             [[], 'drums', true],
             [['drums'], 'kick', true],
             [[], 'bass', false],
@@ -426,16 +428,16 @@ describe('.sl2 automatic binding cGroups', () => {
         expect(applyEdit(collapsed, expandEdit!)).toBe(source);
     });
 
-    test('Prettier preserves // @collapsed above tracks and ~ bindings', async () => {
+    test('Prettier preserves // @collapsed above tracks and const bindings', async () => {
         const source = [
             `// @collapsed`,
-            `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
             ``,
             `// @collapsed`,
             `drums: $group()`,
             ``,
             `// @collapsed`,
-            `kick$drums: $tr808.kick(~map._bd, { decay: $slider('decay', 3, 0, 5) })`,
+            `kick$drums: $tr808.kick(map._bd, { decay: $slider('decay', 3, 0, 5) })`,
         ].join('\n');
         const formatted = await prettier.format(source, {
             dialect: 'sl2',
@@ -444,7 +446,7 @@ describe('.sl2 automatic binding cGroups', () => {
         });
         const { groups } = extractControls(formatted, 'sl2');
         expect(groups.map((g) => [g.group, g.label, g.collapsed])).toEqual([
-            [[], '~map', true],
+            [[], 'map', true],
             [[], 'drums', true],
             [['drums'], 'kick', true],
         ]);
@@ -502,7 +504,7 @@ describe('.sl2 automatic binding cGroups', () => {
             `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         );
 
-        const sameLine = `  ~a: 1; kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
+        const sameLine = `  const a = 1; kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`;
         const [slKick] = extractControls(sameLine, 'sl2').groups;
         const collapseSame = groupCollapseEdit(
             sameLine,
@@ -513,18 +515,18 @@ describe('.sl2 automatic binding cGroups', () => {
         );
         const afterCollapse = applyEdit(sameLine, collapseSame!);
         expect(afterCollapse).toBe(
-            `  ~a: 1;\n  // @collapsed\n  kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+            `  const a = 1;\n  // @collapsed\n  kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
         );
     });
 
-    test('preserves automatic binding cGroup under loose recovery mid-edit for ~bindings and block tracks', () => {
-        const brokenTilde = [
-            `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+    test('preserves automatic binding cGroup under loose recovery mid-edit for const bindings and block tracks', () => {
+        const brokenConst = [
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
             `lead: $saw(`,
         ].join('\n');
-        const resTilde = extractControls(brokenTilde, 'sl2');
-        expect(resTilde.sliders.map((s) => [s.group, s.label])).toEqual([
-            [['~map'], 'chaos'],
+        const resConst = extractControls(brokenConst, 'sl2');
+        expect(resConst.sliders.map((s) => [s.group, s.label])).toEqual([
+            [['map'], 'chaos'],
         ]);
 
         const brokenBlock = [

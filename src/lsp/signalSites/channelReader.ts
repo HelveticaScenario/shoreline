@@ -15,7 +15,6 @@ import {
     type Identifier,
     type ScopeIndex,
     type ShorelineNode,
-    type ValueBindingReference,
 } from '@shoreline/lang';
 import {
     collectionChannels,
@@ -174,7 +173,7 @@ export class ChannelReader {
 
     /** `read()` of the value `name` has, or null when that is not known. */
     private followed<T>(
-        name: Identifier | ValueBindingReference,
+        name: Identifier,
         read: (init: ShorelineNode) => T,
     ): T | null {
         const binding = this.scopes.resolve(name);
@@ -206,7 +205,7 @@ export class ChannelReader {
         if (value.type === 'ArrayExpression') {
             return this.channelsOfAll(elementsOf(value));
         }
-        if (isIdentifier(value) || value.type === 'ValueBindingReference') {
+        if (isIdentifier(value)) {
             return this.nameChannels(value);
         }
         if (value.type === 'BlockExpression') {
@@ -274,7 +273,7 @@ export class ChannelReader {
      */
     private isMonoOutput(expression: ShorelineNode, port: string): boolean {
         const value = unwrapExpression(expression);
-        if (isIdentifier(value) || value.type === 'ValueBindingReference') {
+        if (isIdentifier(value)) {
             return (
                 this.followed(value, (init) =>
                     this.isMonoOutput(init, port),
@@ -308,12 +307,9 @@ export class ChannelReader {
         );
     }
 
-    private nameChannels(name: Identifier | ValueBindingReference): Channels {
+    private nameChannels(name: Identifier): Channels {
         const binding = this.scopes.resolve(name);
         if (!binding) {
-            if (name.type === 'ValueBindingReference') {
-                return 'unknown';
-            }
             const global = own(GLOBAL_CHANNELS, name.name);
             return global && global !== 'collection' ? global : 'unknown';
         }

@@ -2,15 +2,11 @@ import {
     isIdentifier,
     isNode,
     isTrackStatement,
-    isValueBindingReference,
-    isValueBindingStatement,
     type Expression,
     type Identifier,
     type Program,
     type ShorelineNode,
     type TrackStatement,
-    type ValueBindingReference,
-    type ValueBindingStatement,
     type VariableDeclaration,
 } from './ast';
 import { hoistsIn } from './hoistAnalysis';
@@ -116,10 +112,7 @@ export class ScopeBuilder {
     readonly parents = new Map<ShorelineNode, ShorelineNode>();
     /** What each identifier names. */
     readonly bindings = new Map<ShorelineNode, Binding>();
-    readonly references = new Map<
-        Binding,
-        (Identifier | ValueBindingReference)[]
-    >();
+    readonly references = new Map<Binding, Identifier[]>();
     /** The scope around each `switch`, which makes one of its own. */
     private readonly around = new Map<ShorelineNode, ScopeRecord>();
     private readonly meanings = new Map<Binding, Set<NameMeaning>>();
@@ -174,9 +167,7 @@ export class ScopeBuilder {
         }
 
         this.writes.push(...writtenNames(node));
-        if (isValueBindingReference(node)) {
-            this.uses.set(node, 'value');
-        } else if (isIdentifier(node) && !this.bindings.has(node)) {
+        if (isIdentifier(node) && !this.bindings.has(node)) {
             const meaning = nameMeaning(parent, key, (n) =>
                 this.parents.get(n),
             );
@@ -194,8 +185,6 @@ export class ScopeBuilder {
     ): void {
         if (isTrackStatement(node)) {
             this.declareTrack(scope, node);
-        } else if (isValueBindingStatement(node)) {
-            this.declareValueBinding(scope, node);
         } else if (node.type === 'VariableDeclaration') {
             this.declareVariables(scope, node);
         } else if (
@@ -229,22 +218,6 @@ export class ScopeBuilder {
         this.parents.set(name, track);
         this.scopes.set(name, scope);
         this.declare(scope, name, 'track');
-    }
-
-    private declareValueBinding(
-        scope: ScopeRecord,
-        binding: ValueBindingStatement,
-    ): void {
-        const { end, raw, start } = binding.label;
-        const name: Identifier = {
-            end,
-            name: raw,
-            start,
-            type: 'Identifier',
-        };
-        this.parents.set(name, binding);
-        this.scopes.set(name, scope);
-        this.declare(scope, name, 'const', binding.body);
     }
 
     private declareVariables(
@@ -418,14 +391,6 @@ export class ScopeBuilder {
 
     private resolveUses(): void {
         for (const [node, meaning] of this.uses) {
-            if (isValueBindingReference(node)) {
-                const binding = this.lookUpName(node, `~${node.name}`, meaning);
-                if (binding) {
-                    this.bindings.set(node, binding);
-                    this.references.get(binding)?.push(node);
-                }
-                continue;
-            }
             const binding = isIdentifier(node) && this.lookUp(node, meaning);
             if (binding) {
                 this.bindings.set(node, binding);
@@ -441,21 +406,13 @@ export class ScopeBuilder {
     }
 
     private lookUp(node: Identifier, meaning: NameMeaning): Binding | null {
-        return this.lookUpName(node, node.name, meaning);
-    }
-
-    private lookUpName(
-        node: ShorelineNode,
-        name: string,
-        meaning: NameMeaning,
-    ): Binding | null {
         let scope: ScopeRecord | null = this.scopes.get(node) ?? null;
         for (; scope; scope = scope.parent) {
-            const binding = scope.bindings.get(name);
+            const binding = scope.bindings.get(node.name);
             if (binding && this.meanings.get(binding)?.has(meaning)) {
                 return binding;
             }
-            if (meaning === 'type' && scope.typeNames.has(name)) {
+            if (meaning === 'type' && scope.typeNames.has(node.name)) {
                 return null;
             }
         }

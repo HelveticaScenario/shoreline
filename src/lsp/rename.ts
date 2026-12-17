@@ -9,13 +9,7 @@ import {
     type WorkspaceEdit,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import {
-    applyEdits,
-    renameProblem,
-    valueBindingNameError,
-    valueBindingVarName,
-    type PatchRename,
-} from '@shoreline/lang';
+import { applyEdits, renameProblem, type PatchRename } from '@shoreline/lang';
 import {
     toPatchRange,
     toVirtualPosition,
@@ -143,41 +137,16 @@ export async function handleRename(
     }
     const { doc, position } = at;
     const { newName } = params;
-    const prepared =
-        doc.parsed.dialect === 'sl2'
-            ? await handlePrepareRename(ctx, params)
-            : null;
-    const isValueBinding = prepared?.placeholder.startsWith('~') === true;
-
-    let tscNewName = newName;
-    let patchNewName = newName;
-    if (prepared && isValueBinding) {
-        const bare = newName.startsWith('~') ? newName.slice(1) : newName;
-        patchNewName = `~${bare}`;
-        if (patchNewName === prepared.placeholder) {
-            return versionedWorkspaceEdit(doc, []);
-        }
-        const nameErr = valueBindingNameError(bare);
-        if (nameErr !== null) {
-            throw refused(nameErr);
-        }
-        tscNewName = valueBindingVarName(bare);
-    }
-
     const answer = await askTsc<WorkspaceEdit>(ctx, doc, 'rename', {
-        newName: tscNewName,
+        newName,
         position,
     });
     if (!answer) {
-        if (!prepared) {
-            // Only tsc's answer to a prepared rename says what is wrong.
-            await handlePrepareRename(ctx, params);
-        }
+        // Only tsc's answer to a prepared rename says what is wrong.
+        await handlePrepareRename(ctx, params);
         throw refused(NOTHING_TO_RENAME);
     }
-    const edits = editsInPatch(ctx, doc, answer).map((edit) =>
-        isValueBinding ? { ...edit, newText: patchNewName } : edit,
-    );
+    const edits = editsInPatch(ctx, doc, answer);
     const rename: PatchRename = {
         edited: applyEdits(
             doc.text,
@@ -186,7 +155,7 @@ export async function handleRename(
                 text: newText,
             })),
         ),
-        newName: patchNewName,
+        newName,
     };
     if (rename.edited.text === doc.text) {
         return versionedWorkspaceEdit(doc, []);

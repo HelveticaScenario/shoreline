@@ -3,13 +3,15 @@ import {
     declaredTypes,
     GENERATED_NAMES,
     GENERATED_WORDS,
+    isSameSpan,
     nameAt,
+    outerRange,
     sendsPlaceAt,
     SendsReader,
     SL_UNMIXED_TYPE,
+    sl2GlobalCall,
     trackOfValueName,
     unwrittenMixerMessage,
-    valueNameOfGenerated,
     type SourceSpan,
     type TrackKind,
 } from '@shoreline/lang';
@@ -50,10 +52,6 @@ export function withoutGeneratedNames(
     doc: OpenDocumentState,
 ): string {
     const wordFor = (name: string): string | undefined => {
-        const valueName = valueNameOfGenerated(name);
-        if (valueName !== null) {
-            return `~${valueName}`;
-        }
         const track = trackOfValueName(name);
         return track === null
             ? (GENERATED_WORDS.get(name) ??
@@ -69,7 +67,7 @@ export function withoutGeneratedNames(
         }
         out += message.slice(cursor, index) + word;
         cursor = index + name.length;
-        if (valueNameOfGenerated(name) === null && message[cursor] === '<') {
+        if (message[cursor] === '<') {
             cursor = endOfTypeArguments(message, cursor);
         }
     }
@@ -192,11 +190,30 @@ export class TscRewording {
             ?.some((name) => this.patchTypes.has(name));
     }
 
+    private isTopLevelGlobalCall(span: SourceSpan): boolean {
+        const { parsed, scopes } = this.doc;
+        if (parsed.dialect !== 'sl2') {
+            return false;
+        }
+        return parsed.program.body.some((stmt) => {
+            const call = sl2GlobalCall(stmt, scopes);
+            return call !== null && isSameSpan(outerRange(call.call), span);
+        });
+    }
+
     private rewordMismatch(
         message: string,
         span: SourceSpan,
     ): Reworded[] | null {
         const all = readMismatches(message);
+        if (all[0]?.target === 'void' && this.isTopLevelGlobalCall(span)) {
+            return [
+                {
+                    message: `Top-level call returns '${all[0].source}' instead of 'void'; assign it to a track or \`const\`.`,
+                    span,
+                },
+            ];
+        }
         const unwritten =
             all[0]?.target === SL_UNMIXED_TYPE &&
             unwrittenMixerMessage(

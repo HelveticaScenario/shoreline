@@ -1,7 +1,6 @@
 import {
     isIdentifier,
     isNode,
-    isValueBindingReference,
     type BinaryExpression,
     type CallExpression,
     type FunctionNode,
@@ -119,7 +118,6 @@ export class EffectVisitor {
                 }
                 return;
             case 'Identifier':
-            case 'ValueBindingReference':
                 this.name(node, local);
                 return;
             case 'InlineBindingExpression':
@@ -167,14 +165,13 @@ export class EffectVisitor {
     }
 
     private name(node: ShorelineNode, local: SourceSpan): void {
-        if (!isIdentifier(node) && node.type !== 'ValueBindingReference') {
+        if (!isIdentifier(node)) {
             return;
         }
         const { scopes } = this.facts;
         const binding = scopes.resolve(node);
         if (!binding) {
             if (
-                isIdentifier(node) &&
                 scopes.meaningOf(node) !== null &&
                 !node.name.startsWith('$') &&
                 !KNOWN_GLOBALS.has(node.name)
@@ -284,8 +281,7 @@ export class EffectVisitor {
         const callee = calleeOf(node)!;
         if (
             isFunction(callee) ||
-            ((isIdentifier(callee) || isValueBindingReference(callee)) &&
-                facts.scopes.resolve(callee))
+            (isIdentifier(callee) && facts.scopes.resolve(callee))
         ) {
             this.runFunction(kinds.functionAt(callee), node);
             return;

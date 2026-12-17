@@ -76,7 +76,7 @@ export function buildRunTable(
             start: node.start,
         }));
     return {
-        ...(bindings.length > 0 ? { bindings } : {}),
+        ...(program.dialect === 'sl2' ? { bindings } : {}),
         calls,
         controlErrors: allControlCalls(program)
             .filter(runs)

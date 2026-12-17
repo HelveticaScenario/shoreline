@@ -9,7 +9,6 @@ import type {
 import { SpanMapFeature } from 'typescript-7/ast';
 import {
     bindingNameAt,
-    SL_VALUE_PREFIX,
     type AnalyzedBinding,
     type SourceSpan,
 } from '@shoreline/lang';
@@ -17,7 +16,6 @@ import { HINT_TIMEOUT_MS } from './checker';
 import { toPatchRange, type OpenDocumentState } from './documentStore';
 import { rangeFromOffsets } from './lspHelpers';
 import type { RequestContext } from './serverServices';
-import { withoutGeneratedNames } from './tscMessages';
 import { askTscAt, bindingAssignment, openDocumentAt } from './tscQuery';
 
 type Documentation = Hover['contents'];
@@ -142,12 +140,8 @@ export async function handleHover(
         return null;
     }
     const range = hover.range ? toPatchRange(doc, hover.range, feature) : null;
-    const contents = rewrittenDocs(ctx, hover.contents);
     return {
-        contents: {
-            ...contents,
-            value: withoutGeneratedNames(contents.value, doc),
-        },
+        contents: rewrittenDocs(ctx, hover.contents),
         range: range ?? undefined,
     };
 }
@@ -201,19 +195,12 @@ export async function handleSignatureHelp(
         if (!help || !active) {
             return null;
         }
-        const isInternalCall =
-            ctx.services.docRewriter.isInternalName(active.label) &&
-            !active.label.startsWith(SL_VALUE_PREFIX);
-        if (!isInternalCall) {
+        if (!ctx.services.docRewriter.isInternalName(active.label)) {
             for (const sig of help.signatures) {
-                sig.label = withoutGeneratedNames(sig.label, doc);
                 if (sig.documentation) {
                     sig.documentation = rewrittenDocs(ctx, sig.documentation);
                 }
                 for (const param of sig.parameters ?? []) {
-                    if (typeof param.label === 'string') {
-                        param.label = withoutGeneratedNames(param.label, doc);
-                    }
                     if (param.documentation) {
                         param.documentation = rewrittenDocs(
                             ctx,

@@ -1,11 +1,4 @@
 import type * as MonacoNamespace from 'monaco-editor';
-import {
-    dialectForPath,
-    isValueBindingReference,
-    isValueBindingStatement,
-    parseShoreline,
-    walkAst,
-} from '@shoreline/lang';
 import { fontFamilyWithFallback, ITALIC_FONTS } from '../../shared/fonts';
 import type { AppTheme } from '../themes/types';
 import {
@@ -494,16 +487,12 @@ export class PerformanceCode {
         // A line's tokens depend on every line before it, so the text is
         // tokenized from the top through the last line in view.
         if (this.tokensStale || last > this.tokens.length) {
-            const raw = monaco.editor.tokenize(
+            this.tokens = monaco.editor.tokenize(
                 model.getValueInRange(
                     new monaco.Range(1, 1, last, model.getLineMaxColumn(last)),
                 ),
                 model.getLanguageId(),
             );
-            this.tokens =
-                dialectForPath(model.uri.toString()) === 'sl2'
-                    ? overlaySl2Tokens(model, raw)
-                    : raw;
             this.tokensStale = false;
         }
         const highlights: CodeRange[] = [];
@@ -541,92 +530,4 @@ export class PerformanceCode {
             topLine,
         };
     }
-}
-
-/**
- * Overlays `.sl2` `~name` value-binding declarations and references onto
- * Monaco's lexical tokens using the same `variable.declaration.readonly` and
- * `variable.readonly` token types bridged in `monacoThemeData`.
- */
-function overlaySl2Tokens(
-    model: Model,
-    tokenized: readonly (readonly CodeToken[])[],
-): CodeToken[][] {
-    const parsed = parseShoreline(model.getValue(), {
-        dialect: 'sl2',
-        recover: true,
-    });
-    const byLine = new Map<
-        number,
-        Array<{ end: number; start: number; type: string }>
-    >();
-    const record = (start: number, end: number, type: string) => {
-        const s = model.getPositionAt(start);
-        const e = model.getPositionAt(end);
-        const line = s.lineNumber - 1;
-        if (s.lineNumber !== e.lineNumber || line >= tokenized.length) {
-            return;
-        }
-        const entry = { end: e.column - 1, start: s.column - 1, type };
-        const list = byLine.get(line);
-        if (list) {
-            list.push(entry);
-        } else {
-            byLine.set(line, [entry]);
-        }
-    };
-    walkAst(parsed.program, (node) => {
-        if (isValueBindingStatement(node)) {
-            record(
-                node.label.start,
-                node.label.end,
-                'variable.declaration.readonly',
-            );
-        } else if (isValueBindingReference(node)) {
-            record(node.start, node.end, 'variable.readonly');
-        }
-    });
-    return tokenized.map((lineTokens, line) => {
-        const spans = byLine.get(line);
-        if (!spans || spans.length === 0) {
-            return [...lineTokens];
-        }
-        spans.sort((a, b) => a.start - b.start);
-        const lineLength = model.getLineLength(line + 1);
-        const out: CodeToken[] = [];
-        let spanIdx = 0;
-        for (let i = 0; i < lineTokens.length; i++) {
-            const tok = lineTokens[i];
-            const tokEnd =
-                i + 1 < lineTokens.length
-                    ? lineTokens[i + 1].offset
-                    : lineLength;
-            let cursor = tok.offset;
-            while (spanIdx < spans.length && spans[spanIdx].end <= cursor) {
-                spanIdx++;
-            }
-            let j = spanIdx;
-            while (j < spans.length && spans[j].start < tokEnd) {
-                const span = spans[j];
-                if (span.start > cursor) {
-                    out.push({ offset: cursor, type: tok.type });
-                }
-                const segStart = Math.max(cursor, span.start);
-                const segEnd = Math.min(tokEnd, span.end);
-                if (segStart < segEnd) {
-                    out.push({ offset: segStart, type: span.type });
-                    cursor = segEnd;
-                }
-                if (span.end <= tokEnd) {
-                    j++;
-                } else {
-                    break;
-                }
-            }
-            if (cursor < tokEnd) {
-                out.push({ offset: cursor, type: tok.type });
-            }
-        }
-        return out;
-    });
 }

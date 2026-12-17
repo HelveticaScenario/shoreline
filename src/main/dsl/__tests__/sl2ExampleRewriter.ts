@@ -5,10 +5,21 @@ import {
     isTrackStatement,
     namesIn,
     parseShoreline,
+    sl2ConstBinding,
+    sl2GlobalCall,
     unusedName,
     type Identifier,
     type ShorelineNode,
 } from '@shoreline/lang';
+
+/** Global functions whose return type is `void` and may stand bare at top level in `.sl2`. */
+const VOID_GLOBALS = new Set([
+    '$setTempo',
+    '$setMainGain',
+    '$setTimeSignature',
+    '$setGroove',
+    '$setEndOfChainCb',
+]);
 
 /**
  * Handcrafted idiomatic `.sl2` rewrites for examples that use constructs
@@ -17,29 +28,29 @@ import {
  */
 export const MANUAL_SL2_REWRITES: Readonly<Record<string, string>> = {
     '$cycle: Swung hats over a straight bass': [
-        '~groove: $setGroove($swing(0.6))',
-        '~hats: $`c5*8`',
-        '~bass: $`c2*4`.groove(0)',
+        '$setGroove($swing(0.6))',
+        'const hats = $`c5*8`',
+        'const bass = $`c2*4`.groove(0)',
         "noise: $noise('white')",
-        '  .amp($perc(~hats, { decay: 0.05 }))',
-        '  .amp(~hats._velocity)',
-        "melody: $saw(~bass).lpf('c4', 1).amp($adsr(~bass))",
+        '  .amp($perc(hats, { decay: 0.05 }))',
+        '  .amp(hats._velocity)',
+        "melody: $saw(bass).lpf('c4', 1).amp($adsr(bass))",
     ].join('\n'),
 
     '$groove: Shuffled eighths with soft offbeats': [
-        '~g: $groove({',
+        'const g = $groove({',
         '  timing: [0, 0.3],',
         '  velocity: [1, 0.6],',
         '  grid: 8,',
         '})',
-        '~seq: $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(~g).velocity(~g._velocity)',
-        'melody: $sine(~seq).amp($adsr(~seq)).amp(~seq._velocity)',
+        'const seq = $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(g).velocity(g._velocity)',
+        'melody: $sine(seq).amp($adsr(seq)).amp(seq._velocity)',
     ].join('\n'),
 
-    'Pattern.cycle': '~seq: $`c e g`.ribbon(0, 2)',
+    'Pattern.cycle': 'const seq = $`c e g`.ribbon(0, 2)',
 
     'Collection: 4': [
-        '~chord: {',
+        'const chord = {',
         "  const c = $saw('c3:m7')",
         '  for (const voice of c) voice.scope() // one voice at a time',
         '  c',
@@ -66,19 +77,19 @@ export const MANUAL_SL2_REWRITES: Readonly<Record<string, string>> = {
 
     "declarations: const [low, high] = $saw(['c3', 'e3', 'g3', 'b3']).chunk(2)":
         [
-            "~chunks: $saw(['c3', 'e3', 'g3', 'b3']).chunk(2)",
-            'sound: ~chunks[0].track({ pan: -5 })',
-            'sound2: ~chunks[1].track({ pan: 5 })',
+            "const chunks = $saw(['c3', 'e3', 'g3', 'b3']).chunk(2)",
+            'sound: chunks[0].track({ pan: -5 })',
+            'sound2: chunks[1].track({ pan: 5 })',
         ].join('\n'),
 
     "declarations: const voices = $c($sine('c3'), $sine('e3'), $sine('g3'))": [
-        "~voices: $c($sine('c3'), $sine('e3'), $sine('g3'))",
-        'keys: ~voices.amp(0.5)',
-        '~scoped: {',
-        '  for (const v of ~voices) v.scope()',
+        "const voices = $c($sine('c3'), $sine('e3'), $sine('g3'))",
+        'keys: voices.amp(0.5)',
+        'const scoped = {',
+        '  for (const v of voices) v.scope()',
         '}',
-        '~arr: [...~voices]',
-        '~first: ~voices[0]',
+        'const arr = [...voices]',
+        'const first = voices[0]',
     ].join('\n'),
 
     'declarations: melody: $`c4 e4 g4`.cycle({ ribbon: [0, 2] }).saw()':
@@ -87,11 +98,6 @@ export const MANUAL_SL2_REWRITES: Readonly<Record<string, string>> = {
 
 function inferBindingBase(stmtText: string): string {
     const trimmed = stmtText.trim();
-    if (/^\$setTempo\b/.test(trimmed)) return 'tempo';
-    if (/^\$setGroove\b/.test(trimmed)) return 'groove';
-    if (/^\$setTimeSignature\b/.test(trimmed)) return 'timeSig';
-    if (/^\$setMainGain\b/.test(trimmed)) return 'mainGain';
-    if (/^\$setEndOfChainCb\b/.test(trimmed)) return 'master';
     if (/^\$scopeXY\b/.test(trimmed)) return 'xy';
     if (/^\$v\./.test(trimmed) || /\.out\s*\(/.test(trimmed)) return 'video';
     if (/\.scope\s*\(/.test(trimmed)) return 'view';
@@ -100,12 +106,15 @@ function inferBindingBase(stmtText: string): string {
     return 'expr';
 }
 
+function isVoidGlobalCall(calleeName: string): boolean {
+    return VOID_GLOBALS.has(calleeName) || calleeName.startsWith('console.');
+}
+
 /**
  * Rewrites a valid `.sl` documentation or guide example into `.sl2`.
- * Converts top-level `const`, `function`, and bare expression statements into
- * `~name:` label bindings and rewrites every reference to those bindings to
- * `~name` (expanding shorthand properties like `{ playhead }` to
- * `{ playhead: ~playhead }`).
+ * Preserves top-level single-named `const` declarations and void global calls,
+ * converts top-level `function` declarations to `const name = (...) => { ... }`,
+ * and wraps non-void top-level expressions in `const name = ...`.
  */
 export function rewriteSlToSl2(source: string, title?: string): string {
     if (title && Object.hasOwn(MANUAL_SL2_REWRITES, title)) {
@@ -117,7 +126,7 @@ export function rewriteSlToSl2(source: string, title?: string): string {
     const scopes = buildScopes(parsed.program);
     const taken = new Set<string>(namesIn(parsed.program));
 
-    // Group imperative video buffer write / feedback patches into a single `~video: { ... }` block.
+    // Group imperative video buffer write / feedback patches into a single `const video = { ... }` block.
     const hasWriteStmt = body.some(
         (s) =>
             s.type === 'ExpressionStatement' &&
@@ -129,14 +138,17 @@ export function rewriteSlToSl2(source: string, title?: string): string {
             .map((line) => (line.trim() === '' ? '' : `  ${line}`))
             .join('\n');
         const name = unusedName('video', taken, '', 1);
-        return `~${name}: {\n${indented}\n}`;
+        return `const ${name} = {\n${indented}\n}`;
     }
 
     const edits: { start: number; end: number; text: string }[] = [];
-    const convertedIds: Identifier[] = [];
 
     for (const stmt of body) {
-        if (isTrackStatement(stmt)) {
+        if (isTrackStatement(stmt) || sl2ConstBinding(stmt)) {
+            continue;
+        }
+        const call = sl2GlobalCall(stmt, scopes);
+        if (call && isVoidGlobalCall(call.calleeName)) {
             continue;
         }
         if (stmt.type === 'VariableDeclaration') {
@@ -144,41 +156,16 @@ export function rewriteSlToSl2(source: string, title?: string): string {
                 .declarations;
             if (decls.length === 1) {
                 const decl = decls[0] as unknown as {
-                    id: ShorelineNode & {
-                        name?: string;
-                        typeAnnotation?: ShorelineNode;
-                    };
+                    id: ShorelineNode;
                     init: ShorelineNode | null;
                 };
                 if (isIdentifier(decl.id) && decl.init) {
-                    const name = decl.id.name;
-                    convertedIds.push(decl.id);
-                    const typeAnn = decl.id.typeAnnotation
-                        ? source
-                              .slice(
-                                  decl.id.typeAnnotation.start,
-                                  decl.id.typeAnnotation.end,
-                              )
-                              .replace(/^:\s*/, '')
-                        : null;
-                    if (typeAnn) {
-                        edits.push({
-                            end: decl.init.start,
-                            start: stmt.start,
-                            text: `~${name}: (`,
-                        });
-                        edits.push({
-                            end: decl.init.end,
-                            start: decl.init.end,
-                            text: `) satisfies ${typeAnn}`,
-                        });
-                    } else {
-                        edits.push({
-                            end: decl.init.start,
-                            start: stmt.start,
-                            text: `~${name}: `,
-                        });
-                    }
+                    // Convert top-level `let`/`var` to `const`.
+                    edits.push({
+                        end: decl.id.start,
+                        start: stmt.start,
+                        text: 'const ',
+                    });
                     continue;
                 }
             }
@@ -192,14 +179,13 @@ export function rewriteSlToSl2(source: string, title?: string): string {
                 typeParameters?: ShorelineNode;
             };
             if (fn.id) {
-                convertedIds.push(fn.id);
                 const sigStart = fn.typeParameters
                     ? fn.typeParameters.start
                     : source.indexOf('(', fn.id.end);
                 edits.push({
                     end: sigStart,
                     start: stmt.start,
-                    text: `~${fn.id.name}: `,
+                    text: `const ${fn.id.name} = `,
                 });
                 edits.push({
                     end: fn.body.start,
@@ -220,44 +206,23 @@ export function rewriteSlToSl2(source: string, title?: string): string {
             edits.push({
                 end: stmt.start,
                 start: stmt.start,
-                text: `~${name}: `,
+                text: `const ${name} = `,
             });
             continue;
         }
     }
 
-    // Rewrite every reference to converted top-level bindings to `~name`.
-    for (const id of convertedIds) {
-        const binding = scopes.root.bindings.get(id.name);
-        if (!binding) {
-            continue;
-        }
-        for (const ref of scopes.references(binding)) {
-            const parent = scopes.parentOf(ref);
-            const isShorthand =
-                parent?.type === 'Property' &&
-                (parent as unknown as { shorthand?: boolean }).shorthand ===
-                    true &&
-                (parent as unknown as { value?: ShorelineNode }).value === ref;
-            edits.push({
-                end: ref.end,
-                start: ref.start,
-                text: isShorthand
-                    ? `${ref.name}: ~${ref.name}`
-                    : `~${ref.name}`,
-            });
-        }
-    }
-
-    if (edits.length === 0) {
-        return source;
-    }
-
+    // Apply edits from back to front so offsets remain valid.
+    edits.sort((a, b) => b.start - a.start || b.end - a.end);
     let out = source;
-    for (const edit of [...edits].sort(
-        (a, b) => b.start - a.start || b.end - a.end,
-    )) {
+    for (const edit of edits) {
         out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
     }
+
+    // Drop explicit `{ id: '...' }` options that `.sl2` forbids.
+    out = out.replace(/,\s*\{\s*id:\s*['"`][^'"`]+['"`]\s*\}/g, '');
+    out = out.replace(/\{\s*id:\s*['"`][^'"`]+['"`]\s*,\s*/g, '{ ');
+    out = out.replace(/,\s*id:\s*['"`][^'"`]+['"`]\s*/g, '');
+
     return out;
 }

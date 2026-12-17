@@ -10,7 +10,6 @@ import {
     parseShoreline,
     trackOfValueName,
     unrunnableForms,
-    valueNameOfGenerated,
     type CompileResult,
     type LoweredResult,
     type ParseResult,
@@ -98,10 +97,6 @@ export function emittedPatch(
 
 function cleanDiagnosticText(text: string, lowered: LoweredResult): string {
     return text.replace(GENERATED_NAMES, (name) => {
-        const valueName = valueNameOfGenerated(name);
-        if (valueName !== null) {
-            return `~${valueName}`;
-        }
         const trackIndex = trackOfValueName(name);
         if (trackIndex !== null) {
             return lowered.trackCallSpans[trackIndex]?.label.name ?? 'track';

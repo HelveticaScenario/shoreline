@@ -154,7 +154,7 @@ function parseRun(
 
 /**
  * The statements after the broken one at `start`: from the next line that
- * starts in column 0 with a name (or `~name` in `.sl2`) and parses.
+ * starts in column 0 with a name and parses.
  */
 function nextRun(
     source: string,
@@ -162,14 +162,7 @@ function nextRun(
     dialect: PatchDialect,
 ): { start: number; run: StatementRun } | null {
     for (const at of codeLineStarts(source, start)) {
-        const startsLabel =
-            at < source.length &&
-            (isIdentifierStart(source.codePointAt(at)!) ||
-                (dialect === 'sl2' &&
-                    source[at] === '~' &&
-                    at + 1 < source.length &&
-                    isIdentifierStart(source.codePointAt(at + 1)!)));
-        if (startsLabel) {
+        if (at < source.length && isIdentifierStart(source.codePointAt(at)!)) {
             const run = parseRun(source, at, dialect);
             if (run.body.length > 0) {
                 return { run, start: at };
@@ -320,15 +313,10 @@ export function parseRecovering(
         const loose =
             error.message === UNREADABLE
                 ? null
-                : parseLoosely(
-                      source,
-                      span,
-                      {
-                          ...parserOptions(looseComments),
-                          sourceType: 'script',
-                      },
-                      dialect,
-                  );
+                : parseLoosely(source, span, {
+                      ...parserOptions(looseComments),
+                      sourceType: 'script',
+                  });
         body.push(...(loose ?? []));
         keep(looseComments);
         broken.push({

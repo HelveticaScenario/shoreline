@@ -1,13 +1,11 @@
 import {
     CodeActionTriggerKind,
-    DiagnosticSeverity,
     type CodeAction,
     type CompletionList,
     type DocumentSymbol,
     type Hover,
     type InlayHint,
     type LocationLink,
-    type SemanticTokens,
     type SignatureHelp,
     type TextEdit,
     type WorkspaceEdit,
@@ -36,58 +34,40 @@ describe('.sl2 in shoreline-lsp', () => {
         await client?.dispose();
     });
 
-    it('type-checks ~name: bindings, ~name refs, separate namespaces, anonymous blocks, and new pattern methods', async () => {
+    it('type-checks top-level const bindings, void global calls, anonymous blocks, and new pattern methods', async () => {
         const uri = 'file:///workspace/valid.sl2.mts';
         const text = [
-            '~tempo: $setTempo(124)',
-            '~g: $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })',
-            '~seq: $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(~g).velocity(~g._velocity).lanes(2).ribbon(0, 2)',
-            '~shifted: ~seq.trans("12")',
-            '~bass: {',
+            '$setTempo(124)',
+            '$setMainGain(5)',
+            '$setGroove($swing(0.55))',
+            'console.log("ready")',
+            'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })',
+            'const seq = $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(g).velocity(g._velocity).lanes(2).ribbon(0, 2)',
+            'const shifted = seq.trans("12")',
+            'const cutoff = {',
             '  const base = 400',
             '  base * 2',
             '}',
             'bass: {',
-            '  const g = $saw(~shifted)',
-            '  g.lpf(~bass)',
+            '  const osc = $saw(shifted)',
+            '  osc.lpf(cutoff)',
             '}',
-            'melody: $sine(~seq).amp($adsr(~seq)).amp(~seq._velocity)',
+            'melody: $sine(seq).amp($adsr(seq)).amp(seq._velocity)',
         ].join('\n');
         client.open(uri, text);
         const diags = await client.diagnostics(uri);
-        // Void side-effect binding ~tempo produces no TS6133 hint; zero diagnostics overall.
         expect(diags).toEqual([]);
     });
 
-    it('suppresses TS6133 on void ~ bindings while keeping unused hints on non-void ~ bindings', async () => {
-        const uri = 'file:///workspace/void-hints.sl2.mts';
-        const text = [
-            '~tempo: $setTempo(78)',
-            '~mainGain: $setMainGain(5)',
-            '~groove: $setGroove($swing(0.55))',
-            '~unused: 42',
-            'lead: $saw("c3")',
-        ].join('\n');
-        client.open(uri, text);
-        const diags = await client.diagnostics(uri);
-        expect(diags).toHaveLength(1);
-        expect(diags[0].severity).toBe(DiagnosticSeverity.Hint);
-        expect(Number(diags[0].code)).toBe(6133);
-        expect(diags[0].range.start.line).toBe(3);
-    });
-
-    it('reports type errors using ~name (never __sl_v_) for const reassignment, unknown ~ref, $cycle, .cycle, explicit id, and leaked :=', async () => {
+    it('reports type errors on non-void top-level global calls, disallowed top-level statements, $cycle, .cycle, explicit id, and leaked :=', async () => {
         const uri = 'file:///workspace/errors.sl2.mts';
         const text = [
-            '~x: 42',
-            '~mutate: {',
-            '  ~x = 99',
-            '  ~x',
-            '}',
-            '~missing: ~doesNotExist',
-            '~badCycle: $cycle($`c4 e4`)',
-            '~badMethod: $`c4 e4`.cycle()',
-            '~badId: $saw("c2", { id: "foo" })',
+            '$saw("c2")',
+            'let x = 42',
+            'const [a, b] = [1, 2]',
+            'const badCycle = $cycle($`c4 e4`)',
+            'const badMethod = $`c4 e4`.cycle()',
+            'const badId = $saw("c2", { id: "foo" })',
             'bass: $saw(seq := $`c2 e2`).amp($perc(seq))',
             'lead: $sine(seq)',
         ].join('\n');
@@ -97,28 +77,40 @@ describe('.sl2 in shoreline-lsp', () => {
             typeof d.message === 'string' ? d.message : d.message.value,
         );
         expect(JSON.stringify(diags)).not.toMatch(/__sl_/);
+        // Non-void global call at line 0 reports satisfies void error (TS1360)
         expect(
-            messages.some((m) => m.includes("'~x'") && m.includes('constant')),
+            diags.some(
+                (d) =>
+                    d.range.start.line === 0 &&
+                    typeof d.message === 'string' &&
+                    d.message.includes("'void'"),
+            ),
         ).toBe(true);
-        expect(messages.some((m) => m.includes("'~doesNotExist'"))).toBe(true);
+        // let and destructuring const at top level report SL1004
+        expect(
+            diags.some((d) => d.range.start.line === 1 && d.code === 'SL1004'),
+        ).toBe(true);
+        expect(
+            diags.some((d) => d.range.start.line === 2 && d.code === 'SL1004'),
+        ).toBe(true);
         expect(messages.some((m) => m.includes('$cycle'))).toBe(true);
         expect(messages.some((m) => m.includes('cycle'))).toBe(true);
         expect(messages.some((m) => m.includes("'id'"))).toBe(true);
         expect(messages.some((m) => m.includes("'seq'"))).toBe(true);
     });
 
-    it('shows ~name in hover, completes ~bindings (including indented lines in blocks with type details), and renames ~name', async () => {
+    it('supports hover, rename, and inline variable refactor for const bindings in .sl2', async () => {
         const uri = 'file:///workspace/features.sl2.mts';
         const text = [
-            '~g: $groove({ timing: [0, 0.3], grid: 8 })',
-            '~seq: $`c4 e4`.groove(~g)',
-            'lead: $saw(~seq)',
+            'const g = $groove({ timing: [0, 0.3], grid: 8 })',
+            'const seq = $`c4 e4`.groove(g)',
+            'lead: $saw(seq)',
         ].join('\n');
         client.open(uri, text);
 
-        // Hover on `~g` inside `.groove(~g)`
+        // Hover on `g` inside `.groove(g)`
         const hover = await client.request<Hover | null>('textDocument/hover', {
-            position: { character: 23, line: 1 },
+            position: { character: 28, line: 1 },
             textDocument: { uri },
         });
         expect(hover).not.toBeNull();
@@ -128,45 +120,14 @@ describe('.sl2 in shoreline-lsp', () => {
                 : 'value' in hover!.contents
                   ? hover!.contents.value
                   : '';
-        expect(hoverText).toContain('~g');
-        expect(hoverText).not.toContain('__sl_v_');
+        expect(hoverText).toContain('const g');
 
-        // Completions after typing `~` inside a call and on an indented line inside `{ ... }`
-        const compUri = 'file:///workspace/comp.sl2.mts';
-        const compText = ['~g: 1', '~seq: 2', 'lead: {', '    ~', '}'].join(
-            '\n',
-        );
-        client.open(compUri, compText);
-        const completions = await client.request<CompletionList>(
-            'textDocument/completion',
-            {
-                context: { triggerCharacter: '~', triggerKind: 2 },
-                position: { character: 5, line: 3 },
-                textDocument: { uri: compUri },
-            },
-        );
-        expect(completions.items.map((i) => i.label)).toEqual(['~g', '~seq']);
-        expect(completions.items[0].detail).toContain('~g:');
-
-        // Top-level column 0 `~` is a new declaration, not a completion of existing `~` names
-        const declUri = 'file:///workspace/comp-decl.sl2.mts';
-        client.open(declUri, '~g: 1\n~');
-        const declCompletions = await client.request<CompletionList>(
-            'textDocument/completion',
-            {
-                context: { triggerCharacter: '~', triggerKind: 2 },
-                position: { character: 1, line: 1 },
-                textDocument: { uri: declUri },
-            },
-        );
-        expect(declCompletions.items).toEqual([]);
-
-        // Rename `~g` -> `~swing`
+        // Rename `g` -> `swing`
         const renameEdit = await client.request<WorkspaceEdit | null>(
             'textDocument/rename',
             {
-                newName: '~swing',
-                position: { character: 23, line: 1 },
+                newName: 'swing',
+                position: { character: 28, line: 1 },
                 textDocument: { uri },
             },
         );
@@ -174,73 +135,23 @@ describe('.sl2 in shoreline-lsp', () => {
         const renamed = applyEdits(text, editsOf(renameEdit!));
         expect(renamed).toBe(
             [
-                '~swing: $groove({ timing: [0, 0.3], grid: 8 })',
-                '~seq: $`c4 e4`.groove(~swing)',
-                'lead: $saw(~seq)',
+                'const swing = $groove({ timing: [0, 0.3], grid: 8 })',
+                'const seq = $`c4 e4`.groove(swing)',
+                'lead: $saw(seq)',
             ].join('\n'),
         );
-    });
 
-    it('offers spelling quick-fixes for misspelt ~name and missing ~ prefix', async () => {
-        const uri = 'file:///workspace/spelling.sl2.mts';
-        const text = [
-            '~groove: $groove({ timing: [0, 0.3], grid: 8 })',
-            'lead: $saw($`c4 e4`.groove(~groov))',
-            'bass: $saw($`c2 e2`.groove(groove))',
-        ].join('\n');
-        client.open(uri, text);
-        const diags = await client.diagnostics(uri);
-
-        const tildeTypo = diags.find((d) => d.range.start.line === 1)!;
-        expect(tildeTypo).toBeDefined();
-        const tildeActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: { diagnostics: [tildeTypo] },
-                range: tildeTypo.range,
-                textDocument: { uri },
-            },
-        );
-        const fixTilde = tildeActions.find(
-            (a) => a.title === "Change spelling to '~groove'",
-        );
-        expect(fixTilde).toBeDefined();
-        expect(applyEdits(text, editsOf(fixTilde!.edit))).toContain(
-            '.groove(~groove))',
-        );
-
-        const missingTilde = diags.find((d) => d.range.start.line === 2)!;
-        expect(missingTilde).toBeDefined();
-        const missingActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: { diagnostics: [missingTilde] },
-                range: missingTilde.range,
-                textDocument: { uri },
-            },
-        );
-        const fixMissing = missingActions.find(
-            (a) => a.title === "Change spelling to '~groove'",
-        );
-        expect(fixMissing).toBeDefined();
-        expect(applyEdits(text, editsOf(fixMissing!.edit))).toContain(
-            '.groove(~groove))',
-        );
-    });
-
-    it('supports inline variable refactor for ~name: bindings and block-local consts in .sl2', async () => {
-        const uri = 'file:///workspace/inline.sl2.mts';
-        const text = [
-            "~freq: 'c4'",
+        // Inline variable refactor for top-level const and block-local const
+        const inlineUri = 'file:///workspace/inline.sl2.mts';
+        const inlineText = [
+            "const freq = 'c4'",
             'lead: {',
             '    const cut = 800',
-            '    $saw(~freq).lpf(cut)',
+            '    $saw(freq).lpf(cut)',
             '}',
         ].join('\n');
-        client.open(uri, text);
-
-        // Inline ~freq from its declaration label
-        const inlineValueActions = await client.request<CodeAction[]>(
+        client.open(inlineUri, inlineText);
+        const inlineActions = await client.request<CodeAction[]>(
             'textDocument/codeAction',
             {
                 context: {
@@ -249,47 +160,22 @@ describe('.sl2 in shoreline-lsp', () => {
                     triggerKind: CodeActionTriggerKind.Invoked,
                 },
                 range: {
-                    end: { character: 2, line: 0 },
-                    start: { character: 2, line: 0 },
+                    end: { character: 8, line: 0 },
+                    start: { character: 8, line: 0 },
                 },
-                textDocument: { uri },
+                textDocument: { uri: inlineUri },
             },
         );
-        expect(inlineValueActions).toHaveLength(1);
-        expect(inlineValueActions[0].title).toBe("Inline variable '~freq'");
-        const afterValueInline = applyEdits(
-            text,
-            editsOf(inlineValueActions[0].edit),
+        expect(inlineActions).toHaveLength(1);
+        const afterInline = applyEdits(
+            inlineText,
+            editsOf(inlineActions[0].edit),
         );
-        expect(afterValueInline).not.toContain('~freq');
-        expect(afterValueInline).toContain("$saw('c4').lpf(cut)");
-
-        // Inline block-local const cut
-        const inlineConstActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: {
-                    diagnostics: [],
-                    only: ['refactor.inline.variable'],
-                    triggerKind: CodeActionTriggerKind.Invoked,
-                },
-                range: {
-                    end: { character: 11, line: 2 },
-                    start: { character: 11, line: 2 },
-                },
-                textDocument: { uri },
-            },
-        );
-        expect(inlineConstActions).toHaveLength(1);
-        const afterConstInline = applyEdits(
-            text,
-            editsOf(inlineConstActions[0].edit),
-        );
-        expect(afterConstInline).not.toContain('const cut');
-        expect(afterConstInline).toContain('$saw(~freq).lpf(800)');
+        expect(afterInline).not.toContain('const freq');
+        expect(afterInline).toContain("$saw('c4').lpf(cut)");
     });
 
-    it('extracts top-level constants and functions as ~name: bindings in .sl2', async () => {
+    it('extracts top-level constants as const and top-level functions as const arrow functions in .sl2', async () => {
         const uri = 'file:///workspace/extract.sl2.mts';
         const text = "lead: $saw('c4').lpf(800)\n";
         client.open(uri, text);
@@ -315,40 +201,21 @@ describe('.sl2 in shoreline-lsp', () => {
         );
         expect(extractConst).toBeDefined();
         const afterConst = applyEdits(text, editsOf(extractConst!.edit));
-        expect(afterConst).toContain("~extracted: $saw('c4')");
-        expect(afterConst).toContain('lead: ~extracted.lpf(800)');
+        expect(afterConst).toContain("const extracted = $saw('c4')");
+        expect(afterConst).toContain('lead: extracted.lpf(800)');
 
         const extractFn = actions.find(
             (a) => a.kind === 'refactor.extract.function',
         );
         expect(extractFn).toBeDefined();
         const afterFn = applyEdits(text, editsOf(extractFn!.edit));
-        expect(afterFn).toContain("~extractedFn: () => $saw('c4')");
-        expect(afterFn).toContain('lead: ~extractedFn().lpf(800)');
-    });
-
-    it('emits semantic tokens for ~name declarations and references in .sl2, and none in .sl', async () => {
-        const sl2Uri = 'file:///workspace/tokens.sl2.mts';
-        client.open(sl2Uri, '~g: 1\nlead: $saw(~g)');
-        const sl2Tokens = await client.request<SemanticTokens>(
-            'textDocument/semanticTokens/full',
-            { textDocument: { uri: sl2Uri } },
-        );
-        // Two tokens: `~g` declaration (line 0, col 0, len 2, mod 3) and `~g` ref (line 1, col 11, len 2, mod 2)
-        expect(sl2Tokens.data).toEqual([0, 0, 2, 0, 3, 1, 11, 2, 0, 2]);
-
-        const slUri = 'file:///workspace/tokens.sl.mts';
-        client.open(slUri, 'const x = ~1\nlead: $saw(x)');
-        const slTokens = await client.request<SemanticTokens>(
-            'textDocument/semanticTokens/full',
-            { textDocument: { uri: slUri } },
-        );
-        expect(slTokens.data).toEqual([]);
+        expect(afterFn).toContain("const extractedFn = () => $saw('c4')");
+        expect(afterFn).toContain('lead: extractedFn().lpf(800)');
     });
 
     it('formats .sl2 documents via LSP textDocument/formatting', async () => {
         const uri = 'file:///workspace/format.sl2.mts';
-        const text = '~x:{const a=1;a+2}\nbass:$saw(~x)';
+        const text = '$setTempo( 128 )\nconst x={const a=1;a+2}\nbass:$saw(x)';
         client.open(uri, text);
         const edits = await client.request<TextEdit[] | null>(
             'textDocument/formatting',
@@ -360,18 +227,20 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(edits).not.toBeNull();
         expect(edits!.length).toBeGreaterThan(0);
         const formatted = applyEdits(text, edits!);
-        expect(formatted).toContain('~x: {');
-        expect(formatted).toContain('bass: $saw(~x)');
+        expect(formatted).toContain('$setTempo(128)');
+        expect(formatted).toContain('const x = {');
+        expect(formatted).toContain('bass: $saw(x)');
     });
 
     it('compiles .sl2 patches with dialect metadata via LSP', async () => {
         const uri = 'file:///workspace/run.sl2.mts';
-        const text = '~mel: $`c4 e4`\nlead: $saw(~mel)';
+        const text = '$setTempo(120)\nconst mel = $`c4 e4`\nlead: $saw(mel)';
         const result = await client.compile(text, uri);
         expect(result.status).toBe('ok');
         if (result.status === 'ok') {
             expect(result.compiled.dialect).toBe('sl2');
             expect(result.compiled.jsCode).toContain('__sl_in');
+            expect(result.compiled.jsCode).toContain('__sl_void');
         }
     });
 
@@ -385,32 +254,6 @@ describe('.sl2 in shoreline-lsp', () => {
         client.open(uri, text);
         const diags = await client.diagnostics(uri);
         expect(diags).toEqual([]);
-    });
-
-    it('suppresses ~ completions inside pattern rests and comments', async () => {
-        const uri = 'file:///workspace/no-tilde-in-str.sl2.mts';
-        const text = ['~g: 1', '// ~', 'lead: $saw($`c4 ~`)'].join('\n');
-        client.open(uri, text);
-
-        const inComment = await client.request<CompletionList>(
-            'textDocument/completion',
-            {
-                context: { triggerCharacter: '~', triggerKind: 2 },
-                position: { character: 4, line: 1 },
-                textDocument: { uri },
-            },
-        );
-        expect(inComment.items.some((i) => i.label === '~g')).toBe(false);
-
-        const inTemplate = await client.request<CompletionList>(
-            'textDocument/completion',
-            {
-                context: { triggerCharacter: '~', triggerKind: 2 },
-                position: { character: 17, line: 2 },
-                textDocument: { uri },
-            },
-        );
-        expect(inTemplate.items.some((i) => i.label === '~g')).toBe(false);
     });
 
     it('provides control quick fixes in both .sl and .sl2 within the same LSP session', async () => {
@@ -458,13 +301,13 @@ describe('.sl2 in shoreline-lsp', () => {
         ).toBe(true);
     });
 
-    it('emits accurate inlay hints for ~bindings and BlockExpressions without bogus .mono()', async () => {
+    it('emits accurate inlay hints for const bindings and BlockExpressions without bogus .mono()', async () => {
         const uri = 'file:///workspace/hints.sl2.mts';
         const text = [
-            '~seq: $`c4 e4`',
-            '~p: 0.5',
-            '~osc: $saw(~seq)',
-            'lead: { ~osc.lpf(~p) }',
+            'const seq = $`c4 e4`',
+            'const p = 0.5',
+            'const osc = $saw(seq)',
+            'lead: { osc.lpf(p) }',
         ].join('\n');
         client.open(uri, text);
         const hints = await client.request<InlayHint[]>(
@@ -486,36 +329,35 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(labels).not.toContain('.mono()');
     });
 
-    it('rewrites signature help, documentSymbol, go-to-definition docs, and experimental badges in .sl2', async () => {
+    it('supports signature help, documentSymbol, go-to-definition docs, broken dot completion, and experimental badges in .sl2', async () => {
         const uri = 'file:///workspace/parity.sl2.mts';
         const text = [
-            '~makeVoice: (pitch: string, cutoff: number) => $saw(pitch).lpf(cutoff)',
-            '~seq: $`c4 e4`.fast(2)',
-            'lead: ~makeVoice("c4", 800).mi.chorus()',
+            'const makeVoice = (pitch: string, cutoff: number) => $saw(pitch).lpf(cutoff)',
+            'const seq = $`c4 e4`.fast(2)',
+            'lead: makeVoice("c4", 800).mi.chorus()',
             'fx: $comp($saw("c2"))',
         ].join('\n');
         client.open(uri, text);
 
-        // Signature help on ~makeVoice("c4", |)
+        // Signature help on makeVoice("c4", |)
         const sigHelp = await client.request<SignatureHelp | null>(
             'textDocument/signatureHelp',
             {
-                position: { character: 23, line: 2 },
+                position: { character: 22, line: 2 },
                 textDocument: { uri },
             },
         );
         expect(sigHelp).not.toBeNull();
-        expect(sigHelp!.signatures[0]?.label).toContain('~makeVoice(');
-        expect(sigHelp!.signatures[0]?.label).not.toContain('__sl_v_');
+        expect(sigHelp!.signatures[0]?.label).toContain('makeVoice(');
 
-        // Document symbols include ~makeVoice and ~seq
+        // Document symbols include makeVoice, seq, and lead
         const symbols = await client.request<DocumentSymbol[]>(
             'textDocument/documentSymbol',
             { textDocument: { uri } },
         );
         const names = symbols.map((s) => s.name);
-        expect(names).toContain('~makeVoice');
-        expect(names).toContain('~seq');
+        expect(names).toContain('makeVoice');
+        expect(names).toContain('seq');
         expect(names).toContain('lead');
 
         // Go-to-Definition on .lpf, .mi.chorus, and .fast resolves to Docs pages
@@ -549,12 +391,29 @@ describe('.sl2 in shoreline-lsp', () => {
         );
         const compItem = comps.items.find((i) => i.label === '$comp');
         expect(compItem?.labelDetails?.description).toBe('experimental');
+
+        // Broken dot-completion `seq.` offers .sl2 pattern methods and not `cycle`
+        const dotUri = 'file:///workspace/broken-dot.sl2.mts';
+        client.open(dotUri, 'const seq = $`c4 e4`\nlead: seq.');
+        const dotComps = await client.request<CompletionList>(
+            'textDocument/completion',
+            {
+                context: { triggerCharacter: '.', triggerKind: 2 },
+                position: { character: 10, line: 1 },
+                textDocument: { uri: dotUri },
+            },
+        );
+        const dotLabels = dotComps.items.map((i) => i.label);
+        expect(dotLabels).toContain('groove');
+        expect(dotLabels).toContain('velocity');
+        expect(dotLabels).toContain('lanes');
+        expect(dotLabels).not.toContain('cycle');
     });
 
-    it('handles edge cases in .sl2 extract refactors (semicolon expression, BlockExpression extraction, and BlockExpression return tail)', async () => {
+    it('handles BlockExpression extract refactors and BlockExpression-leading inlay hints in .sl2', async () => {
         const uri = 'file:///workspace/extract-edge.sl2.mts';
         const text = [
-            '~val: 42;',
+            'const val = 42;',
             'lead: {',
             '    const a = 1',
             '    $saw("c3").amp(a)',
@@ -562,28 +421,7 @@ describe('.sl2 in shoreline-lsp', () => {
         ].join('\n');
         client.open(uri, text);
 
-        // Extract `42` from `~val: 42;` — must not truncate the value
-        const valActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: {
-                    diagnostics: [],
-                    only: ['refactor.extract.constant'],
-                    triggerKind: CodeActionTriggerKind.Invoked,
-                },
-                range: {
-                    end: { character: 8, line: 0 },
-                    start: { character: 6, line: 0 },
-                },
-                textDocument: { uri },
-            },
-        );
-        expect(valActions).toHaveLength(1);
-        const afterVal = applyEdits(text, editsOf(valActions[0].edit));
-        expect(afterVal).toContain('~extracted: 42');
-        expect(afterVal).toContain('~val: ~extracted');
-
-        // Extract final return expression of BlockExpression -> keeps `~extracted` as tail return value
+        // Extract final return expression of BlockExpression -> keeps `extracted` as tail return value
         const tailStart = text.split('\n')[3].indexOf('$saw');
         const tailEnd = text.split('\n')[3].length;
         const tailConstActions = await client.request<CodeAction[]>(
@@ -624,8 +462,8 @@ describe('.sl2 in shoreline-lsp', () => {
         );
         expect(blockActions).toHaveLength(1);
         const afterBlock = applyEdits(text, editsOf(blockActions[0].edit));
-        expect(afterBlock).toContain('~extracted: {');
-        expect(afterBlock).toContain('lead: ~extracted');
+        expect(afterBlock).toContain('const extracted = {');
+        expect(afterBlock).toContain('lead: extracted');
 
         // Extract-to-function on statements ending in BlockExpression's tail does NOT drop return value
         const tailFnActions = await client.request<CodeAction[]>(
@@ -644,54 +482,7 @@ describe('.sl2 in shoreline-lsp', () => {
             },
         );
         expect(tailFnActions).toEqual([]);
-    });
 
-    it('never leaks global completions on ~ trigger in .sl or indented .sl2 declarations, and completes broken ~seq. chains', async () => {
-        // .sl bitwise NOT ~ must not pop up global tsc completions
-        const slUri = 'file:///workspace/bitwise-tilde.sl.mts';
-        client.open(slUri, 'const x = ~');
-        const slComps = await client.request<CompletionList>(
-            'textDocument/completion',
-            {
-                context: { triggerCharacter: '~', triggerKind: 2 },
-                position: { character: 11, line: 0 },
-                textDocument: { uri: slUri },
-            },
-        );
-        expect(slComps.items).toEqual([]);
-
-        // Indented .sl2 declaration `  ~foo: 2` must not suggest `~foo` or globals
-        const indUri = 'file:///workspace/indented-decl.sl2.mts';
-        client.open(indUri, '~g: 1\n  ~foo: 2');
-        const indComps = await client.request<CompletionList>(
-            'textDocument/completion',
-            {
-                context: { triggerCharacter: '~', triggerKind: 2 },
-                position: { character: 5, line: 1 },
-                textDocument: { uri: indUri },
-            },
-        );
-        expect(indComps.items).toEqual([]);
-
-        // Broken dot-completion `~seq.` offers .sl2 pattern methods and not `cycle`
-        const dotUri = 'file:///workspace/broken-dot.sl2.mts';
-        client.open(dotUri, '~seq: $`c4 e4`\nlead: ~seq.');
-        const dotComps = await client.request<CompletionList>(
-            'textDocument/completion',
-            {
-                context: { triggerCharacter: '.', triggerKind: 2 },
-                position: { character: 11, line: 1 },
-                textDocument: { uri: dotUri },
-            },
-        );
-        const dotLabels = dotComps.items.map((i) => i.label);
-        expect(dotLabels).toContain('groove');
-        expect(dotLabels).toContain('velocity');
-        expect(dotLabels).toContain('lanes');
-        expect(dotLabels).not.toContain('cycle');
-    });
-
-    it('emits inlay hints on expressions starting with BlockExpression, preserves type spelling fixes, keeps generic ~fn <T> in signature help, and handles no-op/reserved ~ renames', async () => {
         // BlockExpression-leading chains get inlay hints + editable .mono()
         const blkUri = 'file:///workspace/block-chain-hints.sl2.mts';
         const blkText = [
@@ -716,67 +507,5 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(blkHints.some((h) => labelOf(h) === '._cv')).toBe(true);
         const monoHint = blkHints.find((h) => labelOf(h) === '.mono()');
         expect(monoHint?.textEdits?.length).toBeGreaterThan(0);
-
-        // Type-position spelling fix is not suppressed by same-named ~binding
-        const typeUri = 'file:///workspace/type-spelling.sl2.mts';
-        const typeText = [
-            '~bass: 1',
-            'lead: {',
-            '  type Bass = number',
-            '  const x: bass = 1',
-            '  $saw(x)',
-            '}',
-        ].join('\n');
-        client.open(typeUri, typeText);
-        const typeDiags = await client.diagnostics(typeUri);
-        const typeErr = typeDiags.find((d) => d.range.start.line === 3)!;
-        expect(typeErr).toBeDefined();
-        const typeActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: { diagnostics: [typeErr] },
-                range: typeErr.range,
-                textDocument: { uri: typeUri },
-            },
-        );
-        expect(
-            typeActions.some((a) => a.title === "Change spelling to 'Bass'"),
-        ).toBe(true);
-
-        // Generic ~fn signatureHelp preserves <T extends string>
-        const genUri = 'file:///workspace/generic-sig.sl2.mts';
-        client.open(
-            genUri,
-            '~id: <T extends string>(x: T) => x\nlead: $saw(~id<)',
-        );
-        const genSig = await client.request<SignatureHelp | null>(
-            'textDocument/signatureHelp',
-            {
-                position: { character: 15, line: 1 },
-                textDocument: { uri: genUri },
-            },
-        );
-        expect(genSig?.signatures[0]?.label).toContain('~id<T extends string>');
-
-        // No-op ~name rename returns empty edits; reserved ~__sl_x rename is refused
-        const renUri = 'file:///workspace/noop-rename.sl2.mts';
-        client.open(renUri, '~foo: 42\nlead: $saw(~foo)');
-        const noopEdit = await client.request<WorkspaceEdit | null>(
-            'textDocument/rename',
-            {
-                newName: '~foo',
-                position: { character: 13, line: 1 },
-                textDocument: { uri: renUri },
-            },
-        );
-        expect(editsOf(noopEdit!)).toEqual([]);
-
-        await expect(
-            client.request('textDocument/rename', {
-                newName: '~__sl_x',
-                position: { character: 13, line: 1 },
-                textDocument: { uri: renUri },
-            }),
-        ).rejects.toThrow();
     });
 });

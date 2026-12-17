@@ -753,9 +753,7 @@ export function executePatchScript(
                 ({ end, start }) =>
                     start <= location.offset && location.offset <= end,
             );
-            if (lexical) {
-                return [...lexical.path];
-            }
+            return lexical ? [...lexical.path] : [];
         }
         const binding = builder.currentBinding;
         if (binding === null) {

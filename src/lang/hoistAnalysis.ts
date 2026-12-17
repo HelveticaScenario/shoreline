@@ -2,7 +2,6 @@ import {
     isInlineBindingExpression,
     isNode,
     isTrackStatement,
-    isValueBindingStatement,
     outerRange,
     type InlineBindingExpression,
     type Program,
@@ -109,20 +108,32 @@ export function resolveHoistTarget(
         }
 
         // In `.sl2`, `:=` never hoists into the top-level scope: an inline
-        // binding inside a label binding's expression is scoped to that
-        // expression via an IIFE, never leaking to sibling top-level bindings.
-        if (
-            dialect === 'sl2' &&
-            childKey === 'body' &&
-            (isTrackStatement(parent) || isValueBindingStatement(parent))
-        ) {
-            return { target: targetOf('branch', child) };
+        // binding inside a track body, top-level `const` initializer, or
+        // top-level void call stays scoped to that expression via an IIFE.
+        if (dialect === 'sl2') {
+            if (childKey === 'body' && isTrackStatement(parent)) {
+                return { target: targetOf('branch', child) };
+            }
+            if (
+                childKey === 'init' &&
+                parent.type === 'VariableDeclarator' &&
+                ancestors[i - 2]?.node.type === 'Program'
+            ) {
+                return { target: targetOf('branch', child) };
+            }
+            if (
+                childKey === 'expression' &&
+                parent.type === 'ExpressionStatement' &&
+                ancestors[i - 1]?.node.type === 'Program'
+            ) {
+                return { target: targetOf('branch', child) };
+            }
         }
 
         if (isListed(ancestors[i])) {
             if (dialect === 'sl2' && parent.type === 'Program') {
                 return {
-                    error: 'Inline bindings (`:=`) cannot hoist into the top-level scope in `.sl2`; place them inside a label binding or block.',
+                    error: 'Inline bindings (`:=`) cannot hoist into the top-level scope in `.sl2`; place them inside a `const`, track, or block.',
                 };
             }
             return { target: targetOf('statement', child) };

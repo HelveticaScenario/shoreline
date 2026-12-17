@@ -319,9 +319,9 @@ test('jumping to a control puts the caret at its call, with the focus', () => {
 
 test('reads and writes .sl2 controls when bufferId is a non-path source id', () => {
     const sl2 = [
-        `~drumG: $cGroup('drums', { collapsed: false })`,
+        `const drumG = $cGroup('drums', { collapsed: false })`,
         `kick: {`,
-        `    const g = $cGroup('kick', { group: ~drumG })`,
+        `    const g = $cGroup('kick', { group: drumG })`,
         `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
         `}`,
     ].join('\n');

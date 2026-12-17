@@ -7,8 +7,6 @@ import {
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
-    isValueBindingReference,
-    isValueBindingStatement,
 } from './ast';
 import { blankComments, isCastArrow } from './castArrow';
 import { writtenNameEnd } from './nodeQueries';
@@ -21,8 +19,6 @@ import {
     keepBrackets,
     patternQuote,
     trackStatement,
-    valueBindingReference,
-    valueBindingStatement,
 } from './prettierShoreline';
 import { replaceChildren } from './replaceChildren';
 
@@ -311,12 +307,6 @@ function adaptOne(
 ): OpenNode {
     if (isTrackStatement(node)) {
         return trackStatement(node);
-    }
-    if (isValueBindingStatement(node)) {
-        return valueBindingStatement(node);
-    }
-    if (isValueBindingReference(node)) {
-        return valueBindingReference(node);
     }
     if (isBlockExpression(node)) {
         return blockExpression(node);

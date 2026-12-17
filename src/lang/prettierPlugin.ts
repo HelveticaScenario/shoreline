@@ -9,11 +9,10 @@ import { dialectForPath, type PatchDialect } from './dialect';
 import type { OpenNode } from './nodeBase';
 import { parseShoreline } from './parser';
 import { nodeEnd, nodeStart } from './prettierLocations';
-import { RAW_PATTERN_QUOTE, TRACK, VALUE_BINDING } from './prettierShoreline';
+import { RAW_PATTERN_QUOTE, TRACK } from './prettierShoreline';
 import { toPrettierTree } from './prettierTree';
 import { withWetChains } from './prettierWetChain';
 import { requote } from './requote';
-import { valueBindingNameError } from './trackLabels';
 
 export const SHORELINE_PARSER = 'shoreline';
 export { sameProgram } from './sameProgram';
@@ -156,51 +155,8 @@ function blockExpressionParens(path: AstPath<OpenNode>): {
     }
 }
 
-/**
- * Whether Prettier printing `node` directly after `~` in `.sl2` would start
- * with a valid value-binding identifier (causing `~` + `node` to re-parse as a
- * `ValueBindingReference` instead of a bitwise-NOT `UnaryExpression`).
- */
-function startsWithValueBindingIdent(node: OpenNode | undefined): boolean {
-    let cur = node;
-    while (cur) {
-        if (cur.type === 'Identifier') {
-            return (
-                typeof cur.name === 'string' &&
-                !cur.name.startsWith('~') &&
-                valueBindingNameError(cur.name) === null
-            );
-        }
-        if (
-            cur.type === 'MemberExpression' ||
-            cur.type === 'OptionalMemberExpression'
-        ) {
-            cur = cur.object as OpenNode | undefined;
-        } else if (
-            cur.type === 'CallExpression' ||
-            cur.type === 'OptionalCallExpression'
-        ) {
-            cur = cur.callee as OpenNode | undefined;
-        } else if (cur.type === 'TaggedTemplateExpression') {
-            cur = cur.tag as OpenNode | undefined;
-        } else if (
-            cur.type === 'ChainExpression' ||
-            cur.type === 'ParenthesizedExpression' ||
-            cur.type === 'TSNonNullExpression' ||
-            cur.type === 'TSInstantiationExpression'
-        ) {
-            cur = cur.expression as OpenNode | undefined;
-        } else if (cur.type === 'UpdateExpression' && !cur.prefix) {
-            cur = cur.argument as OpenNode | undefined;
-        } else {
-            return false;
-        }
-    }
-    return false;
-}
-
-/** Whether `path` is an object/function/class directly as a `.sl2` label binding body. */
-function isSl2BindingBody(
+/** Whether `path` is an object literal directly as a `.sl2` track body. */
+function isSl2TrackObjectBody(
     path: AstPath<OpenNode>,
     options: Record<string, unknown>,
 ): boolean {
@@ -208,20 +164,12 @@ function isSl2BindingBody(
         return false;
     }
     const { grandparent, key, node, parent } = path;
-    if (
-        key !== 'expression' ||
-        parent?.type !== 'ExpressionStatement' ||
-        grandparent?.type !== 'LabeledStatement' ||
-        grandparent[TRACK] !== true
-    ) {
-        return false;
-    }
-    if (node.type === 'ObjectExpression') {
-        return true;
-    }
     return (
-        grandparent[VALUE_BINDING] === true &&
-        (node.type === 'FunctionExpression' || node.type === 'ClassExpression')
+        node.type === 'ObjectExpression' &&
+        key === 'expression' &&
+        parent?.type === 'ExpressionStatement' &&
+        grandparent?.type === 'LabeledStatement' &&
+        grandparent[TRACK] === true
     );
 }
 
@@ -246,18 +194,6 @@ function withShorelineSyntax(printer: Printer): Printer {
             if (node.type === 'TSTypeCastExpression') {
                 return printTypeCast(path, print);
             }
-            if (
-                node.type === 'UnaryExpression' &&
-                node.operator === '~' &&
-                resolvePrettierDialect(
-                    options as unknown as Record<string, unknown>,
-                ) === 'sl2' &&
-                startsWithValueBindingIdent(
-                    node.argument as OpenNode | undefined,
-                )
-            ) {
-                return ['~ ', print('argument')];
-            }
             if (node.type === 'BlockExpression') {
                 node.type = 'BlockStatement';
                 let printed: Doc;
@@ -278,7 +214,7 @@ function withShorelineSyntax(printer: Printer): Printer {
             const printed = printer.print(path, options, print, args);
             return isArgumentBinding(path) ||
                 isLabelledSequence(path) ||
-                isSl2BindingBody(
+                isSl2TrackObjectBody(
                     path,
                     options as unknown as Record<string, unknown>,
                 )

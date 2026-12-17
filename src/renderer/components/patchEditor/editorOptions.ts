@@ -1,12 +1,5 @@
 import type { editor } from 'monaco-editor';
-import type { PatchDialect } from '@shoreline/lang';
 import { fontFamilyWithFallback } from '../../../shared/fonts';
-
-/**
- * Monaco's default word separators with `~` removed so double-clicking,
- * word-navigation, and Cmd/Ctrl+D keep `.sl2` `~name` value bindings intact.
- */
-const SL2_WORD_SEPARATORS = '`!@#$%^&*()-=+[{]}\\|;:\'",.<>/?';
 
 /**
  * A line number in a box of its own, which Monaco places in the gutter as
@@ -22,7 +15,6 @@ interface EditorAppearance {
     fontLigatures: boolean;
     fontSize: number;
     cursorStyle: editor.IStandaloneEditorConstructionOptions['cursorStyle'];
-    dialect?: PatchDialect;
 }
 
 /**
@@ -35,7 +27,6 @@ export function patchEditorOptions({
     fontLigatures,
     fontSize,
     cursorStyle,
-    dialect = 'sl',
 }: EditorAppearance): editor.IStandaloneEditorConstructionOptions {
     return {
         minimap: { enabled: false },
@@ -80,9 +71,5 @@ export function patchEditorOptions({
         // them as line breaks and the editor does not, so with them in place
         // the two disagree about every line below.
         unusualLineTerminators: 'auto',
-        // Render LSP semantic tokens (used in `.sl2` to color `~name` as one
-        // constant variable token; `.sl` emits no semantic tokens).
-        'semanticHighlighting.enabled': true,
-        ...(dialect === 'sl2' ? { wordSeparators: SL2_WORD_SEPARATORS } : {}),
     };
 }

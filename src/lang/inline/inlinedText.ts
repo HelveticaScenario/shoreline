@@ -1,11 +1,8 @@
 import {
-    isValueBindingReference,
-    isValueBindingStatement,
     outerRange,
     type Identifier,
     type ShorelineNode,
     type SourceSpan,
-    type ValueBindingReference,
     type VariableDeclarator,
 } from '../ast';
 import { parseShoreline, type ParseResult } from '../parser';
@@ -61,25 +58,8 @@ function declarationSlot(
     { declarator, statement, value }: InlineTarget,
     { comments, source }: ParseResult,
 ): Slot | null {
-    if (isValueBindingStatement(statement)) {
-        const span = statementSpan(statement, source);
-        const lost = comments.some(
-            (comment) =>
-                containsSpan(statement, comment) &&
-                !containsSpan(value, comment),
-        );
-        if (lost) {
-            return null;
-        }
-        const indent = /^[ \t]*/.exec(source.slice(span.end))![0];
-        return {
-            end: span.end + indent.length,
-            forms: [indent, `${indent};`],
-            start: span.start,
-        };
-    }
     const all = statement.declarations;
-    const at = all.indexOf(declarator as VariableDeclarator);
+    const at = all.indexOf(declarator);
     let span: SourceSpan;
     let kept = statement as SourceSpan;
     if (all.length === 1) {
@@ -89,7 +69,7 @@ function declarationSlot(
         kept = span;
     } else {
         span = {
-            end: outerEnd(declarator as VariableDeclarator),
+            end: outerEnd(declarator),
             start: outerEnd(all[at - 1]),
         };
         kept = span;
@@ -130,21 +110,11 @@ function startsStatement(use: ShorelineNode, scopes: ScopeIndex): boolean {
     return false;
 }
 
-function useSlot(
-    use: Identifier | ValueBindingReference,
-    value: string,
-    scopes: ScopeIndex,
-): Slot {
-    const span = isValueBindingReference(use)
-        ? { end: use.end, start: use.start }
-        : { end: use.start + use.name.length, start: use.start };
+function useSlot(use: Identifier, value: string, scopes: ScopeIndex): Slot {
+    const span = { end: use.start + use.name.length, start: use.start };
     const parent = scopes.parentOf(use);
     const key =
-        !isValueBindingReference(use) &&
-        parent?.type === 'Property' &&
-        parent.shorthand
-            ? `${use.name}: `
-            : '';
+        parent?.type === 'Property' && parent.shorthand ? `${use.name}: ` : '';
     const guard = startsStatement(use, scopes) ? ';' : '';
     return {
         ...span,

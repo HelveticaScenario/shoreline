@@ -1,11 +1,4 @@
-import {
-    isIdentifier,
-    type Expression,
-    type Identifier,
-    type Program,
-    type ShorelineNode,
-    type ValueBindingReference,
-} from './ast';
+import type { Expression, Identifier, Program, ShorelineNode } from './ast';
 import { isNamedBy, listedStatements } from './nodeQueries';
 import { oncePer } from './oncePer';
 import { ScopeBuilder } from './scopeBuilder';
@@ -58,11 +51,9 @@ export interface ScopeIndex {
     /** What kind of thing a name must mean where it is used, or null elsewhere. */
     meaningOf(node: ShorelineNode): NameMeaning | null;
     /** The binding `identifier` names, or null for a global. */
-    resolve(identifier: Identifier | ValueBindingReference): Binding | null;
+    resolve(identifier: Identifier): Binding | null;
     /** Every identifier that names `binding`, but not `binding.node`. */
-    references(
-        binding: Binding,
-    ): readonly (Identifier | ValueBindingReference)[];
+    references(binding: Binding): readonly Identifier[];
     /** The names that declare `binding`: a function can have several. */
     declarationsOf(binding: Binding): Identifier[];
     parentOf(node: ShorelineNode): ShorelineNode | null;
@@ -78,11 +69,7 @@ export const buildScopes = oncePer((program: Program): ScopeIndex => {
             binding.node,
             ...index
                 .references(binding)
-                .filter(
-                    (name): name is Identifier =>
-                        isIdentifier(name) &&
-                        isNamedBy(index.parentOf(name), name),
-                ),
+                .filter((name) => isNamedBy(index.parentOf(name), name)),
         ],
         lookUp: (name, node) =>
             index

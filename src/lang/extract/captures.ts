@@ -198,7 +198,6 @@ function staysInPlace(statement: ShorelineNode): boolean {
             case 'ReturnStatement':
             case 'LabeledStatement':
             case 'TrackStatement':
-            case 'ValueBindingStatement':
                 found = true;
                 break;
         }

@@ -4,8 +4,6 @@ import {
     type InlineBindingExpression,
     type InvalidPatternQuote,
     type TrackStatement,
-    type ValueBindingReference,
-    type ValueBindingStatement,
 } from './ast';
 import { openNode, type OpenNode } from './nodeBase';
 import { identifier, make, type TreeSource } from './prettierNodes';
@@ -16,9 +14,6 @@ export const RAW_PATTERN_QUOTE = 'rawShorelinePatternQuote';
 
 /** Marks the label of a track, apart from a label on any other statement. */
 export const TRACK = 'shorelineTrack';
-
-/** Marks a `.sl2` `~name: expr` value binding label. */
-export const VALUE_BINDING = 'shorelineValueBinding';
 
 /** `(a: T := 1)` or `(a: T)`, which without its brackets is a label. */
 export function keepBrackets(node: OpenNode): OpenNode {
@@ -44,28 +39,6 @@ export function trackStatement(node: TrackStatement): OpenNode {
         label: make('Identifier', node.label, {
             name: canonicalizeTrackLabel(node.label.raw),
         }),
-    });
-}
-
-export function valueBindingStatement(node: ValueBindingStatement): OpenNode {
-    const { start } = outerRange(node.body);
-    return make('LabeledStatement', node, {
-        [TRACK]: true,
-        [VALUE_BINDING]: true,
-        body: make(
-            'ExpressionStatement',
-            { end: node.end, start },
-            { expression: keepBrackets(openNode(node.body)) },
-        ),
-        label: make('Identifier', node.label, {
-            name: node.label.raw,
-        }),
-    });
-}
-
-export function valueBindingReference(node: ValueBindingReference): OpenNode {
-    return make('Identifier', node, {
-        name: `~${node.name}`,
     });
 }
 

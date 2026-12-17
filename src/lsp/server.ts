@@ -57,10 +57,6 @@ import {
     handleRename,
 } from './rename';
 import { compilePatchForRuntime } from './runtimeCompiler';
-import {
-    SEMANTIC_TOKENS_CAPABILITIES,
-    handleSemanticTokensFull,
-} from './semanticTokens';
 import type { RequestContext, ServerServices } from './serverServices';
 import { untilAborted } from './responseError';
 import { SessionDirectory } from './sessionDir';
@@ -95,7 +91,6 @@ const REQUEST_HANDLERS: Readonly<Record<string, RequestHandler>> = {
     'textDocument/references': handleReferences,
     'textDocument/rename': handleRename,
     'textDocument/selectionRange': handleSelectionRange,
-    'textDocument/semanticTokens/full': handleSemanticTokensFull,
     'textDocument/signatureHelp': handleSignatureHelp,
     'textDocument/typeDefinition': handleTypeDefinition,
 };
@@ -107,7 +102,6 @@ const TEXT_METHODS: ReadonlySet<string> = new Set([
     'textDocument/foldingRange',
     'textDocument/formatting',
     'textDocument/selectionRange',
-    'textDocument/semanticTokens/full',
 ]);
 
 /** Longer than reading them takes; an edit cancels it, so nothing waits long. */
@@ -119,7 +113,6 @@ const INITIALIZE_RESULT: InitializeResult = {
         ...COMPLETION_CAPABILITIES,
         ...NAVIGATION_CAPABILITIES,
         ...RENAME_CAPABILITIES,
-        ...SEMANTIC_TOKENS_CAPABILITIES,
         diagnosticProvider: {
             interFileDependencies: false,
             workspaceDiagnostics: false,

@@ -1,32 +1,25 @@
 import { Parser, tokTypes } from 'acorn';
 import { tsPlugin } from '@sveltejs/acorn-typescript';
-import { isIdentifierStart } from 'typescript-7/ast/scanner';
 import {
     isIdentifier,
     isInlineBindingExpression,
-    isValueBindingReference,
     type BlockExpression,
     type Identifier,
     type InlineBindingExpression,
     type InvalidPatternQuote,
     type ShorelineNode,
-    type ValueBindingReference,
-    type ValueBindingStatement,
 } from './ast';
 import { colonPlugin, isBindingColon, type ColonParser } from './colonPlugin';
 import type { PatchDialect } from './dialect';
 import { lenientPlugin } from './lenientPlugin';
 import { openNode, type BaseNode } from './nodeBase';
-import { NAME_PART } from './nodeQueries';
 import type {
     AcornError,
     ParserConstructor,
     ParserInternals,
 } from './parserInternals';
-import { labelTargetMessage, valueBindingNameError } from './trackLabels';
+import { labelTargetMessage } from './trackLabels';
 import { typescriptPlugin } from './typescriptPlugin';
-
-const IDENT_PART_RE = new RegExp(`${NAME_PART}+`, 'uy');
 
 function createShorelinePlugin(
     dialect: PatchDialect,
@@ -109,19 +102,16 @@ function createShorelinePlugin(
                 this.statementStart = context === 'label' ? -1 : this.start;
                 this.inTopLevel = Boolean(topLevel);
                 try {
-                    return this.apart(() => {
-                        if (sl2 && this.atValueBindingLabel()) {
-                            return this.parseValueBindingStatement();
-                        }
-                        return this.atKeywordLabel()
+                    return this.apart(() =>
+                        this.atKeywordLabel()
                             ? this.parseKeywordLabel(context)
                             : // What a label may stand before is for the validator.
                               super.parseStatement(
                                   context === 'label' ? null : context,
                                   topLevel,
                                   exports,
-                              );
-                    });
+                              ),
+                    );
                 } finally {
                     this.statementStart = previous;
                     this.inTopLevel = previousTopLevel;
@@ -138,8 +128,8 @@ function createShorelinePlugin(
                 if (
                     !context &&
                     this.startLoc.column === 0 &&
-                    ((sl2 && this.atValueBindingLabel()) ||
-                        (this.atName() && this.labelColonFollows()))
+                    this.atName() &&
+                    this.labelColonFollows()
                 ) {
                     this.raise(label.start, labelTargetMessage(name));
                 }
@@ -177,201 +167,6 @@ function createShorelinePlugin(
                 );
                 this.labels = labels;
                 return labeled;
-            }
-
-            /**
-             * The unescaped identifier immediately following the current `~`
-             * prefix token (with no intervening whitespace or unicode escapes),
-             * or null.
-             */
-            private identAfterTilde(): string | null {
-                if (this.type !== tokTypes.prefix || this.value !== '~') {
-                    return null;
-                }
-                const afterTilde = this.end;
-                if (afterTilde >= this.input.length) {
-                    return null;
-                }
-                const cp = this.input.codePointAt(afterTilde)!;
-                if (!isIdentifierStart(cp)) {
-                    return null;
-                }
-                IDENT_PART_RE.lastIndex = afterTilde;
-                const match = IDENT_PART_RE.exec(this.input);
-                if (
-                    !match ||
-                    this.input[afterTilde + match[0].length] === '\\'
-                ) {
-                    return null;
-                }
-                return match[0];
-            }
-
-            /** Whether a `~name:` value binding starts at the current token. */
-            private atValueBindingLabel(): boolean {
-                const name = this.identAfterTilde();
-                if (name === null) {
-                    return false;
-                }
-                let pos = this.end + name.length;
-                while (pos < this.input.length) {
-                    const ch = this.input[pos];
-                    if (
-                        ch === ' ' ||
-                        ch === '\t' ||
-                        ch === '\r' ||
-                        ch === '\n'
-                    ) {
-                        pos++;
-                    } else if (ch === '/' && this.input[pos + 1] === '/') {
-                        const nl = this.input.indexOf('\n', pos + 2);
-                        pos = nl === -1 ? this.input.length : nl + 1;
-                    } else if (ch === '/' && this.input[pos + 1] === '*') {
-                        const end = this.input.indexOf('*/', pos + 2);
-                        pos = end === -1 ? this.input.length : end + 2;
-                    } else {
-                        break;
-                    }
-                }
-                return (
-                    this.input[pos] === ':' &&
-                    !isBindingColon(this.input, pos + 1)
-                );
-            }
-
-            /** Parses `~name: expression` in `.sl2`. */
-            private parseValueBindingStatement(): ShorelineNode {
-                const node = this.startNode();
-                const tildeStart = this.start;
-                this.next(); // consume `~`, now positioned on identifier
-                const id = (
-                    this.parseIdent as (liberal?: boolean) => Identifier
-                )(true);
-                const colonStart = this.start;
-                this.expect(tokTypes.colon);
-                const colonEnd = colonStart + 1;
-                if (
-                    this.startLoc.column === 0 &&
-                    (this.atValueBindingLabel() ||
-                        (this.atName() && this.labelColonFollows()))
-                ) {
-                    this.raise(
-                        tildeStart,
-                        `\`~${id.name}\`: a value binding needs an expression after \`: \``,
-                    );
-                }
-                const body = this.apart(() => this.parseExpression());
-                this.semicolon();
-                return this.finishNode<ValueBindingStatement>(
-                    Object.assign(node, {
-                        body,
-                        colonEnd,
-                        label: {
-                            end: id.end,
-                            raw: `~${id.name}`,
-                            start: tildeStart,
-                        },
-                        name: {
-                            end: id.end,
-                            start: id.start,
-                            value: id.name,
-                        },
-                    }),
-                    'ValueBindingStatement',
-                );
-            }
-
-            /**
-             * The identifier immediately after `~` (with no whitespace) when
-             * valid as a `.sl2` `~name` value binding reference.
-             */
-            private valueBindingRefName(): string | null {
-                const name = this.identAfterTilde();
-                return name !== null && valueBindingNameError(name) === null
-                    ? name
-                    : null;
-            }
-
-            parseMaybeUnary(
-                ...args: Parameters<ParserInternals['parseMaybeUnary']>
-            ): ShorelineNode {
-                if (sl2 && this.valueBindingRefName() !== null) {
-                    const [refDestructuringErrors, sawUnary, incDec, forInit] =
-                        args;
-                    const startPos = this.start;
-                    const startLoc = this.startLoc;
-                    let expr = this.parseExprSubscripts(
-                        refDestructuringErrors,
-                        forInit,
-                    );
-                    if (this.checkExpressionErrors(refDestructuringErrors)) {
-                        return expr;
-                    }
-                    while (
-                        this.type === tokTypes.incDec &&
-                        !this.canInsertSemicolon()
-                    ) {
-                        const node = this.startNodeAt(startPos, startLoc);
-                        Object.assign(node, {
-                            argument: expr,
-                            operator: this.value,
-                            prefix: false,
-                        });
-                        this.checkLValSimple(expr);
-                        this.next();
-                        expr = this.finishNode(node, 'UpdateExpression');
-                    }
-                    if (!incDec && this.eat(tokTypes.starstar)) {
-                        if (sawUnary) {
-                            this.unexpected(this.lastTokStart);
-                        }
-                        return this.buildBinary(
-                            startPos,
-                            startLoc,
-                            expr,
-                            this.parseMaybeUnary(null, false, false, forInit),
-                            '**',
-                            false,
-                        );
-                    }
-                    return expr;
-                }
-                return super.parseMaybeUnary(...args);
-            }
-
-            parseExprAtom(
-                ...args: Parameters<ParserInternals['parseExprAtom']>
-            ): ShorelineNode {
-                if (sl2 && this.valueBindingRefName() !== null) {
-                    const node = this.startNode();
-                    this.next(); // consume `~`
-                    const id = (
-                        this.parseIdent as (liberal?: boolean) => Identifier
-                    )(true);
-                    return this.finishNode<ValueBindingReference>(
-                        Object.assign(node, { name: id.name }),
-                        'ValueBindingReference',
-                    );
-                }
-                return super.parseExprAtom(...args);
-            }
-
-            checkLValSimple(
-                expr: ShorelineNode,
-                bindingType?: number,
-                checkClashes?: Record<string, boolean>,
-            ): void {
-                // Allow `~x = ...` / `~x++` to parse as an assignment target so
-                // TypeScript reports a clear "Cannot assign to '~x' because it
-                // is a constant" diagnostic; still forbid binding patterns.
-                if (
-                    sl2 &&
-                    isValueBindingReference(expr) &&
-                    (bindingType === undefined || bindingType === 0)
-                ) {
-                    return;
-                }
-                super.checkLValSimple(expr, bindingType, checkClashes);
             }
 
             checkExpressionErrors(
@@ -646,9 +441,6 @@ function createShorelinePlugin(
                 const [node] = args;
                 if (isInlineBindingExpression(node)) {
                     this.unexpected(node.operatorStart);
-                }
-                if (sl2 && isValueBindingReference(node)) {
-                    return node;
                 }
                 return super.toAssignable(...args);
             }

@@ -2,7 +2,6 @@ import {
     isIdentifier,
     isInlineBindingExpression,
     isNode,
-    isValueBindingReference,
     type Program,
     type ShorelineDiagnostic,
     type ShorelineNode,
@@ -81,7 +80,7 @@ export class TakenNames {
                         this.isUse(part, followed),
                 );
         }
-        if (!isIdentifier(node) && !isValueBindingReference(node)) {
+        if (!isIdentifier(node)) {
             return false;
         }
         const binding = buildScopes(this.program).resolve(node);
@@ -144,8 +143,7 @@ export class TakenNames {
             return this.literalOf(this.writtenMember(node, seen), seen);
         }
         const binding =
-            (isIdentifier(node) || isValueBindingReference(node)) &&
-            buildScopes(this.program).resolve(node);
+            isIdentifier(node) && buildScopes(this.program).resolve(node);
         return binding ? this.literalOf(binding.init, seen) : null;
     }
 
@@ -188,11 +186,7 @@ export class TakenNames {
 /** The names that labels and `:=` with errors of their own would declare. */
 export function refusedNames(
     program: Program,
-    {
-        bindings,
-        validValueBindings = [],
-    }: Pick<ValidationResult, 'bindings'> &
-        Partial<Pick<ValidationResult, 'validValueBindings'>>,
+    { bindings }: Pick<ValidationResult, 'bindings'>,
     errors: readonly ShorelineDiagnostic[],
 ): Set<string> {
     const names = new Set<string>();
@@ -205,7 +199,6 @@ export function refusedNames(
         return names;
     }
     const bound = new Set<ShorelineNode>(bindings.map(({ node }) => node));
-    const validValues = new Set<ShorelineNode>(validValueBindings);
     walkAst(program, (node) => {
         if (
             isInlineBindingExpression(node) &&
@@ -213,11 +206,6 @@ export function refusedNames(
             isIdentifier(node.id)
         ) {
             names.add(node.id.name);
-        } else if (
-            node.type === 'ValueBindingStatement' &&
-            !validValues.has(node)
-        ) {
-            names.add(node.label.raw);
         } else if (
             node.type === 'LabeledStatement' &&
             isIdentifier(node.label)

@@ -17,8 +17,6 @@ import {
     isSameSpan,
     nodesAt,
     quoteText,
-    valueNameOfGenerated,
-    type PatchDialect,
     type ShorelineNode,
     type SourceEdit,
     type SourceSpan,
@@ -109,32 +107,16 @@ function wrongNameAt(
     };
 }
 
-/** Whether `name` is a valid replacement identifier in `dialect`. */
-function isValidReplacementName(
-    name: string,
-    written: string,
-    dialect: PatchDialect,
-): boolean {
-    if (dialect === 'sl2' && name.startsWith('~')) {
-        return !written.startsWith('#') && isIdentifierText(name.slice(1));
-    }
-    return (
-        isIdentifierText(name.replace(/^#/, '')) &&
-        name.startsWith('#') === written.startsWith('#')
-    );
-}
-
 /** The edit that writes `name` in place of `wrong`; null when it cannot. */
-function renameEdit(
-    wrong: WrongName,
-    name: string,
-    dialect: PatchDialect,
-): SourceEdit | null {
+function renameEdit(wrong: WrongName, name: string): SourceEdit | null {
     const { ancestors, code, end, start, written } = wrong;
     if (/^['"`]/.test(written)) {
         return { end, start, text: quoteText(name, written[0]) };
     }
-    if (!isValidReplacementName(name, written, dialect)) {
+    if (
+        !isIdentifierText(name.replace(/^#/, '')) ||
+        name.startsWith('#') !== written.startsWith('#')
+    ) {
         return null;
     }
     const shorthand = ancestors.some(
@@ -167,26 +149,16 @@ async function namesInScope(
     context: CheckerContext,
     { ancestors }: WrongName,
     position: number,
-    dialect: PatchDialect,
 ): Promise<string[]> {
-    const isType = TYPE_NAMES.has(ancestors.at(-1)?.type ?? '');
     const symbols = await context.checker.getSymbolsInScope(
         { document: context.sourceFile.fileName, position },
-        isType ? SymbolFlags.Type : SymbolFlags.Value,
+        TYPE_NAMES.has(ancestors.at(-1)?.type ?? '')
+            ? SymbolFlags.Type
+            : SymbolFlags.Value,
     );
-    const valueBindings: string[] = [];
-    const plain: string[] = [];
-    for (const { name } of symbols) {
-        if (!isGeneratedName(name)) {
-            plain.push(name);
-        } else if (!isType && dialect === 'sl2') {
-            const bare = valueNameOfGenerated(name);
-            if (bare !== null) {
-                valueBindings.push(`~${bare}`);
-            }
-        }
-    }
-    return [...valueBindings, ...plain];
+    return symbols
+        .map(({ name }) => name)
+        .filter((name) => !isGeneratedName(name));
 }
 
 /** What the property name `name` is read from. */
@@ -234,14 +206,13 @@ async function receiverProperties(
 async function possibleNames(
     context: CheckerContext,
     wrong: WrongName,
-    dialect: PatchDialect,
 ): Promise<string[]> {
     const position = context.toVirtual(wrong.start, SpanMapFeature.Completion);
     if (position === null) {
         return [];
     }
     return wrong.code === UNKNOWN_NAME
-        ? namesInScope(context, wrong, position, dialect)
+        ? namesInScope(context, wrong, position)
         : receiverProperties(context, position);
 }
 
@@ -265,28 +236,16 @@ export async function spellingFix(
     diagnostic: Diagnostic,
     checker: CheckerContext | null,
 ): Promise<CodeAction | null> {
-    const { dialect } = doc.parsed;
     const wrong = wrongNameAt(doc, diagnostic);
-    const exactValueBinding =
-        dialect === 'sl2' &&
-        (diagnostic.code === UNKNOWN_NAME ||
-            diagnostic.code === 2552 ||
-            diagnostic.code === 18004) &&
-        !TYPE_NAMES.has(wrong.ancestors.at(-1)?.type ?? '') &&
-        !wrong.written.startsWith('~') &&
-        doc.validation.validValueBindingByName.has(wrong.written)
-            ? `~${wrong.written}`
-            : null;
-    const suggested = exactValueBinding ?? suggestedName(diagnostic);
+    const suggested = suggestedName(diagnostic);
     const name =
-        exactValueBinding ??
-        (checker && needsNames(diagnostic)
+        checker && needsNames(diagnostic)
             ? closestName(
                   wrong.written.replace(/^(['"])(.*)\1$/s, '$2'),
-                  await possibleNames(checker, wrong, dialect),
+                  await possibleNames(checker, wrong),
               )
-            : suggested);
-    const edit = name === null ? null : renameEdit(wrong, name, dialect);
+            : suggested;
+    const edit = name === null ? null : renameEdit(wrong, name);
     return (
         edit &&
         diagnosticFix(doc, diagnostic, edit, {

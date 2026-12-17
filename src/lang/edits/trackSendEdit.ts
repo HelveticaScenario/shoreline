@@ -35,12 +35,7 @@ interface SendEntry {
 }
 
 /** What may hold another send, as the second element of a pair. */
-const UNSETTLED = new Set([
-    'ArrayExpression',
-    'Identifier',
-    'SpreadElement',
-    'ValueBindingReference',
-]);
+const UNSETTLED = new Set(['ArrayExpression', 'Identifier', 'SpreadElement']);
 
 /** The bus of `buses` that `node` names. */
 function busName(

@@ -15,11 +15,8 @@ import { EditGesture } from '../editGesture';
 import { followControls } from '../followControls';
 import { createModelAnchors, createModelRanges } from '../modelAnchors';
 import { applySliderChange } from '../sliderChange';
-import { regionsByText } from '../../components/monaco/interpolationMapping';
 import { rangeOfSpan } from '../../components/monaco/positions';
 import { createScopeConfigWriter } from '../../components/monaco/scopeZoneSourceEdits';
-import { monacoThemeData } from '../../components/monaco/theme';
-import type { AppTheme } from '../../themes/types';
 import { addSection, changeSection } from '../../eq/eqPanelOps';
 import {
     emptyEqPanel,
@@ -48,9 +45,9 @@ describe('.sl2 renderer writeback', () => {
 
     test('sliders, toggle buttons, and group collapse write back on a .sl2 model', () => {
         const source = [
-            `~drumG: $cGroup('drums', { collapsed: false })`,
+            `const drumG = $cGroup('drums', { collapsed: false })`,
             `kick: {`,
-            `    const g = $cGroup('kick', { group: ~drumG })`,
+            `    const g = $cGroup('kick', { group: drumG })`,
             `    const on = $toggleBtn('active', true, g)`,
             `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) }).amp(on)`,
             `}`,
@@ -88,17 +85,17 @@ describe('.sl2 renderer writeback', () => {
         applyGroupCollapse(groups[0], groups, true, groupGesture, CODE_STYLE);
         groupGesture.end();
         expect(text()).toContain(
-            `~drumG: $cGroup('drums', { collapsed: true })`,
+            `const drumG = $cGroup('drums', { collapsed: true })`,
         );
     });
 
     test('automatic binding cGroups collapse and expand via // @collapsed comments and write back controls', () => {
         const source = [
-            `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+            `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
             ``,
             `drums: $group()`,
             ``,
-            `kick$drums: $tr808.kick(~map._bd, {`,
+            `kick$drums: $tr808.kick(map._bd, {`,
             `    decay: $slider('decay', 3, 0, 5),`,
             `}).amp($toggleBtn('on', true))`,
         ].join('\n');
@@ -108,17 +105,17 @@ describe('.sl2 renderer writeback', () => {
         expect(
             initial.groups.map((g) => [g.group, g.label, g.collapsed]),
         ).toEqual([
-            [[], '~map', false],
+            [[], 'map', false],
             [[], 'drums', false],
             [['drums'], 'kick', false],
         ]);
         expect(initial.sliders.map((s) => [s.group, s.label])).toEqual([
-            [['~map'], 'chaos'],
+            [['map'], 'chaos'],
             [['drums', 'kick'], 'decay'],
         ]);
 
-        // Collapse ~map, drums, and kick
-        for (const label of ['~map', 'drums', 'kick']) {
+        // Collapse map, drums, and kick
+        for (const label of ['map', 'drums', 'kick']) {
             const current = resolveControls(extractControls(text(), 'sl2'));
             const g = current.groups.find((one) => one.label === label)!;
             const gesture = new EditGesture(model);
@@ -128,13 +125,13 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toBe(
             [
                 `// @collapsed`,
-                `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+                `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
                 ``,
                 `// @collapsed`,
                 `drums: $group()`,
                 ``,
                 `// @collapsed`,
-                `kick$drums: $tr808.kick(~map._bd, {`,
+                `kick$drums: $tr808.kick(map._bd, {`,
                 `    decay: $slider('decay', 3, 0, 5),`,
                 `}).amp($toggleBtn('on', true))`,
             ].join('\n'),
@@ -173,12 +170,12 @@ describe('.sl2 renderer writeback', () => {
         expect(text()).toBe(
             [
                 `// @collapsed`,
-                `~map: $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
+                `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
                 ``,
                 `drums: $group()`,
                 ``,
                 `// @collapsed`,
-                `kick$drums: $tr808.kick(~map._bd, {`,
+                `kick$drums: $tr808.kick(map._bd, {`,
                 `    decay: $slider('decay', 1.25, 0, 5),`,
                 `}).amp($toggleBtn('on', true))`,
             ].join('\n'),
@@ -241,14 +238,14 @@ describe('.sl2 renderer writeback', () => {
 
         mixer.gain.change('__main__', -12, false);
         mixer.gain.commit('__main__', false);
-        expect(text()).toContain(`~mainGain: $setMainGain(4)`);
+        expect(text()).toContain(`\n$setMainGain(4)\n`);
     });
 
     test('EQ panel writes section edits and additions back on a .sl2 model', () => {
         const source = [
-            `~sig: $saw('c3')`,
+            `const sig = $saw('c3')`,
             `lead: {`,
-            `    ~sig.eq({ ui: true, sections: [{ type: 'peak', freq: '1000hz', gain: 0, q: 1 }] })`,
+            `    sig.eq({ ui: true, sections: [{ type: 'peak', freq: '1000hz', gain: 0, q: 1 }] })`,
             `}`,
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
@@ -291,8 +288,8 @@ describe('.sl2 renderer writeback', () => {
 
     test('Keyframes panel writes drags and additions back on a .sl2 model', () => {
         const source = [
-            `~env: $keyframes([0, [5, 0.5], 0], { ui: true })`,
-            `lead: $saw('c3').amp(~env)`,
+            `const env = $keyframes([0, [5, 0.5], 0], { ui: true })`,
+            `lead: $saw('c3').amp(env)`,
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
         const call = `$keyframes([0, [5, 0.5], 0], { ui: true })`;
@@ -303,9 +300,9 @@ describe('.sl2 renderer writeback', () => {
         const { ctx } = contextOver<KeyframesPanel>({ decorations, model });
         const panel = emptyKeyframesPanel(
             {
-                key: 'kf:~env/$keyframes-1',
-                moduleId: '~env/$keyframes-1',
-                sourceLocation: { column: 7, line: 1, offset: start },
+                key: 'kf:env/$keyframes-1',
+                moduleId: 'env/$keyframes-1',
+                sourceLocation: { column: 13, line: 1, offset: start },
             },
             {} as KeyframesPanelCallbacks,
         );
@@ -327,9 +324,9 @@ describe('.sl2 renderer writeback', () => {
 
     test('Scope inline controls write config changes back on a .sl2 model', () => {
         const source = [
-            `~sig: $saw('c3')`,
+            `const sig = $saw('c3')`,
             `lead: {`,
-            `    ~sig.scope()`,
+            `    sig.scope()`,
             `}`,
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
@@ -349,49 +346,8 @@ describe('.sl2 renderer writeback', () => {
 
         write(0, { range: [-10, 10], timebase: 'beat', trigger: true });
         expect(text()).toContain(
-            `~sig.scope({ timebase: 'beat', range: [-10, 10], trigger: true })`,
+            `sig.scope({ timebase: 'beat', range: [-10, 10], trigger: true })`,
         );
-    });
-
-    test('monacoThemeData maps variable.other.constant to dotted semantic token rules for ~name', () => {
-        const fakeTheme = {
-            id: 'test',
-            name: 'Test',
-            raw: {
-                colors: {},
-                tokenColors: [
-                    {
-                        scope: ['variable.other.constant'],
-                        settings: { fontStyle: 'bold', foreground: '#aabbcc' },
-                    },
-                ],
-            },
-            type: 'dark',
-        } as unknown as AppTheme;
-        const data = monacoThemeData(fakeTheme);
-        expect(data.rules).toContainEqual({
-            background: undefined,
-            fontStyle: 'bold',
-            foreground: 'aabbcc',
-            token: 'variable.readonly',
-        });
-        expect(data.rules).toContainEqual({
-            background: undefined,
-            fontStyle: 'bold',
-            foreground: 'aabbcc',
-            token: 'variable.declaration.readonly',
-        });
-    });
-
-    test('interpolationMapping handles .sl2 ~name ** 2 expressions inside template patterns', () => {
-        const regions = regionsByText('`c3 ${~n ** 2} e3`', 'c3 4 e3', 'sl2');
-        expect(regions).toEqual([
-            {
-                evaluatedLength: 1,
-                evaluatedStart: 3,
-                source: { end: 13, start: 3 },
-            },
-        ]);
     });
 
     test('followControls immediately invalidates on // @collapsed edits so group toggles have no 50ms lag', () => {

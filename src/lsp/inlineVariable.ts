@@ -5,8 +5,6 @@ import { SymbolFlags } from 'typescript-7/async';
 import {
     type Identifier,
     type ScopeIndex,
-    type ValueBindingReference,
-    type ValueBindingStatement,
     freeNames,
     inlinedText,
     inlineTarget,
@@ -24,10 +22,7 @@ const ANY_MEANING =
     SymbolFlags.Value | SymbolFlags.Type | SymbolFlags.Namespace;
 
 /** Where `use`'s name begins in the lowered code. */
-function virtualStart(
-    use: Identifier | ValueBindingReference,
-    context: CheckerContext,
-): number | null {
+function virtualStart(use: Identifier, context: CheckerContext): number | null {
     return context.toVirtual(use.start, SpanMapFeature.References);
 }
 
@@ -117,13 +112,13 @@ function wordsOf(schemas: readonly ModuleSchema[]): Set<string> {
 }
 
 /**
- * Puts the value of the variable or `.sl2` `~name:` binding in place of each
- * use. Null when it names none, or the patch could then do something else.
+ * Puts the value of the variable `name` names in place of each use. Null when
+ * it names none, or the patch could then do something else.
  */
 export async function computeInlineVariableRefactor(
     { services, signal }: RequestContext,
     doc: OpenDocumentState,
-    name: Identifier | ValueBindingReference | ValueBindingStatement,
+    name: Identifier,
 ): Promise<CodeAction | null> {
     const { parsed, scopes } = doc;
     const target = inlineTarget(parsed, name);

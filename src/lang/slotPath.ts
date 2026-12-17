@@ -66,10 +66,7 @@ export function givenName(
     if (!parent) {
         return null;
     }
-    if (
-        parent.type === 'ValueBindingStatement' ||
-        parent.type === 'TrackStatement'
-    ) {
+    if (parent.type === 'TrackStatement') {
         return parent.body === node ? parent.name.value : null;
     }
     if (

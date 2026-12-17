@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
-import { codeStyleFromPrettier, dialectForPath } from '@shoreline/lang';
+import { codeStyleFromPrettier } from '@shoreline/lang';
 import { useTheme } from '../themes/ThemeContext';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
@@ -131,7 +131,6 @@ export function MonacoPatchEditor({
     // the Editor wrapper calls `updateOptions` for each new one.
     const options = patchEditorOptions({
         cursorStyle,
-        dialect: dialectForPath(currentFile),
         font,
         fontLigatures,
         fontSize,

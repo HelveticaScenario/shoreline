@@ -143,18 +143,15 @@ export function SaveConflictDiff({
                         beforeMount={(monaco) => {
                             applyMonacoTheme(monaco, appTheme, monacoThemeId);
                         }}
-                        options={
-                            {
-                                readOnly: true,
-                                renderSideBySide: true,
-                                minimap: { enabled: false },
-                                scrollBeyondLastLine: false,
-                                fontFamily: fontFamilyWithFallback(font),
-                                fontSize,
-                                fontLigatures,
-                                'semanticHighlighting.enabled': true,
-                            } as import('monaco-editor').editor.IStandaloneDiffEditorConstructionOptions
-                        }
+                        options={{
+                            readOnly: true,
+                            renderSideBySide: true,
+                            minimap: { enabled: false },
+                            scrollBeyondLastLine: false,
+                            fontFamily: fontFamilyWithFallback(font),
+                            fontSize,
+                            fontLigatures,
+                        }}
                         height="100%"
                     />
                 </div>

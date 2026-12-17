@@ -20,12 +20,10 @@ export {
     GENERATED_WORDS,
     isGeneratedName,
     SL_UNMIXED_TYPE,
-    SL_VALUE_PREFIX,
     trackOfValueName,
     trackValueName,
-    valueBindingVarName,
-    valueNameOfGenerated,
 } from './spanEmitter';
+export * from './sl2TopLevel';
 export * from './sourceMap';
 export * from './astLiterals';
 export * from './moduleNames';

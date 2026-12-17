@@ -2,8 +2,6 @@ import type {
     Identifier,
     Program,
     ShorelineNode,
-    ValueBindingReference,
-    ValueBindingStatement,
     VariableDeclaration,
     VariableDeclarator,
 } from '../ast';
@@ -29,15 +27,15 @@ import { nodesAround } from '../walk';
 import { givesCode, mayBeCopied, readsNameOrCode } from './copies';
 import { mutations } from './mutations';
 
-/** A variable or `.sl2` `~name:` binding whose value may take the place of its name. */
+/** A variable whose value may take the place of its name. */
 export interface InlineTarget {
     name: Identifier;
-    declarator: VariableDeclarator | ValueBindingStatement;
-    /** The `const`, `let`, `var`, or `~name:` statement. */
-    statement: VariableDeclaration | ValueBindingStatement;
+    declarator: VariableDeclarator;
+    /** The `const`, `let` or `var` statement. */
+    statement: VariableDeclaration;
     value: ShorelineNode;
     /** Every place that reads the variable, in order. */
-    uses: readonly (Identifier | ValueBindingReference)[];
+    uses: readonly Identifier[];
 }
 
 /** Parts of a loop that run once, before it. */

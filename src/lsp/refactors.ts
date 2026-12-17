@@ -3,16 +3,7 @@ import {
     type CodeAction,
     type CodeActionParams,
 } from 'vscode-languageserver-protocol';
-import {
-    isValueBindingReference,
-    isValueBindingStatement,
-    nameAt,
-    nodesAt,
-    type Identifier,
-    type Program,
-    type ValueBindingReference,
-    type ValueBindingStatement,
-} from '@shoreline/lang';
+import { nameAt } from '@shoreline/lang';
 import type { OpenDocumentState } from './documentStore';
 import { computeExtractRefactors, type ExtractKind } from './extractRefactors';
 import { computeInlineVariableRefactor } from './inlineVariable';
@@ -41,29 +32,6 @@ export function isWantedKind(
     );
 }
 
-/** The identifier, `~name` reference, or `~name:` label at `offset`. */
-function inlineNodeAt(
-    program: Program,
-    offset: number,
-): Identifier | ValueBindingReference | ValueBindingStatement | null {
-    const ident = nameAt(program, offset);
-    if (ident) {
-        return ident;
-    }
-    const found = nodesAt(program, offset).at(-1);
-    if (isValueBindingReference(found)) {
-        return found;
-    }
-    if (
-        isValueBindingStatement(found) &&
-        found.label.start <= offset &&
-        offset < found.label.end
-    ) {
-        return found;
-    }
-    return null;
-}
-
 /** The extract and inline refactors at a selection. */
 export async function computeRefactors(
     ctx: RequestContext,
@@ -78,13 +46,10 @@ export async function computeRefactors(
     );
     const { program } = doc.parsed;
     const name = isWantedKind(INLINE_KIND, context.only)
-        ? (inlineNodeAt(program, selection.start) ??
-          inlineNodeAt(program, selection.start - 1))
+        ? (nameAt(program, selection.start) ??
+          nameAt(program, selection.start - 1))
         : null;
-    const declares =
-        name !== null &&
-        (isValueBindingStatement(name) ||
-            doc.scopes.resolve(name)?.node === name);
+    const declares = name && doc.scopes.resolve(name)?.node === name;
     const [extracts, inline] = await Promise.all([
         isAutomatic && isCursor
             ? []

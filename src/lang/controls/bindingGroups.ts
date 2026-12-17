@@ -1,28 +1,28 @@
 /**
  * Automatic control groups for `.sl2` top-level bindings.
  *
- * Every top-level `.sl2` binding (`kick:`, `~map:`, `kick$drums:`) owns an
- * implicit control group named after the binding. When a track is routed to a
- * group track (`kick$drums:`), its automatic group nests under the parent
- * group's automatic group (`['drums', 'kick']`). Collapsed state persists in a
- * `// @collapsed` comment line directly above the binding.
+ * Every top-level `.sl2` binding (`kick:`, `const map = ...`, `kick$drums:`)
+ * owns an implicit control group named after the binding. When a track is
+ * routed to a group track (`kick$drums:`), its automatic group nests under the
+ * parent group's automatic group (`['drums', 'kick']`). Collapsed state
+ * persists in a `// @collapsed` comment line directly above the binding.
  */
 import {
     isTrackStatement,
-    isValueBindingStatement,
     type Comment,
     type Program,
     type SourceSpan,
     type TrackStatement,
-    type ValueBindingStatement,
+    type VariableDeclaration,
 } from '../ast';
 import { oncePer } from '../oncePer';
+import { sl2ConstBinding } from '../sl2TopLevel';
 import type { SourceEdit } from '../textEdit';
 
-export type TopLevelBinding = TrackStatement | ValueBindingStatement;
+export type TopLevelBinding = TrackStatement | VariableDeclaration;
 
 export interface BindingGroupInfo {
-    /** Binding name as shown in the control panel (`kick`, `~map`). */
+    /** Binding name as shown in the control panel (`kick`, `map`). */
     name: string;
     /** Top-level binding statement node. */
     node: TopLevelBinding;
@@ -98,9 +98,15 @@ export const bindingGroups = oncePer(
                     node: stmt,
                     path: resolveTrackGroupPath(name, parentOf),
                 });
-            } else if (isValueBindingStatement(stmt)) {
-                const name = stmt.label.raw;
-                result.push({ name, node: stmt, path: [name] });
+            } else {
+                const constBinding = sl2ConstBinding(stmt);
+                if (constBinding) {
+                    result.push({
+                        name: constBinding.name,
+                        node: constBinding.declaration,
+                        path: [constBinding.name],
+                    });
+                }
             }
         }
         return result;

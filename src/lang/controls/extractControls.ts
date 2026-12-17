@@ -285,7 +285,7 @@ export function extractControls(
             }
             groupKeys.add(fullKey);
             groups.push({
-                argsStart: binding.node.label.start,
+                argsStart: binding.node.start,
                 auto: true,
                 callStart: binding.node.start,
                 collapsed:

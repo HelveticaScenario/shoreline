@@ -3,7 +3,6 @@ import {
     isIdentifier,
     isInlineBindingExpression,
     isTrackStatement,
-    isValueBindingStatement,
     type ShorelineNode,
 } from './ast';
 import { unwrapAssertions } from './nodeQueries';
@@ -14,8 +13,8 @@ const MAX_NAMES_TO_TRACK = 4;
 
 /**
  * Whether a mono track's label plays `node`: through the chain calls,
- * `? :` branches, block expressions, and `:=` / `~` names around it, and
- * through a name a label plays.
+ * `? :` branches, block expressions, and `:=` names around it, and through a
+ * name a label plays.
  */
 export function isPlayedMono(
     node: ShorelineNode,
@@ -68,15 +67,6 @@ function namePlaysMono(
 ): boolean {
     if (names >= MAX_NAMES_TO_TRACK) {
         return false;
-    }
-    if (isValueBindingStatement(parent) && parent.body === value) {
-        const binding = scopes.root.bindings.get(parent.label.raw);
-        return (
-            binding !== undefined &&
-            scopes
-                .references(binding)
-                .some((ref) => isPlayedMono(ref, scopes, names + 1))
-        );
     }
     const named = isInlineBindingExpression(parent)
         ? parent.right === value

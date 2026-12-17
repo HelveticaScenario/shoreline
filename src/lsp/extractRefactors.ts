@@ -114,12 +114,7 @@ class Extractor {
         ) {
             return null;
         }
-        const isTopLevelSl2 =
-            parsed.dialect === 'sl2' &&
-            place.kind === 'statement' &&
-            place.owner.type === 'Program';
-        const bare = unusedName('extracted', this.taken, '', 1);
-        const name = isTopLevelSl2 ? `~${bare}` : bare;
+        const name = unusedName('extracted', this.taken, '', 1);
         return {
             isSame: (names) =>
                 canRunAt(place, node, this.uses, (one) => names.has(one)),
@@ -134,18 +129,6 @@ class Extractor {
                     node,
                     paramTypeEdits(parsed.source, node, types.of),
                 );
-                if (isTopLevelSl2) {
-                    const expr = types.expected
-                        ? `(${text}) satisfies ${types.expected}`
-                        : text;
-                    return constantEdits(
-                        parsed,
-                        value,
-                        place,
-                        name,
-                        `${name}: ${expr}`,
-                    );
-                }
                 const type = types.expected ? `: ${types.expected}` : '';
                 return constantEdits(
                     parsed,
@@ -168,8 +151,7 @@ class Extractor {
         const { list: statementList, statement } = listedStatement(value);
         const isTopLevelSl2 =
             parsed.dialect === 'sl2' && statementList.type === 'Program';
-        const bare = unusedName('extractedFn', this.taken, '', 1);
-        const name = isTopLevelSl2 ? `~${bare}` : bare;
+        const name = unusedName('extractedFn', this.taken, '', 1);
         const uses = captures.params.map(({ use }) => use);
         return {
             kind: 'refactor.extract.function',
@@ -203,11 +185,11 @@ class Extractor {
                     ),
                     {
                         call: `${name}${list(own.map((param) => param.name))}(${args.join(', ')})`,
+                        constArrow: isTopLevelSl2,
                         name,
                         params: params.join(', '),
                         returnType,
                         typeParameters: list(own.map(({ text }) => text)),
-                        valueBinding: isTopLevelSl2,
                     },
                 );
             },
@@ -219,6 +201,10 @@ class Extractor {
         const range = statementsAt(parsed, selection);
         const declared = range && namesDeclaredBy(range, this.uses);
         if (!declared) {
+            return null;
+        }
+        // Top-level calls to user-defined functions are disallowed in `.sl2`.
+        if (parsed.dialect === 'sl2' && range.list.type === 'Program') {
             return null;
         }
         // Extracting the final ExpressionStatement of a BlockExpression would

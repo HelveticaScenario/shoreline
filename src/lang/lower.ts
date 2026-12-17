@@ -4,8 +4,6 @@ import {
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
-    isValueBindingReference,
-    isValueBindingStatement,
     outerRange,
     type BlockExpression,
     type ExpressionStatement,
@@ -13,13 +11,18 @@ import {
     type ShorelineNode,
     type SourceSpan,
     type TrackStatement,
-    type ValueBindingStatement,
 } from './ast';
 import { BrokenNames, writeBrokenText } from './brokenText';
 import { typeIsReadEarly } from './bindingUses';
 import type { AnalyzedBinding, HoistTarget } from './hoistAnalysis';
 import type { BrokenStatement, ParseResult } from './parser';
 import { buildScopes, type ScopeIndex } from './scope';
+import {
+    sl2ConstBinding,
+    sl2GlobalCall,
+    type Sl2ConstBinding,
+    type Sl2GlobalCall,
+} from './sl2TopLevel';
 import {
     LET_DECL_FEATURES,
     PatchSpanMap,
@@ -28,9 +31,9 @@ import {
     SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VOID_FN,
     SpanEmitter,
     trackValueName,
-    valueBindingVarName,
 } from './spanEmitter';
 import { trackMixerOf, trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
@@ -46,6 +49,7 @@ export {
     SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VOID_FN,
     projectOriginalPosition,
 } from './spanEmitter';
 import { resultsOf } from './nodeQueries';
@@ -151,7 +155,8 @@ class PatchLowerer {
     private readonly sl2: boolean;
     private readonly scopes: ScopeIndex;
     private readonly trackIndexes: ReadonlyMap<TrackStatement, number>;
-    private readonly validValueBindings: ReadonlySet<ValueBindingStatement>;
+    private readonly topLevelConst: ReadonlyMap<ShorelineNode, Sl2ConstBinding>;
+    private readonly topLevelCalls: ReadonlyMap<ShorelineNode, Sl2GlobalCall>;
     private readonly bindings: ReadonlyMap<ShorelineNode, AnalyzedBinding>;
     private readonly hoists: ReadonlyMap<ShorelineNode, AnalyzedBinding[]>;
     private readonly brokenNames: BrokenNames;
@@ -176,7 +181,23 @@ class PatchLowerer {
         this.trackIndexes = new Map(
             validation.validTracks.map((track, index) => [track, index]),
         );
-        this.validValueBindings = new Set(validation.validValueBindings);
+        const topLevelConst = new Map<ShorelineNode, Sl2ConstBinding>();
+        const topLevelCalls = new Map<ShorelineNode, Sl2GlobalCall>();
+        if (this.sl2) {
+            for (const stmt of parsed.program.body) {
+                const binding = sl2ConstBinding(stmt);
+                if (binding) {
+                    topLevelConst.set(stmt, binding);
+                    continue;
+                }
+                const call = sl2GlobalCall(stmt, this.scopes);
+                if (call) {
+                    topLevelCalls.set(stmt, call);
+                }
+            }
+        }
+        this.topLevelConst = topLevelConst;
+        this.topLevelCalls = topLevelCalls;
         const { bindings } = validation;
         this.bindings = new Map(bindings.map((b) => [b.node, b]));
         this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
@@ -196,7 +217,7 @@ class PatchLowerer {
                         !broken.some((b) => b.start <= start && start < b.end),
                 )
                 .map((node) => ({
-                    emit: () => this.emitRange(node, node),
+                    emit: () => this.emitTopLevel(node),
                     end: node.end,
                     start: node.start,
                 })),
@@ -212,6 +233,21 @@ class PatchLowerer {
         if (this.mode === 'check') {
             this.emitCheckerText();
         }
+    }
+
+    private emitTopLevel(node: ShorelineNode): void {
+        const constBinding =
+            this.mode === 'runtime' ? this.topLevelConst.get(node) : undefined;
+        if (constBinding) {
+            this.emitSl2Const(constBinding);
+            return;
+        }
+        const globalCall = this.topLevelCalls.get(node);
+        if (globalCall) {
+            this.emitSl2GlobalCall(globalCall);
+            return;
+        }
+        this.emitRange(node, node);
     }
 
     /**
@@ -241,8 +277,6 @@ class PatchLowerer {
             if (
                 (node !== hoisted && this.hoists.has(node)) ||
                 isTrackStatement(node) ||
-                isValueBindingStatement(node) ||
-                isValueBindingReference(node) ||
                 isBlockExpression(node) ||
                 isInlineBindingExpression(node) ||
                 isInvalidPatternQuote(node)
@@ -360,15 +394,6 @@ class PatchLowerer {
     private emitNode(node: ShorelineNode): void {
         if (isTrackStatement(node)) {
             this.emitTrack(node);
-        } else if (isValueBindingStatement(node)) {
-            this.emitValueBinding(node);
-        } else if (isValueBindingReference(node)) {
-            this.emitter.writeAtom(
-                valueBindingVarName(node.name),
-                node.start,
-                node.end,
-                SpanMapFeature.All,
-            );
         } else if (isBlockExpression(node)) {
             this.emitBlockExpression(node);
         } else if (isInlineBindingExpression(node)) {
@@ -383,41 +408,44 @@ class PatchLowerer {
         }
     }
 
-    private emitValueBinding(node: ValueBindingStatement): void {
+    private emitSl2Const({ declaration, init, name }: Sl2ConstBinding): void {
         const { emitter } = this;
-        const body = outerRange(node.body);
+        const initRange = outerRange(init);
         const semicolon =
-            node.end > body.end && this.source[node.end - 1] === ';';
-        if (!this.validValueBindings.has(node)) {
-            emitter.writeSynthetic('void (');
-            emitter.writeVerbatim(node.colonEnd, body.start);
-            this.emitRange(node.body, body);
-            emitter.writeSynthetic(semicolon ? ')' : ');');
-            emitter.writeVerbatim(body.end, node.end);
-            return;
-        }
-        emitter.writeSynthetic('const ');
-        emitter.writeAtom(
-            valueBindingVarName(node.name.value),
-            node.label.start,
-            node.label.end,
-            SpanMapFeature.All,
+            declaration.end > initRange.end &&
+            this.source[declaration.end - 1] === ';';
+        emitter.writeVerbatim(declaration.start, initRange.start);
+        emitter.writeSynthetic(
+            `${SL_IN_FN}(${JSON.stringify(name)}, () => (`,
         );
-        if (this.sl2 && this.mode === 'runtime') {
-            emitter.writeSynthetic(
-                ` = ${SL_IN_FN}(${JSON.stringify(node.label.raw)}, () => (`,
-            );
-            emitter.writeVerbatim(node.colonEnd, body.start);
-            this.emitRange(node.body, body);
-            emitter.writeSynthetic(semicolon ? '))' : '));');
-            emitter.writeVerbatim(body.end, node.end);
+        this.emitRange(init, initRange);
+        emitter.writeSynthetic(semicolon ? '))' : '));');
+        emitter.writeVerbatim(initRange.end, declaration.end);
+    }
+
+    private emitSl2GlobalCall({
+        call,
+        calleeName,
+        statement,
+    }: Sl2GlobalCall): void {
+        const { emitter } = this;
+        const callRange = outerRange(call);
+        const semicolon =
+            statement.end > callRange.end &&
+            this.source[statement.end - 1] === ';';
+        emitter.writeVerbatim(statement.start, callRange.start);
+        if (this.mode === 'check') {
+            emitter.writeSynthetic(`${SL_VOID_FN}(`);
+            this.emitRange(call, callRange);
+            emitter.writeSynthetic(semicolon ? ')' : ');');
         } else {
-            emitter.writeSynthetic(' =');
-            emitter.writeVerbatim(node.colonEnd, body.start);
-            this.emitRange(node.body, body);
-            emitter.writeSynthetic(semicolon ? '' : ';');
-            emitter.writeVerbatim(body.end, node.end);
+            emitter.writeSynthetic(
+                `${SL_VOID_FN}(${JSON.stringify(calleeName)}, () => (`,
+            );
+            this.emitRange(call, callRange);
+            emitter.writeSynthetic(semicolon ? '))' : '));');
         }
+        emitter.writeVerbatim(callRange.end, statement.end);
     }
 
     private emitBlockExpression(block: BlockExpression): void {
