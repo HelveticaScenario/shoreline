@@ -1334,6 +1334,12 @@ impl Synthesizer {
     #[napi]
     pub fn enable_link(&self, enabled: bool) -> Result<()> {
         if enabled {
+            // Ableton Link is disabled while a multiplayer session clock is active.
+            if self.session_clock_config.is_some()
+                || self.state.transport_meter.read_session_clock_active()
+            {
+                return Ok(());
+            }
             // Start at the last known tempo so toggling Link doesn't reset
             // the session BPM.
             self.enable_link_at(self.state.transport_meter.read_bpm())
@@ -1386,6 +1392,9 @@ impl Synthesizer {
     ) -> Result<()> {
         let valid = config.filter(crate::session_clock::SessionClockConfig::is_valid);
         self.session_clock_config = valid;
+        if valid.is_some() && self.state.transport_meter.read_link_enabled() {
+            self.set_link(None)?;
+        }
         self.state
             .send_command(GraphCommand::SetSessionClock(valid))?;
         if valid.is_none() {

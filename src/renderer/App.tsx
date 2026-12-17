@@ -192,6 +192,19 @@ function App() {
         }
         return session.join(options);
     };
+    const inSession = session.snapshot.status !== 'disconnected';
+    useEffect(() => {
+        if (!inSession) {
+            return;
+        }
+        void electronAPI.synthesizer.enableLink(false);
+        updateTransport((prev) =>
+            prev.linkEnabled || prev.linkPeers > 0
+                ? { ...prev, linkEnabled: false, linkPeers: 0 }
+                : prev,
+        );
+    }, [inSession]);
+
     useLayoutEffect(() => {
         scopeCanvases.setViews(patchUi.scopeViews);
     }, [scopeCanvases, patchUi.scopeViews]);
@@ -321,7 +334,14 @@ function App() {
     return (
         <div className="app">
             <header className="app-header">
-                <TransportDisplay onToggleLink={toggleLink} />
+                <TransportDisplay
+                    linkDisabled={inSession}
+                    onToggleLink={(enabled) => {
+                        if (!inSession) {
+                            toggleLink(enabled);
+                        }
+                    }}
+                />
                 <AudioControls
                     isRunning={isClockRunning}
                     isRecording={recording.isRecording}

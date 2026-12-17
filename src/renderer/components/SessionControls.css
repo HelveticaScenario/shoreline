@@ -3,6 +3,44 @@
     flex-direction: column;
     flex: 1;
     min-height: 0;
+    overflow: hidden;
+}
+
+.session-experimental-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    background: color-mix(in srgb, #f29d5e 16%, var(--bg-primary));
+    border-bottom: 1px solid
+        color-mix(in srgb, #f29d5e 45%, var(--border-subtle));
+    flex-shrink: 0;
+}
+
+.session-experimental-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono, monospace);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #f29d5e;
+}
+
+.session-experimental-text {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.session-panel-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
     padding: 12px;
     gap: 12px;
     overflow-y: auto;

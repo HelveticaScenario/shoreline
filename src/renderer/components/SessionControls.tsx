@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, LogOut, Radio } from 'lucide-react';
+import { Check, Copy, FlaskConical, LogOut, Radio } from 'lucide-react';
 import type {
     HostSessionOptions,
     JoinSessionOptions,
@@ -26,6 +26,21 @@ function loadDisplayName(): string {
     } catch {
         return 'Musician';
     }
+}
+
+function ExperimentalBanner() {
+    return (
+        <div className="session-experimental-banner" role="note">
+            <div className="session-experimental-heading">
+                <FlaskConical size={15} aria-hidden="true" />
+                <span>Experimental</span>
+            </div>
+            <p className="session-experimental-text">
+                Multiplayer live sessions are an early preview. Ableton Link is
+                disabled while in a session.
+            </p>
+        </div>
+    );
 }
 
 export function SessionControls({
@@ -128,96 +143,111 @@ export function SessionControls({
     if (snapshot.status === 'connected') {
         return (
             <div className="session-panel">
-                <div className="session-status-card">
-                    <div className="session-status-row">
-                        <span className="session-status-badge">
-                            <Radio size={12} className="session-live-icon" />
-                            <span>Live</span>
-                        </span>
-                        <span className="session-role">
-                            {snapshot.role === 'host' ? 'Host' : 'Guest'}
-                        </span>
+                <ExperimentalBanner />
+                <div className="session-panel-body">
+                    <div className="session-status-card">
+                        <div className="session-status-row">
+                            <span className="session-status-badge">
+                                <Radio
+                                    size={12}
+                                    className="session-live-icon"
+                                />
+                                <span>Live</span>
+                            </span>
+                            <span className="session-role">
+                                {snapshot.role === 'host' ? 'Host' : 'Guest'}
+                            </span>
+                        </div>
+
+                        <div className="session-room-row">
+                            <span className="session-room-label">Room</span>
+                            <button
+                                type="button"
+                                className="session-code-btn"
+                                onClick={handleCopyRoom}
+                                title="Copy room code"
+                                aria-label={`Copy room code ${snapshot.roomCode ?? ''}`}
+                            >
+                                <span>{snapshot.roomCode}</span>
+                                {copied ? (
+                                    <Check size={12} />
+                                ) : (
+                                    <Copy size={12} />
+                                )}
+                            </button>
+                        </div>
                     </div>
 
-                    <div className="session-room-row">
-                        <span className="session-room-label">Room</span>
+                    {diverged && (
                         <button
                             type="button"
-                            className="session-code-btn"
-                            onClick={handleCopyRoom}
-                            title="Copy room code"
-                            aria-label={`Copy room code ${snapshot.roomCode ?? ''}`}
+                            className="session-diverged-banner"
+                            title="Your live controls differ from the last synced Update. Click to sync all peers."
+                            onClick={onSyncUpdate}
                         >
-                            <span>{snapshot.roomCode}</span>
-                            {copied ? <Check size={12} /> : <Copy size={12} />}
+                            <span className="session-diverged-dot" />
+                            <span>Local controls ahead — Sync all</span>
                         </button>
-                    </div>
-                </div>
+                    )}
 
-                {diverged && (
-                    <button
-                        type="button"
-                        className="session-diverged-banner"
-                        title="Your live controls differ from the last synced Update. Click to sync all peers."
-                        onClick={onSyncUpdate}
-                    >
-                        <span className="session-diverged-dot" />
-                        <span>Local controls ahead — Sync all</span>
-                    </button>
-                )}
-
-                <div className="session-section">
-                    <div className="session-section-header">
-                        <span>Participants</span>
-                        <span className="session-peer-count">
-                            {snapshot.peers.length}
-                        </span>
-                    </div>
-                    <ul className="session-peer-list">
-                        {snapshot.peers.map((peer) => {
-                            const isSelf = peer.id === snapshot.selfId;
-                            return (
-                                <li key={peer.id} className="session-peer-row">
-                                    <span
-                                        className="session-peer-dot"
-                                        style={{ backgroundColor: peer.color }}
-                                    />
-                                    <div className="session-peer-info">
-                                        <span className="session-peer-name">
-                                            {peer.name}
-                                            {isSelf && (
-                                                <span className="session-peer-self">
-                                                    {' '}
-                                                    (you)
+                    <div className="session-section">
+                        <div className="session-section-header">
+                            <span>Participants</span>
+                            <span className="session-peer-count">
+                                {snapshot.peers.length}
+                            </span>
+                        </div>
+                        <ul className="session-peer-list">
+                            {snapshot.peers.map((peer) => {
+                                const isSelf = peer.id === snapshot.selfId;
+                                return (
+                                    <li
+                                        key={peer.id}
+                                        className="session-peer-row"
+                                    >
+                                        <span
+                                            className="session-peer-dot"
+                                            style={{
+                                                backgroundColor: peer.color,
+                                            }}
+                                        />
+                                        <div className="session-peer-info">
+                                            <span className="session-peer-name">
+                                                {peer.name}
+                                                {isSelf && (
+                                                    <span className="session-peer-self">
+                                                        {' '}
+                                                        (you)
+                                                    </span>
+                                                )}
+                                            </span>
+                                            {peer.cursor?.filePath && (
+                                                <span className="session-peer-file">
+                                                    {peer.cursor.filePath}
                                                 </span>
                                             )}
+                                        </div>
+                                        <span className="session-peer-role">
+                                            {peer.role === 'host'
+                                                ? 'Host'
+                                                : 'Guest'}
                                         </span>
-                                        {peer.cursor?.filePath && (
-                                            <span className="session-peer-file">
-                                                {peer.cursor.filePath}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <span className="session-peer-role">
-                                        {peer.role === 'host'
-                                            ? 'Host'
-                                            : 'Guest'}
-                                    </span>
-                                </li>
-                            );
-                        })}
-                    </ul>
-                </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </div>
 
-                <div className="session-footer">
-                    <button
-                        type="button"
-                        className="session-leave-btn"
-                        onClick={() => void onLeave()}
-                    >
-                        <LogOut size={13} />
-                        <span>Leave Session</span>
-                    </button>
+                    <div className="session-footer">
+                        <button
+                            type="button"
+                            className="session-leave-btn"
+                            onClick={() => void onLeave()}
+                        >
+                            <LogOut size={13} />
+                            <span>Leave Session</span>
+                        </button>
+                    </div>
                 </div>
             </div>
         );
@@ -227,110 +257,113 @@ export function SessionControls({
 
     return (
         <div className="session-panel">
-            <div className="session-tabs" role="tablist">
-                <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'host'}
-                    className={mode === 'host' ? 'active' : ''}
-                    disabled={busy}
-                    onClick={() => {
-                        setMode('host');
-                        setError(null);
-                    }}
-                >
-                    Host
-                </button>
-                <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'join'}
-                    className={mode === 'join' ? 'active' : ''}
-                    disabled={busy}
-                    onClick={() => {
-                        setMode('join');
-                        setError(null);
-                    }}
-                >
-                    Join
-                </button>
-            </div>
-
-            <label className="session-field">
-                <span>Name</span>
-                <input
-                    type="text"
-                    value={displayName}
-                    onChange={(e) => saveName(e.target.value)}
-                    placeholder="Your name"
-                    disabled={busy}
-                />
-            </label>
-
-            <label className="session-field">
-                <span>
-                    {mode === 'host' ? 'Room code (optional)' : 'Room code'}
-                </span>
-                <input
-                    type="text"
-                    value={roomCode}
-                    onChange={(e) => setRoomCode(e.target.value)}
-                    placeholder={
-                        mode === 'host'
-                            ? 'Auto-generated if blank'
-                            : 'e.g. reef-tide-a1b2c3d4'
-                    }
-                    disabled={busy}
-                    onKeyDown={(e) => {
-                        if (
-                            e.key === 'Enter' &&
-                            !busy &&
-                            (mode === 'join' || hasWorkspace)
-                        ) {
-                            void (mode === 'host'
-                                ? handleHost()
-                                : handleJoin());
-                        }
-                    }}
-                />
-            </label>
-
-            {mode === 'host' && !hasWorkspace && (
-                <p className="session-hint">
-                    Open a workspace folder first to host a session.
-                </p>
-            )}
-
-            {displayError && (
-                <p className="session-error" role="alert">
-                    {displayError}
-                </p>
-            )}
-
-            <div className="session-actions">
-                {busy && (
+            <ExperimentalBanner />
+            <div className="session-panel-body">
+                <div className="session-tabs" role="tablist">
                     <button
                         type="button"
-                        className="session-secondary"
-                        onClick={handleCancelConnect}
+                        role="tab"
+                        aria-selected={mode === 'host'}
+                        className={mode === 'host' ? 'active' : ''}
+                        disabled={busy}
+                        onClick={() => {
+                            setMode('host');
+                            setError(null);
+                        }}
                     >
-                        Cancel
+                        Host
                     </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === 'join'}
+                        className={mode === 'join' ? 'active' : ''}
+                        disabled={busy}
+                        onClick={() => {
+                            setMode('join');
+                            setError(null);
+                        }}
+                    >
+                        Join
+                    </button>
+                </div>
+
+                <label className="session-field">
+                    <span>Name</span>
+                    <input
+                        type="text"
+                        value={displayName}
+                        onChange={(e) => saveName(e.target.value)}
+                        placeholder="Your name"
+                        disabled={busy}
+                    />
+                </label>
+
+                <label className="session-field">
+                    <span>
+                        {mode === 'host' ? 'Room code (optional)' : 'Room code'}
+                    </span>
+                    <input
+                        type="text"
+                        value={roomCode}
+                        onChange={(e) => setRoomCode(e.target.value)}
+                        placeholder={
+                            mode === 'host'
+                                ? 'Auto-generated if blank'
+                                : 'e.g. reef-tide-a1b2c3d4'
+                        }
+                        disabled={busy}
+                        onKeyDown={(e) => {
+                            if (
+                                e.key === 'Enter' &&
+                                !busy &&
+                                (mode === 'join' || hasWorkspace)
+                            ) {
+                                void (mode === 'host'
+                                    ? handleHost()
+                                    : handleJoin());
+                            }
+                        }}
+                    />
+                </label>
+
+                {mode === 'host' && !hasWorkspace && (
+                    <p className="session-hint">
+                        Open a workspace folder first to host a session.
+                    </p>
                 )}
-                <button
-                    type="button"
-                    className="session-primary"
-                    disabled={busy || (mode === 'host' && !hasWorkspace)}
-                    onClick={() =>
-                        void (mode === 'host' ? handleHost() : handleJoin())
-                    }
-                >
-                    {busy || snapshot.status === 'connecting'
-                        ? 'Connecting…'
-                        : mode === 'host'
-                          ? 'Start Hosting'
-                          : 'Join Session'}
-                </button>
+
+                {displayError && (
+                    <p className="session-error" role="alert">
+                        {displayError}
+                    </p>
+                )}
+
+                <div className="session-actions">
+                    {busy && (
+                        <button
+                            type="button"
+                            className="session-secondary"
+                            onClick={handleCancelConnect}
+                        >
+                            Cancel
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        className="session-primary"
+                        disabled={busy || (mode === 'host' && !hasWorkspace)}
+                        onClick={() =>
+                            void (mode === 'host' ? handleHost() : handleJoin())
+                        }
+                    >
+                        {busy || snapshot.status === 'connecting'
+                            ? 'Connecting…'
+                            : mode === 'host'
+                              ? 'Start Hosting'
+                              : 'Join Session'}
+                    </button>
+                </div>
             </div>
         </div>
     );

@@ -1449,6 +1449,9 @@ registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
 );
 
 registerIPCHandler('SYNTH_ENABLE_LINK', (enabled: boolean) => {
+    if (enabled && sessionManager.getSnapshot().status !== 'disconnected') {
+        return;
+    }
     synth.enableLink(enabled);
 });
 
@@ -2930,6 +2933,9 @@ const sessionManager = new SessionManager({
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {
         try {
+            if (config !== null) {
+                synth.enableLink(false);
+            }
             synth.setSessionClock(config);
         } catch (err) {
             console.warn('Failed to update session clock:', err);
