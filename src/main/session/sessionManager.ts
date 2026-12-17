@@ -440,10 +440,18 @@ export class SessionManager {
         }
         this.fileTree = tree;
         this.hostAssetStore = new HostAssetStore(workspaceRoot);
-        await this.hostAssetStore.rebuildManifest(this.fileTree);
-        if (this.sessionGen !== gen) {
-            throw new Error('Session cancelled');
-        }
+        // Hash workspace assets concurrently in the background while Hyperswarm
+        // bootstraps and announces so large sample/video folders don't delay
+        // room creation; any already-connected guests get a manifest update once
+        // hashing finishes.
+        void this.hostAssetStore
+            .rebuildManifest(this.fileTree)
+            .then((manifest) => {
+                if (this.sessionGen === gen && this.role === 'host') {
+                    this.broadcastJson({ manifest, type: 'manifest' });
+                }
+            })
+            .catch(() => {});
 
         this.emitState(true);
 

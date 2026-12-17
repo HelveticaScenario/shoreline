@@ -358,7 +358,9 @@ export function SessionControls({
                         }
                     >
                         {busy || snapshot.status === 'connecting'
-                            ? 'Connecting…'
+                            ? mode === 'host'
+                                ? 'Creating session…'
+                                : 'Connecting…'
                             : mode === 'host'
                               ? 'Start Hosting'
                               : 'Join Session'}

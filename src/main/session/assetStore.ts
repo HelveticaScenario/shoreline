@@ -81,43 +81,55 @@ export class HostAssetStore {
         const nextManifest: AssetManifestEntry[] = [];
         const nextHashMap = new Map<string, string>();
         const livePaths = new Set<string>();
-
         for (const item of files) {
             livePaths.add(item.path);
-            const absPath = path.join(this.workspaceRoot, item.path);
-            let stat: fs.Stats;
-            try {
-                stat = await fsp.stat(absPath);
-            } catch {
-                continue;
-            }
-            if (stat.size > MAX_ASSET_BYTES) {
-                continue;
-            }
-            const cached = this.statCache.get(item.path);
-            let sha256: string;
-            if (
-                cached &&
-                cached.mtimeMs === stat.mtimeMs &&
-                cached.size === stat.size
-            ) {
-                sha256 = cached.sha256;
-            } else {
-                sha256 = await sha256File(absPath);
-                this.statCache.set(item.path, {
-                    mtimeMs: stat.mtimeMs,
+        }
+
+        const HASH_CONCURRENCY = 4;
+        let nextIndex = 0;
+        const worker = async () => {
+            while (nextIndex < files.length) {
+                const item = files[nextIndex++];
+                const absPath = path.join(this.workspaceRoot, item.path);
+                let stat: fs.Stats;
+                try {
+                    stat = await fsp.stat(absPath);
+                } catch {
+                    continue;
+                }
+                if (stat.size > MAX_ASSET_BYTES) {
+                    continue;
+                }
+                const cached = this.statCache.get(item.path);
+                let sha256: string;
+                if (
+                    cached &&
+                    cached.mtimeMs === stat.mtimeMs &&
+                    cached.size === stat.size
+                ) {
+                    sha256 = cached.sha256;
+                } else {
+                    sha256 = await sha256File(absPath);
+                    this.statCache.set(item.path, {
+                        mtimeMs: stat.mtimeMs,
+                        sha256,
+                        size: stat.size,
+                    });
+                }
+                nextHashMap.set(sha256, absPath);
+                nextManifest.push({
+                    kind: item.kind,
+                    path: item.path,
                     sha256,
                     size: stat.size,
                 });
             }
-            nextHashMap.set(sha256, absPath);
-            nextManifest.push({
-                kind: item.kind,
-                path: item.path,
-                sha256,
-                size: stat.size,
-            });
+        };
+        const workers: Promise<void>[] = [];
+        for (let i = 0; i < Math.min(HASH_CONCURRENCY, files.length); i++) {
+            workers.push(worker());
         }
+        await Promise.all(workers);
 
         for (const key of this.statCache.keys()) {
             if (!livePaths.has(key)) {
