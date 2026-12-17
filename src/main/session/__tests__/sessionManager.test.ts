@@ -195,7 +195,10 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         });
 
         await waitFor(
-            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 2,
+            () =>
+                (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 2 &&
+                guestA.getSnapshot().awaitingApproval === true &&
+                guestB.getSnapshot().awaitingApproval === true,
         );
         expect(guestA.getSnapshot().awaitingApproval).toBe(true);
         expect(guestB.getSnapshot().awaitingApproval).toBe(true);
@@ -408,7 +411,11 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         ).toBe(true);
 
         host.updateDisplayName('Amber Owl');
-        await waitFor(() => guestA.getSnapshot().hostName === 'Amber Owl');
+        await waitFor(
+            () =>
+                guestA.getSnapshot().hostName === 'Amber Owl' &&
+                guestB.getSnapshot().peers.some((p) => p.name === 'Amber Owl'),
+        );
         expect(
             guestB.getSnapshot().peers.some((p) => p.name === 'Amber Owl'),
         ).toBe(true);

@@ -1,3 +1,0 @@
-kind: New
-body: 'Experimental `.sl2` patch format: patches saved with `.sl2` add anonymous `{ ... }` block expressions, automatic control groups per top-level binding (with `// @collapsed` state), binding-scoped module and pattern IDs, and direct `.groove()`, `.velocity()`, and `.lanes()` pattern methods in place of `$cycle` and `.cycle()`. Existing `.sl` patches work unchanged.'
-time: 2026-12-17T06:35:18.672319878Z
