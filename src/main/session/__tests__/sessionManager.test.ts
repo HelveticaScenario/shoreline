@@ -339,5 +339,20 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         host.syncHostFileFromDisk('main.sl', diskEdited);
         await waitFor(() => guestA.getDocContent('main.sl') === diskEdited);
         expect(guestA.getDocContent('main.sl')).toBe(diskEdited);
+
+        // 8. Live display-name updates propagate across Host and Guests without reconnecting.
+        guestA.updateDisplayName('Cobalt Otter');
+        await waitFor(() =>
+            guestB.getSnapshot().peers.some((p) => p.name === 'Cobalt Otter'),
+        );
+        expect(
+            host.getSnapshot().peers.some((p) => p.name === 'Cobalt Otter'),
+        ).toBe(true);
+
+        host.updateDisplayName('Amber Owl');
+        await waitFor(() => guestA.getSnapshot().hostName === 'Amber Owl');
+        expect(
+            guestB.getSnapshot().peers.some((p) => p.name === 'Amber Owl'),
+        ).toBe(true);
     }, 25_000);
 });

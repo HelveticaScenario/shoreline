@@ -3036,6 +3036,9 @@ registerIPCHandler('SESSION_APPLY_YJS_UPDATE', (relativePath, update) => {
 registerIPCHandler('SESSION_UPDATE_CURSOR', (cursor) => {
     sessionManager.updateLocalCursor(cursor);
 });
+registerIPCHandler('SESSION_UPDATE_NAME', (name) => {
+    sessionManager.updateDisplayName(name);
+});
 registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
     sessionManager.commitControlIntent(intent),
 );

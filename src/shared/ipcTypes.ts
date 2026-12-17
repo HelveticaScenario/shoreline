@@ -529,6 +529,7 @@ export const IPC_CHANNELS = {
     SESSION_SEED_HOST_BUFFER: 'modular:session:seed-host-buffer',
     SESSION_APPLY_YJS_UPDATE: 'modular:session:apply-yjs-update',
     SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
+    SESSION_UPDATE_NAME: 'modular:session:update-name',
     SESSION_COMMIT_CONTROL: 'modular:session:commit-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
@@ -802,6 +803,7 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_UPDATE_CURSOR]: (
         cursor: RemoteCursorState | null,
     ) => void;
+    [IPC_CHANNELS.SESSION_UPDATE_NAME]: (name: string) => void;
     [IPC_CHANNELS.SESSION_COMMIT_CONTROL]: (
         intent: SemanticControlIntent,
     ) => Promise<ControlCommitResult>;

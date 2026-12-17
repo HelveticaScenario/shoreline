@@ -354,6 +354,7 @@ export interface ElectronAPI {
             update: Uint8Array,
         ) => Promise<void>;
         updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
+        updateName: (name: string) => Promise<void>;
         commitControl: (
             intent: SemanticControlIntent,
         ) => Promise<ControlCommitResult>;
@@ -679,6 +680,7 @@ const electronAPI: ElectronAPI = {
         applyYjsUpdate: (relativePath, update) =>
             invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update),
         updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
+        updateName: (name) => invokeIPC('SESSION_UPDATE_NAME', name),
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         playbackRun: (bufferPath, trigger, tempoMeta) =>
             invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, tempoMeta),

@@ -302,6 +302,40 @@
     font-size: 12px;
 }
 
+.session-name-row {
+    display: flex;
+    gap: 6px;
+}
+
+.session-name-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.session-reroll-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.session-reroll-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--border-strong, var(--border-subtle));
+}
+
+.session-reroll-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 .session-hint {
     margin: 0;
     font-size: 11px;

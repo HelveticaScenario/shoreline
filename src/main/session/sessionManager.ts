@@ -107,6 +107,7 @@ type ControlMessage =
     | { type: 'pong'; id: number; t0: number; t1: number }
     | { type: 'playback'; command: SessionPlaybackCommand }
     | { type: 'cursor'; peerId: string; cursor: RemoteCursorState | null }
+    | { type: 'renamePeer'; name: string }
     | { type: 'fileSaved'; filePath: string; content: string }
     | { type: 'pathRenamed'; oldPath: string; newPath: string }
     | { type: 'pathDeleted'; path: string }
@@ -747,6 +748,28 @@ export class SessionManager {
             this.docs.syncFromDisk(normalized, diskContent);
         } catch {
             // Ignore paths outside workspace or ignored names.
+        }
+    }
+
+    updateDisplayName(rawName: string): void {
+        if (!this.isConnected() || !this.selfId) {
+            return;
+        }
+        const clean = rawName.trim().slice(0, 48);
+        if (!clean || clean === this.selfName) {
+            return;
+        }
+        this.selfName = clean;
+        this.peers = this.peers.map((p) =>
+            p.id === this.selfId ? { ...p, name: clean } : p,
+        );
+        if (this.role === 'host') {
+            this.hostName = clean;
+            this.broadcastPeers();
+            this.emitState();
+        } else if (this.hostSocket) {
+            this.sendJson(this.hostSocket, { name: clean, type: 'renamePeer' });
+            this.emitState();
         }
     }
 
@@ -1444,6 +1467,25 @@ export class SessionManager {
                     });
                 }
                 break;
+            case 'renamePeer': {
+                if (typeof msg.name !== 'string') {
+                    break;
+                }
+                const clean = msg.name.trim().slice(0, 48);
+                if (!clean) {
+                    break;
+                }
+                const guest = this.guests.get(peerId);
+                if (guest) {
+                    guest.peer = { ...guest.peer, name: clean };
+                }
+                this.peers = this.peers.map((p) =>
+                    p.id === peerId ? { ...p, name: clean } : p,
+                );
+                this.broadcastPeers();
+                this.emitState();
+                break;
+            }
             case 'cursor': {
                 let sanitized: RemoteCursorState | null = null;
                 if (
@@ -1775,10 +1817,15 @@ export class SessionManager {
                     this.bridge.onPlaybackCommand(msg.lastPlayback);
                 }
                 break;
-            case 'peers':
+            case 'peers': {
                 this.peers = msg.peers;
+                const hostPeer = msg.peers.find((p) => p.role === 'host');
+                if (hostPeer) {
+                    this.hostName = hostPeer.name;
+                }
                 this.emitState();
                 break;
+            }
             case 'tree':
                 this.fileTree = msg.fileTree;
                 this.emitState(true);

@@ -439,6 +439,7 @@ function App() {
                             onHost={session.host}
                             onJoin={joinSession}
                             onLeave={session.leave}
+                            onUpdateName={session.updateName}
                             onSyncUpdate={() =>
                                 void patch.submit(
                                     undefined,

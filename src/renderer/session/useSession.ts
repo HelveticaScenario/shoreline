@@ -206,11 +206,16 @@ export function useSession({
         await electronAPI.session.leave();
     };
 
+    const updateName = async (name: string) => {
+        await electronAPI.session.updateName(name);
+    };
+
     return {
         diverged,
         host,
         join,
         leave,
         snapshot,
+        updateName,
     };
 }

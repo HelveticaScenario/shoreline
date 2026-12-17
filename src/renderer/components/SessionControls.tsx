@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, FlaskConical, LogOut, Radio } from 'lucide-react';
+import { Check, Copy, Dices, FlaskConical, LogOut, Radio } from 'lucide-react';
+import {
+    adjectives,
+    animals,
+    uniqueNamesGenerator,
+} from 'unique-names-generator';
 import type {
     HostSessionOptions,
     JoinSessionOptions,
@@ -15,16 +20,32 @@ interface SessionControlsProps {
     onHost: (options: HostSessionOptions) => Promise<SessionSnapshot>;
     onJoin: (options: JoinSessionOptions) => Promise<SessionSnapshot | null>;
     onLeave: () => Promise<void>;
+    onUpdateName: (name: string) => Promise<void>;
     onSyncUpdate: () => void;
 }
 
 const DEFAULT_NAME_KEY = 'shoreline.session.displayName';
 
+function generateDisplayName(): string {
+    return uniqueNamesGenerator({
+        dictionaries: [adjectives, animals],
+        length: 2,
+        separator: ' ',
+        style: 'capital',
+    });
+}
+
 function loadDisplayName(): string {
     try {
-        return localStorage.getItem(DEFAULT_NAME_KEY) || 'Musician';
+        const stored = localStorage.getItem(DEFAULT_NAME_KEY)?.trim();
+        if (stored) {
+            return stored;
+        }
+        const generated = generateDisplayName();
+        localStorage.setItem(DEFAULT_NAME_KEY, generated);
+        return generated;
     } catch {
-        return 'Musician';
+        return generateDisplayName();
     }
 }
 
@@ -50,6 +71,7 @@ export function SessionControls({
     onHost,
     onJoin,
     onLeave,
+    onUpdateName,
     onSyncUpdate,
 }: SessionControlsProps) {
     const [mode, setMode] = useState<'host' | 'join'>('host');
@@ -78,6 +100,16 @@ export function SessionControls({
         }
     };
 
+    const resolveDisplayName = (): string => {
+        const trimmed = displayName.trim();
+        if (trimmed) {
+            return trimmed;
+        }
+        const generated = generateDisplayName();
+        saveName(generated);
+        return generated;
+    };
+
     const handleHost = async () => {
         if (busy || !hasWorkspace) {
             return;
@@ -85,7 +117,7 @@ export function SessionControls({
         setBusy(true);
         setError(null);
         const options: HostSessionOptions = {
-            displayName: displayName.trim() || 'Host',
+            displayName: resolveDisplayName(),
             roomCode: roomCode.trim() || undefined,
         };
         const res = await onHost(options).catch((err: unknown) => {
@@ -110,7 +142,7 @@ export function SessionControls({
         setBusy(true);
         setError(null);
         const options: JoinSessionOptions = {
-            displayName: displayName.trim() || 'Guest',
+            displayName: resolveDisplayName(),
             roomCode: trimmedCode,
         };
         await onJoin(options).catch((err: unknown) => {
@@ -123,6 +155,15 @@ export function SessionControls({
     const handleCancelConnect = () => {
         void onLeave();
         setBusy(false);
+    };
+
+    const commitLiveName = (raw: string) => {
+        const trimmed = raw.trim();
+        const next = trimmed || generateDisplayName();
+        saveName(next);
+        if (snapshot.status === 'connected') {
+            void onUpdateName(next);
+        }
     };
 
     const handleCopyRoom = () => {
@@ -189,6 +230,36 @@ export function SessionControls({
                             <span>Local controls ahead — Sync all</span>
                         </button>
                     )}
+
+                    <label className="session-field">
+                        <span>Your name</span>
+                        <div className="session-name-row">
+                            <input
+                                type="text"
+                                value={displayName}
+                                onChange={(e) => saveName(e.target.value)}
+                                onBlur={(e) => commitLiveName(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        commitLiveName(displayName);
+                                        e.currentTarget.blur();
+                                    }
+                                }}
+                                placeholder="Your name"
+                            />
+                            <button
+                                type="button"
+                                className="session-reroll-btn"
+                                title="Generate random name"
+                                aria-label="Generate random name"
+                                onClick={() =>
+                                    commitLiveName(generateDisplayName())
+                                }
+                            >
+                                <Dices size={14} />
+                            </button>
+                        </div>
+                    </label>
 
                     <div className="session-section">
                         <div className="session-section-header">
@@ -290,13 +361,25 @@ export function SessionControls({
 
                 <label className="session-field">
                     <span>Name</span>
-                    <input
-                        type="text"
-                        value={displayName}
-                        onChange={(e) => saveName(e.target.value)}
-                        placeholder="Your name"
-                        disabled={busy}
-                    />
+                    <div className="session-name-row">
+                        <input
+                            type="text"
+                            value={displayName}
+                            onChange={(e) => saveName(e.target.value)}
+                            placeholder="Your name"
+                            disabled={busy}
+                        />
+                        <button
+                            type="button"
+                            className="session-reroll-btn"
+                            title="Generate random name"
+                            aria-label="Generate random name"
+                            disabled={busy}
+                            onClick={() => saveName(generateDisplayName())}
+                        >
+                            <Dices size={14} />
+                        </button>
+                    </div>
                 </label>
 
                 <label className="session-field">
