@@ -748,7 +748,10 @@ export function executePatchScript(
         }
     }
     const defaultBindingGroup = (location?: PatchLocation): string[] => {
-        if (location && runTable.bindings) {
+        if (runTable.bindings) {
+            if (!location) {
+                return [];
+            }
             const lexical = runTable.bindings.find(
                 ({ end, start }) =>
                     start <= location.offset && location.offset <= end,

@@ -382,4 +382,20 @@ describe('.sl2 automatic binding cGroups', () => {
         // .sl patterns do not expose .sl2-only .groove/.velocity/.lanes methods
         expect(() => runSl1('lead: $saw($`c4 e4`.lanes(2))')).toThrow();
     });
+
+    it('reports line number on non-void top-level global calls and supports new on a BlockExpression', () => {
+        expect(() => runSl2('$setTempo(120)\n$saw("c2")')).toThrow(
+            /must return void in \.sl2.*\(line 2\)/,
+        );
+
+        const res = runSl2(
+            [
+                'const inst = new { const C = class { pitch = "c2" }; C }()',
+                'bass: $saw(inst.pitch)',
+            ].join('\n'),
+        );
+        expect(res.patch.modules.some((m) => m.id === 'bass/$saw-1')).toBe(
+            true,
+        );
+    });
 });

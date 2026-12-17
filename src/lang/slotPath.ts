@@ -57,17 +57,29 @@ export function slotPath(
     }
 }
 
-/** The variable, `:=` name or object key `node` is given to. */
+/** The variable, track label, `:=` name or object key `node` is given to. */
 export function givenName(
     node: ShorelineNode,
     scopes: ScopeIndex,
 ): string | null {
-    const parent = scopes.parentOf(node);
+    let current: ShorelineNode = node;
+    let parent = scopes.parentOf(current);
+    while (
+        parent?.type === 'ExpressionStatement' &&
+        parent.expression === current
+    ) {
+        const block = scopes.parentOf(parent);
+        if (block?.type !== 'BlockExpression' || block.body.at(-1) !== parent) {
+            break;
+        }
+        current = block;
+        parent = scopes.parentOf(current);
+    }
     if (!parent) {
         return null;
     }
     if (parent.type === 'TrackStatement') {
-        return parent.body === node ? parent.name.value : null;
+        return parent.body === current ? parent.name.value : null;
     }
     if (
         parent.type === 'VariableDeclarator' ||
@@ -75,7 +87,7 @@ export function givenName(
     ) {
         return isIdentifier(parent.id) ? parent.id.name : null;
     }
-    if (parent.type === 'AssignmentExpression' && parent.right === node) {
+    if (parent.type === 'AssignmentExpression' && parent.right === current) {
         return isIdentifier(parent.left) ? parent.left.name : null;
     }
     return propertyName(parent);

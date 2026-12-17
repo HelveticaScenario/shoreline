@@ -126,17 +126,25 @@ export interface TrackCall extends ParsedNode {
     scoped: boolean;
 }
 
-/** What `expression` is before any `.scope(...)` chained on it. */
+/** What `expression` is before any `.scope(...)` chained on it or enclosing block. */
 function unscoped(expression: ShorelineNode): Omit<TrackCall, 'parsed'> {
     let node = unwrapAssertions(expression);
     let scoped = false;
     while (true) {
         const scopedSignal = receiverOf(node, 'scope');
-        if (!scopedSignal) {
-            return { node, scoped };
+        if (scopedSignal) {
+            node = unwrapAssertions(scopedSignal);
+            scoped = true;
+            continue;
         }
-        node = unwrapAssertions(scopedSignal);
-        scoped = true;
+        if (node.type === 'BlockExpression') {
+            const last = node.body.at(-1);
+            if (last?.type === 'ExpressionStatement') {
+                node = unwrapAssertions(last.expression);
+                continue;
+            }
+        }
+        return { node, scoped };
     }
 }
 

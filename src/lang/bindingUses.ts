@@ -1,5 +1,4 @@
 import {
-    isIdentifier,
     isInlineBindingExpression,
     isNode,
     type Identifier,
@@ -154,9 +153,6 @@ export function bindingUseErrors(
             continue;
         }
         for (const use of scopes.references(binding)) {
-            if (!isIdentifier(use)) {
-                continue;
-            }
             const parent = scopes.parentOf(use);
             if (isInlineBindingExpression(parent) && parent.id === use) {
                 continue;

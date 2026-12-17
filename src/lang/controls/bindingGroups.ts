@@ -41,8 +41,10 @@ const COLLAPSED_DIRECTIVE = '@collapsed';
 export function resolveTrackGroupPath(
     name: string,
     parentOf: (trackName: string) => string | null | undefined,
+    directParent?: string | null,
 ): string[] {
-    const firstParent = parentOf(name);
+    const firstParent =
+        directParent !== undefined ? directParent : parentOf(name);
     if (firstParent === undefined) {
         return [name];
     }
@@ -92,11 +94,11 @@ export const bindingGroups = oncePer(
         const result: BindingGroupInfo[] = [];
         for (const stmt of program.body) {
             if (isTrackStatement(stmt)) {
-                const { name } = stmt.label.parsed;
+                const { group, name } = stmt.label.parsed;
                 result.push({
                     name,
                     node: stmt,
-                    path: resolveTrackGroupPath(name, parentOf),
+                    path: resolveTrackGroupPath(name, parentOf, group),
                 });
             } else {
                 const constBinding = sl2ConstBinding(stmt);
@@ -150,21 +152,20 @@ function nextLineStartOf(source: string, lineEnd: number): number {
 }
 
 /**
- * The full-line span (including its trailing line break) of a leading
- * `// @collapsed` comment attached directly above `binding`, or null.
- * Adjacent duplicate `// @collapsed` lines are merged into one span.
+ * Full-line spans (in source order) of every `// @collapsed` line inside the
+ * contiguous leading comment block directly above `binding`.
  */
-export function collapsedCommentSpan(
+function collapsedCommentLines(
     source: string,
     comments: readonly Comment[],
     binding: TopLevelBinding,
-): SourceSpan | null {
+): SourceSpan[] {
     const stmtLineStart = lineStartOf(source, binding.start);
     if (/\S/.test(source.slice(stmtLineStart, binding.start))) {
-        return null;
+        return [];
     }
     let anchorLineStart = stmtLineStart;
-    let found: SourceSpan | null = null;
+    const found: SourceSpan[] = [];
     for (let i = comments.length - 1; i >= 0; i--) {
         const comment = comments[i];
         if (comment.end > anchorLineStart) {
@@ -186,19 +187,31 @@ export function collapsedCommentSpan(
             comment.type === 'Line' &&
             comment.value.trim() === COLLAPSED_DIRECTIVE
         ) {
-            found = found
-                ? { end: found.end, start: cLineStart }
-                : { end: cNextLineStart, start: cLineStart };
-        } else if (found) {
-            break;
+            found.push({ end: cNextLineStart, start: cLineStart });
         }
         anchorLineStart = cLineStart;
     }
+    found.reverse();
     return found;
 }
 
 /**
- * Edit that inserts or removes a `// @collapsed` comment line above `binding`,
+ * The span covering any leading `// @collapsed` directives attached directly
+ * above `binding`, or null when none exist.
+ */
+export function collapsedCommentSpan(
+    source: string,
+    comments: readonly Comment[],
+    binding: TopLevelBinding,
+): SourceSpan | null {
+    const spans = collapsedCommentLines(source, comments, binding);
+    return spans.length > 0
+        ? { end: spans.at(-1)!.end, start: spans[0].start }
+        : null;
+}
+
+/**
+ * Edit that inserts or removes `// @collapsed` comment lines above `binding`,
  * or null when `binding` already has the requested collapsed state.
  */
 export function bindingCollapseEdit(
@@ -207,11 +220,23 @@ export function bindingCollapseEdit(
     binding: TopLevelBinding,
     collapsed: boolean,
 ): SourceEdit | null {
-    const existing = collapsedCommentSpan(source, comments, binding);
+    const spans = collapsedCommentLines(source, comments, binding);
     if (!collapsed) {
-        return existing ? { ...existing, text: '' } : null;
+        if (spans.length === 0) {
+            return null;
+        }
+        const start = spans[0].start;
+        const end = spans.at(-1)!.end;
+        let kept = '';
+        let cursor = start;
+        for (const span of spans) {
+            kept += source.slice(cursor, span.start);
+            cursor = span.end;
+        }
+        kept += source.slice(cursor, end);
+        return { end, start, text: kept };
     }
-    if (existing) {
+    if (spans.length > 0) {
         return null;
     }
     const eol = source.includes('\r\n') ? '\r\n' : '\n';

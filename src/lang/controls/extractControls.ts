@@ -18,6 +18,7 @@ import {
     bindingCollapseEdit,
     bindingGroups,
     collapsedCommentSpan,
+    type BindingGroupInfo,
 } from './bindingGroups';
 import { controlKey } from './findControl';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
@@ -221,6 +222,7 @@ export function extractControls(
     const controlKeys = new Set<string>();
     const groupKeys = new Set<string>();
     const neededBindingPaths = new Set<string>();
+    const owningBindingByPath = new Map<string, BindingGroupInfo>();
 
     for (const found of findControlCalls(parsed.program)) {
         const { autoBinding, kind, call, name } = found;
@@ -254,6 +256,10 @@ export function extractControls(
         }
         controlKeys.add(key);
         if (autoBinding && group.length > 0) {
+            const fullKey = JSON.stringify(group);
+            if (!owningBindingByPath.has(fullKey)) {
+                owningBindingByPath.set(fullKey, autoBinding);
+            }
             for (let depth = 1; depth <= group.length; depth++) {
                 neededBindingPaths.add(JSON.stringify(group.slice(0, depth)));
             }
@@ -278,10 +284,10 @@ export function extractControls(
     }
 
     if (neededBindingPaths.size > 0) {
-        for (const binding of bindingGroups(parsed.program)) {
+        const pushAutoGroup = (binding: BindingGroupInfo): void => {
             const fullKey = JSON.stringify(binding.path);
             if (!neededBindingPaths.has(fullKey) || groupKeys.has(fullKey)) {
-                continue;
+                return;
             }
             groupKeys.add(fullKey);
             groups.push({
@@ -298,6 +304,12 @@ export function extractControls(
                 group: binding.path.slice(0, -1),
                 label: binding.name,
             });
+        };
+        for (const binding of owningBindingByPath.values()) {
+            pushAutoGroup(binding);
+        }
+        for (const binding of bindingGroups(parsed.program)) {
+            pushAutoGroup(binding);
         }
         groups.sort((a, b) => a.callStart - b.callStart);
     }

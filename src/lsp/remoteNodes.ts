@@ -14,7 +14,7 @@ export class RemoteNodes {
     private readonly byEnd = new Map<number, RemoteNode[]>();
     /**
      * For each `Block` lowered from a `.sl2` `BlockExpression` into a synthetic
-     * `(() => { ... })()`, maps the block's `{` start to the IIFE's `(` start
+     * `((() => { ... })())`, maps the block's `{` start to the IIFE's `(` start
      * so expressions starting with a block (`{ ... }.fast(2)`) match cleanly.
      */
     private readonly iifeStartByBlockStart = new Map<number, number>();
@@ -51,9 +51,9 @@ export class RemoteNodes {
     }
 
     /**
-     * If `node` is the `Block` inside a synthetic `(() => { ... })()` lowered
-     * from a `.sl2` `BlockExpression`, lift it to the enclosing IIFE
-     * `CallExpression` so type queries see the block's return type.
+     * If `node` is the `Block` inside a synthetic `((() => { ... })())` lowered
+     * from a `.sl2` `BlockExpression`, lift it to the enclosing IIFE expression
+     * so type queries see the block's return type and chained calls match.
      */
     private liftBlockIife(node: RemoteNode): RemoteNode {
         if (node.kind !== SyntaxKind.Block) {
@@ -76,6 +76,18 @@ export class RemoteNodes {
                     start: callStart,
                 })
             ) {
+                const outer = call.parent;
+                if (outer?.kind === SyntaxKind.ParenthesizedExpression) {
+                    const outerStart = outer.getStart(this.context.sourceFile);
+                    if (
+                        !this.context.toOriginal({
+                            end: outerStart + 1,
+                            start: outerStart,
+                        })
+                    ) {
+                        return outer;
+                    }
+                }
                 return call;
             }
         }
@@ -90,16 +102,12 @@ export class RemoteNodes {
         const { context } = this;
         const from = context.toVirtual(start, SpanMapFeature.InlayHints);
         const last = context.toVirtual(end - 1, SpanMapFeature.InlayHints);
-        const atomEnd = context.toVirtualEnd(
-            end - 1,
-            SpanMapFeature.InlayHints,
-        );
         if (from === null || last === null) {
             return undefined;
         }
         const first = this.written(from);
         const iifeStart = this.iifeStartByBlockStart.get(first);
-        const textEnd = atomEnd ?? this.written(last) + 1;
+        const textEnd = this.written(last) + 1;
         const codeEnd = this.written(textEnd);
         for (let at = textEnd; at <= codeEnd; at++) {
             const node = this.byEnd.get(at)?.findLast((n) => {

@@ -106,11 +106,11 @@ export function installTracks(
     Object.defineProperty(sandbox, SL_VOID_FN, {
         configurable: false,
         enumerable: false,
-        value: <T>(name: string, fn: () => T): void => {
+        value: <T>(name: string, callStart: number, fn: () => T): void => {
             const result = builder.withBinding(name, fn);
             if (result !== undefined) {
                 throw new Error(
-                    `Top-level call to ${name} must return void in .sl2; assign it to a track or const`,
+                    `Top-level call to ${name} must return void in .sl2; assign it to a track or const${lineSuffix(positions.at(callStart))}`,
                 );
             }
         },

@@ -540,4 +540,57 @@ describe('.sl2 automatic binding cGroups', () => {
             [['kick'], 'decay'],
         ]);
     });
+
+    test('resolves duplicate binding names to their own owning binding and parent group, and strips non-contiguous // @collapsed directives', () => {
+        // Duplicate track names routed to different $groups keep their own group path
+        const dupTracks = [
+            `drumsA: $group()`,
+            `drumsB: $group()`,
+            `kick$drumsA: $tr808.kick($\`x\`, { decay: $slider('decayA', 3, 0, 5) })`,
+            `kick$drumsB: $tr808.kick($\`x\`, { decay: $slider('decayB', 4, 0, 5) })`,
+        ].join('\n');
+        const dupRes = extractControls(dupTracks, 'sl2');
+        expect(dupRes.sliders.map((s) => [s.group, s.label])).toEqual([
+            [['drumsA', 'kick'], 'decayA'],
+            [['drumsB', 'kick'], 'decayB'],
+        ]);
+
+        // Duplicate `const kick` (no controls) + `kick:` (with control) attaches collapse state to `kick:`
+        const shadowed = [
+            `const kick = 1`,
+            `// @collapsed`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n');
+        const [kickGroup] = extractControls(shadowed, 'sl2').groups;
+        expect(kickGroup.label).toBe('kick');
+        expect(kickGroup.callStart).toBe(shadowed.indexOf('kick:'));
+        expect(kickGroup.collapsed).toBe(true);
+
+        // Non-contiguous duplicate `// @collapsed` directives are all removed on expand while keeping intervening comments
+        const nonContig = [
+            `// @collapsed`,
+            `// note about kick`,
+            `// @collapsed`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+        ].join('\n');
+        const [ncKick] = extractControls(nonContig, 'sl2').groups;
+        expect(ncKick.collapsed).toBe(true);
+        const expandNc = groupCollapseEdit(
+            nonContig,
+            ncKick.callStart,
+            false,
+            STYLE,
+            'sl2',
+        );
+        const afterExpand = applyEdit(nonContig, expandNc!);
+        expect(afterExpand).toBe(
+            [
+                `// note about kick`,
+                `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) })`,
+            ].join('\n'),
+        );
+        expect(extractControls(afterExpand, 'sl2').groups[0].collapsed).toBe(
+            false,
+        );
+    });
 });

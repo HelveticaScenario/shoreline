@@ -197,7 +197,11 @@ export class TscRewording {
         }
         return parsed.program.body.some((stmt) => {
             const call = sl2GlobalCall(stmt, scopes);
-            return call !== null && isSameSpan(outerRange(call.call), span);
+            return (
+                call !== null &&
+                (isSameSpan(call.call, span) ||
+                    isSameSpan(outerRange(call.call), span))
+            );
         });
     }
 

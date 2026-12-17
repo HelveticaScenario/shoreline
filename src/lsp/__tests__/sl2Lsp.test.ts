@@ -79,13 +79,13 @@ describe('.sl2 in shoreline-lsp', () => {
             typeof d.message === 'string' ? d.message : d.message.value,
         );
         expect(JSON.stringify(diags)).not.toMatch(/__sl_/);
-        // Non-void global call at line 0 reports satisfies void error (TS1360)
+        // Non-void global call at line 0 reports reworded void-return diagnostic
         expect(
             diags.some(
                 (d) =>
                     d.range.start.line === 0 &&
                     typeof d.message === 'string' &&
-                    d.message.includes("'void'"),
+                    d.message.includes("instead of 'void'"),
             ),
         ).toBe(true);
         // let and destructuring const at top level report SL1004
@@ -99,6 +99,18 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(messages.some((m) => m.includes('cycle'))).toBe(true);
         expect(messages.some((m) => m.includes("'id'"))).toBe(true);
         expect(messages.some((m) => m.includes("'seq'"))).toBe(true);
+
+        // Parenthesized top-level non-void call also gets the reworded diagnostic
+        const parenUri = 'file:///workspace/paren-void.sl2.mts';
+        client.open(parenUri, '($saw("c2"))\n');
+        const parenDiags = await client.diagnostics(parenUri);
+        expect(
+            parenDiags.some(
+                (d) =>
+                    typeof d.message === 'string' &&
+                    d.message.includes("instead of 'void'"),
+            ),
+        ).toBe(true);
     });
 
     it('supports hover, rename, and inline variable refactor for const bindings in .sl2', async () => {
@@ -509,5 +521,27 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(blkHints.some((h) => labelOf(h) === '._cv')).toBe(true);
         const monoHint = blkHints.find((h) => labelOf(h) === '.mono()');
         expect(monoHint?.textEdits?.length).toBeGreaterThan(0);
+
+        // Pattern .groove / .velocity / .playhead emit output resolution and mono-fold hints
+        const patUri = 'file:///workspace/pattern-signal-hints.sl2.mts';
+        const patText = [
+            'const g = $groove({ timing: [0, 0.3], grid: 8 })',
+            'const st = $pan($saw("c4"), 0)',
+            'lead: $saw($`c4 e4`.groove(g).velocity(st))',
+        ].join('\n');
+        client.open(patUri, patText);
+        const patHints = await client.request<InlayHint[]>(
+            'textDocument/inlayHint',
+            {
+                range: {
+                    end: { character: 0, line: 3 },
+                    start: { character: 0, line: 0 },
+                },
+                textDocument: { uri: patUri },
+            },
+        );
+        const patLabels = patHints.map(labelOf);
+        expect(patLabels).toContain('._offset');
+        expect(patLabels).toContain('.mono()');
     });
 });

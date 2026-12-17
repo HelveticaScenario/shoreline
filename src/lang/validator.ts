@@ -20,6 +20,7 @@ import {
     dotMember,
     type DotMember,
     isFunction,
+    LOOP_TYPES,
     unwrapAssertions,
     VALUE_WRAPPERS,
     writtenType,
@@ -148,10 +149,19 @@ function isAlreadyReportedTopLevel(statement: ShorelineNode): boolean {
         statement.type === 'ExportAllDeclaration' ||
         statement.type === 'TSExportAssignment' ||
         statement.type === 'TSNamespaceExportDeclaration' ||
-        statement.type === 'TSImportEqualsDeclaration' ||
+        (statement.type === 'TSImportEqualsDeclaration' &&
+            (statement.isExport ||
+                statement.moduleReference.type ===
+                    'TSExternalModuleReference')) ||
         statement.type === 'ReturnStatement' ||
+        (statement.type === 'ForOfStatement' && statement.await) ||
+        (statement.type === 'VariableDeclaration' &&
+            statement.kind === 'await using') ||
         (statement.type === 'ExpressionStatement' &&
-            statement.expression.type === 'AwaitExpression')
+            (statement.expression.type === 'AwaitExpression' ||
+                statement.expression.type === 'ImportExpression' ||
+                (statement.expression.type === 'MetaProperty' &&
+                    statement.expression.meta.name === 'import')))
     );
 }
 
@@ -199,7 +209,8 @@ function readTopLevelTracks(
             }
             if (
                 statement.type === 'VariableDeclaration' &&
-                statement.kind === 'const'
+                statement.kind === 'const' &&
+                !(statement as { declare?: boolean }).declare
             ) {
                 report('PATCH_SYNTAX', statement, SL2_CONST_SINGLE_NAME_MESSAGE);
             } else if (!isAlreadyReportedTopLevel(statement)) {
@@ -378,15 +389,7 @@ function trackValueCalls(program: Program): Set<ShorelineNode> {
     );
 }
 
-const LOOP_TYPES = new Set([
-    'DoWhileStatement',
-    'ForInStatement',
-    'ForOfStatement',
-    'ForStatement',
-    'WhileStatement',
-]);
-
-/** Whether `node` (a `break`/`continue`) targets a statement inside its enclosing `BlockExpression`. */
+/** Whether `node` (a `break`/`continue`) escapes its enclosing `BlockExpression`. */
 function escapesBlockExpression(
     node: ShorelineNode,
     path: readonly { node: ShorelineNode }[],

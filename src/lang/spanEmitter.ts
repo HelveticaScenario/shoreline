@@ -99,8 +99,6 @@ declare global {
     /** @internal */
     function ${SL_BIND_FN}<T>(value: T): T;
     /** @internal */
-    function ${SL_IN_FN}<T>(name: string, fn: () => T): T;
-    /** @internal */
     function ${SL_VOID_FN}(value: void): void;
     /** @internal */
     interface ${SL_UNMIXED_TYPE} extends Collection {}

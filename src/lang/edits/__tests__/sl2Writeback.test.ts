@@ -323,6 +323,51 @@ describe('.sl2 source writeback', () => {
             )!;
             expect(editedMainGain).toContain(`\n$setMainGain(3.25)\n`);
         });
+
+        test('edits .track({ ... }) when returned as the tail expression of a BlockExpression', () => {
+            const source = [
+                `verb: $bus((m) => m.reverb(5))`,
+                `kick: {`,
+                `    const s = $saw('c2')`,
+                `    s.track({ gain: 4 })`,
+                `}`,
+            ].join('\n');
+            const anchor = source.indexOf('kick:');
+            const gainEdited = apply(
+                source,
+                computeTrackOptionEdit(
+                    source,
+                    anchor,
+                    'kick',
+                    'gain',
+                    3.25,
+                    false,
+                    CODE_STYLE,
+                    'sl2',
+                ),
+            )!;
+            expect(gainEdited).toContain(`s.track({ gain: 3.25 })`);
+
+            const sent = apply(
+                source,
+                computeTrackSendEdit(
+                    source,
+                    anchor,
+                    'kick',
+                    'verb',
+                    2,
+                    false,
+                    new Set(['verb']),
+                    CODE_STYLE,
+                    'sl2',
+                ),
+            )!;
+            expect(sent).toContain(`s.track({ gain: 4, sends: [verb, 2] })`);
+            expect(
+                parseShoreline(sent, { cache: false, dialect: 'sl2' })
+                    .recovered,
+            ).toBe(false);
+        });
     });
 
     describe('Control extraction and group collapse in .sl2', () => {

@@ -136,29 +136,8 @@ export interface ParserInternals {
     tsTryParseTypeParameters(
         parseModifiers?: (node: BaseNode) => void,
     ): ShorelineNode | undefined;
-    parseExprAtom(errors?: unknown, forInit?: ForInit): ShorelineNode;
-    parseMaybeUnary(
-        errors?: unknown,
-        sawUnary?: boolean,
-        incDec?: boolean,
-        forInit?: ForInit,
-    ): ShorelineNode;
-    parseExprSubscripts(errors?: unknown, forInit?: ForInit): ShorelineNode;
+    parseExprAtom(): ShorelineNode;
     checkExpressionErrors(errors?: unknown, andThrow?: boolean): boolean;
-    canInsertSemicolon(): boolean;
-    checkLValSimple(
-        expr: ShorelineNode,
-        bindingType?: number,
-        checkClashes?: Record<string, boolean>,
-    ): void;
-    buildBinary(
-        startPos: number,
-        startLoc: Position,
-        left: ShorelineNode,
-        right: ShorelineNode,
-        op: unknown,
-        logical: boolean,
-    ): ShorelineNode;
     tsParseImportType(): ShorelineNode;
     tsParseEntityName(): ShorelineNode;
     tsParseTypeArguments(): ShorelineNode;

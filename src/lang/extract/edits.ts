@@ -138,18 +138,9 @@ interface FunctionParts {
 function functionAt(
     source: string,
     at: number,
-    { constArrow, name, params, returnType, typeParameters }: FunctionParts,
+    { name, params, returnType, typeParameters }: FunctionParts,
     body: readonly string[],
 ): SourceEdit {
-    if (constArrow) {
-        return declarationAt(source, at, ({ eol, indent, startsLine }) =>
-            [
-                `const ${name} = ${typeParameters}(${params})${returnType} => {`,
-                ...body.map((line) => (startsLine ? INDENT + line : line)),
-                '};',
-            ].join(startsLine ? eol + indent : ' '),
-        );
-    }
     return declarationAt(source, at, ({ eol, indent, startsLine }) =>
         [
             `function ${name}${typeParameters}(${params})${returnType} {`,

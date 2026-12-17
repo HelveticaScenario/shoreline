@@ -5,6 +5,8 @@ import type {
     VariableDeclaration,
     VariableDeclarator,
 } from '../ast';
+import { bindingAtOffset } from '../controls/bindingGroups';
+import { findControlCalls } from '../controls/controlCalls';
 import {
     evaluate,
     timeline,
@@ -251,6 +253,22 @@ export function keepsMeaning(
     if (!container || uses.length === 0 || names.super) {
         return false;
     }
+    if (program.dialect === 'sl2' && container === program) {
+        const hasAutoControl = findControlCalls(program).some(
+            ({ autoBinding, call }) =>
+                autoBinding !== undefined &&
+                call.start >= value.start &&
+                call.end <= value.end,
+        );
+        if (
+            hasAutoControl &&
+            uses.some(
+                (use) => bindingAtOffset(program, use.start)?.node !== statement,
+            )
+        ) {
+            return false;
+        }
+    }
     const facts = new PatchFacts(program, scopes);
     if (facts.readsNamesInText) {
         return false;
@@ -285,9 +303,7 @@ export function keepsMeaning(
         const { deferred, nested, optional, ownThis, until } = path;
         if (
             (deferred
-                ? (statement.type === 'VariableDeclaration' &&
-                      statement.kind === 'var') ||
-                  changes.later
+                ? statement.kind === 'var' || changes.later
                 : use.start < statement.start || changes.from <= until) ||
             (names.own && ownThis) ||
             (waits && deferred) ||

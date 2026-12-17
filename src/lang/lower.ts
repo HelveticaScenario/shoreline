@@ -440,7 +440,7 @@ class PatchLowerer {
             emitter.writeSynthetic(semicolon ? ')' : ');');
         } else {
             emitter.writeSynthetic(
-                `${SL_VOID_FN}(${JSON.stringify(calleeName)}, () => (`,
+                `${SL_VOID_FN}(${JSON.stringify(calleeName)}, ${call.start}, () => (`,
             );
             this.emitRange(call, callRange);
             emitter.writeSynthetic(semicolon ? '))' : '));');
@@ -451,7 +451,7 @@ class PatchLowerer {
     private emitBlockExpression(block: BlockExpression): void {
         const { emitter } = this;
         const { body } = block;
-        emitter.writeSynthetic('(() => ');
+        emitter.writeSynthetic('((() => ');
         emitter.writeVerbatim(block.start, block.start + 1);
         let cursor = block.start + 1;
         const lastIndex = body.length - 1;
@@ -471,7 +471,7 @@ class PatchLowerer {
             cursor = stmt.end;
         }
         emitter.writeVerbatim(cursor, block.end);
-        emitter.writeSynthetic(')()');
+        emitter.writeSynthetic(')())');
     }
 
     /**

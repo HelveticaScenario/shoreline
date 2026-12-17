@@ -23,8 +23,9 @@ const VOID_GLOBALS = new Set([
 
 /**
  * Handcrafted idiomatic `.sl2` rewrites for examples that use constructs
- * removed or redesigned in `.sl2` (`$cycle`, `.cycle()`, top-level `for..of`,
- * `$deferred` feedback, multi-statement `$v.buffer` ping-pong, top-level destructuring).
+ * `.sl2` forbids or spells differently (`$cycle`, `.cycle()`, top-level
+ * `for..of`, `$deferred` feedback, multi-statement `$v.buffer` ping-pong,
+ * top-level destructuring).
  */
 export const MANUAL_SL2_REWRITES: Readonly<Record<string, string>> = {
     '$cycle: Swung hats over a straight bass': [

@@ -5,6 +5,7 @@ import {
     type SourceSpan,
     type VariableDeclarator,
 } from '../ast';
+import { collapsedCommentSpan } from '../controls/bindingGroups';
 import { parseShoreline, type ParseResult } from '../parser';
 import { sameProgram } from '../sameProgram';
 import { isInList, type ScopeIndex } from '../scope';
@@ -56,10 +57,17 @@ function statementSpan(statement: ShorelineNode, text: string): SourceSpan {
 /** The text that declares `target`, or null when it holds a comment to keep. */
 function declarationSlot(
     { declarator, statement, value }: InlineTarget,
-    { comments, source }: ParseResult,
+    { comments, dialect, source }: ParseResult,
 ): Slot | null {
     const all = statement.declarations;
     const at = all.indexOf(declarator);
+    if (
+        dialect === 'sl2' &&
+        all.length === 1 &&
+        collapsedCommentSpan(source, comments, statement) !== null
+    ) {
+        return null;
+    }
     let span: SourceSpan;
     let kept = statement as SourceSpan;
     if (all.length === 1) {

@@ -9,7 +9,11 @@ import { dialectForPath, type PatchDialect } from './dialect';
 import type { OpenNode } from './nodeBase';
 import { parseShoreline } from './parser';
 import { nodeEnd, nodeStart } from './prettierLocations';
-import { RAW_PATTERN_QUOTE, TRACK } from './prettierShoreline';
+import {
+    BLOCK_EXPRESSION,
+    RAW_PATTERN_QUOTE,
+    TRACK,
+} from './prettierShoreline';
 import { toPrettierTree } from './prettierTree';
 import { withWetChains } from './prettierWetChain';
 import { requote } from './requote';
@@ -81,12 +85,41 @@ function printTypeCast(
         : ['(', printed, ')'];
 }
 
+/** Statements that end in `}` or `;` and never merge with a following `(` under ASI. */
+const BLOCK_OR_EMPTY_ENDED = new Set([
+    'BlockStatement',
+    'ClassDeclaration',
+    'EmptyStatement',
+    'ForInStatement',
+    'ForOfStatement',
+    'ForStatement',
+    'FunctionDeclaration',
+    'IfStatement',
+    'SwitchStatement',
+    'TryStatement',
+    'TSEnumDeclaration',
+    'TSInterfaceDeclaration',
+    'TSModuleDeclaration',
+    'WhileStatement',
+    'WithStatement',
+]);
+
+function mayContinueIntoParen(stmt: OpenNode | undefined): boolean {
+    if (!stmt) {
+        return false;
+    }
+    if (stmt.type === 'LabeledStatement') {
+        return mayContinueIntoParen(stmt.body as OpenNode | undefined);
+    }
+    return !BLOCK_OR_EMPTY_ENDED.has(stmt.type);
+}
+
 /** Whether `path` sits at the leftmost expression position of an enclosing target. */
 function blockExpressionParens(path: AstPath<OpenNode>): {
     needsLeadingSemi: boolean;
     needsParens: boolean;
 } {
-    // Walk up through chains/binary/conditional/update where our node starts the expression.
+    // Walk up through chains/binary/conditional/assignment/update where our node starts the expression.
     let child = path.node;
     let level = 0;
     while (true) {
@@ -108,7 +141,7 @@ function blockExpressionParens(path: AstPath<OpenNode>): {
             if (grand?.type === 'LabeledStatement' && grand[TRACK] === true) {
                 return { needsLeadingSemi: false, needsParens: false };
             }
-            if (grand?.type === 'BlockExpression') {
+            if (grand?.[BLOCK_EXPRESSION] === true) {
                 return { needsLeadingSemi: false, needsParens: false };
             }
             const list =
@@ -120,8 +153,9 @@ function blockExpressionParens(path: AstPath<OpenNode>): {
                       ? (grand.consequent as OpenNode[] | undefined)
                       : undefined;
             const index = list ? list.indexOf(parent) : -1;
+            const prev = index > 0 ? list![index - 1] : undefined;
             return {
-                needsLeadingSemi: index > 0,
+                needsLeadingSemi: index > 0 && mayContinueIntoParen(prev),
                 needsParens: true,
             };
         }
@@ -136,11 +170,17 @@ function blockExpressionParens(path: AstPath<OpenNode>): {
                 parent.expression === child) ||
             (parent.type === 'TaggedTemplateExpression' &&
                 parent.tag === child) ||
+            (parent.type === 'AssignmentExpression' && parent.left === child) ||
+            (parent.type === 'UpdateExpression' &&
+                !parent.prefix &&
+                parent.argument === child) ||
             (parent.type === 'BinaryExpression' && parent.left === child) ||
             (parent.type === 'LogicalExpression' && parent.left === child) ||
             (parent.type === 'ConditionalExpression' &&
                 parent.test === child) ||
             (parent.type === 'TSAsExpression' && parent.expression === child) ||
+            (parent.type === 'TSInstantiationExpression' &&
+                parent.expression === child) ||
             (parent.type === 'TSSatisfiesExpression' &&
                 parent.expression === child) ||
             (parent.type === 'TSNonNullExpression' &&
@@ -173,6 +213,32 @@ function isSl2TrackObjectBody(
     );
 }
 
+/** Inserts a trailing semicolon string before the closing `}` of a printed `BlockStatement` doc. */
+function withTrailingEmptySemi(doc: Doc, semiText: string): Doc {
+    if (Array.isArray(doc)) {
+        const lastIdx = doc.length - 1;
+        if (lastIdx >= 0 && doc[lastIdx] === '}') {
+            return [...doc.slice(0, lastIdx), semiText, '}'];
+        }
+        if (lastIdx >= 0) {
+            const updated = withTrailingEmptySemi(doc[lastIdx], semiText);
+            if (updated !== doc[lastIdx]) {
+                return [...doc.slice(0, lastIdx), updated];
+            }
+        }
+        return doc;
+    }
+    if (typeof doc === 'string' && doc === '}') {
+        return `${semiText}}`;
+    }
+    if (doc && typeof doc === 'object' && 'contents' in doc) {
+        const inner = (doc as { contents: Doc }).contents;
+        const updated = withTrailingEmptySemi(inner, semiText);
+        return updated === inner ? doc : { ...doc, contents: updated };
+    }
+    return doc;
+}
+
 function withShorelineSyntax(printer: Printer): Printer {
     return {
         ...printer,
@@ -195,12 +261,28 @@ function withShorelineSyntax(printer: Printer): Printer {
                 return printTypeCast(path, print);
             }
             if (node.type === 'BlockExpression') {
+                const body = node.body as OpenNode[];
+                const endsWithEmpty =
+                    body.length > 0 && body.at(-1)?.type === 'EmptyStatement';
                 node.type = 'BlockStatement';
                 let printed: Doc;
                 try {
                     printed = printer.print(path, options, print, args);
                 } finally {
                     node.type = 'BlockExpression';
+                }
+                if (endsWithEmpty) {
+                    const lastNonEmpty = body.findLast(
+                        (s) => s.type !== 'EmptyStatement',
+                    );
+                    if (!lastNonEmpty) {
+                        printed = '{ ; }';
+                    } else if (lastNonEmpty.type === 'ExpressionStatement') {
+                        printed = withTrailingEmptySemi(
+                            printed,
+                            options.semi ? ';' : ';;',
+                        );
+                    }
                 }
                 const { needsLeadingSemi, needsParens } =
                     blockExpressionParens(path);

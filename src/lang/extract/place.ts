@@ -119,9 +119,11 @@ export function insertionOffset(
         return guard ? at - guard[1].length : at;
     }
     // Comments that open the patch are about all of it, unless one steers the
-    // checker and has to stay next to its line.
+    // checker or control panel and has to stay next to its line.
     return source.slice(0, at).trim() === '' &&
-        !/@ts-(?:ignore|expect-error)/.test(source.slice(at, statement.start))
+        !/@(?:ts-(?:ignore|expect-error)|collapsed)\b/.test(
+            source.slice(at, statement.start),
+        )
         ? statement.start
         : at;
 }

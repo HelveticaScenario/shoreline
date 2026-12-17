@@ -26,6 +26,7 @@ export function sl2ConstBinding(node: ShorelineNode): Sl2ConstBinding | null {
     if (
         node.type !== 'VariableDeclaration' ||
         node.kind !== 'const' ||
+        (node as { declare?: boolean }).declare ||
         node.declarations.length !== 1
     ) {
         return null;

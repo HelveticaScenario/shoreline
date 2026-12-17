@@ -15,7 +15,6 @@ import type { AcornError } from './parserInternals';
 
 interface Token {
     type: TokenType;
-    value?: unknown;
     start: number;
     end: number;
 }

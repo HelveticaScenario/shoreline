@@ -22,11 +22,14 @@ import {
 import { evaluate } from '../effects/effects';
 import { isSetAt } from '../effects/nameUses';
 import { PatchFacts } from '../effects/patchFacts';
+import { insertionOffset } from '../extract/place';
+import { inlinedText, keepsMeaning } from '../inline/index';
 import {
     sameProgram,
     SHORELINE_PARSER,
     SHORELINE_PRETTIER_PLUGINS,
 } from '../prettierPlugin';
+import { givenName } from '../slotPath';
 
 const parseV2 = (source: string) =>
     parseShoreline(source, { cache: false, dialect: 'sl2' });
@@ -103,10 +106,10 @@ describe('.sl2 top-level const bindings and void global calls', () => {
 
         const runtime = lowerShoreline(parsed, 'runtime');
         expect(runtime.code).toContain(
-            '__sl_void("$setTempo", () => ($setTempo(120)));',
+            '__sl_void("$setTempo", 0, () => ($setTempo(120)));',
         );
         expect(runtime.code).toContain(
-            '__sl_void("console.log", () => (console.log("ok")));',
+            '__sl_void("console.log", 15, () => (console.log("ok")));',
         );
         expect(runtime.code).toContain(
             'const x: number = __sl_in("x", () => (1 + 2));',
@@ -265,7 +268,7 @@ describe('.sl2 anonymous block expressions', () => {
             'check',
         );
         expect(lowered.code).toContain(
-            'const u = (() => { const x = 1; })()',
+            'const u = ((() => { const x = 1; })())',
         );
 
         const retErr = validateV2('const bad = { const x = 1; return x }');
@@ -306,7 +309,7 @@ describe('.sl2 anonymous block expressions', () => {
     });
 });
 
-describe('.sl2 edge cases and review regressions', () => {
+describe('.sl2 edge cases', () => {
     it('detects .sl2 paths containing # or ? in filenames or folders', () => {
         expect(dialectForPath('F#m.sl2')).toBe('sl2');
         expect(dialectForPath('/workspace/set #1/lead.sl2')).toBe('sl2');
@@ -396,7 +399,7 @@ describe('.sl2 edge cases and review regressions', () => {
         const parsed = parseV2('const x = {\n  { 1 }\n  { 2 }\n  3\n}');
         expect(parsed.recovered).toBe(false);
         const lowered = lowerShoreline(parsed, 'check');
-        expect(lowered.code).toContain(';(() => { return 2 })()');
+        expect(lowered.code).toContain(';((() => { return 2 })())');
     });
 
     it('lowers $bus and $group tracks returned from a BlockExpression through __sl_mixer', () => {
@@ -593,5 +596,139 @@ describe('.sl2 edge cases and review regressions', () => {
         });
         expect(placed).toBeDefined();
         expect(constantPlace(placed)).toBeNull();
+    });
+
+    it('lowers new BlockExpression() with PrimaryExpression precedence and parses keyword track blocks', () => {
+        const newCls = parseV2('const x = new { const C = class {}; C }()');
+        expect(newCls.recovered).toBe(false);
+        expect(validateShorelineAst(newCls).diagnostics).toEqual([]);
+        expect(lowerShoreline(newCls, 'check').code).toContain(
+            'new ((() => { const C = class {}; return C })())()',
+        );
+
+        const newProp = parseV2(
+            'const x = new { const m = { C: class {} }; m }.C()',
+        );
+        expect(newProp.recovered).toBe(false);
+        expect(lowerShoreline(newProp, 'check').code).toContain(
+            'new ((() => { const m = { C: class {} }; return m })()).C()',
+        );
+
+        const kwTrack = parseV2("type: { const s = $saw('c2'); s }");
+        expect(kwTrack.recovered).toBe(false);
+        expect(validateShorelineAst(kwTrack).diagnostics).toEqual([]);
+        expect(isTrackStatement(kwTrack.program.body[0])).toBe(true);
+    });
+
+    it('rejects import x = Foo.Bar and declare const, and emits a single SL1004 on for-await, await-using, import(), and import.meta', () => {
+        for (const bad of ['import x = Foo.Bar', 'declare const x = 1']) {
+            const diags = validateV2(bad).diagnostics;
+            expect(diags, bad).toHaveLength(1);
+            expect(diags[0].code, bad).toBe('SL1004');
+        }
+        for (const bad of [
+            'for await (const x of xs) {}',
+            'await using x = y',
+            'import("foo")',
+            'import.meta',
+        ]) {
+            const diags = validateV2(bad).diagnostics;
+            expect(diags, bad).toHaveLength(1);
+            expect(diags[0].code, bad).toBe('SL1004');
+        }
+    });
+
+    it('Prettier round-trips BlockExpression LHS, nested blocks, ASI after block statements, and trailing EmptyStatement under semi true and false', async () => {
+        const formatWithSemi = (source: string, semi: boolean) =>
+            prettier.format(source, {
+                dialect: 'sl2',
+                parser: SHORELINE_PARSER,
+                plugins: SHORELINE_PRETTIER_PLUGINS,
+                semi,
+                singleQuote: true,
+            } as Parameters<typeof prettier.format>[1]);
+
+        for (const src of [
+            'const fn = () => { ({ const o = { a: 1 }; o }).a = 2 }',
+            'const fn = () => { ({ const o = { a: 1 }; o }).a++ }',
+            'const fn = () => ({ const g = <T>(x: T) => x; g })<number>',
+            'const x = { { const a = 1; a } }',
+            'const fn = () => { if (true) {}\n({ const a = 1; a }) }',
+            'const u = { const a = 1; a;; }',
+            'const e = { ; }',
+        ]) {
+            for (const semi of [false, true]) {
+                const formatted = await formatWithSemi(src, semi);
+                const reparsed = parseV2(formatted);
+                expect(reparsed.recovered, `${src} (semi=${semi})`).toBe(false);
+                expect(
+                    sameProgram(parseV2(src), reparsed),
+                    `${src} (semi=${semi})`,
+                ).toBe(true);
+                expect(
+                    await formatWithSemi(formatted, semi),
+                    `${src} (semi=${semi})`,
+                ).toBe(formatted);
+            }
+        }
+        // No unnecessary leading semicolon after a block-ended statement under semi: false
+        const afterIf = await formatWithSemi(
+            'const fn = () => { if (true) {}\n({ const a = 1; a }) }',
+            false,
+        );
+        expect(afterIf).not.toContain(';({');
+    });
+
+    it('unwraps BlockExpression tails in givenName and protects .sl2 auto-grouped controls and // @collapsed directives during inline and extract', () => {
+        // givenName walks through BlockExpression tail
+        const gnSrc = "kick: { const s = $saw('c2'); s }";
+        const gnParsed = parseV2(gnSrc);
+        const gnScopes = buildScopes(gnParsed.program);
+        const track = gnParsed.program.body[0];
+        if (!isTrackStatement(track) || !isBlockExpression(track.body)) {
+            throw new Error('Expected TrackStatement with BlockExpression');
+        }
+        const tailStmt = track.body.body.at(-1);
+        if (tailStmt?.type !== 'ExpressionStatement') {
+            throw new Error('Expected tail ExpressionStatement');
+        }
+        expect(givenName(tailStmt.expression, gnScopes)).toBe('kick');
+
+        // keepsMeaning refuses inlining a top-level const containing an auto-grouped control into another binding
+        const autoSrc = [
+            "const cut = $slider('cut', 800, 100, 4000)",
+            "lead: $saw('c4').lpf(cut)",
+        ].join('\n');
+        const autoParsed = parseV2(autoSrc);
+        const autoScopes = buildScopes(autoParsed.program);
+        const cutId = sl2ConstBinding(autoParsed.program.body[0])!.id;
+        const autoTarget = inlineTarget(autoParsed, cutId)!;
+        expect(autoTarget).not.toBeNull();
+        expect(
+            keepsMeaning(autoParsed.program, autoTarget, autoScopes, new Set()),
+        ).toBe(false);
+
+        // inlinedText refuses inlining a top-level const with a // @collapsed directive above it
+        const colSrc = [
+            '// @collapsed',
+            "const freq = 'c4'",
+            'lead: $saw(freq)',
+        ].join('\n');
+        const colParsed = parseV2(colSrc);
+        const colScopes = buildScopes(colParsed.program);
+        const freqId = sl2ConstBinding(colParsed.program.body[0])!.id;
+        const colTarget = inlineTarget(colParsed, freqId)!;
+        expect(colTarget).not.toBeNull();
+        expect(inlinedText(colTarget, colParsed, colScopes)).toBeNull();
+
+        // insertionOffset keeps // @collapsed attached to the first statement
+        const firstColSrc = [
+            '// @collapsed',
+            "kick: $tr808.kick($`x`, { decay: $slider('decay', 3, 0, 5) })",
+        ].join('\n');
+        const firstColParsed = parseV2(firstColSrc);
+        expect(
+            insertionOffset(firstColParsed, firstColParsed.program.body[0]),
+        ).toBe(0);
     });
 });

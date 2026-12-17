@@ -10,7 +10,7 @@ import { propertyName, unwrapExpression } from '../nodeQueries';
 import { oncePer } from '../oncePer';
 import { buildScopes, type Binding, type ScopeIndex } from '../scope';
 import { walkAst } from '../walk';
-import { bindingAtOffset } from './bindingGroups';
+import { bindingAtOffset, type BindingGroupInfo } from './bindingGroups';
 
 type ControlKind = '$slider' | '$btn' | '$toggleBtn' | '$cGroup';
 
@@ -31,8 +31,8 @@ export interface ControlCall {
 
 interface PlacedControlCall extends ControlCall {
     group: string[];
-    /** True when the control's group came from its enclosing `.sl2` binding. */
-    autoBinding: boolean;
+    /** Owning `.sl2` top-level binding when the control uses its automatic cGroup. */
+    autoBinding?: BindingGroupInfo;
 }
 
 /** The control `call` makes by naming the DSL's own function directly. */
@@ -57,22 +57,22 @@ function groupOfCall(
     scopes: ScopeIndex,
     program: Program,
     reading: readonly Binding[] = [],
-): { group: string[]; autoBinding: boolean } | null {
+): { group: string[]; autoBinding?: BindingGroupInfo } | null {
     const args = callArguments(call);
     if (kind !== '$cGroup') {
         const arg = args[GROUP_ARG_INDEX[kind]];
         if (arg) {
             const explicit = groupPathOf(arg, scopes, program, reading);
-            return explicit ? { autoBinding: false, group: explicit } : null;
+            return explicit ? { group: explicit } : null;
         }
         const binding = bindingAtOffset(program, call.start);
         return binding
-            ? { autoBinding: true, group: [...binding.path] }
-            : { autoBinding: false, group: [] };
+            ? { autoBinding: binding, group: [...binding.path] }
+            : { group: [] };
     }
     const params = args[1];
     if (!params) {
-        return { autoBinding: false, group: [] };
+        return { group: [] };
     }
     const options =
         params.type === 'ObjectExpression' ? propertiesOf(params) : null;
@@ -81,10 +81,10 @@ function groupOfCall(
     }
     const group = options.find((option) => propertyName(option) === 'group');
     if (!group) {
-        return { autoBinding: false, group: [] };
+        return { group: [] };
     }
     const parent = groupPathOf(group.value, scopes, program, reading);
-    return parent ? { autoBinding: false, group: parent } : null;
+    return parent ? { group: parent } : null;
 }
 
 function groupPathOf(
