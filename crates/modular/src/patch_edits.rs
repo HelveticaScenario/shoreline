@@ -33,6 +33,8 @@ pub(crate) struct SettledPatch {
     /// Id renames from the patch that was playing when this one was compiled
     /// to this patch's ids.
     pub(crate) remaps: Vec<ModuleIdRemap>,
+    /// First-class slot, mixer, and control-group structure for this patch.
+    pub(crate) structure: Option<crate::patch_slots::PatchStructureState>,
 }
 
 impl SettledPatch {
@@ -187,6 +189,7 @@ mod tests {
                 .map(|id| (id.to_string(), ("$signal".into(), json!({ "value": 1.0 }))))
                 .collect(),
             remaps: Vec::new(),
+            structure: None,
         }
     }
 

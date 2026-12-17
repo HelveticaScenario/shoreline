@@ -77,9 +77,9 @@ describe('.sl2 sub-program partial execution & SlotRegistry', () => {
                 ?.params,
         );
         // Partial run remaps synced slot source locations back to exact editor lines.
-        expect(second.execution.sourceLocationMap.get('lead/$sine-1')?.line).toBe(
-            2,
-        );
+        expect(
+            second.execution.sourceLocationMap.get('lead/$sine-1')?.line,
+        ).toBe(2);
         // Stale slot's old source location is omitted rather than pointing at broken text.
         expect(
             second.execution.sourceLocationMap.get('bass/$saw-1'),
@@ -434,5 +434,124 @@ describe('.sl2 sub-program partial execution & SlotRegistry', () => {
         expect(leadMeter?.sourceLocation?.line).toBe(2);
         const endLines = Object.values(partial.execution.callEndLines);
         expect(endLines).toContain(4);
+    });
+
+    it('emits first-class PatchMixerSpec, PatchSlotSpec[], and ControlGroupSpec[] passing Rust validation', async () => {
+        const registry = new SlotRegistry();
+        const res = await runSubprograms(
+            [
+                '$setMainGain(4.2)',
+                'const root = "c2"',
+                'drums: $group()',
+                'verb: $bus((sig) => sig)',
+                '_kick$drums: $saw(root).lpf($slider("cutoff", 3, 0, 5)).track({ sends: [verb, 2.5] })',
+                's_lead: $sine("e4")',
+            ].join('\n'),
+            registry,
+        );
+        expect(res.status).toBe('ok');
+        if (res.status !== 'ok') return;
+        expect(res.partial).toBe(false);
+
+        const { patch } = res.execution;
+        expect(validatePatchGraph(patch)).toEqual([]);
+
+        // First-class mixer structure
+        expect(patch.mixer).toBeDefined();
+        expect(patch.mixer?.outputModuleId).toBe('ROOT_OUTPUT');
+        expect(patch.mixer?.mainGainModuleId).toBe('__vuGain_main');
+        const byKey = new Map(
+            (patch.mixer?.strips ?? []).map((s) => [s.key, s]),
+        );
+        expect(byKey.get('drums')?.kind).toBe('group');
+        expect(byKey.get('verb')?.kind).toBe('bus');
+        expect(byKey.get('kick')?.group).toBe('drums');
+        expect(byKey.get('kick')?.mute).toBe(true);
+        expect(byKey.get('kick')?.sends).toEqual([
+            expect.objectContaining({ busKey: 'verb', level: 2.5 }),
+        ]);
+        expect(byKey.get('lead')?.solo).toBe(true);
+
+        // First-class slot ownership
+        const slotById = new Map((patch.slots ?? []).map((s) => [s.id, s]));
+        expect(slotById.get('track:drums')?.kind).toBe('group');
+        expect(slotById.get('track:verb')?.kind).toBe('bus');
+        expect(slotById.get('track:kick')?.hardDeps).toEqual(['const:root']);
+        expect(slotById.get('track:kick')?.symbolicDeps).toEqual(
+            expect.arrayContaining(['track:drums', 'track:verb']),
+        );
+        expect(slotById.get('track:kick')?.moduleIds).toContain('kick/$saw-1');
+        expect(slotById.get('track:lead')?.moduleIds).toContain('lead/$sine-1');
+
+        // First-class control groups linked to owning slot
+        expect(patch.controlGroups).toEqual([
+            expect.objectContaining({
+                controlModuleIds: [expect.stringContaining('cutoff')],
+                path: ['drums', 'kick'],
+                slotId: 'track:kick',
+            }),
+        ]);
+    });
+
+    it('Rust validatePatchGraph rejects split module ownership across slots', async () => {
+        const registry = new SlotRegistry();
+        const res = await runSubprograms(
+            ['bass: $saw("c2")', 'lead: $sine("e4")'].join('\n'),
+            registry,
+        );
+        expect(res.status).toBe('ok');
+        if (res.status !== 'ok') return;
+
+        const corrupted = structuredClone(res.execution.patch);
+        const bassSlot = corrupted.slots?.find((s) => s.id === 'track:bass');
+        const leadSlot = corrupted.slots?.find((s) => s.id === 'track:lead');
+        expect(bassSlot && leadSlot).toBeTruthy();
+        leadSlot!.moduleIds.push(bassSlot!.moduleIds[0]);
+
+        const errors = validatePatchGraph(corrupted);
+        expect(errors.length).toBeGreaterThan(0);
+        expect(errors.some((e) => e.field === 'slots')).toBe(true);
+    });
+
+    it('attributes nested/empty $cGroup, $setEndOfChainCb, and signal-modulated mixer controls cleanly', async () => {
+        const registry = new SlotRegistry();
+        const res = await runSubprograms(
+            [
+                '$setEndOfChainCb((sig) => sig.lpf("4000hz"))',
+                'const lfo = $sine("1hz")',
+                'const unnamed = $cGroup("")',
+                'const custom = $cGroup("lead")',
+                'bass: $saw("c2").lpf($slider("cut", 2, 0, 5, custom)).gain($slider("g", 4, 0, 5, unnamed)).track({ gain: lfo })',
+                'lead: $sine("e4")',
+            ].join('\n'),
+            registry,
+        );
+        expect(res.status).toBe('ok');
+        if (res.status !== 'ok') return;
+        expect(res.partial).toBe(false);
+        expect(validatePatchGraph(res.execution.patch)).toEqual([]);
+
+        const eocSlot = res.execution.patch.slots?.find(
+            (s) => s.id === 'setting:$setEndOfChainCb',
+        );
+        expect(eocSlot?.moduleIds.length).toBeGreaterThan(0);
+
+        // Explicit $cGroup("lead") used inside track:bass attributes to track:bass via control offset
+        const customGroup = res.execution.patch.controlGroups?.find(
+            (g) => g.path.length === 1 && g.path[0] === 'lead',
+        );
+        expect(customGroup?.slotId).toBe('track:bass');
+
+        // Empty-label $cGroup("") passes Rust validation
+        const emptyGroup = res.execution.patch.controlGroups?.find(
+            (g) => g.path.length === 1 && g.path[0] === '',
+        );
+        expect(emptyGroup?.slotId).toBe('track:bass');
+
+        // Signal-modulated track gain leaves gainModuleId unset (locked)
+        const bassStrip = res.execution.patch.mixer?.strips.find(
+            (s) => s.key === 'bass',
+        );
+        expect(bassStrip?.gainModuleId).toBeUndefined();
     });
 });

@@ -24,6 +24,8 @@ mod panic_log;
 mod param_edits;
 mod params_cache;
 mod patch_edits;
+mod patch_mixer;
+mod patch_slots;
 mod recording;
 mod scope_buffer;
 mod scope_swap;
@@ -1244,6 +1246,32 @@ impl Synthesizer {
     #[napi]
     pub fn get_module_params(&self, module_ids: Vec<String>) -> HashMap<String, serde_json::Value> {
         self.state.module_params(&module_ids)
+    }
+
+    /// Snapshot of the live patch's first-class slots, mixer, and control groups.
+    #[napi]
+    pub fn get_patch_structure(&self) -> Option<modular_core::types::PatchStructureSnapshot> {
+        self.state.get_patch_structure()
+    }
+
+    /// Update a mixer strip's mute/solo flags in the live patch structure and
+    /// push the resulting `$signal` gate updates to the audio thread.
+    #[napi]
+    pub fn set_mixer_mute_solo(
+        &self,
+        key: String,
+        mute: Option<bool>,
+        solo: Option<bool>,
+    ) -> Result<HashMap<String, bool>> {
+        let (gates, rebuilt) = self
+            .state
+            .edit_mixer_mute_solo(&key, mute, solo, self.streams.sample_rate as f32)
+            .map_err(napi::Error::from_reason)?;
+        for edited in rebuilt {
+            self.state
+                .send_module_update(edited.id, edited.module, edited.update_id);
+        }
+        Ok(gates)
     }
 
     /// Extract MIDI device names from patch modules and sync connections.

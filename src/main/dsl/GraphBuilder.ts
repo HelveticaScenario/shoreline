@@ -1,9 +1,11 @@
 import type {
     BoundsKind,
+    MixerStripSpec,
     ModuleSchema,
     OutputSchema,
     ModuleSpec,
     PatchGraph,
+    PatchMixerSpec,
     Scope,
     ScopeLane,
     ScopeMode,
@@ -1701,6 +1703,9 @@ export class GraphBuilder implements ChainHost {
         // VU meter entries, one per out group, collected in compile order and
         // sorted into source order before emission.
         const vuMeters: (VuMeterDef & { ordinal: number })[] = [];
+        const mixerStrips: (MixerStripSpec & { ordinal: number })[] = [];
+        const mixerStripByKey = new Map<string, MixerStripSpec>();
+        let mainGainModuleId: string | undefined;
 
         /**
          * A track's mixer stage: its mixdown, pan and gain, then its mute/solo
@@ -1971,6 +1976,32 @@ export class GraphBuilder implements ChainHost {
                         sourceLocation: group.sourceLocation,
                     };
                     vuMeters.push(meter);
+                    const strip: MixerStripSpec & { ordinal: number } = {
+                        baseChannel,
+                        channels: group.type === 'stereo' ? 2 : 1,
+                        ...(gain.control.moduleId
+                            ? { gainModuleId: gain.control.moduleId }
+                            : {}),
+                        gateModuleId: `__vuGate_${sk}`,
+                        ...(group.group !== null ? { group: group.group } : {}),
+                        key,
+                        kind: group.isBus
+                            ? 'bus'
+                            : group.isGroup
+                              ? 'group'
+                              : 'track',
+                        mute: group.mute,
+                        muteModuleId: `__vuMute_${sk}`,
+                        ordinal: group.ordinal,
+                        ...(pan?.control.moduleId
+                            ? { panModuleId: pan.control.moduleId }
+                            : {}),
+                        sends: [],
+                        solo: group.solo,
+                        tapModuleId: tapId,
+                    };
+                    mixerStrips.push(strip);
+                    mixerStripByKey.set(key, strip);
                     if (!group.isBus) {
                         sending.push({
                             label: group.label,
@@ -2076,6 +2107,14 @@ export class GraphBuilder implements ChainHost {
                     // The same object, which its live tap is keyed by.
                     return Object.assign(control, { bus: busName });
                 });
+                const strip = mixerStripByKey.get(label);
+                if (strip) {
+                    strip.sends = meter.sends.map((s) => ({
+                        busKey: s.bus,
+                        level: s.value ?? 0,
+                        ...(s.moduleId ? { levelModuleId: s.moduleId } : {}),
+                    }));
+                }
             }
             for (const bus of this.busses) {
                 bus.finalize();
@@ -2096,6 +2135,7 @@ export class GraphBuilder implements ChainHost {
                 OUT_GAIN_RANGE,
                 '__vuGain_main',
             );
+            mainGainModuleId = mainGain.control.moduleId ?? undefined;
             const gainedMix = gainFactory(
                 this.withBinding(this.endOfChainBinding, () =>
                     this.endOfChainCb(finalMix),
@@ -2213,6 +2253,12 @@ export class GraphBuilder implements ChainHost {
 
         // The VU panel lists meters in source order, not channel order.
         vuMeters.sort((a, b) => a.ordinal - b.ordinal);
+        mixerStrips.sort((a, b) => a.ordinal - b.ordinal);
+        const mixer: PatchMixerSpec = {
+            ...(mainGainModuleId ? { mainGainModuleId } : {}),
+            outputModuleId: 'ROOT_OUTPUT',
+            strips: mixerStrips.map(({ ordinal: _ordinal, ...strip }) => strip),
+        };
 
         // Update ROOT_CLOCK tempo with the current tempo setting
         const rootClock = this.modules.get('ROOT_CLOCK');
@@ -2242,7 +2288,8 @@ export class GraphBuilder implements ChainHost {
             }
         }
 
-        const ret = {
+        const ret: PatchGraph = {
+            mixer,
             modules: Array.from(this.modules.values()).map((m) => {
                 // First replace signals (ModuleOutput -> cable objects)
                 const replacedParams = replaceDeferred(

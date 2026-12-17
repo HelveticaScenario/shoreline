@@ -1,5 +1,5 @@
 import vm from 'node:vm';
-import type { ModuleSchema, PatchGraph } from '@modular/core';
+import type { ControlGroupSpec, ModuleSchema, PatchGraph } from '@modular/core';
 import {
     PatchPositions,
     resolveTrackGroupPath,
@@ -239,6 +239,36 @@ const DSL_LINE_TEXT = /\bat line \d+|\(line \d+\)/;
  * locations. Every position the result and its errors report is in the patch's
  * own text.
  */
+function buildControlGroupSpecs(
+    sliders: readonly SliderDefinition[],
+    buttons: readonly ButtonDefinition[],
+    groups: readonly { group: string[]; label: string }[],
+): ControlGroupSpec[] {
+    const byKey = new Map<string, ControlGroupSpec>();
+    const ensureGroup = (path: readonly string[]): ControlGroupSpec | null => {
+        if (path.length === 0) {
+            return null;
+        }
+        const key = JSON.stringify(path);
+        let spec = byKey.get(key);
+        if (!spec) {
+            spec = { controlModuleIds: [], path: [...path] };
+            byKey.set(key, spec);
+        }
+        return spec;
+    };
+    for (const g of groups) {
+        ensureGroup([...g.group, g.label]);
+    }
+    for (const control of [...sliders, ...buttons]) {
+        const spec = ensureGroup(control.group);
+        if (spec) {
+            spec.controlModuleIds.push(control.moduleId);
+        }
+    }
+    return [...byKey.values()];
+}
+
 export function executePatchScript(
     compiled: CompiledPatch,
     schemas: ModuleSchema[],
@@ -1225,6 +1255,14 @@ ${jsCode}
             ...controls.buttons,
             ...controls.groups,
         ]);
+        const controlGroups = buildControlGroupSpecs(
+            controls.sliders,
+            controls.buttons,
+            controls.groups,
+        );
+        if (controlGroups.length > 0) {
+            patch.controlGroups = controlGroups;
+        }
         const sourceLocationMap = resultBuilder.getSourceLocationMap();
 
         return {

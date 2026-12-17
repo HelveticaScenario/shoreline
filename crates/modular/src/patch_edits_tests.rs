@@ -13,8 +13,7 @@ fn graph(modules: Vec<modular_core::types::ModuleSpec>) -> PatchGraph {
     PatchGraph {
         modules,
         module_id_remaps: Some(vec![]),
-        scopes: vec![],
-        vu_meters: vec![],
+        ..Default::default()
     }
 }
 

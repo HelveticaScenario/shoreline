@@ -122,6 +122,13 @@ export declare class Synthesizer {
    * made since. Ids the patch has no module for are left out.
    */
   getModuleParams(moduleIds: Array<string>): Record<string, any>
+  /** Snapshot of the live patch's first-class slots, mixer, and control groups. */
+  getPatchStructure(): PatchStructureSnapshot | null
+  /**
+   * Update a mixer strip's mute/solo flags in the live patch structure and
+   * push the resulting `$signal` gate updates to the audio thread.
+   */
+  setMixerMuteSolo(key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): Record<string, boolean>
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean
@@ -853,6 +860,16 @@ export type BoundsKind = /** Never bounded. */
  */
 'input';
 
+/** First-class control group hierarchy and control membership inside a [`PatchGraph`]. */
+export interface ControlGroupSpec {
+  /** Hierarchy path segments, outermost first (e.g. `["drums", "kick"]`). */
+  path: Array<string>
+  /** Owning top-level slot ID (`"track:kick"`, `"const:lfo"`), when bound to a slot. */
+  slotId?: string
+  /** Backing module IDs (`__slider_*`, `__button_*`) belonging to this group. */
+  controlModuleIds: Array<string>
+}
+
 export interface DocExampleSchema {
   title: string
   code: string
@@ -868,6 +885,32 @@ export interface DocSectionSchema {
 export interface DocTableSchema {
   columns: Array<string>
   rows: Array<Array<string>>
+}
+
+/** One outgoing bus send on a [`MixerStripSpec`]. */
+export interface MixerSendSpec {
+  busKey: string
+  levelModuleId?: string
+  level: number
+}
+
+/** One track, group, or bus channel strip in [`PatchMixerSpec`]. */
+export interface MixerStripSpec {
+  key: string
+  /** `"track" | "group" | "bus"` */
+  kind: string
+  baseChannel: number
+  /** 1 (mono) or 2 (stereo). */
+  channels: number
+  group?: string
+  mute: boolean
+  solo: boolean
+  tapModuleId: string
+  gateModuleId?: string
+  muteModuleId?: string
+  gainModuleId?: string
+  panModuleId?: string
+  sends: Array<MixerSendSpec>
 }
 
 export interface ModuleDocsSchema {
@@ -1010,6 +1053,39 @@ export interface PatchGraph {
   moduleIdRemaps?: Array<ModuleIdRemap>
   scopes: Array<Scope>
   vuMeters: Array<VuMeterSpec>
+  slots?: Array<PatchSlotSpec>
+  mixer?: PatchMixerSpec
+  controlGroups?: Array<ControlGroupSpec>
+}
+
+/** First-class patch mixer, group, bus, and final-mix routing specification. */
+export interface PatchMixerSpec {
+  strips: Array<MixerStripSpec>
+  mainGainModuleId?: string
+  outputModuleId: string
+}
+
+/** Top-level `.sl2` slot ownership record inside a [`PatchGraph`]. */
+export interface PatchSlotSpec {
+  /** Canonical slot ID (`"const:lfo"`, `"track:bass"`, `"setting:$setTempo"`). */
+  id: string
+  /** `"const" | "track" | "group" | "bus" | "globalSetting" | "globalCall"` */
+  kind: string
+  /** Top-level binding name, when this slot declares one. */
+  name?: string
+  /** Module IDs owned exclusively by this slot. */
+  moduleIds: Array<string>
+  /** Hard upstream `const` slot IDs this slot depends on. */
+  hardDeps: Array<string>
+  /** Symbolic mixer slot IDs (`TrackTap` / `$group` / `$bus`) referenced. */
+  symbolicDeps: Array<string>
+}
+
+/** Live structural snapshot returned by `Synthesizer::get_patch_structure`. */
+export interface PatchStructureSnapshot {
+  slots: Array<PatchSlotSpec>
+  mixer?: PatchMixerSpec
+  controlGroups: Array<ControlGroupSpec>
 }
 
 export interface PositionalArg {

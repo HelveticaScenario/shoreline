@@ -1792,6 +1792,92 @@ impl AudioState {
         self.patch_edits.lock().patches.clear();
     }
 
+    pub(crate) fn get_patch_structure(
+        &self,
+    ) -> Option<modular_core::types::PatchStructureSnapshot> {
+        let mut state = self.patch_edits.lock();
+        if !self.prune_patches(&mut state) {
+            return None;
+        }
+        state
+            .patches
+            .first()
+            .and_then(|p| p.structure.as_ref())
+            .map(crate::patch_slots::PatchStructureState::snapshot)
+    }
+
+    /// Atomically update a mixer strip's mute/solo flags in the live (and any
+    /// non-cancelled queued) patch structure, rebuilding every affected
+    /// `$signal` mute module before committing so a partial failure rolls back.
+    pub(crate) fn edit_mixer_mute_solo(
+        &self,
+        key: &str,
+        mute: Option<bool>,
+        solo: Option<bool>,
+        sample_rate: f32,
+    ) -> std::result::Result<(HashMap<String, bool>, Vec<RebuiltModule>), String> {
+        let mut state = self.patch_edits.lock();
+        if !self.prune_patches(&mut state) {
+            return Err("No active patch mixer".to_string());
+        }
+        let Some(mut next_structure) = state.patches[0].structure.clone() else {
+            return Err("No active patch mixer".to_string());
+        };
+        let update = next_structure.set_mixer_mute_solo(key, mute, solo)?;
+
+        let constructors = modular_core::dsp::get_constructors();
+        let constructor = constructors
+            .get("$signal")
+            .ok_or_else(|| "Unknown module type: $signal".to_string())?;
+        let mut all_rebuilt = Vec::new();
+        let mut recorded_ops = Vec::new();
+        for (mute_id, volts) in update.mute_module_updates {
+            let ops = vec![crate::param_edits::ParamOp::Set {
+                path: vec![crate::param_edits::PathKey::Key("value".to_string())],
+                value: serde_json::json!(volts),
+            }];
+            for (patch, target_id, queued) in state.targets(&mute_id) {
+                let Some((target_id, params)) = patch.edited(target_id, "$signal", &ops) else {
+                    continue;
+                };
+                let module = match self.build_rebuilt(
+                    constructor,
+                    &patch.settlement,
+                    target_id,
+                    "$signal",
+                    params.clone(),
+                    sample_rate,
+                ) {
+                    Ok(module) => module,
+                    Err(_) if queued => continue,
+                    Err(e) => return Err(e),
+                };
+                patch.settlement.settle_rebuilt(target_id, module.as_ref());
+                all_rebuilt.push(RebuiltModule {
+                    id: target_id.clone(),
+                    module,
+                    update_id: patch.update_id,
+                    queued,
+                    params,
+                });
+            }
+            recorded_ops.push((mute_id, ops));
+        }
+
+        state.patches[0].structure = Some(next_structure);
+        if state.patches.len() > 1
+            && let Some(queued_patch) = state.patches.last_mut().filter(|p| !p.cancel_requested)
+            && let Some(ref mut queued_structure) = queued_patch.structure
+        {
+            let _ = queued_structure.set_mixer_mute_solo(key, mute, solo);
+        }
+        state.commit(&all_rebuilt);
+        for (mute_id, ops) in recorded_ops {
+            state.edits.record(mute_id, "$signal".to_string(), ops);
+        }
+        Ok((update.gates, all_rebuilt))
+    }
+
     /// Request transport start. Does NOT flip the atomic — the audio thread's
     /// Start handler owns that, immediately in free-run and at the next bar
     /// boundary when Link or the session clock is active.
@@ -2234,7 +2320,9 @@ impl AudioState {
             module_id_remaps,
             scopes,
             vu_meters,
-            ..
+            slots,
+            mixer,
+            control_groups,
         } = desired_graph;
 
         // Build PatchUpdate with all the info needed
@@ -2249,6 +2337,8 @@ impl AudioState {
         update.set_remaps(&remaps);
 
         update.closing_gates = crate::track_gates::gates_closed_by(&modules);
+        let next_structure =
+            crate::patch_slots::PatchStructureState::from_graph(slots, mixer, control_groups);
 
         // Runs after `set_remaps` so the forced `None` wins over any remap
         // pairing the flagged module with a predecessor.
@@ -2528,6 +2618,7 @@ impl AudioState {
             settlement,
             modules: settled_modules,
             remaps,
+            structure: next_structure,
         };
         block_ids.sort();
         sample_ids.sort();
@@ -6840,6 +6931,7 @@ mod tests {
                 module_id_remaps: None,
                 scopes: vec![],
                 vu_meters: vec![],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger: QueuedTrigger::Immediate,
@@ -6904,6 +6996,7 @@ mod tests {
                 module_id_remaps: None,
                 scopes: vec![],
                 vu_meters: vec![],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger: QueuedTrigger::Immediate,
@@ -6975,6 +7068,7 @@ mod tests {
                 module_id_remaps: Some(remaps),
                 scopes: vec![],
                 vu_meters: vec![],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger,
@@ -7026,6 +7120,7 @@ mod tests {
                     mute_module_id: None,
                     control_sources: Some(vec![tap("filter", "morph")]),
                 }],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger,
@@ -7094,6 +7189,7 @@ mod tests {
                 module_id_remaps: None,
                 scopes: vec![],
                 vu_meters: vec![],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger: QueuedTrigger::Immediate,
@@ -7151,6 +7247,7 @@ mod tests {
                 module_id_remaps: None,
                 scopes: vec![],
                 vu_meters: vec![],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger: QueuedTrigger::Immediate,
@@ -7224,6 +7321,7 @@ mod tests {
             module_id_remaps: None,
             scopes: vec![],
             vu_meters: vec![],
+            ..Default::default()
         };
         let errors = state.handle_set_patch(PatchSubmission {
             graph,
@@ -7293,6 +7391,7 @@ mod tests {
                 module_id_remaps: None,
                 scopes: vec![],
                 vu_meters: vec![],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger: QueuedTrigger::NextBar,
@@ -7331,6 +7430,7 @@ mod tests {
                 module_id_remaps: None,
                 scopes: vec![],
                 vu_meters: vec![],
+                ..Default::default()
             },
             sample_rate: 44_100.0,
             trigger: QueuedTrigger::Immediate,
@@ -7537,5 +7637,154 @@ mod tests {
             .write_meter(&processor.transport_meter);
         let released = processor.transport_meter.snapshot();
         assert!(!released.session_pending_start);
+    }
+
+    #[test]
+    fn patch_structure_round_trip_and_mixer_mute_solo() {
+        let state = create_test_audio_state();
+        assert!(state.get_patch_structure().is_none());
+
+        let graph = PatchGraph {
+            modules: vec![
+                module_spec("bass/saw", "$saw", serde_json::json!({ "freq": 0.0 })),
+                module_spec(
+                    "__vuTap_bass",
+                    "$gain",
+                    serde_json::json!({ "input": 0.0, "level": 5.0 }),
+                ),
+                module_spec(
+                    "__vuMute_bass",
+                    "$signal",
+                    serde_json::json!({ "value": 5.0, "min": 0.0, "max": 5.0 }),
+                ),
+                module_spec(
+                    "__vuGate_bass",
+                    "_trackGate",
+                    serde_json::json!({
+                        "input": 0.0,
+                        "gate": [{ "type": "cable", "module": "__vuMute_bass", "port": "output", "lane": 0 }]
+                    }),
+                ),
+                module_spec(
+                    "ROOT_OUTPUT",
+                    "$signal",
+                    serde_json::json!({ "value": 0.0 }),
+                ),
+            ],
+            slots: Some(vec![modular_core::types::PatchSlotSpec {
+                id: "track:bass".into(),
+                kind: "track".into(),
+                name: Some("bass".into()),
+                module_ids: vec!["bass/saw".into()],
+                hard_deps: vec![],
+                symbolic_deps: vec![],
+            }]),
+            mixer: Some(modular_core::types::PatchMixerSpec {
+                strips: vec![modular_core::types::MixerStripSpec {
+                    key: "bass".into(),
+                    kind: "track".into(),
+                    base_channel: 0,
+                    channels: 2,
+                    group: None,
+                    mute: false,
+                    solo: false,
+                    tap_module_id: "__vuTap_bass".into(),
+                    gate_module_id: Some("__vuGate_bass".into()),
+                    mute_module_id: Some("__vuMute_bass".into()),
+                    gain_module_id: None,
+                    pan_module_id: None,
+                    sends: vec![],
+                }],
+                main_gain_module_id: None,
+                output_module_id: "ROOT_OUTPUT".into(),
+            }),
+            control_groups: Some(vec![]),
+            ..Default::default()
+        };
+
+        let apply_res = state.apply_patch(
+            PatchSubmission {
+                graph,
+                sample_rate: 44_100.0,
+                trigger: QueuedTrigger::Immediate,
+                update_id: 1,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+                reset_clock: false,
+                at_bar: None,
+            },
+            None,
+        );
+        assert!(apply_res.is_ok(), "apply_patch should succeed");
+
+        let snap = state
+            .get_patch_structure()
+            .expect("structure snapshot present");
+        assert_eq!(snap.slots.len(), 1);
+        assert_eq!(snap.slots[0].id, "track:bass");
+        assert_eq!(snap.mixer.as_ref().unwrap().strips[0].key, "bass");
+
+        // A quantized queued patch must NOT clobber the live playing structure
+        // before it swaps, and cancelling it must keep the live structure intact.
+        let queued_graph = PatchGraph {
+            modules: vec![
+                module_spec("lead/sine", "$sine", serde_json::json!({ "freq": 0.0 })),
+                module_spec(
+                    "ROOT_OUTPUT",
+                    "$signal",
+                    serde_json::json!({ "value": 0.0 }),
+                ),
+            ],
+            slots: Some(vec![modular_core::types::PatchSlotSpec {
+                id: "track:lead".into(),
+                kind: "track".into(),
+                name: Some("lead".into()),
+                module_ids: vec!["lead/sine".into()],
+                hard_deps: vec![],
+                symbolic_deps: vec![],
+            }]),
+            ..Default::default()
+        };
+        assert!(
+            state
+                .apply_patch(
+                    PatchSubmission {
+                        graph: queued_graph,
+                        sample_rate: 44_100.0,
+                        trigger: QueuedTrigger::NextBar,
+                        update_id: 2,
+                        wav_data: HashMap::new(),
+                        drawing_data: HashMap::new(),
+                        transport_meta: None,
+                        reset_clock: false,
+                        at_bar: None,
+                    },
+                    None,
+                )
+                .is_ok()
+        );
+        assert_eq!(
+            state.get_patch_structure().unwrap().slots[0].id,
+            "track:bass",
+            "queued patch must not overwrite live structure before swap"
+        );
+        state.mark_queued_cancel();
+        assert_eq!(
+            state.get_patch_structure().unwrap().slots[0].id,
+            "track:bass",
+            "cancelling queued patch keeps live structure"
+        );
+
+        let (gates, rebuilt) = state
+            .edit_mixer_mute_solo("bass", Some(true), None, 44_100.0)
+            .expect("mute toggle succeeds");
+        assert!(!gates["bass"]);
+        assert_eq!(rebuilt.len(), 1);
+        assert_eq!(rebuilt[0].id, "__vuMute_bass");
+        assert_eq!(rebuilt[0].params["value"], serde_json::json!(0.0));
+
+        state.request_stop();
+        assert!(state.get_patch_structure().is_none());
     }
 }

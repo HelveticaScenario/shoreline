@@ -1,6 +1,7 @@
 import type {
     ModuleSchema,
     PatchGraph,
+    PatchSlotSpec,
     ValidationError,
 } from '@modular/core';
 import {
@@ -121,6 +122,139 @@ function collectSlotErrors(
         }
     }
     return out;
+}
+
+interface AssembledSlotRange {
+    id: string;
+    start: number;
+    end: number;
+}
+
+function buildAssembledSlotRanges(
+    orderedCommitted: readonly CommittedSlot[],
+): AssembledSlotRange[] {
+    const ranges: AssembledSlotRange[] = [];
+    let cursor = 0;
+    for (let i = 0; i < orderedCommitted.length; i++) {
+        if (i > 0) {
+            cursor += 1; // '\n' separator
+        }
+        const snap = orderedCommitted[i];
+        const start = cursor;
+        const end = cursor + snap.sourceText.length;
+        cursor = end;
+        ranges.push({ end, id: snap.id, start });
+    }
+    return ranges;
+}
+
+function slotIdAtOffset(
+    ranges: readonly AssembledSlotRange[],
+    offset: number | undefined,
+): string | null {
+    if (offset === undefined) {
+        return null;
+    }
+    for (const r of ranges) {
+        if (offset >= r.start && offset <= r.end) {
+            return r.id;
+        }
+    }
+    return null;
+}
+
+/**
+ * Attaches first-class `PatchSlotSpec[]` ownership records to `patch.slots`
+ * from the committed slot list and resolves `slotId` on `patch.controlGroups`.
+ * Every `<bindingName>/*` module is assigned to at most one slot (disjoint).
+ */
+function attachPatchSlots(
+    execution: DSLExecutionResult,
+    orderedCommitted: readonly CommittedSlot[],
+    sourceRanges?: readonly AssembledSlotRange[],
+): void {
+    const { patch } = execution;
+    const committedIds = new Set(orderedCommitted.map((s) => s.id));
+    const ranges = sourceRanges ?? buildAssembledSlotRanges(orderedCommitted);
+    const slotSpecs: PatchSlotSpec[] = [];
+    const byName = new Map<string, PatchSlotSpec>();
+    const byId = new Map<string, PatchSlotSpec>();
+
+    for (const snap of orderedCommitted) {
+        const spec: PatchSlotSpec = {
+            hardDeps: snap.hardDeps.filter((dep) => committedIds.has(dep)),
+            id: snap.id,
+            kind: snap.kind,
+            moduleIds: [],
+            ...(snap.name ? { name: snap.name } : {}),
+            symbolicDeps: snap.symbolicDeps.filter((dep) =>
+                committedIds.has(dep),
+            ),
+        };
+        slotSpecs.push(spec);
+        byId.set(spec.id, spec);
+        if (snap.name) {
+            byName.set(snap.name, spec);
+        }
+    }
+
+    for (const mod of patch.modules) {
+        if (mod.id.startsWith('__')) {
+            continue;
+        }
+        const locOffset = execution.sourceLocationMap.get(mod.id)?.offset;
+        const byOffsetId = slotIdAtOffset(ranges, locOffset);
+        let owner = byOffsetId ? byId.get(byOffsetId) : undefined;
+        if (!owner) {
+            const slash = mod.id.indexOf('/');
+            if (slash > 0) {
+                const prefix = mod.id.slice(0, slash);
+                owner =
+                    byName.get(prefix) ??
+                    byId.get(`setting:${prefix}`) ??
+                    byId.get(`call:${prefix}`);
+            }
+        }
+        if (owner) {
+            owner.moduleIds.push(mod.id);
+        }
+    }
+
+    patch.slots = slotSpecs;
+
+    if (patch.controlGroups) {
+        const controlOffsetByModuleId = new Map<string, number>();
+        for (const control of [...execution.sliders, ...execution.buttons]) {
+            if (control.sourceLocation) {
+                controlOffsetByModuleId.set(
+                    control.moduleId,
+                    control.sourceLocation.offset,
+                );
+            }
+        }
+        for (const group of patch.controlGroups) {
+            let resolvedId: string | null = null;
+            for (const modId of group.controlModuleIds) {
+                const id = slotIdAtOffset(
+                    ranges,
+                    controlOffsetByModuleId.get(modId),
+                );
+                if (id && byId.has(id)) {
+                    resolvedId = id;
+                    break;
+                }
+            }
+            if (!resolvedId && group.path.length > 0) {
+                const owner = byName.get(group.path[group.path.length - 1]);
+                if (owner) {
+                    resolvedId = owner.id;
+                }
+            }
+            if (resolvedId) {
+                group.slotId = resolvedId;
+            }
+        }
+    }
 }
 
 function slotIdForModuleId(
@@ -453,28 +587,39 @@ export async function executeSl2Subprograms(
             });
 
             if (canFastPath && failedAtRuntime.size === 0) {
+                const tentativePlan = registry.planMerge(tree, runtimeErrors);
+                const treeRanges: AssembledSlotRange[] = tree.slots.map(
+                    (slot) => ({
+                        end: slot.span.end,
+                        id: slot.id,
+                        start: slot.span.start,
+                    }),
+                );
+                attachPatchSlots(
+                    execution,
+                    tentativePlan.orderedCommitted,
+                    treeRanges,
+                );
                 const validationErrors = options.validatePatch
                     ? options.validatePatch(execution.patch)
                     : [];
                 if (validationErrors.length === 0) {
-                    const plan = registry.planMerge(tree, runtimeErrors);
                     if (options.autoCommit !== false) {
-                        registry.commit(plan.nextCommitted);
+                        registry.commit(tentativePlan.nextCommitted);
                     }
                     return {
                         diagnostics: allStaticDiagnostics,
-                        diff: plan.diff,
+                        diff: tentativePlan.diff,
                         execution,
-                        nextCommitted: plan.nextCommitted,
+                        nextCommitted: tentativePlan.nextCommitted,
                         partial: false,
                         slotErrors: [],
-                        slotStatuses: plan.slotStatuses,
+                        slotStatuses: tentativePlan.slotStatuses,
                         status: 'ok',
                         tree,
                     };
                 }
                 // Attribute Rust validation errors to their newly updated slots.
-                const tentativePlan = registry.planMerge(tree, runtimeErrors);
                 const attributed = attributeValidationErrors(
                     validationErrors,
                     tentativePlan,
@@ -604,6 +749,8 @@ export async function executeSl2Subprograms(
                 tree,
             };
         }
+
+        attachPatchSlots(execution, plan.orderedCommitted);
 
         const validationErrors = options.validatePatch
             ? options.validatePatch(execution.patch)

@@ -38,6 +38,7 @@ fn patch(effect: &str) -> Patch {
         module_id_remaps: None,
         scopes: vec![],
         vu_meters: vec![],
+        ..Default::default()
     };
     from_graph(&graph, SAMPLE_RATE, 1, &HashMap::new()).unwrap()
 }
