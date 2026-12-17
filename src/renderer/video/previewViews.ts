@@ -129,7 +129,7 @@ export function drawPreview(
     canvas.style.aspectRatio = `${width} / ${height}`;
     ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.strokeStyle = tokens.color.viz.previewGraticule;
     ctx.lineWidth = 1;
     ctx.beginPath();
     if (view === 'waveform') {

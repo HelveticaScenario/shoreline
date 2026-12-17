@@ -19,7 +19,7 @@ export const MONACO_THEME_DATA: MonacoNamespace.editor.IStandaloneThemeData = {
     colors: {
         'button.background': accent.muted,
         'button.foreground': text.bright,
-        'button.hoverBackground': '#3d7b6f',
+        'button.hoverBackground': editor.buttonHover,
         descriptionForeground: text.secondary,
         disabledForeground: text.muted,
         // Force editor chrome transparent so the video backdrop shows through.

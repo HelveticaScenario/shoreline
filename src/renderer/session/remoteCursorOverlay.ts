@@ -1,6 +1,6 @@
 import type { editor, IRange } from 'monaco-editor';
 import type { RemoteCursorState, SessionPeer } from '../../shared/sessionTypes';
-import { tokens } from '../design/tokens';
+import { tokens } from '../design';
 import type { Monaco } from '../hooks/useCustomMonaco';
 import {
     getSessionBridgeState,
@@ -157,7 +157,7 @@ export class RemoteCursorOverlay {
             const id = safeCssId(peer.id);
             const color = sanitizeColor(peer.color);
             rules.push(
-                `.remote-selection-${id} { background-color: color-mix(in srgb, ${color} 26%, transparent); border-radius: 2px; }`,
+                `.remote-selection-${id} { background-color: color-mix(in srgb, ${color} 26%, transparent); border-radius: var(--radius-xs); }`,
                 `.remote-caret-${id} { border-left: 2px solid ${color}; margin-left: -1px; margin-right: -1px; }`,
             );
         }

@@ -83,6 +83,7 @@ export const tokens = {
             inactiveSelection: palette.teal900,
             bracketMatchBg: '#2d6b5f44',
             bracketMatchBorder: palette.teal400,
+            buttonHover: '#3d7b6f',
             cursor: palette.teal400,
             lineNumber: palette.gray500,
             lineNumberActive: palette.gray400,
@@ -134,6 +135,12 @@ export const tokens = {
                 clipMid: '#b3444e',
                 clipPeak: '#f1b3b8',
             },
+            /** Subtle frame and graticule strokes for inline video previews. */
+            previewBorder: 'rgba(255, 255, 255, 0.15)',
+            previewGraticule: 'rgba(255, 255, 255, 0.18)',
+            /** Trace-tool preview stroke and XY beam colors. */
+            traceOverlay: '#ff5ab4',
+            traceBeam: '#5aff8c',
         },
     },
     font: {

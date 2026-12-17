@@ -35,21 +35,26 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     const [config, setConfig] = useState<AppConfig>({});
 
     useEffect(() => {
-        let unsubscribe: (() => void) | null = null;
         let cancelled = false;
+        let receivedChange = false;
 
-        async function init() {
-            const initial = await electronAPI.config.read();
-            if (cancelled) return;
-            setConfig(initial);
-            unsubscribe = electronAPI.config.onChange(setConfig);
-        }
+        const unsubscribe = electronAPI.config.onChange((next) => {
+            receivedChange = true;
+            setConfig(next);
+        });
 
-        void init();
+        electronAPI.config
+            .read()
+            .then((initial) => {
+                if (!cancelled && !receivedChange) {
+                    setConfig(initial);
+                }
+            })
+            .catch(console.error);
 
         return () => {
             cancelled = true;
-            unsubscribe?.();
+            unsubscribe();
         };
     }, []);
 

@@ -115,7 +115,6 @@ describe('ScopeCanvases', () => {
         vi.stubGlobal('window', { devicePixelRatio: 1 });
         vi.stubGlobal('document', {
             createElement: (tag: string) => makeElement(tag),
-            documentElement: {},
         });
         vi.stubGlobal(
             'ResizeObserver',
@@ -195,10 +194,6 @@ describe('ScopeCanvases', () => {
 
         await Promise.resolve();
         expect(fills).toContain(tokens.color.accent.primary);
-
-        fills.length = 0;
-        canvases.redrawPianorolls();
-        expect(fills).toContain(tokens.color.accent.primary);
     });
 
     test('setViews evicts stale frames before a remounted roll replays them', async () => {
@@ -242,9 +237,6 @@ describe('ScopeCanvases', () => {
         const secondView = patternRoll(key);
         canvases.setViews([secondView]);
         await Promise.resolve();
-        expect(fills).toEqual([]);
-
-        canvases.redrawPianorolls();
         expect(fills).toEqual([]);
 
         // Overwriting a key with another canvas detaches the replaced chrome.

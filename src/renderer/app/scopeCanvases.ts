@@ -61,11 +61,6 @@ export class ScopeCanvases {
         return this.pianorolls.hasMountedRecorded();
     }
 
-    /** Redraw every mounted pianoroll from its last frame. */
-    redrawPianorolls(): void {
-        this.pianorolls.redraw();
-    }
-
     /**
      * Draw the piano rolls: a pattern's at the clock's position, a signal's
      * from what its `_pianoroll` last published, as is a traced pattern's
@@ -94,7 +89,7 @@ export class ScopeCanvases {
             if (this.lastFrames && this.views.panes.size > 0) {
                 this.draw(this.lastFrames);
             }
-            this.redrawPianorolls();
+            this.pianorolls.redraw();
         });
     }
 

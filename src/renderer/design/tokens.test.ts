@@ -44,17 +44,33 @@ const RUNTIME_CSS_VARS = new Set([
     '--pianoroll-now-width',
 ]);
 
-function collectCssFiles(dir: string): string[] {
+function collectFiles(
+    dir: string,
+    predicate: (name: string) => boolean,
+): string[] {
     const out: string[] = [];
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) {
-            out.push(...collectCssFiles(full));
-        } else if (entry.name.endsWith('.css')) {
+            out.push(...collectFiles(full, predicate));
+        } else if (predicate(entry.name)) {
             out.push(full);
         }
     }
     return out.sort();
+}
+
+function collectCssFiles(dir: string): string[] {
+    return collectFiles(dir, (name) => name.endsWith('.css'));
+}
+
+function collectRendererSourceFiles(dir: string): string[] {
+    return collectFiles(
+        dir,
+        (name) =>
+            (name.endsWith('.ts') || name.endsWith('.tsx')) &&
+            !name.includes('.test.'),
+    );
 }
 
 function readNormalized(file: string): string {
@@ -70,7 +86,7 @@ function stripCssComments(source: string): string {
 function parseRootCustomProperties(source: string): Map<string, string> {
     const props = new Map<string, string>();
     for (const match of stripCssComments(source).matchAll(
-        /(--[a-zA-Z0-9-]+)\s*:\s*([^;]+);/g,
+        /(?:^|[;{\s])(--[a-zA-Z0-9-]+)\s*:\s*([^;]+);/gm,
     )) {
         props.set(match[1], match[2].trim());
     }
@@ -87,7 +103,7 @@ describe('design tokens', () => {
         }
     });
 
-    it('uses only defined CSS custom properties across renderer stylesheets', () => {
+    it('uses only defined CSS custom properties across renderer stylesheets and sources', () => {
         const defined = parseRootCustomProperties(
             readNormalized(TOKENS_CSS_PATH),
         );
@@ -95,7 +111,9 @@ describe('design tokens', () => {
         for (const file of collectCssFiles(RENDERER_DIR)) {
             const source = stripCssComments(readNormalized(file));
             const localDefs = new Set<string>();
-            for (const match of source.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) {
+            for (const match of source.matchAll(
+                /(?:^|[;{\s])(--[a-zA-Z0-9-]+)\s*:/gm,
+            )) {
                 localDefs.add(match[1]);
             }
             for (const match of source.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
@@ -111,13 +129,24 @@ describe('design tokens', () => {
                 }
             }
         }
+        for (const file of collectRendererSourceFiles(RENDERER_DIR)) {
+            const source = readNormalized(file);
+            for (const match of source.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
+                const name = match[1];
+                if (!defined.has(name) && !RUNTIME_CSS_VARS.has(name)) {
+                    unknown.push(
+                        `${path.relative(RENDERER_DIR, file)}: ${name}`,
+                    );
+                }
+            }
+        }
         expect(unknown).toEqual([]);
     });
 
     it('forbids raw color literals outside tokens.css', () => {
         const violations: string[] = [];
         const rawColorPattern =
-            /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\s*\(/g;
+            /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\s*\(/gi;
         const declarationPattern =
             /([a-zA-Z_-][a-zA-Z0-9_-]*)\s*:\s*([^{};]+)(?=[;}])/g;
         for (const file of collectCssFiles(RENDERER_DIR)) {
@@ -126,12 +155,12 @@ describe('design tokens', () => {
             // Strip comments and `url(...)` while preserving newlines so
             // multiline declaration values stay checked with exact line numbers.
             const source = stripCssComments(readNormalized(file)).replace(
-                /url\([^)]*\)/g,
+                /url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)/gi,
                 (match) => match.replace(/[^\n]/g, ' '),
             );
             for (const decl of source.matchAll(declarationPattern)) {
                 const value = decl[2];
-                const valueStart = decl.index + decl[0].indexOf(value);
+                const valueStart = decl.index + decl[0].length - value.length;
                 for (const match of value.matchAll(rawColorPattern)) {
                     const offset = valueStart + match.index;
                     const line = source.slice(0, offset).split('\n').length;

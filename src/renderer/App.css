@@ -504,7 +504,7 @@
 .transport-link {
     font-size: var(--text-xs);
     padding: 2px 6px;
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-muted);
@@ -574,7 +574,7 @@
     gap: 3px;
     font-size: var(--text-xs);
     padding: 2px 6px;
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-muted);

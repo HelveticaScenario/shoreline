@@ -326,7 +326,7 @@ export class PerformanceCode {
     private bracketColor(
         className: string | null | undefined,
     ): string | undefined {
-        if (this.colors === null || !className) return undefined;
+        if (!className) return undefined;
         if (className === UNEXPECTED_BRACKET_CLASS) {
             return this.colors.bracket(null);
         }
