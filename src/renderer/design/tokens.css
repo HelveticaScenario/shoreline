@@ -1,5 +1,8 @@
 /*
  * Shoreline's Modular Dark CSS design tokens.
+ * Dark, soft, and inviting: restrained chroma (OKLCH C ≈ 0.05–0.14) so accents
+ * feel soft, matte, and luminous—like tinted phosphor or chalk on slate—on
+ * achromatic dark grounds.
  * Shared colors and `--font-mono` stay in lockstep with `tokens.ts` (enforced
  * by `tokens.test.ts`); CSS-only scales live here directly.
  */
@@ -54,6 +57,16 @@
     --accent-primary: #4ec9b0;
     --accent-secondary: #5ce1e6;
     --accent-muted: #2d6b5f;
+
+    /* Shared low-chroma accent palette (tinted phosphor / chalk on slate) */
+    --palette-teal: #4ec9b0;
+    --palette-apricot: #f0a45d;
+    --palette-mauve: #b48ead;
+    --palette-sky: #6cb6ff;
+    --palette-coral: #e06c75;
+    --palette-frost: #8fbcbb;
+    --palette-gold: #e5c07b;
+    --palette-amber: #e5b567;
 
     /* Semantic status */
     --color-success: #3fb27f;

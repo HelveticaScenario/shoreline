@@ -17,17 +17,27 @@ const palette = {
     teal700: '#2d6b5f',
     teal400: '#4ec9b0',
     cyan300: '#5ce1e6',
+    frost400: '#8fbcbb',
 
     green400: '#3fb27f',
     amber400: '#d4a855',
     amber350: '#e5b567',
+    gold350: '#e5c07b',
+    apricot400: '#f0a45d',
     red400: '#e05561',
+    coral400: '#e06c75',
+    mauve400: '#b48ead',
     blue400: '#61afef',
+    sky350: '#6cb6ff',
 } as const;
 
 /**
  * Canonical Modular Dark design tokens for non-DOM surfaces (Monaco, Canvas 2D
  * renderers, Performance Window, video previews).
+ *
+ * Shoreline is dark, soft, and inviting: chroma stays restrained (OKLCH
+ * C ≈ 0.05–0.14, L ≈ 0.67–0.82) so accents feel soft, matte, and luminous—like
+ * tinted phosphor or chalk on slate—against pure achromatic dark grounds.
  *
  * Shared values (colors and `--font-mono`) are mirrored in `tokens.css` and
  * kept in lockstep by `tokens.test.ts`.
@@ -58,6 +68,20 @@ export const tokens = {
             primary: palette.teal400,
             secondary: palette.cyan300,
             muted: palette.teal700,
+        },
+        /**
+         * Shared low-chroma accent hues tuned for dark grounds (tinted phosphor /
+         * chalk on slate).
+         */
+        palette: {
+            teal: palette.teal400,
+            apricot: palette.apricot400,
+            mauve: palette.mauve400,
+            sky: palette.sky350,
+            coral: palette.coral400,
+            frost: palette.frost400,
+            gold: palette.gold350,
+            amber: palette.amber350,
         },
         status: {
             success: palette.green400,
@@ -94,12 +118,12 @@ export const tokens = {
             scopeTrigger: palette.amber350,
             /** Complementary tints for additional overlaid scope lanes (stereo R / poly). */
             scopeLanes: [
-                '#f0a45d',
-                '#b48ead',
-                '#6cb6ff',
-                '#e06c75',
-                '#8fbcbb',
-                '#e5c07b',
+                palette.apricot400,
+                palette.mauve400,
+                palette.sky350,
+                palette.coral400,
+                palette.frost400,
+                palette.gold350,
             ] as const,
             /** Per-section node colors in the inline EQ panel, indexed by band. */
             eqBands: [
