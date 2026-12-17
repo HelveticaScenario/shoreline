@@ -55,7 +55,7 @@ import {
     PATCH_FILE_FILTER,
 } from '../shared/patchFiles';
 import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
-import { codeStyleFromPrettier, dialectForPath } from '@shoreline/lang';
+import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { SessionManager } from './session/sessionManager';
 import {
@@ -118,8 +118,7 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
-import type { CompileResult } from '@shoreline/lang';
-import { executePatchScript, type DSLExecutionResult } from './dsl/executor';
+import type { DSLExecutionResult } from './dsl/executor';
 import {
     executeSl2Subprograms,
     type Sl2SubprogramResult,
@@ -1315,30 +1314,6 @@ function submitExecution(
     };
 }
 
-/**
- * Runs a compiled patch and gives it to the engine. `stamp` is what
- * `beginPatchUpdate` returned when the patch's source was captured; it orders
- * this update against control edits.
- */
-function runPatch(
-    request: DslExecuteRequest,
-    stamp: number,
-    compile: CompileResult,
-): DSLExecuteResult {
-    if (compile.status === 'refused') {
-        throw patchRefusal(request.source, compile.diagnostics);
-    }
-    if (compile.status === 'unavailable') {
-        throw new Error(`Could not compile this patch. ${compile.reason}`);
-    }
-    const run = executePatchScript(
-        compile.compiled,
-        schemas,
-        buildExecutionOptions(),
-    );
-    return submitExecution(request, stamp, run);
-}
-
 function commitSl2Subprogram(
     request: DslExecuteRequest,
     stamp: number,
@@ -1393,43 +1368,13 @@ function lspSubprogramTranspiler(
 }
 
 registerIPCHandler('DSL_EXECUTE', async (request) => {
-    const { source, sourceId, trigger, uri } = request;
+    const { source, sourceId, targetSlotIds, trigger, uri } = request;
     // Taken before compiling: the engine applies every control edit made after
     // this point over the compiled patch, so a control moved while the patch
     // compiles keeps its new value.
     const stamp = synth.beginPatchUpdate();
-    const isSl2 = dialectForPath(uri) === 'sl2';
+    const registry = slotRegistryFor(sourceId);
     try {
-        if (isSl2) {
-            const registry = slotRegistryFor(sourceId);
-            const result = await patchRuns.run(
-                isQueued(trigger),
-                async (signal) => {
-                    if (
-                        sessionManager.isConnected() &&
-                        sessionManager.getRole() === 'guest'
-                    ) {
-                        await sessionManager.ensureAssetsForSource(source, uri);
-                        if (signal.aborted) {
-                            throw new Error('Cancelled');
-                        }
-                    }
-                    return executeSl2Subprograms(
-                        source,
-                        schemas,
-                        registry,
-                        lspSubprogramTranspiler(uri, signal),
-                        {
-                            ...buildExecutionOptions(),
-                            autoCommit: false,
-                            validatePatch: validatePatchGraph,
-                        },
-                    );
-                },
-                (sub) => commitSl2Subprogram(request, stamp, registry, sub),
-            );
-            return result ?? { cancelled: true, success: false };
-        }
         const result = await patchRuns.run(
             isQueued(trigger),
             async (signal) => {
@@ -1442,9 +1387,22 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                         throw new Error('Cancelled');
                     }
                 }
-                return lspSupervisor.compileForRuntime({ source, uri }, signal);
+                return executeSl2Subprograms(
+                    source,
+                    schemas,
+                    registry,
+                    lspSubprogramTranspiler(uri, signal),
+                    {
+                        ...buildExecutionOptions(),
+                        autoCommit: false,
+                        targetSlotIds: targetSlotIds
+                            ? new Set(targetSlotIds)
+                            : undefined,
+                        validatePatch: validatePatchGraph,
+                    },
+                );
             },
-            (compile) => runPatch(request, stamp, compile),
+            (sub) => commitSl2Subprogram(request, stamp, registry, sub),
         );
         return result ?? { cancelled: true, success: false };
     } catch (error) {

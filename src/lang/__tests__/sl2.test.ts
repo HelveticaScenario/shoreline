@@ -11,6 +11,8 @@ import {
     isPlayedMono,
     isTrackStatement,
     lowerShoreline,
+    migrateSlToSl2,
+    needsSl2Migration,
     parseShoreline,
     renameProblem,
     sl2ConstBinding,
@@ -46,14 +48,28 @@ const formatV2 = (source: string) =>
     } as Parameters<typeof prettier.format>[1]);
 
 describe('dialectForPath', () => {
-    it('detects .sl2 and Monaco .sl2.mts URIs', () => {
+    it('routes all patch paths and URIs to .sl2 as the sole format', () => {
         expect(dialectForPath('patch.sl2')).toBe('sl2');
         expect(dialectForPath('/workspace/SONG.SL2')).toBe('sl2');
         expect(dialectForPath('file:///workspace/song.sl2.mts')).toBe('sl2');
         expect(dialectForPath('file:///workspace/song.sl2?v=1')).toBe('sl2');
-        expect(dialectForPath('patch.sl')).toBe('sl');
-        expect(dialectForPath('file:///workspace/song.sl.mts')).toBe('sl');
-        expect(dialectForPath(undefined)).toBe('sl');
+        expect(dialectForPath('patch.sl')).toBe('sl2');
+        expect(dialectForPath('file:///workspace/song.sl.mts')).toBe('sl2');
+        expect(dialectForPath(undefined)).toBe('sl2');
+    });
+
+    it('detects and migrates legacy .sl patches to .sl2', () => {
+        const legacy = [
+            'let root = "c3"',
+            'function make(p: string) { return $saw(p) }',
+            'lead: make(root)',
+        ].join('\n');
+        expect(needsSl2Migration(legacy)).toBe(true);
+        const migrated = migrateSlToSl2(legacy);
+        expect(needsSl2Migration(migrated)).toBe(false);
+        expect(validateV2(migrated).diagnostics).toEqual([]);
+        expect(migrated).toContain('const root = "c3"');
+        expect(migrated).toContain('const make = (p: string) => {');
     });
 });
 
@@ -310,16 +326,16 @@ describe('.sl2 anonymous block expressions', () => {
 });
 
 describe('.sl2 edge cases', () => {
-    it('detects .sl2 paths containing # or ? in filenames or folders', () => {
+    it('routes paths containing # or ? in filenames or folders to .sl2', () => {
         expect(dialectForPath('F#m.sl2')).toBe('sl2');
         expect(dialectForPath('/workspace/set #1/lead.sl2')).toBe('sl2');
         expect(dialectForPath('file:///workspace/F#m.sl2.mts')).toBe('sl2');
         expect(dialectForPath('file:///workspace/F#m.sl2?v=2#L10')).toBe('sl2');
         expect(dialectForPath('file:///workspace/F#m.sl2#L10')).toBe('sl2');
         expect(dialectForPath('file:///workspace/foo.sl?ref=bar.sl2')).toBe(
-            'sl',
+            'sl2',
         );
-        expect(dialectForPath('F#m.sl')).toBe('sl');
+        expect(dialectForPath('F#m.sl')).toBe('sl2');
     });
 
     it('parses arrow default object destructuring in parens, call args, and ternaries', () => {

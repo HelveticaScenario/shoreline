@@ -74,7 +74,7 @@ describe('computeSemanticControlCommit', () => {
 
         const clamped = computeSemanticControlCommit(initial, {
             bufferPath: 'main.sl',
-            group: [],
+            group: ['cutoff'],
             kind: 'slider',
             label: 'Cutoff',
             value: 99,
@@ -84,7 +84,7 @@ describe('computeSemanticControlCommit', () => {
 
         const invalid = computeSemanticControlCommit(initial, {
             bufferPath: 'main.sl',
-            group: [],
+            group: ['cutoff'],
             kind: 'slider',
             label: 'Cutoff',
             value: Number.NaN,
@@ -513,7 +513,7 @@ describe('computeSemanticControlCommit', () => {
         // Host commits a slider change via surgical edits while peer's edit is in flight.
         const commit = computeSemanticControlCommit(initial, {
             bufferPath: 'main.sl',
-            group: [],
+            group: ['cutoff'],
             kind: 'slider',
             label: 'Cutoff',
             value: 3.5,

@@ -240,6 +240,8 @@ export interface DslExecuteRequest {
     uri?: string;
     /** The editor model's version. */
     version?: number;
+    /** When set, restricts `.sl2` sub-program commits to the given slot IDs (e.g. claimed tracks). */
+    targetSlotIds?: string[];
 }
 
 /** Scope entry produced by the DSL with editor metadata attached. */

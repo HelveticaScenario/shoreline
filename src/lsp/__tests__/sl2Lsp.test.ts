@@ -258,16 +258,32 @@ describe('.sl2 in shoreline-lsp', () => {
         }
     });
 
-    it('still type-checks .sl patches with $cycle, .cycle, explicit id, and top-level const', async () => {
+    it('checks .sl patches under .sl2 rules and offers a legacy migration quick fix', async () => {
         const uri = 'file:///workspace/legacy.sl.mts';
-        const text = [
-            'const p = $`c4 e4`',
-            'lead: $saw($cycle(p, { id: "ok" }))',
-            'bass: $saw(p.cycle())',
-        ].join('\n');
+        const text = ['let root = "c3"', 'lead: $saw(root)'].join('\n');
         client.open(uri, text);
         const diags = await client.diagnostics(uri);
-        expect(diags).toEqual([]);
+        expect(diags.some((d) => d.code === 'SL1004')).toBe(true);
+        const actions = await client.request<CodeAction[]>(
+            'textDocument/codeAction',
+            {
+                context: {
+                    diagnostics: diags,
+                    triggerKind: CodeActionTriggerKind.Invoked,
+                },
+                range: diags[0].range,
+                textDocument: { uri },
+            },
+        );
+        const migration = actions.find(
+            (a) => a.title === 'Migrate legacy patch to .sl2',
+        );
+        expect(migration).toBeDefined();
+        const docChange = migration?.edit?.documentChanges?.[0] as
+            | { edits?: { newText: string }[] }
+            | undefined;
+        const edited = docChange?.edits?.[0]?.newText ?? '';
+        expect(edited).toContain('const root = "c3"');
     });
 
     it('provides control quick fixes in both .sl and .sl2 within the same LSP session', async () => {
