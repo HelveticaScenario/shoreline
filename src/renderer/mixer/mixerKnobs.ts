@@ -35,7 +35,7 @@ function knobEdit(
     const text = option === null ? null : formatControlValue(option);
     if (id === 'pan') {
         return {
-            makeEdit: (source, anchor, name, style) =>
+            makeEdit: (source, anchor, name, style, dialect) =>
                 computeTrackOptionEdit(
                     source,
                     anchor,
@@ -44,23 +44,31 @@ function knobEdit(
                     option,
                     fromTrack,
                     style,
+                    dialect,
                 ),
+            semanticAction: { fromTrack, type: 'pan', value: option },
             text,
         };
     }
     const buses = new Set(outputs.filter((o) => o.isBus).map((o) => o.key));
+    const bus = busOfKnob(id);
     return {
-        makeEdit: (source, anchor, name, style) =>
+        makeEdit: (source, anchor, name, style, dialect) =>
             computeTrackSendEdit(
                 source,
                 anchor,
                 name,
-                busOfKnob(id),
+                bus,
                 option,
                 fromTrack,
                 buses,
                 style,
+                dialect,
             ),
+        semanticAction:
+            option === null
+                ? { fromTrack, target: bus, type: 'removeSend' }
+                : { fromTrack, target: bus, type: 'send', value },
         text,
     };
 }
@@ -118,7 +126,7 @@ export class MixerKnobs {
     change(key: string, id: KnobId, value: number, codeOnly: boolean): void {
         const edit = this.set(key, id, value, codeOnly, false);
         if (edit) {
-            this.parts.edits.drag(key, id, edit);
+            this.parts.edits.drag(key, id, edit, !codeOnly);
         }
     }
 
@@ -127,7 +135,7 @@ export class MixerKnobs {
     commit(key: string, id: KnobId, value: number, codeOnly: boolean): void {
         const edit = this.set(key, id, value, codeOnly, true);
         if (edit) {
-            this.parts.edits.release(key, id, edit);
+            this.parts.edits.release(key, id, edit, !codeOnly);
         }
     }
 

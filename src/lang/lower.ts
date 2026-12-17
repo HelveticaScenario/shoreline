@@ -1,9 +1,12 @@
 import { SpanMapFeature, type SpanMapSegment } from 'typescript-7/ast';
 import {
+    isBlockExpression,
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
     outerRange,
+    type BlockExpression,
+    type ExpressionStatement,
     type InlineBindingExpression,
     type ShorelineNode,
     type SourceSpan,
@@ -15,12 +18,20 @@ import type { AnalyzedBinding, HoistTarget } from './hoistAnalysis';
 import type { BrokenStatement, ParseResult } from './parser';
 import { buildScopes, type ScopeIndex } from './scope';
 import {
+    sl2ConstBinding,
+    sl2GlobalCall,
+    type Sl2ConstBinding,
+    type Sl2GlobalCall,
+} from './sl2TopLevel';
+import {
     LET_DECL_FEATURES,
     PatchSpanMap,
     SL_BIND_FN,
     SL_EXPECTED_TYPE,
+    SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VOID_FN,
     SpanEmitter,
     trackValueName,
 } from './spanEmitter';
@@ -35,8 +46,10 @@ import {
 export {
     SHORELINE_PRELUDE_DTS,
     SL_BIND_FN,
+    SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VOID_FN,
     projectOriginalPosition,
 } from './spanEmitter';
 import { resultsOf } from './nodeQueries';
@@ -106,6 +119,7 @@ export function takesExpectedType(binding: InlineBindingExpression): boolean {
 const SATISFIES_OPERANDS: ReadonlySet<string> = new Set([
     'ArrayExpression',
     'AwaitExpression',
+    'BlockExpression',
     'CallExpression',
     'ChainExpression',
     'ClassExpression',
@@ -138,8 +152,11 @@ class PatchLowerer {
     readonly trackCallSpans: TrackCallSpan[] = [];
     readonly trackDeclarations: SourceSpan[] = [];
     private readonly source: string;
+    private readonly sl2: boolean;
     private readonly scopes: ScopeIndex;
     private readonly trackIndexes: ReadonlyMap<TrackStatement, number>;
+    private readonly topLevelConst: ReadonlyMap<ShorelineNode, Sl2ConstBinding>;
+    private readonly topLevelCalls: ReadonlyMap<ShorelineNode, Sl2GlobalCall>;
     private readonly bindings: ReadonlyMap<ShorelineNode, AnalyzedBinding>;
     private readonly hoists: ReadonlyMap<ShorelineNode, AnalyzedBinding[]>;
     private readonly brokenNames: BrokenNames;
@@ -157,12 +174,30 @@ class PatchLowerer {
         private readonly expectedTypes: ExpectedTypes,
     ) {
         this.source = parsed.source;
+        this.sl2 = parsed.dialect === 'sl2';
         this.scopes = buildScopes(parsed.program);
         this.emitter = new SpanEmitter(parsed.source);
-        this.brokenNames = new BrokenNames(this.emitter, this.scopes);
+        this.brokenNames = new BrokenNames(this.emitter, this.scopes, this.sl2);
         this.trackIndexes = new Map(
             validation.validTracks.map((track, index) => [track, index]),
         );
+        const topLevelConst = new Map<ShorelineNode, Sl2ConstBinding>();
+        const topLevelCalls = new Map<ShorelineNode, Sl2GlobalCall>();
+        if (this.sl2) {
+            for (const stmt of parsed.program.body) {
+                const binding = sl2ConstBinding(stmt);
+                if (binding) {
+                    topLevelConst.set(stmt, binding);
+                    continue;
+                }
+                const call = sl2GlobalCall(stmt, this.scopes);
+                if (call) {
+                    topLevelCalls.set(stmt, call);
+                }
+            }
+        }
+        this.topLevelConst = topLevelConst;
+        this.topLevelCalls = topLevelCalls;
         const { bindings } = validation;
         this.bindings = new Map(bindings.map((b) => [b.node, b]));
         this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
@@ -182,7 +217,7 @@ class PatchLowerer {
                         !broken.some((b) => b.start <= start && start < b.end),
                 )
                 .map((node) => ({
-                    emit: () => this.emitRange(node, node),
+                    emit: () => this.emitTopLevel(node),
                     end: node.end,
                     start: node.start,
                 })),
@@ -198,6 +233,21 @@ class PatchLowerer {
         if (this.mode === 'check') {
             this.emitCheckerText();
         }
+    }
+
+    private emitTopLevel(node: ShorelineNode): void {
+        const constBinding =
+            this.mode === 'runtime' ? this.topLevelConst.get(node) : undefined;
+        if (constBinding) {
+            this.emitSl2Const(constBinding);
+            return;
+        }
+        const globalCall = this.topLevelCalls.get(node);
+        if (globalCall) {
+            this.emitSl2GlobalCall(globalCall);
+            return;
+        }
+        this.emitRange(node, node);
     }
 
     /**
@@ -227,6 +277,7 @@ class PatchLowerer {
             if (
                 (node !== hoisted && this.hoists.has(node)) ||
                 isTrackStatement(node) ||
+                isBlockExpression(node) ||
                 isInlineBindingExpression(node) ||
                 isInvalidPatternQuote(node)
             ) {
@@ -309,11 +360,7 @@ class PatchLowerer {
         }
     }
 
-    private emitHoist(bindings: readonly AnalyzedBinding[]): void {
-        const { hoist: target } = bindings[0];
-        const [before, after] = HOIST_WRAPPERS[target.kind];
-        this.emitter.writeSynthetic(before);
-        this.emitExpectedTypes(bindings);
+    private emitHoistDecls(bindings: readonly AnalyzedBinding[]): void {
         for (const binding of bindings) {
             const { nameEnd, nameStart, typeSpan } = binding;
             this.emitter.writeSynthetic('let ');
@@ -329,6 +376,14 @@ class PatchLowerer {
             }
             this.emitter.writeSynthetic('; ');
         }
+    }
+
+    private emitHoist(bindings: readonly AnalyzedBinding[]): void {
+        const { hoist: target } = bindings[0];
+        const [before, after] = HOIST_WRAPPERS[target.kind];
+        this.emitter.writeSynthetic(before);
+        this.emitExpectedTypes(bindings);
+        this.emitHoistDecls(bindings);
         if (target.kind === 'arrow' || target.kind === 'branch') {
             this.emitter.writeSynthetic('return ');
         }
@@ -339,6 +394,8 @@ class PatchLowerer {
     private emitNode(node: ShorelineNode): void {
         if (isTrackStatement(node)) {
             this.emitTrack(node);
+        } else if (isBlockExpression(node)) {
+            this.emitBlockExpression(node);
         } else if (isInlineBindingExpression(node)) {
             this.emitBinding(node);
         } else if (isInvalidPatternQuote(node)) {
@@ -349,6 +406,118 @@ class PatchLowerer {
                 PATTERN_QUOTE_ATOM_FEATURES,
             );
         }
+    }
+
+    private emitSl2Const({ declaration, init, name }: Sl2ConstBinding): void {
+        const { emitter } = this;
+        const initRange = outerRange(init);
+        const semicolon =
+            declaration.end > initRange.end &&
+            this.source[declaration.end - 1] === ';';
+        emitter.writeVerbatim(declaration.start, initRange.start);
+        emitter.writeSynthetic(
+            `${SL_IN_FN}(${JSON.stringify(name)}, () => (`,
+        );
+        this.emitRange(init, initRange);
+        emitter.writeSynthetic(semicolon ? '))' : '));');
+        emitter.writeVerbatim(initRange.end, declaration.end);
+    }
+
+    private emitSl2GlobalCall({
+        call,
+        calleeName,
+        statement,
+    }: Sl2GlobalCall): void {
+        const { emitter } = this;
+        const callRange = outerRange(call);
+        const semicolon =
+            statement.end > callRange.end &&
+            this.source[statement.end - 1] === ';';
+        emitter.writeVerbatim(statement.start, callRange.start);
+        if (this.mode === 'check') {
+            emitter.writeSynthetic(`${SL_VOID_FN}(`);
+            this.emitRange(call, callRange);
+            emitter.writeSynthetic(semicolon ? ')' : ');');
+        } else {
+            emitter.writeSynthetic(
+                `${SL_VOID_FN}(${JSON.stringify(calleeName)}, ${call.start}, () => (`,
+            );
+            this.emitRange(call, callRange);
+            emitter.writeSynthetic(semicolon ? '))' : '));');
+        }
+        emitter.writeVerbatim(callRange.end, statement.end);
+    }
+
+    private emitBlockExpression(block: BlockExpression): void {
+        const { emitter } = this;
+        const { body } = block;
+        emitter.writeSynthetic('((() => ');
+        emitter.writeVerbatim(block.start, block.start + 1);
+        let cursor = block.start + 1;
+        const lastIndex = body.length - 1;
+        for (let i = 0; i < body.length; i++) {
+            const stmt = body[i];
+            emitter.writeVerbatim(cursor, stmt.start);
+            if (i === lastIndex && stmt.type === 'ExpressionStatement') {
+                this.emitBlockReturn(stmt);
+            } else if (
+                stmt.type === 'ExpressionStatement' &&
+                this.source[stmt.start] === '{'
+            ) {
+                this.emitBlockBraceStatement(stmt, i > 0);
+            } else {
+                this.emitRange(stmt, stmt);
+            }
+            cursor = stmt.end;
+        }
+        emitter.writeVerbatim(cursor, block.end);
+        emitter.writeSynthetic(')())');
+    }
+
+    /**
+     * Emits a non-final `ExpressionStatement` inside a `BlockExpression` that
+     * begins with `{`. A leading `BlockExpression` lowers to `(() => ...)()`
+     * (needing `;` after a previous statement for ASI); an `ObjectExpression`
+     * (like `{ a: 1, b: 2 }` or `{ a: 1 }.a`) must be parenthesized so JS/TS
+     * does not parse `{` as a `BlockStatement`.
+     */
+    private emitBlockBraceStatement(
+        stmt: ExpressionStatement,
+        needsLeadingSemi: boolean,
+    ): void {
+        const { emitter } = this;
+        if (startsWithBlockExpression(stmt.expression)) {
+            if (needsLeadingSemi) {
+                emitter.writeSynthetic(';');
+            }
+            this.emitRange(stmt, stmt);
+            return;
+        }
+        const hoisted = this.hoists.get(stmt);
+        if (hoisted) {
+            this.emitExpectedTypes(hoisted);
+            this.emitHoistDecls(hoisted);
+        }
+        const exprRange = outerRange(stmt.expression);
+        emitter.writeVerbatim(stmt.start, exprRange.start);
+        emitter.writeSynthetic(needsLeadingSemi ? ';(' : '(');
+        this.emitRange(stmt.expression, exprRange);
+        emitter.writeSynthetic(')');
+        emitter.writeVerbatim(exprRange.end, stmt.end);
+    }
+
+    private emitBlockReturn(stmt: ExpressionStatement): void {
+        const { emitter } = this;
+        const hoisted = this.hoists.get(stmt);
+        if (hoisted) {
+            this.emitExpectedTypes(hoisted);
+            this.emitHoistDecls(hoisted);
+        }
+        const exprRange = outerRange(stmt.expression);
+        emitter.writeVerbatim(stmt.start, exprRange.start);
+        emitter.writeSynthetic('return ');
+        this.emitRange(stmt.expression, exprRange);
+        emitter.writeVerbatim(exprRange.end, stmt.end);
     }
 
     private emitBinding(node: InlineBindingExpression): void {
@@ -387,10 +556,21 @@ class PatchLowerer {
         const body = outerRange(track.body);
         const semicolon =
             track.end > body.end && this.source[track.end - 1] === ';';
+        const wrapBinding =
+            index !== undefined && this.sl2 && this.mode === 'runtime';
         const writeValue = () => {
+            if (wrapBinding) {
+                emitter.writeSynthetic(
+                    ` ${SL_IN_FN}(${JSON.stringify(track.label.parsed.name)}, () => (`,
+                );
+            }
             emitter.writeVerbatim(track.colonEnd, body.start);
             this.emitRange(track.body, body);
-            emitter.writeSynthetic(semicolon ? ')' : ');');
+            if (wrapBinding) {
+                emitter.writeSynthetic(semicolon ? ')))' : ')));');
+            } else {
+                emitter.writeSynthetic(semicolon ? ')' : ');');
+            }
             emitter.writeVerbatim(body.end, track.end);
         };
         if (index === undefined) {
@@ -466,6 +646,43 @@ class PatchLowerer {
             );
         });
     }
+}
+
+/** Whether `expr`'s leftmost token is a `BlockExpression` (which lowers to `(() => ...)()`). */
+function startsWithBlockExpression(expr: ShorelineNode): boolean {
+    let cur: ShorelineNode | undefined = expr;
+    while (cur) {
+        if (isBlockExpression(cur)) {
+            return true;
+        }
+        if (cur.type === 'MemberExpression') {
+            cur = cur.object;
+        } else if (cur.type === 'CallExpression') {
+            cur = cur.callee;
+        } else if (cur.type === 'ChainExpression') {
+            cur = cur.expression;
+        } else if (cur.type === 'TaggedTemplateExpression') {
+            cur = cur.tag;
+        } else if (
+            cur.type === 'BinaryExpression' ||
+            cur.type === 'LogicalExpression'
+        ) {
+            cur = cur.left;
+        } else if (cur.type === 'ConditionalExpression') {
+            cur = cur.test;
+        } else if (
+            cur.type === 'TSAsExpression' ||
+            cur.type === 'TSSatisfiesExpression' ||
+            cur.type === 'TSNonNullExpression'
+        ) {
+            cur = cur.expression;
+        } else if (cur.type === 'SequenceExpression') {
+            cur = cur.expressions[0];
+        } else {
+            return false;
+        }
+    }
+    return false;
 }
 
 /**

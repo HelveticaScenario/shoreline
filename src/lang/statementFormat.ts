@@ -59,7 +59,11 @@ function hasMultilineTemplate(node: ShorelineNode, text: string): boolean {
     return found;
 }
 
-function unitOf(node: ShorelineNode, text: string): FormatUnit | null {
+function unitOf(
+    node: ShorelineNode,
+    text: string,
+    dialect: ParseResult['dialect'],
+): FormatUnit | null {
     const { end, start } = node;
     const indent = lineHead(text, start);
     if (
@@ -71,7 +75,7 @@ function unitOf(node: ShorelineNode, text: string): FormatUnit | null {
         return null;
     }
     const code = dedentLines(text.slice(start, end), indent);
-    return parseShoreline(code, { cache: false }).recovered
+    return parseShoreline(code, { cache: false, dialect }).recovered
         ? null
         : { code, end, indent, start };
 }
@@ -82,13 +86,13 @@ function unitOf(node: ShorelineNode, text: string): FormatUnit | null {
  * is around it. In source order and without overlaps.
  */
 export function formatUnits(
-    { program, source }: ParseResult,
+    { dialect, program, source }: ParseResult,
     spans: readonly SourceSpan[],
 ): FormatUnit[] {
     const units = new Map<number, FormatUnit>();
     const add = (candidates: readonly ShorelineNode[]): void => {
         for (const statement of candidates) {
-            const unit = unitOf(statement, source);
+            const unit = unitOf(statement, source, dialect);
             if (unit) {
                 const other = units.get(unit.start);
                 if (!other || other.end < unit.end) {

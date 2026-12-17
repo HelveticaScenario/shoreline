@@ -29,6 +29,7 @@ const MAX_PATTERN_LAPS = 256;
 
 /** A `.pianoroll()` call, resolved once the script has run. */
 export interface PianorollRequest {
+    binding?: string | null;
     items: ModuleOutput[];
     gate: unknown;
     settings: PianorollSettings;
@@ -135,7 +136,7 @@ export function resolvePianorolls(
     record: (pitch: ModuleOutput[], options: RecordOptions) => string,
 ): PianorollDef[] {
     return requests.map(
-        ({ items, gate: explicitGate, settings, sourceLocation }) => {
+        ({ binding, items, gate: explicitGate, settings, sourceLocation }) => {
             const pitch = items.map((o) => builder.resolvedOutput(o));
             // Built after the script has run, so an error names the call's line.
             const recorder = (
@@ -143,7 +144,9 @@ export function resolvePianorolls(
                 options: RecordOptions,
             ) => {
                 try {
-                    return record(voices, options);
+                    return builder.withBinding(binding ?? null, () =>
+                        record(voices, options),
+                    );
                 } catch (error) {
                     throw new Error(
                         `.pianoroll: ${(error as Error).message}${lineSuffix(sourceLocation)}`,

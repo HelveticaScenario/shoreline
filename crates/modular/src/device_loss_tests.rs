@@ -200,7 +200,7 @@ fn updates_sent_during_a_long_disconnect_play_once_the_device_returns() {
     let stamp = synth.begin_patch_update();
     assert!(
         synth
-            .update_patch(signal_patch(0.0), None, None, stamp)
+            .update_patch(signal_patch(0.0), None, None, stamp, None)
             .errors
             .is_empty()
     );
@@ -226,7 +226,7 @@ fn updates_sent_during_a_long_disconnect_play_once_the_device_returns() {
             .expect("a module update during the disconnect fails");
     }
     let stamp = synth.begin_patch_update();
-    let update = synth.update_patch(signal_patch(1.0), None, None, stamp);
+    let update = synth.update_patch(signal_patch(1.0), None, None, stamp, None);
     assert!(
         update.errors.is_empty(),
         "a patch update during the disconnect fails"

@@ -48,12 +48,21 @@ function structural(
     eqWriter.structural(
         ctx,
         panel,
-        (source, anchor, layout) =>
-            computeEqLaneEdit(source, anchor, listCount, op, layout),
+        (source, anchor, layout, dialect) =>
+            computeEqLaneEdit(source, anchor, listCount, op, layout, dialect),
         () => {
             apply();
             panel.live = null;
         },
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            kind: 'eq',
+            laneOp: { listCount, op },
+            ops: [],
+            target: { count: 0, list: null, listCount },
+        }),
     );
 }
 

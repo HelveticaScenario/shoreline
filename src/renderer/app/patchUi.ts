@@ -49,6 +49,8 @@ export interface RunningPatchUi {
 /** Everything one patch run puts on screen, built when the patch is
  *  submitted and shown once the audio thread applies it. */
 export interface PatchUi extends RunningPatchUi {
+    /** Path identity (`getBufferId`) of the buffer this patch ran from. */
+    bufferId: string;
     vuOutputs: VuMeterDef[];
     /** One anchor per meter on its label's first character, index-aligned
      *  with `vuOutputs`; the main meter has none. */
@@ -226,6 +228,7 @@ export function buildPatchUi(
     const buttonDefs = result.buttons ?? [];
     return {
         ...buildScopes(result, editorInstance, file),
+        bufferId: file,
         buttonDefs,
         controlAnchors: model
             ? createControlAnchors(model, [

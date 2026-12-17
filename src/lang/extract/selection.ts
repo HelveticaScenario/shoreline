@@ -25,6 +25,7 @@ const EXTRACTABLE_TYPES = new Set([
     'AssignmentExpression',
     'AwaitExpression',
     'BinaryExpression',
+    'BlockExpression',
     'CallExpression',
     'ChainExpression',
     'ClassExpression',

@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use crate::audio::{CommandProducer, ScopeStash, ScopeState, VuMeterState};
 use crate::link::LinkResources;
+use crate::session_clock::SessionClockConfig;
 
 /// When a queued patch update should be applied.
 #[napi(string_enum)]
@@ -95,11 +96,12 @@ pub(crate) struct PatchUpdate {
     /// applied. `None` when the patch has no ROOT_CLOCK.
     pub transport_meta: Option<TransportMeta>,
 
-    /// When true, restart ROOT_CLOCK's transport (phase, beat, bar count) to zero
-    /// as this update is applied. Set by the main thread when the update switches
-    /// playback to a different buffer (song); a same-buffer live-coding update
-    /// leaves it false so the clock keeps running uninterrupted.
+    /// Restart ROOT_CLOCK's transport when this update applies.
     pub reset_clock: bool,
+
+    /// When set under an active session clock, hold this update until the
+    /// session timeline reaches `at_bar` (bars).
+    pub at_bar: Option<f64>,
 
     /// Pre-allocated TLS profiler records map, one entry per constructed module
     /// id. Consumed by `profiling::swap_records` on the audio thread; the
@@ -170,8 +172,9 @@ pub(crate) enum GraphCommand {
         update_id: u64,
     },
 
-    /// Transport control: start playback
-    Start,
+    /// Transport control: start playback. When `at_bar` is `Some(bar)` and the
+    /// multiplayer session clock is active, arms playback to release at `bar`.
+    Start { at_bar: Option<f64> },
 
     /// Transport control: stop playback
     Stop,
@@ -194,6 +197,9 @@ pub(crate) enum GraphCommand {
     /// the resources it holds. Old resources removed by this command are
     /// pushed to the garbage queue so the main thread can drop them safely.
     SetLink(Option<Box<LinkResources>>),
+
+    /// Install or clear the networked multiplayer session clock.
+    SetSessionClock(Option<SessionClockConfig>),
 }
 
 /// Error types that can be reported from the audio thread back to the main thread.

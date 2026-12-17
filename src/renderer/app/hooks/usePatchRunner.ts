@@ -5,6 +5,14 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
+import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
+import {
+    clearLocalControlsDiverged,
+    fromSessionBufferPath,
+    isInMultiplayerSession,
+    toSessionBufferPath,
+} from '../../session/sessionBridge';
+import { unformatPath } from '../../components/monaco/monacoHelpers';
 import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
@@ -33,6 +41,24 @@ interface RunningBuffer {
 }
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
+const UNTITLED_SOURCE_ID_RE = /^untitled-\d+$/;
+
+function modelMatchesBuffer(
+    model: editor.ITextModel | null | undefined,
+    bufferId: string,
+): boolean {
+    if (!model) {
+        return false;
+    }
+    const raw = model.uri.fsPath ?? model.uri.path;
+    const unformatted = unformatPath(raw).replace(/\\/g, '/');
+    const target = bufferId.replace(/\\/g, '/');
+    return (
+        unformatted === target ||
+        unformatted === `/${target}` ||
+        `/${unformatted}` === target
+    );
+}
 
 /** `controls`, with `value` on the one module `moduleId` runs. */
 function withValue<C extends { moduleId: string; value: V }, V>(
@@ -88,6 +114,7 @@ export function usePatchRunner({
 }) {
     const [isClockRunning, setIsClockRunning] = useState(true);
     const [running, setRunning] = useState(NOT_RUNNING);
+    const [shownBufferId, setShownBufferId] = useState<string | null>(null);
     const [patchUi, setPatchUi] = useState(NO_PATCH_UI);
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
@@ -107,19 +134,42 @@ export function usePatchRunner({
     const runningRef = useRef(running);
     useEffect(() => {
         runningRef.current = running;
-    }, [running]);
+        if (running.bufferId !== null) {
+            mixer.edits.setBufferPath(running.bufferId);
+        }
+    }, [mixer, running]);
 
     // Saving an untitled buffer or renaming a file changes the running
     // buffer's path identity, which follows it here. An untitled buffer's
     // path identity is its id, which a new untitled buffer reuses, so once
     // the running one closes no buffer holds the running patch; a closed
-    // file keeps its path, and shows as running when it is opened again.
+    // file keeps its path, and reconciles to its buffer id once opened.
     if (running.sourceId !== null) {
         const buffer = buffers.find((b) => b.id === running.sourceId);
         if (buffer && getBufferId(buffer) !== running.bufferId) {
             setRunning({ ...running, bufferId: getBufferId(buffer) });
-        } else if (!buffer && running.bufferId === running.sourceId) {
+        } else if (!buffer && UNTITLED_SOURCE_ID_RE.test(running.sourceId)) {
             setRunning(NOT_RUNNING);
+        } else if (!buffer && running.bufferId !== null) {
+            const opened = buffers.find(
+                (b) => getBufferId(b) === running.bufferId,
+            );
+            if (opened && opened.id !== running.sourceId) {
+                const prevSourceId = running.sourceId;
+                setRunning({ bufferId: running.bufferId, sourceId: opened.id });
+                setPatchUi((prev) =>
+                    prev.sourceId === prevSourceId
+                        ? { ...prev, sourceId: opened.id }
+                        : prev,
+                );
+            }
+        }
+    }
+
+    if (patchUi.sourceId !== null) {
+        const shownBuf = buffers.find((b) => b.id === patchUi.sourceId);
+        if (shownBuf && getBufferId(shownBuf) !== shownBufferId) {
+            setShownBufferId(getBufferId(shownBuf));
         }
     }
 
@@ -129,9 +179,16 @@ export function usePatchRunner({
         const gen = ++syncGenRef.current;
         eqController.commit(ui.eqPanels);
         keyframesController.commit(ui.keyframesPanels);
-        mixer.commit(ui.vuOutputs, ui.vuAnchors, ui.sourceId, clickMark);
+        mixer.commit(
+            ui.vuOutputs,
+            ui.vuAnchors,
+            ui.sourceId,
+            clickMark,
+            ui.bufferId,
+        );
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
+        setShownBufferId(ui.bufferId);
         setPatchUi(ui);
         if (ui.interpolationResolutions) {
             setInterpolationResolutions(ui.interpolationResolutions);
@@ -158,29 +215,44 @@ export function usePatchRunner({
             .catch(() => {});
     };
 
-    const run = async (trigger?: QueuedTrigger) => {
-        if (!activeBufferId) {
-            return;
-        }
+    const executeLocal = async (params: {
+        bufferId: string;
+        sourceId: string | null;
+        code: string;
+        trigger?: QueuedTrigger;
+        atBar?: number;
+        fromSession?: boolean;
+    }) => {
+        const { atBar, bufferId, code, fromSession, sourceId, trigger } =
+            params;
         // Flush any deferred mixer or panel code writes so the compiled source
         // includes edits that already reached the engine before this stamp.
-        eqController.flushCode();
-        keyframesController.flushCode();
+        // Incoming synced session runs discard interrupted local panel drags
+        // instead of broadcasting stale old-patch drag state onto the new run.
+        if (fromSession) {
+            eqController.discardPending();
+            keyframesController.discardPending();
+        } else {
+            eqController.flushCode();
+            keyframesController.flushCode();
+        }
         mixer.edits.flush();
-        const code = getCode();
         // A mute or solo click from here on is missing from the source this
         // run compiles, though the engine applies it on top of the patch.
         const clickMark = mixer.store.trackClickMark;
-        const sourceId = activeSourceId ?? null;
-        const model = getActiveEditor()?.getModel();
+        const activeModel = getActiveEditor()?.getModel();
+        const model = modelMatchesBuffer(activeModel, bufferId)
+            ? activeModel
+            : null;
         if (model) {
             reportClosing(model);
         }
         const result = await electronAPI.executeDSL({
+            atBar,
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
-            uri: model?.uri.toString(),
+            uri: model?.uri.toString() ?? bufferId ?? undefined,
             version: model?.getVersionId(),
         });
         if (result.cancelled) {
@@ -200,18 +272,24 @@ export function usePatchRunner({
         const previousRunning =
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
-        setRunning({ bufferId: activeBufferId, sourceId });
+        setRunning({ bufferId, sourceId });
         errors.clear();
 
         // Read at call time, so a run started as the editor mounts still
-        // decorates it.
+        // decorates it, while never attaching decorations to a different tab.
         const editorNow = getActiveEditor();
+        const matchingEditor = modelMatchesBuffer(
+            editorNow?.getModel(),
+            bufferId,
+        )
+            ? editorNow
+            : null;
         const ui = buildPatchUi(
             result,
-            editorNow,
+            matchingEditor,
             eqController,
             keyframesController,
-            activeBufferId,
+            bufferId,
             sourceId,
         );
         // A queued update that was never applied gives way to this one.
@@ -233,10 +311,63 @@ export function usePatchRunner({
         }
     };
 
-    const submit = (trigger?: QueuedTrigger) =>
-        run(trigger).catch((err) => {
+    const run = async (trigger?: QueuedTrigger, targetBufferId?: string) => {
+        const effectiveBufferId = targetBufferId ?? activeBufferId;
+        if (!effectiveBufferId) {
+            return;
+        }
+        if (isInMultiplayerSession()) {
+            const relPath = toSessionBufferPath(effectiveBufferId);
+            if (relPath) {
+                await electronAPI.session.playbackRun(
+                    relPath,
+                    trigger ?? 'Immediate',
+                );
+                return;
+            }
+        }
+        const matching =
+            effectiveBufferId === activeBufferId
+                ? null
+                : buffers.find((b) => getBufferId(b) === effectiveBufferId);
+        await executeLocal({
+            bufferId: effectiveBufferId,
+            code: matching ? matching.content : getCode(),
+            sourceId:
+                effectiveBufferId === activeBufferId
+                    ? (activeSourceId ?? null)
+                    : (matching?.id ?? null),
+            trigger,
+        });
+    };
+
+    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) =>
+        run(trigger, targetBufferId).catch((err) => {
             errors.fail(getErrorMessage(err, 'Unknown error'));
         });
+
+    /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
+    const applySessionPlayback = (command: SessionPlaybackCommand) => {
+        clearLocalControlsDiverged();
+        if (command.kind === 'stop') {
+            void stopLocal();
+            return;
+        }
+        const absPath =
+            fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
+        const matching = buffers.find((b) => getBufferId(b) === absPath);
+        const sourceId = matching?.id ?? absPath;
+        void executeLocal({
+            atBar: command.atBar,
+            bufferId: absPath,
+            code: command.source,
+            fromSession: true,
+            sourceId,
+            trigger: command.trigger,
+        }).catch((err) => {
+            errors.fail(getErrorMessage(err, 'Unknown error'));
+        });
+    };
 
     /** Show or drop the queued update's UI once `transport` reports the
      *  audio thread applied or cancelled it. */
@@ -255,12 +386,25 @@ export function usePatchRunner({
         }
     };
 
-    const stop = async () => {
+    const stopLocal = async () => {
         syncGenRef.current++;
+        if (pendingRef.current) {
+            disposePatchUi(pendingRef.current.ui);
+            pendingRef.current = null;
+        }
         await electronAPI.synthesizer.stop();
         setIsClockRunning(false);
         setRunning(NOT_RUNNING);
+        setShownBufferId(null);
         setPatchUi((prev) => ({ ...prev, sourceId: null }));
+    };
+
+    const stop = async () => {
+        if (isInMultiplayerSession()) {
+            await electronAPI.session.playbackStop();
+            return;
+        }
+        await stopLocal();
     };
 
     /** Show `value` on the running slider of module `moduleId`. */
@@ -277,6 +421,7 @@ export function usePatchRunner({
         }));
 
     return {
+        applySessionPlayback,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
         patchUi,
@@ -284,7 +429,9 @@ export function usePatchRunner({
         setButtonValue,
         setSliderValue,
         settleQueuedUpdate,
+        shownBufferId,
         stop,
+        stopLocal,
         submit,
     };
 }

@@ -84,13 +84,22 @@ export function constantEdits(
 ): SourceEdit[] {
     const { source } = parsed;
     const statement = path.at(-1)!.node;
-    const isWhole = statement.type === 'ExpressionStatement';
+    const statementOwner = path.at(-2)?.node;
+    const isBlockResult =
+        statementOwner?.type === 'BlockExpression' &&
+        statementOwner.body.at(-1) === statement;
+    const isWhole = statement.type === 'ExpressionStatement' && !isBlockResult;
     const use = replacement(source, value, name);
     // What is written after a whole statement's value stays after it.
     const rest = isWhole
         ? source.slice(outerRange(value).end, statement.end)
         : '';
-    const whole = rest === '' ? declaration : declaration.slice(0, -1) + rest;
+    const whole =
+        rest === ''
+            ? declaration
+            : (declaration.endsWith(';')
+                  ? declaration.slice(0, -1)
+                  : declaration) + rest;
     if (isWhole && place.kind === 'statement') {
         const { end, start } = statement;
         return [{ end, start, text: whole }];
@@ -122,6 +131,8 @@ interface FunctionParts {
     returnType: string;
     /** What stands where its code was. */
     call: string;
+    /** Emit a `.sl2` top-level `const name = (...) => ...` instead of `function`. */
+    constArrow?: boolean;
 }
 
 function functionAt(
@@ -148,6 +159,18 @@ export function functionEdits(
     parts: FunctionParts,
 ): SourceEdit[] {
     const at = insertionOffset(parsed, statement);
+    if (parts.constArrow) {
+        const { name, params, returnType, typeParameters } = parts;
+        return [
+            declarationAt(
+                parsed.source,
+                at,
+                () =>
+                    `const ${name} = ${typeParameters}(${params})${returnType} => (${text});`,
+            ),
+            replacement(parsed.source, value, parts.call),
+        ];
+    }
     return [
         functionAt(parsed.source, at, parts, [`return ${text};`]),
         replacement(parsed.source, value, parts.call),

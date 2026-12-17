@@ -52,6 +52,7 @@ export const tokens = {
             secondary: palette.gray400,
             muted: palette.gray500,
             bright: palette.white,
+            inverse: palette.gray950,
         },
         accent: {
             primary: palette.teal400,

@@ -6,6 +6,7 @@ import {
 } from '@shoreline/lang';
 
 import { KEYFRAMES_MODULE_TYPE } from '../../shared/dsl/keyframesPanelTypes';
+import type { SerializedKeyframesOp } from '../../shared/sessionTypes';
 import type { LiteralWrite } from '../app/editGesture';
 import { PanelWriter } from '../inlinePanel/codeWriter';
 import { isStraight } from './keyframesCurve';
@@ -72,13 +73,14 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
                 keyframesWriter.applyEdit(
                     ctx,
                     panel,
-                    (source, anchor, layout) =>
+                    (source, anchor, layout, dialect) =>
                         computeKeyframesSourceEdit(
                             source,
                             anchor,
                             keyframes.length,
                             { index, kind: 'curve', numbers: null },
                             layout,
+                            dialect,
                         ),
                     true,
                 );
@@ -88,28 +90,67 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
     },
     insert:
         (panel, { op }) =>
-        (source, anchor, layout) =>
+        (source, anchor, layout, dialect) =>
             computeKeyframesSourceEdit(
                 source,
                 anchor,
                 panel.params.keyframes.length,
                 op,
                 layout,
+                dialect,
             ),
-    locate: (panel, writes, source, anchor) =>
+    locate: (panel, writes, source, anchor, dialect) =>
         keyframeLiteralSpans(
             source,
             anchor,
             panel.params.keyframes.length,
             writes,
+            dialect,
         ),
     moduleType: KEYFRAMES_MODULE_TYPE,
     pendingWrites: (panel) =>
-        [...panel.pendingCode].flatMap(([index, code]) => {
-            if (code.curve) {
-                panel.curved.add(index);
+        [...panel.pendingCode].flatMap(([index, code]) =>
+            keyframeWrites(index, code),
+        ),
+    toSessionCommit(panel, writes, anchor) {
+        panel.curved.clear();
+        if (writes.length === 0) {
+            return null;
+        }
+        const ops: SerializedKeyframesOp[] = [];
+        const seenCurveIndices = new Set<number>();
+        for (const w of writes) {
+            if (w.op.kind === 'curve') {
+                if (seenCurveIndices.has(w.op.index)) {
+                    continue;
+                }
+                seenCurveIndices.add(w.op.index);
+                ops.push({ kind: 'structural', op: w.op });
+            } else if (w.op.kind === 'value') {
+                ops.push({
+                    field: 'value',
+                    index: w.op.index,
+                    kind: 'setLiteral',
+                    lane: w.op.lane,
+                    text: w.text("'"),
+                });
+            } else {
+                ops.push({
+                    field: 'position',
+                    index: w.op.index,
+                    kind: 'setLiteral',
+                    text: w.text("'"),
+                });
             }
-            return keyframeWrites(index, code);
-        }),
+        }
+        return {
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            expectedCount: panel.params.keyframes.length,
+            kind: 'keyframes',
+            ops,
+        };
+    },
     unsupported: 'not a literal the panel can rewrite — live only',
 });

@@ -10,14 +10,14 @@ import { client, startClient } from './sharedClient';
 export type Found = [code: unknown, text: string, message: unknown];
 
 /** What one server, which the test file's tests share, reports on patches. */
-export function setUpDiagnostics() {
+export function setUpDiagnostics(extension: '.sl' | '.sl2' = '.sl') {
     let opened = 0;
 
     startClient();
 
     /** Everything reported on `text`. */
     const allDiagnosticsFor = async (text: string): Promise<Diagnostic[]> => {
-        const uri = `file:///patch-${opened++}.sl`;
+        const uri = `file:///patch-${opened++}${extension}`;
         client.open(uri, text);
         const items = await client.diagnostics(uri);
         client.close(uri);

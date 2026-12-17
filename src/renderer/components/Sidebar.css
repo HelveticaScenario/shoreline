@@ -67,6 +67,18 @@
     overflow: hidden;
 }
 
+.app-sidebar-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.app-sidebar-pane[hidden] {
+    display: none;
+}
+
 .app-activity-bar {
     display: flex;
     flex-direction: column;
@@ -87,6 +99,7 @@
 }
 
 .app-activity-bar-item {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -101,6 +114,29 @@
     transition:
         color 0.1s,
         border-color 0.1s;
+}
+
+.app-activity-bar-badge {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-primary);
+    color: var(--text-inverse);
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    font-weight: 700;
+    line-height: 14px;
+    text-align: center;
+    pointer-events: none;
+    box-shadow: 0 0 0 1.5px var(--bg-tertiary);
+}
+
+.app-activity-bar-badge.pending {
+    background: var(--color-warning);
 }
 
 .app-activity-bar-item:hover {

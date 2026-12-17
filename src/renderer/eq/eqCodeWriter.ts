@@ -5,6 +5,7 @@ import {
     type EqListTarget,
     eqLiteralSpans,
 } from '@shoreline/lang';
+import type { SerializedFieldValue } from '../../shared/sessionTypes';
 import { EQ_MODULE_TYPE } from '../../shared/dsl/eqPanelTypes';
 import type { LiteralWrite } from '../app/editGesture';
 import { PanelWriter } from '../inlinePanel/codeWriter';
@@ -34,19 +35,34 @@ export function listTarget(
     };
 }
 
+export function serializeEqField(
+    literal: (quote: "'" | '"') => string,
+): SerializedFieldValue {
+    const raw = literal("'");
+    if (
+        raw.length >= 2 &&
+        ((raw.startsWith("'") && raw.endsWith("'")) ||
+            (raw.startsWith('"') && raw.endsWith('"')))
+    ) {
+        return { quoted: true, text: raw.slice(1, -1) };
+    }
+    return { text: raw };
+}
+
 export const eqWriter = new PanelWriter<PanelRuntime, EqFieldWrite>({
     insert:
         (_panel, { field, index, target, text }) =>
-        (source, anchor, layout) =>
+        (source, anchor, layout, dialect) =>
             computeEqSourceEdit(
                 source,
                 anchor,
                 target,
                 { field, index, kind: 'set', text },
                 layout,
+                dialect,
             ),
-    locate: (_panel, writes, source, anchor) =>
-        eqLiteralSpans(source, anchor, writes),
+    locate: (_panel, writes, source, anchor, dialect) =>
+        eqLiteralSpans(source, anchor, writes, dialect),
     moduleType: EQ_MODULE_TYPE,
     pendingWrites: (panel) =>
         [...panel.pendingCode].flatMap(([section, fields]) => {
@@ -63,6 +79,24 @@ export const eqWriter = new PanelWriter<PanelRuntime, EqFieldWrite>({
         }),
     restructured(_ctx, panel) {
         panel.modulated = paramsAreModulated(panel.params);
+    },
+    toSessionCommit(_panel, writes, anchor) {
+        if (writes.length === 0) {
+            return null;
+        }
+        return {
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            kind: 'eq',
+            ops: writes.map((w) => ({
+                field: w.field,
+                index: w.index,
+                kind: 'set',
+                value: serializeEqField(w.text),
+            })),
+            target: writes[0].target,
+        };
     },
     unsupported: 'sections are not an array literal — live only',
 });

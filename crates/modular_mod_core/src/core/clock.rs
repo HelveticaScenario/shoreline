@@ -43,6 +43,8 @@ fn validate_clock_params(
 struct ExternalClockSync {
     bar_phase: f64,
     bpm: f64,
+    bar_index: Option<u64>,
+    time_signature: Option<(u32, u32)>,
 }
 
 struct ClockState {
@@ -64,6 +66,7 @@ struct ClockState {
     running: bool,
     loop_index: u64,
     external_sync: Option<ExternalClockSync>,
+    has_synced: bool,
     groove: GrooveFollower,
 }
 
@@ -82,6 +85,7 @@ impl Default for ClockState {
             running: true,
             loop_index: 0,
             external_sync: None,
+            has_synced: false,
             groove: GrooveFollower::default(),
         }
     }
@@ -160,11 +164,25 @@ impl Clock {
         self.state.external_sync = Some(ExternalClockSync {
             bar_phase: state.bar_phase,
             bpm: state.bpm,
+            bar_index: state.bar_index,
+            time_signature: state.time_signature,
         });
     }
 
     pub fn clear_external_sync(&mut self) {
         self.state.external_sync = None;
+        if self.state.has_synced {
+            self.state.has_synced = false;
+            self.reanchor_sub_phases();
+        }
+    }
+
+    fn reanchor_sub_phases(&mut self) {
+        let numerator = self.params.numerator.max(1) as f64;
+        let denominator = self.params.denominator.max(1) as f64;
+        self.state.beat_phase = self.state.phase % (1.0 / numerator);
+        let quarter_notes_per_bar = numerator * 4.0 / denominator;
+        self.state.ppq_phase = self.state.phase % (1.0 / (12.0 * quarter_notes_per_bar));
     }
 
     /// Zero the bar (loop) index without touching the bar phase. Called when a
@@ -212,29 +230,29 @@ impl Clock {
         let denominator = self.params.denominator.max(1) as f64;
         self.outputs.bar_length = (numerator * 4.0 / denominator) as f32;
 
-        // External clock sync: override free-running clock with Link data.
+        // External clock sync: override free-running clock with Link or session clock data.
         if let Some(sync) = self.state.external_sync.take() {
+            let (numerator, denominator) = match sync.time_signature {
+                Some((n, d)) => (n.max(1) as f64, d.max(1) as f64),
+                None => (numerator, denominator),
+            };
+            self.outputs.bar_length = (numerator * 4.0 / denominator) as f32;
             self.state.running = true;
             self.params.tempo = sync.bpm;
             self.outputs.tempo = sync.bpm as f32;
 
             let old_phase = self.state.phase;
+            let first_sync_frame = !self.state.has_synced;
+            self.state.has_synced = true;
             self.state.phase = sync.bar_phase;
-            // A genuine Link bar wrap drops the phase by nearly a full cycle
-            // (from ~1.0 back to ~0.0). Detect the wrap by the *size* of that
-            // drop rather than merely "the old phase was past the midpoint":
-            // a small backward step is not a wrap. This matters when a patch
-            // swap re-fills ROOT_CLOCK from an earlier slot — the audio
-            // callback speculatively advances the clock across the whole block,
-            // then on an immediate swap rewinds and re-syncs from slot 0, so
-            // `old_phase` (the block's last slot) sits just ahead of the
-            // incoming `bar_phase`. The old `old_phase > 0.5` test misread that
-            // tiny rewind as a bar boundary, double-counting `loop_index`.
-            let bar_wrapped = old_phase - sync.bar_phase > 0.5;
-            self.state.loop_index = if bar_wrapped {
-                self.state.loop_index + 1
-            } else {
-                self.state.loop_index
+            let bar_wrapped = !first_sync_frame && (old_phase - sync.bar_phase > 0.5);
+            let near_downbeat = sync.bar_phase < 0.1;
+            let fire_bar_gate =
+                bar_wrapped || (sync.bar_index.is_some() && first_sync_frame && near_downbeat);
+            self.state.loop_index = match sync.bar_index {
+                Some(idx) => idx,
+                None if bar_wrapped => self.state.loop_index + 1,
+                None => self.state.loop_index,
             };
 
             // Derive beat and PPQ phases from bar phase
@@ -247,18 +265,23 @@ impl Clock {
 
             // Detect bar boundary crossing
             let hold = min_gate_samples(sample_rate);
-            if bar_wrapped {
+            if fire_bar_gate {
                 self.state
                     .bar_gate
                     .set_state(TempGateState::High, TempGateState::Low, hold);
             }
             self.outputs.bar_trigger = self.state.bar_gate.process();
 
-            // Detect beat boundary crossing
+            // Detect beat boundary crossing (suppress spurious mid-bar frame-0
+            // trigger when late-joining an already-playing session).
             let old_beat = (old_phase / beat_period).floor();
             let new_beat = (sync.bar_phase / beat_period).floor();
-            let first_sync_frame = old_phase == 0.0 && self.state.loop_index == 0;
-            if new_beat != old_beat || bar_wrapped || first_sync_frame {
+            let fire_beat_gate = if first_sync_frame {
+                near_downbeat
+            } else {
+                new_beat != old_beat || bar_wrapped
+            };
+            if fire_beat_gate {
                 self.state
                     .beat_gate
                     .set_state(TempGateState::High, TempGateState::Low, hold);
@@ -268,7 +291,12 @@ impl Clock {
             // Detect PPQ boundary crossing
             let old_ppq = (old_phase / ppq_period).floor();
             let new_ppq = (sync.bar_phase / ppq_period).floor();
-            if new_ppq != old_ppq || bar_wrapped {
+            let fire_ppq_gate = if first_sync_frame {
+                near_downbeat
+            } else {
+                new_ppq != old_ppq || bar_wrapped
+            };
+            if fire_ppq_gate {
                 self.state
                     .ppq_gate
                     .set_state(TempGateState::High, TempGateState::Low, hold);
@@ -388,6 +416,7 @@ impl Clock {
         match m {
             ClockMessages::Start => {
                 self.state.running = true;
+                self.state.has_synced = false;
                 // Start implies a transport reset.
                 self.state.phase = 0.0;
                 self.state.ppq_phase = 0.0;
@@ -412,6 +441,7 @@ impl Clock {
             }
             ClockMessages::Stop => {
                 self.state.running = false;
+                self.state.has_synced = false;
                 // Ensure triggers are low while stopped.
                 self.outputs.bar_trigger = 0.0;
                 self.outputs.beat_trigger = 0.0;
@@ -433,11 +463,7 @@ impl modular_runtime::types::PatchUpdateHandler for Clock {
         // the current meter so a live time-signature edit (params replaced,
         // `state` carried over whole) keeps beatTrigger/ppqTrigger aligned
         // with barTrigger and beatInBar.
-        let numerator = self.params.numerator.max(1) as f64;
-        let denominator = self.params.denominator.max(1) as f64;
-        self.state.beat_phase = self.state.phase % (1.0 / numerator);
-        let quarter_notes_per_bar = numerator * 4.0 / denominator;
-        self.state.ppq_phase = self.state.phase % (1.0 / (12.0 * quarter_notes_per_bar));
+        self.reanchor_sub_phases();
     }
 }
 
@@ -677,6 +703,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.75,
             bpm: 140.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -704,6 +731,7 @@ mod tests {
             c.sync_external_clock_impl(ExternalClockState {
                 bar_phase,
                 bpm: 120.0,
+                ..Default::default()
             });
             c.update(sr);
 
@@ -735,6 +763,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.70,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         let loop_before = c.state.loop_index;
@@ -744,6 +773,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.6993,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -767,6 +797,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.99,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         let loop_before = c.state.loop_index;
@@ -774,6 +805,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.01,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -797,11 +829,13 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.99,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.05,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(c.state.loop_index, 1, "one wrap should advance loop_index");
@@ -815,6 +849,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.10,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -831,11 +866,13 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.99,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.02,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -863,11 +900,13 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 1.0 - step,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.0,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -885,6 +924,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.0,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(
@@ -904,6 +944,7 @@ mod tests {
             c.sync_external_clock_impl(ExternalClockState {
                 bar_phase: i as f64 * step,
                 bpm: 120.0,
+                ..Default::default()
             });
             c.update(sr);
             assert_eq!(
@@ -997,6 +1038,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.5,
             bpm: 120.0,
+            ..Default::default()
         });
         c.update(sr);
 
@@ -1059,6 +1101,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.25,
             bpm: 128.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(c.outputs.tempo, 128.0);
@@ -1067,6 +1110,7 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.26,
             bpm: 174.0,
+            ..Default::default()
         });
         c.update(sr);
         assert_eq!(c.outputs.tempo, 174.0);
@@ -1082,11 +1126,76 @@ mod tests {
         c.sync_external_clock_impl(ExternalClockState {
             bar_phase: 0.5,
             bpm: 100.0,
+            ..Default::default()
         });
         c.update(sr);
 
         c.clear_external_sync();
         c.update(sr);
         assert_eq!(c.outputs.tempo, 100.0);
+    }
+
+    #[test]
+    fn clock_session_late_join_sets_bar_index_and_suppresses_spurious_mid_bar_triggers() {
+        let mut c = Clock::default();
+        let sr = 48_000.0;
+        let _ = c.on_clock_message(&ClockMessages::Start);
+
+        // Late-join mid-bar at bar 12, phase 0.45 in 3/4.
+        c.sync_external_clock_impl(ExternalClockState {
+            bar_phase: 0.45,
+            bpm: 138.0,
+            bar_index: Some(12),
+            time_signature: Some((3, 4)),
+        });
+        c.update(sr);
+
+        assert_eq!(c.state.loop_index, 12);
+        assert_eq!(c.outputs.tempo, 138.0);
+        assert_eq!(c.outputs.bar_length, 3.0);
+        assert_eq!(
+            c.outputs.bar_trigger, 0.0,
+            "mid-bar late join must not fire bar trigger"
+        );
+        assert_eq!(
+            c.outputs.beat_trigger, 0.0,
+            "mid-bar late join must not fire spurious frame-0 beat trigger"
+        );
+        assert_eq!(
+            c.outputs.ppq_trigger, 0.0,
+            "mid-bar late join must not fire spurious frame-0 ppq trigger"
+        );
+        assert!(
+            (c.outputs.playhead.get_f64(0) - 12.45).abs() < 1e-6,
+            "playhead should reflect absolute bar_index + bar_phase"
+        );
+
+        // Clearing external sync reverts to c.params (4/4) and re-anchors sub-phases cleanly.
+        c.clear_external_sync();
+        let ppq_period = 1.0 / 48.0;
+        assert!(
+            (c.state.ppq_phase - c.state.phase % ppq_period).abs() < 1e-12,
+            "clear_external_sync must re-anchor ppq_phase"
+        );
+    }
+
+    #[test]
+    fn clock_session_downbeat_fires_bar_trigger_at_first_callback_jitter() {
+        let mut c = Clock::default();
+        let sr = 48_000.0;
+        let _ = c.on_clock_message(&ClockMessages::Start);
+
+        // First callback after scheduled Start lands slightly past 0.0 (e.g. 0.025).
+        c.sync_external_clock_impl(ExternalClockState {
+            bar_phase: 0.025,
+            bpm: 120.0,
+            bar_index: Some(0),
+            time_signature: Some((4, 4)),
+        });
+        c.update(sr);
+        assert_eq!(
+            c.outputs.bar_trigger, 5.0,
+            "bar 0 start near downbeat (< 0.1) must fire initial bar trigger"
+        );
     }
 }

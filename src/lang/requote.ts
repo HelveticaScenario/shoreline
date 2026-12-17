@@ -4,6 +4,7 @@
  */
 import type { QuoteStyle } from '../shared/ipcTypes';
 import type { ShorelineNode } from './ast';
+import type { PatchDialect } from './dialect';
 import { parseShoreline } from './parser';
 import {
     quotedString,
@@ -45,8 +46,12 @@ function isQuoted(raw: string, quotes: string): boolean {
 /**
  * `code` with every string quoted for `quotes`; nothing else changes.
  */
-export function requote(code: string, quotes: QuoteStyle): string {
-    const { program } = parseShoreline(code, { cache: false });
+export function requote(
+    code: string,
+    quotes: QuoteStyle,
+    dialect: PatchDialect = 'sl',
+): string {
+    const { program } = parseShoreline(code, { cache: false, dialect });
     const edits: SourceEdit[] = [];
     walkAst(program, (node, parent, key) => {
         if (!parent || key === null) {

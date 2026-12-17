@@ -3,9 +3,13 @@ import { KeyboardMidiButton } from './KeyboardMidiButton';
 
 interface TransportDisplayProps {
     onToggleLink?: (enabled: boolean) => void;
+    linkDisabled?: boolean;
 }
 
-export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
+export function TransportDisplay({
+    onToggleLink,
+    linkDisabled = false,
+}: TransportDisplayProps) {
     // Subscribes directly to the per-frame transport store, so only this
     // component re-renders on each frame — not the App tree.
     const transport = useTransport();
@@ -71,15 +75,22 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
 
             {/* Link toggle with phase indicator */}
             <button
-                className={`transport-link${transport.linkEnabled ? ' active' : ''}`}
-                onClick={() => onToggleLink?.(!transport.linkEnabled)}
+                className={`transport-link${!linkDisabled && transport.linkEnabled ? ' active' : ''}`}
+                disabled={linkDisabled}
+                onClick={() => {
+                    if (!linkDisabled) {
+                        onToggleLink?.(!transport.linkEnabled);
+                    }
+                }}
                 title={
-                    transport.linkEnabled
-                        ? `Link active (${transport.linkPeers} peer${transport.linkPeers !== 1 ? 's' : ''})`
-                        : 'Enable Ableton Link'
+                    linkDisabled
+                        ? 'Ableton Link is disabled during multiplayer sessions'
+                        : transport.linkEnabled
+                          ? `Link active (${transport.linkPeers} peer${transport.linkPeers !== 1 ? 's' : ''})`
+                          : 'Enable Ableton Link'
                 }
             >
-                {transport.linkEnabled && (
+                {!linkDisabled && transport.linkEnabled && (
                     <span
                         className="transport-link-phase"
                         style={{
@@ -88,7 +99,7 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
                     />
                 )}
                 {/* Two layered labels with clip-path masks for split text color */}
-                {transport.linkEnabled ? (
+                {!linkDisabled && transport.linkEnabled ? (
                     <>
                         {/* Invisible copy in normal flow to maintain button size */}
                         <span
@@ -140,7 +151,7 @@ export function TransportDisplay({ onToggleLink }: TransportDisplayProps) {
             <KeyboardMidiButton />
 
             {/* Armed-start indicator: start requested, waiting for next Link bar */}
-            {linkPendingStart && (
+            {!linkDisabled && linkPendingStart && (
                 <span
                     className="transport-armed"
                     title="Waiting for Link bar boundary to start"

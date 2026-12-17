@@ -1,4 +1,5 @@
 export * from './ast';
+export * from './dialect';
 export * from './walk';
 export * from './lineIndex';
 export { bindingNameAt, bindingReadAt } from './bindingNames';
@@ -22,6 +23,7 @@ export {
     trackOfValueName,
     trackValueName,
 } from './spanEmitter';
+export * from './sl2TopLevel';
 export * from './sourceMap';
 export * from './astLiterals';
 export * from './moduleNames';
@@ -46,6 +48,6 @@ export * from './slotPath';
 export * from './takenNames';
 export * from './tsDeclaration';
 export { isPlayedMono } from './trackPlays';
-export { unwrittenMixerMessage } from './trackTypes';
+export { trackMixerOf, unwrittenMixerMessage } from './trackTypes';
 export * from './wrongSends';
 export * from './statementFormat';

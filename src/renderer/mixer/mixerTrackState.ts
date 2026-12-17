@@ -35,14 +35,23 @@ export class MixerTrackState {
             mute: ghost?.mute ?? audio.mute,
             solo: ghost?.solo ?? audio.solo,
         };
-        const writeState = (state: TrackState) =>
-            edits.apply(key, (source, anchor, name) =>
-                computeTrackStateEdit(source, anchor, name, state),
+        const writeState = (
+            state: TrackState,
+            nextPropValue: boolean,
+            liveAudioChanged: boolean,
+        ) =>
+            edits.apply(
+                key,
+                (source, anchor, name, _style, dialect) =>
+                    computeTrackStateEdit(source, anchor, name, state, dialect),
+                { prop, type: 'state', value: nextPropValue },
+                liveAudioChanged,
             );
 
         if (codeOnly) {
-            const nextCode = { ...code, [prop]: !code[prop] };
-            if (writeState(nextCode)) {
+            const nextPropValue = !code[prop];
+            const nextCode = { ...code, [prop]: nextPropValue };
+            if (writeState(nextCode, nextPropValue, false)) {
                 store.setGhostProp(
                     key,
                     prop,
@@ -74,7 +83,7 @@ export class MixerTrackState {
         }
 
         // The other control keeps what the code says.
-        writeState({ ...code, [prop]: !audio[prop] });
+        writeState({ ...code, [prop]: !audio[prop] }, !audio[prop], true);
         // Code and audio agree again for this control.
         store.setGhostProp(key, prop, undefined);
         // From the store, which the source edit may have just updated.

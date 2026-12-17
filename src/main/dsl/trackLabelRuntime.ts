@@ -7,8 +7,10 @@
  */
 import vm from 'node:vm';
 import {
+    SL_IN_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VOID_FN,
     unwrittenMixerMessage,
     type PatchPositions,
     type TrackCallSpan,
@@ -77,14 +79,16 @@ export function installTracks(
                     if (mixer && !written) {
                         throw new Error(unwrittenMixerMessage(mixer));
                     }
-                    builder.outputResolver.withCall(
-                        [[RECEIVER_SLOT, value, 'cv']],
-                        () =>
-                            builder.addTrack(
-                                label,
-                                value,
-                                positions.at(labelStart),
-                            ),
+                    builder.withBinding(label.name, () =>
+                        builder.outputResolver.withCall(
+                            [[RECEIVER_SLOT, value, 'cv']],
+                            () =>
+                                builder.addTrack(
+                                    label,
+                                    value,
+                                    positions.at(labelStart),
+                                ),
+                        ),
                     );
                 });
                 return value;
@@ -92,6 +96,26 @@ export function installTracks(
             writable: false,
         });
     }
+    Object.defineProperty(sandbox, SL_IN_FN, {
+        configurable: false,
+        enumerable: false,
+        value: <T>(name: string, fn: () => T): T =>
+            builder.withBinding(name, fn),
+        writable: false,
+    });
+    Object.defineProperty(sandbox, SL_VOID_FN, {
+        configurable: false,
+        enumerable: false,
+        value: <T>(name: string, callStart: number, fn: () => T): void => {
+            const result = builder.withBinding(name, fn);
+            if (result !== undefined) {
+                throw new Error(
+                    `Top-level call to ${name} must return void in .sl2; assign it to a track or const${lineSuffix(positions.at(callStart))}`,
+                );
+            }
+        },
+        writable: false,
+    });
 }
 
 /** Whether `value` is a bus or a group, or the `.track()` of one. */

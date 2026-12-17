@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { SliderView } from '../../app/controlBinding';
 import type { ChangePhase } from '../../inlinePanel/gestures';
 import {
@@ -55,6 +55,9 @@ export function SliderControl({
             onChange(slider.callStart, value, 'commit');
         }
     };
+
+    const commitOnUnmount = useEffectEvent(commit);
+    useEffect(() => () => commitOnUnmount(), []);
 
     const formatValue = (v: number): string => {
         if (slider.unit === 'hz') {

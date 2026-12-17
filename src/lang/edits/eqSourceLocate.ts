@@ -6,6 +6,7 @@
  * or one lane's nested array.
  */
 import type { ShorelineNode } from '../ast';
+import type { PatchDialect } from '../dialect';
 import type { ParseResult } from '../parser';
 import { configOf, locateCall } from './callEdits';
 import { assignedValue, elementsOf, findProperty } from './nodeLists';
@@ -35,8 +36,9 @@ interface FoundCall {
 export function locateSections(
     source: string,
     anchor: number,
+    dialect?: PatchDialect,
 ): (FoundCall & { outer: ShorelineNode | null }) | Failed {
-    const found = locateCall(source, anchor, '$eq');
+    const found = locateCall(source, anchor, '$eq', dialect);
     if (!found.ok) {
         return found;
     }
@@ -66,8 +68,9 @@ export function locateEqList(
     source: string,
     anchor: number,
     target: EqListTarget,
+    dialect?: PatchDialect,
 ): (FoundCall & { sections: ShorelineNode | null }) | Failed {
-    const found = locateSections(source, anchor);
+    const found = locateSections(source, anchor, dialect);
     if (!found.ok) {
         return found;
     }

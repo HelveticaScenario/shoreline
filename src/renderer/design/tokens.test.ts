@@ -26,6 +26,7 @@ const SHARED_CSS_TOKENS: Readonly<Record<string, string>> = {
     '--editor-active-seq-step': tokens.color.editor.activeSeqStep,
     '--font-mono': tokens.font.mono,
     '--text-bright': tokens.color.text.bright,
+    '--text-inverse': tokens.color.text.inverse,
     '--text-muted': tokens.color.text.muted,
     '--text-primary': tokens.color.text.primary,
     '--text-secondary': tokens.color.text.secondary,
@@ -117,22 +118,26 @@ describe('design tokens', () => {
         const violations: string[] = [];
         const rawColorPattern =
             /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklch|oklab|color)\s*\(/g;
+        const declarationPattern =
+            /([a-zA-Z_-][a-zA-Z0-9_-]*)\s*:\s*([^{};]+)(?=[;}])/g;
         for (const file of collectCssFiles(RENDERER_DIR)) {
             if (file === TOKENS_CSS_PATH) continue;
             const rel = path.relative(RENDERER_DIR, file);
-            const lines = stripCssComments(readNormalized(file)).split('\n');
-            lines.forEach((rawLine, index) => {
-                // Only inspect property values (after `:`) so `#id` selectors are ignored,
-                // and strip `url(...)` substrings without skipping the rest of the line.
-                const colon = rawLine.indexOf(':');
-                if (colon === -1) return;
-                const value = rawLine
-                    .slice(colon + 1)
-                    .replace(/url\([^)]*\)/g, '');
+            // Strip comments and `url(...)` while preserving newlines so
+            // multiline declaration values stay checked with exact line numbers.
+            const source = stripCssComments(readNormalized(file)).replace(
+                /url\([^)]*\)/g,
+                (match) => match.replace(/[^\n]/g, ' '),
+            );
+            for (const decl of source.matchAll(declarationPattern)) {
+                const value = decl[2];
+                const valueStart = decl.index + decl[0].indexOf(value);
                 for (const match of value.matchAll(rawColorPattern)) {
-                    violations.push(`${rel}:${index + 1}: ${match[0]}`);
+                    const offset = valueStart + match.index;
+                    const line = source.slice(0, offset).split('\n').length;
+                    violations.push(`${rel}:${line}: ${match[0]}`);
                 }
-            });
+            }
         }
         expect(violations).toEqual([]);
     });

@@ -73,6 +73,42 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
         return panel.modulated;
     }
 
+    protected override sanitizeRemoteParams(
+        nextParams: Record<string, unknown>,
+    ): Record<string, unknown> | null {
+        const { sections } = nextParams;
+        if (!Array.isArray(sections)) {
+            return null;
+        }
+        const isSectionObj = (s: unknown): boolean =>
+            typeof s === 'object' && s !== null && !Array.isArray(s);
+        const valid =
+            sections.length === 0 ||
+            sections.every(isSectionObj) ||
+            sections.every(
+                (lane) => Array.isArray(lane) && lane.every(isSectionObj),
+            );
+        return valid ? { sections } : null;
+    }
+
+    protected override onRemoteParamsApplied(panel: PanelRuntime): void {
+        const lists = sectionLists(panel.params);
+        const nextLane = panel.lane < lists.length ? panel.lane : 0;
+        if (nextLane !== panel.lane) {
+            panel.lane = nextLane;
+            panel.spectrum.reset();
+        }
+        const activeCount = lists[panel.lane]?.length ?? 0;
+        if (panel.selected !== null && panel.selected >= activeCount) {
+            panel.selected = null;
+        }
+        panel.live = null;
+        panel.pendingCode.clear();
+        panel.ghosts.clear();
+        panel.modulated = paramsAreModulated(panel.params);
+        this.updateLivePolling();
+    }
+
     /** Make `setup` the live panel set (its patch run has applied). */
     commit(setup: PanelSetup<PanelRuntime>): void {
         void this.commitPanels(setup, (panel, def, index, params) => {

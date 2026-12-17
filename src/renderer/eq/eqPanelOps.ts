@@ -10,6 +10,10 @@ import {
     type EqField,
     type EqSourceOp,
 } from '@shoreline/lang';
+import type {
+    SerializedEqOp,
+    SerializedFieldValue,
+} from '../../shared/sessionTypes';
 import { editable, indexAfterRemoval } from '../inlinePanel/codeWriter';
 import { MAX_EQ_SECTIONS, quantizeGain, quantizeHz, quantizeQ } from './eqMath';
 import {
@@ -29,12 +33,33 @@ import {
     quantizedLive,
     sectionKey,
 } from './eqPanelRuntime';
-import { eqWriter, listTarget } from './eqCodeWriter';
+import { eqWriter, listTarget, serializeEqField } from './eqCodeWriter';
 import type { ChangePhase } from '../inlinePanel/gestures';
 
 /** The list being edited — the params' own array. */
 function editedList(panel: PanelRuntime): RawEqSection[] {
     return sectionLists(panel.params)[panel.lane] ?? [];
+}
+
+function serializeEqOp(op: EqSourceOp): SerializedEqOp {
+    if (op.kind === 'remove') {
+        return { index: op.index, kind: 'remove' };
+    }
+    if (op.kind === 'set') {
+        return {
+            field: op.field,
+            index: op.index,
+            kind: 'set',
+            value: serializeEqField(op.text),
+        };
+    }
+    const fields: Partial<Record<EqField, SerializedFieldValue>> = {};
+    for (const [k, v] of Object.entries(op.fields)) {
+        if (v) {
+            fields[k as EqField] = serializeEqField(v);
+        }
+    }
+    return { fields, kind: 'add' };
 }
 
 /** Apply `op` to the edited list in the code, then `apply` to its params. */
@@ -49,9 +74,17 @@ function structural(
     eqWriter.structural(
         ctx,
         panel,
-        (source, anchor, layout) =>
-            computeEqSourceEdit(source, anchor, target, op, layout),
+        (source, anchor, layout, dialect) =>
+            computeEqSourceEdit(source, anchor, target, op, layout, dialect),
         apply,
+        (anchor) => ({
+            anchorOffset: anchor.anchorOffset,
+            anchorRelPos: anchor.anchorRelPos,
+            bufferPath: anchor.bufferPath,
+            kind: 'eq',
+            ops: [serializeEqOp(op)],
+            target,
+        }),
     );
 }
 

@@ -82,11 +82,31 @@ impl PatchEditState {
             .patches
             .iter()
             .rposition(|patch| patch.immediate || patch.update_id <= applied);
-        if let Some(current) = current.filter(|&current| current > 0) {
-            self.patches.drain(..current);
-            self.edits.follow(&self.patches[0].remaps);
+        if let Some(current) = current {
+            if current > 0 {
+                self.patches.drain(..current);
+                self.edits.follow(&self.patches[0].remaps);
+            }
+            // Once a patch has taken over as `patches[0]`, it is live (no
+            // longer waiting in the single queued slot), so a subsequent
+            // queued `push_patch` must never pop it.
+            self.patches[0].immediate = true;
+            true
+        } else {
+            false
         }
-        current.is_some()
+    }
+
+    /// Record a newly submitted patch. The audio thread holds at most one
+    /// queued update slot, so a new queued patch supersedes any previous queued
+    /// entry instead of leaving ghost entries behind.
+    pub(crate) fn push_patch(&mut self, settled: SettledPatch) {
+        if !settled.immediate {
+            while self.patches.last().is_some_and(|p| !p.immediate) {
+                self.patches.pop();
+            }
+        }
+        self.patches.push(settled);
     }
 
     /// Mark every queued patch as cancelled, so no edit sent from now on
@@ -224,5 +244,25 @@ mod tests {
         assert!(state.prune(1, 0));
         assert_eq!(target_ids(&state, "a"), [(1, "a"), (2, "c")]);
         assert_eq!(target_ids(&state, "b"), [(1, "b"), (2, "b")]);
+    }
+
+    #[test]
+    fn consecutive_quantized_updates_keep_live_patch_when_pushing_next_queued() {
+        let mut state = PatchEditState::default();
+        state.push_patch(patch(1, true, &["a"]));
+        state.prune(1, 0);
+        // Queue P2, then P2 applies on the audio thread.
+        state.push_patch(patch(2, false, &["a"]));
+        assert!(state.prune(2, 0));
+        assert_eq!(update_ids(&state), [2]);
+        // Pushing P3 (queued) must keep live P2 and append P3.
+        state.push_patch(patch(3, false, &["a"]));
+        assert!(state.prune(2, 0));
+        assert_eq!(update_ids(&state), [2, 3]);
+        assert_eq!(target_ids(&state, "a"), [(2, "a"), (3, "a")]);
+        // Pushing P4 (queued) before P3 applies replaces P3, still keeping live P2.
+        state.push_patch(patch(4, false, &["a"]));
+        assert!(state.prune(2, 0));
+        assert_eq!(update_ids(&state), [2, 4]);
     }
 }

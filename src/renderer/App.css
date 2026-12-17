@@ -521,6 +521,11 @@
     border-color: var(--accent-primary);
 }
 
+.transport-link:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
 .transport-link-phase {
     position: absolute;
     left: 0;

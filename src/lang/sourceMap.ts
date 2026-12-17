@@ -4,7 +4,7 @@ import {
     GREATEST_LOWER_BOUND,
     LEAST_UPPER_BOUND,
 } from '@jridgewell/trace-mapping';
-import { SpanMap, type SpanMapFeature } from 'typescript-7/ast';
+import { SpanMap, SpanMapKind, type SpanMapFeature } from 'typescript-7/ast';
 import type { CompiledPatch } from './compiledPatch';
 import { LineIndex, V8LineIndex } from './lineIndex';
 import type { TrackCallSpan } from './lower';
@@ -25,12 +25,24 @@ export function toPatchSpan(
         feature === undefined
             ? spanMap.virtualToOriginalSpan(lowered)
             : spanMap.virtualToOriginalSpanForFeature(lowered, feature);
-    return SpanMap.isNone(fidelity)
-        ? null
-        : {
-              exact: SpanMap.isExact(fidelity),
-              span: { end: range.end, start: range.pos },
-          };
+    if (SpanMap.isNone(fidelity)) {
+        return null;
+    }
+    const isFullAtom =
+        !SpanMap.isExact(fidelity) &&
+        spanMap.segments.some(
+            (seg) =>
+                seg.kind === SpanMapKind.Atom &&
+                seg.virtualStart === start &&
+                seg.virtualEnd === end &&
+                (feature === undefined ||
+                    ((seg.features as number) & (feature as number)) ===
+                        (feature as number)),
+        );
+    return {
+        exact: SpanMap.isExact(fidelity) || isFullAtom,
+        span: { end: range.end, start: range.pos },
+    };
 }
 
 /** The call written for a track that `offset` of the lowered code is in. */

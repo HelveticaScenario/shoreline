@@ -42,6 +42,7 @@ export function rewrittenDocs(
             markdownOf(content),
             services.paths.libUri,
             services.getSettings().quotes,
+            services.paths.libUriV2,
         ),
     };
 }
@@ -195,12 +196,17 @@ export async function handleSignatureHelp(
             return null;
         }
         if (!ctx.services.docRewriter.isInternalName(active.label)) {
-            for (const part of help.signatures.flatMap((s) => [
-                s,
-                ...(s.parameters ?? []),
-            ])) {
-                if (part.documentation) {
-                    part.documentation = rewrittenDocs(ctx, part.documentation);
+            for (const sig of help.signatures) {
+                if (sig.documentation) {
+                    sig.documentation = rewrittenDocs(ctx, sig.documentation);
+                }
+                for (const param of sig.parameters ?? []) {
+                    if (param.documentation) {
+                        param.documentation = rewrittenDocs(
+                            ctx,
+                            param.documentation,
+                        );
+                    }
                 }
             }
             return help;

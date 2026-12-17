@@ -22,6 +22,7 @@ import { walkAst } from './walk';
 
 /** Nodes that hold names of their own, beside those that take parameters. */
 const SCOPE_TYPES = new Set([
+    'BlockExpression',
     'BlockStatement',
     'CatchClause',
     'ClassDeclaration',
@@ -270,7 +271,8 @@ export class ScopeBuilder {
         const scope = this.open(
             node,
             outer,
-            node.type === 'StaticBlock' ||
+            node.type === 'BlockExpression' ||
+                node.type === 'StaticBlock' ||
                 node.type === 'TSModuleDeclaration' ||
                 (node.type === 'BlockStatement' && PARAM_KEYS.has(parent.type)),
         );

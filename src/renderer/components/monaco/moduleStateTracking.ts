@@ -25,7 +25,7 @@
  */
 
 import type { editor } from 'monaco-editor';
-import { isSameSpan, type SourceSpan } from '@shoreline/lang';
+import { dialectForPath, isSameSpan, type SourceSpan } from '@shoreline/lang';
 import { createModelRanges, type ModelRanges } from '../../app/modelAnchors';
 import type { DSLExecuteResult } from '../../../shared/ipcTypes';
 import { spanLocator } from './interpolationMapping';
@@ -252,6 +252,7 @@ export function startModuleStatePolling({
                                 `${argumentSpan.start}:${argumentSpan.end}`
                             ] ?? [],
                             textIn,
+                            dialectForPath(model.uri.toString()),
                         );
                         paramCache.anchors = createModelRanges(
                             model,

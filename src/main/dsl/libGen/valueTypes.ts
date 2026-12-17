@@ -1,3 +1,4 @@
+import type { PatchDialect } from '@shoreline/lang';
 import {
     KEYFRAME_CURVE_DECLARATION,
     KEYFRAME_DECLARATION,
@@ -5,37 +6,47 @@ import {
 import { declared, type LibText } from './libText';
 
 /** The values a module input takes: notes, signals, warps, curves and buffers. */
-export const VALUE_TYPES: readonly LibText[] = [
-    declared(
-        'NoteNames',
-        `type NoteNames = "a" | "A" | "b" | "B" | "c" | "C" | "d" | "D" | "e" | "E" | "f" | "F" | "g" | "G"`,
-    ),
-    declared('Accidental', `type Accidental = "" | "#" | "b"`),
-    declared(
-        'Note',
-        `type Note = \`\${NoteNames}\${Accidental}\${number | ''}\``,
-    ),
-    declared('HZ', `type HZ = \`\${number}hz\` | \`\${number}Hz\``),
-    declared(
-        'Chord',
-        `/**
+export function valueTypeDeclarations(
+    dialect: PatchDialect = 'sl',
+): readonly LibText[] {
+    const patternLink =
+        dialect === 'sl2' ? '{@link Pattern}' : '{@link $cycle}';
+    return [
+        declared(
+            'NoteNames',
+            `type NoteNames = "a" | "A" | "b" | "B" | "c" | "C" | "d" | "D" | "e" | "E" | "f" | "F" | "g" | "G"`,
+        ),
+        declared('Accidental', `type Accidental = "" | "#" | "b"`),
+        declared(
+            'Note',
+            `type Note = \`\${NoteNames}\${Accidental}\${number | ''}\``,
+        ),
+        declared('HZ', `type HZ = \`\${number}hz\` | \`\${number}Hz\``),
+        declared(
+            'Chord',
+            `/**
  * A chord: a {@link Note}, a colon and a chord symbol, one lane per note,
- * lowest first. The symbol is the one patterns use (see {@link $cycle}).
+ * lowest first. The symbol is the one patterns use (see ${patternLink}).
  * @example $saw("c3:M7")        // four lanes: C3, E3, G3, B3
  * @example $saw("eb:m7^1%")     // first inversion, just intonation
  */
 type Chord = \`\${Note}:\${string}\``,
-    ),
-    declared(
-        'Scale',
-        `/**
+        ),
+        declared(
+            'Scale',
+            `/**
  * A scale: a {@link Note} with a scale in parentheses, one lane per note,
- * lowest first, written as in a pattern (see {@link $cycle}).
+ * lowest first, written as in a pattern (see ${patternLink}).
  * @example $saw("d3(dorian)")       // seven lanes
  * @example $saw("c(0 2 4 7 9)")     // your own scale, in semitones
  */
 type Scale = \`\${Note}(\${string})\``,
-    ),
+        ),
+        ...VALUE_TYPES_REST,
+    ];
+}
+
+const VALUE_TYPES_REST: readonly LibText[] = [
     declared(
         'CaseVariants',
         `type CaseVariants<T extends string> = 

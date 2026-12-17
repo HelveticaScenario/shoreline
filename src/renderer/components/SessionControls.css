@@ -1,0 +1,206 @@
+.session-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.session-experimental-banner {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: 10px var(--space-3);
+    background: color-mix(in srgb, var(--color-warning) 16%, var(--bg-primary));
+    border-bottom: 1px solid
+        color-mix(in srgb, var(--color-warning) 45%, var(--border-subtle));
+    flex-shrink: 0;
+}
+
+.session-experimental-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-warning);
+}
+
+.session-experimental-text {
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.session-security-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin-top: var(--space-1);
+    padding-top: 6px;
+    border-top: 1px solid
+        color-mix(in srgb, var(--color-warning) 28%, var(--border-subtle));
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.session-security-note svg {
+    flex-shrink: 0;
+    margin-top: 2px;
+    color: var(--color-warning);
+}
+
+.session-security-note strong {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.session-approval-status {
+    margin: 0;
+    padding: 7px 9px;
+    border-radius: var(--radius-md);
+    border: 1px solid
+        color-mix(in srgb, var(--color-info) 40%, var(--border-subtle));
+    background: color-mix(in srgb, var(--color-info) 10%, var(--bg-primary));
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--text-primary);
+}
+
+.session-panel-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding: var(--space-3);
+    gap: var(--space-3);
+    overflow-y: auto;
+}
+
+.session-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-1);
+    background: var(--bg-primary);
+    padding: 3px;
+    border-radius: var(--radius-md);
+}
+
+.session-tabs button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-md);
+    padding: 5px 0;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.session-tabs button.active {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.session-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+.session-field input {
+    height: 28px;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: var(--text-md);
+}
+
+.session-name-row {
+    display: flex;
+    gap: 6px;
+}
+
+.session-name-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.session-reroll-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.session-reroll-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+}
+
+.session-reroll-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.session-hint {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-warning);
+}
+
+.session-error {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-error);
+}
+
+.session-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.session-secondary,
+.session-primary {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-md);
+    cursor: pointer;
+}
+
+.session-secondary {
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+.session-primary {
+    flex: 1;
+    border: none;
+    background: var(--accent-primary);
+    color: var(--text-inverse);
+    font-weight: 600;
+}
+
+.session-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}

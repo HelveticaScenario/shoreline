@@ -198,15 +198,19 @@ pub fn block_render_ceiling() -> usize {
 
 /// Per-sample external clock state injected into ROOT_CLOCK by the audio callback.
 ///
-/// The callback pre-computes one entry per sample in the block by querying the
-/// Link timeline. The ROOT_CLOCK wrapper injects the appropriate entry before
-/// calling inner `Clock::update()` for each sample position.
+/// The callback computes one entry per sample from the active external clock
+/// (Ableton Link or multiplayer session clock) before calling `Clock::update()`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ExternalClockState {
     /// Bar phase in [0, 1).
     pub bar_phase: f64,
     /// Tempo in BPM.
     pub bpm: f64,
+    /// Authoritative bar index when driven by the multiplayer session clock.
+    pub bar_index: Option<u64>,
+    /// Authoritative time signature `(numerator, denominator)` when driven by
+    /// the multiplayer session clock.
+    pub time_signature: Option<(u32, u32)>,
 }
 
 pub trait Sampleable: MessageHandler + Send {

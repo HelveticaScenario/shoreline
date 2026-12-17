@@ -1,0 +1,272 @@
+import {
+    fromSessionRelativePath,
+    toSessionRelativePath,
+} from '../../shared/sessionPaths';
+import type {
+    ControlCommitResult,
+    RemoteCursorState,
+    SemanticControlIntent,
+    SessionControlApplyEvent,
+    SessionSnapshot,
+} from '../../shared/sessionTypes';
+import { unformatPath } from '../components/monaco/monacoHelpers';
+
+const DISCONNECTED_SNAPSHOT: SessionSnapshot = {
+    clockOffsetMs: 0,
+    fileTree: [],
+    hostName: null,
+    peers: [],
+    role: null,
+    roomCode: null,
+    selfId: null,
+    selfName: '',
+    status: 'disconnected',
+    workspaceRoot: null,
+};
+
+interface BridgeState {
+    snapshot: SessionSnapshot;
+    diverged: boolean;
+}
+
+let state: BridgeState = {
+    diverged: false,
+    snapshot: DISCONNECTED_SNAPSHOT,
+};
+
+const listeners = new Set<() => void>();
+
+function notify(): void {
+    for (const listener of listeners) {
+        listener();
+    }
+}
+
+export function subscribeSessionBridge(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+export function getSessionBridgeState(): BridgeState {
+    return state;
+}
+
+export function setSessionSnapshot(snapshot: SessionSnapshot): void {
+    const diverged = snapshot.status === 'connected' ? state.diverged : false;
+    state = { diverged, snapshot };
+    if (snapshot.status !== 'connected') {
+        clearSessionCursors();
+    } else {
+        // Prune cursors for peers that left the session.
+        const liveIds = new Set(snapshot.peers.map((p) => p.id));
+        let changed = false;
+        for (const id of cursors.keys()) {
+            if (!liveIds.has(id)) {
+                cursors.delete(id);
+                changed = true;
+            }
+        }
+        if (changed) {
+            notifyCursors();
+        }
+    }
+    notify();
+}
+
+export function isInMultiplayerSession(): boolean {
+    return (
+        state.snapshot.status === 'connected' && state.snapshot.role !== null
+    );
+}
+
+export function isGuestSession(): boolean {
+    return (
+        state.snapshot.status === 'connected' && state.snapshot.role === 'guest'
+    );
+}
+
+export function markLocalControlsDiverged(): void {
+    if (!isInMultiplayerSession() || state.diverged) {
+        return;
+    }
+    state = { ...state, diverged: true };
+    notify();
+}
+
+export function clearLocalControlsDiverged(): void {
+    if (!state.diverged) {
+        return;
+    }
+    state = { ...state, diverged: false };
+    notify();
+}
+
+// ---------------------------------------------------------------------------
+// Dedicated high-frequency cursor store (decoupled from SessionSnapshot so
+// peer cursor movements never trigger React re-renders of `<App />`).
+// ---------------------------------------------------------------------------
+
+const cursors = new Map<string, RemoteCursorState>();
+const cursorListeners = new Set<() => void>();
+
+function notifyCursors(): void {
+    for (const listener of cursorListeners) {
+        listener();
+    }
+}
+
+export function subscribeSessionCursors(listener: () => void): () => void {
+    cursorListeners.add(listener);
+    return () => {
+        cursorListeners.delete(listener);
+    };
+}
+
+export function getSessionCursors(): ReadonlyMap<string, RemoteCursorState> {
+    return cursors;
+}
+
+export function updateSessionPeerCursor(
+    peerId: string,
+    cursor: RemoteCursorState | null,
+): void {
+    if (cursor) {
+        cursors.set(peerId, cursor);
+    } else {
+        cursors.delete(peerId);
+    }
+    notifyCursors();
+}
+
+export function clearSessionCursors(): void {
+    if (cursors.size === 0) {
+        return;
+    }
+    cursors.clear();
+    notifyCursors();
+}
+
+// ---------------------------------------------------------------------------
+// Path helpers (backed by `src/shared/sessionPaths.ts`)
+// ---------------------------------------------------------------------------
+
+export function toSessionBufferPath(
+    filePath: string | null | undefined,
+): string | null {
+    return toSessionRelativePath(state.snapshot.workspaceRoot, filePath);
+}
+
+export function modelUriToSessionBufferPath(
+    uri: { fsPath?: string; path?: string } | null | undefined,
+): string | null {
+    const raw = uri?.fsPath ?? uri?.path;
+    if (!raw) {
+        return null;
+    }
+    return toSessionBufferPath(unformatPath(raw));
+}
+
+export function activeSessionBufferPath(
+    filePath: string | null | undefined,
+): string | null {
+    return isInMultiplayerSession() ? toSessionBufferPath(filePath) : null;
+}
+
+export function fromSessionBufferPath(relativePath: string): string | null {
+    return fromSessionRelativePath(state.snapshot.workspaceRoot, relativePath);
+}
+
+// ---------------------------------------------------------------------------
+// Remote-apply guard & Yjs Undo/Redo hook (registered by useSessionEditorSync)
+// ---------------------------------------------------------------------------
+
+let applyingRemoteCount = 0;
+
+export function isSessionApplyingRemote(): boolean {
+    return applyingRemoteCount > 0;
+}
+
+export function setSessionApplyingRemote(active: boolean): void {
+    applyingRemoteCount = active
+        ? applyingRemoteCount + 1
+        : Math.max(0, applyingRemoteCount - 1);
+}
+
+type SessionUndoRedoHandler = (command: 'undo' | 'redo') => boolean;
+let undoRedoHandler: SessionUndoRedoHandler | null = null;
+
+export function setSessionUndoRedoHandler(
+    handler: SessionUndoRedoHandler | null,
+): void {
+    undoRedoHandler = handler;
+}
+
+/** Route Undo/Redo through `Y.UndoManager` when editing a session file. Returns true if handled. */
+export function runSessionUndoRedo(command: 'undo' | 'redo'): boolean {
+    return undoRedoHandler ? undoRedoHandler(command) : false;
+}
+
+// ---------------------------------------------------------------------------
+// Yjs RelativePosition encoder hook (registered by yjsModelBinding)
+// ---------------------------------------------------------------------------
+
+type RelPosEncoder = (
+    bufferPath: string,
+    offset: number,
+) => number[] | undefined;
+
+let relPosEncoder: RelPosEncoder | null = null;
+
+export function setSessionRelPosEncoder(encoder: RelPosEncoder | null): void {
+    relPosEncoder = encoder;
+}
+
+export function encodeSessionRelPos(
+    bufferPath: string,
+    offset: number,
+): number[] | undefined {
+    return relPosEncoder ? relPosEncoder(bufferPath, offset) : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Semantic control commit transport + test hook
+// ---------------------------------------------------------------------------
+
+type ControlCommitHandler = (
+    intent: SemanticControlIntent,
+) => Promise<ControlCommitResult>;
+
+let commitHandlerOverride: ControlCommitHandler | null = null;
+
+/** Test hook to intercept `commitSessionControl` without a browser `window`. */
+export function setControlCommitHandler(
+    handler: ControlCommitHandler | null,
+): void {
+    commitHandlerOverride = handler;
+}
+
+export function commitSessionControl(
+    intent: SemanticControlIntent,
+): Promise<ControlCommitResult> {
+    if (commitHandlerOverride) {
+        return commitHandlerOverride(intent);
+    }
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    if (!api?.session) {
+        return Promise.resolve({ applied: false, reason: 'missing' as const });
+    }
+    return api.session.commitControl(intent).catch(() => ({
+        applied: false,
+        reason: 'missing' as const,
+    }));
+}
+
+export function sendSessionLiveControl(event: SessionControlApplyEvent): void {
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    if (!api?.session) {
+        return;
+    }
+    void api.session.sendLiveControl(event).catch(() => {});
+}

@@ -77,7 +77,7 @@ export declare class Synthesizer {
    * made after it is applied on top of `patch`'s params, except where the
    * edited params are no longer valid for the patch.
    */
-  updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number): PatchUpdateResult
+  updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number, atBar?: number | undefined | null): PatchUpdateResult
   /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.
@@ -139,6 +139,8 @@ export declare class Synthesizer {
   getModuleStates(): Record<string, any>
   getTransportState(): TransportSnapshot
   enableLink(enabled: boolean): void
+  /** Install or clear the networked session clock on the audio thread. */
+  setSessionClock(config?: SessionClockConfig | undefined | null): void
   /**
    * Re-enumerate audio devices. The devices this synthesizer's running
    * streams have open stay listed even where ALSA cannot report them while
@@ -600,6 +602,21 @@ export interface ScopeControlUpdate {
   clearTriggerSource?: boolean
 }
 
+/**
+ * Linear bar-timeline parameters for a live multiplayer session.
+ *
+ * `origin_ms` is the local wall-clock timestamp (ms since Unix epoch, already
+ * shifted by the peer's estimated clock offset to the host) at which the
+ * session timeline stood at `origin_bar`.
+ */
+export interface SessionClockConfig {
+  originMs: number
+  originBar: number
+  tempo: number
+  numerator: number
+  denominator: number
+}
+
 /** What replacing the streams did to the engine. */
 export interface StreamsChange {
   /** A fresh engine, stopped and empty, replaced the one holding the patch. */
@@ -728,6 +745,12 @@ export interface TransportSnapshot {
    * flipping `is_playing`. Only meaningful when `link_enabled` is true.
    */
   linkPendingStart: boolean
+  /** Whether the networked multiplayer session clock is active */
+  sessionClockActive: boolean
+  /** Free-running session bar position while `session_clock_active` is true */
+  sessionBar: number
+  /** Armed for a quantized start on the session clock */
+  sessionPendingStart: boolean
 }
 
 /**
