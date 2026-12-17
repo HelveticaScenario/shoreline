@@ -165,10 +165,12 @@ test('new declarations reach the checker', async () => {
     const { client, send } = await startWithWindow();
     const uri = 'file:///a.sl';
     client.open(uri, 'kick: $added()');
-    const { libSource, ...rest } = getRealDeclarations();
+    const { libSource, libSourceV2, ...rest } = getRealDeclarations();
+    const extra = '\ndeclare global { function $added(): Collection; }\n';
     send({
         ...rest,
-        libSource: `${libSource}\ndeclare global { function $added(): Collection; }\n`,
+        libSource: `${libSource}${extra}`,
+        libSourceV2: `${libSourceV2}${extra}`,
         type: 'declarationsUpdated',
     });
     expect(await client.diagnostics(uri)).toEqual([]);

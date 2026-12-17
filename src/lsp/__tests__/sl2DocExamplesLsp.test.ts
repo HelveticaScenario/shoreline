@@ -5,7 +5,6 @@
  */
 import { expect, test } from 'vitest';
 import { PATCH_EXAMPLES } from '../../main/dsl/__tests__/patchExamples';
-import { rewriteSlToSl2 } from '../../main/dsl/__tests__/sl2ExampleRewriter';
 import { setUpDiagnostics } from './diagnosticsHarness';
 
 const { problemsIn } = setUpDiagnostics('.sl2');
@@ -17,11 +16,6 @@ const PROBE_ERROR = [
     "Type 'string' does not satisfy the expected type 'number'.",
 ];
 
-const SL2_EXAMPLES = PATCH_EXAMPLES.map(({ code, title }) => ({
-    sl2: rewriteSlToSl2(code, title),
-    title,
-}));
-
-test.each(SL2_EXAMPLES)('$title', async ({ sl2 }) => {
-    expect(await problemsIn(`${sl2}\n${PROBE}`)).toEqual([PROBE_ERROR]);
+test.each(PATCH_EXAMPLES)('$title', async ({ code }) => {
+    expect(await problemsIn(`${code}\n${PROBE}`)).toEqual([PROBE_ERROR]);
 });

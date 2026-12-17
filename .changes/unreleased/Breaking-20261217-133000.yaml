@@ -1,0 +1,20 @@
+kind: Breaking
+body: |-
+  Patches now require top-level code to be track declarations, `const` bindings, void global calls (such as `$setTempo`), or `type`/`interface` declarations; multi-statement setup inside a track or `const` uses `{ ... }` block expressions, `:=` bindings are scoped to their enclosing track, and `$cycle` / `.cycle()` are replaced by pattern methods (`.groove()`, `.velocity()`, `.ribbon()`, `.playhead()`). A Quick Fix is available to convert older patches automatically:
+
+  ```js
+  // before
+  let cutoff = 'c5'
+  const bass = $cycle($`c2*4`, { groove: 0 })
+  $v.out($v.osc(8).hsv())
+  function voice(p) { return $saw(p).lpf(cutoff) }
+  lead: voice(bass)
+
+  // after
+  const cutoff = 'c5'
+  const bass = $`c2*4`.groove(0)
+  const visual = $v.out($v.osc(8).hsv())
+  const voice = (p: Signal) => $saw(p).lpf(cutoff)
+  lead: voice(bass)
+  ```
+time: 2026-12-17T13:30:00.000000-05:00

@@ -24,7 +24,6 @@ import { executePatchScript, type DSLExecutionOptions } from '../executor';
 import { patchRefusal } from '../patchRefusal';
 import { PATCH_EXAMPLES } from './patchExamples';
 import { loadWav } from './runPatch';
-import { rewriteSlToSl2 } from './sl2ExampleRewriter';
 
 const stubLoadMediaAudio: NonNullable<DSLExecutionOptions['loadMediaAudio']> = (
     path,
@@ -46,12 +45,6 @@ const EXECUTION_OPTIONS: DSLExecutionOptions = {
     workspaceRoot: '/workspace',
 };
 
-const SL2_EXAMPLES = PATCH_EXAMPLES.map(({ code, title }) => ({
-    original: code,
-    sl2: rewriteSlToSl2(code, title),
-    title,
-}));
-
 function runSl2(source: string) {
     const result = compilePatch(source, 'sl2');
     if (result.status !== 'ok') {
@@ -63,12 +56,12 @@ function runSl2(source: string) {
     return executePatchScript(result.compiled, schemas, EXECUTION_OPTIONS);
 }
 
-describe('all docs and guide examples rewritten to .sl2', () => {
-    test('examples are collected and rewritten', () => {
-        expect(SL2_EXAMPLES.length).toBeGreaterThan(500);
+describe('all docs and guide examples as raw .sl2', () => {
+    test('examples are collected', () => {
+        expect(PATCH_EXAMPLES.length).toBeGreaterThan(500);
     });
 
-    test.each(SL2_EXAMPLES)('$title', async ({ sl2 }) => {
+    test.each(PATCH_EXAMPLES)('$title', async ({ code: sl2 }) => {
         // 1. Strict .sl2 parse and AST validation
         const parsed = parseShoreline(sl2, {
             cache: false,

@@ -19,13 +19,15 @@ describe("$'…' patterns", () => {
 
     test('unrelated errors stay', async () => {
         expect(
-            (await found("$'c'\nmissing.x")).map(([, text]) => text),
+            (await found("a: $'c'\nb: missing.x")).map(([, text]) => text),
         ).toEqual(["$'c'", 'missing']);
     });
 
     test('backticks and calls are left alone', async () => {
         expect(
-            await found("out: $sine($`c e`).amp($('1 0'))\nconst $a = 'x'\n$a"),
+            await found(
+                "out: $sine($`c e`).amp($('1 0'))\nconst $a = 'x'\nb: $a",
+            ),
         ).toEqual([]);
     });
 
@@ -56,7 +58,7 @@ describe('broken statements', () => {
             ],
         ],
         [
-            'kick: $saw(nope,\nS_verb: $bus()\nconst q: string = 1\nq',
+            'kick: $saw(nope,\nS_verb: $bus()\nconst q: string = 1\nr: q',
             [
                 ['SL1000', ','],
                 ['SL2002', 'S_'],
@@ -103,7 +105,10 @@ describe('a patch after an edit', () => {
 
 test.each([
     ['starts with a byte order mark', '\uFEFFS_verb: $bus()'],
-    ['holds half of a surrogate pair', "S_verb: $bus()\n$('\uD800')"],
+    [
+        'holds half of a surrogate pair',
+        "S_verb: $bus()\nconst _p = $('\uD800')",
+    ],
 ])('the tracks of a patch that %s are checked', async (_name, patch) => {
     expect((await errorsIn(patch)).map(([code]) => code)).toEqual(['SL2002']);
 });

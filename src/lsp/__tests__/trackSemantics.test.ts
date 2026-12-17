@@ -58,7 +58,7 @@ describe('what kind of track a signal makes', () => {
     );
 
     test.each([
-        ['a', 'declare const a: any'],
+        ['a', 'const a: any = 1'],
         ['JSON.parse("1")', ''],
     ])('not known, which is no error: %s %s', async (signal, before) => {
         expect(await problemsOf(signal, before)).toEqual([]);

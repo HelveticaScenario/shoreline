@@ -83,9 +83,9 @@ describe('Shoreline syntax', () => {
     );
 
     test('a fix that makes a statement parse formats it', async () => {
-        const { fixes } = await fixesAt(`$sine( 0 ).lpf('100hz',,|)`);
+        const { fixes } = await fixesAt(`lead: $sine( 0 ).lpf('100hz',,|)`);
         expect(await apply(titled(fixes, `Add slider for 'resonance'`))).toBe(
-            `$sine(0).lpf('100hz', $slider('resonance', 0, 0, 5))`,
+            `lead: $sine(0).lpf('100hz', $slider('resonance', 0, 0, 5))`,
         );
     });
 

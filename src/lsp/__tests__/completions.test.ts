@@ -35,14 +35,18 @@ describe('a patch is offered', () => {
         ['modules in a broken statement', 'x: $mix($s|\ny: $saw(1)', '$saw'],
         ['chain methods', "kick: $saw('c2').|", 'lpf'],
         ['chain methods of a pattern', '$`c e`.|', 'lpf'],
-        ['chain methods of a := name', 'a: (b := $saw(1))\nc: b.|', 'lpf'],
-        ['outputs', 'kick: $cycle($`c`).|', '_gate'],
+        [
+            'chain methods of a := name',
+            'a: $saw(b := $saw(1)).amp(b.l|)',
+            'lpf',
+        ],
+        ['outputs', 'kick: $`c`.|', '_gate'],
         ['members of a track', "kick: $saw('c2')\nkick.|", 'level'],
         ['members of a bus', 'verb: $bus()\nverb.|', 'level'],
         ['config keys', "$saw('c2').comp({ | })", 'ratio?'],
         ['the values of a param', "$noise('|')", 'pink'],
         ['tracks', 'kick: $saw(1)\nk|', 'kick'],
-        [':= names', 'a: $saw(freq := 1)\nb: $saw(f|)', 'freq'],
+        [':= names', 'a: $saw(freq := 1).amp(f|)', 'freq'],
         [
             'config keys in a := value',
             'a: $keyframes([0, 5], k := { playhead: 1, | })',
@@ -209,10 +213,14 @@ test('a config key is put in by its name alone', async () => {
 
 describe('resolving an item', () => {
     test.each([
-        ['a: $saw(freq := 220)\nb: $saw(f|)', 'freq', 'freq: 220'],
-        ['a: $saw(notes := $`c e`)\nb: $saw(n|)', 'notes', 'notes: Pattern'],
-        ['a: $saw(freq: number := 220)\nb: $saw(f|)', 'freq', 'freq: number'],
-        ['const g = () => $saw(f|)\na: $saw(freq := 220)', 'freq', 'freq: 220'],
+        ['a: $saw(freq := 220).amp(f|)', 'freq', 'freq: 220'],
+        ['a: $saw(notes := $`c e`).amp(n|)', 'notes', 'notes: Pattern'],
+        ['a: $saw(freq: number := 220).amp(f|)', 'freq', 'freq: number'],
+        [
+            'a: {\n  const g = () => $saw(f|)\n  $saw(freq := 220)\n}',
+            'freq',
+            'freq: 220',
+        ],
     ])('%s shows the := name %s as %s', async (patch, label, detail) => {
         const item = await itemAt(patch, label);
         expect(item.detail).toBe(detail);

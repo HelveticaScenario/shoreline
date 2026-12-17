@@ -39,7 +39,7 @@ test('compileForRuntime emits runnable JS, V3 SourceMap, and the track labels', 
 });
 
 test('code that cannot run is refused though TypeScript emits it', async () => {
-    const source = 'a: 1\nclass A { override m() {} }';
+    const source = 'a: 1\nconst A = class { override m() {} }';
     expect(await compile(source)).toMatchObject({
         diagnostics: [{ code: 'SL1000', start: source.indexOf('override') }],
         status: 'refused',

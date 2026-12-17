@@ -114,14 +114,14 @@ test.each<[name: string, patch: string, text: string, message: string]>([
     ],
     [
         'a wrong send in typed options',
-        'verb: $bus()\nconst o: TrackOptions = { sends: [[verb, 1], [verb, verb]] }\no',
+        'verb: $bus()\nconst o: TrackOptions = { sends: [[verb, 1], [verb, verb]] }',
         'verb',
         SEND_LEVEL,
     ],
-    ['a wrong value of type Send', 'const s: Send = $saw(1)\ns', 's', SENDS],
+    ['a wrong value of type Send', 'const s: Send = $saw(1)', 's', SENDS],
     [
         'a wrong value of type SendLevel',
-        'const s: SendLevel = {}\ns',
+        'const s: SendLevel = {}',
         's',
         SEND_LEVEL,
     ],
@@ -175,7 +175,7 @@ test.each<[name: string, patch: string, text: string, message: string]>([
     ],
     [
         'a signal as a bus',
-        'const bus: BusTap = $saw(1)\nbus',
+        'const bus: BusTap = $saw(1)',
         'bus',
         `This is not a bus. ${ABOUT_BUSES}`,
     ],
@@ -232,52 +232,52 @@ test('the level of a later send is on the level, not on the bus', async () => {
 
 test.each<[patch: string, text: string, message: string]>([
     [
-        "const a: 'x' = 'Send me'\na",
+        "const a: 'x' = 'Send me'",
         'a',
         `Type '"Send me"' is not assignable to type '"x"'.`,
     ],
     [
-        "declare const h: { on(e: 'Send' | 'Stop'): void }\nh.on('stop')",
+        "const h = {} as { on(e: 'Send' | 'Stop'): void }\nconst _ = h.on('stop')",
         "'stop'",
         `Argument of type '"stop"' is not assignable to parameter of type '"Send" | "Stop"'.`,
     ],
     [
-        'type Send = { go: number }\nconst s: Send = 3\ns',
+        'type Send = { go: number }\nconst s: Send = 3',
         's',
         "Type 'number' is not assignable to type 'Send'.",
     ],
     [
-        'type SendLevel = 1 | 2\nconst v: SendLevel = 3\nv',
+        'type SendLevel = 1 | 2\nconst v: SendLevel = 3',
         'v',
         "Type '3' is not assignable to type 'SendLevel'.",
     ],
     [
-        'const f = <Send>(): Send => 3\nf()',
+        'const f = <Send>(): Send => 3\nconst _ = f()',
         '3',
         "Type 'number' is not assignable to type 'Send'.\n  'Send' could be instantiated with an arbitrary type which could be unrelated to 'number'.",
     ],
     [
-        'type Signal = { go: 1 }\nverb: $bus()\nconst s: Signal = verb\ns',
+        'type Signal = { go: 1 }\nverb: $bus()\nconst s: Signal = verb',
         's',
         "Property 'go' is missing in type 'BusTap' but required in type 'Signal'.",
     ],
     [
-        'class BusTap { go = 1 }\nconst b: BusTap = 3\nb',
+        'const _ = {\n  class BusTap { go = 1 }\n  const b: BusTap = 3\n  b\n}',
         'b',
         "Type 'number' is not assignable to type 'BusTap'.",
     ],
     [
-        'class BusTap { go = 1 }\nnew BusTap().nope',
+        'const _ = {\n  class BusTap { go = 1 }\n  new BusTap().nope\n}',
         'nope',
         "Property 'nope' does not exist on type 'BusTap'.",
     ],
     [
-        'interface BusTrackOptions { go: 1 }\nconst o: BusTrackOptions = { go: 1, sends: 2 }\no',
+        'interface BusTrackOptions { go: 1 }\nconst o: BusTrackOptions = { go: 1, sends: 2 }',
         'sends',
         "Object literal may only specify known properties, and 'sends' does not exist in type 'BusTrackOptions'.",
     ],
     [
-        'verb: $bus()\nconst f = (x: { a: number }) => x\nf(verb)',
+        'verb: $bus()\nconst f = (x: { a: number }) => x\nconst _ = f(verb)',
         'verb',
         "Property 'a' is missing in type 'BusTap' but required in type '{ a: number; }'.",
     ],
@@ -287,17 +287,17 @@ test.each<[patch: string, text: string, message: string]>([
         "Argument of type 'BusTap' is not assignable to parameter of type 'number'.",
     ],
     [
-        'verb: $bus()\n$sampler(verb, 1)',
+        'verb: $bus()\nconst _ = $sampler(verb, 1)',
         'verb',
         "Argument of type 'BusTap' is not assignable to parameter of type 'string'.",
     ],
     [
-        "verb: $bus()\nconst m = new Map<string, number>()\nm.set('a', verb)",
+        "verb: $bus()\nconst m = new Map<string, number>()\nconst _ = m.set('a', verb)",
         'verb',
         "Argument of type 'BusTap' is not assignable to parameter of type 'number'.",
     ],
     [
-        'declare const h: { mix(o: { sends: string }): void }\nverb: $bus()\nh.mix({ sends: verb })',
+        'const h = {} as { mix(o: { sends: string }): void }\nverb: $bus()\nconst _ = h.mix({ sends: verb })',
         'sends',
         "Type 'BusTap' is not assignable to type 'string'.",
     ],
@@ -320,14 +320,14 @@ test.each([
     'for ({ kick } of [{ kick: 1 }]) {}',
     'kick++',
 ])('%j assigns to the track', async (statement) => {
-    expect(await errorsIn(`kick: $saw(1)\n;${statement}`)).toEqual([
-        [2588, 'kick', "Cannot assign to track 'kick'."],
-    ]);
+    expect(
+        await errorsIn(`kick: $saw(1)\nconst _ = {\n${statement}\n}`),
+    ).toEqual([[2588, 'kick', "Cannot assign to track 'kick'."]]);
 });
 
 describe('tracks that read each other', () => {
     test.each([
-        'function voice(x) { return $saw(1).amp(x) }\na: voice(b)\nb: voice(a)',
+        'const voice = (x) => $saw(1).amp(x)\na: voice(b)\nb: voice(a)',
         'a: [b][0]\nb: [a][0]',
         'verb: $bus((mix) => mix.amp(lead))\nlead: $saw(1).amp(verb.level).track({ sends: verb })',
     ])('are no error: %j', async (patch) => {
@@ -340,7 +340,7 @@ describe('a bus or group the patch cannot see', () => {
         `This track's value can be a ${kind}, but the patch can't tell from how it is written. Give the track $${kind}(…) itself, or a const or function that always gives one.`;
 
     test.each([
-        ['let v = $bus()\nverb: v', 'v', 'bus'],
+        ['const v = { let b = $bus(); b }\nverb: v', 'v', 'bus'],
         ['verb: true ? $bus() : $saw(1)', 'true ? $bus() : $saw(1)', 'bus'],
         [
             'const id = <T,>(x: T) => x\ndrums: id($group())',
@@ -354,7 +354,7 @@ describe('a bus or group the patch cannot see', () => {
     test.each([
         'const v = $bus()\nverb: v',
         'const v = $bus()\nverb: v.track({ gain: 1 })',
-        'function mk() { return $group() }\ndrums: mk()',
+        'const mk = () => $group()\ndrums: mk()',
     ])('is a bus or group where it always is one: %j', async (patch) => {
         expect(await errorsIn(patch)).toEqual([]);
     });

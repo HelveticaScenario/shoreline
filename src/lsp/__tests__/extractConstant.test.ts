@@ -15,9 +15,7 @@ extracts('A constant stays where its names are', [
                 '}',
             ],
             function: [
-                'function extractedFn(v: number) {',
-                '  return v + 1',
-                '}',
+                'const extractedFn = (v: number) => v + 1',
                 'const f = (v: number) => ({ a: extractedFn(v) })',
             ],
         },
@@ -75,9 +73,7 @@ extracts('A constant stays where its names are', [
             ],
             function: [
                 'const n: number = 2',
-                'function extractedFn() {',
-                '  return 1 + 1',
-                '}',
+                'const extractedFn = () => 1 + 1',
                 'switch (n) {',
                 '  case extractedFn():',
                 '    $setTempo(100)',
@@ -129,9 +125,7 @@ extracts('A constant stays where its names are', [
                 '}',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 1 + 1',
-                '}',
+                'const extractedFn = () => 1 + 1',
                 'class A {',
                 '  v = extractedFn()',
                 '}',
@@ -143,9 +137,7 @@ extracts('A constant stays where its names are', [
         ['class A {', '  v = «[1]»', '}'],
         {
             function: [
-                'function extractedFn() {',
-                '  return [1]',
-                '}',
+                'const extractedFn = () => [1]',
                 'class A {',
                 '  v = extractedFn()',
                 '}',
@@ -163,9 +155,7 @@ extracts('A constant stays where its names are', [
                 '}',
             ],
             function: [
-                'function extractedFn(i: number) {',
-                '  return i + 1',
-                '}',
+                'const extractedFn = (i: number) => i + 1',
                 'for (let i = 0; i < 2; i++) $setTempo(extractedFn(i))',
             ],
         },
@@ -205,9 +195,7 @@ extracts('A constant stays where its names are', [
         ['const a = 1,', '  b = «a + 1»'],
         {
             function: [
-                'function extractedFn() {',
-                '  return a + 1',
-                '}',
+                'const extractedFn = () => a + 1',
                 'const a = 1,',
                 '  b = extractedFn()',
             ],
@@ -227,9 +215,7 @@ extracts('Braces go around a lone statement', [
                 '}',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 60 + 60',
-                '}',
+                'const extractedFn = () => 60 + 60',
                 'if (true) $setTempo(extractedFn())',
             ],
         },
@@ -249,9 +235,7 @@ extracts('Braces go around a lone statement', [
             ],
             function: [
                 'let a = 1',
-                'function extractedFn() {',
-                '  return a + 1',
-                '}',
+                'const extractedFn = () => a + 1',
                 'if (a) {',
                 '  a = 2',
                 '} else if (extractedFn()) a = 3',
@@ -269,9 +253,7 @@ extracts('Braces go around a lone statement', [
                 '} while (false)',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'do $setTempo(extractedFn())',
                 'while (false)',
             ],

@@ -13,27 +13,27 @@ startClient();
 renames('a variable', [
     [
         'from its declaration',
-        'const fo|o = 1\n$saw(foo)',
+        'const fo|o = 1\na: $saw(foo)',
         'bar',
-        'const bar = 1\n$saw(bar)',
+        'const bar = 1\na: $saw(bar)',
     ],
     [
         'from the end of a use',
-        'const foo = 1\n$saw(foo|)',
+        'const foo = 1\na: $saw(foo|)',
         'bar',
-        'const bar = 1\n$saw(bar)',
+        'const bar = 1\na: $saw(bar)',
     ],
     [
         'bound in a line',
-        'a: $saw(s|eq := 1).amp(seq)\nb: $sine(seq)',
+        'a: $saw(s|eq := 1).amp(seq).lpf(seq)',
         'notes',
-        'a: $saw(notes := 1).amp(notes)\nb: $sine(notes)',
+        'a: $saw(notes := 1).amp(notes).lpf(notes)',
     ],
     [
         'bound in a line, from a use',
-        'a: $saw(seq := 1).amp(seq)\nb: $sine(s|eq)',
+        'a: $saw(seq := 1).amp(seq).lpf(s|eq)',
         'notes',
-        'a: $saw(notes := 1).amp(notes)\nb: $sine(notes)',
+        'a: $saw(notes := 1).amp(notes).lpf(notes)',
     ],
     [
         'that a track reads',
@@ -77,9 +77,9 @@ renames('a name that a track has too', [
     ],
     [
         'a member',
-        'kick: $saw(1)\nconst o = { k|ick: 1 }\n$saw(o.kick)',
+        'kick: $saw(1)\nconst o = { k|ick: 1 }\na: $saw(o.kick)',
         's_x',
-        'kick: $saw(1)\nconst o = { s_x: 1 }\n$saw(o.s_x)',
+        'kick: $saw(1)\nconst o = { s_x: 1 }\na: $saw(o.s_x)',
     ],
     [
         'the track, in a member of its name',
@@ -92,21 +92,21 @@ renames('a name that a track has too', [
 renames('a shorthand property', [
     [
         'from its value',
-        'const g| = 1\n$saw(g, { shape: 1 })\nconst o = { g }',
+        'const g| = 1\na: $saw(g, { shape: 1 })\nconst o = { g }',
         'h',
-        'const h = 1\n$saw(h, { shape: 1 })\nconst o = { g: h }',
+        'const h = 1\na: $saw(h, { shape: 1 })\nconst o = { g: h }',
     ],
     [
         'from its key',
-        'const o = { g|: 1 }\nconst { g } = o\n$saw(g)',
+        'const o = { g|: 1 }\na: {\n  const { g } = o\n  $saw(g)\n}',
         'h',
-        'const o = { h: 1 }\nconst { h: g } = o\n$saw(g)',
+        'const o = { h: 1 }\na: {\n  const { h: g } = o\n  $saw(g)\n}',
     ],
     [
         "that is a module's param",
-        'const shape| = 1\n$saw(1, { shape })',
+        'const shape| = 1\na: $saw(1, { shape })',
         'x',
-        'const x = 1\n$saw(1, { shape: x })',
+        'const x = 1\na: $saw(1, { shape: x })',
     ],
     [
         'to the name of the property after it',

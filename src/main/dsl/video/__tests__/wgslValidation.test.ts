@@ -97,7 +97,7 @@ describe('WGSL the GPU accepts', () => {
     });
 
     it.each(EXAMPLES)('compiles the example %s', async (source) => {
-        const { video } = exec(source);
+        const { video } = exec(source, { dialect: 'sl2' });
         expect(video).not.toBeNull();
         expect(await shaderErrors(video!)).toEqual([]);
     });

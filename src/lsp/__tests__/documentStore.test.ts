@@ -246,9 +246,9 @@ test('a version too many edits ago is lost', () => {
 test.each([
     [
         'the call, for definition',
-        [' $saw(', ''],
+        ['$saw(', ''],
         SpanMapFeature.Definition,
-        at(0, 5),
+        at(0, 6),
         at(0, 11),
     ],
     [

@@ -9,9 +9,11 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import schemas from '@modular/core/schemas.json';
 import { parseSyx, validatePatchGraph } from '@modular/core';
-import type { DSLExecutionOptions } from '../executor';
-import { loadWav, runPatch } from './runPatch';
+import { compilePatch } from '../../../lsp/__tests__/tscCompiler';
+import { type DSLExecutionOptions, executePatchScript } from '../executor';
+import { compiledPatch, loadWav } from './runPatch';
 import { PATCH_EXAMPLES } from './patchExamples';
 
 // Examples run with stub audio files and the bundled DX7 voices.
@@ -42,9 +44,13 @@ describe('every code example evaluates to a valid patch', () => {
     });
 
     test.each(PATCH_EXAMPLES)('$title', ({ code }) => {
-        let result: ReturnType<typeof runPatch>;
+        let result: ReturnType<typeof executePatchScript>;
         try {
-            result = runPatch(code, EXECUTION_OPTIONS);
+            result = executePatchScript(
+                compiledPatch(code, compilePatch(code, 'sl2')),
+                schemas,
+                EXECUTION_OPTIONS,
+            );
         } catch (error) {
             throw new Error(
                 `Example failed to execute:\n\n${code}\n\n→ ${

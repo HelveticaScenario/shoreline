@@ -27,8 +27,8 @@ export function valueTypeDeclarations(
             `/**
  * A chord: a {@link Note}, a colon and a chord symbol, one lane per note,
  * lowest first. The symbol is the one patterns use (see ${patternLink}).
- * @example $saw("c3:M7")        // four lanes: C3, E3, G3, B3
- * @example $saw("eb:m7^1%")     // first inversion, just intonation
+ * @example chord: $saw("c3:M7")        // four lanes: C3, E3, G3, B3
+ * @example chord: $saw("eb:m7^1%")     // first inversion, just intonation
  */
 type Chord = \`\${Note}:\${string}\``,
         ),
@@ -37,8 +37,8 @@ type Chord = \`\${Note}:\${string}\``,
             `/**
  * A scale: a {@link Note} with a scale in parentheses, one lane per note,
  * lowest first, written as in a pattern (see ${patternLink}).
- * @example $saw("d3(dorian)")       // seven lanes
- * @example $saw("c(0 2 4 7 9)")     // your own scale, in semitones
+ * @example scale: $saw("d3(dorian)")       // seven lanes
+ * @example scale: $saw("c(0 2 4 7 9)")     // your own scale, in semitones
  */
 type Scale = \`\${Note}(\${string})\``,
         ),
@@ -122,10 +122,10 @@ type ElementsOf<T extends unknown[][]> = { [K in keyof T]: T[K] extends (infer E
  * - A **{@link Scale}** string like \`"d(dorian)"\`, one lane per note
  * - A **{@link Collection}** from another module, one voice per lane
  * 
- * @example $sine("C4")           // Note string
- * @example $sine(2)              // Number
- * @example $sine("440hz")        // Hz string
- * @example $sine($signal('c').add($sine("1hz").amp(0.1)))   // Collection (1Hz vibrato)
+ * @example tone: $sine("C4")           // Note string
+ * @example tone: $sine(2)              // Number
+ * @example tone: $sine("440hz")        // Hz string
+ * @example tone: $sine($signal('c').add($sine("1hz").amp(0.1)))   // Collection (1Hz vibrato)
  * @see {@link Poly<Signal>} - for multi-lane signals
  * @see {@link Collection} - for module connections
  */
@@ -189,8 +189,8 @@ interface SignalGroup {
  * {@link Poly} takes except a signal group: the module combines all voices
  * into one control signal rather than preserving polyphony.
  *
- * @example $pan($saw("c3"), 0, { spread: 2 })              // Constant spread
- * @example $pan($saw("c3"), 0, { spread: $sine("1hz") })   // Oscillating spread
+ * @example out: $pan($saw("c3"), 0, { spread: 2 })              // Constant spread
+ * @example out: $pan($saw("c3"), 0, { spread: $sine("1hz") })   // Oscillating spread
  * @see {@link Poly} - for polyphonic signals that preserve per-voice data
  * @see {@link Signal} - for single-lane signals
  */

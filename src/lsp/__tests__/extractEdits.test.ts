@@ -23,9 +23,7 @@ extracts('Only the lines that change are formatted', [
             function: [
                 'enum E { A = 1 }',
                 's_lead:    $saw( "c2" )',
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'kick: $saw(extractedFn())  // keep',
                 'lead:    $sine( 2 )',
             ],
@@ -43,9 +41,7 @@ extracts('Only the lines that change are formatted', [
                 ')',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 400 * 2',
-                '}',
+                'const extractedFn = () => 400 * 2',
                 'kick: $saw(1).lpf(',
                 '  // cutoff',
                 '  extractedFn(),',
@@ -112,7 +108,7 @@ extracts('Only the lines that change are formatted', [
             constant:
                 'const a = 1\r\nconst extracted = a + 2\r\nkick: $saw(extracted)\r\n',
             function:
-                'const a = 1\r\nfunction extractedFn() {\r\n  return a + 2\r\n}\r\nkick: $saw(extractedFn())\r\n',
+                'const a = 1\r\nconst extractedFn = () => a + 2\r\nkick: $saw(extractedFn())\r\n',
         },
     ],
     [
@@ -126,9 +122,7 @@ extracts('Only the lines that change are formatted', [
             ],
             function: [
                 '// 🎹🎹',
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 "kick: $noise('white').gain(/* 🎹 */ extractedFn())",
             ],
         },
@@ -148,9 +142,7 @@ extracts('Comments stay with their code', [
             ],
             function: [
                 'const b = 1',
-                'function extractedFn() {',
-                '  return b + 2',
-                '}',
+                'const extractedFn = () => b + 2',
                 '// about the kick',
                 'kick: $saw(extractedFn())',
             ],
@@ -167,9 +159,7 @@ extracts('Comments stay with their code', [
             ],
             function: [
                 '// my patch',
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 'kick: $saw(extractedFn())',
             ],
         },
@@ -184,9 +174,7 @@ extracts('Comments stay with their code', [
                 'kick: $saw(extracted).nope()',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 1 + 2',
-                '}',
+                'const extractedFn = () => 1 + 2',
                 '// @ts-ignore',
                 'kick: $saw(extractedFn()).nope()',
             ],
@@ -201,9 +189,7 @@ extracts('Comments stay with their code', [
                 'kick: $saw(/* pitch */ extracted)',
             ],
             function: [
-                'function extractedFn() {',
-                '  return 1 + 1',
-                '}',
+                'const extractedFn = () => 1 + 1',
                 'kick: $saw(/* pitch */ extractedFn())',
             ],
         },
@@ -216,12 +202,6 @@ extracts('A comment before the end of a statement', [
         '«console.log(1 + 2)» /* keep */;',
         {
             constant: 'const extracted = console.log(1 + 2) /* keep */',
-            function: [
-                'function extractedFn() {',
-                '  return console.log(1 + 2)',
-                '}',
-                'extractedFn() /* keep */',
-            ],
         },
     ],
     [
@@ -229,12 +209,6 @@ extracts('A comment before the end of a statement', [
         ['«console.log(1 + 2)» // keep', ';'],
         {
             constant: 'const extracted = console.log(1 + 2) // keep',
-            function: [
-                'function extractedFn() {',
-                '  return console.log(1 + 2)',
-                '}',
-                'extractedFn() // keep',
-            ],
         },
     ],
     [
@@ -249,9 +223,7 @@ extracts('A comment before the end of a statement', [
             ],
             function: [
                 'let n = 1',
-                'function extractedFn() {',
-                '  return console.log(1)',
-                '}',
+                'const extractedFn = () => console.log(1)',
                 'if (n) extractedFn() /* keep */',
             ],
         },
@@ -261,19 +233,28 @@ extracts('A comment before the end of a statement', [
 extracts('A semicolon that starts a line stays in front', [
     [
         'of a list',
-        ['const x = 1', ';[«x + 1»].map((y) => y)'],
+        [
+            'const f = () => {',
+            '  const x = 1',
+            '  ;[«x + 1»].map((y) => y)',
+            '}',
+        ],
         {
             constant: [
-                'const x = 1',
-                'const extracted = x + 1',
-                ';[extracted].map((y) => y)',
+                'const f = () => {',
+                '  const x = 1',
+                '  const extracted = x + 1',
+                '  ;[extracted].map((y) => y)',
+                '}',
             ],
             function: [
-                'const x = 1',
-                'function extractedFn() {',
-                '  return x + 1',
+                'const f = () => {',
+                '  const x = 1',
+                '  function extractedFn() {',
+                '    return x + 1',
+                '  }',
+                '  ;[extractedFn()].map((y) => y)',
                 '}',
-                ';[extractedFn()].map((y) => y)',
             ],
         },
     ],
@@ -306,9 +287,7 @@ extracts('The text around a value', [
         {
             constant: ['const extracted = (1, 2)', 'const a = extracted'],
             function: [
-                'function extractedFn() {',
-                '  return (1, 2)',
-                '}',
+                'const extractedFn = () => (1, 2)',
                 'const a = extractedFn()',
             ],
         },

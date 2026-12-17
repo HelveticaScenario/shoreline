@@ -111,19 +111,21 @@ describe('the language server', () => {
         ['a plain patch', "kick: $saw('c2')"],
         [
             'a patch with types',
-            'enum E { A = 1 }\nnamespace N { export const q: number = 2 }\nkick: $saw(E.A + N.q)',
+            'type Pitch = number\nconst q: Pitch = 2\nkick: $saw(q)',
         ],
         [
             'labels and bindings',
-            'lead: $sine(seq := $`c e`).amp(level := 0.5)\nbass: $saw(seq)',
+            'const seq = $`c e`\nlead: $sine(seq).amp(level := 0.5)\nbass: $saw(seq)',
         ],
         [
             'a refused patch',
-            "kick: $tr909.kick($'0 0')\n$slider(name, 1, 0, 5)",
+            "kick: $tr909.kick($'0 0')\nconst s = $slider(name, 1, 0, 5)",
         ],
         ["a comment like the map's", 'a: 1\n//# sourceMappingURL=b.map'],
         ['no text', ''],
     ])('compiles %s as the test suites do', async (_what, source) => {
-        expect(await client.compile(source)).toEqual(compilePatch(source));
+        expect(await client.compile(source)).toEqual(
+            compilePatch(source, 'sl2'),
+        );
     });
 });

@@ -100,7 +100,7 @@ const trackError = {
     kinds: new Map(),
 };
 /** A patch with one valid track and one refused label. */
-const WITH_LABEL_ERROR = 'x;\na: $saw(1)\nm$q: 1';
+const WITH_LABEL_ERROR = 'const _x = x;\na: $saw(1)\nm$q: 1';
 
 describe('a check that fails', () => {
     test('in tsc keeps every other error and says so', async () => {
@@ -184,7 +184,7 @@ describe('a check that is interrupted', () => {
     test.each([LSPErrorCodes.ContentModified, LSPErrorCodes.RequestCancelled])(
         'with %i starts over',
         async (code) => {
-            const { ask, diagnose } = await openPatch('x', {
+            const { ask, diagnose } = await openPatch('const _x = x', {
                 ask: failsAtFirst(code, 3, someErrors),
             });
             expect(await diagnose()).toEqual([[2304, 1]]);
@@ -203,7 +203,7 @@ describe('a check that is interrupted', () => {
     });
 
     test('every time fails in the end', async () => {
-        const { ask, diagnose } = await openPatch('x', {
+        const { ask, diagnose } = await openPatch('const _x = x', {
             ask: fails(LSPErrorCodes.ContentModified),
         });
         expect(await diagnose()).toEqual([['SL2000', 2]]);
@@ -211,7 +211,7 @@ describe('a check that is interrupted', () => {
     });
 
     test('by its own cancellation stops', async () => {
-        const { abort, ask, diagnose } = await openPatch('x', {
+        const { abort, ask, diagnose } = await openPatch('const _x = x', {
             ask: fails(LSPErrorCodes.RequestCancelled),
         });
         abort.abort();
@@ -222,10 +222,10 @@ describe('a check that is interrupted', () => {
     });
 
     test('by an edit stops', async () => {
-        const { ask, diagnose, docs } = await openPatch('x', {
+        const { ask, diagnose, docs } = await openPatch('const _x = x', {
             async ask() {
                 docs.onDidChange({
-                    contentChanges: [{ text: 'y' }],
+                    contentChanges: [{ text: 'const _y = y' }],
                     textDocument: { uri: URI, version: 2 },
                 });
                 throw new ResponseError(
@@ -241,7 +241,7 @@ describe('a check that is interrupted', () => {
     });
 
     test('by closing the patch stops without logging', async () => {
-        const { diagnose, docs } = await openPatch('x', {
+        const { diagnose, docs } = await openPatch('const _x = x', {
             async ask() {
                 docs.onDidClose({ textDocument: { uri: URI } });
                 throw new ResponseError(
@@ -258,7 +258,7 @@ describe('a check that is interrupted', () => {
 });
 
 test('an error that comes twice shows once', async () => {
-    const { diagnose } = await openPatch('x', {
+    const { diagnose } = await openPatch('const _x = x', {
         ask: async () => ({ items: [typeError, typeError] }),
     });
     expect(await diagnose()).toEqual([[2304, 1]]);
@@ -270,7 +270,7 @@ test('two errors on the same text both show', async () => {
         code: 2552,
         message: "Cannot find name 'x'. Did you mean 'X'?",
     };
-    const { diagnose } = await openPatch('x', {
+    const { diagnose } = await openPatch('const _x = x', {
         ask: async () => ({ items: [typeError, other] }),
     });
     expect(await diagnose()).toEqual([
@@ -280,7 +280,7 @@ test('two errors on the same text both show', async () => {
 });
 
 test('a patch without tracks asks only tsc', async () => {
-    const { check, diagnose } = await openPatch('x', {
+    const { check, diagnose } = await openPatch('const _x = x', {
         ask: async () => someErrors,
     });
     await diagnose();

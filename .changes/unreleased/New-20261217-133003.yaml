@@ -1,0 +1,3 @@
+kind: New
+body: 'Live update feedback: updated tracks flash briefly in the editor gutter and status bar when a patch update lands, and tracks held at their previous state due to an error show a held-state gutter marker.'
+time: 2026-12-17T13:30:03.000000-05:00

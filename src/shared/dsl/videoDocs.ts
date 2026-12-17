@@ -40,11 +40,11 @@ export const VIDEO_INTRO = {
     description:
         'Video synthesis. Patches build a graph of signals that is drawn per pixel behind the code in the editor when a patch calls `$v.out`. View, Toggle Performance Window (Control+Shift+V on macOS, Ctrl+Shift+Y elsewhere) opens a second window for an audience that shows the same picture with the code laid over it, in a font, size, theme and opacity of its own, set in the Perform tab of the sidebar; View, Toggle Performance Code (Control+Shift+H) fades that code in and out. While the window is open, the picture behind the code takes the shape and resolution of that window, and a copy of the window shows in the corner of the editor. Video signals cannot be connected to audio inputs.\n\nEvery video signal is a color with an alpha at each pixel. A number, such as the frequency of an oscillator or a mix amount, can be given a signal too, and reads its brightness; a gray signal, such as an oscillator or a ramp, gives the same value in every channel. The generators draw at the position of each pixel, so `$v.osc(10)` already varies across the frame; their config takes other coordinates when you want them. The picture shows a signal laid over black by its alpha. As in Hydra, channels may go below 0 or above 1 from one function to the next; they are clipped to 0..1 only where the picture is shown and where a frame is stored for feedback.\n\nSliders, buttons and audio signals can be passed anywhere a number is accepted, and the picture follows them live. A pattern is an audio signal like any other, and its values are used as they are, so `` $`0 0.25 0.5 0.75` `` steps through four hues a cycle. Audio signals are sampled about 60 times a second and used in volts as the audio graph produces them, so scale them to the range an input expects, for example `.range(0, 1)`; `.range(min, max)` on a video signal sets any other range, such as `.range(1, 3)` for a zoom of one to three times. A signal of several lanes, such as a chord or a stereo pair, is summed to one.',
     examples: [
-        '$v.osc(10).kaleid(6).hsv().out()',
-        "$v.out($v.hsv($slider('Hue', 0.3, 0, 1), 1, $slider('Level', 1, 0, 1)))",
-        '$v.out($v.hsv($`0 0.25 0.5 0.75`, 1, $arrange([2, $`1 0.5`], [1, $`1`])))',
-        "$v.out($v.hsv($sine('0.2hz').range(0, 1), 1, $v.shape($sine('1hz').range(0.1, 0.4))))",
-        "$v.out($v.hsv($sine(['0.1hz', '0.13hz']).range(0, 0.5)))",
+        'const visual = $v.osc(10).kaleid(6).hsv().out()',
+        "const visual = $v.out($v.hsv($slider('Hue', 0.3, 0, 1), 1, $slider('Level', 1, 0, 1)))",
+        'const visual = $v.out($v.hsv($`0 0.25 0.5 0.75`, 1, $arrange([2, $`1 0.5`], [1, $`1`])))',
+        "const visual = $v.out($v.hsv($sine('0.2hz').range(0, 1), 1, $v.shape($sine('1hz').range(0.1, 0.4))))",
+        "const visual = $v.out($v.hsv($sine(['0.1hz', '0.13hz']).range(0, 0.5)))",
     ],
 };
 
@@ -55,7 +55,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         description:
             'Seconds since the patch started. It stands still while the patch is stopped and starts again from 0 when the patch is restarted. Use it as a phase to animate an oscillator.',
         params: [],
-        examples: ['$v.out($v.solid($v.osc(4, $v.time), 0, 0))'],
+        examples: ['const visual = $v.out($v.solid($v.osc(4, $v.time), 0, 0))'],
         declarations: ['readonly time: VideoSignal;'],
     },
     {
@@ -91,10 +91,10 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.solid($v.ramp(), $v.ramp('vertical'), 0.5))",
-            "$v.out($v.hsv($v.osc(6, $v.time, 0, { input: $v.ramp('radial') })))",
-            "$v.out($v.hsv($v.ramp('angular', { rotate: $v.time.osc(0.1) })))",
-            "$v.out($v.solid($v.osc(8, 0, 0, { input: $v.ramp('horizontal', { rotate: 0.125, zoom: 2 }) }), 0.2, 0.5))",
+            "const visual = $v.out($v.solid($v.ramp(), $v.ramp('vertical'), 0.5))",
+            "const visual = $v.out($v.hsv($v.osc(6, $v.time, 0, { input: $v.ramp('radial') })))",
+            "const visual = $v.out($v.hsv($v.ramp('angular', { rotate: $v.time.osc(0.1) })))",
+            "const visual = $v.out($v.solid($v.osc(8, 0, 0, { input: $v.ramp('horizontal', { rotate: 0.125, zoom: 2 }) }), 0.2, 0.5))",
         ],
         declarations: [
             "ramp(\n    axis?: 'horizontal' | 'vertical' | 'radial' | 'angular',\n    config?: {\n        zoom?: VideoValue;\n        rotate?: VideoValue;\n        shiftX?: VideoValue;\n        shiftY?: VideoValue;\n    },\n): VideoSignal;",
@@ -129,9 +129,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.solid($v.osc(8), 0, 0))',
-            '$v.osc(10, $v.time.mult(0.1), 0.2).out()',
-            "$v.out($v.solid($v.osc(3, $v.time, 0, { shape: 'saw' }), $v.osc(5, 0, 0, { input: $v.ramp('vertical') }), 0.3))",
+            'const visual = $v.out($v.solid($v.osc(8), 0, 0))',
+            'const visual = $v.osc(10, $v.time.mult(0.1), 0.2).out()',
+            "const visual = $v.out($v.solid($v.osc(3, $v.time, 0, { shape: 'saw' }), $v.osc(5, 0, 0, { input: $v.ramp('vertical') }), 0.3))",
         ],
         declarations: [
             "osc(\n    freq?: VideoValue,\n    phase?: VideoValue,\n    offset?: VideoValue,\n    config?: { shape?: 'sine' | 'triangle' | 'saw' | 'square'; input?: VideoValue },\n): VideoSignal;",
@@ -165,8 +165,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.hsv(0.35, 1, $v.invert($v.comparator($v.diff($v.ramp('vertical'), $v.add(0.5, $v.mult($v.fromAudio($sine('110hz')), 0.08))), 0.01, 0.01))))",
-            "$v.out($v.hsv($v.fromAudio($saw('55hz'), $v.ramp('radial'), { samples: 1024 }), 1, 1))",
+            "const visual = $v.out($v.hsv(0.35, 1, $v.invert($v.comparator($v.diff($v.ramp('vertical'), $v.add(0.5, $v.mult($v.fromAudio($sine('110hz')), 0.08))), 0.01, 0.01))))",
+            "const visual = $v.out($v.hsv($v.fromAudio($saw('55hz'), $v.ramp('radial'), { samples: 1024 }), 1, 1))",
         ],
         declarations: [
             'fromAudio(signal: Collection | CollectionWithRange, position?: VideoValue, config?: { samples?: number; trigger?: boolean }): VideoSignal;',
@@ -225,10 +225,10 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.scopeXY($stereo($sine('c3'), $sine('g3'))).out()",
-            "$v.out($v.mult($v.scopeXY($stereo($sine(['c3', 'e3']), $sine('g2')), { persistence: 0.9 }), $v.hsv(0.4, 0.8, 1)))",
-            "$scopeXY($stereo($sine('110hz'), $sine('165hz')), { lineWidth: 1.5 })",
-            "$scopeXY($stereo($sine('c3'), $sine('g3')), { intensity: $slider('Beam', 0.6, 0, 1), lineWidth: $sine('0.25hz').range(0.5, 3) })",
+            "const visual = $v.scopeXY($stereo($sine('c3'), $sine('g3'))).out()",
+            "const visual = $v.out($v.mult($v.scopeXY($stereo($sine(['c3', 'e3']), $sine('g2')), { persistence: 0.9 }), $v.hsv(0.4, 0.8, 1)))",
+            "const xy = $scopeXY($stereo($sine('110hz'), $sine('165hz')), { lineWidth: 1.5 })",
+            "const xy = $scopeXY($stereo($sine('c3'), $sine('g3')), { intensity: $slider('Beam', 0.6, 0, 1), lineWidth: $sine('0.25hz').range(0.5, 3) })",
         ],
         declarations: [
             "scopeXY(signal: ScopeSignal, config?: { fit?: 'cover' | 'contain' | 'stretch'; xRange?: [number, number]; yRange?: [number, number]; samples?: number; intensity?: number | Collection | CollectionWithRange; persistence?: number | Collection | CollectionWithRange; lineWidth?: number | Collection | CollectionWithRange; upsample?: boolean }): VideoSignal;",
@@ -267,10 +267,10 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv($v.noise(6, $v.mult($v.time, 0.5))))',
-            "$v.out($v.noise(3, $v.mult($v.time, 0.2), { type: 'fbm' }))",
-            "$v.out($v.hsv(0.08, 0.6, $v.noise(4, $v.mult($v.time, 0.1), { type: 'ridged' })))",
-            "$v.out($v.hsv(0.6, 1, $v.comparator($v.noise(1, $v.time, { mapX: $v.mult($v.ramp('radial'), 10), mapY: $v.mult($v.ramp('angular'), 6) }), 0.5, 0.05)))",
+            'const visual = $v.out($v.hsv($v.noise(6, $v.mult($v.time, 0.5))))',
+            "const visual = $v.out($v.noise(3, $v.mult($v.time, 0.2), { type: 'fbm' }))",
+            "const visual = $v.out($v.hsv(0.08, 0.6, $v.noise(4, $v.mult($v.time, 0.1), { type: 'ridged' })))",
+            "const visual = $v.out($v.hsv(0.6, 1, $v.comparator($v.noise(1, $v.time, { mapX: $v.mult($v.ramp('radial'), 10), mapY: $v.mult($v.ramp('angular'), 6) }), 0.5, 0.05)))",
         ],
         declarations: [
             "noise(\n    scale?: VideoValue,\n    z?: VideoValue,\n    config?: { type?: 'simplex' | 'perlin' | 'value' | 'fbm' | 'ridged'; mapX?: VideoValue; mapY?: VideoValue },\n): VideoSignal;",
@@ -303,8 +303,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.hsv(0.55, 0.8, $v.voronoi(1, $v.mult($v.time, 2), { mapX: $v.mult($v.ramp(), 8), mapY: $v.mult($v.ramp('vertical'), 5) })))",
-            '$v.voronoi(6, $v.time).invert().tint(0.1).out()',
+            "const visual = $v.out($v.hsv(0.55, 0.8, $v.voronoi(1, $v.mult($v.time, 2), { mapX: $v.mult($v.ramp(), 8), mapY: $v.mult($v.ramp('vertical'), 5) })))",
+            'const visual = $v.voronoi(6, $v.time).invert().tint(0.1).out()',
         ],
         declarations: [
             'voronoi(scale?: VideoValue, z?: VideoValue, config?: { mapX?: VideoValue; mapY?: VideoValue }): VideoSignal;',
@@ -347,8 +347,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv(0.12, 1, $v.polygon(5, 0.3, 0.02)))',
-            '$v.polygon(6, 0.2).rotate($v.mult($v.time, 0.1)).tint(0.6).out()',
+            'const visual = $v.out($v.hsv(0.12, 1, $v.polygon(5, 0.3, 0.02)))',
+            'const visual = $v.polygon(6, 0.2).rotate($v.mult($v.time, 0.1)).tint(0.6).out()',
         ],
         declarations: [
             "polygon(\n    sides?: VideoValue,\n    size?: VideoValue,\n    softness?: VideoValue,\n    config?: {\n        falloff?: 'linear' | 'smooth' | 'smoother' | 'in' | 'out';\n        mapX?: VideoValue;\n        mapY?: VideoValue;\n    },\n): VideoSignal;",
@@ -367,8 +367,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv(0.6, 1, $v.blur($v.polygon(5, 0.2, 0.001), 0.04)))',
-            '$v.polygon(6, 0.18, 0.002).tint(0.12).pipe((c) => c.add(c.blur(0.04).mult(2))).out()',
+            'const visual = $v.out($v.hsv(0.6, 1, $v.blur($v.polygon(5, 0.2, 0.001), 0.04)))',
+            'const visual = $v.polygon(6, 0.18, 0.002).tint(0.12).pipe((c) => c.add(c.blur(0.04).mult(2))).out()',
         ],
         declarations: [
             'blur(input: VideoSignal, radius?: VideoValue): VideoSignal;',
@@ -392,8 +392,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.bloom($v.hsv(0.1, 1, $v.polygon(5, 0.15, 0.002)), 0.05, 2))',
-            '$v.polygon(6, 0.15, 0.002).tint(0.55).bloom(0.06, 2.5).out()',
+            'const visual = $v.out($v.bloom($v.hsv(0.1, 1, $v.polygon(5, 0.15, 0.002)), 0.05, 2))',
+            'const visual = $v.polygon(6, 0.15, 0.002).tint(0.55).bloom(0.06, 2.5).out()',
         ],
         declarations: [
             'bloom(input: VideoSignal, radius?: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -411,7 +411,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'Gain on the result, which is clipped to 0..1 (default 1)',
             },
         ],
-        examples: ['$v.out($v.hsv(0.4, 1, $v.edges($v.noise(6, $v.time), 4)))'],
+        examples: [
+            'const visual = $v.out($v.hsv(0.4, 1, $v.edges($v.noise(6, $v.time), 4)))',
+        ],
         declarations: [
             'edges(input: VideoSignal, amount?: VideoValue): VideoSignal;',
         ],
@@ -434,8 +436,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.image('/pictures/photo.png'))",
-            "$v.image('/pictures/photo.png', { fit: 'contain' }).kaleid(6).hue($v.time.osc(0.05)).out()",
+            "const visual = $v.out($v.image('/pictures/photo.png'))",
+            "const visual = $v.image('/pictures/photo.png', { fit: 'contain' }).kaleid(6).hue($v.time.osc(0.05)).out()",
         ],
         declarations: [
             "image(path: string, config?: { fit?: 'cover' | 'contain' | 'stretch' }): VideoSignal;",
@@ -469,11 +471,11 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.video('/clips/loop.mp4'))",
-            "$v.video('/clips/loop.mp4').mult($v.hsv($v.ramp(), 0.5, 1)).warp({ rotate: 0.02 }).out()",
-            "$v.video('/clips/loop.mp4', { speed: 0.5, loop: [1, 2.5] }).out()",
-            "const clip = $v.video('/clips/loop.mp4')\nclip.out()\nsoundtrack: clip.audio",
-            "const clip = $v.video('/clips/loop.mp4')\nclip.hue(clip._playhead.mul(0.2)).out()",
+            "const visual = $v.out($v.video('/clips/loop.mp4'))",
+            "const visual = $v.video('/clips/loop.mp4').mult($v.hsv($v.ramp(), 0.5, 1)).warp({ rotate: 0.02 }).out()",
+            "const visual = $v.video('/clips/loop.mp4', { speed: 0.5, loop: [1, 2.5] }).out()",
+            "const clip = $v.video('/clips/loop.mp4')\nconst visual = clip.out()\nsoundtrack: clip.audio",
+            "const clip = $v.video('/clips/loop.mp4')\nconst visual = clip.hue(clip._playhead.mul(0.2)).out()",
         ],
         declarations: [
             "video(\n    path: string,\n    config?: {\n        fit?: 'cover' | 'contain' | 'stretch';\n        speed?: number;\n        loop?: [start: number, end?: number];\n    },\n): VideoFile;",
@@ -497,8 +499,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.camera())',
-            "$v.camera({ fit: 'contain' }).kaleid(6).hue($v.time.osc(0.05)).out()",
+            'const visual = $v.out($v.camera())',
+            "const visual = $v.camera({ fit: 'contain' }).kaleid(6).hue($v.time.osc(0.05)).out()",
         ],
         declarations: [
             "camera(config?: { device?: string; fit?: 'cover' | 'contain' | 'stretch' }): VideoSignal;",
@@ -521,8 +523,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.screen())',
-            "$v.screen({ display: 2, fit: 'contain' }).hue($v.time.osc(0.05)).out()",
+            'const visual = $v.out($v.screen())',
+            "const visual = $v.screen({ display: 2, fit: 'contain' }).hue($v.time.osc(0.05)).out()",
         ],
         declarations: [
             "screen(config?: { display?: number; fit?: 'cover' | 'contain' | 'stretch' }): VideoSignal;",
@@ -565,10 +567,10 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv(0.6, 1, $v.shape(0.3, 0.05)))',
-            '$v.out($v.hsv(0.1, 1, $v.shape(0.15, 0.01, { mapX: $v.add($v.ramp(), $v.time.osc(0.25).range(-0.3, 0.3)) })))',
-            "$v.out($v.hsv($v.time, 1, $v.shape(0.2, 0, { shape: 'diamond' })))",
-            "$v.out($v.shape(0.3, 0.3, { falloff: 'smooth' }))",
+            'const visual = $v.out($v.hsv(0.6, 1, $v.shape(0.3, 0.05)))',
+            'const visual = $v.out($v.hsv(0.1, 1, $v.shape(0.15, 0.01, { mapX: $v.add($v.ramp(), $v.time.osc(0.25).range(-0.3, 0.3)) })))',
+            "const visual = $v.out($v.hsv($v.time, 1, $v.shape(0.2, 0, { shape: 'diamond' })))",
+            "const visual = $v.out($v.shape(0.3, 0.3, { falloff: 'smooth' }))",
         ],
         declarations: [
             "shape(\n    size?: VideoValue,\n    softness?: VideoValue,\n    config?: {\n        shape?: 'circle' | 'box' | 'diamond';\n        falloff?: 'linear' | 'smooth' | 'smoother' | 'in' | 'out';\n        mapX?: VideoValue;\n        mapY?: VideoValue;\n    },\n): VideoSignal;",
@@ -585,7 +587,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'b', description: 'Blue (default 0)' },
             { name: 'a', description: 'Alpha (default 1, opaque)' },
         ],
-        examples: ["$v.out($v.solid($v.ramp(), $v.ramp('vertical'), 1))"],
+        examples: [
+            "const visual = $v.out($v.solid($v.ramp(), $v.ramp('vertical'), 1))",
+        ],
         declarations: [
             'solid(r?: VideoValue, g?: VideoValue, b?: VideoValue, a?: VideoValue): VideoSignal;',
         ],
@@ -612,8 +616,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv($v.ramp(), 1, 1))',
-            "$v.out($v.hsv($v.osc(2, $v.time), 0.8, $v.ramp('vertical')))",
+            'const visual = $v.out($v.hsv($v.ramp(), 1, 1))',
+            "const visual = $v.out($v.hsv($v.osc(2, $v.time), 0.8, $v.ramp('vertical')))",
         ],
         declarations: [
             'hsv(hue: VideoValue, saturation?: VideoValue, value?: VideoValue): VideoSignal;',
@@ -639,7 +643,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
                 description: '0 is gray, 1 is unchanged (default 1)',
             },
         ],
-        examples: ['$v.out($v.procAmp($v.hsv($v.ramp()), 1.5, -0.2, 0.5))'],
+        examples: [
+            'const visual = $v.out($v.procAmp($v.hsv($v.ramp()), 1.5, -0.2, 0.5))',
+        ],
         declarations: [
             'procAmp(\n    input: VideoValue,\n    gain?: VideoValue,\n    bias?: VideoValue,\n    saturation?: VideoValue,\n): VideoSignal;',
         ],
@@ -651,7 +657,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             "Sum of each channel, alpha included, as Hydra's `add`. Nothing is clipped until it is shown or stored in a frame, so a sum past 1 still counts in whatever reads it next.",
         params: [],
         examples: [
-            "$v.out($v.hsv($v.add($v.ramp(), $v.osc(3, 0, 0, { input: $v.ramp('vertical') }))))",
+            "const visual = $v.out($v.hsv($v.add($v.ramp(), $v.osc(3, 0, 0, { input: $v.ramp('vertical') }))))",
         ],
         declarations: ['add(a: VideoValue, b: VideoValue): VideoSignal;'],
     },
@@ -661,7 +667,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
         description:
             'Product of each channel, alpha included. Multiplying by a gray darkens.',
         params: [],
-        examples: ["$v.out($v.mult($v.hsv($v.ramp()), $v.ramp('vertical')))"],
+        examples: [
+            "const visual = $v.out($v.mult($v.hsv($v.ramp()), $v.ramp('vertical')))",
+        ],
         declarations: ['mult(a: VideoValue, b: VideoValue): VideoSignal;'],
     },
     {
@@ -670,7 +678,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
         description:
             'Absolute difference of each channel. The alpha is the larger of the two.',
         params: [],
-        examples: ["$v.out($v.hsv($v.diff($v.ramp(), $v.ramp('vertical'))))"],
+        examples: [
+            "const visual = $v.out($v.hsv($v.diff($v.ramp(), $v.ramp('vertical'))))",
+        ],
         declarations: ['diff(a: VideoValue, b: VideoValue): VideoSignal;'],
     },
     {
@@ -680,7 +690,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             'The larger of each channel. With shapes this is their union.',
         params: [],
         examples: [
-            '$v.out($v.hsv(0.1, 1, $v.max($v.shape(0.2), $v.shape(0.2, 0.01, { mapX: $v.add($v.ramp(), 0.2) }))))',
+            'const visual = $v.out($v.hsv(0.1, 1, $v.max($v.shape(0.2), $v.shape(0.2, 0.01, { mapX: $v.add($v.ramp(), 0.2) }))))',
         ],
         declarations: ['max(a: VideoValue, b: VideoValue): VideoSignal;'],
     },
@@ -691,7 +701,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             'The smaller of each channel. With shapes this is their intersection.',
         params: [],
         examples: [
-            '$v.out($v.hsv(0.5, 1, $v.min($v.shape(0.3), $v.shape(0.3, 0.01, { mapX: $v.add($v.ramp(), 0.2) }))))',
+            'const visual = $v.out($v.hsv(0.5, 1, $v.min($v.shape(0.3), $v.shape(0.3, 0.01, { mapX: $v.add($v.ramp(), 0.2) }))))',
         ],
         declarations: ['min(a: VideoValue, b: VideoValue): VideoSignal;'],
     },
@@ -707,8 +717,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.invert($v.hsv($v.ramp())))',
-            "$v.out($v.invert($v.hsv($v.ramp()), $sine('0.25hz').range(0, 1)))",
+            'const visual = $v.out($v.invert($v.hsv($v.ramp())))',
+            "const visual = $v.out($v.invert($v.hsv($v.ramp()), $sine('0.25hz').range(0, 1)))",
         ],
         declarations: [
             'invert(input: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -725,7 +735,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.mix($v.hsv($v.ramp()), $v.hsv($v.ramp('vertical')), $v.time.osc(0.25)))",
+            "const visual = $v.out($v.mix($v.hsv($v.ramp()), $v.hsv($v.ramp('vertical')), $v.time.osc(0.25)))",
         ],
         declarations: [
             'mix(a: VideoValue, b: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -743,8 +753,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.blend($v.hsv($v.ramp()), $v.hsv($v.ramp('vertical')), $v.time.osc(0.25).range(-0.5, 1.5)))",
-            '$v.out($v.feedback((prev) => $v.blend($v.hsv($v.time.osc(0.1), 1, $v.shape(0.1)), prev, 0.9)))',
+            "const visual = $v.out($v.blend($v.hsv($v.ramp()), $v.hsv($v.ramp('vertical')), $v.time.osc(0.25).range(-0.5, 1.5)))",
+            'const visual = $v.out($v.feedback((prev) => $v.blend($v.hsv($v.time.osc(0.1), 1, $v.shape(0.1)), prev, 0.9)))',
         ],
         declarations: [
             'blend(a: VideoValue, b: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -760,8 +770,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'max', description: 'The value 1 becomes (default 1)' },
         ],
         examples: [
-            "$v.out($v.hsv($v.ramp('angular', { zoom: $v.range($v.time.osc(0.1), 1, 3) })))",
-            '$v.out($v.hsv($v.ramp().range(0, 0.5)))',
+            "const visual = $v.out($v.hsv($v.ramp('angular', { zoom: $v.range($v.time.osc(0.1), 1, 3) })))",
+            'const visual = $v.out($v.hsv($v.ramp().range(0, 0.5)))',
         ],
         declarations: [
             'range(input: VideoValue, min?: VideoValue, max?: VideoValue): VideoSignal;',
@@ -779,7 +789,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'Repeats as the input goes from 0 to 1 (default 1)',
             },
         ],
-        examples: ['$v.out($v.hsv($v.wrap($v.ramp(), 4)))'],
+        examples: ['const visual = $v.out($v.hsv($v.wrap($v.ramp(), 4)))'],
         declarations: [
             'wrap(input: VideoValue, gain?: VideoValue): VideoSignal;',
         ],
@@ -795,7 +805,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
                 description: 'Scale before the fold (default 1)',
             },
         ],
-        examples: ['$v.out($v.hsv($v.fold($v.ramp(), 3)))'],
+        examples: ['const visual = $v.out($v.hsv($v.fold($v.ramp(), 3)))'],
         declarations: [
             'fold(input: VideoValue, gain?: VideoValue): VideoSignal;',
         ],
@@ -823,8 +833,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv(0.1, 1, $v.comparator($v.osc(4), 0.5, 0.1)))',
-            '$v.out($v.hsv(0.6, 1, $v.comparator($v.ramp(), 0.3, 0, { invert: true })))',
+            'const visual = $v.out($v.hsv(0.1, 1, $v.comparator($v.osc(4), 0.5, 0.1)))',
+            'const visual = $v.out($v.hsv(0.6, 1, $v.comparator($v.ramp(), 0.3, 0, { invert: true })))',
         ],
         declarations: [
             'comparator(\n    input: VideoValue,\n    threshold?: VideoValue,\n    softness?: VideoValue,\n    config?: { invert?: boolean },\n): VideoSignal;',
@@ -847,7 +857,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'Half the width of the edge, on each side of `threshold` (default 0.04)',
             },
         ],
-        examples: ['$v.out($v.thresh($v.noise(4, $v.time), 0.5, 0.1))'],
+        examples: [
+            'const visual = $v.out($v.thresh($v.noise(4, $v.time), 0.5, 0.1))',
+        ],
         declarations: [
             'thresh(input: VideoValue, threshold?: VideoValue, tolerance?: VideoValue): VideoSignal;',
         ],
@@ -868,7 +880,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'The curve the steps are spaced along; below 1 crowds them toward the bright end (default 0.6)',
             },
         ],
-        examples: ['$v.out($v.hsv($v.posterize($v.ramp(), 5, 1)))'],
+        examples: [
+            'const visual = $v.out($v.hsv($v.posterize($v.ramp(), 5, 1)))',
+        ],
         declarations: [
             'posterize(input: VideoValue, bins?: VideoValue, gamma?: VideoValue): VideoSignal;',
         ],
@@ -879,7 +893,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         description: 'Shows `fg` where `mask` is 1 and `bg` where it is 0.',
         params: [],
         examples: [
-            '$v.out($v.key($v.hsv(0.9), $v.hsv($v.ramp(), 1, 0.5), $v.shape(0.3)))',
+            'const visual = $v.out($v.key($v.hsv(0.9), $v.hsv($v.ramp(), 1, 0.5), $v.shape(0.3)))',
         ],
         declarations: [
             'key(fg: VideoValue, bg: VideoValue, mask: VideoValue): VideoSignal;',
@@ -895,8 +909,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'top', description: 'The signal laid over it' },
         ],
         examples: [
-            '$v.out($v.layer($v.osc(8).hsv(), $v.noise(4, $v.time).luma(0.5, 0.05)))',
-            '$v.osc(20, $v.time).tint(0.6).layer($v.hsv(0.1, 1, $v.shape(0.2)).mask($v.shape(0.2))).out()',
+            'const visual = $v.out($v.layer($v.osc(8).hsv(), $v.noise(4, $v.time).luma(0.5, 0.05)))',
+            'const visual = $v.osc(20, $v.time).tint(0.6).layer($v.hsv(0.1, 1, $v.shape(0.2)).mask($v.shape(0.2))).out()',
         ],
         declarations: [
             'layer(base: VideoValue, top: VideoValue): VideoSignal;',
@@ -916,7 +930,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.layer($v.hsv(0.6), $v.osc(10).hsv().mask($v.shape(0.3, 0.05))))',
+            'const visual = $v.out($v.layer($v.hsv(0.6), $v.osc(10).hsv().mask($v.shape(0.3, 0.05))))',
         ],
         declarations: [
             'mask(input: VideoValue, mask: VideoValue, config?: { keepColor?: boolean }): VideoSignal;',
@@ -950,8 +964,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.layer($v.hsv(0.7, 0.6, 0.4), $v.voronoi(6, $v.time).luma(0.4, 0.02)))',
-            '$v.out($v.layer($v.osc(8).hsv(), $v.noise(4, $v.time).luma(0.4, 0.05, { invert: true })))',
+            'const visual = $v.out($v.layer($v.hsv(0.7, 0.6, 0.4), $v.voronoi(6, $v.time).luma(0.4, 0.02)))',
+            'const visual = $v.out($v.layer($v.osc(8).hsv(), $v.noise(4, $v.time).luma(0.4, 0.05, { invert: true })))',
         ],
         declarations: [
             'luma(input: VideoValue, threshold?: VideoValue, tolerance?: VideoValue, config?: { invert?: boolean; keepColor?: boolean }): VideoSignal;',
@@ -991,8 +1005,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.feedback((prev) => $v.mix($v.hsv($v.time, 1, $v.shape(0.1)), prev, 0.9), { zoom: 1.02, rotate: 0.004 }))',
-            '$v.out($v.feedback((prev) => $v.add($v.hsv($v.time.osc(0.2), 1, $v.shape(0.05, 0.01, { mapX: $v.add($v.ramp(), -0.2) })), $v.mult(prev, 0.96)), { rotate: 0.01 }))',
+            'const visual = $v.out($v.feedback((prev) => $v.mix($v.hsv($v.time, 1, $v.shape(0.1)), prev, 0.9), { zoom: 1.02, rotate: 0.004 }))',
+            'const visual = $v.out($v.feedback((prev) => $v.add($v.hsv($v.time.osc(0.2), 1, $v.shape(0.05, 0.01, { mapX: $v.add($v.ramp(), -0.2) })), $v.mult(prev, 0.96)), { rotate: 0.01 }))',
         ],
         declarations: [
             "feedback(\n    update: (prev: VideoSignal) => VideoSignal,\n    config?: {\n        zoom?: VideoValue;\n        rotate?: VideoValue;\n        shiftX?: VideoValue;\n        shiftY?: VideoValue;\n        edge?: 'clamp' | 'repeat' | 'mirror';\n    },\n): VideoSignal;",
@@ -1011,7 +1025,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            'const dot = $v.hsv(0.3, 1, $v.shape(0.12, 0.01, { mapX: $v.add($v.ramp(), $v.time.osc(0.5).range(-0.3, 0.3)) })); $v.out($v.add(dot, $v.frameDelay(dot, 6).mult(0.5)))',
+            'const dot = $v.hsv(0.3, 1, $v.shape(0.12, 0.01, { mapX: $v.add($v.ramp(), $v.time.osc(0.5).range(-0.3, 0.3)) }))\nconst visual = $v.out($v.add(dot, $v.frameDelay(dot, 6).mult(0.5)))',
         ],
         declarations: [
             'frameDelay(input: VideoSignal, frames?: number): VideoSignal;',
@@ -1030,9 +1044,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv($v.preview($v.osc(4))))',
-            "$v.out($v.preview($v.hsv($v.ramp('radial')), { view: 'waveform' }))",
-            "$v.out($v.preview($v.hsv($v.ramp('angular')), { view: 'vectorscope' }))",
+            'const visual = $v.out($v.hsv($v.preview($v.osc(4))))',
+            "const visual = $v.out($v.preview($v.hsv($v.ramp('radial')), { view: 'waveform' }))",
+            "const visual = $v.out($v.preview($v.hsv($v.ramp('angular')), { view: 'vectorscope' }))",
         ],
         declarations: [
             "preview<T extends VideoSignal>(signal: T, config?: { view?: 'image' | 'waveform' | 'vectorscope' }): T;",
@@ -1094,8 +1108,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv($v.warp($v.noise(4), { rotate: $v.mult($v.time, 0.05), zoom: 2 })))',
-            '$v.out($v.warp($v.hsv($v.shape(0.15)), { shiftX: $v.time.osc(0.25).range(-0.3, 0.3), rotate: 0.1 }))',
+            'const visual = $v.out($v.hsv($v.warp($v.noise(4), { rotate: $v.mult($v.time, 0.05), zoom: 2 })))',
+            'const visual = $v.out($v.warp($v.hsv($v.shape(0.15)), { shiftX: $v.time.osc(0.25).range(-0.3, 0.3), rotate: 0.1 }))',
         ],
         declarations: [
             'warp(input: VideoSignal, config?: { zoom?: VideoValue; rotate?: VideoValue; shiftX?: VideoValue; shiftY?: VideoValue }): VideoSignal;',
@@ -1123,7 +1137,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv($v.displace($v.osc(8), $v.noise(3, $v.time), 0.5, 0.2)))',
+            'const visual = $v.out($v.hsv($v.displace($v.osc(8), $v.noise(3, $v.time), 0.5, 0.2)))',
         ],
         declarations: [
             'displace(input: VideoSignal, dx: VideoValue, dy?: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -1146,8 +1160,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.hsv($v.modulate($v.osc(10), $v.noise(3, $v.time), 0.3)))',
-            "$v.out($v.modulate($v.hsv($v.ramp('radial')), $v.hsv($v.noise(4, 0)), 0.2))",
+            'const visual = $v.out($v.hsv($v.modulate($v.osc(10), $v.noise(3, $v.time), 0.3)))',
+            "const visual = $v.out($v.modulate($v.hsv($v.ramp('radial')), $v.hsv($v.noise(4, 0)), 0.2))",
         ],
         declarations: [
             'modulate(input: VideoSignal, modulator: VideoSignal, amount?: VideoValue): VideoSignal;',
@@ -1175,7 +1189,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.modulateScale($v.hsv($v.osc(10, 0, 0, { input: $v.ramp('radial') })), $v.noise(3, $v.time), 1.5, 1))",
+            "const visual = $v.out($v.modulateScale($v.hsv($v.osc(10, 0, 0, { input: $v.ramp('radial') })), $v.noise(3, $v.time), 1.5, 1))",
         ],
         declarations: [
             'modulateScale(input: VideoSignal, modulator: VideoSignal, multiple?: VideoValue, offset?: VideoValue): VideoSignal;',
@@ -1201,7 +1215,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.modulateRotate($v.hsv($v.osc(8)), $v.osc(3, $v.time, 0, { input: $v.ramp('radial') }), 0.5))",
+            "const visual = $v.out($v.modulateRotate($v.hsv($v.osc(8)), $v.osc(3, $v.time, 0, { input: $v.ramp('radial') }), 0.5))",
         ],
         declarations: [
             'modulateRotate(input: VideoSignal, modulator: VideoSignal, multiple?: VideoValue, offset?: VideoValue): VideoSignal;',
@@ -1227,7 +1241,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.modulatePixelate($v.hsv($v.noise(4, $v.time)), $v.ramp(), 30, 4))',
+            'const visual = $v.out($v.modulatePixelate($v.hsv($v.noise(4, $v.time)), $v.ramp(), 30, 4))',
         ],
         declarations: [
             'modulatePixelate(input: VideoSignal, modulator: VideoSignal, multiple?: VideoValue, offset?: VideoValue): VideoSignal;',
@@ -1246,7 +1260,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'sides', description: 'Number of wedges (default 4)' },
         ],
         examples: [
-            "$v.out($v.modulateKaleid($v.hsv($v.osc(6, $v.time)), $v.ramp('radial'), 6))",
+            "const visual = $v.out($v.modulateKaleid($v.hsv($v.osc(6, $v.time)), $v.ramp('radial'), 6))",
         ],
         declarations: [
             'modulateKaleid(input: VideoSignal, modulator: VideoSignal, sides?: VideoValue): VideoSignal;',
@@ -1269,7 +1283,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.modulateHue($v.hsv($v.osc(8)), $v.hsv($v.noise(3, $v.time)), 120))',
+            'const visual = $v.out($v.modulateHue($v.hsv($v.osc(8)), $v.hsv($v.noise(3, $v.time)), 120))',
         ],
         declarations: [
             'modulateHue(input: VideoSignal, modulator: VideoSignal, amount?: VideoValue): VideoSignal;',
@@ -1299,7 +1313,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.modulateRepeat($v.hsv(0.6, 1, $v.shape(0.3)), $v.noise(3, $v.time), 4, 4, 0.5, 0.5))',
+            'const visual = $v.out($v.modulateRepeat($v.hsv(0.6, 1, $v.shape(0.3)), $v.noise(3, $v.time), 4, 4, 0.5, 0.5))',
         ],
         declarations: [
             'modulateRepeat(input: VideoSignal, modulator: VideoSignal, repeatX?: VideoValue, repeatY?: VideoValue, offsetX?: VideoValue, offsetY?: VideoValue): VideoSignal;',
@@ -1323,7 +1337,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.modulateRepeatX($v.hsv(0.6, 1, $v.shape(0.3)), $v.noise(3, $v.time), 4))',
+            'const visual = $v.out($v.modulateRepeatX($v.hsv(0.6, 1, $v.shape(0.3)), $v.noise(3, $v.time), 4))',
         ],
         declarations: [
             'modulateRepeatX(input: VideoSignal, modulator: VideoSignal, reps?: VideoValue, offset?: VideoValue): VideoSignal;',
@@ -1347,7 +1361,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.modulateRepeatY($v.hsv(0.6, 1, $v.shape(0.3)), $v.noise(3, $v.time), 4))',
+            'const visual = $v.out($v.modulateRepeatY($v.hsv(0.6, 1, $v.shape(0.3)), $v.noise(3, $v.time), 4))',
         ],
         declarations: [
             'modulateRepeatY(input: VideoSignal, modulator: VideoSignal, reps?: VideoValue, offset?: VideoValue): VideoSignal;',
@@ -1375,7 +1389,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.modulateScrollX($v.hsv($v.osc(8)), $v.ramp('vertical'), 0.5, 0.1))",
+            "const visual = $v.out($v.modulateScrollX($v.hsv($v.osc(8)), $v.ramp('vertical'), 0.5, 0.1))",
         ],
         declarations: [
             'modulateScrollX(input: VideoSignal, modulator: VideoSignal, scroll?: VideoValue, speed?: VideoValue): VideoSignal;',
@@ -1403,7 +1417,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.modulateScrollY($v.hsv($v.osc(8, 0, 0, { input: $v.ramp('vertical') })), $v.ramp(), 0.5, 0.1))",
+            "const visual = $v.out($v.modulateScrollY($v.hsv($v.osc(8, 0, 0, { input: $v.ramp('vertical') })), $v.ramp(), 0.5, 0.1))",
         ],
         declarations: [
             'modulateScrollY(input: VideoSignal, modulator: VideoSignal, scroll?: VideoValue, speed?: VideoValue): VideoSignal;',
@@ -1418,8 +1432,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'sides', description: 'Number of wedges (default 4)' },
         ],
         examples: [
-            '$v.out($v.kaleid($v.hsv($v.osc(3, $v.time)), 6))',
-            '$v.out($v.hsv($v.kaleid($v.noise(5, $v.time), 8)))',
+            'const visual = $v.out($v.kaleid($v.hsv($v.osc(3, $v.time)), 6))',
+            'const visual = $v.out($v.hsv($v.kaleid($v.noise(5, $v.time), 8)))',
         ],
         declarations: [
             'kaleid(input: VideoSignal, sides?: VideoValue): VideoSignal;',
@@ -1434,7 +1448,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'x', description: 'Cells across (default 20)' },
             { name: 'y', description: 'Cells up (default the same as x)' },
         ],
-        examples: ['$v.out($v.hsv($v.pixelate($v.noise(4, $v.time), 24, 14)))'],
+        examples: [
+            'const visual = $v.out($v.hsv($v.pixelate($v.noise(4, $v.time), 24, 14)))',
+        ],
         declarations: [
             'pixelate(input: VideoSignal, x?: VideoValue, y?: VideoValue): VideoSignal;',
         ],
@@ -1447,7 +1463,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'x', description: 'Tiles across (default 3)' },
             { name: 'y', description: 'Tiles up (default the same as x)' },
         ],
-        examples: ['$v.out($v.repeat($v.hsv(0.6, 1, $v.shape(0.3)), 4, 3))'],
+        examples: [
+            'const visual = $v.out($v.repeat($v.hsv(0.6, 1, $v.shape(0.3)), 4, 3))',
+        ],
         declarations: [
             'repeat(input: VideoSignal, x?: VideoValue, y?: VideoValue): VideoSignal;',
         ],
@@ -1464,7 +1482,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'Fraction of the hue circle to turn by; 0.5 is the opposite hue (default 0.4, as in Hydra)',
             },
         ],
-        examples: ['$v.out($v.hue($v.hsv($v.ramp()), $v.time.osc(0.1)))'],
+        examples: [
+            'const visual = $v.out($v.hue($v.hsv($v.ramp()), $v.time.osc(0.1)))',
+        ],
         declarations: [
             'hue(input: VideoValue, amount?: VideoValue): VideoSignal;',
         ],
@@ -1481,8 +1501,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'a', description: 'Alpha multiplier (default 1)' },
         ],
         examples: [
-            '$v.out($v.color($v.osc(8), 1, 0.4, 0.1))',
-            '$v.out($v.osc(6).hsv().color(-1, 1, 1))',
+            'const visual = $v.out($v.color($v.osc(8), 1, 0.4, 0.1))',
+            'const visual = $v.out($v.osc(6).hsv().color(-1, 1, 1))',
         ],
         declarations: [
             'color(input: VideoValue, r?: VideoValue, g?: VideoValue, b?: VideoValue, a?: VideoValue): VideoSignal;',
@@ -1499,7 +1519,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'b', description: 'Added to blue (default 0)' },
             { name: 'a', description: 'Added to alpha (default 0)' },
         ],
-        examples: ['$v.out($v.osc(5).hsv().shift(0.2, 0.4, 0).wrap())'],
+        examples: [
+            'const visual = $v.out($v.osc(5).hsv().shift(0.2, 0.4, 0).wrap())',
+        ],
         declarations: [
             'shift(input: VideoValue, r?: VideoValue, g?: VideoValue, b?: VideoValue, a?: VideoValue): VideoSignal;',
         ],
@@ -1515,7 +1537,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
                 description: 'Added to each channel (default 0.4)',
             },
         ],
-        examples: ['$v.out($v.brightness($v.osc(6), -0.3))'],
+        examples: ['const visual = $v.out($v.brightness($v.osc(6), -0.3))'],
         declarations: [
             'brightness(input: VideoValue, amount?: VideoValue): VideoSignal;',
         ],
@@ -1532,7 +1554,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.saturate($v.hsv($v.ramp(), 0.4), $sine('0.2hz').range(0, 3)))",
+            "const visual = $v.out($v.saturate($v.hsv($v.ramp(), 0.4), $sine('0.2hz').range(0, 3)))",
         ],
         declarations: [
             'saturate(input: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -1551,7 +1573,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.colorama($v.osc(4).kaleid(5).hsv(), $v.time.osc(0.05).range(0, 0.5)))',
+            'const visual = $v.out($v.colorama($v.osc(4).kaleid(5).hsv(), $v.time.osc(0.05).range(0, 0.5)))',
         ],
         declarations: [
             'colorama(input: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -1566,7 +1588,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             { name: 'amount', description: 'Contrast factor (default 1.6)' },
         ],
         examples: [
-            "$v.out($v.contrast($v.hsv($v.ramp(), 0.6, $v.ramp('vertical')), 3))",
+            "const visual = $v.out($v.contrast($v.hsv($v.ramp(), 0.6, $v.ramp('vertical')), 3))",
         ],
         declarations: [
             'contrast(input: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -1588,7 +1610,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'How dark each line gets at its darkest, 0 to 1 (default 0.4)',
             },
         ],
-        examples: ['$v.out($v.scanlines($v.hsv($v.ramp()), 120, 0.5))'],
+        examples: [
+            'const visual = $v.out($v.scanlines($v.hsv($v.ramp()), 120, 0.5))',
+        ],
         declarations: [
             'scanlines(input: VideoValue, count?: VideoValue, strength?: VideoValue): VideoSignal;',
         ],
@@ -1609,7 +1633,9 @@ export const VIDEO_DOCS: VideoDoc[] = [
                     'Distance from the center, as a fraction of the frame height, where the darkening starts (default 0.3)',
             },
         ],
-        examples: ['$v.out($v.vignette($v.hsv($v.ramp()), 0.8, 0.2))'],
+        examples: [
+            'const visual = $v.out($v.vignette($v.hsv($v.ramp()), 0.8, 0.2))',
+        ],
         declarations: [
             'vignette(input: VideoValue, strength?: VideoValue, radius?: VideoValue): VideoSignal;',
         ],
@@ -1627,8 +1653,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            '$v.out($v.grain($v.hsv($v.ramp(), 0.6, 0.6), 0.15))',
-            '$v.hsv($v.ramp()).scanlines(180, 0.35).vignette(0.7).grain(0.08).out()',
+            'const visual = $v.out($v.grain($v.hsv($v.ramp(), 0.6, 0.6), 0.15))',
+            'const visual = $v.hsv($v.ramp()).scanlines(180, 0.35).vignette(0.7).grain(0.08).out()',
         ],
         declarations: [
             'grain(input: VideoValue, amount?: VideoValue): VideoSignal;',
@@ -1641,7 +1667,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
             "One channel of a signal as an opaque gray: `'r'`, `'g'`, `'b'`, `'a'` for the alpha, or `'luma'` for brightness (the default). The channels are also every signal's `.r`, `.g`, `.b` and `.a` properties.",
         params: [{ name: 'which', description: 'Which channel to take' }],
         examples: [
-            "$v.out($v.solid($v.channel($v.hsv($v.ramp()), 'r'), 0, 0))",
+            "const visual = $v.out($v.solid($v.channel($v.hsv($v.ramp()), 'r'), 0, 0))",
         ],
         declarations: [
             "channel(input: VideoValue, which?: 'r' | 'g' | 'b' | 'a' | 'luma'): VideoSignal;",
@@ -1660,8 +1686,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             },
         ],
         examples: [
-            "$v.out($v.swiz($v.hsv($v.ramp()), 'gbr'))",
-            "$v.hsv($v.ramp()).swiz('bgr').out()",
+            "const visual = $v.out($v.swiz($v.hsv($v.ramp()), 'gbr'))",
+            "const visual = $v.hsv($v.ramp()).swiz('bgr').out()",
         ],
         declarations: [
             'swiz(input: VideoValue, pattern: string): VideoSignal;',
@@ -1674,8 +1700,8 @@ export const VIDEO_DOCS: VideoDoc[] = [
             "A frame store that persists from one frame to the next. `write` stores a color, each channel clipped to 0..1; `read` returns what the buffer held on the previous frame, resampled through a zoom, rotation, shift and edge mode (see `$v.feedback`). Any number of signals can read a buffer, and buffers can read each other, which `$v.feedback`'s single loop cannot express. A buffer that is read must be written, and can be written once. A patch can use seven buffers and feedback loops together.",
         params: [],
         examples: [
-            'const trail = $v.buffer(); $v.osc(8, $v.time).hsv().mult(0.2).add(trail.read({ zoom: 1.01, rotate: 0.002 }).mult(0.96)).write(trail).out()',
-            'const a = $v.buffer(); const b = $v.buffer(); a.write($v.hsv($v.time, 1, $v.shape(0.08)).add(b.read({ rotate: 0.01 }).mult(0.95))); b.write(a.read({ zoom: 1.03 }).mult(0.9)); $v.out(a.read())',
+            'const trail = $v.buffer()\nconst visual = $v.osc(8, $v.time).hsv().mult(0.2).add(trail.read({ zoom: 1.01, rotate: 0.002 }).mult(0.96)).write(trail).out()',
+            'const visual = {\n  const a = $v.buffer()\n  const b = $v.buffer()\n  a.write($v.hsv($v.time, 1, $v.shape(0.08)).add(b.read({ rotate: 0.01 }).mult(0.95)))\n  b.write(a.read({ zoom: 1.03 }).mult(0.9))\n  $v.out(a.read())\n}',
         ],
         declarations: ['buffer(): VideoBuffer;'],
     },
@@ -1685,7 +1711,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         description:
             'Shows a signal behind the code, and in the performance window when it is open, laid over black by its alpha. Last call wins. It returns its input unchanged, so it can sit in the middle of a chain.',
         params: [],
-        examples: ['$v.out($v.solid(1, 0, 0))'],
+        examples: ['const visual = $v.out($v.solid(1, 0, 0))'],
         declarations: ['out<T extends VideoSignal>(input: T): T;'],
     },
 ];
@@ -1703,12 +1729,12 @@ export const VIDEO_CHAIN_INTRO =
     'Video signals chain the way audio signals do. The `$v` functions that take a signal first are methods of a signal, with the signal supplied for you: `x.rotate(0.1)` reads in signal-flow order and is `$v.warp(x, { rotate: 0.1 })`. `.wet(mix)` after one crossfades the signal it was called on against the result, 0 for the signal and 1 for the result: `x.kaleid(6).wet(0.5)`. `.pipe(fn)` calls `fn(signal)`, and `.pipe(fn, array)` calls it once per element and returns the results as an array. `.pipeMix(fn, mix)` crossfades the signal against `fn(signal)`, half way by default. `range(min, max)` maps the 0 to 1 of each channel onto `min` to `max`. `out`, `preview`, `toCV` and `write` end or tap a chain. `rotate`, `scale` and `scroll` are shorthand for `warp`.';
 
 export const VIDEO_CHAIN_EXAMPLES: string[] = [
-    '$v.osc(10).modulate($v.noise(3, $v.time), 0.3).kaleid(6).hsv().out()',
-    '$v.noise(4, $v.time).rotate(0.1).pixelate(32, 18).hsv(0.8).preview().out()',
-    '$v.osc(8).hsv().kaleid(5).wet(0.5).out()',
-    "$v.ramp().osc(8).mult($v.ramp('vertical').osc(4)).hsv().out()",
-    '$v.osc(8).hsv().pipe((c) => c.kaleid(5).hue(0.3)).out()',
-    '$v.osc(8).hsv().pipeMix((c) => c.invert(), $v.time.osc(0.2)).out()',
+    'const visual = $v.osc(10).modulate($v.noise(3, $v.time), 0.3).kaleid(6).hsv().out()',
+    'const visual = $v.noise(4, $v.time).rotate(0.1).pixelate(32, 18).hsv(0.8).preview().out()',
+    'const visual = $v.osc(8).hsv().kaleid(5).wet(0.5).out()',
+    "const visual = $v.ramp().osc(8).mult($v.ramp('vertical').osc(4)).hsv().out()",
+    'const visual = $v.osc(8).hsv().pipe((c) => c.kaleid(5).hue(0.3)).out()',
+    'const visual = $v.osc(8).hsv().pipeMix((c) => c.invert(), $v.time.osc(0.2)).out()',
 ];
 
 export const VIDEO_CHAIN: VideoChainDoc[] = [

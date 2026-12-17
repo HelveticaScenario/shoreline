@@ -161,14 +161,14 @@ class GroupTap extends TrackTap {
  *
  * @example
  * // Compose two warps (mirror feeds into bend):
- * $phase.mirror(2.5, $phase.bend(1.5))
+ * const warp2 = $phase.mirror(2.5, $phase.bend(1.5))
  *
  * // Compose three warps left-to-right:
- * $phase.mirror(2.5, $phase.bend(1.5, $phase.fold(1)))
+ * const warp3 = $phase.mirror(2.5, $phase.bend(1.5, $phase.fold(1)))
  *
  * // Generic function application via .pipe:
- * const addBend = (t) => $phase.bend(1.5, t)
- * $phase.mirror(2.5).pipe(addBend)
+ * const addBend = (t: PhaseWarp) => $phase.bend(1.5, t)
+ * const piped = $phase.mirror(2.5).pipe(addBend)
  */
 const $phase: {
     /** Reflect the phase around its midpoint by \`amount\` (0–5). */

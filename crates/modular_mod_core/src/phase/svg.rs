@@ -96,7 +96,7 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
               'builtin/drawings/plover.svg',
               $ramp('20hz'),
             )
-            $scopeXY(pen)
+            const xy = $scopeXY(pen)
         "#,
         },
         DocExample {
@@ -107,7 +107,7 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
               $ramp('50hz'),
               { frame: $ramp('0.25hz').range(0, 4) },
             )
-            $scopeXY(pen)
+            const xy = $scopeXY(pen)
         "#,
         },
         DocExample {
@@ -122,7 +122,7 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
                 switch: 'now',
               },
             )
-            $scopeXY(pen)
+            const xy = $scopeXY(pen)
         "#,
         },
     ],

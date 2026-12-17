@@ -1,14 +1,18 @@
-## TypeScript, and a little more
+## TypeScript, structured by track
 
-A patch is written in Shoreline, which is TypeScript with two additions:
-track labels and inline bindings. Anything TypeScript lets you write works in
-a patch: functions, loops, arrays, objects, enums, namespaces, and types. Types
-are checked as you type, and never change the sound.
+A patch is written in Shoreline — TypeScript with track labels, inline bindings,
+and block expressions. At the top level, every statement is one of four things:
+
+- a **track label** (`lead: $saw('c3')`), which plays audio into the mixer;
+- a **`const` binding** (`const notes = $`c3 e3`` or a helper arrow function),
+  which shares values or reusable builders across tracks;
+- a **global call** (`$setTempo(124)`, `$setGroove(...)`), which configures the
+  patch; or
+- a **`type` or `interface`** declaration.
 
 ```ts
-function voice(note: Signal, level: number = 3) {
-  return $saw(note).lpf('c5').amp(level)
-}
+const voice = (note: Signal, level: number = 3) =>
+  $saw(note).lpf('c5').amp(level)
 
 chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
 ```
@@ -16,21 +20,46 @@ chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
 Types are optional. Leave them out and the editor still knows what each module
 gives back, so completion and checking keep working.
 
-A patch is one file that runs from top to bottom, so it can't `import` or
-`export`, and `return` and `await` only work inside a function. To skip some
-tracks, comment them out.
+Because each top-level track and `const` is its own unit, a syntax or runtime
+error in one track does not stop the rest of the patch from updating: the broken
+track keeps its previous audio playing while valid tracks apply their changes.
+If a shared `const` has an error, the tracks that depend on it hold their
+previous state while unrelated tracks keep updating.
+
+A patch is one file, so it can't `import` or `export`, and `return` and `await`
+only work inside a function. To skip some tracks, comment them out.
+
+## Block expressions
+
+When a track or `const` needs local steps — helper variables, loops, or
+`$deferred()` feedback — wrap them in a `{ ... }` block whose final expression
+is its result:
+
+```js
+lead: {
+  const fb = $deferred()
+  const echo = $noise('white').add(fb.amp(3)).delay(0.25)
+  fb.set(echo)
+  echo
+}
+```
+
+Inside a block or arrow function, anything TypeScript lets you write works:
+`let`, loops, `if`, arrays, objects, enums, and classes.
 
 ## Naming as you go
 
 `name := value` names a value where you first write it, and the name can be
-used from there on. It saves writing a separate `const` line for a value you
-want to use twice, like a pattern that plays a note and shapes it:
+used from there on inside the same track, `const`, or block. It saves writing a
+separate `const` line for a value you want to use twice, like a pattern that
+plays a note and shapes it:
 
 ```js
 lead: $saw(notes := $`c3 eb3 g3 bb3`).amp($perc(notes))
 ```
 
-That is the same patch as:
+To share a pattern or value across more than one track, lift it to a top-level
+`const`:
 
 ```js
 const notes = $`c3 eb3 g3 bb3`
@@ -48,19 +77,19 @@ as in `` $saw(seq: Pattern := $`c2 eb2`) ``. At the start of a line `seq:` is
 a track label, so write `` const seq: Pattern = $`c2 eb2` `` there.
 
 A name keeps its first value, and can only be used after the place that makes
-it. Each name is made once in its block: a second `notes :=` beside the first,
-or a `const notes` or a function's `notes` parameter there, is an error.
+it. Each name is made once in its scope: a second `notes :=` beside the first,
+or a `const notes` or a function's `notes` parameter in the same block, is an
+error.
 
 ## Where a name can be used
 
-A name made with `:=` belongs to the block it is written in, like a `const`:
-the rest of the patch at the top level, or the body of a function or an `if`.
-Inside a function each call makes its own:
+A name made with `:=` belongs to the track, `const`, or block it is written in
+— it never leaks into sibling tracks. Inside a helper function each call makes
+its own:
 
 ```js
-function pluck(pattern) {
-  return $saw(n := pattern).amp($perc(n, { decay: 0.3 }))
-}
+const pluck = (pattern) =>
+  $saw(n := pattern).amp($perc(n, { decay: 0.3 }))
 
 lead: pluck($`c4 eb4 g4`)
 bass: pluck($`c2 ~ c2 g1`)
@@ -71,7 +100,9 @@ its value is only made when that side plays:
 
 ```js
 const busy = true
-hats: busy ? $tr808.hiHat(h := $`x*16`).amp($perc(h)) : $tr808.hiHat($`x*4`)
+hats: busy
+  ? $tr808.hiHat(h := $`x*16`).amp($perc(h))
+  : $tr808.hiHat($`x*4`)
 ```
 
 A loop's condition, a function's default values and a class's fields can't
