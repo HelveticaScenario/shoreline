@@ -21,6 +21,7 @@ import {
     isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
+    runSessionUndoRedo,
 } from '../../session/sessionBridge';
 
 export type HistoryCommand = 'redo' | 'undo';
@@ -155,6 +156,15 @@ export function useControlActions({
     setButtonValue: (moduleId: string, value: boolean) => void;
 }) {
     const drag = useRef<{ key: string; edit: EditGesture } | null>(null);
+    /** Captures the originating session slider during a drag so an unmount
+     *  commit triggered by switching tabs still targets the right buffer. */
+    const sessionSliderDrag = useRef<{
+        bufferPath: string;
+        callStart: number;
+        group: string[];
+        label: string;
+        value: number;
+    } | null>(null);
 
     // The panel only shows the visible buffer's controls, so it writes to
     // the editor's model.
@@ -195,10 +205,30 @@ export function useControlActions({
         newValue: number,
         phase: ChangePhase,
     ) => {
+        const bufferPath = sessionPath();
         const slider = views.sliders.find((s) => s.callStart === callStart);
+        const activeSessionDrag = sessionSliderDrag.current;
+
+        if (
+            phase === 'commit' &&
+            activeSessionDrag &&
+            activeSessionDrag.callStart === callStart &&
+            (!slider || bufferPath !== activeSessionDrag.bufferPath)
+        ) {
+            sessionSliderDrag.current = null;
+            void commitSessionControl({
+                bufferPath: activeSessionDrag.bufferPath,
+                group: activeSessionDrag.group,
+                kind: 'slider',
+                label: activeSessionDrag.label,
+                value: activeSessionDrag.value,
+            });
+            endDrag();
+            return;
+        }
+
         if (slider) {
             onUse(slider.argsStart);
-            const bufferPath = sessionPath();
             const written = applySliderChange(
                 slider,
                 views.sliders,
@@ -213,17 +243,29 @@ export function useControlActions({
                     markLocalControlsDiverged();
                 }
             }
-            if (bufferPath && phase === 'commit') {
-                void commitSessionControl({
-                    bufferPath,
-                    group: slider.group,
-                    kind: 'slider',
-                    label: slider.label,
-                    value: written,
-                });
+            if (bufferPath) {
+                if (phase === 'move') {
+                    sessionSliderDrag.current = {
+                        bufferPath,
+                        callStart,
+                        group: slider.group,
+                        label: slider.label,
+                        value: written,
+                    };
+                } else {
+                    sessionSliderDrag.current = null;
+                    void commitSessionControl({
+                        bufferPath,
+                        group: slider.group,
+                        kind: 'slider',
+                        label: slider.label,
+                        value: written,
+                    });
+                }
             }
         }
         if (phase === 'commit') {
+            sessionSliderDrag.current = null;
             endDrag();
         }
     };
@@ -298,6 +340,9 @@ export function useControlActions({
      *  go on from there. */
     const runHistory = (command: HistoryCommand) => {
         editorInstance?.focus();
+        if (runSessionUndoRedo(command)) {
+            return;
+        }
         editorInstance?.trigger('shoreline.controls', command, null);
     };
 

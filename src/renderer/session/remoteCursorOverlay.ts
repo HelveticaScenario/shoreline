@@ -23,7 +23,7 @@ function sanitizeColor(color: string): string {
 }
 
 class PeerLabelWidget implements editor.IContentWidget {
-    readonly allowEditorOverflow = true;
+    readonly allowEditorOverflow = false;
     readonly suppressMouseDown = true;
 
     private readonly domNode: HTMLSpanElement;
@@ -72,10 +72,20 @@ class PeerLabelWidget implements editor.IContentWidget {
         this.domNode.style.backgroundColor = sanitizeColor(color);
         this.position = {
             position: { column, lineNumber },
-            preference: [
-                this.monaco.editor.ContentWidgetPositionPreference.ABOVE,
-                this.monaco.editor.ContentWidgetPositionPreference.BELOW,
-            ],
+            preference:
+                lineNumber <= 1
+                    ? [
+                          this.monaco.editor.ContentWidgetPositionPreference
+                              .BELOW,
+                          this.monaco.editor.ContentWidgetPositionPreference
+                              .ABOVE,
+                      ]
+                    : [
+                          this.monaco.editor.ContentWidgetPositionPreference
+                              .ABOVE,
+                          this.monaco.editor.ContentWidgetPositionPreference
+                              .BELOW,
+                      ],
         };
     }
 }
@@ -89,10 +99,10 @@ class PeerLabelWidget implements editor.IContentWidget {
  * and resolves `Y.RelativePosition` anchors so carets track concurrent edits.
  */
 export class RemoteCursorOverlay {
+    private static activeInstances = 0;
     private readonly decorations: editor.IEditorDecorationsCollection;
     private readonly widgets = new Map<string, PeerLabelWidget>();
     private readonly disposables: Array<() => void> = [];
-    private modelContentSub: { dispose: () => void } | null = null;
     private lastStyleKey = '';
 
     constructor(
@@ -100,6 +110,7 @@ export class RemoteCursorOverlay {
         private readonly monaco: Monaco,
         private readonly binding: YjsModelBinding,
     ) {
+        RemoteCursorOverlay.activeInstances += 1;
         this.decorations = editorInstance.createDecorationsCollection([]);
 
         this.disposables.push(
@@ -107,42 +118,30 @@ export class RemoteCursorOverlay {
             subscribeSessionBridge(() => this.render()),
         );
         const modelSub = editorInstance.onDidChangeModel(() => {
-            this.attachModelContentListener();
             this.render();
         });
         this.disposables.push(() => modelSub.dispose());
-        this.attachModelContentListener();
         this.render();
-    }
-
-    private attachModelContentListener(): void {
-        this.modelContentSub?.dispose();
-        this.modelContentSub = null;
-        const model = this.editorInstance.getModel();
-        if (model && !model.isDisposed()) {
-            this.modelContentSub = model.onDidChangeContent(() => {
-                if (this.widgets.size > 0) {
-                    this.render();
-                }
-            });
-        }
     }
 
     private syncStyles(peers: readonly SessionPeer[]): void {
         if (typeof document === 'undefined') {
             return;
         }
+        let styleEl = document.getElementById(
+            STYLE_ELEMENT_ID,
+        ) as HTMLStyleElement | null;
         const nextKey = peers.map((p) => `${p.id}\0${p.color}`).join('\n');
-        if (nextKey === this.lastStyleKey) {
+        if (
+            nextKey === this.lastStyleKey &&
+            (peers.length === 0 || (styleEl && styleEl.textContent !== ''))
+        ) {
             return;
         }
         this.lastStyleKey = nextKey;
 
-        let styleEl = document.getElementById(
-            STYLE_ELEMENT_ID,
-        ) as HTMLStyleElement | null;
         if (peers.length === 0) {
-            if (styleEl) {
+            if (styleEl && RemoteCursorOverlay.activeInstances <= 1) {
                 styleEl.textContent = '';
             }
             return;
@@ -158,7 +157,7 @@ export class RemoteCursorOverlay {
             const color = sanitizeColor(peer.color);
             rules.push(
                 `.remote-selection-${id} { background-color: color-mix(in srgb, ${color} 26%, transparent); border-radius: 2px; }`,
-                `.remote-caret-${id} { border-left: 2px solid ${color}; margin-left: -1px; }`,
+                `.remote-caret-${id} { border-left: 2px solid ${color}; margin-left: -1px; margin-right: -1px; }`,
             );
         }
         styleEl.textContent = rules.join('\n');
@@ -192,11 +191,10 @@ export class RemoteCursorOverlay {
             relPath,
             cursor.selectionEndRelPos,
         );
-        if (
-            startOffset !== null &&
-            endOffset !== null &&
-            startOffset !== endOffset
-        ) {
+        if (startOffset !== null && endOffset !== null) {
+            if (startOffset === endOffset) {
+                return null;
+            }
             const a = model.getPositionAt(Math.min(startOffset, endOffset));
             const b = model.getPositionAt(Math.max(startOffset, endOffset));
             return new this.monaco.Range(
@@ -320,13 +318,15 @@ export class RemoteCursorOverlay {
     }
 
     dispose(): void {
-        this.modelContentSub?.dispose();
-        this.modelContentSub = null;
         for (const off of this.disposables) {
             off();
         }
         this.disposables.length = 0;
         this.clearVisuals();
         this.syncStyles([]);
+        RemoteCursorOverlay.activeInstances = Math.max(
+            0,
+            RemoteCursorOverlay.activeInstances - 1,
+        );
     }
 }

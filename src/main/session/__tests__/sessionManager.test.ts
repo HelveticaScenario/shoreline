@@ -179,23 +179,71 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(hostSnap.status).toBe('connected');
         expect(hostSnap.role).toBe('host');
 
-        const [guestASnap, guestBSnap] = await Promise.all([
-            guestA.joinSession({
-                displayName: 'Bob',
-                roomCode: 'reef-1234-test',
-            }),
-            guestB.joinSession({
-                displayName: 'Cara',
-                roomCode: 'reef-1234-test',
-            }),
-        ]);
+        // Start joining Guest A & Guest B — Host must explicitly admit each guest.
+        const joinA = guestA.joinSession({
+            displayName: 'Bob',
+            roomCode: 'reef-1234-test',
+        });
+        const joinB = guestB.joinSession({
+            displayName: 'Cara',
+            roomCode: 'reef-1234-test',
+        });
+
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 2,
+        );
+        expect(guestA.getSnapshot().awaitingApproval).toBe(true);
+        expect(guestB.getSnapshot().awaitingApproval).toBe(true);
+        // Unapproved guests are not yet in `peers`.
+        expect(host.getSnapshot().peers).toHaveLength(1);
+
+        for (const req of host.getSnapshot().pendingJoinRequests ?? []) {
+            host.approveJoinRequest(req.id);
+        }
+
+        const [guestASnap, guestBSnap] = await Promise.all([joinA, joinB]);
         expect(guestASnap.status).toBe('connected');
         expect(guestBSnap.status).toBe('connected');
+        expect(host.getSnapshot().pendingJoinRequests ?? []).toHaveLength(0);
         await waitFor(() => host.getSnapshot().peers.length === 3);
 
-        // 1. Guest A opens main.sl -> receives Host's dirty buffer (not stale disk).
-        const openedA = await guestA.openFile('main.sl');
+        // Declining a guest rejects their joinSession cleanly without adding them.
+        const guestCCache = path.join(tmpRoot, 'guest-c-cache');
+        const guestC = new SessionManager({
+            cacheRoot: guestCCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onCursor: () => {},
+            onFileSaved: () => {},
+            onPathDeleted: () => {},
+            onPathRenamed: () => {},
+            onPlaybackCommand: () => {},
+            onStateChange: () => {},
+            onYjsUpdate: () => {},
+        });
+        cleanups.push(() => guestC.leaveSession());
+        const joinC = guestC.joinSession({
+            displayName: 'Intruder',
+            roomCode: 'reef-1234-test',
+        });
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 1,
+        );
+        const deniedReq = host.getSnapshot().pendingJoinRequests![0];
+        expect(deniedReq.name).toBe('Intruder');
+        host.denyJoinRequest(deniedReq.id);
+        await expect(joinC).rejects.toThrow(/declined/i);
+        expect(host.getSnapshot().peers).toHaveLength(3);
+
+        // 1. Concurrent openFile on Guest A deduplicates and returns Host's dirty buffer (not stale disk).
+        const [openedA, openedADup] = await Promise.all([
+            guestA.openFile('main.sl'),
+            guestA.openFile('main.sl'),
+        ]);
         expect(openedA.content).toBe(dirtyHostPatch);
+        expect(openedADup.content).toBe(dirtyHostPatch);
         expect(openedA.savedContent).toBe(diskPatch);
 
         // 2. Concurrent control commits from Host and Guest A while Guest B has NOT opened main.sl.
@@ -394,5 +442,10 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         await guestA.writeFileContent('new-song.sl', "pad: $sine('c3')\n");
         expect(guestA.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
         expect(host.getDocContent('new-song.sl')).toBe("pad: $sine('c3')\n");
+
+        // 11. Host leaving cleanly notifies Guests with hostLeaving and disconnects them.
+        await host.leaveSession();
+        await waitFor(() => guestA.getSnapshot().status === 'disconnected');
+        expect(guestA.getSnapshot().error).toMatch(/Host ended/i);
     }, 25_000);
 });

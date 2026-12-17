@@ -16,7 +16,13 @@ import type {
     SessionStatus,
 } from '../../shared/sessionTypes';
 import { GuestAssetCache, type AssetBlobWriter } from './assetStore';
-import { ClockSyncFilter, toLocalClockConfig } from './clockSync';
+import {
+    ClockSyncFilter,
+    defaultClock,
+    sanitizeCursor,
+    sanitizeDisplayName,
+    toLocalClockConfig,
+} from './clockSync';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
     attachSessionChannels,
@@ -30,6 +36,7 @@ import { WorkspaceDocStore } from './workspaceDoc';
 
 const RPC_TIMEOUT_MS = 15_000;
 const CONNECT_TIMEOUT_MS = 25_000;
+const APPROVAL_WAIT_TIMEOUT_MS = 65_000;
 const ASSET_INACTIVITY_TIMEOUT_MS = 20_000;
 const CLOCK_PING_INTERVAL_MS = 2_500;
 
@@ -41,6 +48,7 @@ interface PendingRpc {
 
 interface PendingAssetDownload {
     writer: AssetBlobWriter;
+    receivedWireBytes: number;
     writeQueue: Promise<void>;
     failed: boolean;
     resolve: () => void;
@@ -49,26 +57,16 @@ interface PendingAssetDownload {
     resetTimer: () => void;
 }
 
-function defaultClock(): SessionClockState {
-    return {
-        denominator: 4,
-        numerator: 4,
-        originBar: 0,
-        originHostMs: Date.now(),
-        playing: false,
-        tempo: 120,
-    };
-}
-
 /**
  * Guest role implementation for a live multiplayer session.
- * Connects to a Host over Hyperswarm, reconciles Yjs docs via `y-protocols/sync`,
- * streams assets directly into the local content-addressed disk cache, and
- * tracks Host wall-clock offset via `ClockSyncFilter`.
+ * Connects to a Host over Hyperswarm, waits for Host admission, reconciles Yjs
+ * docs via `y-protocols/sync`, streams assets directly to disk, and tracks
+ * Host wall-clock offset via `ClockSyncFilter`.
  */
 export class GuestSession {
     readonly role = 'guest' as const;
     private status: SessionStatus = 'connecting';
+    private awaitingApproval = false;
     private readonly roomCode: string;
     private selfId: string = randomUUID();
     private selfName: string;
@@ -90,6 +88,7 @@ export class GuestSession {
     private welcomeWaiter: {
         resolve: () => void;
         reject: (err: Error) => void;
+        extendForApproval: () => void;
     } | null = null;
 
     private clock: SessionClockState = defaultClock();
@@ -112,7 +111,7 @@ export class GuestSession {
         options: JoinSessionOptions,
     ) {
         this.roomCode = normalizeRoomCode(options.roomCode);
-        this.selfName = options.displayName.trim().slice(0, 48) || 'Guest';
+        this.selfName = sanitizeDisplayName(options.displayName, 'Guest');
         this.assetCache = new GuestAssetCache(
             this.bridge.cacheRoot,
             this.selfId,
@@ -132,6 +131,7 @@ export class GuestSession {
 
     getSnapshot(): SessionSnapshot {
         return {
+            awaitingApproval: this.awaitingApproval,
             clockOffsetMs: Math.round(this.clockFilter.offsetMs),
             fileTree: this.fileTree,
             hostName: this.hostName,
@@ -154,11 +154,19 @@ export class GuestSession {
     }
 
     getDocContent(relativePath: string): string | null {
-        return this.docs.getContent(normalizeRelativePath(relativePath));
+        const normalized = normalizeRelativePath(relativePath);
+        if (this.inFlightOpens.has(normalized)) {
+            return null;
+        }
+        return this.docs.getContent(normalized);
     }
 
     getDocState(relativePath: string): Uint8Array | null {
-        return this.docs.encodeState(normalizeRelativePath(relativePath));
+        const normalized = normalizeRelativePath(relativePath);
+        if (this.inFlightOpens.has(normalized)) {
+            return null;
+        }
+        return this.docs.encodeState(normalized);
     }
 
     private emitState(treeChanged = false): void {
@@ -179,7 +187,7 @@ export class GuestSession {
         this.swarm = swarm;
 
         const connectedPromise = new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(() => {
+            let timer = setTimeout(() => {
                 this.welcomeWaiter = null;
                 reject(
                     new Error(
@@ -188,6 +196,17 @@ export class GuestSession {
                 );
             }, CONNECT_TIMEOUT_MS);
             this.welcomeWaiter = {
+                extendForApproval: () => {
+                    clearTimeout(timer);
+                    timer = setTimeout(() => {
+                        this.welcomeWaiter = null;
+                        reject(
+                            new Error(
+                                'Timed out waiting for the host to approve your join request.',
+                            ),
+                        );
+                    }, APPROVAL_WAIT_TIMEOUT_MS);
+                },
                 reject: (err) => {
                     clearTimeout(timer);
                     reject(err);
@@ -200,7 +219,7 @@ export class GuestSession {
         });
 
         swarm.on('connection', (socket: Duplex) => {
-            if (this.disposed || this.hostChannels) {
+            if (this.disposed || this.hostChannels || socket.destroyed) {
                 socket.destroy();
                 return;
             }
@@ -222,6 +241,7 @@ export class GuestSession {
             return;
         }
         this.disposed = true;
+        this.awaitingApproval = false;
         if (this.pingTimer) {
             clearInterval(this.pingTimer);
             this.pingTimer = null;
@@ -282,6 +302,12 @@ export class GuestSession {
         relativePath: string,
     ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
         const normalized = normalizeRelativePath(relativePath);
+        // Check in-flight opens BEFORE checking `this.docs` so a second concurrent
+        // caller never reads an unhydrated placeholder doc created by the first.
+        const inFlight = this.inFlightOpens.get(normalized);
+        if (inFlight) {
+            return inFlight;
+        }
         const existing = this.docs.getContent(normalized);
         const existingState = this.docs.encodeState(normalized);
         if (existing !== null && existingState !== null) {
@@ -291,15 +317,8 @@ export class GuestSession {
                 state: existingState,
             };
         }
-        const inFlight = this.inFlightOpens.get(normalized);
-        if (inFlight) {
-            return inFlight;
-        }
 
-        // Create the local Y.Doc BEFORE sending `openFile` so Host's binary
-        // SyncStep2 (sent ahead of rpcRes on the same Protomux stream) and any
-        // concurrent live updates merge directly via Yjs CRDT without buffering.
-        this.docs.ensureDoc(normalized);
+        const placeholder = this.docs.ensureDoc(normalized);
 
         const task = (async () => {
             try {
@@ -309,14 +328,15 @@ export class GuestSession {
                 if (this.disposed) {
                     throw new Error('Session closed');
                 }
-                this.docs.markSaved(normalized, res.savedContent);
+                const currentPath = placeholder.path;
+                this.docs.markSaved(currentPath, res.savedContent);
                 const content =
-                    this.docs.getContent(normalized) ?? res.savedContent;
+                    this.docs.getContent(currentPath) ?? res.savedContent;
                 const state =
-                    this.docs.encodeState(normalized) ?? new Uint8Array();
+                    this.docs.encodeState(currentPath) ?? new Uint8Array();
                 return { content, savedContent: res.savedContent, state };
             } catch (err) {
-                this.docs.close(normalized);
+                this.docs.closeIfSame(placeholder.doc);
                 throw err;
             }
         })().finally(() => {
@@ -342,7 +362,7 @@ export class GuestSession {
             return;
         }
         const normalized = normalizeRelativePath(relativePath);
-        if (!this.docs.has(normalized)) {
+        if (this.inFlightOpens.has(normalized) || !this.docs.has(normalized)) {
             return;
         }
         this.docs.applyLocalRendererUpdate(normalized, update);
@@ -352,7 +372,7 @@ export class GuestSession {
         if (!this.isConnected() || !this.hostChannels) {
             return;
         }
-        const clean = rawName.trim().slice(0, 48);
+        const clean = sanitizeDisplayName(rawName, '');
         if (!clean || clean === this.selfName) {
             return;
         }
@@ -368,19 +388,8 @@ export class GuestSession {
         if (!this.isConnected() || !this.hostChannels) {
             return;
         }
-        let normalized: RemoteCursorState | null = null;
-        if (cursor) {
-            try {
-                normalized = {
-                    ...cursor,
-                    filePath: normalizeRelativePath(cursor.filePath),
-                };
-            } catch {
-                normalized = null;
-            }
-        }
         this.hostChannels.sendControlBestEffort({
-            cursor: normalized,
+            cursor: sanitizeCursor(cursor),
             peerId: this.selfId,
             type: 'cursor',
         });
@@ -399,33 +408,23 @@ export class GuestSession {
     ): Promise<{ path: string; savedContent: string }> {
         const normalized = normalizeRelativePath(relativePath);
         const existed = this.docs.has(normalized);
-        if (!existed) {
-            this.docs.ensureDoc(normalized);
-        }
+        const placeholder = existed ? null : this.docs.ensureDoc(normalized);
         try {
             const res = (await this.sendRpcToHost('writeFile', {
                 content,
                 path: normalized,
             })) as { path: string; savedContent: string };
-            this.docs.markSaved(normalized, res.savedContent);
+            this.docs.markSaved(
+                placeholder ? placeholder.path : normalized,
+                res.savedContent,
+            );
             return res;
         } catch (err) {
-            if (!existed) {
-                this.docs.close(normalized);
+            if (placeholder) {
+                this.docs.closeIfSame(placeholder.doc);
             }
             throw err;
         }
-    }
-
-    async createFile(
-        relativePath: string,
-        content = '',
-    ): Promise<{ path: string }> {
-        const normalized = normalizeRelativePath(relativePath);
-        return (await this.sendRpcToHost('createFile', {
-            content,
-            path: normalized,
-        })) as { path: string };
     }
 
     async createFolder(relativePath: string): Promise<{ path: string }> {
@@ -530,52 +529,60 @@ export class GuestSession {
     }
 
     private handleHostConnection(socket: Duplex): void {
-        const channels = attachSessionChannels(socket, {
-            onAssetChunk: (msg) => {
-                this.handleAssetChunk(msg);
-            },
-            onClose: () => {
-                if (this.hostChannels?.socket !== socket) {
-                    return;
-                }
-                this.hostChannels = null;
-                if (this.welcomeWaiter) {
-                    const w = this.welcomeWaiter;
-                    this.welcomeWaiter = null;
-                    w.reject(
-                        new Error('Host closed connection during handshake'),
+        let channels: SessionChannels;
+        try {
+            channels = attachSessionChannels(socket, {
+                onAssetChunk: (msg) => {
+                    this.handleAssetChunk(msg);
+                },
+                onClose: () => {
+                    if (this.hostChannels?.socket !== socket) {
+                        return;
+                    }
+                    this.hostChannels = null;
+                    if (this.welcomeWaiter) {
+                        const w = this.welcomeWaiter;
+                        this.welcomeWaiter = null;
+                        w.reject(
+                            new Error(
+                                'Host closed connection during handshake',
+                            ),
+                        );
+                        return;
+                    }
+                    if (this.status === 'connected' && !this.disposed) {
+                        this.onDisconnect('Host disconnected');
+                    }
+                },
+                onControl: (msg) => {
+                    this.handleHostMessage(msg);
+                },
+                onYjs: (msg) => {
+                    let normalized: string;
+                    try {
+                        normalized = normalizeRelativePath(msg.filePath);
+                    } catch {
+                        return;
+                    }
+                    if (!this.docs.has(normalized)) {
+                        return;
+                    }
+                    const result = this.docs.handleSyncMessage(
+                        normalized,
+                        msg.payload,
                     );
-                    return;
-                }
-                if (this.status === 'connected' && !this.disposed) {
-                    this.onDisconnect('Host disconnected');
-                }
-            },
-            onControl: (msg) => {
-                this.handleHostMessage(msg);
-            },
-            onYjs: (msg) => {
-                let normalized: string;
-                try {
-                    normalized = normalizeRelativePath(msg.filePath);
-                } catch {
-                    return;
-                }
-                if (!this.docs.has(normalized)) {
-                    return;
-                }
-                const result = this.docs.handleSyncMessage(
-                    normalized,
-                    msg.payload,
-                );
-                if (result?.reply && this.hostChannels) {
-                    this.hostChannels.sendYjs({
-                        filePath: normalized,
-                        payload: result.reply,
-                    });
-                }
-            },
-        });
+                    if (result?.reply && this.hostChannels) {
+                        this.hostChannels.sendYjs({
+                            filePath: normalized,
+                            payload: result.reply,
+                        });
+                    }
+                },
+            });
+        } catch {
+            socket.destroy();
+            return;
+        }
         this.hostChannels = channels;
         this.helloPerfStart = performance.now();
         channels.sendControl({
@@ -587,7 +594,33 @@ export class GuestSession {
 
     private handleHostMessage(msg: ControlMessage): void {
         switch (msg.type) {
+            case 'awaitingApproval':
+                if (this.status !== 'connecting') {
+                    break;
+                }
+                this.awaitingApproval = true;
+                this.hostName = msg.hostName;
+                this.welcomeWaiter?.extendForApproval();
+                this.emitState();
+                break;
+            case 'joinDenied': {
+                const reason =
+                    msg.reason || 'The host declined your request to join.';
+                if (this.welcomeWaiter) {
+                    const w = this.welcomeWaiter;
+                    this.welcomeWaiter = null;
+                    w.reject(new Error(reason));
+                } else if (!this.disposed) {
+                    this.onDisconnect(reason);
+                }
+                break;
+            }
             case 'welcome':
+                if (this.status === 'connected') {
+                    // Ignore duplicate welcome after already admitted.
+                    break;
+                }
+                this.awaitingApproval = false;
                 this.selfId = msg.assignedPeerId;
                 this.hostName = msg.hostName;
                 this.peers = msg.peers;
@@ -663,24 +696,40 @@ export class GuestSession {
                 break;
             case 'cursor':
                 this.bridge.onCursor?.({
-                    cursor: msg.cursor,
+                    cursor: sanitizeCursor(msg.cursor),
                     peerId: msg.peerId,
                 });
                 break;
             case 'fileSaved':
-                this.docs.markSaved(msg.filePath, msg.content);
-                this.bridge.onFileSaved(msg.filePath, msg.content);
+                try {
+                    const norm = normalizeRelativePath(msg.filePath);
+                    this.docs.markSaved(norm, msg.content);
+                    this.bridge.onFileSaved(norm, msg.content);
+                } catch {
+                    // Ignore invalid path from peer.
+                }
                 break;
             case 'pathRenamed':
-                this.docs.rename(msg.oldPath, msg.newPath);
-                this.bridge.onPathRenamed?.({
-                    newPath: msg.newPath,
-                    oldPath: msg.oldPath,
-                });
+                try {
+                    const oldNorm = normalizeRelativePath(msg.oldPath);
+                    const newNorm = normalizeRelativePath(msg.newPath);
+                    this.docs.rename(oldNorm, newNorm);
+                    this.bridge.onPathRenamed?.({
+                        newPath: newNorm,
+                        oldPath: oldNorm,
+                    });
+                } catch {
+                    // Ignore invalid path from peer.
+                }
                 break;
             case 'pathDeleted':
-                this.docs.delete(msg.path);
-                this.bridge.onPathDeleted?.({ path: msg.path });
+                try {
+                    const norm = normalizeRelativePath(msg.path);
+                    this.docs.delete(norm);
+                    this.bridge.onPathDeleted?.({ path: norm });
+                } catch {
+                    // Ignore invalid path from peer.
+                }
                 break;
             case 'rpcRes': {
                 const pending = this.pendingRpcs.get(msg.reqId);
@@ -743,8 +792,30 @@ export class GuestSession {
         if (!dl || dl.failed) {
             return;
         }
+        // Validate offset & size cap synchronously before copying into writeQueue
+        // so a flood of oversized chunks can never exhaust RAM.
+        const nextTotal = dl.receivedWireBytes + msg.data.byteLength;
+        if (
+            msg.offset !== dl.receivedWireBytes ||
+            nextTotal > dl.writer.maxBytes
+        ) {
+            dl.failed = true;
+            this.pendingAssets.delete(msg.reqId);
+            clearTimeout(dl.timer);
+            this.hostChannels?.sendControl({
+                reqId: msg.reqId,
+                type: 'assetCancel',
+            });
+            dl.reject(
+                new Error(
+                    `Invalid asset chunk offset/size (${msg.offset}, +${msg.data.byteLength})`,
+                ),
+            );
+            return;
+        }
+        dl.receivedWireBytes = nextTotal;
         dl.resetTimer();
-        // Copy chunk bytes so any underlying Protomux slab can be reused safely.
+
         const copy = new Uint8Array(msg.data);
         dl.writeQueue = dl.writeQueue.then(async () => {
             if (dl.failed) {
@@ -840,6 +911,7 @@ export class GuestSession {
             };
             const dl: PendingAssetDownload = {
                 failed: false,
+                receivedWireBytes: 0,
                 reject,
                 resetTimer: () => {
                     clearTimeout(dl.timer);

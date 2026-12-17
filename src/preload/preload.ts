@@ -338,6 +338,8 @@ export interface ElectronAPI {
         host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
         join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
         leave: () => Promise<void>;
+        approveJoin: (requestId: string) => Promise<void>;
+        denyJoin: (requestId: string) => Promise<void>;
         getState: () => Promise<SessionSnapshot>;
         openFile: (relativePath: string) => Promise<{
             content: string;
@@ -346,11 +348,6 @@ export interface ElectronAPI {
         }>;
         closeFile: (relativePath: string) => Promise<void>;
         getDocState: (relativePath: string) => Promise<Uint8Array | null>;
-        seedHostBuffer: (
-            relativePath: string,
-            content: string,
-            savedContent: string,
-        ) => Promise<void>;
         applyYjsUpdate: (
             relativePath: string,
             update: Uint8Array,
@@ -668,6 +665,9 @@ const electronAPI: ElectronAPI = {
         host: (options) => invokeIPC('SESSION_HOST', options),
         join: (options) => invokeIPC('SESSION_JOIN', options),
         leave: () => invokeIPC('SESSION_LEAVE'),
+        approveJoin: (requestId) =>
+            invokeIPC('SESSION_APPROVE_JOIN', requestId),
+        denyJoin: (requestId) => invokeIPC('SESSION_DENY_JOIN', requestId),
         getState: () => invokeIPC('SESSION_GET_STATE'),
         openFile: (relativePath) =>
             invokeIPC('SESSION_OPEN_FILE', relativePath),
@@ -675,13 +675,6 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SESSION_CLOSE_FILE', relativePath),
         getDocState: (relativePath) =>
             invokeIPC('SESSION_GET_DOC_STATE', relativePath),
-        seedHostBuffer: (relativePath, content, savedContent) =>
-            invokeIPC(
-                'SESSION_SEED_HOST_BUFFER',
-                relativePath,
-                content,
-                savedContent,
-            ),
         applyYjsUpdate: (relativePath, update) =>
             invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update),
         updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),

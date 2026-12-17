@@ -4,6 +4,7 @@ import type { Monaco } from '../../hooks/useCustomMonaco';
 import type { EditorViewStates } from '../../app/editorViewStates';
 import { formatPath } from '../monaco/monacoHelpers';
 import { createModelValueSync } from '../monaco/modelValueSync';
+import { isSessionApplyingRemote } from '../../session/sessionBridge';
 
 interface BufferModelsParams {
     editor: editor.IStandaloneCodeEditor | null;
@@ -95,7 +96,7 @@ export function useBufferModels({
     const syncedModelRef = useRef<editor.ITextModel | null>(null);
     const writingValueRef = useRef(false);
     const handleEditorChange = (text: string | undefined) => {
-        if (writingValueRef.current) {
+        if (writingValueRef.current || isSessionApplyingRemote()) {
             return;
         }
         valueSync.noteEmitted(text ?? '');

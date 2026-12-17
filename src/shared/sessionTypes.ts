@@ -224,6 +224,12 @@ export interface InitialHostBuffer {
     savedContent: string;
 }
 
+export interface PendingJoinRequest {
+    id: string;
+    name: string;
+    requestedAt: number;
+}
+
 /** Complete session state snapshot pushed from main to renderer. */
 export interface SessionSnapshot {
     status: SessionStatus;
@@ -233,6 +239,10 @@ export interface SessionSnapshot {
     selfName: string;
     hostName: string | null;
     peers: SessionPeer[];
+    /** Guests currently waiting for the Host to let them into the session. */
+    pendingJoinRequests?: PendingJoinRequest[];
+    /** True on a Guest while connected to the Host and waiting to be admitted. */
+    awaitingApproval?: boolean;
     clockOffsetMs: number;
     /** Local session workspace root (host's real folder, or guest's cache mirror). */
     workspaceRoot: string | null;

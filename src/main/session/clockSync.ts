@@ -1,5 +1,40 @@
 import type { SessionClockConfig } from '@modular/core';
-import type { SessionClockState } from '../../shared/sessionTypes';
+import type {
+    RemoteCursorState,
+    SessionClockState,
+} from '../../shared/sessionTypes';
+import { normalizeRelativePath } from './hostWorkspaceFs';
+
+export function defaultClock(): SessionClockState {
+    return {
+        denominator: 4,
+        numerator: 4,
+        originBar: 0,
+        originHostMs: Date.now(),
+        playing: false,
+        tempo: 120,
+    };
+}
+
+export function sanitizeDisplayName(raw: string, fallback: string): string {
+    return raw.trim().slice(0, 48) || fallback;
+}
+
+export function sanitizeCursor(
+    cursor: RemoteCursorState | null,
+): RemoteCursorState | null {
+    if (!cursor) {
+        return null;
+    }
+    try {
+        return {
+            ...cursor,
+            filePath: normalizeRelativePath(cursor.filePath),
+        };
+    } catch {
+        return null;
+    }
+}
 
 interface ClockSample {
     rttMs: number;

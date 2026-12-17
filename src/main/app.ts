@@ -52,10 +52,11 @@ import {
 import { reconcilePatchBySimilarity } from './patchSimilarityRemap';
 import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
+import { SessionManager } from './session/sessionManager';
 import {
-    SessionManager,
-    normalizeRelativePath,
-} from './session/sessionManager';
+    normalizeSessionRelPath,
+    toSessionRelativePath,
+} from '../shared/sessionPaths';
 import { VideoTapSlots } from './videoTapSlots';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { AppliedPatchState } from './appliedPatchState';
@@ -1158,23 +1159,43 @@ function activeWorkspaceRoot(): string | null {
 }
 
 /** Convert an absolute or relative path inside the active workspace into a normalized relative path, or null if outside. */
-function trySessionRelativePath(filePath: string): string | null {
-    const root = activeWorkspaceRoot();
-    if (!root) {
+function sessionRelPath(filePath: string): string | null {
+    const raw = toSessionRelativePath(activeWorkspaceRoot(), filePath);
+    if (!raw) {
         return null;
     }
     try {
-        if (path.isAbsolute(filePath)) {
-            const rel = path.relative(root, filePath);
-            if (rel.startsWith('..') || path.isAbsolute(rel)) {
-                return null;
-            }
-            return normalizeRelativePath(rel);
-        }
-        return normalizeRelativePath(filePath);
+        return normalizeSessionRelPath(raw);
     } catch {
         return null;
     }
+}
+
+/** Route a mutating filesystem IPC handler through the active session when applicable. */
+async function runInSessionFs(
+    paths: string[],
+    fallbackError: string,
+    op: (relPaths: string[]) => Promise<void>,
+): Promise<{ success: boolean; error?: string } | null> {
+    if (!sessionManager.isConnected()) {
+        return null;
+    }
+    const rels = paths.map(sessionRelPath);
+    if (rels.every((rel): rel is string => rel !== null)) {
+        try {
+            await op(rels);
+            return { success: true };
+        } catch (error) {
+            return {
+                error: error instanceof Error ? error.message : fallbackError,
+                success: false,
+            };
+        }
+    }
+    if (sessionManager.getRole() === 'guest') {
+        return { error: 'Path outside session workspace', success: false };
+    }
+    return null;
 }
 
 // DSL execution in main process with direct N-API access
@@ -1631,7 +1652,12 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
             new MenuItem({
                 click: () => {
                     if (filePath) {
-                        const absPath = validatePathInWorkspace(filePath);
+                        const absPath = path.isAbsolute(filePath)
+                            ? path.resolve(filePath)
+                            : resolveWorkspacePath(
+                                  activeWorkspaceRoot(),
+                                  filePath,
+                              );
                         if (absPath) shell.showItemInFolder(absPath);
                     }
                 },
@@ -1709,6 +1735,10 @@ registerIPCHandler('FS_SELECT_WORKSPACE', async () => {
 
     if (result.canceled || result.filePaths.length === 0) {
         return null;
+    }
+
+    if (sessionManager.isActive()) {
+        await sessionManager.leaveSession();
     }
 
     const workspaceRoot = result.filePaths[0];
@@ -1797,7 +1827,7 @@ const openFileWatcher = createOpenFileWatcher((absolutePath) => {
         return;
     }
     if (sessionManager.isConnected() && sessionManager.getRole() === 'host') {
-        const rel = trySessionRelativePath(absolutePath);
+        const rel = sessionRelPath(absolutePath);
         if (rel) {
             if (content !== lastWrittenContent.get(absolutePath)) {
                 sessionManager.syncHostFileFromDisk(rel, content);
@@ -1846,7 +1876,7 @@ const lastWrittenContent = new Map<string, string>();
 // @ts-expect-error - async when reading via an active multiplayer session
 registerIPCHandler('FS_READ_FILE', async (relativePath) => {
     if (sessionManager.isConnected()) {
-        const rel = trySessionRelativePath(relativePath);
+        const rel = sessionRelPath(relativePath);
         if (rel) {
             const opened = await sessionManager.openFile(rel);
             return opened.content;
@@ -1874,35 +1904,27 @@ registerIPCHandler(
     'FS_WRITE_FILE',
     // @ts-expect-error - async when writing via an active multiplayer session
     async (relativePath, content, expectedDiskContent) => {
-        if (sessionManager.isConnected()) {
-            const rel = trySessionRelativePath(relativePath);
-            if (rel) {
-                try {
-                    const existing = sessionManager.getDocContent(rel);
-                    if (existing === null) {
-                        await sessionManager.writeFileContent(rel, content);
-                    } else {
-                        // Save the authoritative merged Yjs doc on Host so an
-                        // in-flight remote peer edit is never clobbered.
-                        await sessionManager.saveFile(rel);
-                    }
-                    return { success: true };
-                } catch (error) {
-                    return {
-                        error:
-                            error instanceof Error
-                                ? error.message
-                                : `Failed to save file: ${relativePath}`,
-                        success: false,
-                    };
+        const sessionResult = await runInSessionFs(
+            [relativePath],
+            `Failed to save file: ${relativePath}`,
+            async ([rel]) => {
+                // Save As / untitled save passes `expectedDiskContent === undefined`
+                // and must write `content` (e.g. saving an untitled buffer over a
+                // new or existing path). Normal Cmd+S on an open collaborative doc
+                // saves Host's authoritative merged Yjs state so in-flight peer
+                // edits are never clobbered.
+                if (
+                    expectedDiskContent === undefined ||
+                    sessionManager.getDocContent(rel) === null
+                ) {
+                    await sessionManager.writeFileContent(rel, content);
+                } else {
+                    await sessionManager.saveFile(rel);
                 }
-            }
-            if (sessionManager.getRole() === 'guest') {
-                return {
-                    error: `Path outside session workspace: ${relativePath}`,
-                    success: false,
-                };
-            }
+            },
+        );
+        if (sessionResult) {
+            return sessionResult;
         }
         const absolutePath = validatePathInWorkspace(relativePath);
         if (!absolutePath) {
@@ -1964,29 +1986,15 @@ registerIPCHandler(
 
 // @ts-expect-error - async when renaming via an active multiplayer session
 registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
-    if (sessionManager.isConnected()) {
-        const oldRel = trySessionRelativePath(oldPath);
-        const newRel = trySessionRelativePath(newPath);
-        if (oldRel && newRel) {
-            try {
-                await sessionManager.renamePath(oldRel, newRel);
-                return { success: true };
-            } catch (error) {
-                return {
-                    error:
-                        error instanceof Error
-                            ? error.message
-                            : `Failed to rename file: ${oldPath}`,
-                    success: false,
-                };
-            }
-        }
-        if (sessionManager.getRole() === 'guest') {
-            return {
-                error: 'Path outside session workspace',
-                success: false,
-            };
-        }
+    const sessionResult = await runInSessionFs(
+        [oldPath, newPath],
+        `Failed to rename file: ${oldPath}`,
+        async ([oldRel, newRel]) => {
+            await sessionManager.renamePath(oldRel, newRel);
+        },
+    );
+    if (sessionResult) {
+        return sessionResult;
     }
     const oldAbsolutePath = validatePathInWorkspace(oldPath);
     const newAbsolutePath = validatePathInWorkspace(newPath);
@@ -2041,28 +2049,15 @@ registerIPCHandler('TRACE_CLOSE', closeTraceSession);
 registerIPCHandler('TRACE_FRAME', traceFrame);
 
 registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
-    if (sessionManager.isConnected()) {
-        const rel = trySessionRelativePath(filePath);
-        if (rel) {
-            try {
-                await sessionManager.deletePath(rel);
-                return { success: true };
-            } catch (error) {
-                return {
-                    error:
-                        error instanceof Error
-                            ? error.message
-                            : `Failed to delete: ${filePath}`,
-                    success: false,
-                };
-            }
-        }
-        if (sessionManager.getRole() === 'guest') {
-            return {
-                error: 'Path outside session workspace',
-                success: false,
-            };
-        }
+    const sessionResult = await runInSessionFs(
+        [filePath],
+        `Failed to delete: ${filePath}`,
+        async ([rel]) => {
+            await sessionManager.deletePath(rel);
+        },
+    );
+    if (sessionResult) {
+        return sessionResult;
     }
     const absolutePath = validatePathInWorkspace(filePath);
     if (!absolutePath) {
@@ -2083,29 +2078,15 @@ registerIPCHandler('FS_DELETE_FILE', async (filePath) => {
 
 // @ts-expect-error - async when moving via an active multiplayer session
 registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
-    if (sessionManager.isConnected()) {
-        const srcRel = trySessionRelativePath(sourcePath);
-        const dstRel = trySessionRelativePath(destPath);
-        if (srcRel && dstRel) {
-            try {
-                await sessionManager.renamePath(srcRel, dstRel);
-                return { success: true };
-            } catch (error) {
-                return {
-                    error:
-                        error instanceof Error
-                            ? error.message
-                            : `Failed to move file: ${sourcePath}`,
-                    success: false,
-                };
-            }
-        }
-        if (sessionManager.getRole() === 'guest') {
-            return {
-                error: 'Path outside session workspace',
-                success: false,
-            };
-        }
+    const sessionResult = await runInSessionFs(
+        [sourcePath, destPath],
+        `Failed to move file: ${sourcePath}`,
+        async ([srcRel, dstRel]) => {
+            await sessionManager.renamePath(srcRel, dstRel);
+        },
+    );
+    if (sessionResult) {
+        return sessionResult;
     }
     const sourceAbsolutePath = validatePathInWorkspace(sourcePath);
     const destAbsolutePath = validatePathInWorkspace(destPath);
@@ -2134,28 +2115,15 @@ registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
 
 // @ts-expect-error - async when creating folder via an active multiplayer session
 registerIPCHandler('FS_CREATE_FOLDER', async (relativePath) => {
-    if (sessionManager.isConnected()) {
-        const rel = trySessionRelativePath(relativePath);
-        if (rel) {
-            try {
-                await sessionManager.createFolder(rel);
-                return { success: true };
-            } catch (error) {
-                return {
-                    error:
-                        error instanceof Error
-                            ? error.message
-                            : `Failed to create folder: ${relativePath}`,
-                    success: false,
-                };
-            }
-        }
-        if (sessionManager.getRole() === 'guest') {
-            return {
-                error: 'Path outside session workspace',
-                success: false,
-            };
-        }
+    const sessionResult = await runInSessionFs(
+        [relativePath],
+        `Failed to create folder: ${relativePath}`,
+        async ([rel]) => {
+            await sessionManager.createFolder(rel);
+        },
+    );
+    if (sessionResult) {
+        return sessionResult;
     }
     const absolutePath = validatePathInWorkspace(relativePath);
     if (!absolutePath) {
@@ -2207,10 +2175,13 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
             return null;
         }
 
+        const isGuestSession =
+            sessionManager.isConnected() &&
+            sessionManager.getRole() === 'guest';
         const contained = resolveWorkspacePath(
             saveRoot,
             result.filePath,
-            workspaceLinkedFolders,
+            isGuestSession ? undefined : workspaceLinkedFolders,
         );
         if (contained) {
             return path.relative(saveRoot, contained);
@@ -3033,8 +3004,18 @@ const sessionManager = new SessionManager({
         const toWrite = isPatchPath(absPath)
             ? stampPatchVersionSource(content, app.getVersion())
             : content;
-        await fs.promises.writeFile(absPath, toWrite, 'utf-8');
+        // Record before writing (under both raw and realpath spellings) so the
+        // file watcher firing synchronously on write recognises our own save.
         lastWrittenContent.set(absPath, content);
+        try {
+            const real = fs.realpathSync(absPath);
+            if (real !== absPath) {
+                lastWrittenContent.set(real, content);
+            }
+        } catch {
+            // File may not exist yet; raw spelling covers creation.
+        }
+        await fs.promises.writeFile(absPath, toWrite, 'utf-8');
     },
 });
 
@@ -3045,6 +3026,12 @@ registerIPCHandler('SESSION_JOIN', (options) =>
     sessionManager.joinSession(options),
 );
 registerIPCHandler('SESSION_LEAVE', () => sessionManager.leaveSession());
+registerIPCHandler('SESSION_APPROVE_JOIN', (requestId) => {
+    sessionManager.approveJoinRequest(requestId);
+});
+registerIPCHandler('SESSION_DENY_JOIN', (requestId) => {
+    sessionManager.denyJoinRequest(requestId);
+});
 registerIPCHandler('SESSION_GET_STATE', () => sessionManager.getSnapshot());
 registerIPCHandler('SESSION_OPEN_FILE', (relativePath) =>
     sessionManager.openFile(relativePath),
@@ -3054,12 +3041,6 @@ registerIPCHandler('SESSION_CLOSE_FILE', (relativePath) => {
 });
 registerIPCHandler('SESSION_GET_DOC_STATE', (relativePath) =>
     sessionManager.getDocState(relativePath),
-);
-registerIPCHandler(
-    'SESSION_SEED_HOST_BUFFER',
-    (relativePath, content, savedContent) => {
-        sessionManager.seedHostBuffer(relativePath, content, savedContent);
-    },
 );
 registerIPCHandler('SESSION_APPLY_YJS_UPDATE', (relativePath, update) => {
     sessionManager.applyLocalYjsUpdate(

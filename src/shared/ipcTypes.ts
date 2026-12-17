@@ -524,11 +524,12 @@ export const IPC_CHANNELS = {
     SESSION_HOST: 'modular:session:host',
     SESSION_JOIN: 'modular:session:join',
     SESSION_LEAVE: 'modular:session:leave',
+    SESSION_APPROVE_JOIN: 'modular:session:approve-join',
+    SESSION_DENY_JOIN: 'modular:session:deny-join',
     SESSION_GET_STATE: 'modular:session:get-state',
     SESSION_OPEN_FILE: 'modular:session:open-file',
     SESSION_CLOSE_FILE: 'modular:session:close-file',
     SESSION_GET_DOC_STATE: 'modular:session:get-doc-state',
-    SESSION_SEED_HOST_BUFFER: 'modular:session:seed-host-buffer',
     SESSION_APPLY_YJS_UPDATE: 'modular:session:apply-yjs-update',
     SESSION_UPDATE_CURSOR: 'modular:session:update-cursor',
     SESSION_UPDATE_NAME: 'modular:session:update-name',
@@ -787,6 +788,8 @@ export interface IPCHandlers {
         options: JoinSessionOptions,
     ) => Promise<SessionSnapshot>;
     [IPC_CHANNELS.SESSION_LEAVE]: () => Promise<void>;
+    [IPC_CHANNELS.SESSION_APPROVE_JOIN]: (requestId: string) => void;
+    [IPC_CHANNELS.SESSION_DENY_JOIN]: (requestId: string) => void;
     [IPC_CHANNELS.SESSION_GET_STATE]: () => SessionSnapshot;
     [IPC_CHANNELS.SESSION_OPEN_FILE]: (
         relativePath: string,
@@ -795,11 +798,6 @@ export interface IPCHandlers {
     [IPC_CHANNELS.SESSION_GET_DOC_STATE]: (
         relativePath: string,
     ) => Uint8Array | null;
-    [IPC_CHANNELS.SESSION_SEED_HOST_BUFFER]: (
-        relativePath: string,
-        content: string,
-        savedContent: string,
-    ) => void;
     [IPC_CHANNELS.SESSION_APPLY_YJS_UPDATE]: (
         relativePath: string,
         update: Uint8Array,

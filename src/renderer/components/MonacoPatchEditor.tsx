@@ -124,7 +124,6 @@ export function MonacoPatchEditor({
         viewStates,
     });
     useSessionEditorSync({
-        currentFile,
         editor,
         monaco,
         onModelSynced: noteModelSynced,

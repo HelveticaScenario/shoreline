@@ -2521,11 +2521,9 @@ impl AudioState {
         update
             .new_patch
             .store_bounds_for_taps(&mut settlement, scope_taps);
-        let session_clock_active = self.transport_meter.read_session_clock_active();
         let settled = SettledPatch {
             update_id: update.update_id,
-            immediate: matches!(trigger, QueuedTrigger::Immediate)
-                && !(at_bar.is_some() && session_clock_active),
+            immediate: matches!(trigger, QueuedTrigger::Immediate) && at_bar.is_none(),
             cancel_requested: false,
             settlement,
             modules: settled_modules,
@@ -2746,7 +2744,9 @@ impl ExternalClock {
     fn capture_buffer_state(&mut self, sample_rate: f32, num_frames: usize, is_playing: bool) {
         self.session
             .capture_buffer_state(sample_rate, num_frames, is_playing);
-        self.link.capture_buffer_state(sample_rate);
+        if !self.session.is_active() {
+            self.link.capture_buffer_state(sample_rate);
+        }
     }
 
     fn check_pending_start_release(&mut self) -> bool {
@@ -3138,8 +3138,10 @@ impl AudioProcessor {
                     }
                 }
                 GraphCommand::Stop => {
-                    // Clear any armed start and any queued patch update so a
-                    // stopped transport never holds stale closing gates or swaps.
+                    // Store stopped on the audio thread too so a Start + Stop
+                    // drained in the same callback always ends stopped.
+                    self.stopped
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                     self.external_clock.on_stop();
                     if let Some((update, _)) = self.queued_update.take() {
                         message_closing_gates(
@@ -3285,10 +3287,13 @@ impl AudioProcessor {
         // ROOT_CLOCK's message listener is registered; the swap-site eager-fill
         // then refills the block.
         if update.reset_clock {
-            if self.external_clock.is_active() {
-                // Under an external clock (Link or multiplayer session clock) the
-                // shared timeline owns the bar phase — reset only the local bar
-                // index so the incoming song restarts its bar count cleanly.
+            if self.external_clock.is_session_active() {
+                // Under a multiplayer session clock, the shared timeline owns
+                // both bar phase and bar index — no local reset needed.
+            } else if self.external_clock.is_active() {
+                // Under Ableton Link the shared timeline owns the bar phase —
+                // reset only the local bar index so the incoming song restarts
+                // its bar count cleanly.
                 use modular_core::types::ROOT_CLOCK_ID;
                 if let Some(root_clock) = self.patch.sampleables.get(&*ROOT_CLOCK_ID) {
                     root_clock.reset_loop_index();
@@ -3600,11 +3605,13 @@ impl AudioProcessor {
                 .session_bar_at_frame(cb_frame)
                 .map(|bar| bar >= target_bar)
                 .unwrap_or(true);
-            if let Some(clock) = root_clock {
-                self.step_root_clock(clock.as_ref(), i, cb_frame);
-            }
+            // Return BEFORE stepping ROOT_CLOCK at the swap slot so the
+            // incoming patch's post-swap eager-fill steps slot `i` once.
             if reached {
                 return Some(i);
+            }
+            if let Some(clock) = root_clock {
+                self.step_root_clock(clock.as_ref(), i, cb_frame);
             }
         }
         None
@@ -4652,11 +4659,6 @@ impl TransportMeter {
             .store(bar.to_bits(), Ordering::Relaxed);
         self.session_pending_start
             .store(pending_start, Ordering::Relaxed);
-    }
-
-    #[inline]
-    pub(crate) fn read_session_clock_active(&self) -> bool {
-        self.session_clock_active.load(Ordering::Relaxed)
     }
 
     /// Read the current BPM (used by the main thread when constructing a new

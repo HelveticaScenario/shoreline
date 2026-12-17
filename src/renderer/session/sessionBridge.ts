@@ -178,6 +178,36 @@ export function fromSessionBufferPath(relativePath: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Remote-apply guard & Yjs Undo/Redo hook (registered by useSessionEditorSync)
+// ---------------------------------------------------------------------------
+
+let applyingRemoteCount = 0;
+
+export function isSessionApplyingRemote(): boolean {
+    return applyingRemoteCount > 0;
+}
+
+export function setSessionApplyingRemote(active: boolean): void {
+    applyingRemoteCount = active
+        ? applyingRemoteCount + 1
+        : Math.max(0, applyingRemoteCount - 1);
+}
+
+type SessionUndoRedoHandler = (command: 'undo' | 'redo') => boolean;
+let undoRedoHandler: SessionUndoRedoHandler | null = null;
+
+export function setSessionUndoRedoHandler(
+    handler: SessionUndoRedoHandler | null,
+): void {
+    undoRedoHandler = handler;
+}
+
+/** Route Undo/Redo through `Y.UndoManager` when editing a session file. Returns true if handled. */
+export function runSessionUndoRedo(command: 'undo' | 'redo'): boolean {
+    return undoRedoHandler ? undoRedoHandler(command) : false;
+}
+
+// ---------------------------------------------------------------------------
 // Yjs RelativePosition encoder hook (registered by yjsModelBinding)
 // ---------------------------------------------------------------------------
 

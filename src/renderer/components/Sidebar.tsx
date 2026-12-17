@@ -45,6 +45,8 @@ interface SidebarProps {
     sessionContent: ReactNode;
     /** Number of peers currently in an active multiplayer session (0 when disconnected). */
     sessionPeerCount?: number;
+    /** Number of pending join requests awaiting host approval. */
+    sessionPendingCount?: number;
     /** The docs show as a tab here while their location is the sidebar. */
     docs: DocsState;
     /** The app's editable copy of the config file. */
@@ -60,6 +62,7 @@ export function Sidebar({
     performContent,
     sessionContent,
     sessionPeerCount = 0,
+    sessionPendingCount = 0,
     docs,
     config,
     onConfigChange,
@@ -161,10 +164,16 @@ export function Sidebar({
             <nav className="app-activity-bar" aria-label="Sidebar panels">
                 {tabs.map(({ id, label, icon: Icon }) => {
                     const shown = shownTab === id;
-                    const showBadge = id === 'session' && sessionPeerCount > 0;
-                    const tooltip = showBadge
-                        ? `${label} (${sessionPeerCount} connected)`
-                        : label;
+                    const showBadge =
+                        id === 'session' &&
+                        (sessionPeerCount > 0 || sessionPendingCount > 0);
+                    const hasPending =
+                        id === 'session' && sessionPendingCount > 0;
+                    const tooltip = hasPending
+                        ? `${label} (${sessionPeerCount} connected, ${sessionPendingCount} waiting to join)`
+                        : showBadge
+                          ? `${label} (${sessionPeerCount} connected)`
+                          : label;
                     return (
                         <button
                             key={id}
@@ -178,12 +187,14 @@ export function Sidebar({
                             <Icon size={22} strokeWidth={1.5} aria-hidden />
                             {showBadge && (
                                 <span
-                                    className="app-activity-bar-badge"
+                                    className={`app-activity-bar-badge${hasPending ? ' pending' : ''}`}
                                     aria-hidden="true"
                                 >
-                                    {sessionPeerCount > 99
-                                        ? '99+'
-                                        : sessionPeerCount}
+                                    {hasPending
+                                        ? `+${sessionPendingCount}`
+                                        : sessionPeerCount > 99
+                                          ? '99+'
+                                          : sessionPeerCount}
                                 </span>
                             )}
                         </button>

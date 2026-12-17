@@ -10,6 +10,7 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import type {
     ControlCommitResult,
     HostSessionOptions,
+    PendingJoinRequest,
     RemoteCursorState,
     SemanticControlIntent,
     SessionClockState,
@@ -19,10 +20,15 @@ import type {
     SessionStatus,
 } from '../../shared/sessionTypes';
 import { HostAssetStore } from './assetStore';
-import { barAtHostMs, toLocalClockConfig } from './clockSync';
+import {
+    barAtHostMs,
+    defaultClock,
+    sanitizeCursor,
+    sanitizeDisplayName,
+    toLocalClockConfig,
+} from './clockSync';
 import { computeSemanticControlCommit } from './controlCommit';
 import {
-    createFileAtomic,
     deleteWorkspacePath,
     normalizeRelativePath,
     readDiskForEditor,
@@ -32,8 +38,7 @@ import {
 } from './hostWorkspaceFs';
 import {
     attachSessionChannels,
-    RpcControlCommitHeaderSchema,
-    RpcCreateFileParamSchema,
+    RpcControlCommitSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
     RpcRenamePathParamSchema,
@@ -61,6 +66,9 @@ const PEER_COLORS = [
 ];
 
 const HELLO_TIMEOUT_MS = 10_000;
+const APPROVAL_TIMEOUT_MS = 60_000;
+const MAX_PENDING_JOIN_REQUESTS = 16;
+const MAX_EDITABLE_FILE_BYTES = 4 * 1024 * 1024;
 const PLAY_START_LEAD_MS = 220;
 const MAX_CONCURRENT_ASSET_STREAMS_PER_GUEST = 4;
 
@@ -71,15 +79,12 @@ interface ConnectedGuest {
     activeAssetStreams: Map<string, AbortController>;
 }
 
-function defaultClock(): SessionClockState {
-    return {
-        denominator: 4,
-        numerator: 4,
-        originBar: 0,
-        originHostMs: Date.now(),
-        playing: false,
-        tempo: 120,
-    };
+interface PendingJoinEntry {
+    request: PendingJoinRequest;
+    channels: SessionChannels;
+    helloT0: number;
+    timer: ReturnType<typeof setTimeout>;
+    onAdmitted: (peerId: string) => void;
 }
 
 /** Convert a wall-clock lead time in ms to bars at the given tempo and time signature. */
@@ -94,10 +99,25 @@ function msToBars(
     return (ms * tempo) / (60_000 * quartersPerBar);
 }
 
+function remapPath(value: string, oldNorm: string, newNorm: string): string {
+    if (value === oldNorm) {
+        return newNorm;
+    }
+    const prefix = `${oldNorm}/`;
+    if (value.startsWith(prefix)) {
+        return `${newNorm}/${value.slice(prefix.length)}`;
+    }
+    return value;
+}
+
+function matchesOrUnder(value: string, target: string): boolean {
+    return value === target || value.startsWith(`${target}/`);
+}
+
 /**
  * Host role implementation for a live multiplayer session.
  * Owns the authoritative workspace filesystem, Yjs docs, semantic control
- * commit queue, asset indexer, and shared session clock.
+ * commit queue, asset indexer, guest admission gate, and shared session clock.
  */
 export class HostSession {
     readonly role = 'host' as const;
@@ -111,6 +131,7 @@ export class HostSession {
 
     private swarm: Hyperswarm | null = null;
     private readonly guests = new Map<string, ConnectedGuest>();
+    private readonly pendingJoins = new Map<string, PendingJoinEntry>();
     private readonly pendingSockets = new Set<Duplex>();
     private peers: SessionPeer[] = [];
     private fileTree: FileTreeEntry[] = [];
@@ -121,6 +142,7 @@ export class HostSession {
         string,
         Promise<{ content: string; savedContent: string; state: Uint8Array }>
     >();
+    private fsMutationGen = 0;
 
     private clock: SessionClockState = defaultClock();
     private playbackSeq = 0;
@@ -150,7 +172,7 @@ export class HostSession {
         this.roomCode = options.roomCode
             ? normalizeRoomCode(options.roomCode)
             : generateRoomCode();
-        this.selfName = options.displayName.trim().slice(0, 48) || 'Host';
+        this.selfName = sanitizeDisplayName(options.displayName, 'Host');
         this.peers = [
             {
                 color: this.selfColor,
@@ -174,7 +196,6 @@ export class HostSession {
             },
         });
 
-        // Seed any open dirty Host buffers BEFORE announcing on the swarm.
         if (options.initialBuffers) {
             for (const buf of options.initialBuffers) {
                 try {
@@ -194,6 +215,9 @@ export class HostSession {
             fileTree: this.fileTree,
             hostName: this.selfName,
             peers: this.peers.map((p) => ({ ...p })),
+            pendingJoinRequests: [...this.pendingJoins.values()].map((p) => ({
+                ...p.request,
+            })),
             role: 'host',
             roomCode: this.roomCode,
             selfId: this.selfId,
@@ -237,8 +261,6 @@ export class HostSession {
         }
         this.fileTree = tree;
 
-        // Hash workspace assets in the background while Hyperswarm announces so
-        // large sample folders don't delay room creation.
         void this.assetStore
             .rebuildManifest(this.fileTree)
             .then((manifest) => {
@@ -276,6 +298,16 @@ export class HostSession {
         this.disposed = true;
         this.abortController.abort();
 
+        for (const pending of this.pendingJoins.values()) {
+            clearTimeout(pending.timer);
+            pending.channels.sendControl({
+                reason: 'Host ended the session',
+                type: 'joinDenied',
+            });
+            pending.channels.socket.destroy();
+        }
+        this.pendingJoins.clear();
+
         if (this.guests.size > 0) {
             for (const guest of this.guests.values()) {
                 for (const ac of guest.activeAssetStreams.values()) {
@@ -283,14 +315,10 @@ export class HostSession {
                 }
                 guest.activeAssetStreams.clear();
                 guest.channels.sendControl({ type: 'hostLeaving' });
-                if (
-                    !guest.channels.socket.destroyed &&
-                    !guest.channels.socket.writableEnded
-                ) {
+                if (!guest.channels.socket.destroyed) {
                     guest.channels.socket.end();
                 }
             }
-            // Brief yield so kernel buffers can flush `hostLeaving` before teardown.
             await new Promise((r) => setTimeout(r, 30));
         }
 
@@ -315,30 +343,95 @@ export class HostSession {
     }
 
     // -------------------------------------------------------------------------
+    // Guest Admission Gate
+    // -------------------------------------------------------------------------
+
+    approveJoinRequest(requestId: string): boolean {
+        if (this.disposed) {
+            return false;
+        }
+        const entry = this.pendingJoins.get(requestId);
+        if (!entry) {
+            return false;
+        }
+        this.pendingJoins.delete(requestId);
+        clearTimeout(entry.timer);
+        if (entry.channels.socket.destroyed) {
+            this.emitState();
+            return false;
+        }
+
+        const peerId = randomUUID();
+        const color = PEER_COLORS[this.colorCounter++ % PEER_COLORS.length];
+        const peer: SessionPeer = {
+            color,
+            id: peerId,
+            name: entry.request.name,
+            role: 'guest',
+        };
+        this.guests.set(peer.id, {
+            activeAssetStreams: new Map(),
+            channels: entry.channels,
+            openFiles: new Set(),
+            peer,
+        });
+        entry.onAdmitted(peer.id);
+        this.peers = [...this.peers, peer];
+        entry.channels.sendControl({
+            assignedColor: color,
+            assignedPeerId: peer.id,
+            clock: this.clock,
+            fileTree: this.fileTree,
+            hostId: this.selfId,
+            hostName: this.selfName,
+            lastPlayback: this.lastPlayback,
+            manifest: this.assetStore.getManifest(),
+            manifestReady: this.assetStore.isReady(),
+            peers: this.peers,
+            t0: entry.helloT0,
+            t1: Date.now(),
+            type: 'welcome',
+        });
+        this.broadcastPeers();
+        this.emitState();
+        return true;
+    }
+
+    denyJoinRequest(
+        requestId: string,
+        reason = 'The host declined your request to join.',
+    ): boolean {
+        const entry = this.pendingJoins.get(requestId);
+        if (!entry) {
+            return false;
+        }
+        this.pendingJoins.delete(requestId);
+        clearTimeout(entry.timer);
+        entry.channels.sendControl({ reason, type: 'joinDenied' });
+        if (!entry.channels.socket.destroyed) {
+            entry.channels.socket.end();
+        }
+        setTimeout(() => {
+            if (!entry.channels.socket.destroyed) {
+                entry.channels.socket.destroy();
+            }
+        }, 50);
+        this.emitState();
+        return true;
+    }
+
+    // -------------------------------------------------------------------------
     // Public APIs
     // -------------------------------------------------------------------------
 
-    async openFile(
+    openFile(
         relativePath: string,
     ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
         return this.loadFile(normalizeRelativePath(relativePath));
     }
 
     closeFile(_relativePath: string): void {
-        // Host retains docs while any guest or local buffer may still need them;
-        // unused docs are cleaned up on delete or session teardown.
-    }
-
-    seedHostBuffer(
-        relativePath: string,
-        content: string,
-        savedContent: string,
-    ): void {
-        const normalized = normalizeRelativePath(relativePath);
-        if (!this.docs.has(normalized)) {
-            this.docs.ensureDoc(normalized, content);
-            this.docs.markSaved(normalized, savedContent);
-        }
+        // Host retains open docs while peers or local tabs may still edit them.
     }
 
     applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
@@ -365,7 +458,7 @@ export class HostSession {
         if (!this.isConnected()) {
             return;
         }
-        const clean = rawName.trim().slice(0, 48);
+        const clean = sanitizeDisplayName(rawName, '');
         if (!clean || clean === this.selfName) {
             return;
         }
@@ -381,7 +474,7 @@ export class HostSession {
         if (!this.isConnected()) {
             return;
         }
-        const normalized = this.sanitizeCursor(cursor);
+        const normalized = sanitizeCursor(cursor);
         this.updatePeerActiveFile(this.selfId, normalized?.filePath);
         this.bridge.onCursor?.({ cursor: normalized, peerId: this.selfId });
         this.broadcastControlBestEffort({
@@ -434,29 +527,6 @@ export class HostSession {
         return { path: normalized, savedContent: content };
     }
 
-    async createFile(
-        relativePath: string,
-        rawContent = '',
-    ): Promise<{ path: string }> {
-        const normalized = normalizeRelativePath(relativePath);
-        const absPath = resolveInsideWorkspace(this.workspaceRoot, normalized);
-        const content = normalizeLf(rawContent);
-        try {
-            await createFileAtomic(absPath, content, this.bridge);
-        } catch (err) {
-            if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
-                throw new Error(`File already exists: ${normalized}`, {
-                    cause: err,
-                });
-            }
-            throw err;
-        }
-        this.docs.ensureDoc(normalized, content);
-        this.docs.markSaved(normalized, content);
-        await this.refreshWorkspace();
-        return { path: normalized };
-    }
-
     async createFolder(relativePath: string): Promise<{ path: string }> {
         const normalized = normalizeRelativePath(relativePath);
         const absPath = resolveInsideWorkspace(this.workspaceRoot, normalized);
@@ -473,23 +543,48 @@ export class HostSession {
         const newNorm = normalizeRelativePath(newPath);
         const absOld = resolveInsideWorkspace(this.workspaceRoot, oldNorm);
         const absNew = resolveInsideWorkspace(this.workspaceRoot, newNorm);
+        this.fsMutationGen++;
         await renameWorkspacePath(absOld, absNew);
         this.docs.rename(oldNorm, newNorm);
 
-        const prefix = `${oldNorm}/`;
         for (const guest of this.guests.values()) {
             const nextOpen = new Set<string>();
             for (const p of guest.openFiles) {
-                if (p === oldNorm) {
-                    nextOpen.add(newNorm);
-                } else if (p.startsWith(prefix)) {
-                    nextOpen.add(`${newNorm}/${p.slice(prefix.length)}`);
-                } else {
-                    nextOpen.add(p);
-                }
+                nextOpen.add(remapPath(p, oldNorm, newNorm));
             }
             guest.openFiles = nextOpen;
         }
+        // Remap dropped-track state, peer activeFile, and lastPlayback path.
+        for (const key of [...this.droppedTracks]) {
+            const sep = key.indexOf('\0');
+            if (sep !== -1) {
+                const buf = key.slice(0, sep);
+                const remapped = remapPath(buf, oldNorm, newNorm);
+                if (remapped !== buf) {
+                    this.droppedTracks.delete(key);
+                    this.droppedTracks.add(`${remapped}${key.slice(sep)}`);
+                }
+            }
+        }
+        this.peers = this.peers.map((p) =>
+            p.activeFile
+                ? {
+                      ...p,
+                      activeFile: remapPath(p.activeFile, oldNorm, newNorm),
+                  }
+                : p,
+        );
+        if (this.lastPlayback?.kind === 'run') {
+            this.lastPlayback = {
+                ...this.lastPlayback,
+                bufferPath: remapPath(
+                    this.lastPlayback.bufferPath,
+                    oldNorm,
+                    newNorm,
+                ),
+            };
+        }
+
         this.bridge.onPathRenamed?.({ newPath: newNorm, oldPath: oldNorm });
         this.broadcastControl({
             newPath: newNorm,
@@ -503,16 +598,35 @@ export class HostSession {
     async deletePath(relativePath: string): Promise<void> {
         const normalized = normalizeRelativePath(relativePath);
         const absPath = resolveInsideWorkspace(this.workspaceRoot, normalized);
+        this.fsMutationGen++;
         await deleteWorkspacePath(absPath, this.bridge);
         this.docs.delete(normalized);
-        const prefix = `${normalized}/`;
+
         for (const guest of this.guests.values()) {
             for (const p of [...guest.openFiles]) {
-                if (p === normalized || p.startsWith(prefix)) {
+                if (matchesOrUnder(p, normalized)) {
                     guest.openFiles.delete(p);
                 }
             }
         }
+        for (const key of [...this.droppedTracks]) {
+            const sep = key.indexOf('\0');
+            if (sep !== -1 && matchesOrUnder(key.slice(0, sep), normalized)) {
+                this.droppedTracks.delete(key);
+            }
+        }
+        this.peers = this.peers.map((p) =>
+            p.activeFile && matchesOrUnder(p.activeFile, normalized)
+                ? { ...p, activeFile: undefined }
+                : p,
+        );
+        if (
+            this.lastPlayback?.kind === 'run' &&
+            matchesOrUnder(this.lastPlayback.bufferPath, normalized)
+        ) {
+            this.lastPlayback = null;
+        }
+
         this.bridge.onPathDeleted?.({ path: normalized });
         this.broadcastControl({ path: normalized, type: 'pathDeleted' });
         await this.refreshWorkspace();
@@ -588,7 +702,13 @@ export class HostSession {
                     normalized.bufferPath,
                     computed.edits,
                 );
-                if (trackKeyForDrop) {
+                // Only update `droppedTracks` on option/send edits (mute/solo state
+                // edits touch the track label, never `.track(...)`).
+                if (
+                    trackKeyForDrop &&
+                    normalized.kind === 'mixer' &&
+                    normalized.action.type !== 'state'
+                ) {
                     if (computed.result.dropsTrack) {
                         this.droppedTracks.add(trackKeyForDrop);
                     } else {
@@ -608,13 +728,14 @@ export class HostSession {
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
         senderId = this.selfId,
     ): Promise<SessionPlaybackCommand> {
+        // Drain any in-flight mouse-up control commit before snapshotting source.
+        await this.controlCommitQueue;
         const normalized = normalizeRelativePath(bufferPath);
         let source = this.docs.getContent(normalized);
         if (source === null) {
             const loaded = await this.loadFile(normalized);
             source = this.docs.getContent(normalized) ?? loaded.content;
         }
-        // Clear dropped-track overrides for this buffer now that a fresh run will re-evaluate tracks.
         const dropPrefix = `${normalized}\0`;
         for (const key of [...this.droppedTracks]) {
             if (key.startsWith(dropPrefix)) {
@@ -771,12 +892,28 @@ export class HostSession {
         if (inFlight) {
             return inFlight;
         }
+        const startMutationGen = this.fsMutationGen;
         const task = (async () => {
             const absPath = resolveInsideWorkspace(
                 this.workspaceRoot,
                 normalizedPath,
             );
+            const stat = await fsp.stat(absPath);
+            if (stat.size > MAX_EDITABLE_FILE_BYTES) {
+                throw new Error(
+                    `File too large to open as text: ${normalizedPath}`,
+                );
+            }
             const diskContent = await readDiskForEditor(absPath, this.bridge);
+            if (this.disposed) {
+                throw new Error('Session closed');
+            }
+            if (
+                this.fsMutationGen !== startMutationGen &&
+                !fs.existsSync(absPath)
+            ) {
+                throw new Error(`File no longer exists: ${normalizedPath}`);
+            }
             this.docs.ensureDoc(normalizedPath, diskContent);
             this.docs.markSaved(normalizedPath, diskContent);
             const state = this.docs.encodeState(normalizedPath)!;
@@ -789,15 +926,20 @@ export class HostSession {
     }
 
     private handleConnection(socket: Duplex): void {
-        if (this.disposed) {
+        if (this.disposed || socket.destroyed) {
             socket.destroy();
             return;
         }
         this.pendingSockets.add(socket);
         let peerId: string | null = null;
+        let pendingJoinId: string | null = null;
         let helloTimer: ReturnType<typeof setTimeout> | null = setTimeout(
             () => {
-                if (peerId === null && !socket.destroyed) {
+                if (
+                    peerId === null &&
+                    pendingJoinId === null &&
+                    !socket.destroyed
+                ) {
                     socket.destroy();
                 }
             },
@@ -811,104 +953,128 @@ export class HostSession {
             }
         };
 
-        const channels = attachSessionChannels(socket, {
-            onClose: () => {
-                clearHelloTimer();
-                this.pendingSockets.delete(socket);
-                if (!peerId) {
-                    return;
-                }
-                const active = this.guests.get(peerId);
-                if (active && active.channels.socket === socket) {
-                    for (const ac of active.activeAssetStreams.values()) {
-                        ac.abort();
-                    }
-                    active.activeAssetStreams.clear();
-                    this.guests.delete(peerId);
-                    this.peers = this.peers.filter((p) => p.id !== peerId);
-                    this.bridge.onCursor?.({ cursor: null, peerId });
-                    this.broadcastControlBestEffort({
-                        cursor: null,
-                        peerId,
-                        type: 'cursor',
-                    });
-                    this.broadcastPeers();
-                    this.emitState();
-                }
-            },
-            onControl: (msg) => {
-                if (msg.type === 'hello' && peerId === null) {
+        let channels: SessionChannels;
+        try {
+            channels = attachSessionChannels(socket, {
+                onClose: () => {
                     clearHelloTimer();
                     this.pendingSockets.delete(socket);
-                    peerId = randomUUID();
-                    const color =
-                        PEER_COLORS[this.colorCounter++ % PEER_COLORS.length];
-                    const cleanName = msg.name.trim().slice(0, 48) || 'Guest';
-                    const peer: SessionPeer = {
-                        color,
-                        id: peerId,
-                        name: cleanName,
-                        role: 'guest',
-                    };
-                    this.guests.set(peer.id, {
-                        activeAssetStreams: new Map(),
-                        channels,
-                        openFiles: new Set(),
-                        peer,
-                    });
-                    this.peers = [...this.peers, peer];
-                    channels.sendControl({
-                        assignedColor: color,
-                        assignedPeerId: peer.id,
-                        clock: this.clock,
-                        fileTree: this.fileTree,
-                        hostId: this.selfId,
-                        hostName: this.selfName,
-                        lastPlayback: this.lastPlayback,
-                        manifest: this.assetStore.getManifest(),
-                        manifestReady: this.assetStore.isReady(),
-                        peers: this.peers,
-                        t0: msg.t0,
-                        t1: Date.now(),
-                        type: 'welcome',
-                    });
-                    this.broadcastPeers();
-                    this.emitState();
-                } else if (peerId) {
-                    void this.handleGuestMessage(peerId, msg);
-                }
-            },
-            onYjs: (msg) => {
-                if (!peerId) {
-                    return;
-                }
-                let normalized: string;
-                try {
-                    normalized = normalizeRelativePath(msg.filePath);
-                } catch {
-                    return;
-                }
-                if (!this.docs.has(normalized)) {
-                    return;
-                }
-                const guest = this.guests.get(peerId);
-                if (!guest) {
-                    return;
-                }
-                guest.openFiles.add(normalized);
-                const result = this.docs.handleSyncMessage(
-                    normalized,
-                    msg.payload,
-                    peerId,
-                );
-                if (result?.reply) {
-                    guest.channels.sendYjs({
-                        filePath: normalized,
-                        payload: result.reply,
-                    });
-                }
-            },
-        });
+                    if (pendingJoinId) {
+                        const pending = this.pendingJoins.get(pendingJoinId);
+                        if (pending) {
+                            clearTimeout(pending.timer);
+                            this.pendingJoins.delete(pendingJoinId);
+                            this.emitState();
+                        }
+                        pendingJoinId = null;
+                    }
+                    if (!peerId) {
+                        return;
+                    }
+                    const active = this.guests.get(peerId);
+                    if (active && active.channels.socket === socket) {
+                        for (const ac of active.activeAssetStreams.values()) {
+                            ac.abort();
+                        }
+                        active.activeAssetStreams.clear();
+                        this.guests.delete(peerId);
+                        this.peers = this.peers.filter((p) => p.id !== peerId);
+                        this.bridge.onCursor?.({ cursor: null, peerId });
+                        this.broadcastControlBestEffort({
+                            cursor: null,
+                            peerId,
+                            type: 'cursor',
+                        });
+                        this.broadcastPeers();
+                        this.emitState();
+                    }
+                },
+                onControl: (msg) => {
+                    if (
+                        msg.type === 'hello' &&
+                        peerId === null &&
+                        pendingJoinId === null
+                    ) {
+                        clearHelloTimer();
+                        this.pendingSockets.delete(socket);
+                        if (
+                            this.pendingJoins.size >= MAX_PENDING_JOIN_REQUESTS
+                        ) {
+                            channels.sendControl({
+                                reason: 'Host has too many pending join requests.',
+                                type: 'joinDenied',
+                            });
+                            socket.end();
+                            return;
+                        }
+                        const reqId = randomUUID();
+                        pendingJoinId = reqId;
+                        const name = sanitizeDisplayName(msg.name, 'Guest');
+                        const timer = setTimeout(() => {
+                            this.denyJoinRequest(
+                                reqId,
+                                'Join request timed out waiting for host approval.',
+                            );
+                        }, APPROVAL_TIMEOUT_MS);
+                        this.pendingJoins.set(reqId, {
+                            channels,
+                            helloT0: msg.t0,
+                            onAdmitted: (admittedPeerId) => {
+                                pendingJoinId = null;
+                                peerId = admittedPeerId;
+                            },
+                            request: {
+                                id: reqId,
+                                name,
+                                requestedAt: Date.now(),
+                            },
+                            timer,
+                        });
+                        channels.sendControl({
+                            hostName: this.selfName,
+                            type: 'awaitingApproval',
+                        });
+                        this.emitState();
+                    } else if (peerId) {
+                        void this.handleGuestMessage(peerId, msg);
+                    }
+                },
+                onYjs: (msg) => {
+                    if (!peerId) {
+                        return;
+                    }
+                    let normalized: string;
+                    try {
+                        normalized = normalizeRelativePath(msg.filePath);
+                    } catch {
+                        return;
+                    }
+                    const guest = this.guests.get(peerId);
+                    if (
+                        !guest ||
+                        !guest.openFiles.has(normalized) ||
+                        !this.docs.has(normalized)
+                    ) {
+                        return;
+                    }
+                    const result = this.docs.handleSyncMessage(
+                        normalized,
+                        msg.payload,
+                        peerId,
+                    );
+                    if (result?.reply) {
+                        guest.channels.sendYjs({
+                            filePath: normalized,
+                            payload: result.reply,
+                        });
+                    }
+                },
+            });
+        } catch {
+            clearHelloTimer();
+            this.pendingSockets.delete(socket);
+            socket.destroy();
+        }
     }
 
     private async handleGuestMessage(
@@ -929,7 +1095,7 @@ export class HostSession {
                 });
                 break;
             case 'renamePeer': {
-                const clean = msg.name.trim().slice(0, 48);
+                const clean = sanitizeDisplayName(msg.name, '');
                 if (!clean || clean === guest.peer.name) {
                     break;
                 }
@@ -942,7 +1108,7 @@ export class HostSession {
                 break;
             }
             case 'cursor': {
-                const sanitized = this.sanitizeCursor(msg.cursor);
+                const sanitized = sanitizeCursor(msg.cursor);
                 this.updatePeerActiveFile(peerId, sanitized?.filePath);
                 this.bridge.onCursor?.({ cursor: sanitized, peerId });
                 for (const [id, other] of this.guests) {
@@ -987,8 +1153,9 @@ export class HostSession {
         sha256: string,
     ): Promise<void> {
         if (
+            guest.activeAssetStreams.has(reqId) ||
             guest.activeAssetStreams.size >=
-            MAX_CONCURRENT_ASSET_STREAMS_PER_GUEST
+                MAX_CONCURRENT_ASSET_STREAMS_PER_GUEST
         ) {
             guest.channels.sendControl({
                 error: 'Too many concurrent asset downloads',
@@ -1001,7 +1168,6 @@ export class HostSession {
         const ac = new AbortController();
         guest.activeAssetStreams.set(reqId, ac);
         try {
-            // If manifest hashing is still finishing for a freshly hosted room, wait once.
             if (!this.assetStore.resolvePathByHash(sha256)) {
                 await this.assetStore.waitReady();
             }
@@ -1045,7 +1211,9 @@ export class HostSession {
                 });
             }
         } finally {
-            guest.activeAssetStreams.delete(reqId);
+            if (guest.activeAssetStreams.get(reqId) === ac) {
+                guest.activeAssetStreams.delete(reqId);
+            }
         }
     }
 
@@ -1063,8 +1231,6 @@ export class HostSession {
                     const { path: rawPath } = RpcPathParamSchema.parse(params);
                     const normalized = normalizeRelativePath(rawPath);
                     const loaded = await this.loadFile(normalized);
-                    // Subscribe BEFORE sending SyncStep2/SyncStep1 in the same turn,
-                    // then send rpcRes on the same ordered Protomux stream.
                     guest.openFiles.add(normalized);
                     const step2 = this.docs.encodeSyncStep2(normalized);
                     const step1 = this.docs.encodeSyncStep1(normalized);
@@ -1099,7 +1265,6 @@ export class HostSession {
                         RpcWriteFileParamSchema.parse(params);
                     const normalized = normalizeRelativePath(rawPath);
                     result = await this.writeFileContent(normalized, content);
-                    // Subscribe and sync the newly written file to the requesting guest.
                     guest.openFiles.add(normalized);
                     const step2 = this.docs.encodeSyncStep2(normalized);
                     if (step2) {
@@ -1108,12 +1273,6 @@ export class HostSession {
                             payload: step2,
                         });
                     }
-                    break;
-                }
-                case 'createFile': {
-                    const { path: rawPath, content } =
-                        RpcCreateFileParamSchema.parse(params);
-                    result = await this.createFile(rawPath, content);
                     break;
                 }
                 case 'createFolder': {
@@ -1134,10 +1293,8 @@ export class HostSession {
                     break;
                 }
                 case 'controlCommit': {
-                    RpcControlCommitHeaderSchema.parse(params);
-                    result = await this.commitControlIntent(
-                        params as SemanticControlIntent,
-                    );
+                    const intent = RpcControlCommitSchema.parse(params);
+                    result = await this.commitControlIntent(intent);
                     break;
                 }
                 case 'playbackRun': {
@@ -1175,22 +1332,6 @@ export class HostSession {
                 reqId,
                 type: 'rpcRes',
             });
-        }
-    }
-
-    private sanitizeCursor(
-        cursor: RemoteCursorState | null,
-    ): RemoteCursorState | null {
-        if (!cursor) {
-            return null;
-        }
-        try {
-            return {
-                ...cursor,
-                filePath: normalizeRelativePath(cursor.filePath),
-            };
-        } catch {
-            return null;
         }
     }
 

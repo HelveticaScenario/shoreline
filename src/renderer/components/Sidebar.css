@@ -135,6 +135,10 @@
     box-shadow: 0 0 0 1.5px var(--bg-tertiary);
 }
 
+.app-activity-bar-badge.pending {
+    background: #f29d5e;
+}
+
 .app-activity-bar-item:hover {
     color: var(--text-secondary);
 }

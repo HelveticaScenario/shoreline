@@ -344,8 +344,9 @@ impl Synthesizer {
 
         // Session clock and Ableton Link are mutually exclusive on the new engine.
         let restore_link = self.link_enabled;
+        let restore_session = self.session_clock_config.take();
         self.link_enabled = false;
-        if let Some(cfg) = self.session_clock_config {
+        if let Some(cfg) = restore_session {
             if let Err(error) = self.set_session_clock(Some(cfg)) {
                 eprintln!("Session clock did not rejoin on the new streams: {}", error);
             }

@@ -21,6 +21,13 @@ export function extractPatchTempoMeta(source: string): PatchTempoMeta {
     const parsed = parseShoreline(source);
     const meta: PatchTempoMeta = {};
     walkAst(parsed.program, (node) => {
+        if (
+            node.type === 'FunctionDeclaration' ||
+            node.type === 'FunctionExpression' ||
+            node.type === 'ArrowFunctionExpression'
+        ) {
+            return false;
+        }
         if (node.type !== 'CallExpression' || !isIdentifier(node.callee)) {
             return;
         }

@@ -15,10 +15,12 @@ import { barAtHostMs, ClockSyncFilter, toLocalClockConfig } from '../clockSync';
 import {
     attachSessionChannels,
     ControlMessageSchema,
+    RpcControlCommitSchema,
     type AssetChunkMessage,
     type ControlMessage,
     type YjsWireMessage,
 } from '../protocol';
+import { resolveInsideWorkspace } from '../hostWorkspaceFs';
 import {
     generateRoomCode,
     normalizeRoomCode,
@@ -122,6 +124,47 @@ describe('protomux protocol & zod schemas', () => {
         expect(
             ControlMessageSchema.safeParse({ type: 'unknown' }).success,
         ).toBe(false);
+
+        // Strict RPC control commit schema validates kinds & rejects huge/malformed payloads.
+        expect(
+            RpcControlCommitSchema.safeParse({
+                bufferPath: 'main.sl',
+                group: [],
+                kind: 'slider',
+                label: 'Cut',
+                value: 2.5,
+            }).success,
+        ).toBe(true);
+        expect(
+            RpcControlCommitSchema.safeParse({
+                bufferPath: 'main.sl',
+                group: [],
+                kind: 'slider',
+                label: 'Cut',
+                value: Number.POSITIVE_INFINITY,
+            }).success,
+        ).toBe(false);
+        expect(
+            RpcControlCommitSchema.safeParse({
+                bufferPath: 'main.sl',
+                kind: 'unknown',
+            }).success,
+        ).toBe(false);
+    });
+
+    it('resolves waitForDrain to false if the stream closes mid-transfer', async () => {
+        const [a, b] = createFramedPair();
+        const chA = attachSessionChannels(a, {
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        attachSessionChannels(b, {
+            onControl: () => {},
+            onYjs: () => {},
+        });
+        a.destroy();
+        b.destroy();
+        expect(await chA.waitForDrain()).toBe(false);
     });
 });
 
@@ -340,10 +383,35 @@ describe('HostAssetStore & GuestAssetCache', () => {
         expect(m1).toBe(m2);
         expect(Buffer.compare(await fsp.readFile(m1), payload)).toBe(0);
 
-        // Updating manifest without Kick.WAV unlinks the stale mirror file.
-        guestCache.updateManifest([]);
+        // Updating manifest with a new SHA-256 unlinks the stale mirror so re-fetch writes fresh bytes.
+        const payloadV2 = Buffer.from('sample-audio-data-v2-updated');
+        const hashV2 = createHash('sha256').update(payloadV2).digest('hex');
+        const entryV2 = {
+            ...entry!,
+            sha256: hashV2,
+            size: payloadV2.byteLength,
+        };
+        guestCache.updateManifest([entryV2]);
         await new Promise((r) => setTimeout(r, 20));
         await expect(fsp.stat(m1)).rejects.toThrow();
+
+        const mV2 = await guestCache.ensureAsset(entryV2, async (writer) => {
+            await writer.writeChunk(0, new Uint8Array(payloadV2));
+        });
+        expect(Buffer.compare(await fsp.readFile(mV2), payloadV2)).toBe(0);
+
+        // Updating manifest without Kick.WAV unlinks the mirror file.
+        guestCache.updateManifest([]);
+        await new Promise((r) => setTimeout(r, 20));
+        await expect(fsp.stat(mV2)).rejects.toThrow();
+
+        // Dangling symlink pointing outside the workspace is rejected by resolveInsideWorkspace.
+        const outsideTarget = path.join(tmp, 'outside-secret.txt');
+        const linkPath = path.join(ws, 'dangling-link.sl');
+        await fsp.symlink(outsideTarget, linkPath);
+        expect(() => resolveInsideWorkspace(ws, 'dangling-link.sl')).toThrow(
+            /escapes workspace/i,
+        );
 
         // Traversal paths are rejected.
         await expect(

@@ -93,8 +93,10 @@ impl PatchEditState {
     /// queued update slot, so a new queued patch supersedes any previous queued
     /// entry instead of leaving ghost entries behind.
     pub(crate) fn push_patch(&mut self, settled: SettledPatch) {
-        if !settled.immediate && self.patches.len() > 1 {
-            self.patches.truncate(1);
+        if !settled.immediate {
+            while self.patches.last().is_some_and(|p| !p.immediate) {
+                self.patches.pop();
+            }
         }
         self.patches.push(settled);
     }

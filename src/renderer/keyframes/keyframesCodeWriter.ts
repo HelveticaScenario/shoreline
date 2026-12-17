@@ -105,17 +105,12 @@ export const keyframesWriter = new PanelWriter<KeyframesPanel, KeyframeWrite>({
             writes,
         ),
     moduleType: KEYFRAMES_MODULE_TYPE,
-    clearPending(panel) {
-        panel.curved.clear();
-    },
     pendingWrites: (panel) =>
-        [...panel.pendingCode].flatMap(([index, code]) => {
-            if (code.curve) {
-                panel.curved.add(index);
-            }
-            return keyframeWrites(index, code);
-        }),
+        [...panel.pendingCode].flatMap(([index, code]) =>
+            keyframeWrites(index, code),
+        ),
     toSessionCommit(panel, writes, anchor) {
+        panel.curved.clear();
         if (writes.length === 0) {
             return null;
         }

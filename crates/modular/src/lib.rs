@@ -1057,10 +1057,14 @@ impl Synthesizer {
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
 
-        // Under Ableton Link or the multiplayer session clock, a buffer switch
-        // (`reset_clock`) without an explicit `at_bar` quantizes to the next bar
-        // boundary so the incoming song aligns to the shared timeline.
-        let at_bar = at_bar.filter(|b| b.is_finite());
+        // `at_bar` applies only when a multiplayer session clock is active;
+        // stripping it otherwise ensures `SettledPatch::immediate` and Link
+        // `NextBar` quantization never misclassify a stray value.
+        let at_bar = if self.session_clock_config.is_some() {
+            at_bar.filter(|b| b.is_finite())
+        } else {
+            None
+        };
         let trigger = if reset_clock
             && at_bar.is_none()
             && (self.link_enabled || self.session_clock_config.is_some())
@@ -1384,15 +1388,19 @@ impl Synthesizer {
         if valid.is_some() && self.link_enabled {
             self.set_link(None)?;
         }
+        let was_active = self.session_clock_config.is_some();
         self.state
             .send_command(GraphCommand::SetSessionClock(valid))?;
         self.session_clock_config = valid;
         match valid {
-            Some(cfg) => {
+            Some(cfg) if !was_active => {
+                // Only seed the meter on off -> on transition so periodic clock
+                // offset refinements don't clobber live bar/pending-start state.
                 self.state
                     .transport_meter
                     .write_session_clock(true, cfg.origin_bar, false);
             }
+            Some(_) => {}
             None => {
                 self.state
                     .transport_meter

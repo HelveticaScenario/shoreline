@@ -183,13 +183,15 @@ function App() {
                     (isGuestSession() &&
                         toSessionBufferPath(activeBufferId) === null);
                 if (needsOpen) {
-                    if (absPath) {
-                        void files.openAbsoluteFile(absPath).catch(() => {
-                            void fileActions.open(command.bufferPath);
-                        });
-                    } else {
-                        void fileActions.open(command.bufferPath);
-                    }
+                    const openPromise = absPath
+                        ? files
+                              .openAbsoluteFile(absPath)
+                              .catch(() => fileActions.open(command.bufferPath))
+                        : fileActions.open(command.bufferPath);
+                    void openPromise.finally(() => {
+                        patch.applySessionPlayback(command);
+                    });
+                    return;
                 }
             }
             patch.applySessionPlayback(command);
@@ -452,6 +454,12 @@ function App() {
                             ? session.snapshot.peers.length
                             : 0
                     }
+                    sessionPendingCount={
+                        session.snapshot.status === 'connected'
+                            ? (session.snapshot.pendingJoinRequests?.length ??
+                              0)
+                            : 0
+                    }
                     sessionContent={
                         <SessionControls
                             snapshot={session.snapshot}
@@ -461,6 +469,8 @@ function App() {
                             onJoin={joinSession}
                             onLeave={session.leave}
                             onUpdateName={session.updateName}
+                            onApproveJoin={session.approveJoin}
+                            onDenyJoin={session.denyJoin}
                             onSyncUpdate={() =>
                                 void patch.submit(
                                     undefined,

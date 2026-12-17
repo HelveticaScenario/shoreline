@@ -31,7 +31,7 @@ impl SessionClockConfig {
     pub(crate) fn is_valid(&self) -> bool {
         if !(self.origin_ms.is_finite()
             && self.origin_bar.is_finite()
-            && self.origin_bar.abs() <= 1e12
+            && self.origin_bar.abs() <= 1e9
             && self.tempo.is_finite()
             && (1.0..=999.0).contains(&self.tempo)
             && (1..=64).contains(&self.numerator)
@@ -73,6 +73,7 @@ impl SessionClockConfig {
 struct SessionBufferSnapshot {
     start_bar: f64,
     bars_per_sample: f64,
+    num_frames: usize,
     tempo: f64,
     numerator: u32,
     denominator: u32,
@@ -192,6 +193,7 @@ impl SessionClockState {
             self.buffer = Some(SessionBufferSnapshot {
                 start_bar: wall_bar,
                 bars_per_sample: nominal_bps,
+                num_frames,
                 tempo: cfg.tempo,
                 numerator: cfg.numerator,
                 denominator: cfg.denominator,
@@ -215,6 +217,7 @@ impl SessionClockState {
         self.buffer = Some(SessionBufferSnapshot {
             start_bar,
             bars_per_sample,
+            num_frames,
             tempo: cfg.tempo,
             numerator: cfg.numerator,
             denominator: cfg.denominator,
@@ -233,17 +236,18 @@ impl SessionClockState {
     pub(crate) fn external_clock_at_frame(&self, cb_frame: usize) -> Option<ExternalClockState> {
         let buf = self.buffer?;
         let bar = buf.start_bar + cb_frame as f64 * buf.bars_per_sample;
-        let raw = bar.rem_euclid(1.0);
-        // IEEE-754: `(-1e-17_f64).rem_euclid(1.0)` rounds up to `1.0`.
-        let bar_phase = if raw >= 1.0 || !raw.is_finite() {
-            0.0
+        let (bar_phase, bar_index) = if !bar.is_finite() || bar < 0.0 {
+            // Park at 0.0 during pre-origin lead-in so ROOT_CLOCK never
+            // sawtooths through 0.89..0.99 before snapping back to bar 0.
+            (0.0, Some(0))
         } else {
-            raw
-        };
-        let bar_index = if bar.is_finite() && bar >= 0.0 {
-            Some(bar.floor().min(u64::MAX as f64) as u64)
-        } else {
-            Some(0)
+            let raw = bar.rem_euclid(1.0);
+            let phase = if raw >= 1.0 || !raw.is_finite() {
+                0.0
+            } else {
+                raw
+            };
+            (phase, Some(bar.floor().min(u64::MAX as f64) as u64))
         };
         Some(ExternalClockState {
             bar_phase,
@@ -264,7 +268,7 @@ impl SessionClockState {
             return Some(0);
         }
         let samples = ((target_bar - now_bar) / buf.bars_per_sample).ceil();
-        if !samples.is_finite() || samples > (usize::MAX as f64) {
+        if !samples.is_finite() || samples >= (usize::MAX as f64) {
             return None;
         }
         if samples <= 0.0 {
@@ -297,6 +301,9 @@ impl SessionClockState {
         };
         if buf.start_bar >= target {
             self.pending_start_bar = None;
+            // Seed `last_end_bar` for this releasing callback so callback #2
+            // PLL-slews continuously from its end instead of snapping backwards.
+            self.last_end_bar = Some(buf.start_bar + buf.num_frames as f64 * buf.bars_per_sample);
             true
         } else {
             false
@@ -486,5 +493,33 @@ mod tests {
         // Far-future bar overflows usize / f64 -> must return None (never Some(0) or usize::MAX).
         assert_eq!(clock.slots_until_bar(1e30, 0), None);
         assert_eq!(clock.slots_until_bar(f64::MAX, 0), None);
+    }
+
+    #[test]
+    fn release_seeds_pll_so_second_callback_never_rewinds() {
+        let mut clock = SessionClockState::new();
+        clock.install(Some(cfg_120_4_4(0.0, 0.0)));
+        clock.request_start_at_bar(2.0);
+        // Release callback at t = 4002 ms (bar 2.001), 256 frames (~5.333 ms).
+        clock.capture_buffer_state_at(4_002.0, 48_000.0, 256, false);
+        assert!(clock.check_pending_start_release());
+        let end_1 = clock.bar_at_frame(256).unwrap();
+        // Callback 2 wakes early (4004 ms < 4007.333 ms) — must stay monotonic!
+        clock.capture_buffer_state_at(4_004.0, 48_000.0, 256, true);
+        let start_2 = clock.bar_at_frame(0).unwrap();
+        assert!(
+            start_2 >= end_1 - 1e-12,
+            "second callback rewound: {start_2} < {end_1}"
+        );
+    }
+
+    #[test]
+    fn negative_pre_origin_bar_parks_phase_at_zero() {
+        let mut clock = SessionClockState::new();
+        clock.install(Some(cfg_120_4_4(1_000.0, 0.0)));
+        clock.capture_buffer_state_at(800.0, 48_000.0, 256, false);
+        let ext = clock.external_clock_at_frame(0).unwrap();
+        assert_eq!(ext.bar_phase, 0.0);
+        assert_eq!(ext.bar_index, Some(0));
     }
 }

@@ -181,7 +181,11 @@ export class HostAssetStore {
             ) {
                 sha256 = cached.sha256;
             } else {
-                sha256 = await sha256File(absPath);
+                try {
+                    sha256 = await sha256File(absPath);
+                } catch {
+                    return;
+                }
                 this.statCache.set(item.path, {
                     mtimeMs: stat.mtimeMs,
                     sha256,
@@ -286,7 +290,7 @@ export async function cleanupStaleSessionMirrors(
 export interface AssetBlobWriter {
     readonly expectedSha256: string;
     readonly maxBytes: number;
-    receivedBytes: number;
+    readonly receivedBytes: number;
     writeChunk: (offset: number, data: Uint8Array) => Promise<void>;
     finish: () => Promise<string>;
     abort: () => Promise<void>;
@@ -312,6 +316,8 @@ export class GuestAssetCache {
     private readonly mirrorShaByPath = new Map<string, string>();
     private readonly inFlightBlobs = new Map<string, Promise<string>>();
     private readonly inFlightMirrors = new Map<string, Promise<string>>();
+    private evictInFlight: Promise<void> | null = null;
+    private disposed = false;
     private readonly maxBlobCacheBytes: number;
 
     constructor(
@@ -339,17 +345,17 @@ export class GuestAssetCache {
                 // Skip unsafe paths.
             }
         }
-        // Unlink mirrored files that were deleted or renamed out of the manifest.
+        // Unlink mirrored files that were deleted, renamed, or replaced with a new SHA-256
+        // so `mediaProtocol` immediately re-fetches updated media on next request.
         for (const [mirrorPath, relPath] of this.mirrorPathsByRel()) {
             const nextEntry = next.get(relPath);
-            if (!nextEntry) {
-                this.mirrorShaByPath.delete(mirrorPath);
-                void fsp.rm(mirrorPath, { force: true }).catch(() => {});
-            } else if (
+            if (
+                !nextEntry ||
                 this.mirrorShaByPath.get(mirrorPath) !==
-                nextEntry.sha256.toLowerCase()
+                    nextEntry.sha256.toLowerCase()
             ) {
                 this.mirrorShaByPath.delete(mirrorPath);
+                void fsp.rm(mirrorPath, { force: true }).catch(() => {});
             }
         }
         this.manifestByPath = next;
@@ -406,8 +412,15 @@ export class GuestAssetCache {
         const hash: Hash = createHash('sha256');
         let closed = false;
         let receivedBytes = 0;
+        let opQueue: Promise<unknown> = Promise.resolve();
 
-        const cleanupTmp = async () => {
+        const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
+            const task = opQueue.then(fn, fn);
+            opQueue = task.catch(() => {});
+            return task;
+        };
+
+        const cleanupTmpNow = async () => {
             if (!closed) {
                 closed = true;
                 await handle.close().catch(() => {});
@@ -416,59 +429,58 @@ export class GuestAssetCache {
         };
 
         const writer: AssetBlobWriter = {
-            abort: cleanupTmp,
+            abort: () => runSerialized(cleanupTmpNow),
             expectedSha256: expected,
-            async finish(): Promise<string> {
-                if (closed) {
-                    throw new Error('Asset writer already closed');
-                }
-                closed = true;
-                await handle.close();
-                const actual = hash.digest('hex');
-                if (actual !== expected) {
-                    await fsp.rm(tmp, { force: true }).catch(() => {});
-                    throw new Error(
-                        `Asset hash mismatch: expected ${expected}, got ${actual}`,
-                    );
-                }
-                if (fs.existsSync(dest)) {
-                    await fsp.rm(tmp, { force: true }).catch(() => {});
-                } else {
-                    try {
-                        await fsp.rename(tmp, dest);
-                    } catch (err) {
+            finish: () =>
+                runSerialized(async () => {
+                    if (closed) {
+                        throw new Error('Asset writer already closed');
+                    }
+                    closed = true;
+                    await handle.close();
+                    const actual = hash.digest('hex');
+                    if (actual !== expected) {
                         await fsp.rm(tmp, { force: true }).catch(() => {});
-                        if (!fs.existsSync(dest)) {
-                            throw err;
+                        throw new Error(
+                            `Asset hash mismatch: expected ${expected}, got ${actual}`,
+                        );
+                    }
+                    if (fs.existsSync(dest)) {
+                        await fsp.rm(tmp, { force: true }).catch(() => {});
+                    } else {
+                        try {
+                            await fsp.rename(tmp, dest);
+                        } catch (err) {
+                            await fsp.rm(tmp, { force: true }).catch(() => {});
+                            if (!fs.existsSync(dest)) {
+                                throw err;
+                            }
                         }
                     }
-                }
-                return dest;
-            },
+                    return dest;
+                }),
             maxBytes: capped,
             get receivedBytes() {
                 return receivedBytes;
             },
-            set receivedBytes(v: number) {
-                receivedBytes = v;
-            },
-            async writeChunk(offset: number, data: Uint8Array): Promise<void> {
-                if (closed) {
-                    throw new Error('Asset writer already closed');
-                }
-                const nextTotal = receivedBytes + data.byteLength;
-                if (offset !== receivedBytes || nextTotal > capped) {
-                    await cleanupTmp();
-                    throw new Error(
-                        `Invalid asset chunk offset/size (${offset}, +${data.byteLength})`,
-                    );
-                }
-                if (data.byteLength > 0) {
-                    await handle.write(data, 0, data.byteLength, offset);
-                    hash.update(data);
-                    receivedBytes = nextTotal;
-                }
-            },
+            writeChunk: (offset: number, data: Uint8Array) =>
+                runSerialized(async () => {
+                    if (closed) {
+                        throw new Error('Asset writer already closed');
+                    }
+                    const nextTotal = receivedBytes + data.byteLength;
+                    if (offset !== receivedBytes || nextTotal > capped) {
+                        await cleanupTmpNow();
+                        throw new Error(
+                            `Invalid asset chunk offset/size (${offset}, +${data.byteLength})`,
+                        );
+                    }
+                    if (data.byteLength > 0) {
+                        await handle.write(data, 0, data.byteLength, offset);
+                        hash.update(data);
+                        receivedBytes = nextTotal;
+                    }
+                }),
         };
         return writer;
     }
@@ -503,7 +515,8 @@ export class GuestAssetCache {
             return mirrorPath;
         }
 
-        const existingMirror = this.inFlightMirrors.get(mirrorPath);
+        const mirrorKey = `${mirrorPath}\0${targetSha}`;
+        const existingMirror = this.inFlightMirrors.get(mirrorKey);
         if (existingMirror) {
             return existingMirror;
         }
@@ -512,9 +525,8 @@ export class GuestAssetCache {
             let blobFile: string;
             if (this.hasBlob(targetSha)) {
                 blobFile = this.blobPath(targetSha);
-                // Touch mtime for LRU ordering (best effort).
                 const now = new Date();
-                void fsp.utimes(blobFile, now, now).catch(() => {});
+                await fsp.utimes(blobFile, now, now).catch(() => {});
             } else {
                 let pending = this.inFlightBlobs.get(targetSha);
                 if (!pending) {
@@ -544,6 +556,17 @@ export class GuestAssetCache {
                 blobFile = await pending;
             }
 
+            if (this.disposed) {
+                throw new Error('Session asset cache disposed');
+            }
+            const currentManifestEntry = this.manifestByPath.get(normalized);
+            if (
+                currentManifestEntry &&
+                currentManifestEntry.sha256.toLowerCase() !== targetSha
+            ) {
+                throw new Error(`Stale asset manifest entry: ${normalized}`);
+            }
+
             await fsp.mkdir(path.dirname(mirrorPath), { recursive: true });
             const tmpMirror = `${mirrorPath}.${randomUUID()}.tmp`;
             try {
@@ -560,10 +583,10 @@ export class GuestAssetCache {
             this.mirrorShaByPath.set(mirrorPath, targetSha);
             return mirrorPath;
         })().finally(() => {
-            this.inFlightMirrors.delete(mirrorPath);
+            this.inFlightMirrors.delete(mirrorKey);
         });
 
-        this.inFlightMirrors.set(mirrorPath, task);
+        this.inFlightMirrors.set(mirrorKey, task);
         return task;
     }
 
@@ -622,8 +645,18 @@ export class GuestAssetCache {
         });
     }
 
-    /** Best-effort LRU eviction when cached blobs exceed `maxBlobCacheBytes`. */
-    async evictBlobsIfNeeded(): Promise<void> {
+    /** Best-effort serialized LRU eviction (and stale `.tmp` sweep) when cached blobs exceed `maxBlobCacheBytes`. */
+    evictBlobsIfNeeded(): Promise<void> {
+        if (this.evictInFlight) {
+            return this.evictInFlight;
+        }
+        this.evictInFlight = this.runEviction().finally(() => {
+            this.evictInFlight = null;
+        });
+        return this.evictInFlight;
+    }
+
+    private async runEviction(): Promise<void> {
         try {
             const names = await fsp.readdir(this.blobsDir);
             const entries: Array<{
@@ -632,11 +665,25 @@ export class GuestAssetCache {
                 size: number;
             }> = [];
             let total = 0;
+            const nowMs = Date.now();
             for (const name of names) {
+                const filePath = path.join(this.blobsDir, name);
+                if (name.endsWith('.tmp')) {
+                    try {
+                        const stat = await fsp.stat(filePath);
+                        if (nowMs - stat.mtimeMs > 60_000) {
+                            await fsp
+                                .rm(filePath, { force: true })
+                                .catch(() => {});
+                        }
+                    } catch {
+                        // Ignore concurrently removed temp files.
+                    }
+                    continue;
+                }
                 if (!/^[a-f0-9]{64}$/.test(name)) {
                     continue;
                 }
-                const filePath = path.join(this.blobsDir, name);
                 try {
                     const stat = await fsp.stat(filePath);
                     total += stat.size;
@@ -666,6 +713,7 @@ export class GuestAssetCache {
     }
 
     cleanupSessionMirrorSync(): void {
+        this.disposed = true;
         try {
             fs.rmSync(this.sessionWorkspaceDir, {
                 force: true,
@@ -677,6 +725,7 @@ export class GuestAssetCache {
     }
 
     async cleanupSessionMirror(): Promise<void> {
+        this.disposed = true;
         this.mirrorShaByPath.clear();
         await fsp
             .rm(this.sessionWorkspaceDir, { force: true, recursive: true })

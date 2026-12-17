@@ -554,4 +554,87 @@ describe('computeSemanticControlCommit', () => {
         expect(trackRes.result.applied).toBe(false);
         expect(trackRes.result.reason).toBe('missing');
     });
+
+    it('rejects comment/newline smuggling in EQ and keyframe literals and non-bus sends', () => {
+        const source = [
+            "const eq = $eq($saw('c2'), { sections: [{ type: 'bell', freq: 1000, gain: 0, q: 1 }] })",
+            'const env = $keyframes([0, [1, 0.5], 0])',
+            "bass: $saw('c2')",
+        ].join('\n');
+
+        const eqSmuggle = computeSemanticControlCommit(source, {
+            anchorOffset: source.indexOf('$eq('),
+            bufferPath: 'main.sl',
+            kind: 'eq',
+            ops: [
+                {
+                    field: 'freq',
+                    index: 0,
+                    kind: 'set',
+                    value: { text: '1000 // evil\n' },
+                },
+            ],
+            target: { count: 1, list: null, listCount: 0 },
+        });
+        expect(eqSmuggle.result.applied).toBe(false);
+        expect(eqSmuggle.result.reason).toBe('invalid');
+
+        const kfSmuggle = computeSemanticControlCommit(source, {
+            anchorOffset: source.indexOf('$keyframes('),
+            bufferPath: 'main.sl',
+            expectedCount: 3,
+            kind: 'keyframes',
+            ops: [
+                {
+                    field: 'value',
+                    index: 0,
+                    kind: 'setLiteral',
+                    text: '1 /* comment */',
+                },
+            ],
+        });
+        expect(kfSmuggle.result.applied).toBe(false);
+        expect(kfSmuggle.result.reason).toBe('invalid');
+
+        // Send targeting a non-bus identifier must be rejected.
+        const badSend = computeSemanticControlCommit(source, {
+            action: { target: 'notABus', type: 'send', value: 2 },
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        expect(badSend.result.applied).toBe(false);
+        expect(badSend.result.reason).toBe('invalid');
+    });
+
+    it('passes syntax guard when a pre-existing error sits after a growing multi-op edit', () => {
+        const source = [
+            "const eq = $eq($saw('c2'), { sections: [{ type: 'bell', freq: 80, gain: 0, q: 1 }] })",
+            'const broken = (',
+        ].join('\n');
+
+        const res = computeSemanticControlCommit(source, {
+            anchorOffset: source.indexOf('$eq('),
+            bufferPath: 'main.sl',
+            kind: 'eq',
+            ops: [
+                {
+                    field: 'freq',
+                    index: 0,
+                    kind: 'set',
+                    value: { text: '12345' },
+                },
+                {
+                    field: 'gain',
+                    index: 0,
+                    kind: 'set',
+                    value: { text: '-6.25' },
+                },
+            ],
+            target: { count: 1, list: null, listCount: 0 },
+        });
+        expect(res.result.applied).toBe(true);
+        expect(res.nextSource).toContain('freq: 12345');
+        expect(res.nextSource).toContain('gain: -6.25');
+    });
 });

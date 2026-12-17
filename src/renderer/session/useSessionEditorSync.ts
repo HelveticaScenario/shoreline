@@ -10,7 +10,9 @@ import {
     getSessionBridgeState,
     isInMultiplayerSession,
     modelUriToSessionBufferPath,
+    setSessionApplyingRemote,
     setSessionRelPosEncoder,
+    setSessionUndoRedoHandler,
     subscribeSessionBridge,
     toSessionBufferPath,
 } from './sessionBridge';
@@ -21,7 +23,6 @@ const CURSOR_THROTTLE_MS = 50;
 interface UseSessionEditorSyncParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
-    currentFile: string | undefined;
     openFiles: readonly string[];
     /** Update React buffer content directly without triggering a local Yjs echo. */
     onRemoteBufferContent?: (absPath: string, content: string) => void;
@@ -117,6 +118,9 @@ export function useSessionEditorSync({
             return;
         }
 
+        let overlay: RemoteCursorOverlay | null = null;
+        let emitSelectionRef: (() => void) | null = null;
+
         const binding = new YjsModelBinding({
             closeFile: (rel) => {
                 void electronAPI.session.closeFile(rel);
@@ -135,6 +139,18 @@ export function useSessionEditorSync({
             },
             isActiveModel: (model) => editor.getModel() === model,
             isConnected: isInMultiplayerSession,
+            onApplyingRemoteChange: setSessionApplyingRemote,
+            onDocChanged: (relPath, hydratedNow) => {
+                const activeRel = modelUriToSessionBufferPath(
+                    editor.getModel()?.uri,
+                );
+                if (activeRel === relPath) {
+                    overlay?.render();
+                    if (hydratedNow) {
+                        emitSelectionRef?.();
+                    }
+                }
+            },
             onModelSynced: (content) => handleModelSynced(content),
             onRemoteContent: (rel, content) =>
                 handleRemoteContent(rel, content),
@@ -147,8 +163,20 @@ export function useSessionEditorSync({
         setSessionRelPosEncoder((rel, offset) =>
             binding.encodeRelPos(rel, offset),
         );
+        setSessionUndoRedoHandler((command) => {
+            const rel = modelUriToSessionBufferPath(editor.getModel()?.uri);
+            if (!rel) {
+                return false;
+            }
+            if (command === 'undo') {
+                binding.undo(rel);
+            } else {
+                binding.redo(rel);
+            }
+            return true;
+        });
 
-        const overlay = new RemoteCursorOverlay(editor, monaco, binding);
+        overlay = new RemoteCursorOverlay(editor, monaco, binding);
 
         let modelDisposable: { dispose: () => void } | null = null;
         const attachToActiveModel = () => {
@@ -179,10 +207,14 @@ export function useSessionEditorSync({
         const offYjs = electronAPI.session.onYjsUpdate((ev) => {
             binding.applyRemoteUpdate(ev.filePath, ev.update);
         });
+        const offRenamed = electronAPI.session.onPathRenamed((ev) => {
+            binding.rename(ev.oldPath, ev.newPath);
+        });
 
         // Leading + trailing throttled local cursor broadcast with RelativePositions.
         let cursorTimer: ReturnType<typeof setTimeout> | null = null;
         let lastSentAt = 0;
+        let lastSentNull = false;
         let pendingPayload: RemoteCursorState | null | undefined;
 
         const flushCursor = () => {
@@ -193,6 +225,7 @@ export function useSessionEditorSync({
             const payload = pendingPayload;
             pendingPayload = undefined;
             lastSentAt = performance.now();
+            lastSentNull = payload === null;
             if (isInMultiplayerSession()) {
                 void electronAPI.session.updateCursor(payload);
             }
@@ -210,7 +243,8 @@ export function useSessionEditorSync({
                     clearTimeout(cursorTimer);
                     cursorTimer = null;
                 }
-                if (isInMultiplayerSession()) {
+                if (!lastSentNull && isInMultiplayerSession()) {
+                    lastSentNull = true;
                     void electronAPI.session.updateCursor(null);
                 }
                 return;
@@ -239,6 +273,7 @@ export function useSessionEditorSync({
                     model.getOffsetAt(sel.getEndPosition()),
                 );
             }
+            lastSentNull = false;
             pendingPayload = payload;
             const elapsed = performance.now() - lastSentAt;
             if (elapsed >= CURSOR_THROTTLE_MS && !cursorTimer) {
@@ -250,34 +285,38 @@ export function useSessionEditorSync({
                 );
             }
         };
+        emitSelectionRef = emitSelection;
 
         emitSelection();
         const subSel = editor.onDidChangeCursorSelection(emitSelection);
         const subCursorModel = editor.onDidChangeModel(emitSelection);
 
         return () => {
+            emitSelectionRef = null;
             if (cursorTimer) {
                 clearTimeout(cursorTimer);
             }
             subSel.dispose();
             subCursorModel.dispose();
-            if (isInMultiplayerSession()) {
+            if (!lastSentNull && isInMultiplayerSession()) {
                 void electronAPI.session.updateCursor(null);
             }
             offYjs();
+            offRenamed();
             modelDisposable?.dispose();
             swapDisposable.dispose();
-            overlay.dispose();
+            overlay?.dispose();
             binding.disposeAll();
             bindingRef.current = null;
             setSessionRelPosEncoder(null);
+            setSessionUndoRedoHandler(null);
             inSessionDocKeyRef.current?.set(false);
         };
     }, [editor, monaco, connected]);
 
     // Keep tracked renderer docs aligned with currently open tabs.
     useEffect(() => {
-        if (!connected || !bindingRef.current) {
+        if (!editor || !monaco || !connected || !bindingRef.current) {
             return;
         }
         const openRelPaths = new Set<string>();
@@ -288,5 +327,5 @@ export function useSessionEditorSync({
             }
         }
         bindingRef.current.syncOpenFiles(openRelPaths);
-    }, [connected, openFiles]);
+    }, [editor, monaco, connected, openFiles]);
 }

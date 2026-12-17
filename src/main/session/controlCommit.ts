@@ -28,7 +28,6 @@ import {
     extractControls,
     firstNewError,
     groupCollapseEdit,
-    growth,
     isIdentifier,
     isTrackStatement,
     keyframeLiteralSpans,
@@ -76,15 +75,32 @@ export interface ComputedControlCommit {
     nextSource?: string;
 }
 
-/** Validate strictly numeric literal text (no booleans, null, or expressions). */
+/** Reject raw literal strings containing line breaks or JS comment tokens. */
+function hasCommentOrNewline(text: string): boolean {
+    return /[\r\n]/.test(text) || text.includes('//') || text.includes('/*');
+}
+
+/** Validate strictly numeric literal text (no booleans, null, expressions, or comments). */
 function isStrictNumericLiteral(text: string): boolean {
-    const node = expressionOf(text.trim());
+    if (typeof text !== 'string' || hasCommentOrNewline(text)) {
+        return false;
+    }
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > 64) {
+        return false;
+    }
+    const node = expressionOf(trimmed);
     return node !== null && signedNumericLiteral(node) !== null;
 }
 
 /** Validate a JS identifier name (for mixer bus targets). */
 function isIdentifierText(text: string): boolean {
-    if (!text || text.length > 128) {
+    if (
+        typeof text !== 'string' ||
+        !text ||
+        text.length > 128 ||
+        hasCommentOrNewline(text)
+    ) {
         return false;
     }
     const node = expressionOf(text);
@@ -93,11 +109,14 @@ function isIdentifierText(text: string): boolean {
 
 /** Validate raw unquoted EQ literal text (number, boolean, null, or quoted string). */
 function validateSerializedEqField(val: SerializedFieldValue): boolean {
-    if (typeof val.text !== 'string') {
+    if (!val || typeof val.text !== 'string') {
         return false;
     }
     if (val.quoted) {
         return !/[\r\n]/.test(val.text) && val.text.length <= 64;
+    }
+    if (hasCommentOrNewline(val.text)) {
+        return false;
     }
     const trimmed = val.text.trim();
     if (!trimmed || trimmed.length > 64) {
@@ -117,6 +136,13 @@ function validateSerializedEqField(val: SerializedFieldValue): boolean {
 
 /** Validate a keyframe rewrite entry text (bare number or `[num, num, ...]`). */
 function isSafeKeyframeEntryText(text: string): boolean {
+    if (
+        typeof text !== 'string' ||
+        hasCommentOrNewline(text) ||
+        text.length > 256
+    ) {
+        return false;
+    }
     const node = expressionOf(text.trim());
     if (!node) {
         return false;
@@ -165,7 +191,10 @@ function isValidScopePatch(patch: ScopeConfigPatch): boolean {
     if (
         patch.timebase !== undefined &&
         patch.timebase !== null &&
-        !VALID_SCOPE_TIMEBASES.has(String(patch.timebase)) &&
+        !(
+            typeof patch.timebase === 'string' &&
+            VALID_SCOPE_TIMEBASES.has(patch.timebase)
+        ) &&
         !(
             typeof patch.timebase === 'number' &&
             Number.isFinite(patch.timebase) &&
@@ -247,14 +276,11 @@ function findTrackByName(
 }
 
 /**
- * Syntax safety guard: ensures `edits` introduce neither new broken statements
- * nor new Shoreline diagnostics compared to `before`.
+ * Syntax safety guard: ensures `after` introduces neither new broken statements
+ * nor new Shoreline diagnostics compared to `before`. Computes the changed span
+ * strictly in `before` coordinates so multi-op sequential edits never misalign.
  */
-function passesSyntaxGuard(
-    before: string,
-    after: string,
-    edits: readonly SourceEdit[],
-): boolean {
+function passesSyntaxGuard(before: string, after: string): boolean {
     const beforeParsed = parseShoreline(before);
     const afterParsed = parseShoreline(after);
     if (afterParsed.broken.length > beforeParsed.broken.length) {
@@ -263,15 +289,30 @@ function passesSyntaxGuard(
     if (!beforeParsed.recovered && afterParsed.recovered) {
         return false;
     }
-    const totalGrowth = edits.reduce((acc, e) => acc + growth(e), 0);
-    const minStart = edits.reduce((m, e) => Math.min(m, e.start), Infinity);
-    const maxEnd = edits.reduce((m, e) => Math.max(m, e.end), -1);
+    const minLen = Math.min(before.length, after.length);
+    let diffStart = 0;
+    while (
+        diffStart < minLen &&
+        before.charCodeAt(diffStart) === after.charCodeAt(diffStart)
+    ) {
+        diffStart++;
+    }
+    let suffix = 0;
+    while (
+        suffix < minLen - diffStart &&
+        before.charCodeAt(before.length - 1 - suffix) ===
+            after.charCodeAt(after.length - 1 - suffix)
+    ) {
+        suffix++;
+    }
+    const diffEnd = before.length - suffix;
+    const totalGrowth = after.length - before.length;
     const key = (end: number, { code }: ShorelineDiagnostic) =>
         `${end}:${code}`;
     const shiftedBefore = beforeParsed.diagnostics.flatMap((d) =>
-        d.end <= minStart
+        d.end <= diffStart
             ? [key(d.end, d)]
-            : d.end >= maxEnd
+            : d.end >= diffEnd
               ? [key(d.end + totalGrowth, d)]
               : [],
     );
@@ -294,7 +335,7 @@ function finalizeEdits(
     if (source === nextSource || nonEmpty.length === 0) {
         return { result: { applied: false, reason: 'no-change' } };
     }
-    if (!passesSyntaxGuard(source, nextSource, nonEmpty)) {
+    if (!passesSyntaxGuard(source, nextSource)) {
         return { result: { applied: false, reason: 'syntax-guard' } };
     }
     return {
@@ -462,6 +503,9 @@ function commitMixer(
     }
 
     // 'send' or 'removeSend'
+    if (intent.action.type !== 'send' && intent.action.type !== 'removeSend') {
+        return fail('invalid');
+    }
     const { target } = intent.action;
     if (!isIdentifierText(target)) {
         return fail('invalid');
@@ -470,7 +514,13 @@ function commitMixer(
     if (val !== null && !Number.isFinite(val)) {
         return fail('invalid');
     }
-    const buses = collectBusNames(source, target);
+    const buses = collectBusNames(
+        source,
+        intent.action.type === 'removeSend' ? target : undefined,
+    );
+    if (intent.action.type === 'send' && !buses.has(target)) {
+        return fail('invalid');
+    }
     const edit = computeTrackSendEdit(
         source,
         anchor,
@@ -520,6 +570,8 @@ function commitEq(
     for (const op of intent.ops) {
         if (op.kind === 'set') {
             if (
+                !Number.isInteger(op.index) ||
+                op.index < 0 ||
                 !EQ_FIELDS.has(op.field) ||
                 !validateSerializedEqField(op.value)
             ) {
@@ -596,7 +648,10 @@ function commitEq(
                 current = applyEdit(current, res.edit);
                 edits.push(res.edit);
             }
-        } else {
+        } else if (op.kind === 'remove') {
+            if (!Number.isInteger(op.index) || op.index < 0) {
+                return fail('invalid');
+            }
             const res = computeEqSourceEdit(
                 current,
                 anchor,
@@ -611,6 +666,8 @@ function commitEq(
                 current = applyEdit(current, res.edit);
                 edits.push(res.edit);
             }
+        } else {
+            return fail('invalid');
         }
     }
     return finalizeEdits(source, current, edits);
@@ -665,7 +722,18 @@ function validateKeyframeStructuralOp(
             )
         );
     }
-    return true;
+    if (op.kind === 'remove') {
+        return Number.isInteger(op.index) && op.index >= 0;
+    }
+    if (op.kind === 'value') {
+        return (
+            Number.isInteger(op.index) &&
+            op.index >= 0 &&
+            Number.isInteger(op.lane) &&
+            op.lane >= 0
+        );
+    }
+    return false;
 }
 
 function commitKeyframes(

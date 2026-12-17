@@ -60,10 +60,6 @@ export class WorkspaceDocStore {
         return this.docs.has(filePath);
     }
 
-    listPaths(): string[] {
-        return [...this.docs.keys()];
-    }
-
     getContent(filePath: string): string | null {
         return this.docs.get(filePath)?.text.toJSON() ?? null;
     }
@@ -322,6 +318,17 @@ export class WorkspaceDocStore {
         if (entry) {
             entry.doc.destroy();
             this.docs.delete(filePath);
+        }
+    }
+
+    /** Close a tracked doc by its `Y.Doc` identity (safe even if renamed while in flight). */
+    closeIfSame(doc: Y.Doc): void {
+        for (const [key, entry] of this.docs) {
+            if (entry.doc === doc) {
+                entry.doc.destroy();
+                this.docs.delete(key);
+                return;
+            }
         }
     }
 

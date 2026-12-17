@@ -85,8 +85,6 @@ interface PanelKind<P, W extends LiteralWrite> {
     unsupported: string;
     /** The literals that write the panel's pending code. */
     pendingWrites(panel: P): W[];
-    /** Clear any auxiliary drag tracking (e.g. `panel.curved`) on multiplayer commit. */
-    clearPending?(panel: P): void;
     /** Where the call at `anchor` holds each of `writes` as a literal. */
     locate(
         panel: P,
@@ -218,7 +216,6 @@ export class PanelWriter<
             }
             const writes = this.kind.pendingWrites(panel);
             panel.pendingCode.clear();
-            this.kind.clearPending?.(panel);
             if (writes.length === 0 || !this.kind.toSessionCommit) {
                 return;
             }
@@ -228,7 +225,19 @@ export class PanelWriter<
             }
             const intent = this.kind.toSessionCommit(panel, writes, target);
             if (intent) {
-                void commitSessionControl(intent);
+                void commitSessionControl(intent).then((res) => {
+                    if (
+                        !res.applied &&
+                        res.reason &&
+                        res.reason !== 'no-change'
+                    ) {
+                        panel.notice =
+                            res.reason === 'missing'
+                                ? this.notices.missing
+                                : this.notices.stale;
+                        ctx.render(panel);
+                    }
+                });
             }
             return;
         }
@@ -292,7 +301,19 @@ export class PanelWriter<
             }
             const intent = sessionIntent(target);
             if (intent) {
-                void commitSessionControl(intent);
+                void commitSessionControl(intent).then((res) => {
+                    if (
+                        !res.applied &&
+                        res.reason &&
+                        res.reason !== 'no-change'
+                    ) {
+                        panel.notice =
+                            res.reason === 'missing'
+                                ? this.notices.missing
+                                : this.notices.stale;
+                        ctx.render(panel);
+                    }
+                });
                 return true;
             }
             return false;

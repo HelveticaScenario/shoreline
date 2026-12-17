@@ -30,7 +30,11 @@ import {
     viewLane,
     wraps,
 } from './keyframesModel';
-import { markLocalControlsDiverged } from '../session/sessionBridge';
+import {
+    isInMultiplayerSession,
+    markLocalControlsDiverged,
+    modelUriToSessionBufferPath,
+} from '../session/sessionBridge';
 import { keyframesWriter } from './keyframesCodeWriter';
 import type {
     KeyframeMove,
@@ -200,6 +204,7 @@ export function setCurve(
         curve: isStraight(q) ? null : encodeCurve(q),
     });
     if (editable(ctx, panel)) {
+        panel.curved.add(index);
         panel.pendingCode.set(index, {
             ...panel.pendingCode.get(index),
             curve: q,
@@ -265,9 +270,16 @@ export function drawStroke(
                   position: e.position,
               }),
     );
+    const inSessionFile =
+        isInMultiplayerSession() &&
+        ctx.setup?.model != null &&
+        !ctx.setup.model.isDisposed() &&
+        modelUriToSessionBufferPath(ctx.setup.model.uri) !== null;
     if (phase === 'commit') {
         panel.stroke = null;
-        markLocalControlsDiverged();
+        if (inSessionFile) {
+            markLocalControlsDiverged();
+        }
         if (editable(ctx, panel)) {
             const op: KeyframesSourceOp = {
                 entries: entries.map((e) =>
@@ -297,7 +309,9 @@ export function drawStroke(
         }
         keyframesWriter.sendEngineNow(ctx, panel);
     } else {
-        markLocalControlsDiverged();
+        if (inSessionFile) {
+            markLocalControlsDiverged();
+        }
         keyframesWriter.scheduleEngine(ctx, panel);
     }
     ctx.render(panel);

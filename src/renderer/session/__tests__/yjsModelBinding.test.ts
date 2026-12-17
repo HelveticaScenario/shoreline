@@ -244,4 +244,81 @@ describe('YjsModelBinding', () => {
         binding.applyRemoteUpdate('bg.sl', remoteUpdate);
         expect(binding.hasDoc('bg.sl')).toBe(false);
     });
+
+    it('renames tracked docs in place preserving Y.UndoManager, fires onDocChanged after local edits, and does not mark failed hydrations as hydrated', async () => {
+        const hostDoc = new Y.Doc();
+        hostDoc.getText('content').insert(0, 'hello world');
+        const initialState = Y.encodeStateAsUpdate(hostDoc);
+
+        const model = new FakeTextModel('hello world');
+        const closeFile = vi.fn();
+        const sentPaths: string[] = [];
+        const resolvedAfterChange: Array<number | null> = [];
+        let relPosAnchor: number[] | undefined;
+
+        let failNextOpen = true;
+        let currentRel = 'a.sl';
+        const binding = new YjsModelBinding({
+            closeFile,
+            eolLf: 0,
+            getDocState: async (rel) =>
+                rel === 'fail.sl' ? null : initialState,
+            getModel: (rel) => (rel === currentRel ? model : null),
+            isActiveModel: (m) => m === model,
+            isConnected: () => true,
+            onDocChanged: (rel) => {
+                if (relPosAnchor) {
+                    resolvedAfterChange.push(
+                        binding.resolveRelPos(rel, relPosAnchor),
+                    );
+                }
+            },
+            onModelSynced: vi.fn(),
+            onRemoteContent: vi.fn(),
+            openFile: async (rel) => {
+                if (rel === 'fail.sl' && failNextOpen) {
+                    failNextOpen = false;
+                    throw new Error('transient network error');
+                }
+                return {
+                    content: 'hello world',
+                    savedContent: 'hello world',
+                    state: initialState,
+                };
+            },
+            sendUpdate: (rel) => {
+                sentPaths.push(rel);
+            },
+        });
+
+        binding.attachModel('a.sl', model);
+        await flushMicrotasks();
+
+        // Anchor at "world" (offset 6); local insert of "big " at 0 shifts anchor to 10 by the time onDocChanged fires.
+        relPosAnchor = binding.encodeRelPos('a.sl', 6);
+        const change = model.userEdit(0, 0, 'big ');
+        binding.applyLocalChanges('a.sl', [change]);
+        expect(resolvedAfterChange.at(-1)).toBe(10);
+        expect(sentPaths.at(-1)).toBe('a.sl');
+
+        // In-place rename preserves Y.Doc & Y.UndoManager and routes subsequent updates to the new path.
+        binding.rename('a.sl', 'b.sl');
+        currentRel = 'b.sl';
+        expect(binding.hasDoc('a.sl')).toBe(false);
+        expect(binding.hasDoc('b.sl')).toBe(true);
+        expect(closeFile).not.toHaveBeenCalled();
+
+        expect(binding.undo('b.sl')).toBe(true);
+        expect(model.getValue()).toBe('hello world');
+        expect(sentPaths.at(-1)).toBe('b.sl');
+
+        // Failed hydration stays unhydrated instead of corrupting an empty doc, and retries cleanly on next ensureDoc.
+        binding.ensureDoc('fail.sl');
+        await flushMicrotasks();
+        expect(binding.getText('fail.sl')).toBeNull();
+
+        binding.ensureDoc('fail.sl');
+        await flushMicrotasks();
+        expect(binding.getText('fail.sl')).toBe('hello world');
+    });
 });

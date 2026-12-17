@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Dices, FlaskConical, LogOut, Radio } from 'lucide-react';
+import {
+    Check,
+    Copy,
+    Dices,
+    FlaskConical,
+    LogOut,
+    Radio,
+    ShieldAlert,
+    UserCheck,
+    X,
+} from 'lucide-react';
 import {
     adjectives,
     animals,
@@ -21,7 +31,21 @@ interface SessionControlsProps {
     onJoin: (options: JoinSessionOptions) => Promise<SessionSnapshot | null>;
     onLeave: () => Promise<void>;
     onUpdateName: (name: string) => Promise<void>;
+    onApproveJoin: (requestId: string) => Promise<void>;
+    onDenyJoin: (requestId: string) => Promise<void>;
     onSyncUpdate: () => void;
+}
+
+const IPC_ERROR_PREFIX_RE =
+    /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/;
+
+function formatSessionError(err: unknown): string {
+    const raw = err instanceof Error ? err.message : String(err);
+    return raw.replace(IPC_ERROR_PREFIX_RE, '');
+}
+
+function isCancelledError(err: unknown): boolean {
+    return /Session cancelled/.test(formatSessionError(err));
 }
 
 const DEFAULT_NAME_KEY = 'shoreline.session.displayName';
@@ -60,6 +84,15 @@ function ExperimentalBanner() {
                 Multiplayer live sessions are an early preview. Ableton Link is
                 disabled while in a session.
             </p>
+            <div className="session-security-note">
+                <ShieldAlert size={13} aria-hidden="true" />
+                <span>
+                    <strong>Only join or host with people you trust.</strong>{' '}
+                    Session peers can edit and save files in the host&apos;s
+                    workspace, and synced patches execute JavaScript on every
+                    participant&apos;s machine.
+                </span>
+            </div>
         </div>
     );
 }
@@ -72,6 +105,8 @@ export function SessionControls({
     onJoin,
     onLeave,
     onUpdateName,
+    onApproveJoin,
+    onDenyJoin,
     onSyncUpdate,
 }: SessionControlsProps) {
     const [mode, setMode] = useState<'host' | 'join'>('host');
@@ -142,10 +177,8 @@ export function SessionControls({
             roomCode: roomCode.trim() || undefined,
         };
         const res = await onHost(options).catch((err: unknown) => {
-            if (!(
-                err instanceof Error && err.message === 'Session cancelled'
-            )) {
-                setError(err instanceof Error ? err.message : String(err));
+            if (!isCancelledError(err)) {
+                setError(formatSessionError(err));
             }
             return null;
         });
@@ -175,10 +208,8 @@ export function SessionControls({
             roomCode: trimmedCode,
         };
         await onJoin(options).catch((err: unknown) => {
-            if (!(
-                err instanceof Error && err.message === 'Session cancelled'
-            )) {
-                setError(err instanceof Error ? err.message : String(err));
+            if (!isCancelledError(err)) {
+                setError(formatSessionError(err));
             }
             return null;
         });
@@ -224,6 +255,7 @@ export function SessionControls({
     };
 
     if (snapshot.status === 'connected') {
+        const pendingRequests = snapshot.pendingJoinRequests ?? [];
         return (
             <div className="session-panel">
                 <ExperimentalBanner />
@@ -260,6 +292,58 @@ export function SessionControls({
                             </button>
                         </div>
                     </div>
+
+                    {snapshot.role === 'host' && pendingRequests.length > 0 && (
+                        <div
+                            className="session-section session-requests-card"
+                            role="region"
+                            aria-label="Join requests"
+                        >
+                            <div className="session-section-header">
+                                <span className="session-requests-title">
+                                    Waiting to join
+                                </span>
+                                <span className="session-requests-count">
+                                    {pendingRequests.length}
+                                </span>
+                            </div>
+                            <ul className="session-peer-list">
+                                {pendingRequests.map((req) => (
+                                    <li
+                                        key={req.id}
+                                        className="session-request-row"
+                                    >
+                                        <span className="session-peer-name">
+                                            {req.name}
+                                        </span>
+                                        <div className="session-request-actions">
+                                            <button
+                                                type="button"
+                                                className="session-admit-btn"
+                                                onClick={() =>
+                                                    void onApproveJoin(req.id)
+                                                }
+                                            >
+                                                <UserCheck size={12} />
+                                                <span>Admit</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="session-decline-btn"
+                                                title="Decline join request"
+                                                aria-label={`Decline ${req.name}`}
+                                                onClick={() =>
+                                                    void onDenyJoin(req.id)
+                                                }
+                                            >
+                                                <X size={12} />
+                                            </button>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
 
                     {diverged && (
                         <button
@@ -473,6 +557,14 @@ export function SessionControls({
                     </p>
                 )}
 
+                {snapshot.status === 'connecting' &&
+                    snapshot.awaitingApproval && (
+                        <p className="session-approval-status" role="status">
+                            Waiting for {snapshot.hostName ?? 'the host'} to let
+                            you in…
+                        </p>
+                    )}
+
                 {displayError && (
                     <p className="session-error" role="alert">
                         {displayError}
@@ -500,7 +592,9 @@ export function SessionControls({
                         {isBusy
                             ? mode === 'host'
                                 ? 'Creating session…'
-                                : 'Connecting…'
+                                : snapshot.awaitingApproval
+                                  ? 'Waiting for host…'
+                                  : 'Connecting…'
                             : mode === 'host'
                               ? 'Start Hosting'
                               : 'Join Session'}

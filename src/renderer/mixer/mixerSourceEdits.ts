@@ -140,6 +140,13 @@ export class MixerSourceEdits {
                     kind: 'mixer',
                     main: this.store.output(key)?.main,
                     trackKey: key,
+                }).then((res) => {
+                    if (res.applied && res.dropsTrack) {
+                        this.store.updateOutput(key, (o) => ({
+                            ...o,
+                            fromTrack: false,
+                        }));
+                    }
                 });
                 return true;
             }

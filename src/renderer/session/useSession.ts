@@ -195,7 +195,17 @@ export function useSession({
         await electronAPI.session.updateName(name);
     };
 
+    const approveJoin = async (requestId: string) => {
+        await electronAPI.session.approveJoin(requestId);
+    };
+
+    const denyJoin = async (requestId: string) => {
+        await electronAPI.session.denyJoin(requestId);
+    };
+
     return {
+        approveJoin,
+        denyJoin,
         diverged,
         host,
         join,

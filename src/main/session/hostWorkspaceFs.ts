@@ -20,9 +20,14 @@ export function normalizeRelativePath(relPath: string): string {
     return normalized;
 }
 
+function isInsideRoot(rootReal: string, candidate: string): boolean {
+    return candidate === rootReal || candidate.startsWith(rootReal + path.sep);
+}
+
 /**
- * Resolve `relPath` inside `workspaceRoot` and verify via `realpathSync` that
- * existing ancestor symlinks cannot escape the workspace root.
+ * Resolve `relPath` inside `workspaceRoot` and verify via `lstatSync` /
+ * `realpathSync` that neither existing nor dangling symlinks can escape the
+ * workspace root.
  */
 export function resolveInsideWorkspace(
     workspaceRoot: string,
@@ -31,24 +36,34 @@ export function resolveInsideWorkspace(
     const normalized = normalizeRelativePath(relPath);
     const rootReal = fs.realpathSync(path.resolve(workspaceRoot));
     const full = path.resolve(rootReal, normalized);
-    if (full !== rootReal && !full.startsWith(rootReal + path.sep)) {
+    if (!isInsideRoot(rootReal, full)) {
         throw new Error(`Path escapes workspace: ${relPath}`);
     }
-    let probe = full;
-    while (!fs.existsSync(probe)) {
-        const parent = path.dirname(probe);
-        if (parent === probe) {
+
+    // Walk component-by-component from `rootReal` using `lstatSync` so even a
+    // dangling symlink pointing outside the workspace is caught before write.
+    let current = rootReal;
+    for (const seg of normalized.split('/')) {
+        current = path.join(current, seg);
+        let lstat: fs.Stats;
+        try {
+            lstat = fs.lstatSync(current);
+        } catch {
+            // Remaining segments do not exist yet inside verified ancestor.
             break;
         }
-        probe = parent;
-    }
-    if (fs.existsSync(probe)) {
-        const probeReal = fs.realpathSync(probe);
-        if (
-            probeReal !== rootReal &&
-            !probeReal.startsWith(rootReal + path.sep)
-        ) {
-            throw new Error(`Symlink escapes workspace: ${relPath}`);
+        if (lstat.isSymbolicLink()) {
+            let resolved: string;
+            try {
+                resolved = fs.realpathSync(current);
+            } catch {
+                // Dangling symlink: resolve its link target lexically against parent.
+                const target = fs.readlinkSync(current);
+                resolved = path.resolve(path.dirname(current), target);
+            }
+            if (!isInsideRoot(rootReal, resolved)) {
+                throw new Error(`Symlink escapes workspace: ${relPath}`);
+            }
         }
     }
     return full;
@@ -85,26 +100,6 @@ export async function writeDiskFromEditor(
     }
 }
 
-/**
- * Create a new file atomically (failing with `EEXIST` if it already exists),
- * then write the normalized editor content.
- */
-export async function createFileAtomic(
-    absPath: string,
-    content: string,
-    hooks: HostFsHooks,
-): Promise<void> {
-    await fsp.mkdir(path.dirname(absPath), { recursive: true });
-    const handle = await fsp.open(absPath, 'wx');
-    await handle.close();
-    try {
-        await writeDiskFromEditor(absPath, content, hooks);
-    } catch (err) {
-        await fsp.rm(absPath, { force: true }).catch(() => {});
-        throw err;
-    }
-}
-
 /** Rename a workspace file or folder, falling back to copy+remove on `EXDEV`. */
 export async function renameWorkspacePath(
     absOld: string,
@@ -113,7 +108,11 @@ export async function renameWorkspacePath(
     if (fs.existsSync(absNew)) {
         const oldStat = await fsp.stat(absOld);
         const newStat = await fsp.stat(absNew);
-        if (oldStat.ino !== newStat.ino) {
+        const sameInode =
+            oldStat.ino !== 0 &&
+            oldStat.ino === newStat.ino &&
+            oldStat.dev === newStat.dev;
+        if (!sameInode) {
             throw new Error(
                 `Destination already exists: ${path.basename(absNew)}`,
             );
@@ -126,7 +125,10 @@ export async function renameWorkspacePath(
         if ((err as NodeJS.ErrnoException)?.code !== 'EXDEV') {
             throw err;
         }
-        await fsp.cp(absOld, absNew, { recursive: true });
+        await fsp.cp(absOld, absNew, {
+            recursive: true,
+            verbatimSymlinks: true,
+        });
         await fsp.rm(absOld, { force: true, recursive: true });
     }
 }

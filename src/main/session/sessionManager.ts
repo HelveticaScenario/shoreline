@@ -18,6 +18,8 @@ import type { SessionHostBridge } from './sessionTypesInternal';
 export { normalizeRelativePath };
 export type { SessionHostBridge };
 
+type ActiveSession = HostSession | GuestSession;
+
 function parseBootstrapEnv():
     Array<{ host: string; port: number }> | undefined {
     const raw = process.env.MODULAR_SESSION_BOOTSTRAP?.trim();
@@ -52,13 +54,15 @@ function createSwarm(): Hyperswarm {
 /**
  * Facade managing the active multiplayer session (`HostSession` or `GuestSession`).
  *
- * Serializes `hostSession`, `joinSession`, and `leaveSession` transitions behind
- * a single lifecycle queue so concurrent connect/cancel/leave calls can never
- * race or leak a swarm.
+ * Uses a serialized lifecycle queue + monotonic `lifecycleGen` so concurrent
+ * host/join/leave/disconnect transitions can never race or clobber a newer session.
  */
 export class SessionManager {
-    private active: HostSession | GuestSession | null = null;
+    private active: ActiveSession | null = null;
+    /** Tracks the active or cleaning-up GuestSession so `will-quit` can still sweep its mirror. */
+    private pendingGuestCleanup: GuestSession | null = null;
     private lastError: string | undefined;
+    private lifecycleGen = 0;
     private lifecycleQueue: Promise<unknown> = Promise.resolve();
 
     constructor(private readonly bridge: SessionHostBridge) {}
@@ -67,6 +71,13 @@ export class SessionManager {
         const task = this.lifecycleQueue.then(fn, fn);
         this.lifecycleQueue = task.catch(() => {});
         return task;
+    }
+
+    private requireActive(): ActiveSession {
+        if (!this.active) {
+            throw new Error('No active session');
+        }
+        return this.active;
     }
 
     getSnapshot(): SessionSnapshot {
@@ -114,7 +125,15 @@ export class SessionManager {
     }
 
     hostSession(options: HostSessionOptions): Promise<SessionSnapshot> {
+        const gen = ++this.lifecycleGen;
+        const prev = this.active;
+        if (prev) {
+            void prev.dispose().catch(() => {});
+        }
         return this.runLifecycle(async () => {
+            if (gen !== this.lifecycleGen) {
+                throw new Error('Session cancelled');
+            }
             await this.teardownActive(false);
             const workspaceRoot = this.bridge.getHostWorkspaceRoot();
             if (!workspaceRoot) {
@@ -133,7 +152,7 @@ export class SessionManager {
             try {
                 return await host.start();
             } catch (err) {
-                if (this.active === host) {
+                if (this.active === host && gen === this.lifecycleGen) {
                     this.active = null;
                     await host.dispose().catch(() => {});
                     this.bridge.onClockConfig(null);
@@ -147,25 +166,38 @@ export class SessionManager {
     }
 
     joinSession(options: JoinSessionOptions): Promise<SessionSnapshot> {
+        const gen = ++this.lifecycleGen;
+        const prev = this.active;
+        if (prev) {
+            void prev.dispose().catch(() => {});
+        }
         return this.runLifecycle(async () => {
+            if (gen !== this.lifecycleGen) {
+                throw new Error('Session cancelled');
+            }
             await this.teardownActive(false);
             this.lastError = undefined;
             const guest = new GuestSession(
                 this.bridge,
                 createSwarm,
                 (reason) => {
-                    this.lastError = reason;
-                    void this.leaveSession(reason);
+                    if (this.active === guest && gen === this.lifecycleGen) {
+                        void this.leaveSession(reason);
+                    }
                 },
                 options,
             );
             this.active = guest;
+            this.pendingGuestCleanup = guest;
             try {
                 return await guest.start();
             } catch (err) {
-                if (this.active === guest) {
+                if (this.active === guest && gen === this.lifecycleGen) {
                     this.active = null;
                     await guest.dispose().catch(() => {});
+                    if (this.pendingGuestCleanup === guest) {
+                        this.pendingGuestCleanup = null;
+                    }
                     this.bridge.onClockConfig(null);
                     this.lastError =
                         err instanceof Error ? err.message : String(err);
@@ -177,23 +209,17 @@ export class SessionManager {
     }
 
     leaveSession(reason?: string): Promise<void> {
-        // Detach and abort any active or in-flight session immediately so
-        // `leaveSession` never waits on a 25s connect timeout or flashes a
-        // synthetic "Session cancelled" error from the aborted start() promise.
+        const gen = ++this.lifecycleGen;
         const current = this.active;
-        this.active = null;
-        this.lastError = reason;
-        const disposePromise = current
-            ? current.dispose().catch(() => {})
-            : Promise.resolve();
+        if (current) {
+            void current.dispose().catch(() => {});
+        }
         return this.runLifecycle(async () => {
-            await disposePromise;
-            if (current) {
-                this.bridge.onClockConfig(null);
-                this.emitDisconnected();
-            } else {
-                await this.teardownActive(true);
+            if (gen !== this.lifecycleGen) {
+                return;
             }
+            this.lastError = reason;
+            await this.teardownActive(true);
         });
     }
 
@@ -202,6 +228,9 @@ export class SessionManager {
         this.active = null;
         if (current) {
             await current.dispose().catch(() => {});
+            if (this.pendingGuestCleanup === current) {
+                this.pendingGuestCleanup = null;
+            }
             this.bridge.onClockConfig(null);
             if (emitIfActive) {
                 this.emitDisconnected();
@@ -215,6 +244,7 @@ export class SessionManager {
     }
 
     cleanupSyncOnQuit(): void {
+        this.pendingGuestCleanup?.cleanupSyncOnQuit();
         if (this.active instanceof GuestSession) {
             this.active.cleanupSyncOnQuit();
         }
@@ -224,27 +254,28 @@ export class SessionManager {
     // Delegated Session Operations
     // -------------------------------------------------------------------------
 
+    approveJoinRequest(requestId: string): boolean {
+        return this.active instanceof HostSession
+            ? this.active.approveJoinRequest(requestId)
+            : false;
+    }
+
+    denyJoinRequest(requestId: string): boolean {
+        return this.active instanceof HostSession
+            ? this.active.denyJoinRequest(requestId)
+            : false;
+    }
+
     openFile(
         relativePath: string,
     ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.openFile(relativePath);
+        return Promise.resolve().then(() =>
+            this.requireActive().openFile(relativePath),
+        );
     }
 
     closeFile(relativePath: string): void {
         this.active?.closeFile(relativePath);
-    }
-
-    seedHostBuffer(
-        relativePath: string,
-        content: string,
-        savedContent: string,
-    ): void {
-        if (this.active instanceof HostSession) {
-            this.active.seedHostBuffer(relativePath, content, savedContent);
-        }
     }
 
     applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
@@ -266,60 +297,47 @@ export class SessionManager {
     }
 
     saveFile(relativePath: string): Promise<{ savedContent: string }> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.saveFile(relativePath);
+        return Promise.resolve().then(() =>
+            this.requireActive().saveFile(relativePath),
+        );
     }
 
     writeFileContent(
         relativePath: string,
         content: string,
     ): Promise<{ path: string; savedContent: string }> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.writeFileContent(relativePath, content);
-    }
-
-    createFile(relativePath: string, content = ''): Promise<{ path: string }> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.createFile(relativePath, content);
+        return Promise.resolve().then(() =>
+            this.requireActive().writeFileContent(relativePath, content),
+        );
     }
 
     createFolder(relativePath: string): Promise<{ path: string }> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.createFolder(relativePath);
+        return Promise.resolve().then(() =>
+            this.requireActive().createFolder(relativePath),
+        );
     }
 
     renamePath(
         oldPath: string,
         newPath: string,
     ): Promise<{ oldPath: string; newPath: string }> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.renamePath(oldPath, newPath);
+        return Promise.resolve().then(() =>
+            this.requireActive().renamePath(oldPath, newPath),
+        );
     }
 
     deletePath(relativePath: string): Promise<void> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.deletePath(relativePath);
+        return Promise.resolve().then(() =>
+            this.requireActive().deletePath(relativePath),
+        );
     }
 
     commitControlIntent(
         intent: SemanticControlIntent,
     ): Promise<ControlCommitResult> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.commitControlIntent(intent);
+        return Promise.resolve().then(() =>
+            this.requireActive().commitControlIntent(intent),
+        );
     }
 
     requestPlaybackRun(
@@ -327,17 +345,19 @@ export class SessionManager {
         trigger: QueuedTrigger,
         tempoMeta?: { tempo: number; numerator: number; denominator: number },
     ): Promise<SessionPlaybackCommand> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return this.active.requestPlaybackRun(bufferPath, trigger, tempoMeta);
+        return Promise.resolve().then(() =>
+            this.requireActive().requestPlaybackRun(
+                bufferPath,
+                trigger,
+                tempoMeta,
+            ),
+        );
     }
 
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {
-        if (!this.active) {
-            return Promise.reject(new Error('No active session'));
-        }
-        return Promise.resolve(this.active.requestPlaybackStop());
+        return Promise.resolve().then(() =>
+            this.requireActive().requestPlaybackStop(),
+        );
     }
 
     async ensureAssetsForSource(source: string): Promise<void> {
