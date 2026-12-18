@@ -102,6 +102,7 @@ export class GuestSession implements GuestMessageContext {
             createSwarm,
             docs: this.docs,
             getDisplayName: () => this.selfName,
+            isAwaitingApproval: () => this.awaitingApproval,
             isConnected: () => this.status === 'connected',
             isDisposed: () => this.disposed,
             markHelloSent: () => this.clockSync.markHelloSent(),

@@ -240,6 +240,9 @@ export class HostPeerRegistry {
                     pendingJoinId === null &&
                     !socket.destroyed
                 ) {
+                    console.warn(
+                        '[session] host hello timeout; closing unauthenticated peer',
+                    );
                     socket.destroy();
                 }
             },
@@ -335,7 +338,11 @@ export class HostPeerRegistry {
                     });
                 },
             });
-        } catch {
+        } catch (err) {
+            console.warn(
+                '[session] host failed to attach session channels:',
+                err,
+            );
             clearHelloTimer();
             this.pendingSockets.delete(socket);
             socket.destroy();
