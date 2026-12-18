@@ -208,7 +208,10 @@ export function registerHostRpcResponders(
 
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();
-        return { manifest };
+        // Send over the compressed+chunked control channel ahead of the RPC
+        // reply so large workspaces never hit the RPC message size limit.
+        guest.channels.sendControl({ manifest, type: 'manifest' });
+        return { ready: true };
     });
 }
 

@@ -96,6 +96,9 @@ export class HostAssetStore {
                 return;
             }
             if (stat.size > MAX_ASSET_BYTES) {
+                console.warn(
+                    `[session] skipping oversized asset "${item.path}" (${stat.size} bytes > ${MAX_ASSET_BYTES} limit)`,
+                );
                 return;
             }
             const cached = this.statCache.get(item.path);

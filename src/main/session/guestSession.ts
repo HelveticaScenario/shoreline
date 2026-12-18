@@ -394,7 +394,7 @@ export class GuestSession implements GuestMessageContext {
         }
         if (!this.manifestWaitPromise) {
             this.manifestWaitPromise = this.transport
-                .sendRpc('waitManifest', {})
+                .sendRpc('waitManifest', {}, 60_000)
                 .then((res) => {
                     const manifest = (
                         res as { manifest?: AssetManifestEntry[] }
@@ -404,7 +404,9 @@ export class GuestSession implements GuestMessageContext {
                     }
                     this.manifestReady = true;
                 })
-                .catch(() => {})
+                .catch((err) => {
+                    console.warn('[session] waitManifest failed:', err);
+                })
                 .finally(() => {
                     this.manifestWaitPromise = null;
                 });

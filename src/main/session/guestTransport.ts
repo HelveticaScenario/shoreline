@@ -34,14 +34,18 @@ export class GuestTransport {
 
     constructor(private readonly getChannels: () => SessionChannels | null) {}
 
-    async sendRpc(method: string, params: unknown): Promise<unknown> {
+    async sendRpc(
+        method: string,
+        params: unknown,
+        timeoutMs = RPC_TIMEOUT_MS,
+    ): Promise<unknown> {
         const channels = this.getChannels();
         if (!channels) {
             throw new Error('Not connected to session host');
         }
         try {
             return await channels.rpc.request(method, params, {
-                timeout: RPC_TIMEOUT_MS,
+                timeout: timeoutMs,
             });
         } catch (err) {
             throw unwrapRpcError(err);
