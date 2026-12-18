@@ -7,9 +7,8 @@
  *  3. Guest slider drag released outside the input still commits to Host.
  *  4. Auto-claim on edit of unclaimed track, Guest manual takeover, scoped apply,
  *     and auto-release of claims on commit.
- *  5. "Focus My Tracks" folds the exact unowned multiline track lines and unfolds cleanly.
- *  6. Collaborative Undo/Redo (Cmd+Z / Cmd+Shift+Z) across interleaved peer edits.
- *  7. Live dirty-state, direct breakage, and transient upstream breakage decorations.
+ *  5. Collaborative Undo/Redo (Cmd+Z / Cmd+Shift+Z) across interleaved peer edits.
+ *  6. Live dirty-state, direct breakage, and transient upstream breakage decorations.
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
@@ -387,7 +386,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     leadRowGuest.getByRole('button', { name: 'Release' }),
                 ).toBeVisible({ timeout: 10_000 });
 
-                // Host claims `kick` manually, then toggles "Focus My Tracks"
+                // Host claims `kick` manually
                 const kickRowHost = host.window
                     .locator('.session-track-row')
                     .filter({
@@ -402,58 +401,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     kickRowHost.getByRole('button', { name: 'Release' }),
                 ).toBeVisible({ timeout: 10_000 });
 
-                const linesBeforeFold = await host.window
-                    .locator('.monaco-editor .view-line')
-                    .count();
-                await host.window
-                    .getByRole('button', { name: 'Focus My Tracks' })
-                    .click();
-                await expect(
-                    host.window.getByRole('button', {
-                        name: 'Showing My Tracks',
-                    }),
-                ).toBeVisible();
-                // Unowned multiline tracks `alan:` (2 lines) + `lead:` (3 lines) should fold to 1 line each
-                await expect
-                    .poll(
-                        () =>
-                            host.window
-                                .locator('.monaco-editor .view-line')
-                                .count(),
-                        { timeout: 5_000 },
-                    )
-                    .toBeLessThan(linesBeforeFold);
-                await expect(
-                    host.window
-                        .locator('.monaco-editor .view-lines')
-                        .getByText('.amp($slider'),
-                ).toBeVisible();
-                await expect(
-                    host.window
-                        .locator('.monaco-editor .view-lines')
-                        .getByText('.lpf($slider'),
-                ).toHaveCount(0);
-
-                // Unfold cleanly when toggling off Focus My Tracks
-                await host.window
-                    .getByRole('button', { name: 'Showing My Tracks' })
-                    .click();
-                await expect
-                    .poll(
-                        () =>
-                            host.window
-                                .locator('.monaco-editor .view-line')
-                                .count(),
-                        { timeout: 5_000 },
-                    )
-                    .toBe(linesBeforeFold);
-                await expect(
-                    host.window
-                        .locator('.monaco-editor .view-lines')
-                        .getByText('.lpf($slider'),
-                ).toBeVisible();
-
-                // Guest presses Cmd+Enter to apply `lead:` -> `track:lead` should AUTO-RELEASE!
+                // Guest presses Ctrl+Enter to apply `lead:` -> `track:lead` should AUTO-RELEASE!
                 await guest.window.evaluate(() =>
                     window.__TEST_API__!.executePatch(),
                 );

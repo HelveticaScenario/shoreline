@@ -5,7 +5,7 @@ import type {
     SessionPeer,
 } from '../../../../shared/sessionTypes';
 import {
-    computeScopedFoldLines,
+    computeSlotFoldingRanges,
     computeSlotOwnerBadges,
     findTrackSlotAtOffset,
     listTrackSlots,
@@ -32,36 +32,12 @@ const parseTree = (src: string) =>
     );
 
 describe('slotFoldingController', () => {
-    it('folds only unowned multiline tracks when focusOwnedOnly is enabled', () => {
+    it('computes 1-based folding ranges for multiline top-level slots', () => {
         const tree = parseTree(SAMPLE_PATCH);
-        const claims: BufferSlotClaims = {
-            'track:bass': {
-                mode: 'explicit',
-                peerId: 'peer-a',
-                since: 1,
-                slotId: 'track:bass',
-            },
-            'track:lead': {
-                mode: 'auto',
-                peerId: 'peer-b',
-                since: 2,
-                slotId: 'track:lead',
-            },
-        };
 
-        // Disabled -> folds nothing
-        expect(computeScopedFoldLines(tree, claims, 'peer-a', false)).toEqual(
-            [],
-        );
-
-        // Peer A focused -> folds `lead:` (0-based line 4, multiline, owned by peer-b), keeps `bass:` (owned) and `hat:` (single line)
-        expect(computeScopedFoldLines(tree, claims, 'peer-a', true)).toEqual([
-            4,
-        ]);
-
-        // Peer B focused -> folds `bass:` (0-based line 1, multiline, owned by peer-a)
-        expect(computeScopedFoldLines(tree, claims, 'peer-b', true)).toEqual([
-            1,
+        expect(computeSlotFoldingRanges(tree)).toEqual([
+            { end: 4, start: 2 },
+            { end: 6, start: 5 },
         ]);
     });
 

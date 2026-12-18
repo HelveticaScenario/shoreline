@@ -16,14 +16,6 @@ export interface TrackSlotSummary {
     kind: PatchSlotKind;
 }
 
-export interface ScopedFoldTarget {
-    slotId: string;
-    /** 0-based start line (what Monaco's `editor.fold` / `editor.unfold` `selectionLines` expects). */
-    startLine: number;
-    /** 0-based end line (inclusive). */
-    endLine: number;
-}
-
 export interface SlotFoldingRange {
     /** 1-based start line (what Monaco's `FoldingRangeProvider` expects). */
     start: number;
@@ -146,66 +138,6 @@ export function computeSlotFoldingRanges(
         }
     }
     return ranges;
-}
-
-/**
- * Returns 0-based fold targets for multiline track/group/bus slots that should
- * be folded to their 1-line header when Scoped View (`focusOwnedOnly`) is
- * enabled in a multiplayer session.
- *
- * Keeps `const`, global settings, and slots owned by `selfPeerId` expanded.
- */
-export function computeScopedFoldTargets(
-    tree: PatchDocumentTree,
-    claims: BufferSlotClaims | undefined,
-    selfPeerId: string | null,
-    focusOwnedOnly: boolean,
-): ScopedFoldTarget[] {
-    if (!focusOwnedOnly || !selfPeerId) {
-        return [];
-    }
-    const lines = new LineIndex(tree.source);
-    const targets: ScopedFoldTarget[] = [];
-    for (const slot of tree.slots) {
-        if (!isTrackSlotKind(slot.kind)) {
-            continue;
-        }
-        const ownsSlotOrFacet =
-            claims !== undefined &&
-            Object.values(claims).some(
-                (rec) =>
-                    rec.peerId === selfPeerId &&
-                    belongsToSlot(rec.slotId, slot.id),
-            );
-        if (ownsSlotOrFacet) {
-            continue;
-        }
-        const startLine = lines.positionAt(slot.span.start).line;
-        const endLine = lines.positionAt(slot.span.end).line;
-        if (endLine > startLine) {
-            targets.push({ endLine, slotId: slot.id, startLine });
-        }
-    }
-    return targets;
-}
-
-/**
- * Returns 0-based start line numbers of multiline track/group/bus slots that
- * should be folded to their 1-line header when Scoped View (`focusOwnedOnly`)
- * is enabled in a multiplayer session.
- */
-export function computeScopedFoldLines(
-    tree: PatchDocumentTree,
-    claims: BufferSlotClaims | undefined,
-    selfPeerId: string | null,
-    focusOwnedOnly: boolean,
-): number[] {
-    return computeScopedFoldTargets(
-        tree,
-        claims,
-        selfPeerId,
-        focusOwnedOnly,
-    ).map((t) => t.startLine);
 }
 
 /**

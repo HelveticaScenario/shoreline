@@ -1,3 +1,3 @@
 kind: New
-body: 'Multiplayer collaborative editing and facet-level claims: sessions share open editors (including untitled buffers), uncommitted code edits highlight in two colors (yours vs. other performers'') with last-editor ownership that clears if reverted, patch updates selectively apply only your edits without clobbering peers'' work in progress, slider drags preview locally until release, and Focus My Tracks folds other performers'' tracks to a single labeled line.'
+body: 'Multiplayer collaborative editing and facet-level claims: sessions share open editors (including untitled buffers), uncommitted code edits highlight in two colors (yours vs. other performers'') with last-editor ownership that clears if reverted, patch updates selectively apply only your edits without clobbering peers'' work in progress, slider drags preview locally until release, and code folding is enabled in the patch editor.'
 time: 2026-12-17T13:30:02.000000-05:00

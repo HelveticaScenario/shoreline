@@ -3,7 +3,6 @@ import type { editor } from 'monaco-editor';
 import {
     belongsToSlot,
     buildPatchDocumentTree,
-    LineIndex,
     parseShoreline,
 } from '@shoreline/lang';
 import electronAPI from '../../electronAPI';
@@ -16,7 +15,6 @@ import {
 } from '../../session/sessionBridge';
 import { PATCH_LANGUAGE } from '../monaco/patchLanguage';
 import {
-    computeScopedFoldTargets,
     computeSlotFoldingRanges,
     computeSlotOwnerBadges,
     findClaimableSlotAtOffset,
@@ -35,12 +33,11 @@ function parseSlTree(source: string) {
 }
 
 /**
- * Drives multiplayer track auto-claiming, subtle chalk-on-slate owner badges on
- * slot header lines, and Scoped View folding (collapsing unowned multiline
- * tracks to their 1-line header when "Focus My Tracks" is enabled).
+ * Registers synchronous top-level slot folding ranges for the editor and
+ * drives multiplayer track claim/release commands plus header-line owner badges.
  */
 export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
-    const { focusOwnedSlots, snapshot } = useSyncExternalStore(
+    const { snapshot } = useSyncExternalStore(
         subscribeSessionBridge,
         getSessionBridgeState,
     );
@@ -49,15 +46,9 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     const peers = snapshot.peers;
     const selfId = snapshot.selfId;
 
-    // Track auto-folded slots per model by `slotId -> lastKnownZeroBasedLine`
-    // so line shifts from edits above never unfold the wrong line.
-    const foldedByModelRef = useRef(
-        new WeakMap<editor.ITextModel, Map<string, number>>(),
-    );
     const claimsRef = useRef(claims);
     const peersRef = useRef(peers);
     const selfIdRef = useRef(selfId);
-    const focusRef = useRef(focusOwnedSlots);
     const applyRef = useRef<(() => void) | null>(null);
 
     // Register a synchronous local FoldingRangeProvider for Shoreline patches
@@ -86,9 +77,8 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
         claimsRef.current = claims;
         peersRef.current = peers;
         selfIdRef.current = selfId;
-        focusRef.current = focusOwnedSlots;
         applyRef.current?.();
-    }, [claims, peers, selfId, focusOwnedSlots]);
+    }, [claims, peers, selfId]);
 
     useEffect(() => {
         if (!editor || !connected) {
@@ -206,24 +196,11 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     useEffect(() => {
         if (!editor || !monaco || !connected) {
             applyRef.current = null;
-            if (editor) {
-                const model = editor.getModel();
-                const prev = model ? foldedByModelRef.current.get(model) : null;
-                if (model && prev && prev.size > 0) {
-                    editor.trigger('slotFolding', 'editor.unfold', {
-                        direction: 'down',
-                        levels: 1,
-                        selectionLines: [...prev.values()],
-                    });
-                }
-            }
-            foldedByModelRef.current = new WeakMap();
             return;
         }
         const decorations = editor.createDecorationsCollection([]);
-        let foldRafId: number | null = null;
 
-        const applyBadgesAndFolds = () => {
+        const applyBadges = () => {
             const model = editor.getModel();
             const relPath = model
                 ? modelUriToSessionBufferPath(model.uri)
@@ -265,82 +242,9 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                     ),
                 })),
             );
-
-            const lineIndex = new LineIndex(source);
-            const currentSlotLineById = new Map<string, number>();
-            for (const slot of tree.slots) {
-                currentSlotLineById.set(
-                    slot.id,
-                    lineIndex.positionAt(slot.span.start).line,
-                );
-            }
-
-            const targets = computeScopedFoldTargets(
-                tree,
-                bufferClaims,
-                selfIdRef.current,
-                focusRef.current,
-            );
-            const prevMap =
-                foldedByModelRef.current.get(model) ??
-                new Map<string, number>();
-            const nextMap = new Map<string, number>(
-                targets.map((t) => [t.slotId, t.startLine]),
-            );
-
-            const toUnfold: number[] = [];
-            for (const [slotId, prevLine] of prevMap) {
-                if (!nextMap.has(slotId)) {
-                    const currentLine = currentSlotLineById.get(slotId);
-                    toUnfold.push(currentLine ?? prevLine);
-                }
-            }
-            const toFold: number[] = [];
-            for (const target of targets) {
-                if (!prevMap.has(target.slotId)) {
-                    toFold.push(target.startLine);
-                }
-            }
-
-            if (toUnfold.length > 0 || toFold.length > 0) {
-                if (foldRafId !== null) {
-                    cancelAnimationFrame(foldRafId);
-                }
-                // Run after Monaco's folding model refreshes from the synchronous
-                // FoldingRangeProvider (especially right after a model swap).
-                foldRafId = requestAnimationFrame(() => {
-                    foldRafId = null;
-                    if (editor.getModel() !== model || model.isDisposed()) {
-                        return;
-                    }
-                    if (toUnfold.length > 0) {
-                        editor.trigger('slotFolding', 'editor.unfold', {
-                            direction: 'down',
-                            levels: 1,
-                            selectionLines: toUnfold,
-                        });
-                    }
-                    if (toFold.length > 0) {
-                        editor.trigger('slotFolding', 'editor.fold', {
-                            direction: 'down',
-                            levels: 1,
-                            selectionLines: toFold,
-                        });
-                    }
-                    if (nextMap.size > 0) {
-                        foldedByModelRef.current.set(model, nextMap);
-                    } else {
-                        foldedByModelRef.current.delete(model);
-                    }
-                });
-            } else if (nextMap.size > 0) {
-                foldedByModelRef.current.set(model, nextMap);
-            } else {
-                foldedByModelRef.current.delete(model);
-            }
         };
 
-        applyRef.current = applyBadgesAndFolds;
+        applyRef.current = applyBadges;
 
         let modelSub: { dispose: () => void } | null = null;
         let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -351,14 +255,14 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
             }
             debounceTimer = setTimeout(() => {
                 debounceTimer = null;
-                applyBadgesAndFolds();
+                applyBadges();
             }, 120);
         };
 
         const bindActiveModel = () => {
             modelSub?.dispose();
             modelSub = null;
-            applyBadgesAndFolds();
+            applyBadges();
             const model = editor.getModel();
             if (!model || model.isDisposed()) {
                 return;
@@ -373,9 +277,6 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
 
         return () => {
             applyRef.current = null;
-            if (foldRafId !== null) {
-                cancelAnimationFrame(foldRafId);
-            }
             if (debounceTimer) {
                 clearTimeout(debounceTimer);
             }

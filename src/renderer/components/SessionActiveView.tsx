@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
 import {
     belongsToSlot,
@@ -8,12 +8,7 @@ import {
     parseShoreline,
 } from '@shoreline/lang';
 import electronAPI from '../electronAPI';
-import {
-    getSessionBridgeState,
-    setFocusOwnedSlots,
-    subscribeSessionBridge,
-    toSessionBufferPath,
-} from '../session/sessionBridge';
+import { toSessionBufferPath } from '../session/sessionBridge';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
 import { listClaimableSlots } from './monaco/slotFoldingController';
 import './SessionActiveView.css';
@@ -54,10 +49,6 @@ export function SessionActiveView({
     onLeave,
 }: SessionActiveViewProps) {
     const pendingRequests = snapshot.pendingJoinRequests ?? [];
-    const { focusOwnedSlots } = useSyncExternalStore(
-        subscribeSessionBridge,
-        getSessionBridgeState,
-    );
 
     const activeRelPath = activeBufferId
         ? toSessionBufferPath(activeBufferId)
@@ -499,18 +490,6 @@ export function SessionActiveView({
             )}
 
             <div className="session-footer">
-                <button
-                    type="button"
-                    className={`session-focus-btn${focusOwnedSlots ? ' is-active' : ''}`}
-                    aria-pressed={focusOwnedSlots}
-                    onClick={() => setFocusOwnedSlots(!focusOwnedSlots)}
-                >
-                    <span>
-                        {focusOwnedSlots
-                            ? 'Showing My Tracks'
-                            : 'Focus My Tracks'}
-                    </span>
-                </button>
                 <button
                     type="button"
                     className="session-leave-btn"
