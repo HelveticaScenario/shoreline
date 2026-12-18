@@ -677,6 +677,11 @@ export interface SessionClockConfig {
   nextTempo?: number
   nextNumerator?: number
   nextDenominator?: number
+  /**
+   * When `Some(true)`, switching onto the deferred segment at `next_origin_bar`
+   * restarts external bar phase and bar index at 0 (used on quantized buffer switches).
+   */
+  nextResetBar?: boolean
 }
 
 /** What replacing the streams did to the engine. */

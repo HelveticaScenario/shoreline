@@ -385,4 +385,83 @@ describe('YjsModelBinding', () => {
             "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1))",
         );
     });
+
+    it('never merges a slider drag into prior typing and creates zero intermediary undo entries', async () => {
+        const hostDoc = new Y.Doc();
+        hostDoc
+            .getText('content')
+            .insert(0, "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1))");
+        const initialState = Y.encodeStateAsUpdate(hostDoc);
+
+        const model = new FakeTextModel(
+            "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1))",
+        );
+        const sentUpdates: Uint8Array[] = [];
+
+        const binding = new YjsModelBinding({
+            closeFile: vi.fn(),
+            eolLf: 0,
+            getDocState: async () => initialState,
+            getModel: (rel) => (rel === 'main.sl' ? model : null),
+            isActiveModel: (m) => m === model,
+            isConnected: () => true,
+            onModelSynced: vi.fn(),
+            onRemoteContent: vi.fn(),
+            openFile: async () => ({
+                content: model.getValue(),
+                savedContent: model.getValue(),
+                state: initialState,
+            }),
+            sendUpdate: (_rel, u) => {
+                sentUpdates.push(u);
+                Y.applyUpdate(hostDoc, u);
+            },
+        });
+
+        binding.attachModel('main.sl', model);
+        await flushMicrotasks();
+
+        // User types a comment immediately before dragging a slider (within 500ms capture window)
+        const commentEdit = model.userEdit(
+            model.getValue().length,
+            0,
+            ' // lead',
+        );
+        binding.applyLocalChanges('main.sl', [commentEdit]);
+        expect(sentUpdates).toHaveLength(1);
+
+        // Multiple intermediary preview steps during drag never hit Y.Doc or Y.UndoManager
+        for (const v of ['0.6', '0.7', '0.8', '0.9']) {
+            const cur = model.getValue();
+            const match = cur.match(/0\.\d+/);
+            model.userEdit(match!.index!, match![0].length, v);
+        }
+        expect(sentUpdates).toHaveLength(1);
+
+        // Commit on mouse-up sends ONE atomic Yjs update (0.5 -> 0.9)
+        expect(binding.syncLocalPreviewToYjs('main.sl')).toBe(true);
+        expect(sentUpdates).toHaveLength(2);
+        expect(model.getValue()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 0.9, 0, 1)) // lead",
+        );
+
+        // 1st Cmd+Z reverts ONLY the slider drag (0.9 -> 0.5) in ONE step (no 0.8/0.7/0.6!)
+        expect(binding.undo('main.sl')).toBe(true);
+        expect(model.getValue()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1)) // lead",
+        );
+
+        // 2nd Cmd+Z reverts the preceding typing separately
+        expect(binding.undo('main.sl')).toBe(true);
+        expect(model.getValue()).toBe(
+            "bass: $saw('c2').lpf($slider('cut', 0.5, 0, 1))",
+        );
+
+        // Dragging away and back to the exact starting value creates ZERO undo steps
+        const idx = model.getValue().indexOf('0.5');
+        model.userEdit(idx, 3, '0.8');
+        model.userEdit(idx, 3, '0.5');
+        expect(binding.syncLocalPreviewToYjs('main.sl')).toBe(true);
+        expect(binding.undo('main.sl')).toBe(false);
+    });
 });

@@ -22,6 +22,21 @@ export const setValue = (value: number): ParamOp[] => [
     { op: 'set', path: ['value'], value },
 ];
 
+/**
+ * The edit that sets a `_smoothControl`'s `value` param and optionally its
+ * ramp duration in seconds (used for smooth remote live slider/mixer updates).
+ */
+export const setSmoothValue = (
+    value: number,
+    rampSeconds?: number,
+): ParamOp[] =>
+    rampSeconds === undefined
+        ? [{ op: 'set', path: ['value'], value }]
+        : [
+              { op: 'set', path: ['value'], value },
+              { op: 'set', path: ['rampSeconds'], value: rampSeconds },
+          ];
+
 /** The new `value` a control's edit sets, if it sets one. */
 export function editedValue(ops: readonly ParamOp[]): number | undefined {
     const op = ops.findLast(

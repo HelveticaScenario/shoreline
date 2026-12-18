@@ -1,4 +1,4 @@
-import type { SessionClockConfig } from '@modular/core';
+import type { ModuleSchema, SessionClockConfig } from '@modular/core';
 import type { CodeStyle } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { SlotRegistry } from '../dsl/slotRegistry';
@@ -25,6 +25,8 @@ export interface SessionHostBridge {
     getHostWorkspaceRoot: () => string | null;
     listWorkspaceTree: (root: string) => Promise<FileTreeEntry[]>;
     getCodeStyle: () => CodeStyle;
+    /** Optional Rust module schemas for resolving positional parameter names in semantic facets. */
+    getSchemas?: () => readonly ModuleSchema[];
     /**
      * Optional authoritative runtime + Rust graph validation of a candidate
      * playback merge before Host commits and broadcasts it. Returns a map of

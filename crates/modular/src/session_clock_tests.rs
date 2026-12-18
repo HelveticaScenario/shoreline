@@ -11,6 +11,7 @@ fn cfg_120_4_4(origin_ms: f64, origin_bar: f64) -> SessionClockConfig {
         next_tempo: None,
         next_numerator: None,
         next_denominator: None,
+        next_reset_bar: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn non_4_4_time_signature_scales_bar_length() {
         next_tempo: None,
         next_numerator: None,
         next_denominator: None,
+        next_reset_bar: None,
     }));
     clock.capture_buffer_state_at(1_500.0, 48_000.0, 256, true);
     assert!((clock.bar_at_frame(0).unwrap() - 1.0).abs() < 1e-9);
@@ -131,6 +133,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_tempo: None,
             next_numerator: None,
             next_denominator: None,
+            next_reset_bar: None,
         },
         SessionClockConfig {
             origin_ms: 0.0,
@@ -142,6 +145,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_tempo: None,
             next_numerator: None,
             next_denominator: None,
+            next_reset_bar: None,
         },
         SessionClockConfig {
             origin_ms: f64::NAN,
@@ -153,6 +157,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_tempo: None,
             next_numerator: None,
             next_denominator: None,
+            next_reset_bar: None,
         },
         SessionClockConfig {
             origin_ms: 0.0,
@@ -164,6 +169,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_tempo: None,
             next_numerator: None,
             next_denominator: None,
+            next_reset_bar: None,
         },
         SessionClockConfig {
             origin_ms: 0.0,
@@ -175,6 +181,7 @@ fn invalid_and_extreme_configs_disable_clock() {
             next_tempo: None,
             next_numerator: None,
             next_denominator: None,
+            next_reset_bar: None,
         },
     ] {
         clock.install(Some(bad));
@@ -239,6 +246,7 @@ fn deferred_tempo_change_holds_old_tempo_until_next_origin_bar() {
         next_tempo: Some(240.0),
         next_numerator: Some(4),
         next_denominator: Some(4),
+        next_reset_bar: None,
     };
     assert!((cfg.bar_at_ms(3_000.0) - 1.5).abs() < 1e-9);
     assert!((cfg.bar_at_ms(4_000.0) - 2.0).abs() < 1e-9);
@@ -279,6 +287,7 @@ fn deferred_time_signature_change_switches_at_boundary() {
         next_tempo: Some(120.0),
         next_numerator: Some(3),
         next_denominator: Some(4),
+        next_reset_bar: None,
     }));
 
     clock.capture_buffer_state_at(1_000.0, 48_000.0, 256, false);
@@ -310,8 +319,90 @@ fn invalid_deferred_change_is_ignored_without_disabling_clock() {
         next_tempo: Some(180.0),
         next_numerator: Some(4),
         next_denominator: Some(4),
+        next_reset_bar: None,
     }));
     clock.capture_buffer_state_at(2_000.0, 48_000.0, 256, true);
     assert!((clock.bar_at_frame(0).unwrap() - 5.0).abs() < 1e-9);
     assert!((clock.external_clock_at_frame(0).unwrap().bpm - 120.0).abs() < 1e-9);
+}
+
+#[test]
+fn quantized_buffer_switch_resets_transport_bar_at_boundary() {
+    let mut clock = SessionClockState::new();
+    let meter = TransportMeter::default();
+    // Playing patch A at 120 BPM 4/4 until bar 4.0 (t = 8000 ms), then switch to
+    // patch B at 90 BPM 3/4 restarting transport at bar 0.
+    clock.install(Some(SessionClockConfig {
+        origin_ms: 0.0,
+        origin_bar: 0.0,
+        tempo: 120.0,
+        numerator: 4,
+        denominator: 4,
+        next_origin_bar: Some(4.0),
+        next_tempo: Some(90.0),
+        next_numerator: Some(3),
+        next_denominator: Some(4),
+        next_reset_bar: Some(true),
+    }));
+
+    // Before boundary (t = 7000 ms -> bar 3.5): still patch A at bar 3.5, 120 BPM.
+    clock.capture_buffer_state_at(7_000.0, 48_000.0, 256, true);
+    let before = clock.external_clock_at_frame(0).unwrap();
+    assert_eq!(before.bar_index, Some(3));
+    assert!((before.bar_phase - 0.5).abs() < 1e-9);
+    assert!((before.bpm - 120.0).abs() < 1e-9);
+    // Monotonic timeline still counts down accurately to at_bar = 4.0.
+    assert_eq!(clock.slots_until_bar(4.0, 0), Some(48_000));
+
+    // At boundary (t = 8000 ms -> timeline bar 4.0): resets external bar to 0.0, 90 BPM 3/4.
+    clock.capture_buffer_state_at(8_000.0, 48_000.0, 256, true);
+    assert_eq!(clock.slots_until_bar(4.0, 0), Some(0));
+    let at_swap = clock.external_clock_at_frame(0).unwrap();
+    assert_eq!(at_swap.bar_index, Some(0));
+    assert!(at_swap.bar_phase < 1e-9);
+    assert!((at_swap.bpm - 90.0).abs() < 1e-9);
+    assert_eq!(at_swap.time_signature, Some((3, 4)));
+    clock.write_meter(&meter);
+    assert!(meter.snapshot().session_bar < 1e-9);
+
+    // 1 bar of 90 BPM 3/4 = 2000 ms later (t = 10000 ms): bar_index 1, phase 0.0.
+    clock.capture_buffer_state_at(10_000.0, 48_000.0, 256, true);
+    let after = clock.external_clock_at_frame(0).unwrap();
+    assert_eq!(after.bar_index, Some(1));
+    assert!(after.bar_phase < 1e-9);
+
+    // Installing settled post-switch config (origin_bar = 0 at t = 8000 ms) preserves PLL seamlessly.
+    clock.install(Some(SessionClockConfig {
+        origin_ms: 8_000.0,
+        origin_bar: 0.0,
+        tempo: 90.0,
+        numerator: 3,
+        denominator: 4,
+        next_origin_bar: None,
+        next_tempo: None,
+        next_numerator: None,
+        next_denominator: None,
+        next_reset_bar: None,
+    }));
+    clock.capture_buffer_state_at(10_010.0, 48_000.0, 256, true);
+    let settled = clock.external_clock_at_frame(0).unwrap();
+    assert_eq!(settled.bar_index, Some(1));
+    assert!(settled.bar_phase < 0.02);
+}
+
+#[test]
+fn immediate_buffer_switch_reanchor_clears_prior_pll_history() {
+    let mut clock = SessionClockState::new();
+    // Playing patch A briefly (bar 0.05).
+    clock.install(Some(cfg_120_4_4(1_000.0, 0.0)));
+    clock.capture_buffer_state_at(1_100.0, 48_000.0, 256, true);
+    assert!(clock.bar_at_frame(0).unwrap() >= 0.049);
+
+    // Immediate switch to patch B starting at bar 0 at t = 1320 ms (+220 ms lead).
+    clock.install(Some(cfg_120_4_4(1_320.0, 0.0)));
+    clock.capture_buffer_state_at(1_100.0, 48_000.0, 256, true);
+    assert!(
+        clock.bar_at_frame(0).unwrap() < 0.0,
+        "immediate switch must snap to pre-origin lead-in instead of PLL-slewing from old patch"
+    );
 }

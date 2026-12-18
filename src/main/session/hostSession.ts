@@ -7,6 +7,10 @@ import {
 import type { QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
+import {
+    controlLockIdForApplyEvent,
+    controlLockIdForCommitIntent,
+} from '../../shared/controlLockIds';
 import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
 import type {
     AssetManifestEntry,
@@ -26,6 +30,7 @@ import { sanitizeCursor } from './clockSync';
 import { HostAssetBarrier } from './hostAssetBarrier';
 import { HostAssetStore } from './hostAssetStore';
 import { HostClaimStore } from './hostClaims';
+import { HostControlLockStore } from './hostControlLocks';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFacetTracker } from './hostFacetTracker';
 import { HostFileStore } from './hostFileStore';
@@ -78,7 +83,9 @@ export class HostSession implements HostRpcTarget {
     readonly peerRegistry: HostPeerRegistry;
     private readonly playback: HostPlaybackController;
     private readonly claims = new HostClaimStore();
-    private readonly facetTracker = new HostFacetTracker();
+    private readonly controlLocks = new HostControlLockStore();
+    private controlLockPruneTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly facetTracker: HostFacetTracker;
     private readonly controlQueue: HostControlCommitQueue;
 
     private disposed = false;
@@ -91,6 +98,9 @@ export class HostSession implements HostRpcTarget {
         options: HostSessionOptions,
     ) {
         this.workspaceRoot = workspaceRoot;
+        this.facetTracker = new HostFacetTracker(() =>
+            this.bridge.getSchemas?.(),
+        );
         this.roomCode = options.roomCode
             ? normalizeRoomCode(options.roomCode)
             : generateRoomCode();
@@ -179,6 +189,9 @@ export class HostSession implements HostRpcTarget {
                 if (this.claims.deletePath(normalized)) {
                     this.broadcastClaims();
                 }
+                if (this.controlLocks.deletePath(normalized)) {
+                    this.broadcastControlLocks();
+                }
                 if (this.openEditors.length !== prevEditorsLen) {
                     this.broadcastOpenEditors();
                 }
@@ -215,6 +228,9 @@ export class HostSession implements HostRpcTarget {
                 }
                 if (this.claims.remapPath(oldNorm, newNorm)) {
                     this.broadcastClaims();
+                }
+                if (this.controlLocks.remapPath(oldNorm, newNorm)) {
+                    this.broadcastControlLocks();
                 }
                 if (editorsChanged) {
                     this.broadcastOpenEditors();
@@ -256,6 +272,7 @@ export class HostSession implements HostRpcTarget {
                     activeEditor: this.hostActiveEditor,
                     claims: this.claims.getSnapshot(),
                     clock: this.playback.getClock(),
+                    controlLocks: this.controlLocks.getSnapshot(),
                     fileTree: this.fileTree,
                     lastPlayback: this.playback.getLastPlayback(),
                     openEditors: [...this.openEditors],
@@ -275,6 +292,9 @@ export class HostSession implements HostRpcTarget {
                     this.facetTracker.onPeerDisconnected(peerId);
                     if (this.claims.releaseAllForPeer(peerId)) {
                         this.broadcastClaims();
+                    }
+                    if (this.controlLocks.releaseAllForPeer(peerId)) {
+                        this.broadcastControlLocks();
                     }
                 },
             },
@@ -312,6 +332,7 @@ export class HostSession implements HostRpcTarget {
             assetSync: this.assetBarrier.getState(),
             claims: this.claims.getSnapshot(),
             clockOffsetMs: 0,
+            controlLocks: this.controlLocks.getSnapshot(),
             fileTree: this.fileTree,
             hostActiveEditor: this.hostActiveEditor,
             hostName: this.peerRegistry.selfName,
@@ -406,6 +427,11 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
+        if (this.controlLockPruneTimer) {
+            clearInterval(this.controlLockPruneTimer);
+            this.controlLockPruneTimer = null;
+        }
+        this.controlLocks.clear();
         this.facetTracker.clearAll();
         this.activeHostPrepareAc?.abort();
         this.activeHostPrepareAc = null;
@@ -500,10 +526,31 @@ export class HostSession implements HostRpcTarget {
         if (!sanitized) {
             return;
         }
-        this.peerRegistry.broadcastControl({
-            event: sanitized,
-            type: 'controlApply',
-        });
+        this.onControlApply(sanitized, this.peerRegistry.selfId);
+    }
+
+    setControlLock(
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+        senderId = this.peerRegistry.selfId,
+    ): void {
+        if (!this.isConnected() || !controlId || controlId.length > 512) {
+            return;
+        }
+        let normalized: string;
+        try {
+            normalized = normalizeRelativePath(bufferPath);
+        } catch {
+            return;
+        }
+        const changed = locked
+            ? this.controlLocks.acquire(normalized, controlId, senderId).changed
+            : this.controlLocks.release(normalized, controlId, senderId);
+        if (changed) {
+            this.broadcastControlLocks();
+        }
+        this.syncControlLockPruneTimer();
     }
 
     saveFile(relativePath: string): Promise<{ savedContent: string }> {
@@ -586,6 +633,9 @@ export class HostSession implements HostRpcTarget {
             if (this.claims.deletePath(normalized)) {
                 this.broadcastClaims();
             }
+            if (this.controlLocks.deletePath(normalized)) {
+                this.broadcastControlLocks();
+            }
         }
         this.broadcastOpenEditors();
     }
@@ -621,6 +671,22 @@ export class HostSession implements HostRpcTarget {
         intent: SemanticControlIntent,
         senderId = this.peerRegistry.selfId,
     ): Promise<ControlCommitResult> {
+        const lockId = controlLockIdForCommitIntent(intent);
+        if (lockId) {
+            try {
+                const norm = normalizeRelativePath(intent.bufferPath);
+                if (
+                    this.controlLocks.isBlockedForPeer(norm, lockId, senderId)
+                ) {
+                    return Promise.resolve({
+                        applied: false,
+                        reason: 'locked',
+                    });
+                }
+            } catch {
+                // Let queue normalize/reject invalid path.
+            }
+        }
         return this.controlQueue.enqueue(intent, senderId);
     }
 
@@ -678,6 +744,33 @@ export class HostSession implements HostRpcTarget {
         const claims = this.claims.getSnapshot();
         this.peerRegistry.broadcastControl({ claims, type: 'claims' });
         this.emitState();
+    }
+
+    private broadcastControlLocks(): void {
+        const controlLocks = this.controlLocks.getSnapshot();
+        this.peerRegistry.broadcastControl({
+            controlLocks,
+            type: 'controlLocks',
+        });
+        this.emitState();
+        this.syncControlLockPruneTimer();
+    }
+
+    private syncControlLockPruneTimer(): void {
+        const hasLocks =
+            Object.keys(this.controlLocks.getSnapshot()).length > 0;
+        if (hasLocks && !this.controlLockPruneTimer && !this.disposed) {
+            this.controlLockPruneTimer = setInterval(() => {
+                if (this.controlLocks.pruneExpired()) {
+                    this.broadcastControlLocks();
+                } else {
+                    this.syncControlLockPruneTimer();
+                }
+            }, 3000);
+        } else if (!hasLocks && this.controlLockPruneTimer) {
+            clearInterval(this.controlLockPruneTimer);
+            this.controlLockPruneTimer = null;
+        }
     }
 
     private matchManifestEntries(
@@ -1044,8 +1137,44 @@ export class HostSession implements HostRpcTarget {
         return this.assetStore.waitReady();
     }
 
-    onControlApply(event: SessionControlApplyEvent): void {
-        this.bridge.onControlApply?.(event);
+    onControlApply(event: SessionControlApplyEvent, senderId: string): void {
+        const lockId = controlLockIdForApplyEvent(event);
+        if (lockId) {
+            if (
+                this.controlLocks.isBlockedForPeer(
+                    event.bufferPath,
+                    lockId,
+                    senderId,
+                )
+            ) {
+                return;
+            }
+            const isLive =
+                (event.kind === 'slider' || event.kind === 'mixer') &&
+                event.live === true;
+            if (isLive) {
+                this.controlLocks.refresh(event.bufferPath, lockId, senderId);
+            }
+        }
+        const isHostSender = senderId === this.peerRegistry.selfId;
+        if (!isHostSender) {
+            this.bridge.onControlApply?.(event);
+        }
+        const isLive =
+            (event.kind === 'slider' || event.kind === 'mixer') &&
+            event.live === true;
+        const excludePeerId = isHostSender ? undefined : senderId;
+        if (isLive) {
+            this.peerRegistry.broadcastControlBestEffort(
+                { event, type: 'controlApply' },
+                excludePeerId,
+            );
+        } else {
+            this.peerRegistry.broadcastControl(
+                { event, type: 'controlApply' },
+                excludePeerId,
+            );
+        }
     }
 
     onCursor(peerId: string, cursor: RemoteCursorState | null): void {

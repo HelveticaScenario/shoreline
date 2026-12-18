@@ -8,6 +8,7 @@ import {
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { ModelAnchors } from '../app/modelAnchors';
+import { mixerControlLockId } from '../../shared/controlLockIds';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
     activeSessionBufferPath,
@@ -17,8 +18,12 @@ import {
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
     sendSessionLiveControl,
+    setSessionControlLock,
 } from '../session/sessionBridge';
 import type { MixerStore } from './mixerStore';
+
+/** Minimum interval between live best-effort mixer updates streamed to peers (~30 Hz). */
+const LIVE_MIXER_THROTTLE_MS = 33;
 
 /** Builds a track's source edit from the document, the offset of the
  *  track's label, and the track's name. Null when the source has no editable
@@ -71,6 +76,18 @@ export class MixerSourceEdits {
     private visibleBufferId: string | undefined = undefined;
     /** The controls being dragged, keyed `<meterKey>:<control>`. */
     private readonly drags = new Map<string, ControlDrag>();
+    /** Active session locks and live throttle timers per dragged mixer control. */
+    private readonly sessionDrags = new Map<
+        string,
+        {
+            bufferPath: string;
+            controlId: string;
+            lastSentAt: number;
+            pendingAction: MixerControlAction | null;
+            timer: ReturnType<typeof setTimeout> | null;
+            trackKey: string;
+        }
+    >();
 
     private codeStyle: CodeStyle | null = null;
 
@@ -176,6 +193,47 @@ export class MixerSourceEdits {
         return written;
     }
 
+    /** Active session buffer path for the running mixer, or null when solo. */
+    getSessionBufferPath(): string | null {
+        return this.sessionBufferPath();
+    }
+
+    /** Acquire or release the multiplayer lock on a mixer control (e.g. on pointer down/up). */
+    setControlLock(key: string, control: string, locked: boolean): void {
+        const bufferPath = this.sessionBufferPath();
+        const id = dragKey(key, control);
+        const existing = this.sessionDrags.get(id);
+        if (locked) {
+            if (!bufferPath) {
+                return;
+            }
+            const controlId = mixerControlLockId(key, control);
+            if (!existing) {
+                this.sessionDrags.set(id, {
+                    bufferPath,
+                    controlId,
+                    lastSentAt: 0,
+                    pendingAction: null,
+                    timer: null,
+                    trackKey: key,
+                });
+                setSessionControlLock(bufferPath, controlId, true);
+            }
+        } else if (existing) {
+            if (existing.timer !== null) {
+                clearTimeout(existing.timer);
+                existing.timer = null;
+            }
+            existing.pendingAction = null;
+            this.sessionDrags.delete(id);
+            setSessionControlLock(
+                existing.bufferPath,
+                existing.controlId,
+                false,
+            );
+        }
+    }
+
     /** A step of a drag on track `key`'s `control`, written on the next
      *  frame. */
     drag(
@@ -184,9 +242,57 @@ export class MixerSourceEdits {
         edit: ControlEdit,
         liveAudioChanged = true,
     ): void {
-        if (this.sessionBufferPath()) {
+        const bufferPath = this.sessionBufferPath();
+        if (bufferPath) {
             if (liveAudioChanged) {
                 markLocalControlsDiverged();
+            }
+            if (liveAudioChanged && edit.semanticAction) {
+                this.setControlLock(key, control, true);
+                const state = this.sessionDrags.get(dragKey(key, control));
+                if (state) {
+                    const action = edit.semanticAction;
+                    const now = Date.now();
+                    const elapsed = now - state.lastSentAt;
+                    if (
+                        elapsed >= LIVE_MIXER_THROTTLE_MS &&
+                        state.timer === null
+                    ) {
+                        state.lastSentAt = now;
+                        state.pendingAction = null;
+                        sendSessionLiveControl({
+                            action,
+                            bufferPath: state.bufferPath,
+                            kind: 'mixer',
+                            live: true,
+                            trackKey: state.trackKey,
+                        });
+                    } else {
+                        state.pendingAction = action;
+                        if (state.timer === null) {
+                            const wait = Math.max(
+                                1,
+                                LIVE_MIXER_THROTTLE_MS - elapsed,
+                            );
+                            state.timer = setTimeout(() => {
+                                state.timer = null;
+                                const pending = state.pendingAction;
+                                state.pendingAction = null;
+                                if (!pending || !isInMultiplayerSession()) {
+                                    return;
+                                }
+                                state.lastSentAt = Date.now();
+                                sendSessionLiveControl({
+                                    action: pending,
+                                    bufferPath: state.bufferPath,
+                                    kind: 'mixer',
+                                    live: true,
+                                    trackKey: state.trackKey,
+                                });
+                            }, wait);
+                        }
+                    }
+                }
             }
             return;
         }
@@ -206,6 +312,13 @@ export class MixerSourceEdits {
             for (const drag of this.drags.values()) {
                 cancelFrame(drag, 'frame');
                 drag.pending = null;
+            }
+            for (const [id, state] of [...this.sessionDrags]) {
+                if (state.timer !== null) {
+                    clearTimeout(state.timer);
+                }
+                this.sessionDrags.delete(id);
+                setSessionControlLock(state.bufferPath, state.controlId, false);
             }
             return;
         }
@@ -251,11 +364,13 @@ export class MixerSourceEdits {
                         action: edit.semanticAction,
                         bufferPath,
                         kind: 'mixer',
+                        live: false,
                         trackKey: key,
                     });
                     clearLocalControlsDiverged();
                 }
             }
+            this.setControlLock(key, control, false);
             return;
         }
         const drag = this.dragOf(key, control);

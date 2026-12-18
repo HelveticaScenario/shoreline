@@ -3420,6 +3420,7 @@ const sessionManager = new SessionManager({
             resolvePrettierOptions(configStore.load().prettier),
         ),
     getHostWorkspaceRoot: () => currentWorkspaceRoot,
+    getSchemas: () => schemas,
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {
         try {
@@ -3649,6 +3650,12 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
+registerIPCHandler(
+    'SESSION_SET_CONTROL_LOCK',
+    (bufferPath, controlId, locked) => {
+        sessionManager.setControlLock(bufferPath, controlId, locked);
+    },
+);
 registerIPCHandler(
     'SESSION_PLAYBACK_RUN',
     (bufferPath, trigger, tempoMeta, scope) =>

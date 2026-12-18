@@ -4,6 +4,7 @@ import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     PendingJoinRequest,
     SessionClockState,
+    SessionControlLocks,
     SessionPeer,
     SessionPlaybackCommand,
     SessionSlotClaims,
@@ -46,6 +47,7 @@ export interface HostPeerCallbacks {
         activeEditor: string | null;
         claims: SessionSlotClaims;
         clock: SessionClockState;
+        controlLocks: SessionControlLocks;
         fileTree: FileTreeEntry[];
         lastPlayback: SessionPlaybackCommand | null;
         openEditors: string[];
@@ -208,6 +210,7 @@ export class HostPeerRegistry {
             assignedPeerId: peer.id,
             claims: welcome.claims,
             clock: welcome.clock,
+            controlLocks: welcome.controlLocks,
             fileTree: welcome.fileTree,
             hostId: this.selfId,
             hostName: this.selfName,

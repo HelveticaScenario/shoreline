@@ -149,6 +149,7 @@ export const SessionControlApplySchema: z.ZodType<SessionControlApplyEvent> =
             group: GroupPathSchema,
             kind: z.literal('slider'),
             label: z.string().min(1).max(128),
+            live: z.boolean().optional(),
             value: z.number().finite(),
         }),
         z.object({
@@ -163,6 +164,7 @@ export const SessionControlApplySchema: z.ZodType<SessionControlApplyEvent> =
             action: MixerActionSchema,
             bufferPath: z.string().min(1).max(1024),
             kind: z.literal('mixer'),
+            live: z.boolean().optional(),
             trackKey: z.string().min(1).max(128),
         }),
         z
@@ -317,6 +319,7 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
             group: GroupPathSchema,
             kind: z.literal('slider'),
             label: z.string().min(1).max(128),
+            live: z.boolean().optional(),
             value: z.number().finite(),
         }),
         z.object({

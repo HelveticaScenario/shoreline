@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import { useModuleSchemas } from '../../app/moduleSchemasStore';
 import { getSlotRunState, subscribeSlotRunState } from '../../app/slotRunState';
 import {
     getSessionBridgeState,
@@ -45,8 +46,10 @@ export function useSlotDiffHighlights({
         subscribeSessionBridge,
         getSessionBridgeState,
     );
+    const schemas = useModuleSchemas();
     const runStateRef = useRef(runState);
     const sessionRef = useRef(sessionSnapshot);
+    const schemasRef = useRef(schemas);
     const applyLiveRef = useRef<(() => void) | null>(null);
 
     // 1. Transient flash on newly applied slots after each run.
@@ -103,8 +106,9 @@ export function useSlotDiffHighlights({
     useEffect(() => {
         runStateRef.current = runState;
         sessionRef.current = sessionSnapshot;
+        schemasRef.current = schemas;
         applyLiveRef.current?.();
-    }, [runState, sessionSnapshot]);
+    }, [runState, sessionSnapshot, schemas]);
 
     // 2. Continuous live visualization of dirty facets (self vs others),
     // broken slots, and transitively broken slots while typing.
@@ -146,6 +150,7 @@ export function useSlotDiffHighlights({
                     runtimeStatuses: isRunningBuffer
                         ? state.runtimeStatuses
                         : new Map(),
+                    schemas: schemasRef.current,
                     selfId: connected ? sess.selfId : null,
                 },
             );

@@ -6,6 +6,8 @@ import type {
     PlaybackRunScope,
     SessionAssetSyncState,
     SessionClockState,
+    SessionControlLock,
+    SessionControlLocks,
     SessionPeer,
     SessionPeerAssetProgress,
     SessionPlaybackCommand,
@@ -62,6 +64,7 @@ const SessionClockStateSchema: z.ZodType<SessionClockState> = z.object({
     nextDenominator: z.number().int().min(1).max(64).optional(),
     nextNumerator: z.number().int().min(1).max(64).optional(),
     nextOriginBar: z.number().finite().optional(),
+    nextResetBar: z.boolean().optional(),
     nextTempo: z.number().finite().min(1).max(999).optional(),
     numerator: z.number().int().min(1).max(64),
     originBar: z.number().finite(),
@@ -92,6 +95,18 @@ const SlotClaimRecordSchema: z.ZodType<SlotClaimRecord> = z.object({
 export const SessionSlotClaimsSchema: z.ZodType<SessionSlotClaims> = z.record(
     z.string(),
     z.record(z.string(), SlotClaimRecordSchema),
+);
+
+const SessionControlLockSchema: z.ZodType<SessionControlLock> = z.object({
+    bufferPath: z.string().min(1).max(1024),
+    controlId: z.string().min(1).max(512),
+    peerId: z.string().min(1).max(128),
+    since: z.number().finite(),
+});
+
+const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
+    z.string(),
+    z.record(z.string(), SessionControlLockSchema),
 );
 
 const PlaybackRunScopeSchema: z.ZodType<PlaybackRunScope> =
@@ -139,6 +154,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         assignedPeerId: z.string().min(1).max(128),
         claims: SessionSlotClaimsSchema.optional(),
         clock: SessionClockStateSchema,
+        controlLocks: SessionControlLocksSchema.optional(),
         fileTree: z.array(FileTreeEntrySchema),
         hostId: z.string().min(1).max(128),
         hostName: z.string().min(1).max(64),
@@ -164,6 +180,16 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         claims: SessionSlotClaimsSchema,
         type: z.literal('claims'),
+    }),
+    z.object({
+        controlLocks: SessionControlLocksSchema,
+        type: z.literal('controlLocks'),
+    }),
+    z.object({
+        action: z.enum(['acquire', 'release']),
+        bufferPath: z.string().min(1).max(1024),
+        controlId: z.string().min(1).max(512),
+        type: z.literal('controlLock'),
     }),
     z.object({
         fileTree: z.array(FileTreeEntrySchema),

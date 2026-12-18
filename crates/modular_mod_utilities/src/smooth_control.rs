@@ -28,6 +28,10 @@ struct SmoothControlParams {
     #[serde(default)]
     #[deserr(default)]
     max: Option<f32>,
+    #[input("seconds the output takes to reach a new value", default = 0.03, range = (0.0, 1.0))]
+    #[serde(default)]
+    #[deserr(default)]
+    ramp_seconds: Option<f32>,
 }
 
 fn validate_smooth_control_params(
@@ -51,7 +55,7 @@ struct SmoothControlState {
     target: f32,
     step: f32,
     remaining: u32,
-    ramp_samples: u32,
+    sample_rate: f32,
     initialized: bool,
 }
 
@@ -83,7 +87,7 @@ pub struct SmoothControl {
 
 impl SmoothControl {
     fn init(&mut self, sample_rate: f32) {
-        self.state.ramp_samples = ((RAMP_SECONDS * sample_rate) as u32).max(1);
+        self.state.sample_rate = sample_rate;
     }
 
     fn update(&mut self, _sample_rate: f32) {
@@ -111,6 +115,12 @@ impl SmoothControl {
 impl modular_runtime::types::PatchUpdateHandler for SmoothControl {
     fn on_patch_update(&mut self) {
         let value = sanitize(self.params.value as f32);
+        let ramp_sec = self
+            .params
+            .ramp_seconds
+            .filter(|s| s.is_finite())
+            .unwrap_or(RAMP_SECONDS)
+            .clamp(0.0, 1.0);
         let state = &mut self.state;
         if !state.initialized {
             state.current = value;
@@ -118,8 +128,15 @@ impl modular_runtime::types::PatchUpdateHandler for SmoothControl {
             state.initialized = true;
         } else if value != state.target {
             state.target = value;
-            state.step = (value - state.current) / state.ramp_samples as f32;
-            state.remaining = state.ramp_samples;
+            let ramp_samples = (ramp_sec * state.sample_rate) as u32;
+            if ramp_samples <= 1 {
+                state.current = value;
+                state.step = 0.0;
+                state.remaining = 0;
+            } else {
+                state.step = (value - state.current) / ramp_samples as f32;
+                state.remaining = ramp_samples;
+            }
         }
     }
 }
@@ -133,7 +150,7 @@ mod tests {
 
     const SR: f32 = 48_000.0;
 
-    fn make(value: f64) -> SmoothControl {
+    fn make_with_ramp(value: f64, ramp_seconds: Option<f32>) -> SmoothControl {
         let mut outputs = SmoothControlOutputs::default();
         outputs.set_all_lanes(1);
         let mut s = SmoothControl {
@@ -141,6 +158,7 @@ mod tests {
                 value,
                 min: None,
                 max: None,
+                ramp_seconds,
             },
             outputs,
             state: SmoothControlState::default(),
@@ -154,10 +172,22 @@ mod tests {
         s
     }
 
+    fn make(value: f64) -> SmoothControl {
+        make_with_ramp(value, None)
+    }
+
     /// Mirrors a single-module update: a new control at `value` takes the old
     /// one's state, then runs its patch-update hook.
     fn replace(old: &mut SmoothControl, value: f64) -> SmoothControl {
-        let mut new = make(value);
+        replace_with_ramp(old, value, None)
+    }
+
+    fn replace_with_ramp(
+        old: &mut SmoothControl,
+        value: f64,
+        ramp_seconds: Option<f32>,
+    ) -> SmoothControl {
+        let mut new = make_with_ramp(value, ramp_seconds);
         new.state = std::mem::take(&mut old.state);
         new.on_patch_update();
         new
@@ -235,5 +265,49 @@ mod tests {
             }
         }
         assert!(largest < 0.5 / (RAMP_SECONDS * SR) * 2.0);
+    }
+
+    #[test]
+    fn longer_ramp_seconds_eliminates_flat_plateaus_across_network_intervals() {
+        // Simulate ~45 ms network-jittered remote slider updates with an 80 ms ramp:
+        // the ramp never runs dry between updates, so every sample keeps advancing
+        // strictly monotonically with zero stair-stepping plateaus.
+        let ramp = 0.08_f32;
+        let mut s = make_with_ramp(0.0, Some(ramp));
+        s.update(SR);
+        let event_interval = (0.045 * SR) as usize;
+        let mut prev = s.outputs.sample.get(0);
+        let mut flat_samples = 0usize;
+        for step in 1..=10 {
+            s = replace_with_ramp(&mut s, step as f64 * 0.5, Some(ramp));
+            for _ in 0..event_interval {
+                s.update(SR);
+                let out = s.outputs.sample.get(0);
+                if (out - prev).abs() < 1e-9 {
+                    flat_samples += 1;
+                }
+                assert!(out >= prev - 1e-6, "output stepped backwards");
+                prev = out;
+            }
+        }
+        assert_eq!(
+            flat_samples, 0,
+            "expected continuous ramp with zero flat plateaus"
+        );
+        // After updates stop, finishes landing exactly on the final target within `ramp`.
+        let finish_samples = (ramp * SR) as usize + 2;
+        for _ in 0..finish_samples {
+            s.update(SR);
+        }
+        assert_eq!(s.outputs.sample.get(0), 5.0);
+    }
+
+    #[test]
+    fn zero_ramp_seconds_snaps_immediately() {
+        let mut s = make_with_ramp(0.0, Some(0.0));
+        s.update(SR);
+        let mut s = replace_with_ramp(&mut s, 3.5, Some(0.0));
+        s.update(SR);
+        assert_eq!(s.outputs.sample.get(0), 3.5);
     }
 }

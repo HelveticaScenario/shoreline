@@ -369,6 +369,11 @@ export interface ElectronAPI {
             intent: SemanticControlIntent,
         ) => Promise<ControlCommitResult>;
         sendLiveControl: (event: SessionControlApplyEvent) => Promise<void>;
+        setControlLock: (
+            bufferPath: string,
+            controlId: string,
+            locked: boolean,
+        ) => Promise<void>;
         playbackRun: (
             bufferPath: string,
             trigger: QueuedTrigger,
@@ -719,6 +724,13 @@ const electronAPI: ElectronAPI = {
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         sendLiveControl: (event) =>
             invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
+        setControlLock: (bufferPath, controlId, locked) =>
+            invokeIPC(
+                'SESSION_SET_CONTROL_LOCK',
+                bufferPath,
+                controlId,
+                locked,
+            ),
         playbackRun: (bufferPath, trigger, tempoMeta, scope) =>
             invokeIPC(
                 'SESSION_PLAYBACK_RUN',

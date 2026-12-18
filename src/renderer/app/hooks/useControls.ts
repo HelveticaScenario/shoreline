@@ -9,6 +9,7 @@ import {
     type PatchDialect,
     type ResolvedControls,
 } from '@shoreline/lang';
+import { sliderControlLockId } from '../../../shared/controlLockIds';
 import { setValue } from '../../../shared/paramOps';
 import electronAPI from '../../electronAPI';
 import type { ChangePhase } from '../../inlinePanel/gestures';
@@ -22,6 +23,8 @@ import {
     clearLocalControlsDiverged,
     commitSessionControl,
     fromSessionBufferPath,
+    getRemoteControlLock,
+    getSessionBridgeState,
     isInMultiplayerSession,
     markLocalControlsDiverged,
     modelUriToSessionBufferPath,
@@ -31,7 +34,9 @@ import {
     setActiveSliderFlushHandler,
     setControlDragActive,
     setSessionApplyingRemote,
+    setSessionControlLock,
     subscribeRemoteBufferUpdate,
+    subscribeSessionBridge,
     syncLocalPreviewToYjs,
 } from '../../session/sessionBridge';
 
@@ -41,6 +46,8 @@ const NO_CONTROLS: ResolvedControls = { buttons: [], groups: [], sliders: [] };
 
 /** How long the code rests before its controls are read again. */
 const READ_DELAY_MS = 50;
+/** Minimum interval between live best-effort slider updates streamed to peers (~30 Hz). */
+const LIVE_SLIDER_THROTTLE_MS = 33;
 
 interface ControlState {
     /** The buffer, dialect, and code `controls` stand in. */
@@ -192,11 +199,28 @@ export function useControlActions({
     const sessionSliderDrag = useRef<{
         bufferPath: string;
         callStart: number;
+        controlId: string;
         group: string[];
         label: string;
         live: boolean;
         value: number;
     } | null>(null);
+    /** Active control lock currently held by this user in a session. */
+    const activeSliderLock = useRef<{
+        bufferPath: string;
+        controlId: string;
+    } | null>(null);
+    /** Leading+trailing throttle state for live mid-drag slider streaming. */
+    const liveSliderThrottle = useRef<{
+        lastSentAt: number;
+        pending: {
+            bufferPath: string;
+            group: string[];
+            label: string;
+            value: number;
+        } | null;
+        timer: ReturnType<typeof setTimeout> | null;
+    }>({ lastSentAt: 0, pending: null, timer: null });
     /** Captures an active momentary `$btn` press so tab switches release it cleanly. */
     const sessionGateHold = useRef<{
         bufferPath: string | null;
@@ -205,9 +229,106 @@ export function useControlActions({
         moduleId: string;
     } | null>(null);
 
-    const flushSessionSliderDrag = () => {
+    const clearLiveSliderThrottle = () => {
+        const throttle = liveSliderThrottle.current;
+        if (throttle.timer !== null) {
+            clearTimeout(throttle.timer);
+            throttle.timer = null;
+        }
+        throttle.pending = null;
+    };
+
+    const queueLiveSliderSend = (
+        bufferPath: string,
+        group: string[],
+        label: string,
+        value: number,
+    ) => {
+        const throttle = liveSliderThrottle.current;
+        const now = Date.now();
+        const elapsed = now - throttle.lastSentAt;
+        if (elapsed >= LIVE_SLIDER_THROTTLE_MS && throttle.timer === null) {
+            throttle.lastSentAt = now;
+            throttle.pending = null;
+            sendSessionLiveControl({
+                bufferPath,
+                group,
+                kind: 'slider',
+                label,
+                live: true,
+                value,
+            });
+            return;
+        }
+        throttle.pending = { bufferPath, group, label, value };
+        if (throttle.timer === null) {
+            const wait = Math.max(1, LIVE_SLIDER_THROTTLE_MS - elapsed);
+            throttle.timer = setTimeout(() => {
+                throttle.timer = null;
+                const pending = throttle.pending;
+                throttle.pending = null;
+                if (!pending || !isInMultiplayerSession()) {
+                    return;
+                }
+                throttle.lastSentAt = Date.now();
+                sendSessionLiveControl({
+                    bufferPath: pending.bufferPath,
+                    group: pending.group,
+                    kind: 'slider',
+                    label: pending.label,
+                    live: true,
+                    value: pending.value,
+                });
+            }, wait);
+        }
+    };
+
+    const acquireSliderLock = (bufferPath: string, controlId: string) => {
+        const current = activeSliderLock.current;
+        if (
+            current &&
+            current.bufferPath === bufferPath &&
+            current.controlId === controlId
+        ) {
+            return;
+        }
+        if (current) {
+            setSessionControlLock(current.bufferPath, current.controlId, false);
+        }
+        activeSliderLock.current = { bufferPath, controlId };
+        setSessionControlLock(bufferPath, controlId, true);
+    };
+
+    const releaseSliderLock = (controlId?: string) => {
+        const current = activeSliderLock.current;
+        if (!current) {
+            return;
+        }
+        if (controlId !== undefined && current.controlId !== controlId) {
+            return;
+        }
+        activeSliderLock.current = null;
+        setSessionControlLock(current.bufferPath, current.controlId, false);
+    };
+
+    const cancelSessionSliderDrag = () => {
+        clearLiveSliderThrottle();
         const active = sessionSliderDrag.current;
         if (!active) {
+            return;
+        }
+        sessionSliderDrag.current = null;
+        setControlDragActive(false);
+        clearLocalControlsDiverged();
+        endDrag();
+        resyncSessionModel(active.bufferPath);
+    };
+
+    const flushSessionSliderDrag = () => {
+        clearLiveSliderThrottle();
+        const active = sessionSliderDrag.current;
+        if (!active) {
+            releaseSliderLock();
             return;
         }
         sessionSliderDrag.current = null;
@@ -232,10 +353,12 @@ export function useControlActions({
                 group: active.group,
                 kind: 'slider',
                 label: active.label,
+                live: false,
                 value: active.value,
             });
             clearLocalControlsDiverged();
         }
+        releaseSliderLock(active.controlId);
     };
 
     const releaseHeldGate = () => {
@@ -292,14 +415,51 @@ export function useControlActions({
         endDrag();
     });
 
+    const onSessionStateForLocks = useEffectEvent(() => {
+        const { snapshot } = getSessionBridgeState();
+        const active = sessionSliderDrag.current;
+        if (active) {
+            const remoteLock = getRemoteControlLock(
+                snapshot,
+                active.bufferPath,
+                active.controlId,
+            );
+            if (remoteLock) {
+                // Another peer won the lock race on the Host: cancel our local
+                // preview cleanly without committing or releasing their lock.
+                if (
+                    activeSliderLock.current?.controlId === active.controlId &&
+                    activeSliderLock.current.bufferPath === active.bufferPath
+                ) {
+                    activeSliderLock.current = null;
+                }
+                cancelSessionSliderDrag();
+            }
+        }
+        if (snapshot.status !== 'connected') {
+            clearLiveSliderThrottle();
+            activeSliderLock.current = null;
+        }
+    });
+
+    const cleanupOnUnmount = useEffectEvent(() => {
+        clearLiveSliderThrottle();
+        releaseSliderLock();
+    });
+
     useEffect(() => {
         setActiveSliderFlushHandler(() => flushDragRef());
         const unsubRemote = subscribeRemoteBufferUpdate((bufId) =>
             onRemoteUpdateDuringDrag(bufId),
         );
+        const unsubBridge = subscribeSessionBridge(() =>
+            onSessionStateForLocks(),
+        );
         return () => {
             setActiveSliderFlushHandler(null);
             unsubRemote();
+            unsubBridge();
+            cleanupOnUnmount();
         };
     }, []);
 
@@ -347,6 +507,37 @@ export function useControlActions({
             ? modelUriToSessionBufferPath(model()?.uri)
             : null;
 
+    const setSliderLock = (callStart: number, locked: boolean) => {
+        const bufferPath = sessionPath();
+        if (!bufferPath) {
+            if (!locked) {
+                releaseSliderLock();
+            }
+            return;
+        }
+        const slider = views.sliders.find((s) => s.callStart === callStart);
+        if (!slider) {
+            if (!locked) {
+                releaseSliderLock();
+            }
+            return;
+        }
+        const controlId = sliderControlLockId(slider.group, slider.label);
+        if (locked) {
+            const remoteLock = getRemoteControlLock(
+                getSessionBridgeState().snapshot,
+                bufferPath,
+                controlId,
+            );
+            if (remoteLock) {
+                return;
+            }
+            acquireSliderLock(bufferPath, controlId);
+        } else {
+            releaseSliderLock(controlId);
+        }
+    };
+
     const changeSlider = (
         callStart: number,
         newValue: number,
@@ -369,6 +560,20 @@ export function useControlActions({
         }
 
         if (slider) {
+            const controlId = sliderControlLockId(slider.group, slider.label);
+            if (
+                bufferPath &&
+                getRemoteControlLock(
+                    getSessionBridgeState().snapshot,
+                    bufferPath,
+                    controlId,
+                )
+            ) {
+                if (phase === 'commit') {
+                    cancelSessionSliderDrag();
+                }
+                return;
+            }
             onUse(slider.argsStart);
             const runWrite = () =>
                 applySliderChange(
@@ -391,18 +596,29 @@ export function useControlActions({
             }
             if (bufferPath) {
                 if (phase === 'move') {
+                    acquireSliderLock(bufferPath, controlId);
                     if (!sessionSliderDrag.current) {
                         setControlDragActive(true);
                     }
                     sessionSliderDrag.current = {
                         bufferPath,
                         callStart,
+                        controlId,
                         group: slider.group,
                         label: slider.label,
                         live: isLive,
                         value: written,
                     };
+                    if (isLive) {
+                        queueLiveSliderSend(
+                            bufferPath,
+                            slider.group,
+                            slider.label,
+                            written,
+                        );
+                    }
                 } else {
+                    clearLiveSliderThrottle();
                     if (sessionSliderDrag.current) {
                         sessionSliderDrag.current = null;
                         setControlDragActive(false);
@@ -427,18 +643,22 @@ export function useControlActions({
                             group: slider.group,
                             kind: 'slider',
                             label: slider.label,
+                            live: false,
                             value: written,
                         });
                         clearLocalControlsDiverged();
                     }
+                    releaseSliderLock(controlId);
                 }
             }
         }
         if (phase === 'commit') {
+            clearLiveSliderThrottle();
             if (sessionSliderDrag.current) {
                 sessionSliderDrag.current = null;
                 setControlDragActive(false);
             }
+            releaseSliderLock();
             endDrag();
         }
     };
@@ -542,5 +762,12 @@ export function useControlActions({
         editorInstance?.trigger('shoreline.controls', command, null);
     };
 
-    return { changeButton, changeSlider, jumpTo, runHistory, toggleGroup };
+    return {
+        changeButton,
+        changeSlider,
+        jumpTo,
+        runHistory,
+        setSliderLock,
+        toggleGroup,
+    };
 }

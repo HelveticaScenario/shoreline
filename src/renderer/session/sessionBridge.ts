@@ -417,10 +417,86 @@ export function commitSessionControl(
     }));
 }
 
+type LiveControlHandler = (event: SessionControlApplyEvent) => void;
+let liveControlHandlerOverride: LiveControlHandler | null = null;
+
+/** Test hook to intercept `sendSessionLiveControl` without a browser `window`. */
+export function setLiveControlHandler(
+    handler: LiveControlHandler | null,
+): void {
+    liveControlHandlerOverride = handler;
+}
+
 export function sendSessionLiveControl(event: SessionControlApplyEvent): void {
+    if (liveControlHandlerOverride) {
+        liveControlHandlerOverride(event);
+        return;
+    }
     const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
     if (!api?.session) {
         return;
     }
     void api.session.sendLiveControl(event).catch(() => {});
+}
+
+type ControlLockHandler = (
+    bufferPath: string,
+    controlId: string,
+    locked: boolean,
+) => void;
+let controlLockHandlerOverride: ControlLockHandler | null = null;
+
+/** Test hook to intercept `setSessionControlLock` without a browser `window`. */
+export function setControlLockHandler(
+    handler: ControlLockHandler | null,
+): void {
+    controlLockHandlerOverride = handler;
+}
+
+export function setSessionControlLock(
+    bufferPath: string,
+    controlId: string,
+    locked: boolean,
+): void {
+    if (controlLockHandlerOverride) {
+        controlLockHandlerOverride(bufferPath, controlId, locked);
+        return;
+    }
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    if (!api?.session) {
+        return;
+    }
+    void api.session
+        .setControlLock(bufferPath, controlId, locked)
+        .catch(() => {});
+}
+
+export interface RemoteControlLockInfo {
+    peerId: string;
+    name: string;
+    color: string;
+}
+
+/**
+ * Returns the remote peer currently holding a lock on `(bufferPath, controlId)`,
+ * or null if unlocked or held by the local user.
+ */
+export function getRemoteControlLock(
+    snapshot: SessionSnapshot,
+    bufferPath: string | null | undefined,
+    controlId: string,
+): RemoteControlLockInfo | null {
+    if (snapshot.status !== 'connected' || !bufferPath) {
+        return null;
+    }
+    const lock = snapshot.controlLocks?.[bufferPath]?.[controlId];
+    if (!lock || lock.peerId === snapshot.selfId) {
+        return null;
+    }
+    const peer = snapshot.peers.find((p) => p.id === lock.peerId);
+    return {
+        color: peer?.color ?? '#f29d5e',
+        name: peer?.name ?? 'Peer',
+        peerId: lock.peerId,
+    };
 }

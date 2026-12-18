@@ -560,6 +560,7 @@ export const IPC_CHANNELS = {
     SESSION_UPDATE_NAME: 'modular:session:update-name',
     SESSION_COMMIT_CONTROL: 'modular:session:commit-control',
     SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
+    SESSION_SET_CONTROL_LOCK: 'modular:session:set-control-lock',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
     SESSION_CANCEL_ASSET_SYNC: 'modular:session:cancel-asset-sync',
@@ -855,6 +856,11 @@ export interface IPCHandlers {
     ) => Promise<ControlCommitResult>;
     [IPC_CHANNELS.SESSION_SEND_LIVE_CONTROL]: (
         event: SessionControlApplyEvent,
+    ) => void;
+    [IPC_CHANNELS.SESSION_SET_CONTROL_LOCK]: (
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
     ) => void;
     [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
         bufferPath: string,

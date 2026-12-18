@@ -6,6 +6,7 @@ import type { KeybindingOverride } from '../../../shared/ipcTypes';
 import { mount } from '../../__tests__/mount';
 import { DEFAULT_KEYMAP } from '../../keybindings/defaultKeymap';
 import { installKeymap, mergeKeymap } from '../../keybindings/keymap';
+import { setSessionSnapshot } from '../../session/sessionBridge';
 
 import { ControlPanel } from '../ControlPanel';
 
@@ -102,4 +103,96 @@ test('other keys are left alone', () => {
     expect(press('z')).toBe(false);
     expect(press('c', { metaKey: true })).toBe(false);
     expect(onHistory).not.toHaveBeenCalled();
+});
+
+test('disables a slider and shows the controlling peer badge when locked by another peer', () => {
+    act(() => {
+        setSessionSnapshot({
+            clockOffsetMs: 0,
+            controlLocks: {
+                'main.sl': {
+                    'slider:Cutoff': {
+                        bufferPath: 'main.sl',
+                        controlId: 'slider:Cutoff',
+                        peerId: 'peer-2',
+                        since: Date.now(),
+                    },
+                },
+            },
+            fileTree: [],
+            hostName: 'Host',
+            peers: [
+                { color: '#5ec2f2', id: 'peer-1', name: 'Host', role: 'host' },
+                {
+                    color: '#f29d5e',
+                    id: 'peer-2',
+                    name: 'Alice',
+                    role: 'guest',
+                },
+            ],
+            role: 'host',
+            roomCode: 'TEST',
+            selfId: 'peer-1',
+            selfName: 'Host',
+            status: 'connected',
+            workspaceRoot: '/workspace',
+        });
+    });
+    try {
+        const onSliderLockChange = vi.fn();
+        const container = mount(
+            createElement(ControlPanel, {
+                buttons: [],
+                groups: [],
+                onButtonChange: vi.fn(),
+                onGroupToggle: vi.fn(),
+                onHistory: vi.fn(),
+                onJump: vi.fn(),
+                onSliderChange: vi.fn(),
+                onSliderLockChange,
+                sessionBufferPath: 'main.sl',
+                sliders: [
+                    {
+                        argsStart: 7,
+                        callStart: 0,
+                        group: [],
+                        incomplete: false,
+                        label: 'Cutoff',
+                        max: 5,
+                        min: 0,
+                        moduleId: '__slider_Cutoff',
+                        synced: true,
+                        unit: 'number',
+                        value: 2,
+                        valueRange: { end: 20, start: 19 },
+                    },
+                ],
+            }),
+        );
+        const input = container.querySelector<HTMLInputElement>(
+            'input[type="range"]',
+        )!;
+        expect(input.disabled).toBe(true);
+        expect(
+            container.querySelector('.slider-control.locked'),
+        ).not.toBeNull();
+        expect(container.querySelector('.slider-lock-badge')?.textContent).toBe(
+            'Alice',
+        );
+    } finally {
+        act(() => {
+            setSessionSnapshot({
+                clockOffsetMs: 0,
+                fileTree: [],
+                hostName: null,
+                peers: [],
+                role: null,
+                roomCode: null,
+                selfId: null,
+                selfName: '',
+                status: 'disconnected',
+                workspaceRoot: null,
+            });
+        });
+    }
 });

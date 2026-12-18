@@ -33,6 +33,9 @@ pub struct SessionClockConfig {
     pub next_tempo: Option<f64>,
     pub next_numerator: Option<u32>,
     pub next_denominator: Option<u32>,
+    /// When `Some(true)`, switching onto the deferred segment at `next_origin_bar`
+    /// restarts external bar phase and bar index at 0 (used on quantized buffer switches).
+    pub next_reset_bar: Option<bool>,
 }
 
 #[inline]
@@ -130,6 +133,9 @@ struct SessionBufferSnapshot {
     tempo: f64,
     numerator: u32,
     denominator: u32,
+    /// When `Some(origin)`, external bar phase & bar index subtract `origin`
+    /// once `bar >= origin`, restarting transport at bar 0 on quantized buffer switches.
+    reset_at_bar: Option<f64>,
 }
 
 /// Maximum fractional rate slew applied per callback to track wall-clock drift
@@ -187,9 +193,36 @@ impl SessionClockState {
         match config.filter(SessionClockConfig::is_valid) {
             Some(valid) => {
                 // Keep `last_end_bar` across minor offset refinements so phase
-                // slews smoothly; reset if the clock was previously off.
-                if self.config.is_none() {
-                    self.last_end_bar = None;
+                // slews smoothly; adjust or clear it across transport resets.
+                match self.config {
+                    None => {
+                        self.last_end_bar = None;
+                    }
+                    Some(prev) => {
+                        if prev.next_reset_bar == Some(true)
+                            && valid.next_reset_bar != Some(true)
+                            && let Some(reset_bar) = prev.next_origin_bar
+                            && valid.origin_bar == 0.0
+                        {
+                            // Settled post-switch config: shift `last_end_bar` into the
+                            // reset bar coordinates so PLL continuity stays seamless.
+                            if let Some(end) = self.last_end_bar {
+                                self.last_end_bar = if end >= reset_bar {
+                                    Some(end - reset_bar)
+                                } else {
+                                    None
+                                };
+                            }
+                        } else if valid.origin_bar == 0.0
+                            && valid.next_origin_bar.is_none()
+                            && (prev.origin_bar != 0.0
+                                || (valid.origin_ms - prev.origin_ms).abs() > 100.0)
+                        {
+                            // Fresh transport restart (e.g. immediate buffer switch):
+                            // drop prior PLL history so we snap cleanly to bar 0.
+                            self.last_end_bar = None;
+                        }
+                    }
                 }
                 self.config = Some(valid);
             }
@@ -241,6 +274,12 @@ impl SessionClockState {
             return;
         }
 
+        let reset_at_bar = if cfg.next_reset_bar == Some(true) {
+            cfg.pending_change().map(|(_, next_bar, ..)| next_bar)
+        } else {
+            None
+        };
+
         if !is_playing {
             self.last_end_bar = None;
             self.buffer = Some(SessionBufferSnapshot {
@@ -250,6 +289,7 @@ impl SessionClockState {
                 tempo,
                 numerator,
                 denominator,
+                reset_at_bar,
             });
             return;
         }
@@ -274,6 +314,7 @@ impl SessionClockState {
             tempo,
             numerator,
             denominator,
+            reset_at_bar,
         });
     }
 
@@ -288,7 +329,11 @@ impl SessionClockState {
     #[inline]
     pub(crate) fn external_clock_at_frame(&self, cb_frame: usize) -> Option<ExternalClockState> {
         let buf = self.buffer?;
-        let bar = buf.start_bar + cb_frame as f64 * buf.bars_per_sample;
+        let raw_bar = buf.start_bar + cb_frame as f64 * buf.bars_per_sample;
+        let bar = match buf.reset_at_bar {
+            Some(reset_bar) if raw_bar >= reset_bar => raw_bar - reset_bar,
+            _ => raw_bar,
+        };
         let (bar_phase, bar_index) = if !bar.is_finite() || bar < 0.0 {
             // Park at 0.0 during pre-origin lead-in so ROOT_CLOCK never
             // sawtooths through 0.89..0.99 before snapping back to bar 0.
@@ -369,7 +414,11 @@ impl SessionClockState {
             meter.write_session_clock(false, 0.0, false);
             return;
         };
-        let bar = self.buffer.map(|b| b.start_bar).unwrap_or(cfg.origin_bar);
+        let raw_bar = self.buffer.map(|b| b.start_bar).unwrap_or(cfg.origin_bar);
+        let bar = match self.buffer.and_then(|b| b.reset_at_bar) {
+            Some(reset_bar) if raw_bar >= reset_bar => raw_bar - reset_bar,
+            _ => raw_bar,
+        };
         let (tempo, numerator, denominator) = self
             .buffer
             .map(|b| (b.tempo, b.numerator, b.denominator))

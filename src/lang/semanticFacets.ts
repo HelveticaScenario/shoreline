@@ -1,3 +1,4 @@
+import type { ModuleSchema } from '@modular/core';
 import {
     isIdentifier,
     isTrackStatement,
@@ -11,12 +12,117 @@ import {
     type TrackStatement,
 } from './ast';
 import { isPatternTag, stringLiteral } from './astLiterals';
+import { schemasByName } from './moduleNames';
 import { applyEdits } from './textEdit';
 import { openNode } from './nodeBase';
 import { dotMember, unwrapAssertions } from './nodeQueries';
 import { parseShoreline } from './parser';
 import { canonical } from './sameProgram';
 import { labelParts, splitTrackPrefix, withTrackState } from './trackLabels';
+
+/**
+ * Resolves the positional parameter name of a call (without leading `$`, e.g.
+ * `'lpf'`, `'tr808.kick'`, `'slider'`) at 0-based `argIndex`, where `isMethod`
+ * is true for chained method calls (`sig.lpf(400)`) and false for direct calls
+ * (`$lpf(sig, 400)`).
+ */
+export type FacetParamResolver = (
+    callName: string,
+    isMethod: boolean,
+    argIndex: number,
+) => string | undefined;
+
+const BUILTIN_CALL_PARAMS: Readonly<Record<string, readonly string[]>> = {
+    arrange: ['bars', 'pattern'],
+    audio: ['path'],
+    btn: ['label', 'group'],
+    cGroup: ['label', 'options'],
+    cross: ['count', 'playhead', 'range', 'curve'],
+    cycle: ['bars', 'pattern'],
+    delay: ['input', 'time', 'options'],
+    hzToV: ['frequency'],
+    image: ['path'],
+    note: ['noteName'],
+    setMainGain: ['gain'],
+    setTempo: ['bpm'],
+    setTimeSig: ['numerator', 'denominator'],
+    slider: ['label', 'value', 'min', 'max', 'group'],
+    super: ['freq', 'voice', 'options'],
+    svg: ['path'],
+    tempo: ['bpm'],
+    timeSig: ['numerator', 'denominator'],
+    toggleBtn: ['label', 'initial', 'group'],
+    video: ['path'],
+    wav: ['path'],
+};
+
+const BUILTIN_METHOD_PARAMS: Readonly<Record<string, readonly string[]>> = {
+    add: ['value'],
+    beat: ['t', 'div'],
+    cycle: ['bars'],
+    degrade: ['amount'],
+    delay: ['time', 'options'],
+    div: ['value'],
+    euclid: ['pulses', 'steps', 'rotation'],
+    every: ['n', 'fn'],
+    fast: ['factor'],
+    glide: ['g'],
+    jux: ['fn'],
+    mask: ['pattern'],
+    mul: ['value'],
+    off: ['offset', 'fn'],
+    often: ['fn'],
+    pianoroll: ['options'],
+    pipe: ['fn'],
+    pipeMix: ['fn'],
+    range: ['min', 'max'],
+    rarely: ['fn'],
+    scope: ['options'],
+    slow: ['factor'],
+    sometimes: ['fn'],
+    struct: ['boolPattern'],
+    sub: ['value'],
+    track: ['options'],
+    trans: ['rhs'],
+    wet: ['amount'],
+};
+
+function resolveBuiltinParamName(
+    callName: string,
+    isMethod: boolean,
+    argIndex: number,
+): string | undefined {
+    const list = isMethod
+        ? BUILTIN_METHOD_PARAMS[callName]
+        : BUILTIN_CALL_PARAMS[callName];
+    return list?.[argIndex];
+}
+
+/**
+ * Builds a `FacetParamResolver` backed by Rust `ModuleSchema.positionalArgs`
+ * (with automatic receiver offset for chained method calls) plus built-in DSL
+ * functions and chain methods.
+ */
+export function createFacetParamResolver(
+    schemas?: readonly ModuleSchema[] | null,
+): FacetParamResolver {
+    const byName =
+        schemas && schemas.length > 0 ? schemasByName(schemas) : null;
+    return (callName, isMethod, argIndex) => {
+        if (byName) {
+            const schema = byName.get(`$${callName}`);
+            const positionals = schema?.positionalArgs;
+            if (positionals && positionals.length > 0) {
+                const offset = isMethod ? 1 : 0;
+                const param = positionals[argIndex + offset]?.name;
+                if (param) {
+                    return param;
+                }
+            }
+        }
+        return resolveBuiltinParamName(callName, isMethod, argIndex);
+    };
+}
 
 /** Separator between a top-level slot ID (`track:kick`) and a sub-slot facet key (`state`, `tr808.kick.tone`). */
 export const FACET_SEPARATOR = '::';
@@ -160,11 +266,10 @@ export function formatFacetLabel(facetKey: string | null): string {
         return 'mix/op';
     }
     const dotParts = tail.split('.');
-    const last = dotParts[dotParts.length - 1] ?? tail;
-    if (/^\d+$/.test(last) && dotParts.length >= 2) {
+    if (dotParts.length >= 2) {
         return dotParts.slice(-2).join('.');
     }
-    return last;
+    return dotParts[0] ?? tail;
 }
 
 // ── Canonical AST equality (whitespace/comment/quote invariant) ─────────────
@@ -738,6 +843,7 @@ interface DiffContext {
     readonly liveSource: string;
     readonly liveOffset: number;
     readonly facets: DirtySlotFacet[];
+    readonly resolveParamName?: FacetParamResolver;
     structural: boolean;
 }
 
@@ -1217,6 +1323,41 @@ function diffAndSpliceCallArgs(
         cArgs.filter((a) => isSimpleObject(unwrapAssertions(a))).length === 1 &&
         lArgs.filter((a) => isSimpleObject(unwrapAssertions(a))).length === 1;
 
+    // Collect option keys present on a single options object so a positional
+    // parameter name never collides with an explicit duplicate object key.
+    const singleObjKeys = new Set<string>();
+    if (singleObjArg) {
+        for (const arg of [...cArgs, ...lArgs]) {
+            const un = unwrapAssertions(arg);
+            if (isSimpleObject(un)) {
+                for (const prop of un.properties) {
+                    const k = propertyKeyName(prop);
+                    if (k) {
+                        singleObjKeys.add(k);
+                    }
+                }
+            }
+        }
+    }
+
+    const argSegmentFor = (
+        step: Extract<ChainStep, { kind: 'call' | 'method' }>,
+        index: number,
+    ): string => {
+        const isMethod = step.kind === 'method';
+        const resolved =
+            ctx.resolveParamName?.(step.name, isMethod, index) ??
+            resolveBuiltinParamName(step.name, isMethod, index);
+        if (
+            resolved &&
+            !singleObjKeys.has(resolved) &&
+            /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(resolved)
+        ) {
+            return resolved;
+        }
+        return String(index);
+    };
+
     const minLen = Math.min(cArgs.length, lArgs.length);
     const argMods = new Map<number, TextReplace>();
 
@@ -1229,7 +1370,9 @@ function diffAndSpliceCallArgs(
         const cUn = unwrapAssertions(cArg);
         const lUn = unwrapAssertions(lArg);
         if (isSimpleObject(cUn) && isSimpleObject(lUn)) {
-            const objPrefix = singleObjArg ? stepKey : `${stepKey}.${i}`;
+            const objPrefix = singleObjArg
+                ? stepKey
+                : `${stepKey}.${argSegmentFor(lStep, i)}`;
             const nextText = diffAndSpliceObject(
                 cUn,
                 lUn,
@@ -1250,7 +1393,7 @@ function diffAndSpliceCallArgs(
             }
             continue;
         }
-        const argKey = `${stepKey}.${i}`;
+        const argKey = `${stepKey}.${argSegmentFor(lStep, i)}`;
         const label = labelForArgNode(lStep.name, lArgs, i, lArg, argKey);
         const nextText = diffAndSpliceExpr(
             cArg,
@@ -1282,7 +1425,7 @@ function diffAndSpliceCallArgs(
     }> = [];
     for (let i = minLen; i < lArgs.length; i++) {
         const lArg = lArgs[i];
-        const argKey = `${stepKey}.${i}`;
+        const argKey = `${stepKey}.${argSegmentFor(lStep, i)}`;
         const facetId = makeFacetId(ctx.slotId, argKey);
         ctx.facets.push({
             facetId,
@@ -1314,7 +1457,7 @@ function diffAndSpliceCallArgs(
 
     const removedSelectedItems: Array<{ facetId: string; idx: number }> = [];
     for (let i = minLen; i < cArgs.length; i++) {
-        const argKey = `${stepKey}.${i}`;
+        const argKey = `${stepKey}.${argSegmentFor(cStep, i)}`;
         const facetId = makeFacetId(ctx.slotId, argKey);
         const anchorStart = Math.max(lStep.node.start, lStep.node.end - 1);
         ctx.facets.push({
@@ -2157,12 +2300,14 @@ function runSlotStatementDiffOrSplice(
     slotId: string,
     liveSlotOffset: number,
     selected: ReadonlySet<string> | null,
+    resolveParamName?: FacetParamResolver,
 ): SlotStatementOutcome {
     const ctx: DiffContext = {
         committedSource,
         facets: [],
         liveOffset: liveSlotOffset,
         liveSource,
+        resolveParamName,
         slotId,
         structural: false,
     };
@@ -2251,6 +2396,7 @@ export function diffSlotFacets(
     liveSource: string,
     slotId: string,
     liveSlotOffset = 0,
+    resolveParamName?: FacetParamResolver,
 ): SlotFacetDiff {
     if (committedSource === liveSource) {
         return { facets: [], structural: false };
@@ -2261,6 +2407,7 @@ export function diffSlotFacets(
         slotId,
         liveSlotOffset,
         null,
+        resolveParamName,
     );
     return { facets: ctx.facets, structural: ctx.structural };
 }
@@ -2274,6 +2421,7 @@ export function spliceSlotFacets(
     liveSource: string,
     slotId: string,
     allowedClaimIds: ReadonlySet<string>,
+    resolveParamName?: FacetParamResolver,
 ): SplicedSlotResult {
     if (committedSource === liveSource) {
         return {
@@ -2287,7 +2435,13 @@ export function spliceSlotFacets(
 
     // Whole-slot ownership applies `liveSource` directly.
     if (allowedClaimIds.has(slotId)) {
-        const diff = diffSlotFacets(committedSource, liveSource, slotId);
+        const diff = diffSlotFacets(
+            committedSource,
+            liveSource,
+            slotId,
+            0,
+            resolveParamName,
+        );
         return {
             appliedFacetIds: [slotId, ...diff.facets.map((f) => f.facetId)],
             changed: true,
@@ -2304,6 +2458,7 @@ export function spliceSlotFacets(
             slotId,
             0,
             allowedClaimIds,
+            resolveParamName,
         );
     if (wholeSlotStructural) {
         return {

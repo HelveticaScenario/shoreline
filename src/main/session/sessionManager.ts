@@ -387,6 +387,14 @@ export class SessionManager {
         this.active?.sendLiveControl(event);
     }
 
+    setControlLock(
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ): void {
+        this.active?.setControlLock(bufferPath, controlId, locked);
+    }
+
     claimSlot(
         bufferPath: string,
         slotId: string,

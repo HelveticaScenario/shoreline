@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+    createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
     facetsConflict,
+    formatFacetLabel,
     parseFacetId,
     parseShoreline,
     spliceSlotFacets,
@@ -76,7 +78,7 @@ describe('semanticFacets', () => {
             'track:kick::state',
             'track:kick::tr808.kick.0',
             'track:kick::tr808.kick.tone',
-            'track:kick::lpf.0/slider.1',
+            'track:kick::lpf.0/slider.value',
         ]);
         expect(diff.facets.map((f) => f.label)).toEqual([
             'mute',
@@ -100,7 +102,7 @@ describe('semanticFacets', () => {
         expect(onlyPattern.remainingFacetIds).toEqual([
             'track:kick::state',
             'track:kick::tr808.kick.tone',
-            'track:kick::lpf.0/slider.1',
+            'track:kick::lpf.0/slider.value',
         ]);
         expect(onlyPattern.sourceText).toContain(
             'kick: $tr808.kick($`x ~ x x`, { tone: 0.5, decay: 0.4 })',
@@ -130,7 +132,7 @@ describe('semanticFacets', () => {
             thenMuteAndTone.sourceText,
             live,
             'track:kick',
-            new Set(['track:kick::lpf.0/slider.1']),
+            new Set(['track:kick::lpf.0/slider.value']),
         );
         expect(finalRes.changed).toBe(true);
         expect(finalRes.fullyApplied).toBe(true);
@@ -916,5 +918,76 @@ describe('semanticFacets', () => {
                 }
             });
         }
+    });
+
+    it('resolves real positional argument names from schemas and built-in DSL functions', () => {
+        const fakeSchemas = [
+            {
+                name: '$saw',
+                positionalArgs: [{ name: 'freq' }],
+            },
+            {
+                name: '$lpf',
+                positionalArgs: [
+                    { name: 'input' },
+                    { name: 'cutoff' },
+                    { name: 'resonance' },
+                ],
+            },
+            {
+                name: '$reverb',
+                positionalArgs: [{ name: 'input' }, { name: 'mix' }],
+            },
+        ] as never;
+        const resolver = createFacetParamResolver(fakeSchemas);
+
+        // Chained methods offset by 1 (receiver is positionalArgs[0]);
+        // direct calls ($saw, $slider) start at positionalArgs[0].
+        const committed =
+            "lead: $saw('c3').lpf($slider('Cutoff', 400, 100, 5000), 1).reverb(2)";
+        const live =
+            "lead: $saw('g3').lpf($slider('Cutoff', 1200, 100, 5000), 3).reverb(4)";
+
+        const diff = diffSlotFacets(committed, live, 'track:lead', 0, resolver);
+        expect(diff.facets.map((f) => f.facetId)).toEqual([
+            'track:lead::saw.freq',
+            'track:lead::lpf.cutoff/slider.value',
+            'track:lead::lpf.resonance',
+            'track:lead::reverb.mix',
+        ]);
+        expect(diff.facets.map((f) => formatFacetLabel(f.facetKey))).toEqual([
+            'saw.freq',
+            'slider.value',
+            'lpf.resonance',
+            'reverb.mix',
+        ]);
+
+        // Direct call $lpf(sig, cutoff, resonance) uses arg 1 = cutoff, arg 2 = resonance
+        const directC = "lead: $lpf($saw('c3'), 400, 1)";
+        const directL = "lead: $lpf($saw('c3'), 900, 2)";
+        const directDiff = diffSlotFacets(
+            directC,
+            directL,
+            'track:lead',
+            0,
+            resolver,
+        );
+        expect(directDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:lead::lpf.cutoff',
+            'track:lead::lpf.resonance',
+        ]);
+
+        // Selective splice using named facets works identically
+        const spliced = spliceSlotFacets(
+            committed,
+            live,
+            'track:lead',
+            new Set(['track:lead::lpf.cutoff/slider.value']),
+            resolver,
+        );
+        expect(spliced.changed).toBe(true);
+        expect(spliced.sourceText).toBe(
+            "lead: $saw('c3').lpf($slider('Cutoff', 1200, 100, 5000), 1).reverb(2)",
+        );
     });
 });

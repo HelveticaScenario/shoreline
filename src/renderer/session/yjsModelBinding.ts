@@ -342,6 +342,10 @@ export class YjsModelBinding {
         }
         const delLen = docText.length - prefix - suffix;
         const insertText = modelText.slice(prefix, modelText.length - suffix);
+        // Close any prior typing/gesture undo group before committing so the
+        // slider drag is always its own single atomic undo step (never merged
+        // with preceding typing, and never recording intermediary drag values).
+        entry.undoManager.stopCapturing();
         entry.doc.transact(() => {
             if (delLen > 0) {
                 entry.text.delete(prefix, delLen);
@@ -351,6 +355,7 @@ export class YjsModelBinding {
             }
         }, LOCAL_ORIGIN);
         entry.undoManager.stopCapturing();
+        entry.lastEditKind = null;
         return true;
     }
 

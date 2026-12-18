@@ -1,6 +1,8 @@
+import type { ModuleSchema } from '@modular/core';
 import {
     belongsToSlot,
     buildPatchDocumentTree,
+    createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
     isTrackSlotKind,
@@ -8,6 +10,7 @@ import {
     parseFacetId,
     parseShoreline,
     type DirtySlotFacet,
+    type FacetParamResolver,
     type PatchDocumentTree,
     type PatchSlotNode,
     type SourceSpan,
@@ -192,6 +195,17 @@ function ownerForSpan(
 export class HostFacetTracker {
     private readonly buffers = new Map<string, BufferStampState>();
 
+    constructor(
+        private readonly getSchemas?: () => readonly ModuleSchema[] | undefined,
+    ) {}
+
+    private paramResolver(): FacetParamResolver | undefined {
+        const schemas = this.getSchemas?.();
+        return schemas && schemas.length > 0
+            ? createFacetParamResolver(schemas)
+            : undefined;
+    }
+
     private getOrCreateBuffer(normalizedPath: string): BufferStampState {
         let state = this.buffers.get(normalizedPath);
         if (!state) {
@@ -251,6 +265,8 @@ export class HostFacetTracker {
                         beforeSlot.sourceText,
                         afterSlot.sourceText,
                         afterSlot.id,
+                        0,
+                        this.paramResolver(),
                     ).facets.length > 0);
             if (semanticallyChanged) {
                 changedSlots.push(afterSlot);
@@ -439,6 +455,7 @@ export class HostFacetTracker {
                 afterSlot.sourceText,
                 slotId,
                 afterSlot.span.start,
+                this.paramResolver(),
             );
 
             if (committedDiff.facets.length === 0) {
@@ -669,6 +686,7 @@ export class HostFacetTracker {
                     liveSlot.sourceText,
                     slotId,
                     liveSlot.span.start,
+                    this.paramResolver(),
                 );
                 for (const f of diff.facets) {
                     if (facetCovers(claimId, f.facetId)) {
@@ -753,6 +771,7 @@ export class HostFacetTracker {
                 slot.sourceText,
                 slot.id,
                 slot.span.start,
+                this.paramResolver(),
             ).facets;
             dirtyBySlot.set(slot.id, facets);
             for (const f of facets) {

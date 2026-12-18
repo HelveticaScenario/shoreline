@@ -3,6 +3,7 @@ import {
     applyEdits,
     belongsToSlot,
     buildPatchDocumentTree,
+    createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
     facetsConflict,
@@ -10,6 +11,7 @@ import {
     parseFacetId,
     parseShoreline,
     spliceSlotFacets,
+    type FacetParamResolver,
     type PatchDocumentTree,
     type SourceEdit,
 } from '@shoreline/lang';
@@ -76,6 +78,13 @@ export class HostPlaybackController {
             command: SessionPlaybackCommand,
         ) => void,
     ) {}
+
+    private paramResolver(): FacetParamResolver | undefined {
+        const schemas = this.bridge.getSchemas?.();
+        return schemas && schemas.length > 0
+            ? createFacetParamResolver(schemas)
+            : undefined;
+    }
 
     getClock(): SessionClockState {
         return settleClockAtHostMs(this.clock, Date.now());
@@ -256,6 +265,7 @@ export class HostPlaybackController {
                     liveSlot.sourceText,
                     slotId,
                     rawTargetSet,
+                    this.paramResolver(),
                 );
                 if (spliced.changed) {
                     effectiveTargetSet.add(slotId);
@@ -313,10 +323,13 @@ export class HostPlaybackController {
                 const subExcl = excludedSubBySlot.get(slot.id);
                 const committed = registry.snapshots.get(slot.id);
                 if (subExcl && committed) {
+                    const resolver = this.paramResolver();
                     const diff = diffSlotFacets(
                         committed.sourceText,
                         slot.sourceText,
                         slot.id,
+                        0,
+                        resolver,
                     );
                     const allowed = new Set<string>();
                     for (const f of diff.facets) {
@@ -333,6 +346,7 @@ export class HostPlaybackController {
                             slot.sourceText,
                             slot.id,
                             allowed,
+                            resolver,
                         );
                         if (spliced.changed) {
                             effectiveTargetSet.add(slot.id);
@@ -472,8 +486,19 @@ export class HostPlaybackController {
             parsedMeta.denominator ??
             this.clock.denominator;
 
+        const switchingBuffer =
+            this.clock.playing &&
+            this.activeBufferPath !== null &&
+            this.activeBufferPath !== normalizedPath;
+        const pendingResetSwitch =
+            this.clock.playing && this.clock.nextResetBar === true;
+        const needsTransportReset = switchingBuffer || pendingResetSwitch;
+
         let atBar: number | undefined;
-        if (!this.clock.playing) {
+        if (
+            !this.clock.playing ||
+            (needsTransportReset && trigger === 'Immediate')
+        ) {
             this.clock = {
                 denominator: nextDen,
                 numerator: nextNum,
@@ -505,13 +530,19 @@ export class HostPlaybackController {
             if (atBar !== undefined) {
                 // Quantized update: hold the active tempo/time-signature until
                 // `atBar` so neither audio nor transport display jumps early.
+                // When switching to a different patch buffer, also restart the
+                // transport bar at 0 atomically at `atBar`.
+                const scheduleTransition = rateChanged || needsTransportReset;
                 this.clock = {
                     denominator: this.clock.denominator,
-                    ...(rateChanged
+                    ...(scheduleTransition
                         ? {
                               nextDenominator: nextDen,
                               nextNumerator: nextNum,
                               nextOriginBar: atBar,
+                              ...(needsTransportReset
+                                  ? { nextResetBar: true }
+                                  : {}),
                               nextTempo,
                           }
                         : {}),

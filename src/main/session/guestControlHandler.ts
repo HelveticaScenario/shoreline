@@ -3,6 +3,7 @@ import type {
     AssetManifestEntry,
     SessionAssetSyncState,
     SessionClockState,
+    SessionControlLocks,
     SessionPeer,
     SessionSlotClaims,
     SessionStatus,
@@ -30,6 +31,7 @@ export interface GuestMessageContext {
     hostName: string | null;
     peers: SessionPeer[];
     claims: SessionSlotClaims;
+    controlLocks: SessionControlLocks;
     assetSync: SessionAssetSyncState | null;
     fileTree: FileTreeEntry[];
     openEditors: string[];
@@ -103,6 +105,7 @@ export function handleGuestHostMessage(
             ctx.hostName = msg.hostName;
             ctx.peers = msg.peers;
             ctx.claims = msg.claims ?? {};
+            ctx.controlLocks = msg.controlLocks ?? {};
             ctx.fileTree = msg.fileTree;
             ctx.openEditors = msg.openEditors ? [...msg.openEditors] : [];
             ctx.openEditorsRev = msg.openEditorsRev ?? 0;
@@ -143,6 +146,10 @@ export function handleGuestHostMessage(
         }
         case 'claims':
             ctx.claims = msg.claims;
+            ctx.emitState();
+            break;
+        case 'controlLocks':
+            ctx.controlLocks = msg.controlLocks;
             ctx.emitState();
             break;
         case 'openEditors': {

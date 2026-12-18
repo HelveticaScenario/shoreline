@@ -8021,6 +8021,7 @@ mod tests {
                 next_tempo: None,
                 next_numerator: None,
                 next_denominator: None,
+                next_reset_bar: None,
             },
         )));
         processor.process_commands();
@@ -8064,6 +8065,7 @@ mod tests {
                 next_tempo: None,
                 next_numerator: None,
                 next_denominator: None,
+                next_reset_bar: None,
             },
         )));
         let _ = cmd_tx.push(GraphCommand::Start { at_bar: None });
@@ -8107,6 +8109,7 @@ mod tests {
                 next_tempo: None,
                 next_numerator: None,
                 next_denominator: None,
+                next_reset_bar: None,
             },
         )));
         let _ = cmd_tx.push(GraphCommand::Start { at_bar: Some(0.0) });
@@ -8134,6 +8137,7 @@ mod tests {
                 next_tempo: None,
                 next_numerator: None,
                 next_denominator: None,
+                next_reset_bar: None,
             },
         )));
         processor.process_commands();

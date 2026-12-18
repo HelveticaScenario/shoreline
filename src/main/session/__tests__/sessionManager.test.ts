@@ -1041,4 +1041,205 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         );
         expect(hostPlaybacks).toHaveLength(3);
     }, 30_000);
+
+    it('streams live slider updates, enforces symmetric control locks, and resets transport on patch switch', async () => {
+        const testnet = await createTestnet(3);
+        cleanups.push(() => testnet.destroy());
+        process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
+            .map((b) => `${b.host}:${b.port}`)
+            .join(',');
+
+        const tmpRoot = await fsp.mkdtemp(
+            path.join(os.tmpdir(), 'shoreline-live-ctrl-'),
+        );
+        cleanups.push(() => fsp.rm(tmpRoot, { force: true, recursive: true }));
+
+        const hostDir = path.join(tmpRoot, 'host-ws');
+        const hostCache = path.join(tmpRoot, 'host-cache');
+        const guestCache = path.join(tmpRoot, 'guest-cache');
+        await fsp.mkdir(hostDir, { recursive: true });
+        await fsp.writeFile(
+            path.join(hostDir, 'a.sl'),
+            "$setTempo(120)\nbass: $saw('c2').lpf($slider('Cutoff', 2, 0, 5))\n",
+            'utf8',
+        );
+        await fsp.writeFile(
+            path.join(hostDir, 'b.sl'),
+            "$setTempo(95)\nlead: $sine('e4')\n",
+            'utf8',
+        );
+
+        const hostApplies: SessionControlApplyEvent[] = [];
+        const guestApplies: SessionControlApplyEvent[] = [];
+        const guestPlaybacks: SessionPlaybackCommand[] = [];
+
+        const host = new SessionManager({
+            cacheRoot: hostCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => hostDir,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: (e) => hostApplies.push(e),
+            onFileSaved: () => {},
+            onPlaybackCommand: () => {},
+            onStateChange: () => {},
+            onYjsUpdate: () => {},
+        });
+        const guest = new SessionManager({
+            cacheRoot: guestCache,
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onControlApply: (e) => guestApplies.push(e),
+            onFileSaved: () => {},
+            onPlaybackCommand: (cmd) => guestPlaybacks.push(cmd),
+            onStateChange: () => {},
+            onYjsUpdate: () => {},
+        });
+        cleanups.push(() => guest.leaveSession());
+        cleanups.push(() => host.leaveSession());
+
+        const hostSnap = await host.hostSession({ displayName: 'Host' });
+        const joinPromise = guest.joinSession({
+            displayName: 'Guest',
+            roomCode: hostSnap.roomCode!,
+        });
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) === 1,
+        );
+        host.approveJoinRequest(host.getSnapshot().pendingJoinRequests![0].id);
+        await joinPromise;
+        await guest.openFile('a.sl');
+
+        // 1. Host locks slider and streams live updates -> Guest sees lock and live updates
+        const lockId = 'slider:Cutoff';
+        host.setControlLock('a.sl', lockId, true);
+        await waitFor(
+            () =>
+                guest.getSnapshot().controlLocks?.['a.sl']?.[lockId]?.peerId ===
+                hostSnap.selfId,
+        );
+        host.sendLiveControl({
+            bufferPath: 'a.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            live: true,
+            value: 3.25,
+        });
+        await waitFor(() =>
+            guestApplies.some(
+                (e) =>
+                    e.kind === 'slider' && e.live === true && e.value === 3.25,
+            ),
+        );
+
+        // 2. While Host holds lock, Guest's conflicting live updates AND commit are blocked!
+        const hostAppliesBefore = hostApplies.length;
+        guest.sendLiveControl({
+            bufferPath: 'a.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            live: true,
+            value: 0.5,
+        });
+        const blockedCommit = await guest.commitControlIntent({
+            bufferPath: 'a.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            value: 0.5,
+        });
+        expect(blockedCommit).toEqual({ applied: false, reason: 'locked' });
+        expect(hostApplies.length).toBe(hostAppliesBefore);
+
+        // 3. Host releases -> Guest acquires lock -> Host is symmetrically blocked!
+        host.setControlLock('a.sl', lockId, false);
+        await waitFor(
+            () =>
+                guest.getSnapshot().controlLocks?.['a.sl']?.[lockId] ===
+                undefined,
+        );
+        guest.setControlLock('a.sl', lockId, true);
+        const guestId = guest.getSnapshot().selfId!;
+        await waitFor(
+            () =>
+                host.getSnapshot().controlLocks?.['a.sl']?.[lockId]?.peerId ===
+                guestId,
+        );
+        const hostBlockedCommit = await host.commitControlIntent({
+            bufferPath: 'a.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            value: 4.9,
+        });
+        expect(hostBlockedCommit).toEqual({ applied: false, reason: 'locked' });
+
+        // Guest sends live + final update cleanly while holding the lock
+        guest.sendLiveControl({
+            bufferPath: 'a.sl',
+            group: [],
+            kind: 'slider',
+            label: 'Cutoff',
+            live: true,
+            value: 4.1,
+        });
+        await waitFor(() =>
+            hostApplies.some(
+                (e) =>
+                    e.kind === 'slider' && e.live === true && e.value === 4.1,
+            ),
+        );
+        guest.setControlLock('a.sl', lockId, false);
+        await waitFor(
+            () =>
+                host.getSnapshot().controlLocks?.['a.sl']?.[lockId] ===
+                undefined,
+        );
+
+        // 4. Switching patches (a.sl -> b.sl) restarts transport:
+        //    NextBar schedules nextResetBar: true at atBar with b.sl's tempo;
+        //    Immediate resets originBar: 0 and atBar: 0 immediately!
+        await host.requestPlaybackRun('a.sl', 'Immediate');
+        await waitFor(() => guestPlaybacks.length === 1);
+
+        const switchNextBar = await host.requestPlaybackRun('b.sl', 'NextBar');
+        await waitFor(() => guestPlaybacks.length === 2);
+        expect(switchNextBar.kind).toBe('run');
+        if (switchNextBar.kind === 'run') {
+            expect(switchNextBar.atBar).toBeTypeOf('number');
+            expect(switchNextBar.clock.nextResetBar).toBe(true);
+            expect(switchNextBar.clock.nextOriginBar).toBe(switchNextBar.atBar);
+            expect(switchNextBar.clock.nextTempo).toBe(95);
+        }
+
+        const switchImmediate = await host.requestPlaybackRun(
+            'a.sl',
+            'Immediate',
+        );
+        await waitFor(() => guestPlaybacks.length === 3);
+        expect(switchImmediate.kind).toBe('run');
+        if (switchImmediate.kind === 'run') {
+            expect(switchImmediate.atBar).toBe(0);
+            expect(switchImmediate.clock.originBar).toBe(0);
+            expect(switchImmediate.clock.tempo).toBe(120);
+        }
+
+        // 5. Disconnecting guest auto-releases any held control lock!
+        guest.setControlLock('a.sl', lockId, true);
+        await waitFor(
+            () =>
+                host.getSnapshot().controlLocks?.['a.sl']?.[lockId]?.peerId ===
+                guestId,
+        );
+        await guest.leaveSession();
+        await waitFor(
+            () =>
+                host.getSnapshot().controlLocks?.['a.sl']?.[lockId] ===
+                undefined,
+        );
+    }, 30_000);
 });

@@ -54,7 +54,7 @@ import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { GATE_HIGH_VOLTAGE } from '../shared/dsl/buttonTypes';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
-import { setValue } from '../shared/paramOps';
+import { setSmoothValue, setValue } from '../shared/paramOps';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
@@ -220,10 +220,20 @@ function App() {
                     def.max,
                     Math.max(def.min, event.value),
                 );
+                // Continuous volts ('number') and 'hz' sliders ramp over 80 ms
+                // during live remote streaming (exceeding the ~33 ms send
+                // interval + network jitter) so audio glides smoothly without
+                // stair-stepping, while discrete 'note' sliders stay crisp.
+                const rampSeconds =
+                    def.unit === 'number' || def.unit === 'hz'
+                        ? event.live
+                            ? 0.08
+                            : 0.03
+                        : undefined;
                 void electronAPI.synthesizer.setModuleParam(
                     def.moduleId,
                     '_smoothControl',
-                    setValue(clamped),
+                    setSmoothValue(clamped, rampSeconds),
                 );
                 patch.setSliderValue(def.moduleId, clamped);
                 return;
@@ -248,7 +258,11 @@ function App() {
                 return;
             }
             if (event.kind === 'mixer') {
-                mixer.applyRemote(event.trackKey, event.action);
+                mixer.applyRemote(
+                    event.trackKey,
+                    event.action,
+                    event.live === true,
+                );
                 return;
             }
             if (event.kind === 'inlinePanel') {
@@ -632,9 +646,13 @@ function App() {
                             sliders={controls.views.sliders}
                             buttons={controls.views.buttons}
                             groups={controls.groups}
+                            sessionBufferPath={toSessionBufferPath(
+                                activeBufferId,
+                            )}
                             onGroupToggle={controlActions.toggleGroup}
                             onHistory={controlActions.runHistory}
                             onSliderChange={controlActions.changeSlider}
+                            onSliderLockChange={controlActions.setSliderLock}
                             onButtonChange={controlActions.changeButton}
                             onJump={controlActions.jumpTo}
                         />

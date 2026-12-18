@@ -132,7 +132,13 @@ export interface HostRpcTarget {
             assetCount?: number;
         },
     ) => void;
-    onControlApply: (event: SessionControlApplyEvent) => void;
+    onControlApply: (event: SessionControlApplyEvent, senderId: string) => void;
+    setControlLock: (
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+        senderId: string,
+    ) => void;
     onCursor: (peerId: string, cursor: RemoteCursorState | null) => void;
 }
 
@@ -315,9 +321,14 @@ export function handleGuestControlMessage(
             if (!sanitized) {
                 break;
             }
-            target.onControlApply(sanitized);
-            target.peerRegistry.broadcastControl(
-                { event: sanitized, type: 'controlApply' },
+            target.onControlApply(sanitized, peerId);
+            break;
+        }
+        case 'controlLock': {
+            target.setControlLock(
+                msg.bufferPath,
+                msg.controlId,
+                msg.action === 'acquire',
                 peerId,
             );
             break;

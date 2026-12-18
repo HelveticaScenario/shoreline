@@ -1,5 +1,7 @@
+import type { ModuleSchema } from '@modular/core';
 import {
     buildPatchDocumentTree,
+    createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
     LineIndex,
@@ -133,6 +135,7 @@ export function computeLiveBufferVisuals(
         claims?: BufferSlotClaims;
         peers?: readonly SessionPeer[];
         selfId?: string | null;
+        schemas?: readonly ModuleSchema[];
     },
 ): LiveBufferVisuals {
     if (!source.trim()) {
@@ -147,8 +150,13 @@ export function computeLiveBufferVisuals(
         isRunningBuffer,
         peers,
         runtimeStatuses,
+        schemas,
         selfId,
     } = options;
+    const paramResolver =
+        schemas && schemas.length > 0
+            ? createFacetParamResolver(schemas)
+            : undefined;
     const peerById = new Map((peers ?? []).map((p) => [p.id, p]));
 
     const brokenUncommittedTrackIds = new Set<string>();
@@ -350,6 +358,7 @@ export function computeLiveBufferVisuals(
                     slot.sourceText,
                     slot.id,
                     slot.span.start,
+                    paramResolver,
                 );
                 for (const facet of diff.facets) {
                     pushDirtyFacet(

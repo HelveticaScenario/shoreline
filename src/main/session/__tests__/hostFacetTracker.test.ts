@@ -1065,7 +1065,7 @@ describe('HostFacetTracker', () => {
                 'track:bass::lpf.0': 'peer-host',
                 'track:bass::lpf.1': 'peer-guest',
                 'track:bass::reverb.0': 'peer-guest-2',
-                'track:lead::delay.0': 'peer-guest-2',
+                'track:lead::delay.time': 'peer-guest-2',
                 'track:lead::gain.0': 'peer-guest',
             });
 

@@ -12,6 +12,7 @@ import type {
     SessionAssetSyncState,
     SessionClockState,
     SessionControlApplyEvent,
+    SessionControlLocks,
     SessionPeer,
     SessionPlaybackCommand,
     SessionSlotClaims,
@@ -51,6 +52,7 @@ export class GuestSession implements GuestMessageContext {
     hostName: string | null = null;
     peers: SessionPeer[] = [];
     claims: SessionSlotClaims = {};
+    controlLocks: SessionControlLocks = {};
     assetSync: SessionAssetSyncState | null = null;
     fileTree: FileTreeEntry[] = [];
     openEditors: string[] = [];
@@ -132,6 +134,7 @@ export class GuestSession implements GuestMessageContext {
             awaitingApproval: this.awaitingApproval,
             claims: this.claims,
             clockOffsetMs: this.clockSync.roundedOffsetMs,
+            controlLocks: this.controlLocks,
             fileTree: this.fileTree,
             hostActiveEditor: this.hostActiveEditor,
             hostName: this.hostName,
@@ -444,9 +447,46 @@ export class GuestSession implements GuestMessageContext {
             if (!parsed.success) {
                 return;
             }
+            const isLive =
+                (parsed.data.kind === 'slider' ||
+                    parsed.data.kind === 'mixer') &&
+                parsed.data.live === true;
+            if (isLive) {
+                ch.sendControlBestEffort({
+                    event: parsed.data,
+                    type: 'controlApply',
+                });
+            } else {
+                ch.sendControl({
+                    event: parsed.data,
+                    type: 'controlApply',
+                });
+            }
+        } catch {
+            // Ignore invalid buffer paths.
+        }
+    }
+
+    setControlLock(
+        bufferPath: string,
+        controlId: string,
+        locked: boolean,
+    ): void {
+        const ch = this.connection.channels;
+        if (
+            !this.isConnected() ||
+            !ch ||
+            !controlId ||
+            controlId.length > 512
+        ) {
+            return;
+        }
+        try {
             ch.sendControl({
-                event: parsed.data,
-                type: 'controlApply',
+                action: locked ? 'acquire' : 'release',
+                bufferPath: normalizeRelativePath(bufferPath),
+                controlId,
+                type: 'controlLock',
             });
         } catch {
             // Ignore invalid buffer paths.

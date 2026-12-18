@@ -60,6 +60,8 @@ export interface SessionClockState {
     nextTempo?: number;
     nextNumerator?: number;
     nextDenominator?: number;
+    /** When true, crossing `nextOriginBar` also resets bar phase/index to 0 (patch switch). */
+    nextResetBar?: boolean;
 }
 
 /** Workspace asset entry indexed by the Host for on-demand streaming. */
@@ -251,15 +253,35 @@ export type SemanticControlIntent =
 
 export interface ControlCommitResult {
     applied: boolean;
-    reason?: 'missing' | 'stale' | 'syntax-guard' | 'no-change' | 'invalid';
+    reason?:
+        | 'missing'
+        | 'stale'
+        | 'syntax-guard'
+        | 'no-change'
+        | 'invalid'
+        | 'locked';
     /** True when a mixer commit removed the track's `.track(...)` call. */
     dropsTrack?: boolean;
 }
 
+/** Active lock held by one peer while dragging/controlling a slider or mixer control. */
+export interface SessionControlLock {
+    bufferPath: string;
+    controlId: string;
+    peerId: string;
+    since: number;
+}
+
+/** Per-buffer active control locks, keyed by canonical `controlId`. */
+export type BufferControlLocks = Record<string, SessionControlLock>;
+
+/** Session-wide active control locks, keyed by workspace-relative POSIX buffer path. */
+export type SessionControlLocks = Record<string, BufferControlLocks>;
+
 /**
- * Live audio + UI control update broadcast to remote peers on mouse-up (for
- * sliders, toggle buttons, mixer faders/knobs/mute/solo, inline EQs and
- * keyframes) or mouse-down/up (for momentary `$btn` gates).
+ * Live audio + UI control update broadcast to remote peers during drags
+ * (`live: true`, throttled best-effort) and on commit (`live: false`/omitted,
+ * reliable), or on press/release for momentary `$btn` gates.
  */
 export type SessionControlApplyEvent =
     | {
@@ -268,6 +290,8 @@ export type SessionControlApplyEvent =
           group: string[];
           label: string;
           value: number;
+          /** True for throttled mid-drag streaming updates; false/omitted on final commit. */
+          live?: boolean;
       }
     | {
           kind: 'button';
@@ -282,6 +306,8 @@ export type SessionControlApplyEvent =
           bufferPath: string;
           trackKey: string;
           action: MixerControlAction;
+          /** True for throttled mid-drag streaming updates; false/omitted on final commit. */
+          live?: boolean;
       }
     | {
           kind: 'inlinePanel';
@@ -350,6 +376,8 @@ export interface SessionSnapshot {
     hostActiveEditor?: string | null;
     /** Live per-buffer slot ownership claims across connected peers. */
     claims?: SessionSlotClaims;
+    /** Active per-buffer control locks held while a peer drags a slider or mixer control. */
+    controlLocks?: SessionControlLocks;
     /** Active pre-start asset sync progress while delaying playback from stopped. */
     assetSync?: SessionAssetSyncState | null;
     /** Last error surfaced to the user, if any. */

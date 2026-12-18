@@ -125,8 +125,15 @@ function pendingChangeOf(clock: SessionClockState): {
     nextTempo: number;
     nextNumerator: number;
     nextDenominator: number;
+    nextResetBar: boolean;
 } | null {
-    const { nextOriginBar, nextTempo, nextNumerator, nextDenominator } = clock;
+    const {
+        nextOriginBar,
+        nextTempo,
+        nextNumerator,
+        nextDenominator,
+        nextResetBar,
+    } = clock;
     if (
         nextOriginBar === undefined ||
         nextTempo === undefined ||
@@ -164,6 +171,7 @@ function pendingChangeOf(clock: SessionClockState): {
         nextDenominator,
         nextNumerator,
         nextOriginBar,
+        nextResetBar: nextResetBar === true,
         nextTempo,
     };
 }
@@ -181,6 +189,7 @@ export function toLocalClockConfig(
                   nextDenominator: pending.nextDenominator,
                   nextNumerator: pending.nextNumerator,
                   nextOriginBar: pending.nextOriginBar,
+                  ...(pending.nextResetBar ? { nextResetBar: true } : {}),
                   nextTempo: pending.nextTempo,
               }
             : {}),
@@ -206,7 +215,8 @@ export function settleClockAtHostMs(
             clock.nextOriginBar !== undefined ||
             clock.nextTempo !== undefined ||
             clock.nextNumerator !== undefined ||
-            clock.nextDenominator !== undefined
+            clock.nextDenominator !== undefined ||
+            clock.nextResetBar !== undefined
         ) {
             return {
                 denominator: clock.denominator,
@@ -223,7 +233,7 @@ export function settleClockAtHostMs(
         return {
             denominator: pending.nextDenominator,
             numerator: pending.nextNumerator,
-            originBar: pending.nextOriginBar,
+            originBar: pending.nextResetBar ? 0 : pending.nextOriginBar,
             originHostMs: pending.changeMs,
             playing: clock.playing,
             tempo: pending.nextTempo,
@@ -245,7 +255,7 @@ export function barAtHostMs(
             pending.nextDenominator,
         );
         return (
-            pending.nextOriginBar +
+            (pending.nextResetBar ? 0 : pending.nextOriginBar) +
             (hostNowMs - pending.changeMs) * nextBarsPerMs
         );
     }
