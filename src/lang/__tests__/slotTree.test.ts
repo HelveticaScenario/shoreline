@@ -176,4 +176,64 @@ describe('lowerSlotsForRuntime', () => {
             ),
         ).toBe(sawInSource);
     });
+
+    it('tracks function, let, destructuring, loops, and indirect mutation edges while keeping unrelated tracks isolated', () => {
+        const src = [
+            'const cfg = { cutoff: 800 }',
+            'function bump() { cfg.cutoff = 1200 }',
+            'bump()',
+            'const [a, b] = ["c2", "g2"]',
+            'let gain = 3',
+            'if (gain < 4) { gain = 4 }',
+            "keys: $enosc('c').lpf(cfg.cutoff)",
+            'bass: $saw(a).amp(gain)',
+            "solo: $sine('e4')",
+        ].join('\n');
+
+        const tree = treeOf(src);
+        expect(tree.validation.diagnostics).toEqual([]);
+        expect(tree.byId.get('const:cfg')?.validity).toBe('valid');
+        expect(tree.byId.get('const:bump')?.validity).toBe('valid');
+        expect(tree.byId.get('stmt:bump')?.kind).toBe('statement');
+        expect(tree.byId.get('const:a,b')?.declaredNames).toEqual(['a', 'b']);
+
+        // `track:keys` depends on BOTH `const:cfg` AND `stmt:bump` (which calls `bump()`, mutating `cfg`),
+        // and NOT on uncalled function definitions!
+        expect(tree.byId.get('track:keys')?.deps.consts).toEqual(
+            expect.arrayContaining(['const:cfg', 'stmt:bump']),
+        );
+        // `track:bass` depends on `const:a,b`, `const:gain`, AND `stmt:gain` (`if` mutating `gain`)!
+        expect(tree.byId.get('track:bass')?.deps.consts).toEqual(
+            expect.arrayContaining(['const:a,b', 'const:gain', 'stmt:gain']),
+        );
+        // `track:solo` is completely independent!
+        expect(tree.byId.get('track:solo')?.deps.consts).toEqual([]);
+    });
+
+    it('handles uncalled mutators, Shoreline callbacks ($bus/$super), Object.assign, and DSP .add() accurately', () => {
+        const src = [
+            'const cfg = { cutoff: 800 }',
+            'function unused() { cfg.cutoff = 100 }',
+            'Object.assign(cfg, { cutoff: 1200 })',
+            'const lfo = $lfo(2)',
+            'const shifted = lfo.add(2)',
+            'verb: $bus((mix) => mix.lpf(cfg.cutoff))',
+            "bass: $saw('c2').lpf(lfo)",
+        ].join('\n');
+
+        const tree = treeOf(src);
+        expect(tree.validation.diagnostics).toEqual([]);
+        // `Object.assign` is a statement slot anchored to `cfg` (not a void globalCall).
+        expect(tree.byId.get('stmt:cfg')?.kind).toBe('statement');
+        // `verb` reads `cfg` inside `$bus` callback -> depends on `const:cfg` and `stmt:cfg`, NOT `const:unused`!
+        expect(tree.byId.get('track:verb')?.deps.consts).toContain('const:cfg');
+        expect(tree.byId.get('track:verb')?.deps.consts).toContain('stmt:cfg');
+        expect(tree.byId.get('track:verb')?.deps.consts).not.toContain(
+            'const:unused',
+        );
+        // DSP `.add(2)` is pure -> `bass` reading `lfo` does NOT falsely depend on `const:shifted`!
+        expect(tree.byId.get('track:bass')?.deps.consts).not.toContain(
+            'const:shifted',
+        );
+    });
 });

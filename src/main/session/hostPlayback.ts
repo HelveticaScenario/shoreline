@@ -221,8 +221,8 @@ export class HostPlaybackController {
                             text: spliced.sourceText,
                         });
                     }
-                } else {
-                    // Owned sub-facets already matched committed audio (reverted/clean).
+                } else if (spliced.fullyApplied) {
+                    // Owned sub-facets genuinely matched committed audio (reverted/clean).
                     for (const fid of subFacets) {
                         noopClaimIds.push(fid);
                     }
@@ -422,6 +422,11 @@ export class HostPlaybackController {
             trigger,
             ...(updatedSlots.length > 0 ? { updatedSlots } : {}),
         };
+        const unclaimedSlotIds = new Set(
+            plan.slotStatuses
+                .filter((s) => s.reason === 'unclaimed')
+                .map((s) => s.id),
+        );
         const committedClaims: string[] = [...noopClaimIds];
         for (const slotId of [
             ...plan.diff.addedSlots,
@@ -429,6 +434,12 @@ export class HostPlaybackController {
             ...plan.diff.unchangedSlots,
             ...plan.diff.removedSlots,
         ]) {
+            if (unclaimedSlotIds.has(slotId)) {
+                continue;
+            }
+            if (effectiveTargetSet && !effectiveTargetSet.has(slotId)) {
+                continue;
+            }
             const partialFacets = partialAppliedBySlot.get(slotId);
             if (partialFacets) {
                 committedClaims.push(...partialFacets);
@@ -439,11 +450,13 @@ export class HostPlaybackController {
         // Also ensure any whole-slot target that was already committed & unchanged
         // or had sub-facets fully applied is included for auto-release.
         if (targetSlotIds) {
-            const committedSlotSet = new Set([
-                ...plan.diff.addedSlots,
-                ...plan.diff.updatedSlots,
-                ...plan.diff.unchangedSlots,
-            ]);
+            const committedSlotSet = new Set(
+                [
+                    ...plan.diff.addedSlots,
+                    ...plan.diff.updatedSlots,
+                    ...plan.diff.unchangedSlots,
+                ].filter((id) => !unclaimedSlotIds.has(id)),
+            );
             for (const cid of targetSlotIds) {
                 const { slotId } = parseFacetId(cid);
                 if (

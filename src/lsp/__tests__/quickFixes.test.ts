@@ -154,33 +154,24 @@ describe('spelling fixes', () => {
     test.each([
         [`a: $saw('c3').lfp(2)`, `a: $saw('c3').lpf(2)`],
         ['const v = console.lgo(1)', 'const v = console.log(1)'],
+        ['const { fooo } = { foo: 1 }', 'const { foo: fooo } = { foo: 1 }'],
+        ['const { fooo: x } = { foo: 1 }', 'const { foo: x } = { foo: 1 }'],
+        [`const { 'fooo': x } = { foo: 1 }`, `const { 'foo': x } = { foo: 1 }`],
         [
-            'const v = { const { fooo } = { foo: 1 }; fooo }',
-            'const v = { const { foo: fooo } = { foo: 1 }; fooo }',
-        ],
-        [
-            'const v = { const { fooo: x } = { foo: 1 }; x }',
-            'const v = { const { foo: x } = { foo: 1 }; x }',
-        ],
-        [
-            `const v = { const { 'fooo': x } = { foo: 1 }; x }`,
-            `const v = { const { 'foo': x } = { foo: 1 }; x }`,
-        ],
-        [
-            'const v = { const { a: { fooo } } = { a: { foo: 1 } }; fooo }',
-            'const v = { const { a: { foo: fooo } } = { a: { foo: 1 } }; fooo }',
+            'const { a: { fooo } } = { a: { foo: 1 } }',
+            'const { a: { foo: fooo } } = { a: { foo: 1 } }',
         ],
         [
             'const f = ({ fooo = 1 }: { foo?: number }) => fooo',
             'const f = ({ foo: fooo = 1 }: { foo?: number }) => fooo',
         ],
         [
-            'const v = { for (const { fooo } of [{ foo: 1 }]) {} }',
-            'const v = { for (const { foo: fooo } of [{ foo: 1 }]) {} }',
+            'for (const { fooo } of [{ foo: 1 }]) {}',
+            'for (const { foo: fooo } of [{ foo: 1 }]) {}',
         ],
         [
-            'const v = { let fooo = 1; ({ fooo } = { foo: 1 }); fooo }',
-            'const v = { let fooo = 1; ({ foo: fooo } = { foo: 1 }); fooo }',
+            'let fooo = 1;\n({ fooo } = { foo: 1 })',
+            'let fooo = 1;\n({ foo: fooo } = { foo: 1 })',
         ],
     ])('a property no error suggests: %s', async (text, expected) => {
         const { fixes, uri } = await fixesFor(text, 2339);
@@ -195,7 +186,7 @@ describe('spelling fixes', () => {
         [2339, `${OBJECT}const v = o.xyz`],
         // A property is not one of the names in scope.
         [2339, `${OBJECT}const speed = 1\nconst v = o.sped`],
-        [2339, 'const v = { const { xyz } = { foo: 1 }; xyz }'],
+        [2339, 'const { xyz } = { foo: 1 }'],
         // A name with a dash cannot follow a dot.
         [2339, `const o = { 'a-bc': 1 }\nconst v = o.a_bc`],
         // A name in scope is not a property.

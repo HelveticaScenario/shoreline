@@ -222,9 +222,7 @@ ${renderOptionsJsDocList(TRACK_OPTIONS)}
  * @example
  * const voices = $c($sine('c3'), $sine('e3'), $sine('g3'))
  * keys: voices.amp(0.5)          // Apply amplitude to all
- * const scoped = {
- *   for (const v of voices) v.scope() // Iterate
- * }
+ * for (const v of voices) v.scope() // Iterate
  * const arr = [...voices]              // Spread to array
  * const first = voices[0]              // Index access
  *

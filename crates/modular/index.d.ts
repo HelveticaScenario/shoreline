@@ -1077,7 +1077,7 @@ export interface PatchMixerSpec {
 export interface PatchSlotSpec {
   /** Canonical slot ID (`"const:lfo"`, `"track:bass"`, `"setting:$setTempo"`). */
   id: string
-  /** `"const" | "track" | "group" | "bus" | "globalSetting" | "globalCall"` */
+  /** `"const" | "statement" | "track" | "group" | "bus" | "globalSetting" | "globalCall"` */
   kind: string
   /** Top-level binding name, when this slot declares one. */
   name?: string

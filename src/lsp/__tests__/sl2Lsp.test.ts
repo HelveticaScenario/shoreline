@@ -34,7 +34,7 @@ describe('.sl2 in shoreline-lsp', () => {
         await client?.dispose();
     });
 
-    it('type-checks top-level const bindings, void global calls, types, interfaces, anonymous blocks, and new pattern methods', async () => {
+    it('type-checks top-level const bindings, void global calls, types, interfaces, and new pattern methods', async () => {
         const uri = 'file:///workspace/valid.sl2.mts';
         const text = [
             'type Cutoff = number',
@@ -46,14 +46,10 @@ describe('.sl2 in shoreline-lsp', () => {
             'const g = $groove({ timing: [0, 0.3], velocity: [1, 0.6], grid: 8 })',
             'const seq = $`c4 e4 g4 c5 g4 e4 c4 g3`.groove(g).velocity(g._velocity).lanes(2).ribbon(0, 2)',
             'const shifted = seq.trans("12")',
-            'const config: VoiceConfig = {',
-            '  const base: Cutoff = 400',
-            '  { cutoff: base * 2 }',
-            '}',
-            'bass: {',
-            '  const osc = $saw(shifted)',
-            '  osc.lpf(config.cutoff)',
-            '}',
+            'const base: Cutoff = 400',
+            'const config: VoiceConfig = { cutoff: base * 2 }',
+            'const osc = $saw(shifted)',
+            'bass: osc.lpf(config.cutoff)',
             'melody: $sine(seq).amp($adsr(seq)).amp(seq._velocity)',
         ].join('\n');
         client.open(uri, text);
@@ -61,7 +57,7 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(diags).toEqual([]);
     });
 
-    it('reports type errors on non-void top-level global calls, disallowed top-level statements, $cycle, .cycle, explicit id, and leaked :=', async () => {
+    it('reports type errors on non-void top-level global calls, $cycle, .cycle, explicit id, and leaked := while allowing top-level let and destructuring', async () => {
         const uri = 'file:///workspace/errors.sl2.mts';
         const text = [
             '$saw("c2")',
@@ -88,13 +84,13 @@ describe('.sl2 in shoreline-lsp', () => {
                     d.message.includes("instead of 'void'"),
             ),
         ).toBe(true);
-        // let and destructuring const at top level report SL1004
+        // let and destructuring const at top level are valid and do not report SL1004
         expect(
             diags.some((d) => d.range.start.line === 1 && d.code === 'SL1004'),
-        ).toBe(true);
+        ).toBe(false);
         expect(
             diags.some((d) => d.range.start.line === 2 && d.code === 'SL1004'),
-        ).toBe(true);
+        ).toBe(false);
         expect(messages.some((m) => m.includes('$cycle'))).toBe(true);
         expect(messages.some((m) => m.includes('cycle'))).toBe(true);
         expect(messages.some((m) => m.includes("'id'"))).toBe(true);
@@ -155,14 +151,12 @@ describe('.sl2 in shoreline-lsp', () => {
             ].join('\n'),
         );
 
-        // Inline variable refactor for top-level const and block-local const
+        // Inline variable refactor for top-level const
         const inlineUri = 'file:///workspace/inline.sl2.mts';
         const inlineText = [
             "const freq = 'c4'",
-            'lead: {',
-            '    const cut = 800',
-            '    $saw(freq).lpf(cut)',
-            '}',
+            'const cut = 800',
+            'lead: $saw(freq).lpf(cut)',
         ].join('\n');
         client.open(inlineUri, inlineText);
         const inlineActions = await client.request<CodeAction[]>(
@@ -229,7 +223,7 @@ describe('.sl2 in shoreline-lsp', () => {
 
     it('formats .sl2 documents via LSP textDocument/formatting', async () => {
         const uri = 'file:///workspace/format.sl2.mts';
-        const text = '$setTempo( 128 )\nconst x={const a=1;a+2}\nbass:$saw(x)';
+        const text = '$setTempo( 128 )\nconst a=1\nconst x=a+2\nbass:$saw(x)';
         client.open(uri, text);
         const edits = await client.request<TextEdit[] | null>(
             'textDocument/formatting',
@@ -242,7 +236,7 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(edits!.length).toBeGreaterThan(0);
         const formatted = applyEdits(text, edits!);
         expect(formatted).toContain('$setTempo(128)');
-        expect(formatted).toContain('const x = {');
+        expect(formatted).toContain('const x = a + 2');
         expect(formatted).toContain('bass: $saw(x)');
     });
 
@@ -282,13 +276,13 @@ describe('.sl2 in shoreline-lsp', () => {
         ).toBe(true);
     });
 
-    it('emits accurate inlay hints for const bindings and BlockExpressions without bogus .mono()', async () => {
+    it('emits accurate inlay hints for const bindings without bogus .mono()', async () => {
         const uri = 'file:///workspace/hints.sl2.mts';
         const text = [
             'const seq = $`c4 e4`',
             'const p = 0.5',
             'const osc = $saw(seq)',
-            'lead: { osc.lpf(p) }',
+            'lead: osc.lpf(p)',
         ].join('\n');
         client.open(uri, text);
         const hints = await client.request<InlayHint[]>(
@@ -391,103 +385,11 @@ describe('.sl2 in shoreline-lsp', () => {
         expect(dotLabels).not.toContain('cycle');
     });
 
-    it('handles BlockExpression extract refactors and BlockExpression-leading inlay hints in .sl2', async () => {
-        const uri = 'file:///workspace/extract-edge.sl2.mts';
-        const text = [
-            'const val = 42;',
-            'lead: {',
-            '    const a = 1',
-            '    $saw("c3").amp(a)',
-            '}',
-        ].join('\n');
-        client.open(uri, text);
-
-        // Extract final return expression of BlockExpression -> keeps `extracted` as tail return value
-        const tailStart = text.split('\n')[3].indexOf('$saw');
-        const tailEnd = text.split('\n')[3].length;
-        const tailConstActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: {
-                    diagnostics: [],
-                    only: ['refactor.extract.constant'],
-                    triggerKind: CodeActionTriggerKind.Invoked,
-                },
-                range: {
-                    end: { character: tailEnd, line: 3 },
-                    start: { character: tailStart, line: 3 },
-                },
-                textDocument: { uri },
-            },
-        );
-        expect(tailConstActions).toHaveLength(1);
-        const afterTail = applyEdits(text, editsOf(tailConstActions[0].edit));
-        expect(afterTail).toContain("const extracted = $saw('c3').amp(a)");
-        expect(afterTail).toMatch(/extracted\n\}/);
-
-        // Extracting a whole BlockExpression as a constant works
-        const blockActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: {
-                    diagnostics: [],
-                    only: ['refactor.extract.constant'],
-                    triggerKind: CodeActionTriggerKind.Invoked,
-                },
-                range: {
-                    end: { character: 1, line: 4 },
-                    start: { character: 6, line: 1 },
-                },
-                textDocument: { uri },
-            },
-        );
-        expect(blockActions).toHaveLength(1);
-        const afterBlock = applyEdits(text, editsOf(blockActions[0].edit));
-        expect(afterBlock).toContain('const extracted = {');
-        expect(afterBlock).toContain('lead: extracted');
-
-        // Extract-to-function on statements ending in BlockExpression's tail does NOT drop return value
-        const tailFnActions = await client.request<CodeAction[]>(
-            'textDocument/codeAction',
-            {
-                context: {
-                    diagnostics: [],
-                    only: ['refactor.extract.function'],
-                    triggerKind: CodeActionTriggerKind.Invoked,
-                },
-                range: {
-                    end: { character: tailEnd, line: 3 },
-                    start: { character: 4, line: 2 },
-                },
-                textDocument: { uri },
-            },
-        );
-        expect(tailFnActions).toEqual([]);
-
-        // BlockExpression-leading chains get inlay hints + editable .mono()
-        const blkUri = 'file:///workspace/block-chain-hints.sl2.mts';
-        const blkText = [
-            'lead: $saw({ const p = $`c4 e4`; p }.fast(2))',
-            'bass: $enosc({ $pan($saw("c4"), 0) }.amp(0.5))',
-        ].join('\n');
-        client.open(blkUri, blkText);
-        const blkHints = await client.request<InlayHint[]>(
-            'textDocument/inlayHint',
-            {
-                range: {
-                    end: { character: 0, line: 2 },
-                    start: { character: 0, line: 0 },
-                },
-                textDocument: { uri: blkUri },
-            },
-        );
+    it('emits pattern .groove and .velocity output resolution and mono-fold hints', async () => {
         const labelOf = (h: InlayHint) =>
             typeof h.label === 'string'
                 ? h.label
                 : h.label.map((p) => p.value).join('');
-        expect(blkHints.some((h) => labelOf(h) === '._cv')).toBe(true);
-        const monoHint = blkHints.find((h) => labelOf(h) === '.mono()');
-        expect(monoHint?.textEdits?.length).toBeGreaterThan(0);
 
         // Pattern .groove / .velocity / .playhead emit output resolution and mono-fold hints
         const patUri = 'file:///workspace/pattern-signal-hints.sl2.mts';

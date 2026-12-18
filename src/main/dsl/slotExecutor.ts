@@ -162,7 +162,10 @@ function slotIdAtOffset(
         return null;
     }
     for (const r of ranges) {
-        if (offset >= r.start && offset <= r.end) {
+        if (
+            offset >= r.start &&
+            (r.start === r.end ? offset === r.end : offset < r.end)
+        ) {
             return r.id;
         }
     }
@@ -208,18 +211,23 @@ function attachPatchSlots(
         if (mod.id.startsWith('__')) {
             continue;
         }
-        const locOffset = execution.sourceLocationMap.get(mod.id)?.offset;
-        const byOffsetId = slotIdAtOffset(ranges, locOffset);
-        let owner = byOffsetId ? byId.get(byOffsetId) : undefined;
+        // Prefer the explicit `__sl_in(...)` binding prefix first so modules
+        // created inside shared helper functions belong to the calling track/slot
+        // rather than the helper's declaration site.
+        let owner: PatchSlotSpec | undefined;
+        const slash = mod.id.indexOf('/');
+        if (slash > 0) {
+            const prefix = mod.id.slice(0, slash);
+            owner =
+                byName.get(prefix) ??
+                byId.get(prefix) ??
+                byId.get(`setting:${prefix}`) ??
+                byId.get(`call:${prefix}`);
+        }
         if (!owner) {
-            const slash = mod.id.indexOf('/');
-            if (slash > 0) {
-                const prefix = mod.id.slice(0, slash);
-                owner =
-                    byName.get(prefix) ??
-                    byId.get(`setting:${prefix}`) ??
-                    byId.get(`call:${prefix}`);
-            }
+            const locOffset = execution.sourceLocationMap.get(mod.id)?.offset;
+            const byOffsetId = slotIdAtOffset(ranges, locOffset);
+            owner = byOffsetId ? byId.get(byOffsetId) : undefined;
         }
         if (owner) {
             owner.moduleIds.push(mod.id);
@@ -301,7 +309,11 @@ function slotIdForModuleId(
 function buildOffsetMapper(
     orderedCommitted: readonly CommittedSlot[],
     tree: PatchDocumentTree,
+    sourceRanges?: readonly AssembledSlotRange[],
 ): (offset: number) => number | null {
+    const sourceRangeById = sourceRanges
+        ? new Map(sourceRanges.map((r) => [r.id, r]))
+        : null;
     const ranges: {
         assembledStart: number;
         assembledEnd: number;
@@ -314,9 +326,12 @@ function buildOffsetMapper(
             cursor += 1; // '\n' separator
         }
         const snap = orderedCommitted[i];
-        const assembledStart = cursor;
-        const assembledEnd = cursor + snap.sourceText.length;
-        cursor = assembledEnd;
+        const explicitRange = sourceRangeById?.get(snap.id);
+        const assembledStart = explicitRange ? explicitRange.start : cursor;
+        const assembledEnd = explicitRange
+            ? explicitRange.end
+            : cursor + snap.sourceText.length;
+        cursor += snap.sourceText.length;
         const live = tree.byId.get(snap.id);
         const synced = Boolean(live && live.sourceText === snap.sourceText);
         ranges.push({
@@ -344,8 +359,16 @@ function remapPartialLocations(
     execution: DSLExecutionResult,
     orderedCommitted: readonly CommittedSlot[],
     tree: PatchDocumentTree,
+    sourceOverride?: {
+        ranges: readonly AssembledSlotRange[];
+        sourceText: string;
+    },
 ): void {
-    const mapOffset = buildOffsetMapper(orderedCommitted, tree);
+    const mapOffset = buildOffsetMapper(
+        orderedCommitted,
+        tree,
+        sourceOverride?.ranges,
+    );
     const editorLines = new LineIndex(tree.source);
 
     const remapLoc = <T extends PatchLocation>(loc: T): T | undefined => {
@@ -374,7 +397,8 @@ function remapPartialLocations(
     execution.sourceLocationMap = nextSourceLocationMap;
 
     const assembledLines = new LineIndex(
-        orderedCommitted.map((s) => s.sourceText).join('\n'),
+        sourceOverride?.sourceText ??
+            orderedCommitted.map((s) => s.sourceText).join('\n'),
     );
     const nextCallEndLines: Record<number, number> = {};
     for (const [anchorStr, endLine] of Object.entries(execution.callEndLines)) {
@@ -459,18 +483,35 @@ function attributeValidationErrors(
     errors: readonly ValidationError[],
     plan: SlotMergePlan,
     tree: PatchDocumentTree,
+    patchSlots?: readonly PatchSlotSpec[],
 ): Map<string, string> {
     const changed = new Set<string>([
         ...plan.diff.addedSlots,
         ...plan.diff.updatedSlots,
     ]);
+    // A validation error in a dependent track triggered by an edited upstream
+    // `const`/`statement` must also be attributable so the upstream cone holds.
+    for (const id of [...changed]) {
+        for (const depId of tree.transitiveHardDependents(id)) {
+            changed.add(depId);
+        }
+    }
+    const slotByModuleId = new Map<string, string>();
+    if (patchSlots) {
+        for (const spec of patchSlots) {
+            for (const modId of spec.moduleIds) {
+                slotByModuleId.set(modId, spec.id);
+            }
+        }
+    }
     const attributed = new Map<string, string>();
     for (const err of errors) {
         const moduleId = err.moduleId;
         if (!moduleId) {
             continue;
         }
-        const slotId = slotIdForModuleId(moduleId, tree);
+        const slotId =
+            slotByModuleId.get(moduleId) ?? slotIdForModuleId(moduleId, tree);
         if (slotId && changed.has(slotId) && !attributed.has(slotId)) {
             attributed.set(slotId, `${err.field}: ${err.message}`);
         }
@@ -519,7 +560,9 @@ export async function executeSl2Subprograms(
     // 1. Probe valid slots in isolation via `__sl_slot(...)`.
     // When the entire file is statically valid and unscoped, this single pass
     // also serves as the fast-path execution if zero slots fail.
-    if (validRuntimeSlots.length > 0) {
+    // Scoped runs skip this probe and execute the merged scoped candidate
+    // directly in Step 2 so unclaimed broken slots never poison targeted slots.
+    if (validRuntimeSlots.length > 0 && !isScopedRun) {
         const lowered = lowerSlotsForRuntime(tree);
         const emitted = await transpiler.transpile(lowered.code);
         if (emitted.status === 'unavailable') {
@@ -548,11 +591,6 @@ export async function executeSl2Subprograms(
         }
 
         const extraTrackNames: string[] = [];
-        for (const snap of registry.snapshots.values()) {
-            if (snap.name && isTrackSlotKind(snap.kind)) {
-                extraTrackNames.push(snap.name);
-            }
-        }
         for (const slot of tree.slots) {
             if (slot.name && isTrackSlotKind(slot.kind)) {
                 extraTrackNames.push(slot.name);
@@ -627,6 +665,7 @@ export async function executeSl2Subprograms(
                             execution,
                             tentativePlan.orderedCommitted,
                             editorTree,
+                            { ranges: treeRanges, sourceText: source },
                         );
                     }
                     return {
@@ -646,6 +685,7 @@ export async function executeSl2Subprograms(
                     validationErrors,
                     tentativePlan,
                     tree,
+                    execution.patch.slots,
                 );
                 if (attributed.size > 0) {
                     for (const [slotId, msg] of attributed) {
@@ -720,7 +760,12 @@ export async function executeSl2Subprograms(
             cache: false,
             recover: true,
         });
-        const committedLowered = lowerShoreline(committedParsed, 'runtime');
+        const committedTree = isScopedRun
+            ? buildPatchDocumentTree(committedParsed)
+            : null;
+        const committedLowered = committedTree
+            ? lowerSlotsForRuntime(committedTree)
+            : lowerShoreline(committedParsed, 'runtime');
         const committedRunTable = buildRunTable(committedParsed, schemas);
         const emitted = await transpiler.transpile(committedLowered.code);
         if (emitted.status === 'unavailable') {
@@ -748,9 +793,34 @@ export async function executeSl2Subprograms(
             trackCallSpans: committedLowered.trackCallSpans,
         };
 
+        const step2Failed = new Set<string>();
+        const step2Errors = new Map<string, string>();
         let execution: DSLExecutionResult;
         try {
-            execution = executePatchScript(compiledCommitted, schemas, options);
+            execution = executePatchScript(
+                compiledCommitted,
+                schemas,
+                committedTree
+                    ? {
+                          ...options,
+                          skipFinalize: () => step2Failed.size > 0,
+                          slotRunner: (slotId, _kind, hardDeps, fn) => {
+                              if (
+                                  hardDeps.some((dep) => step2Failed.has(dep))
+                              ) {
+                                  step2Failed.add(slotId);
+                                  return;
+                              }
+                              try {
+                                  fn();
+                              } catch (err) {
+                                  step2Failed.add(slotId);
+                                  step2Errors.set(slotId, formatSlotError(err));
+                              }
+                          },
+                      }
+                    : options,
+            );
         } catch (err) {
             // If a newly added/updated slot caused a post-script assembly error
             // (e.g. bus feedback or unresolved track tap), refuse safely.
@@ -764,6 +834,34 @@ export async function executeSl2Subprograms(
                         name: null,
                         slotId: 'patch',
                     },
+                ],
+                slotStatuses: plan.slotStatuses,
+                status: 'refused',
+                tree,
+            };
+        }
+
+        if (step2Errors.size > 0) {
+            let addedNewError = false;
+            for (const [slotId, msg] of step2Errors) {
+                if (!runtimeErrors.has(slotId)) {
+                    runtimeErrors.set(slotId, msg);
+                    addedNewError = true;
+                }
+            }
+            if (addedNewError) {
+                continue;
+            }
+            return {
+                diagnostics: allStaticDiagnostics,
+                diff: plan.diff,
+                slotErrors: [
+                    ...collectSlotErrors(plan.slotStatuses),
+                    ...[...step2Errors.entries()].map(([slotId, message]) => ({
+                        message,
+                        name: tree.byId.get(slotId)?.name ?? null,
+                        slotId,
+                    })),
                 ],
                 slotStatuses: plan.slotStatuses,
                 status: 'refused',
@@ -812,6 +910,7 @@ export async function executeSl2Subprograms(
             validationErrors,
             plan,
             tree,
+            execution.patch.slots,
         );
         if (attributed.size === 0) {
             return {

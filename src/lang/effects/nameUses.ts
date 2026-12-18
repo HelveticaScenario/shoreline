@@ -72,7 +72,6 @@ export class NameUses {
 }
 
 const BLOCK_TYPES = new Set([
-    'BlockExpression',
     'BlockStatement',
     'Program',
     'StaticBlock',

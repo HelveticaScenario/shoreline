@@ -76,7 +76,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "const osc = $saw('c3')\nsound: osc.lpf('c5').amp(2.5)   // chain modules",
             "const osc = $saw('c3')\nsound: $lpf(osc, 'c4', 2)   // or use it as an input",
             "const chord = $c($saw('c3'), $saw('eb3'), $saw('g3'))\nmix: chord.amp(2.5)   // all three voices",
-            "const chord = {\n  const c = $saw('c3:m7')\n  for (const voice of c) voice.scope() // one voice at a time\n  c\n}",
+            "const chord = $saw('c3:m7')\nfor (const voice of chord) voice.scope() // one voice at a time",
             "const chord = $saw('c3:m7')\nmix: $c(...chord, $noise()).track({ gain: 4.5 })   // spread its voices",
             "const chord = $saw('c3:m7')\nbass: chord[0].lpf('c4')   // the first voice alone",
         ],

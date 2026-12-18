@@ -9,11 +9,7 @@ import type { PatchDialect } from './dialect';
 import type { OpenNode } from './nodeBase';
 import { parseShoreline } from './parser';
 import { nodeEnd, nodeStart } from './prettierLocations';
-import {
-    BLOCK_EXPRESSION,
-    RAW_PATTERN_QUOTE,
-    TRACK,
-} from './prettierShoreline';
+import { RAW_PATTERN_QUOTE, TRACK } from './prettierShoreline';
 import { toPrettierTree } from './prettierTree';
 import { withWetChains } from './prettierWetChain';
 import { requote } from './requote';
@@ -85,163 +81,12 @@ function printTypeCast(
         : ['(', printed, ')'];
 }
 
-/** Statements that end in `}` or `;` and never merge with a following `(` under ASI. */
-const BLOCK_OR_EMPTY_ENDED = new Set([
-    'BlockStatement',
-    'ClassDeclaration',
-    'EmptyStatement',
-    'ForInStatement',
-    'ForOfStatement',
-    'ForStatement',
-    'FunctionDeclaration',
-    'IfStatement',
-    'SwitchStatement',
-    'TryStatement',
-    'TSEnumDeclaration',
-    'TSInterfaceDeclaration',
-    'TSModuleDeclaration',
-    'WhileStatement',
-    'WithStatement',
-]);
-
-function mayContinueIntoParen(stmt: OpenNode | undefined): boolean {
-    if (!stmt) {
-        return false;
-    }
-    if (stmt.type === 'LabeledStatement') {
-        return mayContinueIntoParen(stmt.body as OpenNode | undefined);
-    }
-    return !BLOCK_OR_EMPTY_ENDED.has(stmt.type);
-}
-
-/** Whether `path` sits at the leftmost expression position of an enclosing target. */
-function blockExpressionParens(path: AstPath<OpenNode>): {
-    needsLeadingSemi: boolean;
-    needsParens: boolean;
-} {
-    // Walk up through chains/binary/conditional/assignment/update where our node starts the expression.
-    let child = path.node;
-    let level = 0;
-    while (true) {
-        const parent = path.getParentNode(level);
-        if (!parent) {
-            return { needsLeadingSemi: false, needsParens: false };
-        }
-        if (
-            parent.type === 'ArrowFunctionExpression' &&
-            parent.body === child
-        ) {
-            return { needsLeadingSemi: false, needsParens: true };
-        }
-        if (
-            parent.type === 'ExpressionStatement' &&
-            parent.expression === child
-        ) {
-            const grand = path.getParentNode(level + 1);
-            if (grand?.type === 'LabeledStatement' && grand[TRACK] === true) {
-                return { needsLeadingSemi: false, needsParens: false };
-            }
-            if (grand?.[BLOCK_EXPRESSION] === true) {
-                return { needsLeadingSemi: false, needsParens: false };
-            }
-            const list =
-                grand?.type === 'BlockStatement' ||
-                grand?.type === 'Program' ||
-                grand?.type === 'StaticBlock'
-                    ? (grand.body as OpenNode[] | undefined)
-                    : grand?.type === 'SwitchCase'
-                      ? (grand.consequent as OpenNode[] | undefined)
-                      : undefined;
-            const index = list ? list.indexOf(parent) : -1;
-            const prev = index > 0 ? list![index - 1] : undefined;
-            return {
-                needsLeadingSemi: index > 0 && mayContinueIntoParen(prev),
-                needsParens: true,
-            };
-        }
-        const isLeftmost =
-            (parent.type === 'MemberExpression' && parent.object === child) ||
-            (parent.type === 'CallExpression' && parent.callee === child) ||
-            (parent.type === 'OptionalCallExpression' &&
-                parent.callee === child) ||
-            (parent.type === 'OptionalMemberExpression' &&
-                parent.object === child) ||
-            (parent.type === 'ChainExpression' &&
-                parent.expression === child) ||
-            (parent.type === 'TaggedTemplateExpression' &&
-                parent.tag === child) ||
-            (parent.type === 'AssignmentExpression' && parent.left === child) ||
-            (parent.type === 'UpdateExpression' &&
-                !parent.prefix &&
-                parent.argument === child) ||
-            (parent.type === 'BinaryExpression' && parent.left === child) ||
-            (parent.type === 'LogicalExpression' && parent.left === child) ||
-            (parent.type === 'ConditionalExpression' &&
-                parent.test === child) ||
-            (parent.type === 'TSAsExpression' && parent.expression === child) ||
-            (parent.type === 'TSInstantiationExpression' &&
-                parent.expression === child) ||
-            (parent.type === 'TSSatisfiesExpression' &&
-                parent.expression === child) ||
-            (parent.type === 'TSNonNullExpression' &&
-                parent.expression === child) ||
-            (parent.type === 'SequenceExpression' &&
-                (parent.expressions as OpenNode[])[0] === child);
-        if (!isLeftmost) {
-            return { needsLeadingSemi: false, needsParens: false };
-        }
-        child = parent;
-        level++;
-    }
-}
-
-/** Whether `path` is an object literal directly as a track body. */
-function isTrackObjectBody(path: AstPath<OpenNode>): boolean {
-    const { grandparent, key, node, parent } = path;
-    return (
-        node.type === 'ObjectExpression' &&
-        key === 'expression' &&
-        parent?.type === 'ExpressionStatement' &&
-        grandparent?.type === 'LabeledStatement' &&
-        grandparent[TRACK] === true
-    );
-}
-
-/** Inserts a trailing semicolon string before the closing `}` of a printed `BlockStatement` doc. */
-function withTrailingEmptySemi(doc: Doc, semiText: string): Doc {
-    if (Array.isArray(doc)) {
-        const lastIdx = doc.length - 1;
-        if (lastIdx >= 0 && doc[lastIdx] === '}') {
-            return [...doc.slice(0, lastIdx), semiText, '}'];
-        }
-        if (lastIdx >= 0) {
-            const updated = withTrailingEmptySemi(doc[lastIdx], semiText);
-            if (updated !== doc[lastIdx]) {
-                return [...doc.slice(0, lastIdx), updated];
-            }
-        }
-        return doc;
-    }
-    if (typeof doc === 'string' && doc === '}') {
-        return `${semiText}}`;
-    }
-    if (doc && typeof doc === 'object' && 'contents' in doc) {
-        const inner = (doc as { contents: Doc }).contents;
-        const updated = withTrailingEmptySemi(inner, semiText);
-        return updated === inner ? doc : { ...doc, contents: updated };
-    }
-    return doc;
-}
-
 function withShorelineSyntax(printer: Printer): Printer {
     return {
         ...printer,
         getVisitorKeys: (node, keys) => {
             if (node.type === 'TSTypeCastExpression') {
                 return ['expression', 'typeAnnotation'];
-            }
-            if (node.type === 'BlockExpression') {
-                return ['body', 'directives'];
             }
             return printer.getVisitorKeys!(node, keys);
         },
@@ -254,43 +99,8 @@ function withShorelineSyntax(printer: Printer): Printer {
             if (node.type === 'TSTypeCastExpression') {
                 return printTypeCast(path, print);
             }
-            if (node.type === 'BlockExpression') {
-                const body = node.body as OpenNode[];
-                const endsWithEmpty =
-                    body.length > 0 && body.at(-1)?.type === 'EmptyStatement';
-                node.type = 'BlockStatement';
-                let printed: Doc;
-                try {
-                    printed = printer.print(path, options, print, args);
-                } finally {
-                    node.type = 'BlockExpression';
-                }
-                if (endsWithEmpty) {
-                    const lastNonEmpty = body.findLast(
-                        (s) => s.type !== 'EmptyStatement',
-                    );
-                    if (!lastNonEmpty) {
-                        printed = '{ ; }';
-                    } else if (lastNonEmpty.type === 'ExpressionStatement') {
-                        printed = withTrailingEmptySemi(
-                            printed,
-                            options.semi ? ';' : ';;',
-                        );
-                    }
-                }
-                const { needsLeadingSemi, needsParens } =
-                    blockExpressionParens(path);
-                if (!needsParens) {
-                    return printed;
-                }
-                return needsLeadingSemi && !options.semi
-                    ? [';(', printed, ')']
-                    : ['(', printed, ')'];
-            }
             const printed = printer.print(path, options, print, args);
-            return isArgumentBinding(path) ||
-                isLabelledSequence(path) ||
-                isTrackObjectBody(path)
+            return isArgumentBinding(path) || isLabelledSequence(path)
                 ? unbracketed(printed)
                 : printed;
         },

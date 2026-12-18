@@ -521,4 +521,52 @@ describe('HostFacetTracker', () => {
             h.dispose();
         }
     });
+
+    it('tracks granular facet claims alongside top-level function, let, destructuring, and imperative statements', () => {
+        const patch = [
+            'const cfg = { cutoff: 800 }',
+            'function bump() { cfg.cutoff = 1200 }',
+            'bump()',
+            'const [noteA, noteB] = ["c3", "g2"]',
+            'let level = 2',
+            'for (let i = 0; i < 2; i++) { level += 0.5 }',
+            'keys: $saw(noteA).lpf(cfg.cutoff).amp(level).reverb(2)',
+            'bass: $sine(noteB)',
+        ].join('\n');
+        const h = createHarness(patch);
+        try {
+            h.runPlayback(h.hostPeerId);
+            expect(h.claimOwners()).toEqual({});
+
+            // Host edits the top-level `for` statement (`stmt:level`), Guest edits `keys`'s `.reverb(2)` -> `.reverb(4)`
+            h.editReplace(h.hostPeerId, 'level += 0.5', 'level += 1');
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
+            expect(h.claimOwners()).toEqual({
+                'stmt:level': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Guest presses Cmd+Enter -> applies ONLY `.reverb(4)`, keeping Host's `stmt:level` edit dirty!
+            const guestRun = h.runPlayback('peer-guest', 'claimed');
+            expect(guestRun.kind).toBe('run');
+            if (guestRun.kind === 'run') {
+                expect(guestRun.source).toContain('.reverb(4)');
+                expect(guestRun.source).toContain('level += 0.5');
+            }
+            expect(h.claimOwners()).toEqual({
+                'stmt:level': h.hostPeerId,
+            });
+
+            // Host presses Cmd+Enter -> applies `stmt:level` (`level += 1`) cleanly!
+            const hostRun = h.runPlayback(h.hostPeerId, 'claimed');
+            expect(hostRun.kind).toBe('run');
+            if (hostRun.kind === 'run') {
+                expect(hostRun.source).toContain('.reverb(4)');
+                expect(hostRun.source).toContain('level += 1');
+            }
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
 });

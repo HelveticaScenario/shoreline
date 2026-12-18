@@ -588,7 +588,7 @@ describe('HostAssetStore & GuestAssetCache', () => {
         ).rejects.toThrow();
     });
 
-    it('extracts and fetches assets inside .sl2 block expressions', async () => {
+    it('extracts and fetches assets across top-level declarations and tracks', async () => {
         const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-sl2-asset-'));
         cleanups.push(tmp);
         const ws = path.join(tmp, 'host-ws');
@@ -628,7 +628,8 @@ describe('HostAssetStore & GuestAssetCache', () => {
 
         const sl2Source = [
             "lead: $saw('c2')",
-            "kick: { const s = $sampler('wavs/kick.wav'); s }.track({ gain: 4 })",
+            "const s = $sampler('wavs/kick.wav')",
+            'kick: s.track({ gain: 4 })',
         ].join('\n');
         await guestCache.ensureAssetsReferencedInSource(
             sl2Source,

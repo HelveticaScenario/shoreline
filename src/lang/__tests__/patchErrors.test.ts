@@ -11,16 +11,14 @@ import { errorsIn } from './errorsIn';
 describe('what a patch cannot hold at its top level', () => {
     const returns =
         '`return` only works inside a function. To skip tracks, comment them out.';
-    const blockReturns =
-        '`return` is not allowed inside a block expression; the last expression is returned automatically.';
     const awaits = '`await` only works inside an async function.';
     const imports = 'A patch cannot import from other files.';
     const exports = 'A patch cannot use `export`, except inside a namespace.';
 
     test.each([
         ['kick: $saw(1)\nreturn\nlead: $sine(2)', 'return', returns],
-        ['const _ = { if (true) { return $saw(1) } }', 'return', blockReturns],
-        ['const _ = { for (const x of []) return }', 'return', blockReturns],
+        ['if (true) { return $saw(1) }', 'return', returns],
+        ['for (const x of []) return', 'return', returns],
         ['await 5', 'await', awaits],
         ['kick: $saw(await x)', 'await', awaits],
         ['for await (const x of xs) {}', 'await', awaits],
@@ -35,12 +33,12 @@ describe('what a patch cannot hold at its top level', () => {
         ["import type { X } from 'y'", "import type { X } from 'y'", imports],
         ["import x = require('y')", "import x = require('y')", imports],
         [
-            'const _ = { namespace N { import x = require("y") } }',
+            'namespace N { import x = require("y") }',
             'import x = require("y")',
             imports,
         ],
         [
-            'const _ = { declare module "x" { import a from "b" } }',
+            'declare module "x" { import a from "b" }',
             'import a from "b"',
             imports,
         ],
@@ -71,12 +69,12 @@ describe('what a patch cannot hold at its top level', () => {
             imports,
         ],
         [
-            'const _ = { declare module "x" { export * from "y" } }',
+            'declare module "x" { export * from "y" }',
             'export * from "y"',
             imports,
         ],
         [
-            'const _ = { namespace N { namespace M { export * from "y" } } }',
+            'namespace N { namespace M { export * from "y" } }',
             'export * from "y"',
             imports,
         ],
@@ -91,17 +89,17 @@ describe('what a patch cannot hold at its top level', () => {
     });
 
     test.each([
-        'const _ = { function f() { return 1 } }',
+        'function f() { return 1 }',
         'const f = async () => { await 1; for await (const x of y) {} }',
-        'const _ = { class A { m() { return 1 } } }',
+        'class A { m() { return 1 } }',
         'const o = { get x() { return 1 } }',
-        'const _ = { namespace N { export const q = 1 } }',
-        'const _ = { namespace N { export namespace M { export enum E { A } } } }',
-        'const _ = { namespace N { import z = M.q } }',
-        'const _ = { namespace N { export import z = M.q } }',
+        'namespace N { export const q = 1 }',
+        'namespace N { export namespace M { export enum E { A } } }',
+        'namespace N { import z = M.q }',
+        'namespace N { export import z = M.q }',
         'const f = function () { return new.target }',
-        'const _ = { enum E { A }\nconst enum F { B } }',
-        'const _ = { class P { constructor(public f: number) {} } }',
+        'enum E { A }\nconst enum F { B }',
+        'class P { constructor(public f: number) {} }',
     ])('%s is fine', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });
@@ -120,10 +118,10 @@ describe('what a patch cannot hold at its top level', () => {
 describe('a name that lowered code keeps for itself', () => {
     test.each([
         ['const __sl_t0 = 1', '__sl_t0', '__sl_t0'],
-        ['const _ = { let { a: [__sl_x] } = y }', '__sl_x', '__sl_x'],
-        ['const _ = { function __sl_bind() {} }', '__sl_bind', '__sl_bind'],
+        ['let { a: [__sl_x] } = y', '__sl_x', '__sl_x'],
+        ['function __sl_bind() {}', '__sl_bind', '__sl_bind'],
         ['const f = (__sl_x: number) => 1', '__sl_x', '__sl_x'],
-        ['const _ = { class __sl_A {} }', '__sl_A', '__sl_A'],
+        ['class __sl_A {}', '__sl_A', '__sl_A'],
         ['a: $saw(__sl_x := 1)', '__sl_x', '__sl_x'],
         ['const \\u{5f}_sl_t0 = 1', '\\u{5f}_sl_t0', '__sl_t0'],
         ['const f = (\\u005f_sl_x?: number) => 1', '\\u005f_sl_x', '__sl_x'],
@@ -140,8 +138,8 @@ describe('a name that lowered code keeps for itself', () => {
     test.each([
         'const a = { __sl_x: 1 }.__sl_x',
         "const a = '__sl_x'",
-        'const _ = { class A { __sl_x = 1 } }',
-        'const _ = { enum E { __sl_x } }',
+        'class A { __sl_x = 1 }',
+        'enum E { __sl_x }',
         'const __slow = 1',
     ])('%s is fine', (source) => {
         expect(errorsIn(source)).toEqual([]);
@@ -182,16 +180,16 @@ describe('a name bound with :=', () => {
         `\`${name}\` is used before \`${name} :=\` gives it a value.`;
 
     test.each([
-        ['const _ = { $saw(seq := 1)\nseq = 5 }', ['seq']],
-        ['const _ = { seq = 5\n$saw(seq := 1) }', ['seq']],
-        ['const _ = { $saw(n := 1)\nn += 1 }', ['n']],
-        ['const _ = { $saw(n := 1)\nn++ }', ['n']],
-        ['const _ = { $saw(n := 1)\n--n }', ['n']],
-        ['const _ = { $saw(n := 1);\n[n] = [2] }', ['n']],
-        ['const _ = { $saw(n := 1);\n({ a: n = 3, ...n } = o) }', ['n', 'n']],
-        ['const _ = { $saw(n := 1)\nfor (n of [2]) {} }', ['n']],
-        ['const _ = { $saw(n := 1)\nfor (n in {}) {} }', ['n']],
-        ['const _ = { $saw(n := 1)\nconst f = () => { n = 2 } }', ['n']],
+        ['{ $saw(seq := 1)\nseq = 5 }', ['seq']],
+        ['{ seq = 5\n$saw(seq := 1) }', ['seq']],
+        ['{ $saw(n := 1)\nn += 1 }', ['n']],
+        ['{ $saw(n := 1)\nn++ }', ['n']],
+        ['{ $saw(n := 1)\n--n }', ['n']],
+        ['{ $saw(n := 1);\n[n] = [2] }', ['n']],
+        ['{ $saw(n := 1);\n({ a: n = 3, ...n } = o) }', ['n', 'n']],
+        ['{ $saw(n := 1)\nfor (n of [2]) {} }', ['n']],
+        ['{ $saw(n := 1)\nfor (n in {}) {} }', ['n']],
+        ['{ $saw(n := 1)\nconst f = () => { n = 2 } }', ['n']],
         ['const f = (x) => [n := x, n = 2]', ['n']],
         ['const _ = c ? [n := 1, n++] : 0', ['n']],
     ])('gets no new value: %s', (source, names) => {
@@ -205,27 +203,27 @@ describe('a name bound with :=', () => {
     });
 
     test.each([
-        'const _ = { $saw(n := 1)\nconst f = (n) => { n = 2 } }',
-        'const _ = { $saw(n := 1)\n{ let n = 2; n = 3 } }',
-        'const _ = { const f = (x) => $saw(n := x)\nlet n = 1\nn = 2 }',
-        'const _ = { $saw(n := 1)\no.n = 2 }',
-        'const _ = { $saw(n := 1)\nconst o = { n: 2 } }',
-        'const _ = { $saw(n := 1)\nn.value = 2 }',
+        '{ $saw(n := 1)\nconst f = (n) => { n = 2 } }',
+        '{ $saw(n := 1)\n{ let n = 2; n = 3 } }',
+        'const f = (x) => $saw(n := x)\nlet n = 1\nn = 2',
+        '{ $saw(n := 1)\no.n = 2 }',
+        '{ $saw(n := 1)\nconst o = { n: 2 } }',
+        '{ $saw(n := 1)\nn.value = 2 }',
     ])('shares no value with another n: %s', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });
 
     test.each([
         'const x = [n := 1, n := 2]',
-        'const _ = { $saw(n := 1)\n$saw(n := 2) }',
+        '{ $saw(n := 1)\n$saw(n := 2) }',
         '$saw(n := n := 1)',
-        'const _ = { const n = 1\n$saw(n := 2) }',
-        'const _ = { $saw(n := 1)\nconst n = 2 }',
-        'const _ = { $saw(n := 1)\nfunction n() {} }',
+        '{ const n = 1\n$saw(n := 2) }',
+        '{ $saw(n := 1)\nconst n = 2 }',
+        '{ $saw(n := 1)\nfunction n() {} }',
         'const f = (n) => $saw(n := 1)',
         'const f = (n) => { $saw(n := 1) }',
-        'const _ = { function f(n) { $saw(n := 1) } }',
-        'const _ = { try {} catch (n) { $saw(n := 1) } }',
+        'function f(n) { $saw(n := 1) }',
+        'try {} catch (n) { $saw(n := 1) }',
     ])('is the only n of its block: %s', (source) => {
         expect(errorsIn(source)).toEqual([
             [
@@ -237,8 +235,8 @@ describe('a name bound with :=', () => {
     });
 
     test.each([
-        'const _ = { $saw(n := 1)\nif (c) { $saw(n := 2) } }',
-        'const _ = { $saw(n := 1)\nif (c) $saw(n := 2) }',
+        '{ $saw(n := 1)\nif (c) { $saw(n := 2) } }',
+        '{ $saw(n := 1)\nif (c) $saw(n := 2) }',
         'const x = c ? (n := 1) : (n := 2)',
         '$saw(n := 1, () => (n := 2))',
         'const f = (n) => c ? (n := 1) : 0',
@@ -267,11 +265,11 @@ describe('a name bound with :=', () => {
         'const x = [a, a := 1]',
         'const f = (n) => $sine(a).amp(a := n)',
         'const _ = c ? $sine(a).amp(a := 1) : 0',
-        'const _ = { o[a] = (a := 1) }',
+        'o[a] = (a := 1)',
         'out: $sine(`${a} c`).amp(a := 1)',
-        'const _ = { if (c) $sine(a).amp(a := 1) }',
+        'if (c) $sine(a).amp(a := 1)',
         'out: $sine(x ? a : 1).amp(a := 1)',
-        'const _ = { class C { static x = a; [(a := 1)] = 2 } }',
+        '{ class C { static x = a; [(a := 1)] = 2 } }',
     ])('is not read before it has a value: %s', (source) => {
         expect(errorsIn(source)).toEqual([
             ['a', DIAGNOSTIC_CODES.INLINE_BINDING, early('a')],
@@ -283,15 +281,15 @@ describe('a name bound with :=', () => {
         'out: $sine(() => a).amp(a := 1)',
         'out: $sine(function () { return a }).amp(a := 1)',
         'out: $sine(a := () => a)',
-        'const _ = { class C { x = a; [(a := 1)] = 2 } }',
-        'const _ = { const { x = a } = { y: (a := 1) } }',
-        'const _ = { ({ x = a } = { y: (a := 1) }) }',
-        'const _ = { for (const { x = a } of (a := [])) {} }',
-        'const _ = { const x: typeof a = (a := 1) }',
+        '{ class C { x = a; [(a := 1)] = 2 } }',
+        '{ const { x = a } = { y: (a := 1) } }',
+        '({ x = a } = { y: (a := 1) })',
+        '{ for (const { x = a } of (a := [])) {} }',
+        '{ const x: typeof a = (a := 1) }',
         'out: $sine(x as typeof a).amp(a := 1)',
         'out: $sine((a) => a).amp(a := 1)',
-        'const _ = { for (const x of (a := [1])) { $sine(a) } }',
-        'const _ = { if (c) $sine(1)\nelse if (a := 1) $sine(a) }',
+        '{ for (const x of (a := [1])) { $sine(a) } }',
+        '{ if (c) $sine(1)\nelse if (a := 1) $sine(a) }',
         'out: $sine(o.a).amp(a := 1)',
         'out: $sine({ a: 1 }).amp(a := 1)',
     ])('can be read: %s', (source) => {
@@ -314,66 +312,38 @@ describe('where := cannot go', () => {
     } = BINDING_MESSAGES;
 
     test.each([
-        ['const _ = { x.y := 1 }', ':=', NOT_A_NAME],
-        ['const _ = { while (a := 1) {} }', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
-        [
-            'const _ = { do {} while (a := 1) }',
-            'a := 1',
-            UNSUPPORTED_IN_LOOP_HEAD,
-        ],
-        [
-            'const _ = { for (; a := 1;) {} }',
-            'a := 1',
-            UNSUPPORTED_IN_LOOP_HEAD,
-        ],
-        [
-            'const _ = { for (;; a := 1) {} }',
-            'a := 1',
-            UNSUPPORTED_IN_LOOP_HEAD,
-        ],
-        [
-            'const _ = { function f(p = (a := 1)) {} }',
-            'a := 1',
-            UNSUPPORTED_IN_SIGNATURE,
-        ],
+        ['x.y := 1', ':=', NOT_A_NAME],
+        ['while (a := 1) {}', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['do {} while (a := 1)', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['for (; a := 1;) {}', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['for (;; a := 1) {}', 'a := 1', UNSUPPORTED_IN_LOOP_HEAD],
+        ['function f(p = (a := 1)) {}', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
         ['const f = (p = (a := 1)) => p', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
+        ['function f({ p = (a := 1) }) {}', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
         [
-            'const _ = { function f({ p = (a := 1) }) {} }',
+            'class C { constructor(public p = (a := 1)) {} }',
             'a := 1',
             UNSUPPORTED_IN_SIGNATURE,
         ],
+        ['class C { x = (a := 1) }', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
+        ['class C { static x = (a := 1) }', 'a := 1', UNSUPPORTED_IN_SIGNATURE],
         [
-            'const _ = { class C { constructor(public p = (a := 1)) {} } }',
-            'a := 1',
-            UNSUPPORTED_IN_SIGNATURE,
-        ],
-        [
-            'const _ = { class C { x = (a := 1) } }',
-            'a := 1',
-            UNSUPPORTED_IN_SIGNATURE,
-        ],
-        [
-            'const _ = { class C { static x = (a := 1) } }',
-            'a := 1',
-            UNSUPPORTED_IN_SIGNATURE,
-        ],
-        [
-            'const _ = { async function f(x) { return x ? $sine(a := await x) : 0 } }',
+            'async function f(x) { return x ? $sine(a := await x) : 0 }',
             'a := await x',
             UNSUPPORTED_IN_SUSPENDING_BRANCH,
         ],
         [
-            'const _ = { async function f(x) { return x?.y(a := 1, await x) ?? o?.y(await (b := 1)) } }',
+            'async function f(x) { return x?.y(a := 1, await x) ?? o?.y(await (b := 1)) }',
             'b := 1',
             UNSUPPORTED_IN_SUSPENDING_BRANCH,
         ],
         [
-            'const _ = { async function f(x) { x ??= [a := 1, await x] } }',
+            'async function f(x) { x ??= [a := 1, await x] }',
             'a := 1',
             UNSUPPORTED_IN_SUSPENDING_BRANCH,
         ],
         [
-            'const _ = { function* f(x) { return x && (a := yield x) } }',
+            'function* f(x) { return x && (a := yield x) }',
             'a := yield x',
             UNSUPPORTED_IN_SUSPENDING_BRANCH,
         ],
@@ -398,8 +368,8 @@ describe('where := cannot go', () => {
     );
 
     test.each([
-        'const _ = { async function f(x) { return x ? (async () => [a := await x])() : 0 } }',
-        'const _ = { async function f(x) { return $sine(a := await x) } }',
+        'async function f(x) { return x ? (async () => [a := await x])() : 0 }',
+        'async function f(x) { return $sine(a := await x) }',
     ])('%s is fine', (source) => {
         expect(errorsIn(source)).toEqual([]);
     });
@@ -428,12 +398,12 @@ describe('a := names a value inside a larger expression', () => {
             '`:=` names a value inside a larger expression, not a whole track. Write `S_lead$2: $saw(1)` for a track.',
         ],
         [
-            'const _ = { x := 1 }',
+            'x := 1',
             'x :=',
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x = 1`.',
         ],
         [
-            'const _ = { (x := 1) }',
+            '(x := 1)',
             '(x :=',
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x = 1`.',
         ],
@@ -443,7 +413,7 @@ describe('a := names a value inside a larger expression', () => {
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x: number = 1`.',
         ],
         [
-            'const _ = { if (true) {\n  x := $saw(1)\n    .lpf(1)\n} }',
+            'if (true) {\n  x := $saw(1)\n    .lpf(1)\n}',
             'x :=',
             '`:=` names a value inside a larger expression, not a whole statement. Write `const x = …`.',
         ],
@@ -456,7 +426,7 @@ describe('a := names a value inside a larger expression', () => {
     test('each `:=` in a comma list that is a whole statement is refused', () => {
         const message = (name: string, value: string) =>
             `\`:=\` names a value inside a larger expression, not a whole statement. Write \`const ${name} = ${value}\`.`;
-        expect(errorsIn('const _ = { x := 1, y := 2 }')).toEqual([
+        expect(errorsIn('x := 1, y := 2')).toEqual([
             ['x :=', DIAGNOSTIC_CODES.WHOLE_BINDING, message('x', '1')],
             ['y :=', DIAGNOSTIC_CODES.WHOLE_BINDING, message('y', '2')],
         ]);
@@ -471,7 +441,7 @@ describe('a := names a value inside a larger expression', () => {
             'track',
         ],
         ['lead: (n := $saw(1)) satisfies Collection', 'lead: (n :=', 'track'],
-        ['const _ = { (x := 1) as number }', '(x :=', 'statement'],
+        ['(x := 1) as number', '(x :=', 'statement'],
     ])('%j, behind a type, is refused', (source, text, whole) => {
         expect(
             errorsIn(source).map(([found, code, message]) => [

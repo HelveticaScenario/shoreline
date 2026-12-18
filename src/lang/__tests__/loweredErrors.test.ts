@@ -56,7 +56,7 @@ describe('an error in a lowered patch is at its place in the patch', () => {
         ],
         [
             'a line after a name',
-            'kick: {\n    id(a := 1)\n    boom(a)\n}',
+            '{\n    id(a := 1)\n    boom(a)\n}',
             'boom(a)\n}',
         ],
         [
@@ -89,25 +89,21 @@ describe('an error in a lowered patch is at its place in the patch', () => {
             'kick: id(o)\n    .first(a := 1)\n    .boom(a)\n    .last()',
             'boom(a)\n    .last()',
         ],
-        [
-            'a line after an enum',
-            'const _ = {\n    enum E { A, B }\n    boom(E.A)\n}',
-            'boom(E.A)\n}',
-        ],
+        ['a line after an enum', 'enum E { A, B }\nboom(E.A)', 'boom(E.A)'],
         [
             'a line after a namespace',
-            'const _ = {\n    namespace N {\n        export const x = 1\n    }\n    boom(N.x)\n}',
-            'boom(N.x)\n}',
+            'namespace N {\n    export const x = 1\n}\nboom(N.x)',
+            'boom(N.x)',
         ],
         [
             'a namespace',
-            'const _ = {\n    namespace N {\n        export const x = boom(y := 1)\n    }\n}',
-            'boom(y := 1)\n    }\n}',
+            'namespace N {\n    export const x = boom(y := 1)\n}',
+            'boom(y := 1)\n}',
         ],
         [
             'a loop without braces',
-            'const _ = {\n    for (const x of [1])\n        boom(y := x)\n}',
-            'boom(y := x)\n}',
+            'for (const x of [1])\n    boom(y := x)',
+            'boom(y := x)',
         ],
     ])('%s', (_name, source, text) => {
         const chain = {

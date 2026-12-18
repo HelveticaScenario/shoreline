@@ -240,6 +240,113 @@ describe('.sl2 sub-program partial execution & SlotRegistry', () => {
         expect(validatePatchGraph(unblocked.execution.patch)).toEqual([]);
     });
 
+    it('runs full top-level JS/TS (function, let, destructuring, loops, indirect mutation) and isolates errors to dependent tracks', async () => {
+        const registry = new SlotRegistry();
+        const v1 = [
+            'const cfg = { cutoff: 800 }',
+            'function bump() { cfg.cutoff = 1200 }',
+            'bump()',
+            'const [noteA, noteB] = ["c3", "g2"]',
+            'let level = 2',
+            'for (let i = 0; i < 2; i++) { level += 0.5 }',
+            'keys: $saw(noteA).lpf(cfg.cutoff).amp(level)',
+            'bass: $sine(noteB)',
+        ].join('\n');
+
+        const init = await runSubprograms(v1, registry);
+        expect(init.status).toBe('ok');
+        if (init.status !== 'ok') return;
+        expect(validatePatchGraph(init.execution.patch)).toEqual([]);
+
+        // Break `bump()` at runtime while editing `bass:` -> `const:bump`,
+        // `stmt:0`, and `track:keys` hold last-good audio, while `track:bass` updates live.
+        const v2 = [
+            'const cfg = { cutoff: 800 }',
+            'function bump() { throw new Error("boom"); cfg.cutoff = 1200 }',
+            'bump()',
+            'const [noteA, noteB] = ["c3", "g2"]',
+            'let level = 2',
+            'for (let i = 0; i < 2; i++) { level += 0.5 }',
+            'keys: $saw(noteA).lpf(cfg.cutoff).amp(level)',
+            'bass: $sine(noteB).amp(0.5)',
+        ].join('\n');
+
+        const partial = await runSubprograms(v2, registry);
+        expect(partial.status).toBe('ok');
+        if (partial.status !== 'ok') return;
+        expect(partial.partial).toBe(true);
+        expect(partial.diff.staleSlots).toContain('const:bump');
+        expect(partial.diff.staleSlots).toContain('stmt:bump');
+        expect(partial.diff.staleSlots).toContain('track:keys');
+        expect(partial.diff.staleSlots).not.toContain('track:bass');
+        expect(partial.diff.updatedSlots).toContain('track:bass');
+        expect(validatePatchGraph(partial.execution.patch)).toEqual([]);
+
+        // Editing shared destructured `const [noteA, noteB]` while `keys` is broken
+        // is blocked atomically (so `noteA` and `noteB` never skew).
+        const v3 = v2.replace('["c3", "g2"]', '["c3", "d2"]');
+        const blocked = await runSubprograms(v3, registry);
+        expect(blocked.status).toBe('ok');
+        if (blocked.status !== 'ok') return;
+        expect(blocked.partial).toBe(true);
+        expect(blocked.diff.staleSlots).toContain('const:noteA,noteB');
+        expect(validatePatchGraph(blocked.execution.patch)).toEqual([]);
+
+        // Fixing `bump()` unblocks everything cleanly.
+        const v4 = v3.replace('throw new Error("boom"); ', '');
+        const fixed = await runSubprograms(v4, registry);
+        expect(fixed.status).toBe('ok');
+        if (fixed.status !== 'ok') return;
+        expect(fixed.partial).toBe(false);
+        expect(validatePatchGraph(fixed.execution.patch)).toEqual([]);
+    });
+
+    it('preserves closure identity, helper-function track ownership, Object.assign, and upstream const validation isolation', async () => {
+        const registry = new SlotRegistry();
+        const v1 = [
+            'let count = 1, inc = () => { count += 1 }',
+            'inc()',
+            'const cfg = { cutoff: 800 }',
+            'Object.assign(cfg, { cutoff: 1000 })',
+            'function voice(n: string) { return $saw(n).lpf(cfg.cutoff).amp(count) }',
+            'bass: voice("c2")',
+            'lead: $sine("e4")',
+        ].join('\n');
+
+        const init = await runSubprograms(v1, registry);
+        expect(init.status).toBe('ok');
+        if (init.status !== 'ok') return;
+        expect(validatePatchGraph(init.execution.patch)).toEqual([]);
+        // Modules created inside `voice("c2")` must belong to `track:bass`, NOT `const:voice`!
+        const bassSlot = init.execution.patch.slots?.find(
+            (s) => s.id === 'track:bass',
+        );
+        expect(bassSlot?.moduleIds.length).toBeGreaterThan(0);
+        // `inc()` mutated the SAME outer `count` binding (`1 -> 2`), so `amp` received 2!
+        const ampMod = init.execution.patch.modules.find((m) =>
+            m.id.startsWith('bass/$amp'),
+        );
+        expect(ampMod?.params).toMatchObject({ factor: 2 });
+
+        // Setting `cfg.cutoff = NaN` triggers a Rust validation error on `bass/$lpf`,
+        // which must isolate `const:cfg` + `track:bass` while `track:lead` updates live!
+        const v2 = [
+            'let count = 1, inc = () => { count += 1 }',
+            'inc()',
+            'const cfg = { cutoff: NaN }',
+            'Object.assign(cfg, { cutoff: NaN })',
+            'function voice(n: string) { return $saw(n).lpf(cfg.cutoff).amp(count) }',
+            'bass: voice("c2")',
+            'lead: $sine("g4")',
+        ].join('\n');
+        const isolated = await runSubprograms(v2, registry);
+        expect(isolated.status).toBe('ok');
+        if (isolated.status !== 'ok') return;
+        expect(isolated.diff.updatedSlots).toContain('track:lead');
+        expect(isolated.diff.staleSlots).toContain('track:bass');
+        expect(validatePatchGraph(isolated.execution.patch)).toEqual([]);
+    });
+
     it('allows a track using symbolic TrackTap to update while the tapped sibling track is stale-running', async () => {
         const registry = new SlotRegistry();
 
@@ -327,7 +434,7 @@ describe('.sl2 sub-program partial execution & SlotRegistry', () => {
         );
     });
 
-    it('rejects global settings called inside a track block without affecting sibling tracks', async () => {
+    it('rejects global settings called inside a track without affecting sibling tracks', async () => {
         const registry = new SlotRegistry();
 
         await runSubprograms(
@@ -340,7 +447,7 @@ describe('.sl2 sub-program partial execution & SlotRegistry', () => {
         const bad = await runSubprograms(
             [
                 '$setTempo(120)',
-                'bass: { $setTempo(180); $saw("d2") }',
+                'bass: (() => { $setTempo(180); return $saw("d2") })()',
                 'lead: $sine("g4")',
             ].join('\n'),
             registry,

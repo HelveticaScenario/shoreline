@@ -1701,7 +1701,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         params: [],
         examples: [
             'const trail = $v.buffer()\nconst visual = $v.osc(8, $v.time).hsv().mult(0.2).add(trail.read({ zoom: 1.01, rotate: 0.002 }).mult(0.96)).write(trail).out()',
-            'const visual = {\n  const a = $v.buffer()\n  const b = $v.buffer()\n  a.write($v.hsv($v.time, 1, $v.shape(0.08)).add(b.read({ rotate: 0.01 }).mult(0.95)))\n  b.write(a.read({ zoom: 1.03 }).mult(0.9))\n  $v.out(a.read())\n}',
+            'const a = $v.buffer()\nconst b = $v.buffer()\na.write($v.hsv($v.time, 1, $v.shape(0.08)).add(b.read({ rotate: 0.01 }).mult(0.95)))\nb.write(a.read({ zoom: 1.03 }).mult(0.9))\nconst visual = $v.out(a.read())',
         ],
         declarations: ['buffer(): VideoBuffer;'],
     },

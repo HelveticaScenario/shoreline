@@ -27,9 +27,9 @@ renames('a type', [
 renames('a member', [
     [
         'to a keyword, beside a shorthand that reads it',
-        'const o = { g|: 1 }\na: {\n  const { g } = o\n  $saw(g)\n}',
+        'const o = { g|: 1 }\nconst { g } = o\na: $saw(g)',
         'default',
-        'const o = { default: 1 }\na: {\n  const { default: g } = o\n  $saw(g)\n}',
+        'const o = { default: 1 }\nconst { default: g } = o\na: $saw(g)',
     ],
     [
         'to a keyword, from a shorthand',
@@ -81,15 +81,15 @@ renames('a member', [
     ],
     [
         'that is private, as that of another class',
-        'const _ = {\n  class A { #a| = 1; m() { return this.#a } }\n  class B extends A { #b = 2 }\n  B\n}',
+        'class A { #a| = 1; m() { return this.#a } }\nclass B extends A { #b = 2 }',
         '#b',
-        'const _ = {\n  class A { #b = 1; m() { return this.#b } }\n  class B extends A { #b = 2 }\n  B\n}',
+        'class A { #b = 1; m() { return this.#b } }\nclass B extends A { #b = 2 }',
     ],
     [
         'that a class takes over',
-        'const _ = {\n  class A { a() { return 1 } }\n  class B extends A { a|() { return 2 } }\n  B\n}',
+        'class A { a() { return 1 } }\nclass B extends A { a|() { return 2 } }',
         'b',
-        'const _ = {\n  class A { b() { return 1 } }\n  class B extends A { b() { return 2 } }\n  B\n}',
+        'class A { b() { return 1 } }\nclass B extends A { b() { return 2 } }',
     ],
 ]);
 

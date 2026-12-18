@@ -38,24 +38,18 @@ describe('generated DSL lib', () => {
                 const pair = $saw(['c3', 'e3']);
                 out: pair[0].amp(2);
                 out2: pair[1][0].add(1);
-                const scoped = {
-                    for (const voice of $sine(['c3', 'g3'])) voice.scope();
-                    $deferred(2)[1].set($sine('c3'));
-                };
+                for (const voice of $sine(['c3', 'g3'])) voice.scope();
+                $deferred(2)[1].set($sine('c3'));
                 out3: $saw([pair[0], pair[1][0]]);
                 const ranged = $r($sine('1hz'), $sine('2hz')[0]).range(0, 1);
                 out4: $sine($clock._tempo.div(60));
                 const tap = $trackTap('bass');
-                const tapChecks = {
-                    tap[0].level.range(0, 1);
-                    for (const c of tap) c.panning.range(-1, 1);
-                };
+                tap[0].level.range(0, 1);
+                for (const c of tap) c.panning.range(-1, 1);
                 const seq = $('[c4,e4] [g4,b4]');
                 out5: $perc(seq[1]);
                 out6: $perc(seq[1]._trig);
-                const seqScope = {
-                    for (const voice of seq) voice._gate.scope();
-                };
+                for (const voice of seq) voice._gate.scope();
             `);
         expect(patchErrors).toEqual([]);
     });
@@ -112,14 +106,12 @@ describe('generated DSL lib', () => {
             await errorsIn(`
                 const clip = $v.video('/clips/loop.mp4');
                 out: $sine(clip._playhead.mul(100));
-                const checks = {
-                    clip.out()._playhead.scope();
-                    clip.preview()._playhead.scope();
-                    $v.out(clip)._playhead.scope();
-                    $v.preview(clip)._playhead.scope();
-                    clip._playhead.range(0, 1, 0, 10).scope();
-                    clip.hue(clip._playhead).out();
-                };
+                clip.out()._playhead.scope();
+                clip.preview()._playhead.scope();
+                $v.out(clip)._playhead.scope();
+                $v.preview(clip)._playhead.scope();
+                clip._playhead.range(0, 1, 0, 10).scope();
+                clip.hue(clip._playhead).out();
             `),
         ).toEqual([]);
         expect(
@@ -147,19 +139,13 @@ describe('generated DSL lib', () => {
     test('an empty array takes the type of what it is given, and untyped names are any', async () => {
         expect(
             await errorsIn(`
-                const seqs = {
-                    const arr = [];
-                    for (let i = 0; i < 3; i++) arr.push($('c e g'));
-                    arr;
-                };
+                const seqs = [];
+                for (let i = 0; i < 3; i++) seqs.push($('c e g'));
                 out: $sine(seqs).amp($perc(seqs));
                 const bad = seqs[0].notAMethod();
                 const voice = (s) => $saw(s);
-                const later = {
-                    let v;
-                    v = voice('c3');
-                    v;
-                };
+                let later;
+                later = voice('c3');
             `),
         ).toEqual([
             [
@@ -229,7 +215,7 @@ kick: $sine('c1')
         expect(
             await labelErrors(`
 bass: $saw('c2')
-const bad = { bass = $sine('c3') }
+bass = $sine('c3')
 `),
         ).toEqual([
             [

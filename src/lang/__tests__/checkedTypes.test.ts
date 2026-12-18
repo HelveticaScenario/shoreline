@@ -15,7 +15,7 @@ describe('the type of a := name', () => {
         ["'a' as 'a' | 'b'", '"a" | "b"'],
     ])('set to %s is the type of its value', async (value, type) => {
         const [patch] = await tsc.check([
-            `const _ = { log(q := ${value}); const r = q }`,
+            `{ log(q := ${value}); const r = q }`,
         ]);
         expect(await tsc.typeAt(patch, 'const r = ', 'q')).toBe(type);
     });
@@ -35,10 +35,7 @@ describe('the type of a := name', () => {
         ['a list of fixed texts', "const q: ('a' | 'b')[] = [m := 'a', m]"],
         ['a value of no known type', 'const f = (x: unknown) => [y := x, y]'],
         ['a value of any type', 'const g = <T,>(x: T): T => [a := x, a][0]'],
-        [
-            'a list that grows',
-            'const l = { const xs = [a := [1]]; a.push(2); xs }',
-        ],
+        ['a list that grows', '{ const xs = [a := [1]]; a.push(2); xs }'],
         [
             'an enum',
             'const _ = () => { enum E { A = 1, B } const q: E = (a := E.A); return q }',
@@ -50,16 +47,16 @@ describe('the type of a := name', () => {
     test('is known in a function that runs later', async () => {
         expect(
             await errorsOf(
-                'const _ = { $saw(seq := $`c e`); const f = () => { const z: number = seq; return z } }',
+                '{ $saw(seq := $`c e`); const f = () => { const z: number = seq; return z } }',
             ),
         ).toEqual(['TS2322 z']);
     });
 
     test.each([
-        'const _ = { const z: typeof a = (a := 1); $sine(a) }',
-        'const _ = { const z: typeof a = 2; $sine(a := 1) }',
-        'const _ = { const z: typeof a.length = ((a := [1]).length); z }',
-        'const _ = { interface Z { p: typeof a } const z: Z = { p: (a := 1) }; z }',
+        '{ const z: typeof a = (a := 1); $sine(a) }',
+        '{ const z: typeof a = 2; $sine(a := 1) }',
+        '{ const z: typeof a.length = ((a := [1]).length); z }',
+        '{ interface Z { p: typeof a } const z: Z = { p: (a := 1) }; z }',
         'const f = () => { const z: typeof a = (a := 1); return z }',
     ])('is any type where a typeof is before its value: %s', async (source) => {
         expect(await errorsOf(source)).toEqual([]);
@@ -67,7 +64,7 @@ describe('the type of a := name', () => {
 
     test('is that of its value though a function before it has its typeof', async () => {
         const [patch] = await tsc.check([
-            'const _ = { const f = (x: typeof a) => x; $sine(a := 1); const r = a }',
+            '{ const f = (x: typeof a) => x; $sine(a := 1); const r = a }',
         ]);
         expect(await tsc.typeAt(patch, 'const r = ', 'a')).toBe('1');
     });

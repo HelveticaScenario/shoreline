@@ -45,7 +45,7 @@ describe('type errors', () => {
             [2322, 'x', "Type 'string' is not assignable to type 'number'."],
         ],
         [
-            'lead: {\n  const y = seq\n  const seq = 1\n  $saw(y)\n}',
+            'const y = seq\nconst seq = 1\nlead: $saw(y)',
             [
                 2448,
                 'seq',
@@ -84,24 +84,19 @@ describe('type errors', () => {
             await errorsIn(`
 const voice = (s, { gain }, ...rest) => $saw(s).amp(gain)
 const self = () => self()
-const checked = {
-  const seqs = []
-  for (let i = 0; i < 3; i++) seqs.push($('c e g'))
-  const table = {}
-  table['x'] = 1
-  let later
-  later = voice('c3', { gain: 1 })
-  later
-}
+const seqs = []
+for (let i = 0; i < 3; i++) seqs.push($('c e g'))
+const table = {}
+table['x'] = 1
+let later
+later = voice('c3', { gain: 1 })
 `),
         ).toEqual([]);
     });
 
     test('an empty array takes its type from what is put in it', async () => {
         expect(
-            await errorsIn(
-                'const checked = { let seq; seq = [1]; const bad: string = seq; bad }',
-            ),
+            await errorsIn('let seq; seq = [1]; const bad: string = seq'),
         ).toEqual([
             [
                 2322,
@@ -126,7 +121,7 @@ const checked = {
 describe('tags and links', () => {
     test('an unused name and a deprecated one are tagged', async () => {
         const items = await diagnosticsFor(
-            'out: {\n  function f(b: number) {}\n  f(1)\n  /** @deprecated */\n  function old() {}\n  old()\n}',
+            'function f(b: number) {}\nf(1)\n/** @deprecated */\nfunction old() {}\nold()',
         );
         expect(items.map(({ code, tags }) => [code, tags])).toEqual([
             [6133, [1]],

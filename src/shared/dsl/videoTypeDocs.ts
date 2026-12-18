@@ -19,12 +19,8 @@ export const VIDEO_TYPE_DOCS: Record<VideoTypeName, CheckedTypeDocumentation> =
                 'A frame store from `$v.buffer()`: `write` a signal into it, and `read` what it held on the previous frame, optionally zoomed, rotated or shifted.',
             examples: [
                 [
-                    'const trails = {',
-                    '  const buf = $v.buffer()',
-                    '  buf',
-                    '    .write($v.osc(10).add(buf.read({ zoom: 1.02 }).mult(0.9)))',
-                    '    .out()',
-                    '}',
+                    'const buf = $v.buffer()',
+                    'buf.write($v.osc(10).add(buf.read({ zoom: 1.02 }).mult(0.9))).out()',
                 ].join('\n'),
             ],
             name: 'VideoBuffer',
@@ -38,11 +34,9 @@ export const VIDEO_TYPE_DOCS: Record<VideoTypeName, CheckedTypeDocumentation> =
             examples: [
                 "soundtrack: $v.video('/clips/loop.mp4').audio",
                 [
-                    'const visual = {',
-                    "  const clip = $v.video('/clips/loop.mp4')",
-                    '  clip.out()',
-                    '  clip._playhead.scope()',
-                    '}',
+                    "const clip = $v.video('/clips/loop.mp4')",
+                    'clip.out()',
+                    'clip._playhead.scope()',
                 ].join('\n'),
             ],
             name: 'VideoFile',

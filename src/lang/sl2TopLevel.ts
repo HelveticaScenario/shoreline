@@ -76,7 +76,11 @@ export function sl2GlobalCall(
         parts.unshift(cur.property.name);
         cur = unwrapAssertions(cur.object);
     }
-    if (!isIdentifier(cur) || scopes.resolve(cur) !== null) {
+    if (
+        !isIdentifier(cur) ||
+        scopes.resolve(cur) !== null ||
+        (!cur.name.startsWith('$') && cur.name !== 'console')
+    ) {
         return null;
     }
     parts.unshift(cur.name);

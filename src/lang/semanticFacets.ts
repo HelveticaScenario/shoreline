@@ -10,17 +10,13 @@ import {
     type TrackStatement,
 } from './ast';
 import { isPatternTag, stringLiteral } from './astLiterals';
-import { isOpenNode, openNode, type OpenNode } from './nodeBase';
+import { applyEdits } from './textEdit';
+import { openNode } from './nodeBase';
 import { dotMember, unwrapAssertions } from './nodeQueries';
 import { parseShoreline } from './parser';
-import { isPlainName } from './prettierQuotes';
+import { canonical } from './sameProgram';
 import type { PatchSlotNode } from './slotTree';
-import {
-    canonicalizeTrackLabel,
-    labelParts,
-    splitTrackPrefix,
-    withTrackState,
-} from './trackLabels';
+import { labelParts, splitTrackPrefix, withTrackState } from './trackLabels';
 
 /** Separator between a top-level slot ID (`track:kick`) and a sub-slot facet key (`state`, `tr808.kick.tone`). */
 export const FACET_SEPARATOR = '::';
@@ -173,100 +169,76 @@ export function formatFacetLabel(facetKey: string | null): string {
 
 // ── Canonical AST equality (whitespace/comment/quote invariant) ─────────────
 
-const IGNORED_KEYS = new Set([
-    'comments',
-    'dialect',
-    'end',
-    'extra',
-    'loc',
-    'operatorEnd',
-    'operatorStart',
-    'range',
-    'raw',
-    'sourceType',
-    'start',
-]);
-
-function canonicalExpr(node: OpenNode): unknown {
-    if (isTrackStatement(node)) {
-        return {
-            body: canonicalExpr(openNode(node.body)),
-            label: canonicalizeTrackLabel(node.label.raw),
-        };
+function canonicalFingerprint(node: ShorelineNode): string | null {
+    try {
+        return JSON.stringify(canonical(openNode(node)));
+    } catch {
+        return null;
     }
-    switch (node.type) {
-        case 'Literal': {
-            const { bigint, raw, regex, value } = node;
-            if (regex) {
-                const { flags = '', pattern = raw } = regex as {
-                    flags?: string;
-                    pattern?: string;
-                };
-                return { flags: flags.split('').sort().join(''), pattern };
-            }
-            return typeof bigint === 'string' ? { bigint } : { literal: value };
-        }
-        case 'ParenthesizedExpression':
-            return canonicalExpr(node.expression as OpenNode);
-        case 'TemplateLiteral': {
-            const quasis = node.quasis as {
-                value: { cooked: string | null };
-            }[];
-            if (quasis.length === 1) {
-                return { literal: quasis[0].value.cooked };
-            }
-            break;
-        }
-        case 'TaggedTemplateExpression':
-            return {
-                quasi: canonicalFields(node.quasi as OpenNode),
-                tag: canonicalExpr(node.tag as OpenNode),
-                type: 'TaggedTemplateExpression',
-            };
-        default:
-            break;
-    }
-    return canonicalFields(node);
-}
-
-function canonicalFields(node: OpenNode): Record<string, unknown> {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(node).sort()) {
-        const value = node[key];
-        if (IGNORED_KEYS.has(key) || value === false) {
-            continue;
-        }
-        if (Array.isArray(value)) {
-            out[key] = value.map((item) =>
-                isOpenNode(item) ? canonicalExpr(item) : item,
-            );
-        } else if (isOpenNode(value)) {
-            if (isPlainName(node, key)) {
-                out[key] =
-                    value.type === 'Identifier'
-                        ? value.name
-                        : value.type === 'Literal'
-                          ? String(value.value)
-                          : canonicalExpr(value);
-            } else {
-                out[key] = canonicalExpr(value);
-            }
-        } else {
-            out[key] = value;
-        }
-    }
-    return out;
 }
 
 function canonicalEqual(a: ShorelineNode, b: ShorelineNode): boolean {
-    try {
-        return (
-            JSON.stringify(canonicalExpr(openNode(a))) ===
-            JSON.stringify(canonicalExpr(openNode(b)))
-        );
-    } catch {
-        return false;
+    const fa = canonicalFingerprint(a);
+    return fa !== null && fa === canonicalFingerprint(b);
+}
+
+/**
+ * Returns true if the first non-whitespace token starting at `offset` is `.`
+ * (or `?.`), and false when a closing `)` precedes the dot (parenthesized receiver).
+ */
+function hasDirectDotAt(
+    source: string,
+    offset: number,
+    limit: number,
+): boolean {
+    let i = offset;
+    while (i < limit) {
+        const ch = source[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+            i += 1;
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '/') {
+            const nl = source.indexOf('\n', i + 2);
+            i = nl === -1 ? limit : nl + 1;
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '*') {
+            const close = source.indexOf('*/', i + 2);
+            i = close === -1 ? limit : close + 2;
+            continue;
+        }
+        return ch === '.' || (ch === '?' && source[i + 1] === '.');
     }
+    return false;
+}
+
+/** Returns true if the first non-whitespace token at `offset` is `)` (parenthesized operand). */
+function startsWithClosingParen(
+    source: string,
+    offset: number,
+    limit: number,
+): boolean {
+    let i = offset;
+    while (i < limit) {
+        const ch = source[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+            i += 1;
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '/') {
+            const nl = source.indexOf('\n', i + 2);
+            i = nl === -1 ? limit : nl + 1;
+            continue;
+        }
+        if (ch === '/' && source[i + 1] === '*') {
+            const close = source.indexOf('*/', i + 2);
+            i = close === -1 ? limit : close + 2;
+            continue;
+        }
+        return ch === ')';
+    }
+    return false;
 }
 
 // ── Fluent chain unwinding ──────────────────────────────────────────────────
@@ -411,7 +383,12 @@ function isSimpleObject(
         return false;
     }
     for (const prop of node.properties) {
-        if (prop.type !== 'Property' || prop.computed) {
+        if (
+            prop.type !== 'Property' ||
+            prop.computed ||
+            prop.method ||
+            prop.kind !== 'init'
+        ) {
             return false;
         }
         if (!propertyKeyName(prop)) {
@@ -568,12 +545,16 @@ function computeCanonicalArrayLcs(
 ): Array<{ ci: number; li: number }> {
     const m = cEls.length;
     const n = lEls.length;
+    const cKeys = cEls.map(canonicalFingerprint);
+    const lKeys = lEls.map(canonicalFingerprint);
+    const eq = (i: number, j: number): boolean =>
+        cKeys[i] !== null && cKeys[i] === lKeys[j];
     const dp: number[][] = Array.from({ length: m + 1 }, () =>
         new Array<number>(n + 1).fill(0),
     );
     for (let i = m - 1; i >= 0; i--) {
         for (let j = n - 1; j >= 0; j--) {
-            if (canonicalEqual(cEls[i], lEls[j])) {
+            if (eq(i, j)) {
                 dp[i][j] = dp[i + 1][j + 1] + 1;
             } else {
                 dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
@@ -584,7 +565,7 @@ function computeCanonicalArrayLcs(
     let i = 0;
     let j = 0;
     while (i < m && j < n) {
-        if (canonicalEqual(cEls[i], lEls[j])) {
+        if (eq(i, j)) {
             pairs.push({ ci: i, li: j });
             i += 1;
             j += 1;
@@ -608,8 +589,10 @@ function headsAlign(c0: ChainStep, l0: ChainStep): boolean {
 }
 
 /**
- * Pairs chain tail steps (`method` / `member`) by `(kind, name)`, preferring
- * exact argument matches when duplicate module names exist (e.g. two `.lpf()`).
+ * Pairs chain tail steps (`method` / `member`) by `(kind, name)`.
+ * When duplicate module names exist (e.g. two `.lpf()`), uses monotonic DP
+ * maximizing exact argument matches while breaking ties by normalized position
+ * distance so editing one duplicate never inverts pairing with the other.
  */
 function pairChainTails(
     cTail: readonly TailStep[],
@@ -636,6 +619,8 @@ function pairChainTails(
         arr.push(li);
     }
 
+    const cScale = Math.max(1, cTail.length - 1);
+    const lScale = Math.max(1, lTail.length - 1);
     const pairs: Array<{ ci: number; li: number }> = [];
     for (const [gKey, cIdxs] of cGroups) {
         const lIdxs = lGroups.get(gKey);
@@ -646,28 +631,78 @@ function pairChainTails(
             pairs.push({ ci: cIdxs[0], li: lIdxs[0] });
             continue;
         }
-        const usedC = new Set<number>();
-        const usedL = new Set<number>();
-        // Pass 1: exact own-arg matches in ascending order
-        for (const ci of cIdxs) {
-            for (const li of lIdxs) {
-                if (usedL.has(li)) {
-                    continue;
-                }
-                if (tailStepsEqualOwn(cTail[ci], lTail[li])) {
-                    pairs.push({ ci, li });
-                    usedC.add(ci);
-                    usedL.add(li);
-                    break;
+        const m = cIdxs.length;
+        const n = lIdxs.length;
+        const count = Math.min(m, n);
+        // Monotonic DP pairing exactly `count` elements from cIdxs and lIdxs,
+        // maximizing (exactMatches * 1000 - normalizedPositionDistance).
+        const NEG = -1e12;
+        const dp: number[][][] = Array.from({ length: m + 1 }, () =>
+            Array.from({ length: n + 1 }, () =>
+                new Array<number>(count + 1).fill(NEG),
+            ),
+        );
+        const choice: number[][][] = Array.from({ length: m + 1 }, () =>
+            Array.from({ length: n + 1 }, () =>
+                new Array<number>(count + 1).fill(0),
+            ),
+        );
+        for (let i = 0; i <= m; i++) {
+            for (let j = 0; j <= n; j++) {
+                dp[i][j][0] = 0;
+            }
+        }
+        for (let i = m - 1; i >= 0; i--) {
+            for (let j = n - 1; j >= 0; j--) {
+                const maxK = Math.min(count, m - i, n - j);
+                for (let k = 1; k <= maxK; k++) {
+                    let best = NEG;
+                    let bestChoice = 0;
+                    // Pair (i, j)
+                    const pairBase = dp[i + 1][j + 1][k - 1];
+                    if (pairBase > NEG / 2) {
+                        const ci = cIdxs[i];
+                        const li = lIdxs[j];
+                        const exact = tailStepsEqualOwn(cTail[ci], lTail[li])
+                            ? 1000
+                            : 0;
+                        const dist = Math.abs(ci / cScale - li / lScale);
+                        const score = pairBase + exact - dist;
+                        if (score > best) {
+                            best = score;
+                            bestChoice = 1;
+                        }
+                    }
+                    // Skip cIdxs[i]
+                    if (dp[i + 1][j][k] > best) {
+                        best = dp[i + 1][j][k];
+                        bestChoice = 2;
+                    }
+                    // Skip lIdxs[j]
+                    if (dp[i][j + 1][k] > best) {
+                        best = dp[i][j + 1][k];
+                        bestChoice = 3;
+                    }
+                    dp[i][j][k] = best;
+                    choice[i][j][k] = bestChoice;
                 }
             }
         }
-        // Pass 2: pair remaining steps in order
-        const remC = cIdxs.filter((ci) => !usedC.has(ci));
-        const remL = lIdxs.filter((li) => !usedL.has(li));
-        const count = Math.min(remC.length, remL.length);
-        for (let k = 0; k < count; k++) {
-            pairs.push({ ci: remC[k], li: remL[k] });
+        let i = 0;
+        let j = 0;
+        let k = count;
+        while (k > 0 && i < m && j < n) {
+            const c = choice[i][j][k];
+            if (c === 1) {
+                pairs.push({ ci: cIdxs[i], li: lIdxs[j] });
+                i += 1;
+                j += 1;
+                k -= 1;
+            } else if (c === 2) {
+                i += 1;
+            } else {
+                j += 1;
+            }
         }
     }
     pairs.sort((a, b) => a.li - b.li);
@@ -1055,17 +1090,18 @@ function applyReplacements(
     baseEnd: number,
     replacements: readonly TextReplace[],
 ): string {
+    const base = source.slice(baseStart, baseEnd);
     if (replacements.length === 0) {
-        return source.slice(baseStart, baseEnd);
+        return base;
     }
-    const sorted = [...replacements].sort((a, b) => b.start - a.start);
-    let out = source.slice(baseStart, baseEnd);
-    for (const rep of sorted) {
-        const relStart = rep.start - baseStart;
-        const relEnd = rep.end - baseStart;
-        out = out.slice(0, relStart) + rep.text + out.slice(relEnd);
-    }
-    return out;
+    return applyEdits(
+        base,
+        replacements.map((rep) => ({
+            end: rep.end - baseStart,
+            start: rep.start - baseStart,
+            text: rep.text,
+        })),
+    ).text;
 }
 
 function diffAndSpliceObject(
@@ -1568,7 +1604,11 @@ function diffAndSpliceCallArgs(
         }
     }
 
-    const addedSelectedArgs: ShorelineNode[] = [];
+    const addedSelectedArgs: Array<{
+        arg: ShorelineNode;
+        facetId: string;
+        idx: number;
+    }> = [];
     for (let i = minLen; i < lArgs.length; i++) {
         const lArg = lArgs[i];
         const argKey = `${stepKey}.${i}`;
@@ -1585,12 +1625,23 @@ function diffAndSpliceCallArgs(
             ),
         });
         if (selected && isFacetSelected(selected, facetId)) {
-            applied.add(facetId);
-            addedSelectedArgs.push(lArg);
+            addedSelectedArgs.push({ arg: lArg, facetId, idx: i });
         }
     }
+    // Only splice contiguous prefix of added positional args (from `minLen` upward)
+    // so selecting arg 3 without arg 2 never shifts arg 3 into parameter position 2.
+    const contiguousAdded: ShorelineNode[] = [];
+    let nextExpectedAdd = minLen;
+    for (const item of addedSelectedArgs) {
+        if (item.idx !== nextExpectedAdd) {
+            break;
+        }
+        applied.add(item.facetId);
+        contiguousAdded.push(item.arg);
+        nextExpectedAdd += 1;
+    }
 
-    const removedSelectedIdx = new Set<number>();
+    const removedSelectedItems: Array<{ facetId: string; idx: number }> = [];
     for (let i = minLen; i < cArgs.length; i++) {
         const argKey = `${stepKey}.${i}`;
         const facetId = makeFacetId(ctx.slotId, argKey);
@@ -1607,16 +1658,28 @@ function diffAndSpliceCallArgs(
             ),
         });
         if (selected && isFacetSelected(selected, facetId)) {
-            applied.add(facetId);
-            removedSelectedIdx.add(i);
+            removedSelectedItems.push({ facetId, idx: i });
         }
+    }
+    // Only splice contiguous suffix of removed positional args (from `cArgs.length - 1` downward)
+    // so removing arg 2 while keeping arg 3 never shifts arg 3 into position 2.
+    const removedSelectedIdx = new Set<number>();
+    let nextExpectedRemove = cArgs.length - 1;
+    for (let k = removedSelectedItems.length - 1; k >= 0; k--) {
+        const item = removedSelectedItems[k];
+        if (item.idx !== nextExpectedRemove) {
+            break;
+        }
+        applied.add(item.facetId);
+        removedSelectedIdx.add(item.idx);
+        nextExpectedRemove -= 1;
     }
 
     if (!selected) {
         return;
     }
 
-    if (addedSelectedArgs.length === 0 && removedSelectedIdx.size === 0) {
+    if (contiguousAdded.length === 0 && removedSelectedIdx.size === 0) {
         for (const rep of argMods.values()) {
             callReplacements.push(rep);
         }
@@ -1648,7 +1711,7 @@ function diffAndSpliceCallArgs(
             );
         }
     }
-    for (const added of addedSelectedArgs) {
+    for (const added of contiguousAdded) {
         nextArgs.push(ctx.liveSource.slice(added.start, added.end));
     }
     callReplacements.push({
@@ -1771,6 +1834,7 @@ function diffAndSpliceExpr(
     if (
         !isBinaryExpression(cUn) &&
         isBinaryExpression(lUn) &&
+        !startsWithClosingParen(ctx.liveSource, lUn.left.end, lUn.end) &&
         exprsShareStructure(cUn, lUn.left)
     ) {
         const nextLeft = diffAndSpliceExpr(
@@ -1814,6 +1878,7 @@ function diffAndSpliceExpr(
     if (
         isBinaryExpression(cUn) &&
         !isBinaryExpression(lUn) &&
+        !startsWithClosingParen(ctx.committedSource, cUn.left.end, cUn.end) &&
         exprsShareStructure(cUn.left, lUn)
     ) {
         const nextLeft = diffAndSpliceExpr(
@@ -1869,9 +1934,20 @@ function diffAndSpliceExpr(
         const l0 = lSteps[0];
         const cTail = cSteps.slice(1).filter(isTailStep);
         const lTail = lSteps.slice(1).filter(isTailStep);
+        // Parenthesized receivers like `($saw('c2') + $sine('g2')).lpf(800)` have
+        // `)` between `member.object.end` and `.`, so fall back cleanly to `::body`.
+        const directDotsOnly =
+            cTail.every((s) =>
+                hasDirectDotAt(ctx.committedSource, s.dotStart, s.node.end),
+            ) &&
+            lTail.every((s) =>
+                hasDirectDotAt(ctx.liveSource, s.dotStart, s.node.end),
+            );
         const headAligned = headsAlign(c0, l0);
-        const paired = pairChainTails(cTail, lTail);
-        const alignedCount = (headAligned ? 1 : 0) + paired.length;
+        const paired = directDotsOnly ? pairChainTails(cTail, lTail) : [];
+        const alignedCount = directDotsOnly
+            ? (headAligned ? 1 : 0) + paired.length
+            : 0;
 
         if (alignedCount > 0) {
             const joinStep = (key: string): string => {
@@ -1894,8 +1970,9 @@ function diffAndSpliceExpr(
             // alone in the same gap between aligned steps.
             const tapSwapByC = new Map<number, { li: number; key: string }>();
             const tapSwapByL = new Map<number, number>();
+            const lisIndices = computeLisIndices(paired.map((p) => p.ci));
             const monotonicAnchors = paired.filter((_, idx) =>
-                computeLisIndices(paired.map((p) => p.ci)).has(idx),
+                lisIndices.has(idx),
             );
             const gapBounds = [
                 { ci: -1, li: -1 },
@@ -2034,8 +2111,6 @@ function diffAndSpliceExpr(
             }
 
             // 2. Detect reordered/moved paired tail steps via LIS on committed indices
-            const lisIndices = computeLisIndices(paired.map((p) => p.ci));
-            const movedLiveSet = new Set<number>();
             const moveSelectedLive = new Set<number>();
             const pairedStepTextByC = new Map<number, string>();
 
@@ -2076,7 +2151,6 @@ function diffAndSpliceExpr(
                 }
 
                 if (!lisIndices.has(idx)) {
-                    movedLiveSet.add(li);
                     const orderKey = joinStep(`order.${cStep.key}`);
                     const orderFacetId = makeFacetId(ctx.slotId, orderKey);
                     const dotPos = trimmedDotStart(

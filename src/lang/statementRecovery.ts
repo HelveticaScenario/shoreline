@@ -130,7 +130,11 @@ function cutsIntoSl2TopLevelStarter(
     if (prefix.length === 0 || /^\s/.test(prefix)) {
         return false;
     }
-    if (/^(?:const|type|interface)\s+$/.test(prefix)) {
+    if (
+        /^(?:const|let|var|function|async|class|enum|namespace|type|interface)\s+$/.test(
+            prefix,
+        )
+    ) {
         return true;
     }
     if (source[tokenStart] !== ':' || isBindingColon(source, tokenStart + 1)) {

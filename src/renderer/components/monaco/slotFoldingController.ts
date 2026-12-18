@@ -45,6 +45,7 @@ function isClaimableKind(kind: PatchSlotKind): boolean {
     return (
         isTrackSlotKind(kind) ||
         kind === 'const' ||
+        kind === 'statement' ||
         kind === 'globalSetting' ||
         kind === 'globalCall'
     );
@@ -224,12 +225,29 @@ export function computeSlotOwnerBadges(
     const lines = new LineIndex(tree.source);
     const badges: SlotOwnerBadge[] = [];
 
+    const claimRecords = Object.values(claims);
     for (const slot of tree.slots) {
-        const claim = claims[slot.id];
-        if (!claim) {
+        const direct = claims[slot.id];
+        let ownerPeerId: string | null = direct?.peerId ?? null;
+        if (!ownerPeerId) {
+            const subOwners = new Set<string>();
+            for (const rec of claimRecords) {
+                if (belongsToSlot(rec.slotId, slot.id)) {
+                    subOwners.add(rec.peerId);
+                }
+            }
+            if (subOwners.size === 1) {
+                ownerPeerId = [...subOwners][0];
+            } else if (selfPeerId && subOwners.has(selfPeerId)) {
+                ownerPeerId = selfPeerId;
+            } else if (subOwners.size > 1) {
+                ownerPeerId = [...subOwners][0];
+            }
+        }
+        if (!ownerPeerId) {
             continue;
         }
-        const owner = peerById.get(claim.peerId);
+        const owner = peerById.get(ownerPeerId);
         if (!owner) {
             continue;
         }
@@ -246,7 +264,7 @@ export function computeSlotOwnerBadges(
         }
         badges.push({
             endColumn: lineEndOffset - lineStart + 1,
-            isSelf: claim.peerId === selfPeerId,
+            isSelf: ownerPeerId === selfPeerId,
             lineNumber: startPos.line + 1,
             ownerName: owner.name,
             slotId: slot.id,

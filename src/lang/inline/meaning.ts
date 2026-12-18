@@ -98,10 +98,7 @@ function pathTo(use: ShorelineNode, container: ShorelineNode): Path | null {
         ) {
             path.repeats = path.optional = true;
             path.until = Math.max(path.until, node.end);
-        } else if (
-            node.type === 'BlockStatement' ||
-            node.type === 'BlockExpression'
-        ) {
+        } else if (node.type === 'BlockStatement') {
             path.nested = true;
         }
         if (runsOutOfOrder(node, steps[i + 1]?.node ?? use)) {

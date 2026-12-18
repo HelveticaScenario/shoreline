@@ -78,8 +78,8 @@ describe('a track and a := name', () => {
         'bass: $saw(bass := 2)',
         'const x = $sine(kick := 2)\nkick: $saw(1)',
         'const f = () => $sine(kick := 2)\nkick: $saw(1)',
-        'const _ = { if (x) $sine(kick := 2) }\nkick: $saw(1)',
-        'const _ = { $sine(kick := 2) }\nkick: $saw(1)',
+        'if (x) $sine(kick := 2)\nkick: $saw(1)',
+        '$sine(kick := 2)\nkick: $saw(1)',
         'const _ = x ? (kick := 2) : 0\nkick: $saw(1)',
     ])(
         'can share a name because `:=` stays expression-scoped: %s',
@@ -92,7 +92,7 @@ describe('a track and a := name', () => {
 describe('a track and another declaration', () => {
     test.each([
         ['const kick = 1', true],
-        ['const _ = { const kick = 1 }', false],
+        ['{ const kick = 1 }', false],
         ['const f = (kick: number) => { var kick = 1 }', false],
         ['const _ = () => { namespace N { var kick = 1 } }', false],
         ['const _ = () => { class A { static { var kick = 1 } } }', false],
@@ -128,7 +128,7 @@ describe('.track(…)', () => {
     });
 
     test.each([
-        "const _ = { $saw('c3').track() }",
+        "$saw('c3').track()",
         "lead: $saw('c3').track().lpf(1)",
         "lead: $saw('c3').track({ gain: 2 }).track()",
         "lead: true ? $saw('c3').track() : $saw('c4')",

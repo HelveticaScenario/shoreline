@@ -22,11 +22,6 @@ export interface TrackStatement extends BaseNode {
     body: Expression;
 }
 
-export interface BlockExpression extends BaseNode {
-    type: 'BlockExpression';
-    body: Statement[];
-}
-
 export interface InlineBindingExpression extends BaseNode {
     type: 'InlineBindingExpression';
     id: Expression;
@@ -61,7 +56,6 @@ export interface Comment {
 
 /** Every node a patch's tree can hold, told apart by `type`. */
 export type ShorelineNode =
-    | BlockExpression
     | EstreeNode
     | InlineBindingExpression
     | InvalidPatternQuote
@@ -86,10 +80,6 @@ export function isNode(value: unknown): value is ShorelineNode {
 
 export function isTrackStatement(node: unknown): node is TrackStatement {
     return isNode(node) && node.type === 'TrackStatement';
-}
-
-export function isBlockExpression(node: unknown): node is BlockExpression {
-    return isNode(node) && node.type === 'BlockExpression';
 }
 
 export function isInlineBindingExpression(

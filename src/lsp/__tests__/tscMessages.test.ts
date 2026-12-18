@@ -262,12 +262,12 @@ test.each<[patch: string, text: string, message: string]>([
         "Property 'go' is missing in type 'BusTap' but required in type 'Signal'.",
     ],
     [
-        'const _ = {\n  class BusTap { go = 1 }\n  const b: BusTap = 3\n  b\n}',
+        'class BusTap { go = 1 }\nconst b: BusTap = 3',
         'b',
         "Type 'number' is not assignable to type 'BusTap'.",
     ],
     [
-        'const _ = {\n  class BusTap { go = 1 }\n  new BusTap().nope\n}',
+        'class BusTap { go = 1 }\nnew BusTap().nope',
         'nope',
         "Property 'nope' does not exist on type 'BusTap'.",
     ],
@@ -320,9 +320,9 @@ test.each([
     'for ({ kick } of [{ kick: 1 }]) {}',
     'kick++',
 ])('%j assigns to the track', async (statement) => {
-    expect(
-        await errorsIn(`kick: $saw(1)\nconst _ = {\n${statement}\n}`),
-    ).toEqual([[2588, 'kick', "Cannot assign to track 'kick'."]]);
+    expect(await errorsIn(`kick: $saw(1)\n;${statement}`)).toEqual([
+        [2588, 'kick', "Cannot assign to track 'kick'."],
+    ]);
 });
 
 describe('tracks that read each other', () => {
@@ -340,7 +340,7 @@ describe('a bus or group the patch cannot see', () => {
         `This track's value can be a ${kind}, but the patch can't tell from how it is written. Give the track $${kind}(…) itself, or a const or function that always gives one.`;
 
     test.each([
-        ['const v = { let b = $bus(); b }\nverb: v', 'v', 'bus'],
+        ['let v = $bus()\nverb: v', 'v', 'bus'],
         ['verb: true ? $bus() : $saw(1)', 'true ? $bus() : $saw(1)', 'bus'],
         [
             'const id = <T,>(x: T) => x\ndrums: id($group())',

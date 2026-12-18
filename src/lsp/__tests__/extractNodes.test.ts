@@ -74,6 +74,10 @@ extracts('The expression a selection covers', [
         '«$setTempo(120);»',
         {
             constant: 'const extracted = $setTempo(120)',
+            function: [
+                'const extractedFn = () => $setTempo(120)',
+                'extractedFn()',
+            ],
         },
     ],
     [

@@ -10,8 +10,9 @@ use modular_core::types::{
 use crate::patch_mixer::effective_strip_gates;
 use crate::validation::ValidationError;
 
-const VALID_SLOT_KINDS: [&str; 6] = [
+const VALID_SLOT_KINDS: [&str; 7] = [
     "const",
+    "statement",
     "track",
     "group",
     "bus",
@@ -67,21 +68,31 @@ pub(crate) fn validate_slots(
                 );
             }
             if let Some(&prev_owner) = module_owner.get(mod_id.as_str()) {
-                push_err(
-                    errors,
+                let message = if prev_owner == slot.id.as_str() {
+                    format!(
+                        "Module '{}' is listed more than once in slot '{}'",
+                        mod_id, slot.id
+                    )
+                } else {
                     format!(
                         "Module '{}' is claimed by both slot '{}' and slot '{}'",
                         mod_id, prev_owner, slot.id
-                    ),
-                    Some(mod_id.clone()),
-                );
+                    )
+                };
+                push_err(errors, message, Some(mod_id.clone()));
             } else {
                 module_owner.insert(mod_id.as_str(), slot.id.as_str());
             }
         }
 
         for dep in &slot.hard_deps {
-            if !slot_ids.contains(dep.as_str()) {
+            if dep == &slot.id {
+                push_err(
+                    errors,
+                    format!("Slot '{}' cannot hard_dep on itself", slot.id),
+                    None,
+                );
+            } else if !slot_ids.contains(dep.as_str()) {
                 push_err(
                     errors,
                     format!(
@@ -94,7 +105,13 @@ pub(crate) fn validate_slots(
         }
 
         for dep in &slot.symbolic_deps {
-            if !slot_ids.contains(dep.as_str()) {
+            if dep == &slot.id {
+                push_err(
+                    errors,
+                    format!("Slot '{}' cannot symbolic_dep on itself", slot.id),
+                    None,
+                );
+            } else if !slot_ids.contains(dep.as_str()) {
                 push_err(
                     errors,
                     format!(

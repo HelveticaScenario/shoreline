@@ -303,6 +303,10 @@ export function useSlotDiffHighlights({
         };
 
         const bindModel = () => {
+            if (debounceTimer) {
+                clearTimeout(debounceTimer);
+                debounceTimer = null;
+            }
             modelSub?.dispose();
             modelSub = null;
             applyLive();

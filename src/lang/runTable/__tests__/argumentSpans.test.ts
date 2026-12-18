@@ -154,8 +154,8 @@ describe('a := name gives its literal to each call that uses it', () => {
         ['in place', "$sine(x := 'c')", ["0 module freq='c'"]],
         [
             'in a later call',
-            "out: { $sine(x := 'c'); $saw(x) }",
-            ["7 module freq='c'", "24 module freq='c'"],
+            "{ $sine(x := 'c'); $saw(x) }",
+            ["2 module freq='c'", "19 module freq='c'"],
         ],
         [
             'inside a function, where it is declared above the call',
@@ -190,7 +190,7 @@ describe('a := name gives its literal to each call that uses it', () => {
     test.each([
         [
             'declared above',
-            "const _ = { $saw(root := 'c4'); $(`${root} e4`) }",
+            "{ $saw(root := 'c4'); $(`${root} e4`) }",
             ["'c4'@0+2"],
         ],
         ['in place', "$(`${x := 'c4'} e4`)", ["'c4'@0+2"]],
@@ -201,12 +201,12 @@ describe('a := name gives its literal to each call that uses it', () => {
         ],
         [
             'holding a template',
-            "const _ = { $saw(root := 'c4'); $(`g4 ${p := `${root} e4`}`) }",
+            "{ $saw(root := 'c4'); $(`g4 ${p := `${root} e4`}`) }",
             ['`${root} e4`@3+5'],
         ],
         [
             'after one holding a number',
-            "const _ = { $saw(n := 12); $saw(r := 'c4'); $(`${n} ${r}`) }",
+            "{ $saw(n := 12); $saw(r := 'c4'); $(`${n} ${r}`) }",
             ["'c4'@3+2"],
         ],
     ])('in a template, %s', (_where, source, expected) => {

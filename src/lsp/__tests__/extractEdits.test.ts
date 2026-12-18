@@ -202,6 +202,10 @@ extracts('A comment before the end of a statement', [
         '«console.log(1 + 2)» /* keep */;',
         {
             constant: 'const extracted = console.log(1 + 2) /* keep */',
+            function: [
+                'const extractedFn = () => console.log(1 + 2)',
+                'extractedFn() /* keep */',
+            ],
         },
     ],
     [
@@ -209,6 +213,10 @@ extracts('A comment before the end of a statement', [
         ['«console.log(1 + 2)» // keep', ';'],
         {
             constant: 'const extracted = console.log(1 + 2) // keep',
+            function: [
+                'const extractedFn = () => console.log(1 + 2)',
+                'extractedFn() // keep',
+            ],
         },
     ],
     [

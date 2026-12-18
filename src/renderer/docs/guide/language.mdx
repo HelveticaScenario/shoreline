@@ -1,18 +1,15 @@
 ## TypeScript, structured by track
 
-A patch is written in Shoreline — TypeScript with track labels, inline bindings,
-and block expressions. At the top level, every statement is one of four things:
-
-- a **track label** (`lead: $saw('c3')`), which plays audio into the mixer;
-- a **`const` binding** (`const notes = $`c3 e3`` or a helper arrow function),
-  which shares values or reusable builders across tracks;
-- a **global call** (`$setTempo(124)`, `$setGroove(...)`), which configures the
-  patch; or
-- a **`type` or `interface`** declaration.
+A patch is written in Shoreline — TypeScript with track labels and inline
+bindings. Everything TypeScript lets you write works (`const`, `let`, functions,
+loops, `if`, destructuring, arrays, objects, types, and interfaces), alongside
+top-level **track labels** (`lead: $saw('c3')`) that send audio into the mixer
+and global calls like `$setTempo(124)`.
 
 ```ts
-const voice = (note: Signal, level: number = 3) =>
-  $saw(note).lpf('c5').amp(level)
+function voice(note: Signal, level: number = 3) {
+  return $saw(note).lpf('c5').amp(level)
+}
 
 chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
 ```
@@ -20,32 +17,15 @@ chord: $mix([voice('c3'), voice('eb3'), voice('g3', 2)])
 Types are optional. Leave them out and the editor still knows what each module
 gives back, so completion and checking keep working.
 
-Because each top-level track and `const` is its own unit, a syntax or runtime
-error in one track does not stop the rest of the patch from updating: the broken
-track keeps its previous audio playing while valid tracks apply their changes.
-If a shared `const` has an error, the tracks that depend on it hold their
-previous state while unrelated tracks keep updating.
+Because each top-level track and declaration is tracked by its dependencies, a
+syntax or runtime error in one track does not stop the rest of the patch from
+updating: the broken track keeps its previous audio playing while valid tracks
+apply their changes. If a shared binding or helper has an error, only the tracks
+that depend on it hold their previous state while unrelated tracks keep
+updating.
 
 A patch is one file, so it can't `import` or `export`, and `return` and `await`
 only work inside a function. To skip some tracks, comment them out.
-
-## Block expressions
-
-When a track or `const` needs local steps — helper variables, loops, or
-`$deferred()` feedback — wrap them in a `{ ... }` block whose final expression
-is its result:
-
-```js
-lead: {
-  const fb = $deferred()
-  const echo = $noise('white').add(fb.amp(3)).delay(0.25)
-  fb.set(echo)
-  echo
-}
-```
-
-Inside a block or arrow function, anything TypeScript lets you write works:
-`let`, loops, `if`, arrays, objects, enums, and classes.
 
 ## Naming as you go
 

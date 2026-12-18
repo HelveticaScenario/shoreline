@@ -71,6 +71,9 @@ function formatSlotName(slotId: string): string {
     if (slotId.startsWith('call:')) {
         return slotId.slice('call:'.length);
     }
+    if (slotId.startsWith('stmt:')) {
+        return 'statement';
+    }
     return slotId;
 }
 

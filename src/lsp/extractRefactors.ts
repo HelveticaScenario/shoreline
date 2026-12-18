@@ -202,20 +202,8 @@ class Extractor {
         if (!declared) {
             return null;
         }
-        // Top-level calls to user-defined functions are disallowed.
         if (range.list.type === 'Program') {
             return null;
-        }
-        // Extracting the final ExpressionStatement of a BlockExpression would
-        // drop the block's return value (turning the block into `undefined`).
-        if (range.list.type === 'BlockExpression') {
-            const lastInBlock = range.list.body.at(-1);
-            if (
-                lastInBlock?.type === 'ExpressionStatement' &&
-                range.statements.at(-1) === lastInBlock
-            ) {
-                return null;
-            }
         }
         const name = unusedName('extractedFn', this.taken, '', 1);
         const names = declared.map((binding) => binding.name);

@@ -208,12 +208,6 @@ export class ChannelReader {
         if (isIdentifier(value)) {
             return this.nameChannels(value);
         }
-        if (value.type === 'BlockExpression') {
-            const last = value.body.at(-1);
-            return last?.type === 'ExpressionStatement'
-                ? this.channelsOf(last.expression)
-                : 'mono';
-        }
         // Either side may be the value.
         if (value.type === 'ConditionalExpression') {
             return this.channelsOfAll([value.consequent, value.alternate]);
@@ -278,13 +272,6 @@ export class ChannelReader {
                 this.followed(value, (init) =>
                     this.isMonoOutput(init, port),
                 ) === true
-            );
-        }
-        if (value.type === 'BlockExpression') {
-            const last = value.body.at(-1);
-            return (
-                last?.type === 'ExpressionStatement' &&
-                this.isMonoOutput(last.expression, port)
             );
         }
         if (value.type !== 'CallExpression') {

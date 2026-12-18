@@ -43,9 +43,13 @@ describe('.sl2 runtime module IDs and void global calls', () => {
         expect(ids).toContain('$setEndOfChainCb/$reverb-1');
     });
 
-    it('rejects top-level global calls that return a non-void value at runtime', () => {
+    it('rejects top-level Shoreline `$` calls that return a non-void value while allowing standard JS statements', () => {
         expect(() => runSl2('$saw("c2")')).toThrow(/must return void/);
-        expect(() => runSl2('Math.sin(1)')).toThrow(/must return void/);
+        expect(() =>
+            runSl2(
+                'const cfg = { cutoff: 800 }\nObject.assign(cfg, { cutoff: 1200 })\nbass: $saw("c2").lpf(cfg.cutoff)',
+            ),
+        ).not.toThrow();
     });
 
     it('keeps sibling binding module IDs stable when editing another binding', () => {
@@ -63,17 +67,17 @@ describe('.sl2 runtime module IDs and void global calls', () => {
         expect(leadAfter).toEqual(['lead/$saw-1']);
     });
 
-    it('inherits active top-level binding across anonymous blocks and helper calls', () => {
+    it('inherits active top-level binding across nested functions and helper calls', () => {
         const res = runSl2(
             [
                 'const makeVoice = (pitch: string) => {',
                 '  const osc = $saw(pitch)',
                 '  return osc.lpf("c4")',
                 '}',
-                'bass: {',
+                'bass: (() => {',
                 '  const v = makeVoice("c2")',
-                '  v.amp(0.5)',
-                '}',
+                '  return v.amp(0.5)',
+                '})()',
                 'lead: makeVoice("c4")',
             ].join('\n'),
         );
@@ -346,19 +350,9 @@ describe('.sl2 automatic binding cGroups', () => {
         );
     });
 
-    it('reports line number on non-void top-level global calls and supports new on a BlockExpression', () => {
+    it('reports line number on non-void top-level global calls', () => {
         expect(() => runSl2('$setTempo(120)\n$saw("c2")')).toThrow(
             /must return void.*\(line 2\)/,
-        );
-
-        const res = runSl2(
-            [
-                'const inst = new { const C = class { pitch = "c2" }; C }()',
-                'bass: $saw(inst.pitch)',
-            ].join('\n'),
-        );
-        expect(res.patch.modules.some((m) => m.id === 'bass/$saw-1')).toBe(
-            true,
         );
     });
 });

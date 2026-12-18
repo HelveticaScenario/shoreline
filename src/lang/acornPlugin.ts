@@ -3,7 +3,6 @@ import { tsPlugin } from '@sveltejs/acorn-typescript';
 import {
     isIdentifier,
     isInlineBindingExpression,
-    type BlockExpression,
     type Identifier,
     type InlineBindingExpression,
     type InvalidPatternQuote,
@@ -25,11 +24,6 @@ function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
 
     class ShorelineAcornParser extends Base {
         statementStart = -1;
-        inTopLevel = false;
-        private readonly forceBlockStarts = new Set<number>();
-        private readonly shorthandObjByPos = new Map<number, number>();
-        private retryBlockStart = -1;
-        private inBlockRetry = false;
 
         nextToken(): void {
             try {
@@ -52,45 +46,10 @@ function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
             topLevel?: boolean,
             exports?: Record<string, boolean>,
         ): ShorelineNode {
-            if (!this.inBlockRetry) {
-                this.inBlockRetry = true;
-                try {
-                    while (true) {
-                        this.retryBlockStart = -1;
-                        const attempt = this.tryParse(() =>
-                            this.parseStatementBody(context, topLevel, exports),
-                        );
-                        if (attempt.node) {
-                            return attempt.node;
-                        }
-                        if (
-                            this.retryBlockStart >= 0 &&
-                            !this.forceBlockStarts.has(this.retryBlockStart)
-                        ) {
-                            this.forceBlockStarts.add(this.retryBlockStart);
-                            continue;
-                        }
-                        throw attempt.error;
-                    }
-                } finally {
-                    this.inBlockRetry = false;
-                    this.retryBlockStart = -1;
-                }
-            }
-            return this.parseStatementBody(context, topLevel, exports);
-        }
-
-        private parseStatementBody(
-            context: string | null,
-            topLevel?: boolean,
-            exports?: Record<string, boolean>,
-        ): ShorelineNode {
             const previous = this.statementStart;
-            const previousTopLevel = this.inTopLevel;
             // A name that starts a statement is a label up to its `:`, so
             // `name: Type := value` cannot start one.
             this.statementStart = context === 'label' ? -1 : this.start;
-            this.inTopLevel = Boolean(topLevel);
             try {
                 return this.apart(() =>
                     this.atKeywordLabel()
@@ -104,7 +63,6 @@ function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
                 );
             } finally {
                 this.statementStart = previous;
-                this.inTopLevel = previousTopLevel;
             }
         }
 
@@ -123,23 +81,6 @@ function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
             ) {
                 this.raise(label.start, labelTargetMessage(name));
             }
-            // In `.sl2`, `{ ... }` immediately after a top-level track label
-            // is an expression (anonymous block or object literal), not a
-            // BlockStatement, so `bass: { const s = $saw('c2'); s }` and
-            // `bass: { ... }.track({ gain: 4 })` parse as track expressions.
-            if (this.inTopLevel && !context && this.type === tokTypes.braceL) {
-                const exprStmt = this.startNode();
-                const expression = this.apart(() => this.parseExpression());
-                this.semicolon();
-                const body = this.finishNode(
-                    Object.assign(exprStmt, { expression }),
-                    'ExpressionStatement',
-                );
-                return this.finishNode(
-                    Object.assign(node, { body, label }),
-                    'LabeledStatement',
-                );
-            }
             // An attempt is undone by array, and cannot undo labels that end
             // inside it.
             const { labels } = this;
@@ -152,111 +93,6 @@ function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
             );
             this.labels = labels;
             return labeled;
-        }
-
-        checkExpressionErrors(
-            refDestructuringErrors?: unknown,
-            andThrow?: boolean,
-        ): boolean {
-            const errors = refDestructuringErrors as
-                Record<string, number> | undefined;
-            if (andThrow && errors && errors.shorthandAssign >= 0) {
-                const objStart = this.shorthandObjByPos.get(
-                    errors.shorthandAssign,
-                );
-                if (
-                    objStart !== undefined &&
-                    !this.forceBlockStarts.has(objStart)
-                ) {
-                    this.retryBlockStart = objStart;
-                }
-            }
-            return super.checkExpressionErrors(
-                refDestructuringErrors,
-                andThrow,
-            );
-        }
-
-        /** Disambiguates `{ ... }` in expression position between ObjectExpression and BlockExpression in `.sl2`. */
-        parseObj(
-            isPattern: boolean,
-            refDestructuringErrors?: Record<string, number>,
-        ): ShorelineNode {
-            if (isPattern) {
-                return super.parseObj(isPattern, refDestructuringErrors);
-            }
-            if (this.forceBlockStarts.has(this.start)) {
-                return this.parseBlockExpression();
-            }
-            const savedErrors = refDestructuringErrors
-                ? { ...refDestructuringErrors }
-                : undefined;
-            const prevShorthand = refDestructuringErrors?.shorthandAssign ?? -1;
-            const attempt = this.attemptReading((abort) => {
-                const localErrors = refDestructuringErrors
-                    ? { ...refDestructuringErrors }
-                    : {
-                          doubleProto: -1,
-                          parenthesizedAssign: -1,
-                          parenthesizedBind: -1,
-                          shorthandAssign: -1,
-                          trailingComma: -1,
-                      };
-                const obj = super.parseObj(false, localErrors);
-                const shorthand = localErrors.shorthandAssign ?? -1;
-                if (shorthand >= 0 && shorthand !== prevShorthand) {
-                    if (!refDestructuringErrors) {
-                        abort();
-                    }
-                    if (!this.shorthandObjByPos.has(shorthand)) {
-                        this.shorthandObjByPos.set(shorthand, obj.start);
-                    }
-                }
-                if (refDestructuringErrors) {
-                    Object.assign(refDestructuringErrors, localErrors);
-                }
-                return obj;
-            });
-            if (attempt.node) {
-                return attempt.node;
-            }
-            if (this.retryBlockStart >= 0) {
-                // An inner `{ a = 1 }` failed `checkExpressionErrors`:
-                // propagate to the statement retry loop instead of falling
-                // back the enclosing object literal to a BlockExpression.
-                throw attempt.error;
-            }
-            if (refDestructuringErrors && savedErrors) {
-                Object.assign(refDestructuringErrors, savedErrors);
-            }
-            return this.parseBlockExpression();
-        }
-
-        /** Parses `{ stmt1; stmt2; lastExpr }` as a `BlockExpression`. */
-        private parseBlockExpression(): ShorelineNode {
-            const node = this.startNode();
-            this.expect(tokTypes.braceL);
-            const body: ShorelineNode[] = [];
-            while (this.type !== tokTypes.braceR) {
-                if (this.type === tokTypes.braceL) {
-                    const stmt = this.startNode();
-                    const expression = this.apart(() => this.parseExpression());
-                    this.semicolon();
-                    body.push(
-                        this.finishNode(
-                            Object.assign(stmt, { expression }),
-                            'ExpressionStatement',
-                        ),
-                    );
-                } else {
-                    body.push(this.parseStatement(null));
-                }
-            }
-            this.expect(tokTypes.braceR);
-            return this.finishNode<BlockExpression>(
-                Object.assign(node, { body }),
-                'BlockExpression',
-            );
         }
 
         /** Whether a name TypeScript gives a token of its own is a label here. */

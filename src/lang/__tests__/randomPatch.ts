@@ -45,8 +45,7 @@ class PatchWriter {
             () => this.track(groups),
             () => this.track(groups),
             () => `const ${this.name('c')} = ${this.value(2)}${this.semi()}`,
-            () =>
-                `const ${this.name('c')} = { ${this.blockBody()} }${this.semi()}`,
+            () => `{ ${this.blockBody()} }`,
             () =>
                 `const ${this.name('f')} = (n: number) => ${this.body(2)}${this.semi()}`,
             () => `$setTempo(${this.value(1)})${this.semi()}`,

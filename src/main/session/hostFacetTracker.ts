@@ -35,6 +35,7 @@ function isClaimableSlot(slot: PatchSlotNode): boolean {
     return (
         isTrackSlotKind(slot.kind) ||
         slot.kind === 'const' ||
+        slot.kind === 'statement' ||
         slot.kind === 'globalSetting' ||
         slot.kind === 'globalCall'
     );
@@ -182,7 +183,7 @@ export class HostFacetTracker {
         let claimsChanged = false;
         let recordedBrokenEditThisMutation = false;
 
-        // Track whether any slot is currently broken or a committed slot temporarily vanished.
+        // Track whether any slot in the live document is currently syntax-broken.
         let hasBrokenOrMissingSlot = false;
         for (const slot of afterTree.slots) {
             if (
@@ -192,19 +193,6 @@ export class HostFacetTracker {
             ) {
                 hasBrokenOrMissingSlot = true;
                 break;
-            }
-        }
-        if (!hasBrokenOrMissingSlot) {
-            for (const slotId of committedSources.keys()) {
-                if (!afterTree.byId.has(slotId)) {
-                    // Could be intentional deletion or transient syntax breakup;
-                    // check if beforeTree had it and afterTree has broken/unparsed text.
-                    const beforeSlot = beforeTree.byId.get(slotId);
-                    if (beforeSlot && !isSlotValid(beforeSlot)) {
-                        hasBrokenOrMissingSlot = true;
-                        break;
-                    }
-                }
             }
         }
 
@@ -222,7 +210,6 @@ export class HostFacetTracker {
             if (snapshot) {
                 for (const rec of Object.values(snapshot)) {
                     if (
-                        rec.peerId !== ownerPeerId &&
                         rec.slotId !== targetFacetId &&
                         facetCovers(rec.slotId, targetFacetId)
                     ) {
@@ -431,6 +418,11 @@ export class HostFacetTracker {
                     .filter((s) => isClaimableSlot(s))
                     .map((s) => s.id),
             );
+            for (const trackedSlotId of [...state.lastValidBySlot.keys()]) {
+                if (!liveSlotIds.has(trackedSlotId)) {
+                    state.lastValidBySlot.delete(trackedSlotId);
+                }
+            }
             // Claim `slotId::delete` for any committed slot cleanly removed from
             // the live document (so deleting a track is owned and selectively applied).
             for (const committedSlotId of committedSources.keys()) {
@@ -544,6 +536,19 @@ export class HostFacetTracker {
             }
             return !dirtyFacets.some((fid) => facetCovers(claimId, fid));
         });
+    }
+
+    onPeerDisconnected(peerId: string): void {
+        for (const state of this.buffers.values()) {
+            if (state.brokenEdits.length === 0) {
+                continue;
+            }
+            for (let i = state.brokenEdits.length - 1; i >= 0; i--) {
+                if (state.brokenEdits[i].peerId === peerId) {
+                    state.brokenEdits.splice(i, 1);
+                }
+            }
+        }
     }
 
     clearAll(): void {

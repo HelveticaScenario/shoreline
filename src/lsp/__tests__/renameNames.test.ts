@@ -98,9 +98,9 @@ renames('a shorthand property', [
     ],
     [
         'from its key',
-        'const o = { g|: 1 }\na: {\n  const { g } = o\n  $saw(g)\n}',
+        'const o = { g|: 1 }\nconst { g } = o\na: $saw(g)',
         'h',
-        'const o = { h: 1 }\na: {\n  const { h: g } = o\n  $saw(g)\n}',
+        'const o = { h: 1 }\nconst { h: g } = o\na: $saw(g)',
     ],
     [
         "that is a module's param",

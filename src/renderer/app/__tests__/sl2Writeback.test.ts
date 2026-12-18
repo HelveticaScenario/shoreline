@@ -46,11 +46,9 @@ describe('.sl2 renderer writeback', () => {
     test('sliders, toggle buttons, and group collapse write back on a .sl2 model', () => {
         const source = [
             `const drumG = $cGroup('drums', { collapsed: false })`,
-            `kick: {`,
-            `    const g = $cGroup('kick', { group: drumG })`,
-            `    const on = $toggleBtn('active', true, g)`,
-            `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) }).amp(on)`,
-            `}`,
+            `const g = $cGroup('kick', { group: drumG })`,
+            `const on = $toggleBtn('active', true, g)`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) }).amp(on)`,
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
         const { buttons, groups, sliders } = resolveControls(
@@ -182,13 +180,11 @@ describe('.sl2 renderer writeback', () => {
         );
     });
 
-    test('mixer gain, pan, sends, mute, and main gain write back on a .sl2 block track', () => {
+    test('mixer gain, pan, sends, mute, and main gain write back on a .sl2 track', () => {
         const source = [
             `verb: $bus((m) => m.reverb(5))`,
-            `kick: {`,
-            `    const g = $cGroup('kick')`,
-            `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
-            `}`,
+            `const g = $cGroup('kick')`,
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
         const parsed = parseShoreline(source, { dialect: 'sl' });
@@ -228,13 +224,15 @@ describe('.sl2 renderer writeback', () => {
 
         mixer.gain.change('kick', -6, false);
         mixer.gain.commit('kick', false);
-        expect(text()).toContain(`}.track({ gain: 4.5 })`);
+        expect(text()).toContain(`.track({ gain: 4.5 })`);
 
         mixer.knobs.commit('kick', 'send:verb', 2, false);
-        expect(text()).toContain(`}.track({ gain: 4.5, sends: [verb, 2] })`);
+        expect(text()).toContain(
+            `.track({\n    gain: 4.5,\n    sends: [verb, 2],\n})`,
+        );
 
         mixer.tracks.toggle('kick', 'mute', false);
-        expect(text()).toContain(`_kick: {`);
+        expect(text()).toContain(`_kick: $tr808`);
 
         mixer.gain.change('__main__', -12, false);
         mixer.gain.commit('__main__', false);
@@ -244,9 +242,7 @@ describe('.sl2 renderer writeback', () => {
     test('EQ panel writes section edits and additions back on a .sl2 model', () => {
         const source = [
             `const sig = $saw('c3')`,
-            `lead: {`,
-            `    sig.eq({ ui: true, sections: [{ type: 'peak', freq: '1000hz', gain: 0, q: 1 }] })`,
-            `}`,
+            `lead: sig.eq({ ui: true, sections: [{ type: 'peak', freq: '1000hz', gain: 0, q: 1 }] })`,
         ].join('\n');
         const { model, text } = realTextModel(source, SL2_URI);
         const call = `eq({ ui: true, sections: [{ type: 'peak', freq: '1000hz', gain: 0, q: 1 }] })`;
@@ -259,7 +255,7 @@ describe('.sl2 renderer writeback', () => {
             {
                 key: 'eq:lead/$eq-1',
                 moduleId: 'lead/$eq-1',
-                sourceLocation: { column: 10, line: 3, offset: start },
+                sourceLocation: { column: 11, line: 2, offset: start },
                 spectrum: {
                     lanes: [0],
                     moduleId: 'lead/$eq-1',
@@ -323,12 +319,9 @@ describe('.sl2 renderer writeback', () => {
     });
 
     test('Scope inline controls write config changes back on a .sl2 model', () => {
-        const source = [
-            `const sig = $saw('c3')`,
-            `lead: {`,
-            `    sig.scope()`,
-            `}`,
-        ].join('\n');
+        const source = [`const sig = $saw('c3')`, `lead: sig.scope()`].join(
+            '\n',
+        );
         const { model, text } = realTextModel(source, SL2_URI);
         const call = `scope()`;
         const start = source.indexOf(call);

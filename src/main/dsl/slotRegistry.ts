@@ -51,6 +51,10 @@ interface BlockInfo {
     blockers?: string[];
 }
 
+function isSharedUpstreamKind(kind: PatchSlotKind): boolean {
+    return kind === 'const' || kind === 'statement';
+}
+
 function symbolicDepsOf(slot: PatchSlotNode): string[] {
     const out = new Set<string>();
     if (slot.deps.groupParent) {
@@ -65,9 +69,13 @@ function symbolicDepsOf(slot: PatchSlotNode): string[] {
     return [...out];
 }
 
+const HOISTED_FN_RE = /^(?:async\s+)?function(?:\s*\*|\s|\()/;
+
 /**
  * Topologically orders `slots` so every `const` appears before any slot whose
  * `hardDeps` reference it, preserving document `order` as tie-breaker.
+ * Hoisted `function` declarations appearing later in the file do not delay
+ * earlier readers (preventing WAR reordering of intervening mutations).
  */
 function topoOrderCommitted(
     slots: ReadonlyMap<string, CommittedSlot>,
@@ -82,7 +90,14 @@ function topoOrderCommitted(
     }
     for (const slot of byOrder) {
         for (const dep of slot.hardDeps) {
-            if (!slots.has(dep) || dep === slot.id) {
+            const depSlot = slots.get(dep);
+            if (!depSlot || dep === slot.id) {
+                continue;
+            }
+            if (
+                depSlot.order > slot.order &&
+                HOISTED_FN_RE.test(depSlot.sourceText.trimStart())
+            ) {
                 continue;
             }
             inDegree.set(slot.id, (inDegree.get(slot.id) ?? 0) + 1);
@@ -239,35 +254,18 @@ export class SlotRegistry {
         };
 
         // 2. Scope filtering (for multiplayer claimed-track runs):
-        // Pull in upstream `const`s required by targeted slots, and if any
-        // included `const` changed, pull in its hard dependents too so no
-        // unclaimed track can silently mix v1/v2 copies of a shared `const`.
+        // Pull in any *uncommitted* upstream `const`/`statement` required by
+        // targeted slots (so a newly introduced binding referenced by a
+        // targeted track isn't undefined), while keeping already-committed
+        // upstream slots and downstream tracks at their last-good committed
+        // snapshots unless explicitly targeted — so another peer's uncommitted
+        // edits are never silently applied.
         if (targetSlotIds) {
             const allowedIds = new Set<string>(targetSlotIds);
-            const queue = [...targetSlotIds];
-            while (queue.length > 0) {
-                const id = queue.pop()!;
+            for (const id of targetSlotIds) {
                 for (const up of tree.transitiveHardDependencies(id)) {
-                    if (!allowedIds.has(up)) {
+                    if (!this.committed.has(up)) {
                         allowedIds.add(up);
-                        queue.push(up);
-                    }
-                }
-                const node = tree.byId.get(id);
-                if (node?.kind === 'const') {
-                    const prev = this.committed.get(id);
-                    if (!prev || prev.sourceText !== node.sourceText) {
-                        for (const down of [
-                            ...tree.transitiveHardDependents(id),
-                            ...committedDependentsOf(id).filter((d) =>
-                                tree.byId.has(d),
-                            ),
-                        ]) {
-                            if (!allowedIds.has(down)) {
-                                allowedIds.add(down);
-                                queue.push(down);
-                            }
-                        }
                     }
                 }
             }
@@ -310,7 +308,7 @@ export class SlotRegistry {
                         message: `Blocked by unresolved track/bus/group ${missing.join(', ')}`,
                         reason: 'upstream_error',
                     });
-                    if (slot.kind === 'const') {
+                    if (isSharedUpstreamKind(slot.kind)) {
                         for (const depId of tree.transitiveHardDependents(
                             slot.id,
                         )) {
@@ -328,7 +326,7 @@ export class SlotRegistry {
             }
 
             for (const slot of runtimeSlots) {
-                if (slot.kind !== 'const' || blocked.has(slot.id)) {
+                if (!isSharedUpstreamKind(slot.kind) || blocked.has(slot.id)) {
                     continue;
                 }
                 const prev = this.committed.get(slot.id);
@@ -389,18 +387,16 @@ export class SlotRegistry {
 
             if (!block) {
                 const sameText = prev && prev.sourceText === slot.sourceText;
-                const snap: CommittedSlot = sameText
-                    ? { ...prev, order }
-                    : {
-                          hardDeps: [...slot.deps.consts],
-                          id: slot.id,
-                          kind: slot.kind,
-                          name: slot.name,
-                          order,
-                          sourceText: slot.sourceText,
-                          symbolicDeps: symbolicDepsOf(slot),
-                          version: (prev?.version ?? 0) + 1,
-                      };
+                const snap: CommittedSlot = {
+                    hardDeps: [...slot.deps.consts],
+                    id: slot.id,
+                    kind: slot.kind,
+                    name: slot.name,
+                    order,
+                    sourceText: slot.sourceText,
+                    symbolicDeps: symbolicDepsOf(slot),
+                    version: sameText ? prev.version : (prev?.version ?? 0) + 1,
+                };
                 nextCommitted.set(slot.id, snap);
                 slotStatuses.push({
                     id: slot.id,

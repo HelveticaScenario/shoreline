@@ -1,12 +1,9 @@
 import { SpanMapFeature, type SpanMapSegment } from 'typescript-7/ast';
 import {
-    isBlockExpression,
     isInlineBindingExpression,
     isInvalidPatternQuote,
     isTrackStatement,
     outerRange,
-    type BlockExpression,
-    type ExpressionStatement,
     type InlineBindingExpression,
     type ShorelineNode,
     type SourceSpan,
@@ -37,6 +34,7 @@ import {
     trackValueName,
 } from './spanEmitter';
 import {
+    extractTopLevelDeclaredNames,
     isTrackSlotKind,
     type PatchDocumentTree,
     type PatchSlotNode,
@@ -144,7 +142,6 @@ export function takesExpectedType(binding: InlineBindingExpression): boolean {
 const SATISFIES_OPERANDS: ReadonlySet<string> = new Set([
     'ArrayExpression',
     'AwaitExpression',
-    'BlockExpression',
     'CallExpression',
     'ChainExpression',
     'ClassExpression',
@@ -289,6 +286,48 @@ class PatchLowerer {
         return emitted;
     }
 
+    private bindingCaptureCounter = 0;
+    private hoistedRuntimeBindings = new Set<string>();
+
+    private emitHoistedBindings(names: readonly string[]): void {
+        const fresh = names.filter((n) => !this.hoistedRuntimeBindings.has(n));
+        if (fresh.length === 0) {
+            return;
+        }
+        for (const n of fresh) {
+            this.hoistedRuntimeBindings.add(n);
+        }
+        this.emitter.writeSynthetic(`let ${fresh.join(', ')};\n`);
+    }
+
+    private nestedRootVarsIn(span: SourceSpan): string[] {
+        const out: string[] = [];
+        for (const [name, binding] of this.scopes.root.bindings) {
+            if (binding.kind !== 'var') {
+                continue;
+            }
+            const decls = this.scopes.declarationsOf(binding);
+            if (decls.some((d) => d.start >= span.start && d.end <= span.end)) {
+                out.push(name);
+            }
+        }
+        return out;
+    }
+
+    private emitPatternWithoutTypeAnnotation(pattern: ShorelineNode): void {
+        const typed = pattern as ShorelineNode & {
+            typeAnnotation?: SourceSpan | null;
+        };
+        if (typed.typeAnnotation) {
+            this.emitter.writeVerbatim(
+                pattern.start,
+                typed.typeAnnotation.start,
+            );
+            return;
+        }
+        this.emitter.writeVerbatim(pattern.start, pattern.end);
+    }
+
     private emitSlotRuntime(slot: PatchSlotNode, trackIndex: number): boolean {
         const { emitter } = this;
         const depsJson = JSON.stringify(slot.deps.consts);
@@ -297,12 +336,66 @@ class PatchLowerer {
         if (constBinding) {
             const { init, name } = constBinding;
             const initRange = outerRange(init);
-            emitter.writeSynthetic(`let ${name};\n`);
+            this.emitHoistedBindings([name]);
             emitter.writeSynthetic(
                 `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${name} = ${SL_IN_FN}(${JSON.stringify(name)}, () => (`,
             );
             this.emitRange(init, initRange);
             emitter.writeSynthetic(')); });');
+            return true;
+        }
+        if (
+            node.type === 'FunctionDeclaration' ||
+            node.type === 'TSEnumDeclaration' ||
+            node.type === 'TSModuleDeclaration'
+        ) {
+            // Preserve JS function hoisting, TS `const enum` inlining, and
+            // TS `enum`/`namespace` declaration merging at top-level scope.
+            this.emitRange(node, node);
+            return true;
+        }
+        if (node.type === 'VariableDeclaration') {
+            const declaredNames =
+                slot.declaredNames && slot.declaredNames.length > 0
+                    ? slot.declaredNames
+                    : extractTopLevelDeclaredNames(node);
+            if (declaredNames.length > 0) {
+                this.emitHoistedBindings(declaredNames);
+                const scopePrefix = slot.name ?? slot.id;
+                emitter.writeSynthetic(
+                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(scopePrefix)}, () => {\n`,
+                );
+                for (const decl of node.declarations) {
+                    if (!decl.init) {
+                        continue;
+                    }
+                    const initRange = outerRange(decl.init);
+                    emitter.writeSynthetic('(');
+                    this.emitPatternWithoutTypeAnnotation(decl.id);
+                    emitter.writeSynthetic(' = (');
+                    this.emitRange(decl.init, initRange);
+                    emitter.writeSynthetic('));\n');
+                }
+                emitter.writeSynthetic('}); });');
+                return true;
+            }
+        }
+        const declaredNames =
+            slot.declaredNames && slot.declaredNames.length > 0
+                ? slot.declaredNames
+                : extractTopLevelDeclaredNames(node);
+        if (declaredNames.length > 0) {
+            const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
+            const namesList = declaredNames.join(', ');
+            this.emitHoistedBindings(declaredNames);
+            emitter.writeSynthetic(`let ${captureVar};\n`);
+            emitter.writeSynthetic(
+                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "const", ${depsJson}, () => {\n`,
+            );
+            this.emitRange(node, node);
+            emitter.writeSynthetic(
+                `\n${captureVar} = [${namesList}];\n});\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
+            );
             return true;
         }
         const globalCall = this.topLevelCalls.get(node);
@@ -329,6 +422,29 @@ class PatchLowerer {
                 emitter.writeSynthetic(')));');
             });
             emitter.writeSynthetic(' });');
+            return true;
+        }
+        if (slot.kind === 'statement') {
+            const nestedVars = this.nestedRootVarsIn(node);
+            if (nestedVars.length > 0) {
+                const captureVar = `__sl_b_${this.bindingCaptureCounter++}`;
+                const namesList = nestedVars.join(', ');
+                this.emitHoistedBindings(nestedVars);
+                emitter.writeSynthetic(`let ${captureVar};\n`);
+                emitter.writeSynthetic(
+                    `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => {\n`,
+                );
+                this.emitRange(node, node);
+                emitter.writeSynthetic(
+                    `\n${captureVar} = [${namesList}];\n});\nif (${captureVar}) { [${namesList}] = ${captureVar}; }`,
+                );
+                return true;
+            }
+            emitter.writeSynthetic(
+                `${SL_SLOT_FN}(${JSON.stringify(slot.id)}, "statement", ${depsJson}, () => { ${SL_IN_FN}(${JSON.stringify(slot.id)}, () => {\n`,
+            );
+            this.emitRange(node, node);
+            emitter.writeSynthetic('\n}); });');
             return true;
         }
         return false;
@@ -376,7 +492,6 @@ class PatchLowerer {
             if (
                 (node !== hoisted && this.hoists.has(node)) ||
                 isTrackStatement(node) ||
-                isBlockExpression(node) ||
                 isInlineBindingExpression(node) ||
                 isInvalidPatternQuote(node)
             ) {
@@ -493,8 +608,6 @@ class PatchLowerer {
     private emitNode(node: ShorelineNode): void {
         if (isTrackStatement(node)) {
             this.emitTrack(node);
-        } else if (isBlockExpression(node)) {
-            this.emitBlockExpression(node);
         } else if (isInlineBindingExpression(node)) {
             this.emitBinding(node);
         } else if (isInvalidPatternQuote(node)) {
@@ -543,78 +656,6 @@ class PatchLowerer {
             emitter.writeSynthetic(semicolon ? '))' : '));');
         }
         emitter.writeVerbatim(callRange.end, statement.end);
-    }
-
-    private emitBlockExpression(block: BlockExpression): void {
-        const { emitter } = this;
-        const { body } = block;
-        emitter.writeSynthetic('((() => ');
-        emitter.writeVerbatim(block.start, block.start + 1);
-        let cursor = block.start + 1;
-        const lastIndex = body.length - 1;
-        for (let i = 0; i < body.length; i++) {
-            const stmt = body[i];
-            emitter.writeVerbatim(cursor, stmt.start);
-            if (i === lastIndex && stmt.type === 'ExpressionStatement') {
-                this.emitBlockReturn(stmt);
-            } else if (
-                stmt.type === 'ExpressionStatement' &&
-                this.source[stmt.start] === '{'
-            ) {
-                this.emitBlockBraceStatement(stmt, i > 0);
-            } else {
-                this.emitRange(stmt, stmt);
-            }
-            cursor = stmt.end;
-        }
-        emitter.writeVerbatim(cursor, block.end);
-        emitter.writeSynthetic(')())');
-    }
-
-    /**
-     * Emits a non-final `ExpressionStatement` inside a `BlockExpression` that
-     * begins with `{`. A leading `BlockExpression` lowers to `(() => ...)()`
-     * (needing `;` after a previous statement for ASI); an `ObjectExpression`
-     * (like `{ a: 1, b: 2 }` or `{ a: 1 }.a`) must be parenthesized so JS/TS
-     * does not parse `{` as a `BlockStatement`.
-     */
-    private emitBlockBraceStatement(
-        stmt: ExpressionStatement,
-        needsLeadingSemi: boolean,
-    ): void {
-        const { emitter } = this;
-        if (startsWithBlockExpression(stmt.expression)) {
-            if (needsLeadingSemi) {
-                emitter.writeSynthetic(';');
-            }
-            this.emitRange(stmt, stmt);
-            return;
-        }
-        const hoisted = this.hoists.get(stmt);
-        if (hoisted) {
-            this.emitExpectedTypes(hoisted);
-            this.emitHoistDecls(hoisted);
-        }
-        const exprRange = outerRange(stmt.expression);
-        emitter.writeVerbatim(stmt.start, exprRange.start);
-        emitter.writeSynthetic(needsLeadingSemi ? ';(' : '(');
-        this.emitRange(stmt.expression, exprRange);
-        emitter.writeSynthetic(')');
-        emitter.writeVerbatim(exprRange.end, stmt.end);
-    }
-
-    private emitBlockReturn(stmt: ExpressionStatement): void {
-        const { emitter } = this;
-        const hoisted = this.hoists.get(stmt);
-        if (hoisted) {
-            this.emitExpectedTypes(hoisted);
-            this.emitHoistDecls(hoisted);
-        }
-        const exprRange = outerRange(stmt.expression);
-        emitter.writeVerbatim(stmt.start, exprRange.start);
-        emitter.writeSynthetic('return ');
-        this.emitRange(stmt.expression, exprRange);
-        emitter.writeVerbatim(exprRange.end, stmt.end);
     }
 
     private emitBinding(node: InlineBindingExpression): void {
@@ -742,43 +783,6 @@ class PatchLowerer {
             );
         });
     }
-}
-
-/** Whether `expr`'s leftmost token is a `BlockExpression` (which lowers to `(() => ...)()`). */
-function startsWithBlockExpression(expr: ShorelineNode): boolean {
-    let cur: ShorelineNode | undefined = expr;
-    while (cur) {
-        if (isBlockExpression(cur)) {
-            return true;
-        }
-        if (cur.type === 'MemberExpression') {
-            cur = cur.object;
-        } else if (cur.type === 'CallExpression') {
-            cur = cur.callee;
-        } else if (cur.type === 'ChainExpression') {
-            cur = cur.expression;
-        } else if (cur.type === 'TaggedTemplateExpression') {
-            cur = cur.tag;
-        } else if (
-            cur.type === 'BinaryExpression' ||
-            cur.type === 'LogicalExpression'
-        ) {
-            cur = cur.left;
-        } else if (cur.type === 'ConditionalExpression') {
-            cur = cur.test;
-        } else if (
-            cur.type === 'TSAsExpression' ||
-            cur.type === 'TSSatisfiesExpression' ||
-            cur.type === 'TSNonNullExpression'
-        ) {
-            cur = cur.expression;
-        } else if (cur.type === 'SequenceExpression') {
-            cur = cur.expressions[0];
-        } else {
-            return false;
-        }
-    }
-    return false;
 }
 
 /**

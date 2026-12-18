@@ -253,6 +253,7 @@ export class HostSession implements HostRpcTarget {
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
                     this.assetBarrier.handlePeerDisconnected(peerId);
+                    this.facetTracker.onPeerDisconnected(peerId);
                     if (this.claims.releaseAllForPeer(peerId)) {
                         this.peerRegistry.broadcastControl({
                             claims: this.claims.getSnapshot(),
@@ -616,13 +617,7 @@ export class HostSession implements HostRpcTarget {
         senderId = this.peerRegistry.selfId,
     ): boolean {
         const normalized = normalizeRelativePath(bufferPath);
-        const isHost = senderId === this.peerRegistry.selfId;
-        const changed = this.claims.release(
-            normalized,
-            slotId,
-            senderId,
-            isHost,
-        );
+        const changed = this.claims.release(normalized, slotId, senderId);
         if (changed) {
             this.broadcastClaims();
         }

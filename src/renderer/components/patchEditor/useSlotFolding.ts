@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import {
+    belongsToSlot,
     buildPatchDocumentTree,
     LineIndex,
     parseShoreline,
@@ -47,7 +48,6 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     const claims = snapshot.claims;
     const peers = snapshot.peers;
     const selfId = snapshot.selfId;
-    const role = snapshot.role;
 
     // Track auto-folded slots per model by `slotId -> lastKnownZeroBasedLine`
     // so line shifts from edits above never unfold the wrong line.
@@ -57,7 +57,6 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     const claimsRef = useRef(claims);
     const peersRef = useRef(peers);
     const selfIdRef = useRef(selfId);
-    const roleRef = useRef(role);
     const focusRef = useRef(focusOwnedSlots);
     const applyRef = useRef<(() => void) | null>(null);
 
@@ -87,10 +86,9 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
         claimsRef.current = claims;
         peersRef.current = peers;
         selfIdRef.current = selfId;
-        roleRef.current = role;
         focusRef.current = focusOwnedSlots;
         applyRef.current?.();
-    }, [claims, peers, selfId, role, focusOwnedSlots]);
+    }, [claims, peers, selfId, focusOwnedSlots]);
 
     useEffect(() => {
         if (!editor || !connected) {
@@ -142,18 +140,27 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                 if (!hit) {
                     return;
                 }
-                const existing = claimsRef.current?.[hit.relPath]?.[hit.slotId];
-                if (
-                    existing &&
-                    (existing.peerId === selfIdRef.current ||
-                        roleRef.current === 'host')
-                ) {
-                    await electronAPI.session
-                        .releaseSlot(hit.relPath, hit.slotId)
-                        .catch((err) => {
-                            console.warn('[session] releaseSlot failed:', err);
-                        });
+                const bufClaims = claimsRef.current?.[hit.relPath];
+                if (!bufClaims) {
+                    return;
                 }
+                const toRelease = Object.values(bufClaims).filter(
+                    (rec) =>
+                        belongsToSlot(rec.slotId, hit.slotId) &&
+                        rec.peerId === selfIdRef.current,
+                );
+                await Promise.all(
+                    toRelease.map((rec) =>
+                        electronAPI.session
+                            .releaseSlot(hit.relPath, rec.slotId)
+                            .catch((err) => {
+                                console.warn(
+                                    '[session] releaseSlot failed:',
+                                    err,
+                                );
+                            }),
+                    ),
+                );
             },
             {
                 category: 'Session',
@@ -320,10 +327,13 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
                             selectionLines: toFold,
                         });
                     }
+                    if (nextMap.size > 0) {
+                        foldedByModelRef.current.set(model, nextMap);
+                    } else {
+                        foldedByModelRef.current.delete(model);
+                    }
                 });
-            }
-
-            if (nextMap.size > 0) {
+            } else if (nextMap.size > 0) {
                 foldedByModelRef.current.set(model, nextMap);
             } else {
                 foldedByModelRef.current.delete(model);

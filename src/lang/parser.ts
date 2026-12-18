@@ -45,14 +45,7 @@ function trackStatement(
     source: string,
 ): TrackStatement | null {
     const { body, label } = statement;
-    let value: TrackStatement['body'] | null =
-        body.type === 'ExpressionStatement' ? body.expression : null;
-    if (!value && statement.loose && body.type === 'BlockStatement') {
-        value = {
-            ...body,
-            type: 'BlockExpression',
-        };
-    }
+    const value = body.type === 'ExpressionStatement' ? body.expression : null;
     if (
         !value ||
         (value.type === 'SequenceExpression' &&

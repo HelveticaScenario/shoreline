@@ -7,8 +7,8 @@ import type {
 } from '../../shared/sessionTypes';
 import { matchesOrUnder, remapPath } from './hostPlayback';
 
-const SLOT_ID_RE = /^(?:track|const|setting|call):[^\s]{1,200}$/;
-const MAX_CLAIMS_PER_BUFFER = 256;
+const SLOT_ID_RE = /^(?:track|const|stmt|setting|call):[^\r\n]{1,512}$/;
+const MAX_CLAIMS_PER_BUFFER = 2048;
 
 export function isValidClaimSlotId(slotId: string): boolean {
     return SLOT_ID_RE.test(slotId);
@@ -161,18 +161,10 @@ export class HostClaimStore {
         return changed;
     }
 
-    release(
-        normalizedPath: string,
-        slotId: string,
-        peerId: string,
-        force = false,
-    ): boolean {
+    release(normalizedPath: string, slotId: string, peerId: string): boolean {
         const bySlot = this.claims.get(normalizedPath);
         const existing = bySlot?.get(slotId);
-        if (!existing) {
-            return false;
-        }
-        if (existing.peerId !== peerId && !force) {
+        if (!existing || existing.peerId !== peerId) {
             return false;
         }
         bySlot!.delete(slotId);

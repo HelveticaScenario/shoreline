@@ -459,5 +459,34 @@ describe('semanticFacets', () => {
                 new Set(['track:bass::op']),
             ).sourceText,
         ).toBe("bass: $saw('c2') + $sine('g2')");
+
+        // 6. Editing the first of two identical duplicate modules must NOT invert pairing or emit bogus moves
+        const sameDupC = "keys: $saw('c2').lpf(800).reverb(0.3).lpf(800)";
+        const sameDupL = "keys: $saw('c2').lpf(600).reverb(0.3).lpf(800)";
+        const sameDupDiff = diffSlotFacets(sameDupC, sameDupL, 'track:keys');
+        expect(sameDupDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:keys::lpf.0',
+        ]);
+
+        // 7. Parenthesized receivers must fall back cleanly to `::body` rather than slicing unbalanced `)`
+        const parenC = "bass: ($saw('c2') + $sine('g2')).lpf(800).reverb(0.3)";
+        const parenL = "bass: ($saw('c2') + $sine('g2')).reverb(0.3).lpf(800)";
+        const parenDiff = diffSlotFacets(parenC, parenL, 'track:bass');
+        expect(parenDiff.facets.map((f) => f.facetId)).toEqual([
+            'track:bass::body',
+        ]);
+
+        // 8. Non-contiguous positional argument addition must NOT shift arg 3 into parameter slot 2
+        const posC = "bass: $saw('c2', 0.5)";
+        const posL = "bass: $saw('c2', 0.5, 1, 2)";
+        const nonContig = spliceSlotFacets(
+            posC,
+            posL,
+            'track:bass',
+            new Set(['track:bass::saw.3']),
+        );
+        expect(nonContig.changed).toBe(false);
+        expect(nonContig.fullyApplied).toBe(false);
+        expect(nonContig.sourceText).toBe(posC);
     });
 });

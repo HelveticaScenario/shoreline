@@ -67,12 +67,10 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
                 'It makes feedback loops and forward references; a loop needs a delay in it to play.',
             examples: [
                 [
-                    'out: {',
-                    '  const fb = $deferred()',
-                    "  const echo = $saw('c3').add(fb.amp(0.5)).delay(0.25)",
-                    '  fb.set(echo)',
-                    '  echo',
-                    '}',
+                    'const fb = $deferred()',
+                    "const echo = $saw('c3').add(fb.amp(0.5)).delay(0.25)",
+                    'fb.set(echo)',
+                    'out: echo',
                 ].join('\n'),
             ],
             name: 'DeferredCollection',

@@ -523,7 +523,7 @@ describe('.sl2 automatic binding cGroups', () => {
         );
     });
 
-    test('preserves automatic binding cGroup under loose recovery mid-edit for const bindings and block tracks', () => {
+    test('preserves automatic binding cGroup under loose recovery mid-edit for const bindings and tracks', () => {
         const brokenConst = [
             `const map = $drumMap({ chaos: $slider('chaos', 2, 0, 5) })`,
             `lead: $saw(`,
@@ -533,14 +533,11 @@ describe('.sl2 automatic binding cGroups', () => {
             [['map'], 'chaos'],
         ]);
 
-        const brokenBlock = [
-            `kick: {`,
-            `  const d = $slider('decay', 3, 0, 5)`,
-            `  $tr808.kick($\`x\`, { decay: d }).`,
-            `}`,
+        const brokenTrack = [
+            `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5) }).`,
         ].join('\n');
-        const resBlock = extractControls(brokenBlock, 'sl');
-        expect(resBlock.sliders.map((s) => [s.group, s.label])).toEqual([
+        const resTrack = extractControls(brokenTrack, 'sl');
+        expect(resTrack.sliders.map((s) => [s.group, s.label])).toEqual([
             [['kick'], 'decay'],
         ]);
     });

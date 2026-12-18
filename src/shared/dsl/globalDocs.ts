@@ -200,12 +200,10 @@ export const GLOBALS: FunctionDoc[] = [
             examples: [
                 {
                     code: [
-                        'noise: {',
-                        '  const fb = $deferred()',
-                        "  const echoed = $delay($noise('white').amp(fb[0]), 0.25)",
-                        '  fb.set(echoed)',
-                        '  echoed',
-                        '}',
+                        'const fb = $deferred()',
+                        "const echoed = $delay($noise('white').amp(fb[0]), 0.25)",
+                        'fb.set(echoed)',
+                        'noise: echoed',
                     ].join('\n'),
                     title: 'Noise feeding back through a delay',
                 },

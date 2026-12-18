@@ -3803,7 +3803,7 @@ pub struct VuMeterSpec {
 pub struct PatchSlotSpec {
     /// Canonical slot ID (`"const:lfo"`, `"track:bass"`, `"setting:$setTempo"`).
     pub id: String,
-    /// `"const" | "track" | "group" | "bus" | "globalSetting" | "globalCall"`
+    /// `"const" | "statement" | "track" | "group" | "bus" | "globalSetting" | "globalCall"`
     pub kind: String,
     /// Top-level binding name, when this slot declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

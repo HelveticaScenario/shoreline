@@ -26,18 +26,18 @@ describe('.sl2 source writeback', () => {
     describe('EQ panel edits', () => {
         const source = [
             `const wav = '/wavs/alan.wav'`,
-            `alan: {`,
-            `    const g = $cGroup('alan', { collapsed: false })`,
-            `    $sampler(wav, $toggleBtn('play', false, g)).eq({`,
+            `const g = $cGroup('alan', { collapsed: false })`,
+            `alan: $sampler(wav, $toggleBtn('play', false, g))`,
+            `    .eq({`,
             `        ui: true,`,
             `        sections: [{ type: 'peak', freq: '1354hz', gain: 13.5, q: 0.37 }],`,
             `    })`,
-            `}.track({ gain: 5 })`,
+            `    .track({ gain: 5 })`,
         ].join('\n');
         const anchor = source.indexOf('.eq(') + 1;
         const target = { count: 1, list: null, listCount: 1 };
 
-        test('locates literal spans inside a block track referencing const bindings', () => {
+        test('locates literal spans inside a track referencing const bindings', () => {
             const spans = eqLiteralSpans(
                 source,
                 anchor,
@@ -178,13 +178,11 @@ describe('.sl2 source writeback', () => {
     });
 
     describe('Scope inline edits', () => {
-        test('edits .scope() inside a block track with const references', () => {
+        test('edits .scope() inside a track with const references', () => {
             const source = [
                 `const src = $saw('c3')`,
-                `lead: {`,
-                `    const g = $cGroup('lead')`,
-                `    src.lpf($slider('cut', '1000hz', '100hz', '8000hz', g)).scope()`,
-                `}`,
+                `const g = $cGroup('lead')`,
+                `lead: src.lpf($slider('cut', '1000hz', '100hz', '8000hz', g)).scope()`,
             ].join('\n');
             const anchor = source.indexOf('.scope(') + 1;
             const edit = editScopeConfig(
@@ -212,13 +210,11 @@ describe('.sl2 source writeback', () => {
     });
 
     describe('Mixer edits on .sl2 tracks', () => {
-        test('chains .track() directly onto a block-expression track without extra parens', () => {
+        test('chains .track() directly onto a track expression without extra parens', () => {
             const source = [
                 `const drumG = $cGroup('drums')`,
-                `kick: {`,
-                `    const g = $cGroup('kick', { group: drumG })`,
-                `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
-                `}`,
+                `const g = $cGroup('kick', { group: drumG })`,
+                `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
             ].join('\n');
             const anchor = source.indexOf('kick:');
             const edit = computeTrackOptionEdit(
@@ -239,14 +235,12 @@ describe('.sl2 source writeback', () => {
             ).toBe(false);
         });
 
-        test('edits and removes options on }.track({ ... }), mute/solo, sends, and top-level main gain', () => {
+        test('edits and removes options on .track({ ... }), mute/solo, sends, and top-level main gain', () => {
             const source = [
                 `verb: $bus((m) => m.reverb(5))`,
                 `const lvl = 2`,
-                `kick: {`,
-                `    const g = $cGroup('kick')`,
-                `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
-                `}.track({ gain: 4 })`,
+                `const g = $cGroup('kick')`,
+                `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) }).track({ gain: 4 })`,
             ].join('\n');
             const anchor = source.indexOf('kick:');
 
@@ -263,7 +257,7 @@ describe('.sl2 source writeback', () => {
                     'sl',
                 ),
             )!;
-            expect(gainEdited).toContain(`}.track({ gain: 3.5 })`);
+            expect(gainEdited).toContain(`.track({ gain: 3.5 })`);
 
             const muted = apply(
                 source,
@@ -275,7 +269,7 @@ describe('.sl2 source writeback', () => {
                     'sl',
                 ),
             )!;
-            expect(muted).toContain(`_kick: {`);
+            expect(muted).toContain(`_kick: $tr808`);
 
             const sent = apply(
                 source,
@@ -291,7 +285,9 @@ describe('.sl2 source writeback', () => {
                     'sl',
                 ),
             )!;
-            expect(sent).toContain(`}.track({ gain: 4, sends: [verb, 2.5] })`);
+            expect(sent).toContain(
+                `.track({\n    gain: 4,\n    sends: [verb, 2.5],\n})`,
+            );
 
             // A const send level is unsettled, not a literal.
             const unsettledSource = source.replace(
@@ -323,60 +319,14 @@ describe('.sl2 source writeback', () => {
             )!;
             expect(editedMainGain).toContain(`\n$setMainGain(3.25)\n`);
         });
-
-        test('edits .track({ ... }) when returned as the tail expression of a BlockExpression', () => {
-            const source = [
-                `verb: $bus((m) => m.reverb(5))`,
-                `kick: {`,
-                `    const s = $saw('c2')`,
-                `    s.track({ gain: 4 })`,
-                `}`,
-            ].join('\n');
-            const anchor = source.indexOf('kick:');
-            const gainEdited = apply(
-                source,
-                computeTrackOptionEdit(
-                    source,
-                    anchor,
-                    'kick',
-                    'gain',
-                    3.25,
-                    false,
-                    CODE_STYLE,
-                    'sl',
-                ),
-            )!;
-            expect(gainEdited).toContain(`s.track({ gain: 3.25 })`);
-
-            const sent = apply(
-                source,
-                computeTrackSendEdit(
-                    source,
-                    anchor,
-                    'kick',
-                    'verb',
-                    2,
-                    false,
-                    new Set(['verb']),
-                    CODE_STYLE,
-                    'sl',
-                ),
-            )!;
-            expect(sent).toContain(`s.track({ gain: 4, sends: [verb, 2] })`);
-            expect(
-                parseShoreline(sent, { cache: false, dialect: 'sl' }).recovered,
-            ).toBe(false);
-        });
     });
 
     describe('Control extraction and group collapse in .sl2', () => {
-        test('resolves nested const cGroup + block-local cGroup and toggles collapse', () => {
+        test('resolves nested const cGroup + child cGroup and toggles collapse', () => {
             const source = [
                 `const drumG = $cGroup('drums', { collapsed: true })`,
-                `kick: {`,
-                `    const g = $cGroup('kick', { group: drumG })`,
-                `    $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
-                `}`,
+                `const g = $cGroup('kick', { group: drumG })`,
+                `kick: $tr808.kick($\`x\`, { decay: $slider('decay', 3, 0, 5, g) })`,
             ].join('\n');
             const extracted = extractControls(source, 'sl');
             expect(extracted.groups.map((g) => [...g.group, g.label])).toEqual([
