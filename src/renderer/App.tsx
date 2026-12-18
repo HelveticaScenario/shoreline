@@ -494,7 +494,7 @@ function App() {
                     onStop={patch.stop}
                     onStartRecording={recording.start}
                     onStopRecording={recording.stop}
-                    onUpdatePatch={() => patch.submit()}
+                    onUpdatePatch={() => patch.submit('NextBar')}
                 />
             </header>
 
