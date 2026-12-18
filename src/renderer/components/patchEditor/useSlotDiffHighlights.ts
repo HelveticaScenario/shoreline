@@ -25,7 +25,7 @@ interface UseSlotDiffHighlightsParams {
  *   (mute/solo, inline pattern, module param, slider, EQ, keyframes, track mix):
  *   one color for edits you own (`.shoreline-dirty-span--self`) and a distinct
  *   shared color for edits owned by any other peer (`.shoreline-dirty-span--other`).
- * - Transient 1.8s flash on slots just applied via `Cmd+Enter`.
+ * - Transient 1.8s flash on slots just applied by a patch update.
  * - In-code red highlight on broken slots and amber highlight + `blocked by ...`
  *   tag on transitively blocked downstream slots.
  */

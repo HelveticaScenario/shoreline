@@ -200,15 +200,15 @@ export function computeLiveBufferVisuals(
             : null;
         const message = isNewSlot
             ? ownerName
-                ? `New slot edited by ${ownerName} (Cmd+Enter to apply)`
-                : 'New slot not yet applied (Cmd+Enter to apply)'
+                ? `New slot · ${ownerName}`
+                : 'New slot (unapplied)'
             : kind === 'removed'
               ? ownerName
-                  ? `Removed ${label} · ${ownerName}${isSelf ? ' (Cmd+Enter to apply)' : ''}`
-                  : `Removed ${label} (Cmd+Enter to apply)`
+                  ? `Removed ${label} · ${ownerName}`
+                  : `Removed ${label}`
               : ownerName
-                ? `Unapplied ${label} edit · ${ownerName}${isSelf ? ' (Cmd+Enter to apply)' : ''}`
-                : `Unapplied ${label} edit (Cmd+Enter to apply)`;
+                ? `Unapplied ${label} edit · ${ownerName}`
+                : `Unapplied ${label} edit`;
         dirtyFacets.push({
             endColumn: endPos.character + 1,
             endLine: endPos.line + 1,
