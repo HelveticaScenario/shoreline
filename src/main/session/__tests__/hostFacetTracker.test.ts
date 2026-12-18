@@ -111,6 +111,7 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
 
     const host = addPeer(hostPeerId);
     const guest = addPeer('peer-guest');
+    const guest2 = addPeer('peer-guest-2');
 
     const editReplace = (
         peerId: string,
@@ -168,7 +169,7 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
             claims,
             (rel) => docs.resolveRelativePosition(filePath, rel),
         );
-        return cmd;
+        return cmd as Extract<SessionPlaybackCommand, { kind: 'run' }>;
     };
 
     const claimOwners = () => {
@@ -197,6 +198,7 @@ function createHarness(initialSource: string, filePath = 'song.sl') {
         editReplace,
         filePath,
         guest,
+        guest2,
         host,
         hostPeerId,
         playback,
@@ -722,6 +724,365 @@ describe('HostFacetTracker', () => {
             } finally {
                 hEof.dispose();
             }
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('commits 3 peers editing the same track in all 6 commit orders without ever leaking uncommitted edits', () => {
+        const orders: Array<
+            Array<'peer-host' | 'peer-guest' | 'peer-guest-2'>
+        > = [
+            ['peer-host', 'peer-guest', 'peer-guest-2'],
+            ['peer-host', 'peer-guest-2', 'peer-guest'],
+            ['peer-guest', 'peer-host', 'peer-guest-2'],
+            ['peer-guest', 'peer-guest-2', 'peer-host'],
+            ['peer-guest-2', 'peer-host', 'peer-guest'],
+            ['peer-guest-2', 'peer-guest', 'peer-host'],
+        ];
+
+        for (const order of orders) {
+            const h = createHarness(USER_REPRO_PATCH);
+            try {
+                h.runPlayback(h.hostPeerId);
+                // Peer 1 (host): edits crossFm:2 -> 3
+                h.editReplace('peer-host', 'crossFm:2', 'crossFm:3');
+                // Peer 2 (guest): edits fold:8 -> 9
+                h.editReplace('peer-guest', 'fold:8', 'fold:9');
+                // Peer 3 (guest2): edits reverb(2) -> reverb(5)
+                h.editReplace('peer-guest-2', '.reverb(2)', '.reverb(5)');
+
+                expect(h.claimOwners()).toEqual({
+                    'track:keys::enosc.crossFm': 'peer-host',
+                    'track:keys::enosc.fold': 'peer-guest',
+                    'track:keys::reverb.0': 'peer-guest-2',
+                });
+
+                const expectedToken = {
+                    'peer-host': { after: 'crossFm:3', before: 'crossFm:2' },
+                    'peer-guest': { after: 'fold:9', before: 'fold:8' },
+                    'peer-guest-2': {
+                        after: '.reverb(5)',
+                        before: '.reverb(2)',
+                    },
+                };
+                const committedPeers = new Set<string>();
+
+                for (const peerId of order) {
+                    const cmd = h.runPlayback(peerId, 'claimed');
+                    committedPeers.add(peerId);
+
+                    for (const [pid, tok] of Object.entries(expectedToken)) {
+                        if (committedPeers.has(pid)) {
+                            expect(cmd.source).toContain(tok.after);
+                        } else {
+                            expect(cmd.source).toContain(tok.before);
+                            expect(cmd.source).not.toContain(tok.after);
+                        }
+                    }
+
+                    // Only uncommitted peers retain claims
+                    const owners = Object.values(h.claimOwners());
+                    expect(owners.includes(peerId)).toBe(false);
+                    expect(owners.length).toBe(3 - committedPeers.size);
+                }
+
+                expect(h.claimOwners()).toEqual({});
+            } finally {
+                h.dispose();
+            }
+        }
+    });
+
+    it('enforces same-facet takeover isolation: former editor committing never applies the new owner edit', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+            // Host edits crossFm: 2 -> 3, then Guest takes over crossFm: 3 -> 7
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:3');
+            expect(h.claimOwners()['track:keys::enosc.crossFm']).toBe(
+                h.hostPeerId,
+            );
+
+            h.editReplace('peer-guest', 'crossFm:3', 'crossFm:7');
+            expect(h.claimOwners()['track:keys::enosc.crossFm']).toBe(
+                'peer-guest',
+            );
+
+            // Host also edits reverb(2) -> reverb(4) and commits:
+            // Must apply ONLY reverb(4), keeping crossFm:2 (NOT Guest's crossFm:7!)
+            h.editReplace(h.hostPeerId, '.reverb(2)', '.reverb(4)');
+            const cmd1 = h.runPlayback(h.hostPeerId, 'claimed');
+            expect(cmd1.source).toContain('.reverb(4)');
+            expect(cmd1.source).toContain('crossFm:2');
+            expect(cmd1.source).not.toContain('crossFm:7');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': 'peer-guest',
+            });
+
+            // Guest reverts crossFm: 7 -> 2 -> claim auto-releases cleanly
+            h.editReplace('peer-guest', 'crossFm:7', 'crossFm:2');
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('attributes two adjacent chain methods appended by different peers independently', () => {
+        const h = createHarness("arp: $saw('c3')");
+        try {
+            h.runPlayback(h.hostPeerId);
+            // Host appends .lpf(900), Guest immediately appends .reverb(3) right beside it
+            h.host.doc.transact(() => {
+                h.host.text.insert(h.host.text.length, '.lpf(900)');
+            }, 'local');
+            h.guest.doc.transact(() => {
+                h.guest.text.insert(h.guest.text.length, '.reverb(3)');
+            }, 'local');
+
+            expect(h.docs.getContent(h.filePath)).toBe(
+                "arp: $saw('c3').lpf(900).reverb(3)",
+            );
+            expect(h.claimOwners()).toEqual({
+                'track:arp::lpf': h.hostPeerId,
+                'track:arp::reverb': 'peer-guest',
+            });
+
+            // Host commits -> ONLY .lpf(900) lands; .reverb(3) stays dirty for Guest
+            const cmd1 = h.runPlayback(h.hostPeerId, 'claimed');
+            expect(cmd1.source).toBe("arp: $saw('c3').lpf(900)");
+            expect(h.claimOwners()).toEqual({
+                'track:arp::reverb': 'peer-guest',
+            });
+
+            // Guest commits -> .reverb(3) lands on top of .lpf(900)
+            const cmd2 = h.runPlayback('peer-guest', 'claimed');
+            expect(cmd2.source).toBe("arp: $saw('c3').lpf(900).reverb(3)");
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('updates a shared const without leaking another peer uncommitted facet on a dependent track', () => {
+        const initial = [
+            'const cutoff = 800',
+            "lead: $saw('c4').lpf(cutoff).reverb(2)",
+        ].join('\n');
+        const h = createHarness(initial);
+        try {
+            h.runPlayback(h.hostPeerId);
+            // Host updates const cutoff, Guest edits lead's .reverb(2) -> 5
+            h.editReplace(h.hostPeerId, '800', '1200');
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(5)');
+
+            expect(h.claimOwners()).toEqual({
+                'const:cutoff::body': h.hostPeerId,
+                'track:lead::reverb.0': 'peer-guest',
+            });
+
+            // Host commits -> const cutoff updates to 1200, lead stays at .reverb(2)!
+            const cmd1 = h.runPlayback(h.hostPeerId, 'claimed');
+            expect(cmd1.source).toContain('const cutoff = 1200');
+            expect(cmd1.source).toContain('.reverb(2)');
+            expect(cmd1.source).not.toContain('.reverb(5)');
+            expect(h.claimOwners()).toEqual({
+                'track:lead::reverb.0': 'peer-guest',
+            });
+
+            // Guest commits -> .reverb(5) applies cleanly with const cutoff = 1200
+            const cmd2 = h.runPlayback('peer-guest', 'claimed');
+            expect(cmd2.source).toContain('const cutoff = 1200');
+            expect(cmd2.source).toContain('.reverb(5)');
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('lets Peer A commit a valid facet on one track while Peer B has a syntax-broken sibling track', () => {
+        const initial = [
+            "bass: $saw('c2').lpf(400)",
+            "keys: $sine('e4').reverb(2)",
+        ].join('\n');
+        const h = createHarness(initial);
+        try {
+            h.runPlayback(h.hostPeerId);
+            // Guest introduces a syntax error on `bass`
+            h.editReplace('peer-guest', '.lpf(400)', '.lpf(');
+            // Host edits `keys` reverb
+            h.editReplace(h.hostPeerId, '.reverb(2)', '.reverb(5)');
+
+            const cmd = h.runPlayback(h.hostPeerId, 'claimed');
+            // `keys` updates cleanly; `bass` stays at its last good committed audio
+            expect(cmd.source).toContain("bass: $saw('c2').lpf(400)");
+            expect(cmd.source).toContain("keys: $sine('e4').reverb(5)");
+
+            // Guest fixes `bass` -> Guest owns the fix, Host's claim is cleared
+            h.editReplace('peer-guest', '.lpf(', '.lpf(900)');
+            expect(h.claimOwners()).toEqual({
+                'track:bass::lpf.0': 'peer-guest',
+            });
+
+            const cmd2 = h.runPlayback('peer-guest', 'claimed');
+            expect(cmd2.source).toContain("bass: $saw('c2').lpf(900)");
+            expect(cmd2.source).toContain("keys: $sine('e4').reverb(5)");
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('releases only the undone facet when a peer partially undoes one of two edits', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+            h.host.undo.stopCapturing();
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:3');
+            h.host.undo.stopCapturing();
+            h.editReplace(h.hostPeerId, 'fold:8', 'fold:9');
+
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::enosc.fold': h.hostPeerId,
+            });
+
+            // Undo only `fold:9` -> `fold` auto-releases, `crossFm` remains claimed
+            h.host.undo.undo();
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('attributes edits to two duplicate chain modules (.lpf(400).lpf(1200)) independently across both commit orders', () => {
+        for (const commitFirst of ['peer-host', 'peer-guest'] as const) {
+            const h = createHarness("lead: $saw('c3').lpf(400).lpf(1200)");
+            try {
+                h.runPlayback(h.hostPeerId);
+                h.editReplace('peer-host', '400', '550');
+                h.editReplace('peer-guest', '1200', '2400');
+
+                const owners = h.claimOwners();
+                expect(Object.keys(owners).length).toBe(2);
+                expect(Object.values(owners).sort()).toEqual([
+                    'peer-guest',
+                    'peer-host',
+                ]);
+
+                const firstCmd = h.runPlayback(commitFirst, 'claimed');
+                if (commitFirst === 'peer-host') {
+                    expect(firstCmd.source).toBe(
+                        "lead: $saw('c3').lpf(550).lpf(1200)",
+                    );
+                } else {
+                    expect(firstCmd.source).toBe(
+                        "lead: $saw('c3').lpf(400).lpf(2400)",
+                    );
+                }
+
+                const secondPeer =
+                    commitFirst === 'peer-host' ? 'peer-guest' : 'peer-host';
+                const secondCmd = h.runPlayback(secondPeer, 'claimed');
+                expect(secondCmd.source).toBe(
+                    "lead: $saw('c3').lpf(550).lpf(2400)",
+                );
+                expect(h.claimOwners()).toEqual({});
+            } finally {
+                h.dispose();
+            }
+        }
+    });
+
+    it('commits track mute toggle by Peer A independently of param edit by Peer B on the same track', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+            // Host mutes keys: -> _keys:
+            h.editReplace('peer-host', 'keys:', '_keys:');
+            // Guest edits fold:8 -> fold:9
+            h.editReplace('peer-guest', 'fold:8', 'fold:9');
+
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.fold': 'peer-guest',
+                'track:keys::state': 'peer-host',
+            });
+
+            // Host commits -> track mutes while keeping fold:8
+            const cmd1 = h.runPlayback('peer-host', 'claimed');
+            expect(cmd1.source).toContain('_keys:');
+            expect(cmd1.source).toContain('fold:8');
+            expect(cmd1.source).not.toContain('fold:9');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.fold': 'peer-guest',
+            });
+
+            // Guest commits -> fold:9 applies while staying muted
+            const cmd2 = h.runPlayback('peer-guest', 'claimed');
+            expect(cmd2.source).toContain('_keys:');
+            expect(cmd2.source).toContain('fold:9');
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('maintains exact ownership across interleaved char-by-char typing, backspace, and multi-round commits', () => {
+        const initial = [
+            "bass: $saw('c2').lpf(400, 1).reverb(2)",
+            "lead: $sine('e4').gain(2).delay(0.2)",
+        ].join('\n');
+        const h = createHarness(initial);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Interleave single-char edits across 3 peers on 2 tracks
+            // Host edits bass cutoff 400 -> 850 one char at a time
+            h.editReplace('peer-host', '400', '40');
+            // Guest edits lead gain 2 -> 5
+            h.editReplace('peer-guest', '.gain(2)', '.gain(5)');
+            // Host finishes typing 40 -> 850
+            h.editReplace('peer-host', '.lpf(40,', '.lpf(850,');
+            // Guest 2 edits bass reverb 2 -> 6 AND lead delay 0.2 -> 0.45
+            h.editReplace('peer-guest-2', '.reverb(2)', '.reverb(6)');
+            h.editReplace('peer-guest-2', '.delay(0.2)', '.delay(0.45)');
+            // Guest also edits bass resonance 1 -> 3
+            h.editReplace('peer-guest', ', 1)', ', 3)');
+
+            expect(h.claimOwners()).toEqual({
+                'track:bass::lpf.0': 'peer-host',
+                'track:bass::lpf.1': 'peer-guest',
+                'track:bass::reverb.0': 'peer-guest-2',
+                'track:lead::delay.0': 'peer-guest-2',
+                'track:lead::gain.0': 'peer-guest',
+            });
+
+            // Round 1: Guest 2 commits -> ONLY reverb(6) and delay(0.45) land!
+            const c1 = h.runPlayback('peer-guest-2', 'claimed');
+            expect(c1.source).toContain('.lpf(400, 1).reverb(6)');
+            expect(c1.source).toContain('.gain(2).delay(0.45)');
+            expect(h.claimOwners()).toEqual({
+                'track:bass::lpf.0': 'peer-host',
+                'track:bass::lpf.1': 'peer-guest',
+                'track:lead::gain.0': 'peer-guest',
+            });
+
+            // Round 2: Host commits -> ONLY lpf(850, ...) lands; Guest's res=3 & gain=5 stay pending
+            const c2 = h.runPlayback('peer-host', 'claimed');
+            expect(c2.source).toContain('.lpf(850, 1).reverb(6)');
+            expect(c2.source).toContain('.gain(2).delay(0.45)');
+            expect(h.claimOwners()).toEqual({
+                'track:bass::lpf.1': 'peer-guest',
+                'track:lead::gain.0': 'peer-guest',
+            });
+
+            // Round 3: Guest commits -> everything converges cleanly with zero claims left
+            const c3 = h.runPlayback('peer-guest', 'claimed');
+            expect(c3.source).toContain('.lpf(850, 3).reverb(6)');
+            expect(c3.source).toContain('.gain(5).delay(0.45)');
+            expect(h.claimOwners()).toEqual({});
         } finally {
             h.dispose();
         }

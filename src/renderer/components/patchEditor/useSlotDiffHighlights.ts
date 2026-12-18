@@ -7,7 +7,11 @@ import {
     modelUriToSessionBufferPath,
     subscribeSessionBridge,
 } from '../../session/sessionBridge';
-import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
+import {
+    computeLiveBufferVisuals,
+    layoutDirtyHighlights,
+    type DirtyHighlightGroup,
+} from '../monaco/liveSlotStatus';
 import { formatPath } from '../monaco/monacoHelpers';
 import './slotDiffHighlights.css';
 
@@ -206,69 +210,66 @@ export function useSlotDiffHighlights({
                 }
             }
 
-            // B. In-code dirty facet highlight + outline (one color for self, one color for all others)
-            for (const f of dirtyFacets) {
-                const startLine = Math.max(1, Math.min(f.startLine, maxLine));
-                const endLine = Math.max(
-                    startLine,
-                    Math.min(f.endLine, maxLine),
-                );
-                const isOther = Boolean(f.ownerPeerId && !f.isSelf);
-                const isUnclaimedInSession = connected && !f.ownerPeerId;
-                const overviewColor = isOther
+            // B. In-code dirty facet highlight + continuous outline (one color for self, one for others)
+            const overviewColorFor = (group: DirtyHighlightGroup): string =>
+                group === 'other'
                     ? 'rgba(251, 146, 60, 0.8)'
-                    : isUnclaimedInSession
+                    : group === 'unclaimed'
                       ? 'rgba(148, 163, 184, 0.7)'
                       : 'rgba(56, 189, 248, 0.78)';
 
-                if (
-                    f.kind === 'removed' &&
-                    startLine === endLine &&
-                    f.startColumn === f.endColumn
-                ) {
-                    const removedClassName = isOther
-                        ? 'shoreline-dirty-removed shoreline-dirty-removed--other'
-                        : isUnclaimedInSession
-                          ? 'shoreline-dirty-removed shoreline-dirty-removed--unclaimed'
-                          : 'shoreline-dirty-removed shoreline-dirty-removed--self';
-                    next.push({
-                        options: {
-                            after: {
-                                content: ` −${f.label}`,
-                                inlineClassName: removedClassName,
-                            },
-                            hoverMessage: { value: f.message },
-                            overviewRuler: {
-                                color: overviewColor,
-                                position: monaco.editor.OverviewRulerLane.Left,
-                            },
-                            showIfCollapsed: true,
-                            stickiness:
-                                monaco.editor.TrackedRangeStickiness
-                                    .NeverGrowsWhenTypingAtEdges,
-                        },
-                        range: new monaco.Range(
-                            startLine,
-                            f.startColumn,
-                            startLine,
-                            f.startColumn,
-                        ),
-                    });
-                    continue;
-                }
+            const { removedMarkers, segments } = layoutDirtyHighlights(
+                dirtyFacets,
+                maxLine,
+                (line) => model.getLineMaxColumn(line),
+                connected,
+            );
 
-                const className = isOther
-                    ? 'shoreline-dirty-span shoreline-dirty-span--other'
-                    : isUnclaimedInSession
-                      ? 'shoreline-dirty-span shoreline-dirty-span--unclaimed'
-                      : 'shoreline-dirty-span shoreline-dirty-span--self';
+            for (const m of removedMarkers) {
+                next.push({
+                    options: {
+                        after: {
+                            content: ` −${m.label}`,
+                            inlineClassName: `shoreline-dirty-removed shoreline-dirty-removed--${m.group}`,
+                        },
+                        hoverMessage: { value: m.message },
+                        overviewRuler: {
+                            color: overviewColorFor(m.group),
+                            position: monaco.editor.OverviewRulerLane.Left,
+                        },
+                        showIfCollapsed: true,
+                        stickiness:
+                            monaco.editor.TrackedRangeStickiness
+                                .NeverGrowsWhenTypingAtEdges,
+                    },
+                    range: new monaco.Range(m.line, m.column, m.line, m.column),
+                });
+            }
+
+            for (const seg of segments) {
+                const classes = [
+                    'shoreline-dirty-span',
+                    `shoreline-dirty-span--${seg.group}`,
+                ];
+                if (seg.flatTL) {
+                    classes.push('shoreline-dirty-span--tl-flat');
+                }
+                if (seg.flatTR) {
+                    classes.push('shoreline-dirty-span--tr-flat');
+                }
+                if (seg.flatBL) {
+                    classes.push('shoreline-dirty-span--bl-flat');
+                }
+                if (seg.flatBR) {
+                    classes.push('shoreline-dirty-span--br-flat');
+                }
 
                 next.push({
                     options: {
-                        className,
-                        hoverMessage: { value: f.message },
+                        className: classes.join(' '),
+                        hoverMessage: { value: seg.message },
                         overviewRuler: {
-                            color: overviewColor,
+                            color: overviewColorFor(seg.group),
                             position: monaco.editor.OverviewRulerLane.Left,
                         },
                         stickiness:
@@ -276,10 +277,10 @@ export function useSlotDiffHighlights({
                                 .NeverGrowsWhenTypingAtEdges,
                     },
                     range: new monaco.Range(
-                        startLine,
-                        f.startColumn,
-                        endLine,
-                        f.endColumn,
+                        seg.line,
+                        seg.startColumn,
+                        seg.line,
+                        seg.endColumn,
                     ),
                 });
             }

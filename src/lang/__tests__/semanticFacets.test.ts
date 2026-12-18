@@ -4,6 +4,7 @@ import {
     facetCovers,
     facetsConflict,
     parseFacetId,
+    parseShoreline,
     spliceSlotFacets,
 } from '../index';
 
@@ -692,5 +693,222 @@ describe('semanticFacets', () => {
         expect(multiL.slice(removedLpf!.span.start, removedLpf!.span.end)).toBe(
             '\n  ',
         );
+    });
+
+    describe('algebraic splicing invariants (commutativity, idempotence, valid intermediates)', () => {
+        const CASES: Array<{
+            name: string;
+            slotId: string;
+            committed: string;
+            live: string;
+        }> = [
+            {
+                committed: [
+                    "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
+                    '  crossFm: 2,',
+                    '  fold: 8,',
+                    '}).reverb(2).track({ gain: 4, pan: 0 })',
+                ].join('\n'),
+                live: [
+                    "keys: $enosc('d', $enosc.scale.fifthsMinor, {",
+                    '  crossFm: 3,',
+                    '  fold: 9,',
+                    '}).reverb(5).track({ gain: 3.5, pan: -0.3 })',
+                ].join('\n'),
+                name: 'multi-param $enosc + chain + .track()',
+                slotId: 'track:keys',
+            },
+            {
+                committed: "bass: $saw('c2').lpf(800).reverb(2)",
+                live: "bass: $saw('d2', { detune: 0.1 }).lpf(1200, 2).reverb(4)",
+                name: 'adding positional arg + adding trailing options object',
+                slotId: 'track:bass',
+            },
+            {
+                committed:
+                    "bass: $saw('c2', { detune: 0.2 }).lpf(800, 1.5).reverb(2)",
+                live: "bass: $saw('e2').lpf(400).reverb(5)",
+                name: 'removing positional arg + removing trailing options object',
+                slotId: 'track:bass',
+            },
+            {
+                committed: "lead: $saw('c3').lpf(400).lpf(1200).reverb(2)",
+                live: "lead: $saw('c3').lpf(600).reverb(4).delay(0.25)",
+                name: 'duplicate chain modules: edit 1st, remove 2nd, edit reverb, append delay',
+                slotId: 'track:lead',
+            },
+            {
+                committed:
+                    "chord: $mix([$sine('c4'), $sine('e4'), $sine('g4')]).reverb(2)",
+                live: "chord: $mix([$sine('b3'), $sine('e4'), $sine('a4')]).reverb(4)",
+                name: '$mix array element edits alongside outer chain edit',
+                slotId: 'track:chord',
+            },
+            {
+                committed: "bass: $saw('c2').lpf(400)",
+                live: "_bass$drums: $saw('g1').lpf(800).reverb(3)",
+                name: 'track label mute + group suffix + param + added chain',
+                slotId: 'track:bass',
+            },
+            {
+                committed:
+                    'lead: $saw(seq := $`c3 e3 g3`).lpf(800).amp($perc(seq, { decay: 0.2 }))',
+                live: 'lead: $saw(seq := $`c3 eb3 g3 bb3`).lpf(1400).amp($perc(seq, { decay: 0.5 }))',
+                name: 'inline := binding pattern edit + lpf + downstream perc decay',
+                slotId: 'track:lead',
+            },
+            {
+                committed: "mix: $saw('c2').lpf(400) + $sine('c1').gain(2)",
+                live: "mix: $saw('d2').lpf(900) + $sine('g1').gain(4)",
+                name: 'binary expression with chained branches',
+                slotId: 'track:mix',
+            },
+            {
+                committed:
+                    "pad: $saw('c3:m7').eq([{ freq: 200, gain: 0 }, { freq: 2000, gain: 0 }]).track({ sends: [[verb, 1]] })",
+                live: "pad: $saw('d3:m7').eq([{ freq: 300, gain: 3 }, { freq: 4000, gain: -2 }]).track({ sends: [[verb, 4]] })",
+                name: 'nested .eq array-of-objects + .track sends',
+                slotId: 'track:pad',
+            },
+            {
+                committed: 'arp: $saw($`${root} e3 g3`).lpf(600)',
+                live: 'arp: $saw($`${root} g3 b3`).lpf(1200).reverb(3)',
+                name: 'interpolated template pattern + cutoff + added reverb',
+                slotId: 'track:arp',
+            },
+            {
+                committed:
+                    "keys: $saw('c3', { ...opts, gain, pan: 0 }).reverb(2)",
+                live: "keys: $saw('c3', { ...opts, gain: 3, pan: -0.5 }).reverb(4)",
+                name: 'spread + shorthand property to explicit value + reverb',
+                slotId: 'track:keys',
+            },
+            {
+                committed: "arp: $saw('c3')",
+                live: "arp: $saw('d3').lpf(900).reverb(3)",
+                name: 'two adjacent added chain methods + pitch edit',
+                slotId: 'track:arp',
+            },
+            {
+                committed: 'const env = $adsr(0.01, 0.2, 0.5, 0.4)',
+                live: 'const env = $adsr(0.02, 0.5, 0.7, 0.8)',
+                name: 'top-level const binding multi-arg edit',
+                slotId: 'const:env',
+            },
+        ];
+
+        function assertParsesCleanly(code: string, context: string) {
+            const parsed = parseShoreline(code, {
+                cache: false,
+                recover: false,
+            });
+            expect(
+                parsed.diagnostics,
+                `parse error in ${context}: ${code}`,
+            ).toEqual([]);
+            expect(parsed.recovered, `recovered in ${context}: ${code}`).toBe(
+                false,
+            );
+        }
+
+        function permutations<T>(arr: readonly T[]): T[][] {
+            if (arr.length <= 1) {
+                return [[...arr]];
+            }
+            const out: T[][] = [];
+            for (let i = 0; i < arr.length; i++) {
+                const rest = [...arr.slice(0, i), ...arr.slice(i + 1)];
+                for (const p of permutations(rest)) {
+                    out.push([arr[i], ...p]);
+                }
+            }
+            return out;
+        }
+
+        for (const tc of CASES) {
+            it(`satisfies empty/full/idempotence/commutativity invariants: ${tc.name}`, () => {
+                const initialDiff = diffSlotFacets(
+                    tc.committed,
+                    tc.live,
+                    tc.slotId,
+                );
+                const allIds = initialDiff.facets.map((f) => f.facetId);
+                expect(allIds.length).toBeGreaterThanOrEqual(2);
+                // Facet IDs must be unique within a single diff.
+                expect(new Set(allIds).size).toBe(allIds.length);
+
+                // 1. Empty selection -> no change, exact committed text
+                const emptyRes = spliceSlotFacets(
+                    tc.committed,
+                    tc.live,
+                    tc.slotId,
+                    new Set(),
+                );
+                expect(emptyRes.changed).toBe(false);
+                expect(emptyRes.sourceText).toBe(tc.committed);
+                expect(emptyRes.appliedFacetIds).toEqual([]);
+                expect(emptyRes.remainingFacetIds).toEqual(allIds);
+
+                // 2. Full selection -> fullyApplied and semantically equal to live
+                const fullRes = spliceSlotFacets(
+                    tc.committed,
+                    tc.live,
+                    tc.slotId,
+                    new Set(allIds),
+                );
+                expect(fullRes.changed).toBe(true);
+                expect(fullRes.fullyApplied).toBe(true);
+                expect(fullRes.remainingFacetIds).toEqual([]);
+                assertParsesCleanly(fullRes.sourceText, `${tc.name} (full)`);
+                expect(
+                    diffSlotFacets(fullRes.sourceText, tc.live, tc.slotId)
+                        .facets,
+                ).toEqual([]);
+
+                // 3. Partition into up to 3 disjoint buckets and test EVERY permutation
+                const bucketCount = Math.min(3, allIds.length);
+                const buckets: string[][] = Array.from(
+                    { length: bucketCount },
+                    () => [],
+                );
+                allIds.forEach((id, idx) => {
+                    buckets[idx % bucketCount].push(id);
+                });
+
+                for (const order of permutations(buckets)) {
+                    let cur = tc.committed;
+                    for (let step = 0; step < order.length; step++) {
+                        const sel = new Set(order[step]);
+                        const res = spliceSlotFacets(
+                            cur,
+                            tc.live,
+                            tc.slotId,
+                            sel,
+                        );
+                        expect(res.changed).toBe(true);
+                        assertParsesCleanly(
+                            res.sourceText,
+                            `${tc.name} step ${step}`,
+                        );
+
+                        // Idempotence: re-applying the same selection produces no change
+                        const again = spliceSlotFacets(
+                            res.sourceText,
+                            tc.live,
+                            tc.slotId,
+                            sel,
+                        );
+                        expect(again.changed).toBe(false);
+                        expect(again.appliedFacetIds).toEqual([]);
+
+                        cur = res.sourceText;
+                    }
+                    // Final result after all subsets in ANY order matches live!
+                    expect(
+                        diffSlotFacets(cur, tc.live, tc.slotId).facets,
+                    ).toEqual([]);
+                }
+            });
+        }
     });
 });
