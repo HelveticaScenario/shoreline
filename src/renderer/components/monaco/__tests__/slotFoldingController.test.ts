@@ -5,10 +5,8 @@ import type {
     SessionPeer,
 } from '../../../../shared/sessionTypes';
 import {
-    computeEditClaimActions,
     computeScopedFoldLines,
     computeSlotOwnerBadges,
-    detectAutoClaimSlot,
     findTrackSlotAtOffset,
     listTrackSlots,
 } from '../slotFoldingController';
@@ -65,39 +63,6 @@ describe('slotFoldingController', () => {
         expect(computeScopedFoldLines(tree, claims, 'peer-b', true)).toEqual([
             1,
         ]);
-    });
-
-    it('auto-claims unclaimed tracks on edit and ignores already-claimed tracks and consts', () => {
-        const tree = parseTree(SAMPLE_PATCH);
-        const claims: BufferSlotClaims = {
-            'track:bass': {
-                mode: 'explicit',
-                peerId: 'peer-a',
-                since: 1,
-                slotId: 'track:bass',
-            },
-        };
-
-        // Editing inside `const root` -> does not claim
-        expect(detectAutoClaimSlot(tree, 6, claims, 'peer-b')).toBeNull();
-        // Editing inside claimed `bass:` -> does not steal
-        expect(
-            detectAutoClaimSlot(
-                tree,
-                SAMPLE_PATCH.indexOf('.lpf'),
-                claims,
-                'peer-b',
-            ),
-        ).toBeNull();
-        // Editing inside unclaimed `lead:` -> auto-claims `track:lead`
-        expect(
-            detectAutoClaimSlot(
-                tree,
-                SAMPLE_PATCH.indexOf('$sine'),
-                claims,
-                'peer-b',
-            ),
-        ).toBe('track:lead');
     });
 
     it('computes header-line owner badges for claimed slots', () => {
@@ -162,80 +127,6 @@ describe('slotFoldingController', () => {
             id: 'track:hat',
             kind: 'track',
             name: 'hat',
-        });
-    });
-
-    it('auto-claims dirty semantic facets on edit, lets last editor win, and auto-releases on revert', () => {
-        const committed = new Map<string, string>([
-            [
-                'track:kick',
-                'kick: $tr808.kick($`x ~ x ~`, { tone: 0.5 }).track({ gain: 4 })',
-            ],
-        ]);
-        const edited =
-            '_kick: $tr808.kick($`x ~ x x`, { tone: 0.8 }).track({ gain: 4 })';
-        const editedTree = parseTree(edited);
-
-        // Peer A edits pattern -> claims ONLY pattern facet
-        const claimPat = computeEditClaimActions(
-            editedTree,
-            [edited.indexOf('x x')],
-            undefined,
-            'peer-a',
-            { committedSources: committed, isRunningBuffer: true },
-        );
-        expect(claimPat).toEqual({
-            toClaim: ['track:kick::tr808.kick.0'],
-            toRelease: [],
-        });
-
-        // Peer B edits pattern after Peer A -> last editor wins!
-        const takeoverPat = computeEditClaimActions(
-            editedTree,
-            [edited.indexOf('x x')],
-            {
-                'track:kick::tr808.kick.0': {
-                    mode: 'auto',
-                    peerId: 'peer-a',
-                    since: 1,
-                    slotId: 'track:kick::tr808.kick.0',
-                },
-            },
-            'peer-b',
-            { committedSources: committed, isRunningBuffer: true },
-        );
-        expect(takeoverPat).toEqual({
-            toClaim: ['track:kick::tr808.kick.0'],
-            toRelease: [],
-        });
-
-        // Peer B reverts pattern back to committed -> auto-releases pattern claim immediately!
-        const reverted =
-            '_kick: $tr808.kick($`x ~ x ~`, { tone: 0.8 }).track({ gain: 4 })';
-        const revertedTree = parseTree(reverted);
-        const releasePat = computeEditClaimActions(
-            revertedTree,
-            [reverted.indexOf('x ~ x ~')],
-            {
-                'track:kick::tr808.kick.0': {
-                    mode: 'auto',
-                    peerId: 'peer-b',
-                    since: 2,
-                    slotId: 'track:kick::tr808.kick.0',
-                },
-                'track:kick::state': {
-                    mode: 'auto',
-                    peerId: 'peer-b',
-                    since: 3,
-                    slotId: 'track:kick::state',
-                },
-            },
-            'peer-b',
-            { committedSources: committed, isRunningBuffer: true },
-        );
-        expect(releasePat).toEqual({
-            toClaim: [],
-            toRelease: ['track:kick::tr808.kick.0'],
         });
     });
 });

@@ -2,9 +2,6 @@ import type { Duplex } from 'node:stream';
 import {
     belongsToSlot,
     buildPatchDocumentTree,
-    diffSlotFacets,
-    facetCovers,
-    parseFacetId,
     parseShoreline,
 } from '@shoreline/lang';
 import type { QueuedTrigger } from '@modular/core';
@@ -29,6 +26,7 @@ import { HostAssetBarrier } from './hostAssetBarrier';
 import { HostAssetStore } from './hostAssetStore';
 import { HostClaimStore } from './hostClaims';
 import { HostControlCommitQueue } from './hostControlQueue';
+import { HostFacetTracker } from './hostFacetTracker';
 import { HostFileStore } from './hostFileStore';
 import { HostPeerRegistry } from './hostPeers';
 import {
@@ -76,6 +74,7 @@ export class HostSession implements HostRpcTarget {
     readonly peerRegistry: HostPeerRegistry;
     private readonly playback: HostPlaybackController;
     private readonly claims = new HostClaimStore();
+    private readonly facetTracker = new HostFacetTracker();
     private readonly controlQueue: HostControlCommitQueue;
 
     private disposed = false;
@@ -108,6 +107,28 @@ export class HostSession implements HostRpcTarget {
             onRendererUpdate: (filePath, update) => {
                 this.bridge.onYjsUpdate({ filePath, update });
             },
+            onTextMutated: (mutation) => {
+                if (this.disposed || !this.playback.isPlaying()) {
+                    return;
+                }
+                const authorPeerId =
+                    mutation.authorKind === 'local-renderer'
+                        ? this.peerRegistry.selfId
+                        : (mutation.authorPeerId ?? null);
+                const committed = this.playback.getCommittedSlotSources(
+                    mutation.filePath,
+                );
+                if (
+                    this.facetTracker.handleMutation(
+                        mutation,
+                        authorPeerId,
+                        committed,
+                        this.claims,
+                    )
+                ) {
+                    this.broadcastClaims();
+                }
+            },
         });
         this.playback = new HostPlaybackController(bridge, (command) => {
             this.peerRegistry.broadcastControl({ command, type: 'playback' });
@@ -125,6 +146,7 @@ export class HostSession implements HostRpcTarget {
             onPathDeleted: (normalized) => {
                 this.peerRegistry.deletePaths(normalized);
                 this.playback.deletePath(normalized);
+                this.facetTracker.deletePath(normalized);
                 this.controlQueue.deletePaths(normalized);
                 const prevEditorsLen = this.openEditors.length;
                 this.openEditors = this.openEditors.filter(
@@ -150,6 +172,7 @@ export class HostSession implements HostRpcTarget {
             onPathRenamed: (oldNorm, newNorm) => {
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
+                this.facetTracker.remapPath(oldNorm, newNorm);
                 this.controlQueue.remapPaths(oldNorm, newNorm);
                 let editorsChanged = false;
                 const nextEditors: string[] = [];
@@ -226,7 +249,6 @@ export class HostSession implements HostRpcTarget {
                     handleGuestControlMessage(this, peerId, msg),
                 onGuestYjs: (peerId, guest, msg) => {
                     handleGuestYjsSync(this.docs, peerId, guest, msg);
-                    this.scheduleCleanAutoClaimPrune(msg.filePath);
                 },
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
@@ -366,10 +388,7 @@ export class HostSession implements HostRpcTarget {
     }
 
     private async runDispose(): Promise<void> {
-        for (const timer of this.cleanPruneTimers.values()) {
-            clearTimeout(timer);
-        }
-        this.cleanPruneTimers.clear();
+        this.facetTracker.clearAll();
         this.assetBarrier.cancel();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
@@ -402,69 +421,6 @@ export class HostSession implements HostRpcTarget {
         // Host retains open docs while peers or local tabs may still edit them.
     }
 
-    private readonly cleanPruneTimers = new Map<
-        string,
-        ReturnType<typeof setTimeout>
-    >();
-
-    private scheduleCleanAutoClaimPrune(normalizedPath: string): void {
-        if (this.disposed || !this.playback.isPlaying()) {
-            return;
-        }
-        const prev = this.cleanPruneTimers.get(normalizedPath);
-        if (prev) {
-            clearTimeout(prev);
-        }
-        const timer = setTimeout(() => {
-            this.cleanPruneTimers.delete(normalizedPath);
-            if (!this.disposed) {
-                this.pruneCleanAutoClaimsNow(normalizedPath);
-            }
-        }, 160);
-        this.cleanPruneTimers.set(normalizedPath, timer);
-    }
-
-    private pruneCleanAutoClaimsNow(normalizedPath: string): void {
-        const committed = this.playback.getCommittedSlotSources(normalizedPath);
-        const source = this.docs.getContent(normalizedPath);
-        if (!committed || source === null) {
-            return;
-        }
-        const tree = buildPatchDocumentTree(
-            parseShoreline(source, { cache: false, recover: true }),
-        );
-        const dirtyBySlot = new Map<string, readonly string[]>();
-        const changed = this.claims.pruneCleanAutoClaims(
-            normalizedPath,
-            (claimId) => {
-                const { slotId } = parseFacetId(claimId);
-                const liveSlot = tree.byId.get(slotId);
-                const committedText = committed.get(slotId);
-                if (
-                    !liveSlot ||
-                    liveSlot.broken ||
-                    liveSlot.validity === 'syntax_error' ||
-                    committedText === undefined
-                ) {
-                    return false;
-                }
-                let dirtyFacets = dirtyBySlot.get(slotId);
-                if (!dirtyFacets) {
-                    dirtyFacets = diffSlotFacets(
-                        committedText,
-                        liveSlot.sourceText,
-                        slotId,
-                    ).facets.map((f) => f.facetId);
-                    dirtyBySlot.set(slotId, dirtyFacets);
-                }
-                return !dirtyFacets.some((fid) => facetCovers(claimId, fid));
-            },
-        );
-        if (changed) {
-            this.broadcastClaims();
-        }
-    }
-
     applyLocalYjsUpdate(relativePath: string, update: Uint8Array): void {
         if (!this.isConnected()) {
             return;
@@ -474,7 +430,6 @@ export class HostSession implements HostRpcTarget {
             return;
         }
         this.docs.applyLocalRendererUpdate(normalized, update);
-        this.scheduleCleanAutoClaimPrune(normalized);
     }
 
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {
@@ -591,6 +546,7 @@ export class HostSession implements HostRpcTarget {
             this.docs.delete(normalized);
             this.peerRegistry.deletePaths(normalized);
             this.playback.deletePath(normalized);
+            this.facetTracker.deletePath(normalized);
             this.controlQueue.deletePaths(normalized);
             if (this.claims.deletePath(normalized)) {
                 this.broadcastClaims();
@@ -628,8 +584,9 @@ export class HostSession implements HostRpcTarget {
 
     commitControlIntent(
         intent: SemanticControlIntent,
+        senderId = this.peerRegistry.selfId,
     ): Promise<ControlCommitResult> {
-        return this.controlQueue.enqueue(intent);
+        return this.controlQueue.enqueue(intent, senderId);
     }
 
     claimSlot(
@@ -707,7 +664,16 @@ export class HostSession implements HostRpcTarget {
         ) {
             this.broadcastClaims();
         }
-        this.pruneCleanAutoClaimsNow(normalized);
+        if (
+            this.facetTracker.onPlaybackCommitted(
+                normalized,
+                source,
+                this.playback.getCommittedSlotSources(normalized),
+                this.claims,
+            )
+        ) {
+            this.broadcastClaims();
+        }
         const claimedByOthers = this.claims.slotsClaimedByOthers(
             normalized,
             senderId,
@@ -774,14 +740,20 @@ export class HostSession implements HostRpcTarget {
             targetSlotIds,
             excludedClaimIds,
         );
-        // Auto-release the sender's claims on slots that committed cleanly.
-        if (
-            this.claims.releaseSlotsForPeer(
-                normalized,
-                senderId,
-                this.playback.getLastCommittedSlotIds(),
-            )
-        ) {
+        // Auto-release the sender's claims on slots that committed cleanly and
+        // sync the facet tracker's baseline against the newly committed sources.
+        const released = this.claims.releaseSlotsForPeer(
+            normalized,
+            senderId,
+            this.playback.getLastCommittedSlotIds(),
+        );
+        const prunedAfterCommit = this.facetTracker.onPlaybackCommitted(
+            normalized,
+            this.docs.getContent(normalized),
+            this.playback.getCommittedSlotSources(normalized),
+            this.claims,
+        );
+        if (released || prunedAfterCommit) {
             this.broadcastClaims();
         }
         return command;
@@ -791,6 +763,7 @@ export class HostSession implements HostRpcTarget {
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
         this.assetBarrier.cancel();
+        this.facetTracker.clearAll();
         return this.playback.stop(senderId);
     }
 

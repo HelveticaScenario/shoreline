@@ -1,0 +1,406 @@
+import { describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
+import { HostClaimStore } from '../hostClaims';
+import { HostFacetTracker } from '../hostFacetTracker';
+import { HostPlaybackController } from '../hostPlayback';
+import type { SessionHostBridge } from '../sessionTypesInternal';
+import { WorkspaceDocStore } from '../workspaceDoc';
+
+const USER_REPRO_PATCH = [
+    "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
+    '  crossFm:2,',
+    '  fold:8',
+    '}).reverb(2)',
+].join('\n');
+
+function makeBridge(): SessionHostBridge {
+    return {
+        cacheRoot: '/tmp/test-cache',
+        getCodeStyle: () => ({
+            bracketSpacing: true,
+            printWidth: 80,
+            quote: "'",
+            tabWidth: 2,
+            trailingComma: true,
+            useTabs: false,
+        }),
+        getHostWorkspaceRoot: () => '/tmp/ws',
+        listWorkspaceTree: async () => [],
+        onClockConfig: vi.fn(),
+        onFileSaved: vi.fn(),
+        onPlaybackCommand: vi.fn(),
+        onStateChange: vi.fn(),
+        onYjsUpdate: vi.fn(),
+    };
+}
+
+/**
+ * Harness connecting a Host `WorkspaceDocStore` + `HostClaimStore` +
+ * `HostFacetTracker` + `HostPlaybackController` to real peer `Y.Doc`s
+ * (host renderer + guest A + guest B) for realistic character-by-character CRDT testing.
+ */
+function createHarness(initialSource: string, filePath = 'song.sl') {
+    const claims = new HostClaimStore();
+    const tracker = new HostFacetTracker();
+    const broadcasts: SessionPlaybackCommand[] = [];
+    const playback = new HostPlaybackController(makeBridge(), (cmd) =>
+        broadcasts.push(cmd),
+    );
+    const hostPeerId = 'peer-host';
+
+    const peers = new Map<
+        string,
+        { doc: Y.Doc; text: Y.Text; undo: Y.UndoManager }
+    >();
+
+    const docs = new WorkspaceDocStore({
+        onNetworkUpdate: (_path, update, excludePeerId) => {
+            for (const [peerId, peer] of peers) {
+                if (peerId === hostPeerId || peerId === excludePeerId) {
+                    continue;
+                }
+                Y.applyUpdate(peer.doc, update, 'remote');
+            }
+        },
+        onRendererUpdate: (_path, update) => {
+            const hostPeer = peers.get(hostPeerId);
+            if (hostPeer) {
+                Y.applyUpdate(hostPeer.doc, update, 'remote');
+            }
+        },
+        onTextMutated: (mutation) => {
+            if (!playback.isPlaying()) {
+                return;
+            }
+            const authorPeerId =
+                mutation.authorKind === 'local-renderer'
+                    ? hostPeerId
+                    : (mutation.authorPeerId ?? null);
+            const committed = playback.getCommittedSlotSources(
+                mutation.filePath,
+            );
+            tracker.handleMutation(mutation, authorPeerId, committed, claims);
+        },
+    });
+
+    docs.ensureDoc(filePath, initialSource);
+    const initialState = docs.encodeState(filePath)!;
+
+    const addPeer = (peerId: string) => {
+        const doc = new Y.Doc();
+        Y.applyUpdate(doc, initialState, 'hydrate');
+        const text = doc.getText('content');
+        const undo = new Y.UndoManager(text, {
+            captureTimeout: 0,
+            trackedOrigins: new Set(['local']),
+        });
+        doc.on('update', (update: Uint8Array, origin: unknown) => {
+            if (origin !== 'local' && origin !== undo) {
+                return;
+            }
+            if (peerId === hostPeerId) {
+                docs.applyLocalRendererUpdate(filePath, update);
+            } else {
+                docs.applyRemoteUpdate(filePath, update, false, peerId);
+            }
+        });
+        peers.set(peerId, { doc, text, undo });
+        return peers.get(peerId)!;
+    };
+
+    const host = addPeer(hostPeerId);
+    const guest = addPeer('peer-guest');
+
+    const editReplace = (
+        peerId: string,
+        search: string,
+        replacement: string,
+    ) => {
+        const peer = peers.get(peerId)!;
+        const current = peer.text.toJSON();
+        const idx = current.indexOf(search);
+        if (idx === -1) {
+            throw new Error(
+                `Could not find "${search}" in peer ${peerId} doc:\n${current}`,
+            );
+        }
+        peer.doc.transact(() => {
+            if (search.length > 0) {
+                peer.text.delete(idx, search.length);
+            }
+            if (replacement.length > 0) {
+                peer.text.insert(idx, replacement);
+            }
+        }, 'local');
+    };
+
+    const runPlayback = (senderId: string, scope?: 'claimed') => {
+        const source = docs.getContent(filePath)!;
+        const targetSlotIds =
+            scope === 'claimed'
+                ? claims.claimedSlotsForPeer(filePath, senderId)
+                : undefined;
+        const excludedClaimIds =
+            scope === undefined && playback.isPlaying()
+                ? claims.slotsClaimedByOthers(filePath, senderId)
+                : undefined;
+        const cmd = playback.run(
+            filePath,
+            source,
+            'Immediate',
+            senderId,
+            undefined,
+            targetSlotIds,
+            excludedClaimIds && excludedClaimIds.size > 0
+                ? excludedClaimIds
+                : undefined,
+        );
+        claims.releaseSlotsForPeer(
+            filePath,
+            senderId,
+            playback.getLastCommittedSlotIds(),
+        );
+        tracker.onPlaybackCommitted(
+            filePath,
+            docs.getContent(filePath),
+            playback.getCommittedSlotSources(filePath),
+            claims,
+        );
+        return cmd;
+    };
+
+    const claimOwners = () => {
+        const buf = claims.getSnapshot()[filePath] ?? {};
+        const out: Record<string, string> = {};
+        for (const [id, rec] of Object.entries(buf)) {
+            out[id] = rec.peerId;
+        }
+        return out;
+    };
+
+    const dispose = () => {
+        for (const p of peers.values()) {
+            p.undo.destroy();
+            p.doc.destroy();
+        }
+        docs.dispose();
+    };
+
+    return {
+        broadcasts,
+        claimOwners,
+        claims,
+        dispose,
+        docs,
+        editReplace,
+        filePath,
+        guest,
+        host,
+        hostPeerId,
+        playback,
+        runPlayback,
+        tracker,
+    };
+}
+
+describe('HostFacetTracker', () => {
+    it('attributes crossFm and reverb edits independently across Backspace + typing on keys: $enosc(...)', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            // Start playback so `track:keys` is committed.
+            h.runPlayback(h.hostPeerId);
+            expect(h.claimOwners()).toEqual({});
+
+            // Host edits `crossFm:2` -> Backspace (`crossFm:,`, syntax error!) -> types `3` (`crossFm:3`)
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:');
+            h.editReplace(h.hostPeerId, 'crossFm:,', 'crossFm:3,');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+            });
+
+            // Guest edits `.reverb(2)` -> Backspace (`.reverb()`, valid!) -> types `4` (`.reverb(4)`)
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb()');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+            h.editReplace('peer-guest', '.reverb()', '.reverb(4)');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Whitespace edits by Guest (e.g. `crossFm: 3` or trailing spaces) NEVER steal Host's facet!
+            h.editReplace('peer-guest', 'crossFm:3', 'crossFm: 3');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Host presses Cmd+Enter -> applies ONLY `crossFm:3`, leaving `.reverb(4)` dirty & owned by Guest!
+            const hostRun = h.runPlayback(h.hostPeerId, 'claimed');
+            expect(hostRun.kind).toBe('run');
+            if (hostRun.kind === 'run') {
+                expect(hostRun.source).toMatch(/crossFm:\s*3/);
+                expect(hostRun.source).toContain('.reverb(2)');
+            }
+            expect(h.claimOwners()).toEqual({
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Guest presses Cmd+Enter -> applies `.reverb(4)` on top of Host's `crossFm:3`!
+            const guestRun = h.runPlayback('peer-guest', 'claimed');
+            expect(guestRun.kind).toBe('run');
+            if (guestRun.kind === 'run') {
+                expect(guestRun.source).toMatch(/crossFm:\s*3/);
+                expect(guestRun.source).toContain('.reverb(4)');
+            }
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('attributes concurrent edits accurately even when Guest edits .reverb(2)->4 WHILE Host has crossFm:, syntax-broken', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Step 1: Host presses Backspace on `crossFm:2` -> `crossFm:,` (syntax broken!)
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:');
+            expect(h.claimOwners()).toEqual({});
+
+            // Step 2: WHILE `track:keys` is syntax-broken, Guest deletes `2` and types `4` in `.reverb(4)`!
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb()');
+            h.editReplace('peer-guest', '.reverb()', '.reverb(4)');
+
+            // Step 3: Host finishes typing `3` -> `crossFm:3` (valid syntax restored!)
+            h.editReplace(h.hostPeerId, 'crossFm:,', 'crossFm:3,');
+
+            // BOTH peers MUST own their exact respective facet!
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('handles reverse order (Guest edits reverb first, then Host breaks & fixes crossFm)', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Guest edits `.reverb(2)` -> `.reverb(4)` first
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Host presses Backspace on `crossFm:2` -> `crossFm:,` (syntax broken), then types `3`
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:');
+            h.editReplace(h.hostPeerId, 'crossFm:,', 'crossFm:3,');
+
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('enforces last-editor-wins on the same facet and auto-releases immediately on revert or Undo', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Host edits `crossFm:2` -> `crossFm:3`, Guest edits `.reverb(2)` -> `.reverb(4)`
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:3');
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Guest edits `crossFm:3` -> `crossFm:5` -> last editor wins!
+            h.editReplace('peer-guest', 'crossFm:3', 'crossFm:5');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': 'peer-guest',
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Host edits `crossFm:5` back to committed `crossFm:2` -> clean facet auto-releases!
+            h.editReplace(h.hostPeerId, 'crossFm:5', 'crossFm:2');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::reverb.0': 'peer-guest',
+            });
+
+            // Guest reverts `.reverb(4)` back to `.reverb(2)` -> auto-releases too!
+            h.editReplace('peer-guest', '.reverb(4)', '.reverb(2)');
+            expect(h.claimOwners()).toEqual({});
+
+            // Fresh edit + Yjs Undo (Cmd+Z) auto-releases immediately!
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::reverb.0': 'peer-guest',
+            });
+            h.guest.undo.undo();
+            expect(h.docs.getContent(h.filePath)).toContain('.reverb(2)');
+            expect(h.claimOwners()).toEqual({});
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('splits an explicit whole-slot claim without orphaning existing dirty sibling facets', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Host explicitly claims whole `track:keys` and edits `crossFm:2` -> `crossFm:3`
+            h.claims.claim(h.filePath, 'track:keys', h.hostPeerId, 'explicit');
+            h.editReplace(h.hostPeerId, 'crossFm:2', 'crossFm:3');
+            expect(h.claimOwners()).toEqual({
+                'track:keys': h.hostPeerId,
+            });
+
+            // Guest edits `.reverb(2)` -> `.reverb(4)` -> Guest gets `reverb.0` AND Host retains `enosc.crossFm`!
+            h.editReplace('peer-guest', '.reverb(2)', '.reverb(4)');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.crossFm': h.hostPeerId,
+                'track:keys::reverb.0': 'peer-guest',
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+
+    it('attributes Host semantic control commits (e.g. slider/mixer) to the committing peer', () => {
+        const h = createHarness(USER_REPRO_PATCH);
+        try {
+            h.runPlayback(h.hostPeerId);
+
+            // Simulate Guest committing a mute toggle via Host atomic edit
+            h.docs.applyHostAtomicEdits(
+                h.filePath,
+                [{ end: 0, start: 0, text: '_' }],
+                'peer-guest',
+            );
+            expect(h.claimOwners()).toEqual({
+                'track:keys::state': 'peer-guest',
+            });
+
+            // Host edits `fold:8` -> `fold:4`
+            h.editReplace(h.hostPeerId, 'fold:8', 'fold:4');
+            expect(h.claimOwners()).toEqual({
+                'track:keys::enosc.fold': h.hostPeerId,
+                'track:keys::state': 'peer-guest',
+            });
+        } finally {
+            h.dispose();
+        }
+    });
+});

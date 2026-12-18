@@ -8,19 +8,13 @@ import {
 import electronAPI from '../../electronAPI';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { registerCommand, unregisterCommand } from '../../keybindings/commands';
-import { getSlotRunState } from '../../app/slotRunState';
 import {
     getSessionBridgeState,
-    isSessionApplyingRemote,
-    isSessionLocalUndoRedo,
     modelUriToSessionBufferPath,
     subscribeSessionBridge,
-    trackPendingAutoClaim,
 } from '../../session/sessionBridge';
-import { formatPath } from '../monaco/monacoHelpers';
 import { PATCH_LANGUAGE } from '../monaco/patchLanguage';
 import {
-    computeEditClaimActions,
     computeScopedFoldTargets,
     computeSlotFoldingRanges,
     computeSlotOwnerBadges,
@@ -60,7 +54,6 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     const foldedByModelRef = useRef(
         new WeakMap<editor.ITextModel, Map<string, number>>(),
     );
-    const inFlightClaimsRef = useRef(new Set<string>());
     const claimsRef = useRef(claims);
     const peersRef = useRef(peers);
     const selfIdRef = useRef(selfId);
@@ -360,72 +353,8 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
             if (!model || model.isDisposed()) {
                 return;
             }
-            modelSub = model.onDidChangeContent((event) => {
+            modelSub = model.onDidChangeContent(() => {
                 scheduleRefresh();
-                if (
-                    (isSessionApplyingRemote() && !isSessionLocalUndoRedo()) ||
-                    event.changes.length === 0
-                ) {
-                    return;
-                }
-                const relPath = modelUriToSessionBufferPath(model.uri);
-                if (!relPath) {
-                    return;
-                }
-                const tree = parseSlTree(model.getValue());
-                const bufferClaims = claimsRef.current?.[relPath];
-                const runState = getSlotRunState();
-                const expectedUri = runState.bufferId
-                    ? monaco.Uri.parse(formatPath(runState.bufferId)).toString()
-                    : null;
-                const isRunningBuffer =
-                    expectedUri !== null &&
-                    model.uri.toString() === expectedUri;
-                const editOffsets = event.changes.map(
-                    (change) => change.rangeOffset + change.text.length,
-                );
-                const { toClaim, toRelease } = computeEditClaimActions(
-                    tree,
-                    editOffsets,
-                    bufferClaims,
-                    selfIdRef.current,
-                    {
-                        committedSources: isRunningBuffer
-                            ? runState.committedSources
-                            : new Map(),
-                        isRunningBuffer,
-                    },
-                );
-
-                for (const claimId of toClaim) {
-                    const key = `claim:${relPath}::${claimId}`;
-                    if (inFlightClaimsRef.current.has(key)) {
-                        continue;
-                    }
-                    inFlightClaimsRef.current.add(key);
-                    const req = electronAPI.session
-                        .claimSlot(relPath, claimId, 'auto', true)
-                        .catch(() => {})
-                        .finally(() => {
-                            inFlightClaimsRef.current.delete(key);
-                        });
-                    trackPendingAutoClaim(req);
-                }
-
-                for (const claimId of toRelease) {
-                    const key = `release:${relPath}::${claimId}`;
-                    if (inFlightClaimsRef.current.has(key)) {
-                        continue;
-                    }
-                    inFlightClaimsRef.current.add(key);
-                    const req = electronAPI.session
-                        .releaseSlot(relPath, claimId)
-                        .catch(() => {})
-                        .finally(() => {
-                            inFlightClaimsRef.current.delete(key);
-                        });
-                    trackPendingAutoClaim(req);
-                }
             });
         };
 

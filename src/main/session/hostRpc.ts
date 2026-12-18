@@ -90,6 +90,7 @@ export interface HostRpcTarget {
     deletePath: (relativePath: string) => Promise<void>;
     commitControlIntent: (
         intent: SemanticControlIntent,
+        senderId?: string,
     ) => Promise<ControlCommitResult>;
     requestPlaybackRun: (
         bufferPath: string,
@@ -230,7 +231,7 @@ export function registerHostRpcResponders(
 
     rpc.respond('controlCommit', (params) => {
         const intent = RpcControlCommitSchema.parse(params);
-        return target.commitControlIntent(intent);
+        return target.commitControlIntent(intent, peerId);
     });
 
     rpc.respond('playbackRun', (params) => {

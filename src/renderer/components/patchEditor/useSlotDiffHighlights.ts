@@ -214,9 +214,12 @@ export function useSlotDiffHighlights({
                     Math.min(f.endLine, maxLine),
                 );
                 const isOther = Boolean(f.ownerPeerId && !f.isSelf);
+                const isUnclaimedInSession = connected && !f.ownerPeerId;
                 const inlineClassName = isOther
                     ? 'shoreline-dirty-span shoreline-dirty-span--other'
-                    : 'shoreline-dirty-span shoreline-dirty-span--self';
+                    : isUnclaimedInSession
+                      ? 'shoreline-dirty-span shoreline-dirty-span--unclaimed'
+                      : 'shoreline-dirty-span shoreline-dirty-span--self';
 
                 next.push({
                     options: {
@@ -225,7 +228,9 @@ export function useSlotDiffHighlights({
                         overviewRuler: {
                             color: isOther
                                 ? 'rgba(251, 146, 60, 0.8)'
-                                : 'rgba(56, 189, 248, 0.78)',
+                                : isUnclaimedInSession
+                                  ? 'rgba(148, 163, 184, 0.7)'
+                                  : 'rgba(56, 189, 248, 0.78)',
                             position: monaco.editor.OverviewRulerLane.Left,
                         },
                         stickiness:

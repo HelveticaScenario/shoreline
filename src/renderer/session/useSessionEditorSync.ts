@@ -25,6 +25,7 @@ import {
     setSessionUndoRedoHandler,
     subscribeSessionBridge,
     toSessionBufferPath,
+    trackPendingAutoClaim,
 } from './sessionBridge';
 import { YjsModelBinding } from './yjsModelBinding';
 
@@ -180,7 +181,11 @@ export function useSessionEditorSync({
             sendUpdate: (bufferId, update) => {
                 const rel = toSessionBufferPath(bufferId);
                 if (rel && isInMultiplayerSession()) {
-                    void electronAPI.session.applyYjsUpdate(rel, update);
+                    trackPendingAutoClaim(
+                        electronAPI.session
+                            .applyYjsUpdate(rel, update)
+                            .catch(() => {}),
+                    );
                 }
             },
         });

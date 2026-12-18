@@ -64,7 +64,10 @@ export class HostControlCommitQueue {
         }
     }
 
-    enqueue(intent: SemanticControlIntent): Promise<ControlCommitResult> {
+    enqueue(
+        intent: SemanticControlIntent,
+        authorPeerId?: string,
+    ): Promise<ControlCommitResult> {
         const normalized: SemanticControlIntent = {
             ...intent,
             bufferPath: normalizeRelativePath(intent.bufferPath),
@@ -128,6 +131,7 @@ export class HostControlCommitQueue {
                 this.deps.docs.applyHostAtomicEdits(
                     normalized.bufferPath,
                     computed.edits,
+                    authorPeerId,
                 );
                 if (
                     trackKeyForDrop &&

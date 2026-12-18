@@ -7,8 +7,20 @@ import { normalizeLf } from '../../shared/sessionPaths';
 
 const CONTENT_KEY = 'content';
 const LOCAL_RENDERER_ORIGIN = 'local-renderer';
-const HOST_CONTROL_ORIGIN = 'host-control';
 const INIT_ORIGIN = 'init-disk';
+
+interface HostControlOrigin {
+    kind: 'host-control';
+    peerId?: string;
+}
+
+function isHostControlOrigin(origin: unknown): origin is HostControlOrigin {
+    return (
+        typeof origin === 'object' &&
+        origin !== null &&
+        (origin as HostControlOrigin).kind === 'host-control'
+    );
+}
 
 interface RemotePeerOrigin {
     kind: 'remote-peer';
@@ -23,6 +35,20 @@ function isRemotePeerOrigin(origin: unknown): origin is RemotePeerOrigin {
     );
 }
 
+export interface DocTextMutation {
+    filePath: string;
+    beforeText: string;
+    afterText: string;
+    /** Origin class of the transaction that mutated the document. */
+    authorKind: 'local-renderer' | 'remote-peer' | 'host-control';
+    /** Authoring peer ID when known (`undefined` for local renderer -> Host selfId, or disk sync). */
+    authorPeerId?: string;
+    /** Exact character positions touched in `afterText`, anchored via Yjs RelativePosition. */
+    editedPositions: ReadonlyArray<{ offset: number; relPos: Uint8Array }>;
+    /** Resolves an earlier encoded `Y.RelativePosition` against this doc's current text. */
+    resolveRelPos: (relPos: Uint8Array) => number | null;
+}
+
 export interface WorkspaceDocCallbacks {
     /**
      * Emitted when an update should broadcast over `shoreline/yjs`.
@@ -35,6 +61,8 @@ export interface WorkspaceDocCallbacks {
     ) => void;
     /** Emitted when remote peer updates or Host control/disk edits should reach the local renderer. */
     onRendererUpdate: (filePath: string, update: Uint8Array) => void;
+    /** Emitted synchronously after any non-initial text mutation on a tracked doc. */
+    onTextMutated?: (mutation: DocTextMutation) => void;
 }
 
 interface TrackedDoc {
@@ -42,6 +70,7 @@ interface TrackedDoc {
     path: string;
     doc: Y.Doc;
     text: Y.Text;
+    lastText: string;
     savedContent: string | null;
 }
 
@@ -93,6 +122,7 @@ export class WorkspaceDocStore {
                 : undefined;
         const entry: TrackedDoc = {
             doc,
+            lastText: '',
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,
@@ -122,11 +152,87 @@ export class WorkspaceDocStore {
                 text.insert(0, normalizedInit);
             }, INIT_ORIGIN);
         }
+        entry.lastText = text.toJSON();
+
+        text.observe((yEvent, tx) => {
+            const beforeText = entry.lastText;
+            const afterText = text.toJSON();
+            entry.lastText = afterText;
+            if (tx.origin === INIT_ORIGIN || beforeText === afterText) {
+                return;
+            }
+            if (!this.callbacks.onTextMutated) {
+                return;
+            }
+            let authorKind: DocTextMutation['authorKind'];
+            let authorPeerId: string | undefined;
+            if (tx.origin === LOCAL_RENDERER_ORIGIN) {
+                authorKind = 'local-renderer';
+            } else if (isRemotePeerOrigin(tx.origin)) {
+                authorKind = 'remote-peer';
+                authorPeerId = tx.origin.peerId;
+            } else if (isHostControlOrigin(tx.origin)) {
+                authorKind = 'host-control';
+                authorPeerId = tx.origin.peerId;
+            } else {
+                return;
+            }
+            let cursor = 0;
+            const rawOffsets = new Set<number>();
+            for (const op of yEvent.delta) {
+                if (typeof op.retain === 'number') {
+                    cursor += op.retain;
+                } else if (typeof op.insert === 'string') {
+                    rawOffsets.add(cursor);
+                    cursor += op.insert.length;
+                    if (op.insert.length > 0) {
+                        rawOffsets.add(cursor);
+                    }
+                } else if (typeof op.delete === 'number') {
+                    rawOffsets.add(cursor);
+                }
+            }
+            const editedPositions: Array<{
+                offset: number;
+                relPos: Uint8Array;
+            }> = [];
+            for (const offset of rawOffsets) {
+                const clamped = Math.max(0, Math.min(offset, text.length));
+                const relPos = Y.encodeRelativePosition(
+                    Y.createRelativePositionFromTypeIndex(text, clamped),
+                );
+                editedPositions.push({ offset: clamped, relPos });
+            }
+            this.callbacks.onTextMutated({
+                afterText,
+                authorKind,
+                authorPeerId,
+                beforeText,
+                editedPositions,
+                filePath: entry.path,
+                resolveRelPos: (relBytes: Uint8Array) => {
+                    try {
+                        const rel = Y.decodeRelativePosition(relBytes);
+                        const abs =
+                            Y.createAbsolutePositionFromRelativePosition(
+                                rel,
+                                doc,
+                            );
+                        if (!abs || abs.type !== text) {
+                            return null;
+                        }
+                        return abs.index;
+                    } catch {
+                        return null;
+                    }
+                },
+            });
+        });
 
         doc.on('update', (update: Uint8Array, origin: unknown) => {
             if (origin === LOCAL_RENDERER_ORIGIN) {
                 this.callbacks.onNetworkUpdate(entry.path, update);
-            } else if (origin === HOST_CONTROL_ORIGIN) {
+            } else if (isHostControlOrigin(origin)) {
                 this.callbacks.onNetworkUpdate(entry.path, update);
                 this.callbacks.onRendererUpdate(entry.path, update);
             } else if (isRemotePeerOrigin(origin)) {
@@ -255,11 +361,19 @@ export class WorkspaceDocStore {
      * Apply one or more sequential minimal edits computed by the Host's
      * semantic control commit queue inside a single atomic Yjs transaction.
      */
-    applyHostAtomicEdits(filePath: string, edits: readonly SourceEdit[]): void {
+    applyHostAtomicEdits(
+        filePath: string,
+        edits: readonly SourceEdit[],
+        authorPeerId?: string,
+    ): void {
         const entry = this.docs.get(filePath);
         if (!entry || edits.length === 0) {
             return;
         }
+        const origin: HostControlOrigin = {
+            kind: 'host-control',
+            peerId: authorPeerId,
+        };
         entry.doc.transact(() => {
             for (const edit of edits) {
                 const deleteCount = Math.max(0, edit.end - edit.start);
@@ -271,7 +385,7 @@ export class WorkspaceDocStore {
                     entry.text.insert(edit.start, replacement);
                 }
             }
-        }, HOST_CONTROL_ORIGIN);
+        }, origin);
     }
 
     /** Apply a raw remote Yjs update directly (used by tests and helper callers). */

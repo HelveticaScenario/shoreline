@@ -176,6 +176,10 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 'lead: $saw(melody)',
                 '  .lpf($slider("cutoff", 1200, 100, 5000))',
                 '  .track({ gain: 3.5 })',
+                "keys: $enosc('c', $enosc.scale.fifthsMinor, {",
+                '  crossFm:2,',
+                '  fold:8',
+                '}).reverb(2)',
                 '',
             ].join('\n');
             fs.writeFileSync(path.join(hostWs, 'song.sl'), patchCode, 'utf8');
@@ -608,7 +612,159 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toBe(0);
 
+                // ── 5b. Concurrent edits on `keys: $enosc(..., { crossFm:2, fold:8 }).reverb(2)` ──
+                // Includes interleaved mid-syntax-error edit (`crossFm:,` broken by Host while Guest edits `.reverb(2)` -> `.reverb(4)`).
+                const crossFmLineHost = host.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'crossFm:2,' })
+                    .first();
+                await crossFmLineHost.click();
+                await host.window.keyboard.press('End');
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.press('Backspace');
+                // Wait for broken `crossFm:,` to reach Guest so Guest genuinely edits mid-syntax-error!
+                await expect
+                    .poll(() =>
+                        guest.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('crossFm:,');
+
+                // While `keys:` is syntax-broken, Guest changes `.reverb(2)` -> Backspace -> `4`!
+                const reverbLineGuest = guest.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: '.reverb(2)' })
+                    .first();
+                await expect(reverbLineGuest).toBeVisible({ timeout: 5_000 });
+                await reverbLineGuest.click();
+                await guest.window.keyboard.press('End');
+                await guest.window.keyboard.press('ArrowLeft');
+                await guest.window.keyboard.press('Backspace');
+                await guest.window.keyboard.type('4', { delay: 10 });
+                await expect
+                    .poll(() =>
+                        host.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('}).reverb(4)');
+
+                // Host now finishes typing `3` in `crossFm:3,` (syntax restored!)
+                const brokenCrossFmHost = host.window
+                    .locator('.monaco-editor .view-line')
+                    .filter({ hasText: 'crossFm:,' })
+                    .first();
+                await brokenCrossFmHost.click();
+                await host.window.keyboard.press('End');
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.type('3', { delay: 10 });
+                await expect
+                    .poll(() =>
+                        guest.window.evaluate(() =>
+                            window.__TEST_API__!.getEditorValue(),
+                        ),
+                    )
+                    .toContain('crossFm:3,');
+
+                // BOTH peers MUST see exactly 1 self-owned dirty span, 1 other-owned dirty span, and 0 unclaimed!
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--self')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--other')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+                await expect
+                    .poll(
+                        () =>
+                            guest.window
+                                .locator('.shoreline-dirty-span--self')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+                await expect
+                    .poll(
+                        () =>
+                            guest.window
+                                .locator('.shoreline-dirty-span--other')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+
+                // Sidebar facet list on Host MUST show `crossFm` -> You and `reverb.0` -> Guest!
+                const crossFmFacetHost = host.window
+                    .locator('.session-facet-row', { hasText: 'crossFm' })
+                    .first();
+                const reverbFacetHost = host.window
+                    .locator('.session-facet-row', { hasText: 'reverb.0' })
+                    .first();
+                await expect(crossFmFacetHost).toContainText('You');
+                await expect(reverbFacetHost).not.toContainText('You');
+
+                // Host applies ONLY `crossFm:3` -> Host's dirty span clears while Guest's `.reverb(4)` stays dirty & owned by Guest!
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--self')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span--other')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+                await expect
+                    .poll(
+                        () =>
+                            guest.window
+                                .locator('.shoreline-dirty-span--self')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(1);
+
+                // Guest applies `.reverb(4)` -> all dirty spans clear on both peers!
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect
+                    .poll(
+                        () =>
+                            host.window
+                                .locator('.shoreline-dirty-span')
+                                .count(),
+                        { timeout: 10_000 },
+                    )
+                    .toBe(0);
+
                 // ── 6. Collaborative Undo / Redo across interleaved peer edits ──
+                // Scroll both editors back to top before testing lines near the top of `song.sl`.
+                await host.window.keyboard.press('PageUp');
+                await guest.window.keyboard.press('PageUp');
                 // Host types a unique marker at end of `lead:` header line
                 await typeAtEndOfLine(
                     host.window,
