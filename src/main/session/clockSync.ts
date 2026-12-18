@@ -109,13 +109,81 @@ export class ClockSyncFilter {
     }
 }
 
+function barsPerMsOf(
+    tempo: number,
+    numerator: number,
+    denominator: number,
+): number {
+    const quartersPerBar =
+        (Math.max(1, numerator) * 4) / Math.max(1, denominator);
+    return tempo / 60_000 / quartersPerBar;
+}
+
+function pendingChangeOf(clock: SessionClockState): {
+    changeMs: number;
+    nextOriginBar: number;
+    nextTempo: number;
+    nextNumerator: number;
+    nextDenominator: number;
+} | null {
+    const { nextOriginBar, nextTempo, nextNumerator, nextDenominator } = clock;
+    if (
+        nextOriginBar === undefined ||
+        nextTempo === undefined ||
+        nextNumerator === undefined ||
+        nextDenominator === undefined
+    ) {
+        return null;
+    }
+    if (
+        !Number.isFinite(nextOriginBar) ||
+        nextOriginBar < clock.originBar ||
+        !Number.isFinite(nextTempo) ||
+        nextTempo < 1 ||
+        nextTempo > 999 ||
+        nextNumerator < 1 ||
+        nextDenominator < 1
+    ) {
+        return null;
+    }
+    const oldBarsPerMs = barsPerMsOf(
+        clock.tempo,
+        clock.numerator,
+        clock.denominator,
+    );
+    if (!Number.isFinite(oldBarsPerMs) || oldBarsPerMs <= 0) {
+        return null;
+    }
+    const changeMs =
+        clock.originHostMs + (nextOriginBar - clock.originBar) / oldBarsPerMs;
+    if (!Number.isFinite(changeMs)) {
+        return null;
+    }
+    return {
+        changeMs,
+        nextDenominator,
+        nextNumerator,
+        nextOriginBar,
+        nextTempo,
+    };
+}
+
 /** Convert a Host-anchored `SessionClockState` to local wall-clock `SessionClockConfig`. */
 export function toLocalClockConfig(
     clock: SessionClockState,
     offsetMs: number,
 ): SessionClockConfig {
+    const pending = pendingChangeOf(clock);
     return {
         denominator: clock.denominator,
+        ...(pending
+            ? {
+                  nextDenominator: pending.nextDenominator,
+                  nextNumerator: pending.nextNumerator,
+                  nextOriginBar: pending.nextOriginBar,
+                  nextTempo: pending.nextTempo,
+              }
+            : {}),
         numerator: clock.numerator,
         originBar: clock.originBar,
         originMs: clock.originHostMs - offsetMs,
@@ -123,13 +191,68 @@ export function toLocalClockConfig(
     };
 }
 
-/** Compute the current bar position on `clock` at `hostNowMs`. */
+/**
+ * Promote an already-elapsed deferred tempo/time-signature change into the
+ * primary segment so subsequent clock calculations and late joiners see a
+ * clean active anchor.
+ */
+export function settleClockAtHostMs(
+    clock: SessionClockState,
+    hostNowMs: number,
+): SessionClockState {
+    const pending = pendingChangeOf(clock);
+    if (!pending) {
+        if (
+            clock.nextOriginBar !== undefined ||
+            clock.nextTempo !== undefined ||
+            clock.nextNumerator !== undefined ||
+            clock.nextDenominator !== undefined
+        ) {
+            return {
+                denominator: clock.denominator,
+                numerator: clock.numerator,
+                originBar: clock.originBar,
+                originHostMs: clock.originHostMs,
+                playing: clock.playing,
+                tempo: clock.tempo,
+            };
+        }
+        return clock;
+    }
+    if (hostNowMs >= pending.changeMs) {
+        return {
+            denominator: pending.nextDenominator,
+            numerator: pending.nextNumerator,
+            originBar: pending.nextOriginBar,
+            originHostMs: pending.changeMs,
+            playing: clock.playing,
+            tempo: pending.nextTempo,
+        };
+    }
+    return clock;
+}
+
+/** Compute the current bar position on `clock` at `hostNowMs`, honoring any pending change. */
 export function barAtHostMs(
     clock: SessionClockState,
     hostNowMs: number,
 ): number {
-    const quartersPerBar =
-        (Math.max(1, clock.numerator) * 4) / Math.max(1, clock.denominator);
-    const barsPerMs = clock.tempo / 60_000 / quartersPerBar;
+    const pending = pendingChangeOf(clock);
+    if (pending && hostNowMs >= pending.changeMs) {
+        const nextBarsPerMs = barsPerMsOf(
+            pending.nextTempo,
+            pending.nextNumerator,
+            pending.nextDenominator,
+        );
+        return (
+            pending.nextOriginBar +
+            (hostNowMs - pending.changeMs) * nextBarsPerMs
+        );
+    }
+    const barsPerMs = barsPerMsOf(
+        clock.tempo,
+        clock.numerator,
+        clock.denominator,
+    );
     return clock.originBar + (hostNowMs - clock.originHostMs) * barsPerMs;
 }

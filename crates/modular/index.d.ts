@@ -79,6 +79,29 @@ export declare class Synthesizer {
    */
   updatePatch(patch: PatchGraph, trigger: QueuedTrigger | undefined | null, resetClock: boolean | undefined | null, stamp: number, atBar?: number | undefined | null): PatchUpdateResult
   /**
+   * Phase 1 of 2-phase session patch commit: validate, construct all modules,
+   * settle connections/bounds, and run `prepare_resources` (e.g. FFT mipmaps,
+   * convolution IR partitioning) on the main thread WITHOUT mutating the
+   * running audio engine or sending any audio-thread commands.
+   *
+   * Call `commit_prepared_patch` with the returned `update_id` to install the
+   * staged patch in sub-millisecond time, or `discard_prepared_patch` to drop it.
+   */
+  preparePatch(patch: PatchGraph, stamp: number): PatchUpdateResult
+  /**
+   * Phase 2 of 2-phase session patch commit: install the previously staged
+   * patch matching `update_id` onto the audio thread. Returns `true` if the
+   * staged patch was committed, or `false` if no matching staged patch is
+   * available (e.g. superseded, discarded, or sample rate changed), in which
+   * case the caller should fall back to `update_patch`.
+   */
+  commitPreparedPatch(updateId: number, trigger?: QueuedTrigger | undefined | null, resetClock?: boolean | undefined | null, atBar?: number | undefined | null): boolean
+  /**
+   * Drop any staged patch prepared by `prepare_patch` (optionally scoped to
+   * `update_id`) on the main thread without touching the running audio engine.
+   */
+  discardPreparedPatch(updateId?: number | undefined | null): void
+  /**
    * Load a WAV file into the cache, returning metadata about the loaded
    * sample. `path` starts with `/`, the workspace root.
    */
@@ -623,6 +646,10 @@ export interface ScopeControlUpdate {
  * `origin_ms` is the local wall-clock timestamp (ms since Unix epoch, already
  * shifted by the peer's estimated clock offset to the host) at which the
  * session timeline stood at `origin_bar`.
+ *
+ * Optional `next_*` fields schedule a deferred tempo / time-signature change
+ * that takes effect seamlessly at `next_origin_bar` (e.g. the `at_bar` of a
+ * queued `NextBar` patch update) so tempo never jumps prematurely.
  */
 export interface SessionClockConfig {
   originMs: number
@@ -630,6 +657,10 @@ export interface SessionClockConfig {
   tempo: number
   numerator: number
   denominator: number
+  nextOriginBar?: number
+  nextTempo?: number
+  nextNumerator?: number
+  nextDenominator?: number
 }
 
 /** What replacing the streams did to the engine. */

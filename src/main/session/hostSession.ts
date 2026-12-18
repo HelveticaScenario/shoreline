@@ -69,6 +69,7 @@ export class HostSession implements HostRpcTarget {
     private openEditorsRev = 0;
     private hostActiveEditor: string | null = null;
     private playbackRequestGen = 0;
+    private activeHostPrepareAc: AbortController | null = null;
 
     private readonly assetStore: HostAssetStore;
     private readonly assetBarrier: HostAssetBarrier;
@@ -406,6 +407,9 @@ export class HostSession implements HostRpcTarget {
 
     private async runDispose(): Promise<void> {
         this.facetTracker.clearAll();
+        this.activeHostPrepareAc?.abort();
+        this.activeHostPrepareAc = null;
+        this.bridge.discardPreparedSessionPatch?.();
         this.assetBarrier.cancel();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
@@ -852,14 +856,20 @@ export class HostSession implements HostRpcTarget {
                 );
             assertCurrent();
 
-            // Pre-sync all referenced assets with connected guests (both when
-            // starting from stopped and when updating a running patch) so every
-            // machine has them cached and decoded before the scheduled bar.
+            const { effectiveSource } = this.playback.resolveMerge(
+                prepared,
+                runtimeErrors,
+            );
+
+            // Phase 1 (Prepare barrier): sync any uncached assets AND have both
+            // Host and every Guest compile, decode, build Rust DSP modules and
+            // run `prepare_resources` on the exact `effectiveSource` BEFORE the
+            // Host stamps `originHostMs` / `atBar` and broadcasts Phase 2 commit.
             if (this.peerRegistry.guests.size > 0) {
                 let manifest = await this.assetStore.waitReady();
                 assertCurrent();
                 let matched = this.matchManifestEntries(
-                    prepared.runSource,
+                    effectiveSource,
                     accessedAssets,
                     manifest,
                     normalized,
@@ -870,7 +880,7 @@ export class HostSession implements HostRpcTarget {
                     manifest = await this.assetStore.waitReady();
                     assertCurrent();
                     matched = this.matchManifestEntries(
-                        prepared.runSource,
+                        effectiveSource,
                         accessedAssets,
                         manifest,
                         normalized,
@@ -879,13 +889,44 @@ export class HostSession implements HostRpcTarget {
                 const needed = matched.entries.filter(
                     (e) => !syncedShas.has(e.sha256.toLowerCase()),
                 );
-                if (needed.length > 0 && this.peerRegistry.guests.size > 0) {
-                    const syncResult = await this.assetBarrier.prepare(
+                if (this.peerRegistry.guests.size > 0) {
+                    const hostPrepareAc = new AbortController();
+                    this.activeHostPrepareAc?.abort();
+                    this.activeHostPrepareAc = hostPrepareAc;
+                    const barrierPromise = this.assetBarrier.prepare(
                         normalized,
                         needed,
                         this.peerRegistry.guests,
+                        effectiveSource,
                     );
+                    const hostPreparePromise = this.bridge.prepareSessionPatch
+                        ? this.bridge.prepareSessionPatch(
+                              normalized,
+                              effectiveSource,
+                              hostPrepareAc.signal,
+                          )
+                        : Promise.resolve();
+                    let syncResult: { ready: boolean; error?: string };
+                    try {
+                        const [res] = await Promise.all([
+                            barrierPromise,
+                            hostPreparePromise.catch((err) => {
+                                this.assetBarrier.cancel();
+                                throw err;
+                            }),
+                        ]);
+                        syncResult = res;
+                    } catch (err) {
+                        hostPrepareAc.abort();
+                        this.bridge.discardPreparedSessionPatch?.();
+                        throw err;
+                    } finally {
+                        if (this.activeHostPrepareAc === hostPrepareAc) {
+                            this.activeHostPrepareAc = null;
+                        }
+                    }
                     if (!syncResult.ready) {
+                        this.bridge.discardPreparedSessionPatch?.();
                         throw new Error(
                             syncResult.error ?? 'Playback start cancelled',
                         );
@@ -894,11 +935,14 @@ export class HostSession implements HostRpcTarget {
                     for (const entry of needed) {
                         syncedShas.add(entry.sha256.toLowerCase());
                     }
-                    const latestSource =
-                        this.docs.getContent(normalized) ?? source;
-                    if (latestSource !== source && pass + 1 < maxPasses) {
-                        source = latestSource;
-                        continue;
+                    if (needed.length > 0) {
+                        const latestSource =
+                            this.docs.getContent(normalized) ?? source;
+                        if (latestSource !== source && pass + 1 < maxPasses) {
+                            this.bridge.discardPreparedSessionPatch?.();
+                            source = latestSource;
+                            continue;
+                        }
                     }
                 } else if (this.assetBarrier.isActive()) {
                     this.assetBarrier.cancel();
@@ -950,10 +994,13 @@ export class HostSession implements HostRpcTarget {
     }
 
     cancelAssetSync(): boolean {
-        if (!this.assetBarrier.isActive()) {
+        if (!this.assetBarrier.isActive() && !this.activeHostPrepareAc) {
             return false;
         }
         this.playbackRequestGen += 1;
+        this.activeHostPrepareAc?.abort();
+        this.activeHostPrepareAc = null;
+        this.bridge.discardPreparedSessionPatch?.();
         return this.assetBarrier.cancel();
     }
 
@@ -961,6 +1008,9 @@ export class HostSession implements HostRpcTarget {
         senderId = this.peerRegistry.selfId,
     ): SessionPlaybackCommand {
         this.playbackRequestGen += 1;
+        this.activeHostPrepareAc?.abort();
+        this.activeHostPrepareAc = null;
+        this.bridge.discardPreparedSessionPatch?.();
         this.assetBarrier.cancel();
         this.facetTracker.clearAll();
         if (this.claims.clearAutoClaims()) {

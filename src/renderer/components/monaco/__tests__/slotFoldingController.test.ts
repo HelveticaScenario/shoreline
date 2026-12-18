@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
-import type {
-    BufferSlotClaims,
-    SessionPeer,
-} from '../../../../shared/sessionTypes';
 import {
     computeSlotFoldingRanges,
-    computeSlotOwnerBadges,
     findTrackSlotAtOffset,
     listTrackSlots,
 } from '../slotFoldingController';
@@ -21,11 +16,6 @@ const SAMPLE_PATCH = [
     'hat: $noise()',
 ].join('\n');
 
-const PEERS: SessionPeer[] = [
-    { color: '#7dd3fc', id: 'peer-a', name: 'Alex', role: 'host' },
-    { color: '#f9a8d4', id: 'peer-b', name: 'Sam', role: 'guest' },
-];
-
 const parseTree = (src: string) =>
     buildPatchDocumentTree(
         parseShoreline(src, { cache: false, recover: true }),
@@ -38,42 +28,6 @@ describe('slotFoldingController', () => {
         expect(computeSlotFoldingRanges(tree)).toEqual([
             { end: 4, start: 2 },
             { end: 6, start: 5 },
-        ]);
-    });
-
-    it('computes header-line owner badges for claimed slots', () => {
-        const tree = parseTree(SAMPLE_PATCH);
-        const claims: BufferSlotClaims = {
-            'track:bass': {
-                mode: 'explicit',
-                peerId: 'peer-a',
-                since: 1,
-                slotId: 'track:bass',
-            },
-            'track:lead': {
-                mode: 'auto',
-                peerId: 'peer-b',
-                since: 2,
-                slotId: 'track:lead',
-            },
-        };
-
-        const badges = computeSlotOwnerBadges(tree, claims, PEERS, 'peer-a');
-        expect(badges).toEqual([
-            {
-                endColumn: 'bass: $saw(root)'.length + 1,
-                isSelf: true,
-                lineNumber: 2,
-                ownerName: 'Alex',
-                slotId: 'track:bass',
-            },
-            {
-                endColumn: 'lead: $sine("e4")'.length + 1,
-                isSelf: false,
-                lineNumber: 5,
-                ownerName: 'Sam',
-                slotId: 'track:lead',
-            },
         ]);
     });
 

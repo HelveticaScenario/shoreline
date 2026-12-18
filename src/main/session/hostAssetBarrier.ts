@@ -58,12 +58,16 @@ export class HostAssetBarrier {
         bufferPath: string,
         assets: readonly AssetManifestEntry[],
         guests: ReadonlyMap<string, ConnectedGuest>,
+        source?: string,
     ): Promise<AssetBarrierResult> {
         // Supersede any prior in-flight start barrier cleanly and tell guests to abort old transfers.
         if (this.active) {
             this.finishActive({ ready: false }, this.active.revealed, true);
         }
-        if (assets.length === 0 || guests.size === 0) {
+        if (
+            guests.size === 0 ||
+            (assets.length === 0 && source === undefined)
+        ) {
             return Promise.resolve({ ready: true });
         }
 
@@ -101,6 +105,7 @@ export class HostAssetBarrier {
                 guest.channels.sendControl({
                     assets: assetList,
                     bufferPath,
+                    ...(source !== undefined ? { source } : {}),
                     syncId,
                     type: 'prepareAssets',
                 });

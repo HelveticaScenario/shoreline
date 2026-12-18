@@ -86,6 +86,8 @@ export type Sl2SubprogramResult =
           diagnostics: readonly ShorelineDiagnostic[];
           nextCommitted: ReadonlyMap<string, CommittedSlot>;
           tree: PatchDocumentTree;
+          /** Remap UI/LSP coordinates on `execution` onto a live `editorSource` that differs from `source`. */
+          remapForEditor: (editorSource: string) => void;
       }
     | {
           status: 'refused';
@@ -1056,6 +1058,20 @@ export async function executeSl2Subprograms(
                         execution,
                         nextCommitted: tentativePlan.nextCommitted,
                         partial: false,
+                        remapForEditor: (editorSource: string) => {
+                            const editorTree = buildPatchDocumentTree(
+                                parseShoreline(editorSource, {
+                                    cache: false,
+                                    recover: true,
+                                }),
+                            );
+                            remapPartialLocations(
+                                execution,
+                                tentativePlan.orderedCommitted,
+                                editorTree,
+                                { ranges: treeRanges, sourceText: source },
+                            );
+                        },
                         slotErrors: [],
                         slotStatuses: tentativePlan.slotStatuses,
                         status: 'ok',
@@ -1279,6 +1295,19 @@ export async function executeSl2Subprograms(
                 execution,
                 nextCommitted: plan.nextCommitted,
                 partial: !plan.isComplete,
+                remapForEditor: (editorSource: string) => {
+                    const editorTree = buildPatchDocumentTree(
+                        parseShoreline(editorSource, {
+                            cache: false,
+                            recover: true,
+                        }),
+                    );
+                    remapPartialLocations(
+                        execution,
+                        plan.orderedCommitted,
+                        editorTree,
+                    );
+                },
                 slotErrors: collectSlotErrors(plan.slotStatuses),
                 slotStatuses: plan.slotStatuses,
                 status: 'ok',

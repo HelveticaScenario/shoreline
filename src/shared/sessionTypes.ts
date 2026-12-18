@@ -47,7 +47,7 @@ export interface SessionCursorEvent {
     cursor: RemoteCursorState | null;
 }
 
-/** Shared linear bar-clock timeline anchored in Host wall-clock ms. */
+/** Shared piecewise-linear bar-clock timeline anchored in Host wall-clock ms. */
 export interface SessionClockState {
     originHostMs: number;
     originBar: number;
@@ -55,6 +55,11 @@ export interface SessionClockState {
     numerator: number;
     denominator: number;
     playing: boolean;
+    /** Optional deferred tempo/time-signature transition taking effect at `nextOriginBar`. */
+    nextOriginBar?: number;
+    nextTempo?: number;
+    nextNumerator?: number;
+    nextDenominator?: number;
 }
 
 /** Workspace asset entry indexed by the Host for on-demand streaming. */

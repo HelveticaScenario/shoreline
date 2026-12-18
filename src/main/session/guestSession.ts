@@ -195,15 +195,19 @@ export class GuestSession implements GuestMessageContext {
             this.activePrepare.ac.abort();
             this.activePrepare = null;
         }
+        this.bridge.discardPreparedSessionPatch?.();
     };
 
     onPrepareAssets = (
         syncId: string,
+        bufferPath: string,
         assets: readonly AssetManifestEntry[],
+        source?: string,
     ): void => {
         if (this.activePrepare) {
             this.activePrepare.ac.abort();
         }
+        this.bridge.discardPreparedSessionPatch?.();
         const ac = new AbortController();
         this.activePrepare = { ac, syncId };
 
@@ -307,6 +311,18 @@ export class GuestSession implements GuestMessageContext {
                         );
                     }
                 }
+                if (
+                    source !== undefined &&
+                    this.bridge.prepareSessionPatch &&
+                    !this.disposed &&
+                    !ac.signal.aborted
+                ) {
+                    await this.bridge.prepareSessionPatch(
+                        bufferPath,
+                        source,
+                        ac.signal,
+                    );
+                }
             }
             if (this.activePrepare?.ac === ac) {
                 this.activePrepare = null;
@@ -350,6 +366,7 @@ export class GuestSession implements GuestMessageContext {
             this.activePrepare.ac.abort();
             this.activePrepare = null;
         }
+        this.bridge.discardPreparedSessionPatch?.();
         this.clockSync.dispose();
         this.transport.dispose(this.connection.channels);
         this.files.clearPendingOpens();

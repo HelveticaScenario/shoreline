@@ -19,7 +19,12 @@ import type {
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
 import { assembleCommittedSource, SlotRegistry } from '../dsl/slotRegistry';
-import { barAtHostMs, defaultClock, toLocalClockConfig } from './clockSync';
+import {
+    barAtHostMs,
+    defaultClock,
+    settleClockAtHostMs,
+    toLocalClockConfig,
+} from './clockSync';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
 const PLAY_START_LEAD_MS = 220;
@@ -73,7 +78,7 @@ export class HostPlaybackController {
     ) {}
 
     getClock(): SessionClockState {
-        return this.clock;
+        return settleClockAtHostMs(this.clock, Date.now());
     }
 
     isPlaying(): boolean {
@@ -385,6 +390,46 @@ export class HostPlaybackController {
         };
     }
 
+    /**
+     * Resolve the exact merged source that `finalizeRun` will commit, without
+     * mutating the registry. Used to pre-compile and stage the identical patch
+     * on Host and every Guest during the Phase-1 prepare barrier.
+     */
+    resolveMerge(
+        prepared: ReturnType<HostPlaybackController['prepareRun']>,
+        runtimeErrors?: ReadonlyMap<string, string>,
+    ): {
+        effectiveSource: string;
+        plan: ReturnType<SlotRegistry['planMerge']>;
+    } {
+        const { effectiveTargetSet, registry, runSource, spliceEdits, tree } =
+            prepared;
+        const plan = registry.planMerge(
+            tree,
+            runtimeErrors && runtimeErrors.size > 0 ? runtimeErrors : undefined,
+            effectiveTargetSet,
+        );
+        let effectiveSource: string;
+        if (
+            plan.isComplete &&
+            !effectiveTargetSet &&
+            spliceEdits.length === 0
+        ) {
+            effectiveSource = runSource;
+        } else if (plan.orderedCommitted.length > 0 || plan.isComplete) {
+            effectiveSource = assembleCommittedSource(plan.orderedCommitted);
+        } else if (effectiveTargetSet && effectiveTargetSet.size === 0) {
+            throw new Error(
+                'Cannot run claimed tracks: you have no claimed tracks in this buffer',
+            );
+        } else {
+            throw new Error(
+                'Cannot start playback: no valid slots in patch yet',
+            );
+        }
+        return { effectiveSource, plan };
+    }
+
     finalizeRun(
         normalizedPath: string,
         trigger: QueuedTrigger,
@@ -401,40 +446,17 @@ export class HostPlaybackController {
             noopClaimIds,
             partialAppliedBySlot,
             registry,
-            runSource,
-            spliceEdits,
-            tree,
         } = prepared;
 
-        const plan = registry.planMerge(
-            tree,
-            runtimeErrors && runtimeErrors.size > 0 ? runtimeErrors : undefined,
-            effectiveTargetSet,
+        const { effectiveSource, plan } = this.resolveMerge(
+            prepared,
+            runtimeErrors,
         );
         const { diff, slotStatuses } = plan;
-
-        let effectiveSource: string;
-        if (
-            plan.isComplete &&
-            !effectiveTargetSet &&
-            spliceEdits.length === 0
-        ) {
-            effectiveSource = runSource;
-            registry.commit(plan.nextCommitted);
-        } else if (plan.orderedCommitted.length > 0 || plan.isComplete) {
-            effectiveSource = assembleCommittedSource(plan.orderedCommitted);
-            registry.commit(plan.nextCommitted);
-        } else if (effectiveTargetSet && effectiveTargetSet.size === 0) {
-            throw new Error(
-                'Cannot run claimed tracks: you have no claimed tracks in this buffer',
-            );
-        } else {
-            throw new Error(
-                'Cannot start playback: no valid slots in patch yet',
-            );
-        }
+        registry.commit(plan.nextCommitted);
 
         const now = Date.now();
+        this.clock = settleClockAtHostMs(this.clock, now);
         const parsedMeta = extractPatchTempoMeta(
             effectiveSource,
             normalizedPath,
@@ -463,20 +485,6 @@ export class HostPlaybackController {
             atBar = 0;
         } else {
             const currentBar = barAtHostMs(this.clock, now);
-            if (
-                nextTempo !== this.clock.tempo ||
-                nextNum !== this.clock.numerator ||
-                nextDen !== this.clock.denominator
-            ) {
-                this.clock = {
-                    denominator: nextDen,
-                    numerator: nextNum,
-                    originBar: currentBar,
-                    originHostMs: now,
-                    playing: true,
-                    tempo: nextTempo,
-                };
-            }
             const leadBars = msToBars(
                 PLAY_START_LEAD_MS,
                 this.clock.tempo,
@@ -489,6 +497,50 @@ export class HostPlaybackController {
                 const beatStep = 1 / Math.max(1, this.clock.numerator);
                 atBar =
                     Math.ceil((currentBar + leadBars) / beatStep) * beatStep;
+            }
+            const rateChanged =
+                nextTempo !== this.clock.tempo ||
+                nextNum !== this.clock.numerator ||
+                nextDen !== this.clock.denominator;
+            if (atBar !== undefined) {
+                // Quantized update: hold the active tempo/time-signature until
+                // `atBar` so neither audio nor transport display jumps early.
+                this.clock = {
+                    denominator: this.clock.denominator,
+                    ...(rateChanged
+                        ? {
+                              nextDenominator: nextDen,
+                              nextNumerator: nextNum,
+                              nextOriginBar: atBar,
+                              nextTempo,
+                          }
+                        : {}),
+                    numerator: this.clock.numerator,
+                    originBar: this.clock.originBar,
+                    originHostMs: this.clock.originHostMs,
+                    playing: true,
+                    tempo: this.clock.tempo,
+                };
+            } else if (rateChanged) {
+                this.clock = {
+                    denominator: nextDen,
+                    numerator: nextNum,
+                    originBar: currentBar,
+                    originHostMs: now,
+                    playing: true,
+                    tempo: nextTempo,
+                };
+            } else {
+                // Immediate update at the active rate clears any superseded
+                // pending transition from an earlier queued update.
+                this.clock = {
+                    denominator: this.clock.denominator,
+                    numerator: this.clock.numerator,
+                    originBar: this.clock.originBar,
+                    originHostMs: this.clock.originHostMs,
+                    playing: true,
+                    tempo: this.clock.tempo,
+                };
             }
         }
 
@@ -656,11 +708,14 @@ export class HostPlaybackController {
         this.committedRegistries.clear();
         this.lastCommittedSlotIds = [];
         const now = Date.now();
+        const settled = settleClockAtHostMs(this.clock, now);
         this.clock = {
-            ...this.clock,
-            originBar: barAtHostMs(this.clock, now),
+            denominator: settled.denominator,
+            numerator: settled.numerator,
+            originBar: barAtHostMs(settled, now),
             originHostMs: now,
             playing: false,
+            tempo: settled.tempo,
         };
         const command: SessionPlaybackCommand = {
             clock: { ...this.clock },

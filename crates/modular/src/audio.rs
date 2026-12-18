@@ -716,6 +716,17 @@ pub(crate) struct PatchSubmission {
     pub at_bar: Option<f64>,
 }
 
+/// A fully constructed, resource-prepared patch staged on the main thread,
+/// ready to be committed to the audio thread in sub-millisecond time.
+/// Dropping a `PreparedPatch` without committing frees everything on the main
+/// thread with zero side effects on the running audio engine.
+pub(crate) struct PreparedPatch {
+    pub(crate) update: PatchUpdate,
+    pub(crate) settled: SettledPatch,
+    pub(crate) state_metas: ModuleStateMetas,
+    pub(crate) state_live: HashMap<String, Box<dyn ModuleLiveState>>,
+}
+
 #[napi(object)]
 pub struct ApplyPatchError {
     pub message: String,
@@ -2494,13 +2505,14 @@ impl AudioState {
         }
     }
 
-    /// Build a PatchUpdate from desired graph and send to audio thread.
-    /// This computes the diff using the shadow state and constructs new modules on the main thread.
-    pub(crate) fn apply_patch(
+    /// Build a `PreparedPatch` on the main thread (module construction, bounds
+    /// and connection settlement, resource preparation such as FFT mipmaps and
+    /// impulse responses) without mutating live audio state or sending any
+    /// commands to the audio thread.
+    pub(crate) fn build_prepared_patch(
         &self,
         submission: PatchSubmission,
-        start_from_stopped: Option<Option<f64>>,
-    ) -> std::result::Result<(), ApplyPatchError> {
+    ) -> std::result::Result<PreparedPatch, ApplyPatchError> {
         let PatchSubmission {
             graph: desired_graph,
             sample_rate,
@@ -2655,30 +2667,13 @@ impl AudioState {
             self.block_size,
         );
 
-        // Build the complete next VU meter membership. Running levels carry
-        // over from any current entry metering the same tap so a patch update
-        // doesn't blink the display. The lookup goes through the same remap
-        // table module state transfer uses, so a tap whose id shifted keeps
-        // its levels. Briefly
-        // locking here is safe — the audio thread only ever try_locks this
-        // mutex.
-        {
-            update.vu_next = vu_meters
-                .iter()
-                .map(|spec| VuMeterState::new(spec, sample_rate))
-                .collect();
-            let vu_collection = self.vu_collection.lock();
-            let previous_ids = TransferSourceIds(&update.transfer_sources);
-            for meter in update.vu_next.iter_mut() {
-                if let Some(source_id) = previous_ids.previous(&meter.module_id)
-                    && let Some(prev) = vu_collection
-                        .iter()
-                        .find(|p| p.module_id == source_id && p.port_name == meter.port_name)
-                {
-                    meter.transfer_levels_from(prev);
-                }
-            }
-        }
+        // Build the complete next VU meter membership. Running levels are
+        // transferred at commit time (`commit_prepared_patch_with_start`) so
+        // they stay fresh even when a patch is prepared ahead of commit.
+        update.vu_next = vu_meters
+            .iter()
+            .map(|spec| VuMeterState::new(spec, sample_rate))
+            .collect();
 
         // Pass 1 — deserialize every module's params and collect the cable
         // adjacency. Keep the deserialized params alongside the module type so
@@ -2857,6 +2852,94 @@ impl AudioState {
         update.reset_clock = reset_clock;
         update.at_bar = at_bar;
 
+        Ok(PreparedPatch {
+            update,
+            settled,
+            state_metas,
+            state_live,
+        })
+    }
+
+    /// Validate a patch graph and prepare all modules and resources on the
+    /// main thread without applying it to the audio engine yet.
+    pub(crate) fn prepare_patch(
+        &self,
+        submission: PatchSubmission,
+    ) -> std::result::Result<PreparedPatch, ApplyPatchError> {
+        let schemas = schema();
+        if let Err(errors) = validate_patch(&submission.graph, &schemas) {
+            return Err(ApplyPatchError::validation(errors));
+        }
+        self.build_prepared_patch(submission)
+    }
+
+    /// Commit a previously prepared patch to the audio thread with the final
+    /// quantization trigger and bar anchor. This only locks tiny metadata maps
+    /// and pushes commands onto the lock-free ring buffer (sub-millisecond).
+    pub(crate) fn commit_prepared_patch(
+        &self,
+        prepared: PreparedPatch,
+        mut trigger: QueuedTrigger,
+        reset_clock: bool,
+        mut at_bar: Option<f64>,
+    ) -> std::result::Result<(), ApplyPatchError> {
+        // When starting from stopped with an explicit session `at_bar`,
+        // `Start { at_bar }` owns waiting for the target bar while the initial
+        // patch itself installs immediately.
+        let start_from_stopped = if self.is_stopped() {
+            let start_at_bar = at_bar.take().filter(|b| b.is_finite());
+            if start_at_bar.is_some() {
+                trigger = QueuedTrigger::Immediate;
+            }
+            Some(start_at_bar)
+        } else {
+            None
+        };
+        self.commit_prepared_patch_with_start(
+            prepared,
+            trigger,
+            reset_clock,
+            at_bar,
+            start_from_stopped,
+        )
+    }
+
+    fn commit_prepared_patch_with_start(
+        &self,
+        prepared: PreparedPatch,
+        trigger: QueuedTrigger,
+        reset_clock: bool,
+        at_bar: Option<f64>,
+        start_from_stopped: Option<Option<f64>>,
+    ) -> std::result::Result<(), ApplyPatchError> {
+        let PreparedPatch {
+            mut update,
+            mut settled,
+            state_metas,
+            state_live,
+        } = prepared;
+        let update_id = update.update_id;
+        update.reset_clock = reset_clock;
+        update.at_bar = at_bar;
+        settled.immediate = matches!(trigger, QueuedTrigger::Immediate) && at_bar.is_none();
+
+        // Carry over running VU levels from any current entry metering the same
+        // tap so a patch update doesn't blink the display (skipped when
+        // starting from stopped, which clears all VU state immediately below).
+        if start_from_stopped.is_none() {
+            let vu_collection = self.vu_collection.lock();
+            let previous_ids = TransferSourceIds(&update.transfer_sources);
+            for meter in update.vu_next.iter_mut() {
+                if let Some(source_id) = previous_ids.previous(&meter.module_id)
+                    && let Some(prev) = vu_collection
+                        .iter()
+                        .find(|p| p.module_id == source_id && p.port_name == meter.port_name)
+                {
+                    meter.transfer_levels_from(prev);
+                }
+            }
+        }
+
         // Add-only: the audio thread must write only into pre-existing slots, so a
         // dropped module's removal is deferred until its swap lands. Promote any
         // prior applied update first (bounds slots if the editor isn't polling).
@@ -2904,32 +2987,38 @@ impl AudioState {
         Ok(())
     }
 
+    /// Build a PatchUpdate from desired graph and send to audio thread.
+    /// This computes the diff using the shadow state and constructs new modules on the main thread.
+    #[cfg(test)]
+    pub(crate) fn apply_patch(
+        &self,
+        mut submission: PatchSubmission,
+        start_from_stopped: Option<Option<f64>>,
+    ) -> std::result::Result<(), ApplyPatchError> {
+        let trigger = std::mem::replace(&mut submission.trigger, QueuedTrigger::Immediate);
+        let reset_clock = submission.reset_clock;
+        let at_bar = submission.at_bar;
+        let prepared = self.build_prepared_patch(submission)?;
+        self.commit_prepared_patch_with_start(
+            prepared,
+            trigger,
+            reset_clock,
+            at_bar,
+            start_from_stopped,
+        )
+    }
+
     pub(crate) fn handle_set_patch(&self, mut submission: PatchSubmission) -> Vec<ApplyPatchError> {
-        // Validate patch
-        let schemas = schema();
-        if let Err(errors) = validate_patch(&submission.graph, &schemas) {
-            return vec![ApplyPatchError::validation(errors)];
-        }
-
-        // When starting from stopped with an explicit session `at_bar`,
-        // `Start { at_bar }` owns waiting for the target bar while the initial
-        // patch itself installs immediately.
-        let start_from_stopped = if self.is_stopped() {
-            let start_at_bar = submission.at_bar.take().filter(|b| b.is_finite());
-            if start_at_bar.is_some() {
-                submission.trigger = QueuedTrigger::Immediate;
-            }
-            Some(start_at_bar)
-        } else {
-            None
+        let trigger = std::mem::replace(&mut submission.trigger, QueuedTrigger::Immediate);
+        let reset_clock = submission.reset_clock;
+        let at_bar = submission.at_bar;
+        let prepared = match self.prepare_patch(submission) {
+            Ok(p) => p,
+            Err(e) => return vec![e],
         };
-
-        // Apply patch
-        if let Err(e) = self.apply_patch(submission, start_from_stopped) {
+        if let Err(e) = self.commit_prepared_patch(prepared, trigger, reset_clock, at_bar) {
             return vec![e];
         }
-
-        // No errors
         vec![]
     }
 }
@@ -7928,6 +8017,10 @@ mod tests {
                 tempo: 120.0,
                 numerator: 4,
                 denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
             },
         )));
         processor.process_commands();
@@ -7967,6 +8060,10 @@ mod tests {
                 tempo: 120.0,
                 numerator: 4,
                 denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
             },
         )));
         let _ = cmd_tx.push(GraphCommand::Start { at_bar: None });
@@ -8006,6 +8103,10 @@ mod tests {
                 tempo: 120.0,
                 numerator: 4,
                 denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
             },
         )));
         let _ = cmd_tx.push(GraphCommand::Start { at_bar: Some(0.0) });
@@ -8029,6 +8130,10 @@ mod tests {
                 tempo: 120.0,
                 numerator: 4,
                 denominator: 4,
+                next_origin_bar: None,
+                next_tempo: None,
+                next_numerator: None,
+                next_denominator: None,
             },
         )));
         processor.process_commands();
@@ -8042,6 +8147,64 @@ mod tests {
             .write_meter(&processor.transport_meter);
         let released = processor.transport_meter.snapshot();
         assert!(!released.session_pending_start);
+    }
+
+    #[test]
+    fn prepare_patch_is_side_effect_free_until_commit() {
+        let state = create_test_audio_state();
+        assert!(state.get_patch_structure().is_none());
+
+        let graph = PatchGraph {
+            modules: vec![
+                module_spec("bass/saw", "$saw", serde_json::json!({ "freq": 0.0 })),
+                module_spec(
+                    "ROOT_OUTPUT",
+                    "$signal",
+                    serde_json::json!({ "value": 0.0 }),
+                ),
+            ],
+            slots: Some(vec![modular_core::types::PatchSlotSpec {
+                id: "track:bass".into(),
+                kind: "track".into(),
+                name: Some("bass".into()),
+                module_ids: vec!["bass/saw".into()],
+                hard_deps: vec![],
+                symbolic_deps: vec![],
+            }]),
+            module_id_remaps: None,
+            scopes: vec![],
+            vu_meters: vec![],
+            mixer: None,
+            control_groups: None,
+        };
+
+        let prepared = state
+            .build_prepared_patch(PatchSubmission {
+                graph,
+                sample_rate: 48_000.0,
+                trigger: QueuedTrigger::Immediate,
+                update_id: 7,
+                wav_data: HashMap::new(),
+                drawing_data: HashMap::new(),
+                transport_meta: None,
+                reset_clock: false,
+                at_bar: None,
+            })
+            .map_err(|e| e.message)
+            .expect("build_prepared_patch should succeed");
+
+        // Before commit: live patch structure and patch_edits must be untouched.
+        assert!(state.get_patch_structure().is_none());
+        assert!(state.patch_edits.lock().patches.is_empty());
+
+        // Commit installs the prepared patch into patch_edits and enqueues the
+        // audio-thread commands.
+        state
+            .commit_prepared_patch(prepared, QueuedTrigger::Immediate, true, None)
+            .map_err(|e| e.message)
+            .expect("commit_prepared_patch should succeed");
+        assert!(state.get_patch_structure().is_some());
+        assert_eq!(state.patch_edits.lock().patches.len(), 1);
     }
 
     #[test]

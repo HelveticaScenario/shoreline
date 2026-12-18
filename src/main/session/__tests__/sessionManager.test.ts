@@ -834,4 +834,211 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(host.getSnapshot().assetSync).toBeNull();
         await waitFor(() => guest.getSnapshot().assetSync === null);
     }, 30_000);
+
+    it('defers quantized tempo/time-sig changes to atBar and prepares patches on both peers before commit', async () => {
+        const testnet = await createTestnet(3);
+        cleanups.push(() => testnet.destroy());
+        process.env.MODULAR_SESSION_BOOTSTRAP = testnet.bootstrap
+            .map((b) => `${b.host}:${b.port}`)
+            .join(',');
+
+        const tmpRoot = await fsp.mkdtemp(
+            path.join(os.tmpdir(), 'shoreline-2phase-test-'),
+        );
+        cleanups.push(() => fsp.rm(tmpRoot, { force: true, recursive: true }));
+
+        const hostWorkspace = path.join(tmpRoot, 'host-ws');
+        const hostCache = path.join(tmpRoot, 'host-cache');
+        const guestCache = path.join(tmpRoot, 'guest-cache');
+        await fsp.mkdir(hostWorkspace, { recursive: true });
+
+        await fsp.writeFile(
+            path.join(hostWorkspace, 'song.sl'),
+            "$setTempo(120)\nbass: $saw('c2')\n",
+        );
+
+        const hostPlaybacks: SessionPlaybackCommand[] = [];
+        const guestPlaybacks: SessionPlaybackCommand[] = [];
+        const hostStates: SessionSnapshot[] = [];
+        const guestStates: SessionSnapshot[] = [];
+        const events: string[] = [];
+        let guestPrepareGate: Promise<void> | null = null;
+        let releaseGuestPrepare: (() => void) | null = null;
+        let hostDiscards = 0;
+        let guestDiscards = 0;
+
+        const host = new SessionManager({
+            cacheRoot: hostCache,
+            discardPreparedSessionPatch: () => {
+                hostDiscards += 1;
+            },
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => hostWorkspace,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onFileSaved: () => {},
+            onPlaybackCommand: (cmd) => {
+                events.push(`host:commit:${cmd.kind}`);
+                hostPlaybacks.push(cmd);
+            },
+            onStateChange: (s) => hostStates.push(s),
+            onYjsUpdate: () => {},
+            prepareSessionPatch: async (_buf, src) => {
+                events.push(`host:prepare:${src.trim()}`);
+            },
+        });
+        cleanups.push(() => host.leaveSession());
+
+        const guest = new SessionManager({
+            cacheRoot: guestCache,
+            discardPreparedSessionPatch: () => {
+                guestDiscards += 1;
+            },
+            getCodeStyle: () => DEFAULT_STYLE,
+            getHostWorkspaceRoot: () => null,
+            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
+            onClockConfig: () => {},
+            onFileSaved: () => {},
+            onPlaybackCommand: (cmd) => {
+                events.push(`guest:commit:${cmd.kind}`);
+                guestPlaybacks.push(cmd);
+            },
+            onStateChange: (s) => guestStates.push(s),
+            onYjsUpdate: () => {},
+            prepareSessionPatch: async (_buf, src, signal) => {
+                events.push(`guest:prepare:start:${src.trim()}`);
+                if (guestPrepareGate) {
+                    await Promise.race([
+                        guestPrepareGate,
+                        new Promise<void>((resolve) => {
+                            if (signal.aborted) {
+                                resolve();
+                                return;
+                            }
+                            signal.addEventListener('abort', () => resolve(), {
+                                once: true,
+                            });
+                        }),
+                    ]);
+                }
+                if (!signal.aborted) {
+                    events.push(`guest:prepare:done:${src.trim()}`);
+                }
+            },
+        });
+        cleanups.push(() => guest.leaveSession());
+
+        const hosted = await host.hostSession({ displayName: 'Host' });
+        const joinPromise = guest.joinSession({
+            displayName: 'Guest',
+            roomCode: hosted.roomCode!,
+        });
+        await waitFor(
+            () => (host.getSnapshot().pendingJoinRequests?.length ?? 0) > 0,
+        );
+        host.approveJoinRequest(host.getSnapshot().pendingJoinRequests![0].id);
+        await joinPromise;
+        await waitFor(() => host.getSnapshot().peers.length === 2);
+
+        // 1. Start from stopped with a gated guest prepare: playback commit MUST
+        //    hold until BOTH Host and Guest finish prepareSessionPatch, with ZERO
+        //    assetSync banner flicker since no files are transferring.
+        guestPrepareGate = new Promise<void>((resolve) => {
+            releaseGuestPrepare = resolve;
+        });
+        const startRun = host.requestPlaybackRun('song.sl', 'Immediate');
+        await waitFor(() =>
+            events.some((e) => e.startsWith('guest:prepare:start:')),
+        );
+        await waitFor(() => events.some((e) => e.startsWith('host:prepare:')));
+        // Still waiting on guest prepare -> neither peer has committed yet!
+        expect(hostPlaybacks).toHaveLength(0);
+        expect(guestPlaybacks).toHaveLength(0);
+        expect(hostStates.every((s) => s.assetSync === null)).toBe(true);
+        expect(guestStates.every((s) => s.assetSync === null)).toBe(true);
+
+        releaseGuestPrepare!();
+        guestPrepareGate = null;
+        const cmd1 = await startRun;
+        await waitFor(
+            () => hostPlaybacks.length === 1 && guestPlaybacks.length === 1,
+        );
+        expect(cmd1.kind).toBe('run');
+        if (cmd1.kind === 'run') {
+            expect(cmd1.clock.tempo).toBe(120);
+            expect(cmd1.clock.nextTempo).toBeUndefined();
+        }
+        // Ordering invariant: both prepares finished strictly before host commit.
+        const commitIdx = events.indexOf('host:commit:run');
+        expect(commitIdx).toBeGreaterThan(
+            events.findIndex((e) => e.startsWith('guest:prepare:done:')),
+        );
+        expect(commitIdx).toBeGreaterThan(
+            events.findIndex((e) => e.startsWith('host:prepare:')),
+        );
+
+        // 2. Queued NextBar tempo change: primary clock MUST remain at 120 BPM
+        //    and schedule nextTempo = 160 at `atBar` instead of jumping early!
+        await host.writeFileContent(
+            'song.sl',
+            "$setTempo(160)\nbass: $saw('c2')\n",
+        );
+        const cmd2 = await host.requestPlaybackRun('song.sl', 'NextBar');
+        await waitFor(() => guestPlaybacks.length === 2);
+        expect(cmd2.kind).toBe('run');
+        if (cmd2.kind === 'run') {
+            expect(cmd2.atBar).toBeTypeOf('number');
+            expect(cmd2.clock.tempo).toBe(120);
+            expect(cmd2.clock.nextOriginBar).toBe(cmd2.atBar);
+            expect(cmd2.clock.nextTempo).toBe(160);
+            expect(cmd2.clock.nextNumerator).toBe(4);
+            expect(cmd2.clock.nextDenominator).toBe(4);
+        }
+        const guestCmd2 = guestPlaybacks[1];
+        expect(guestCmd2.kind).toBe('run');
+        if (guestCmd2.kind === 'run' && cmd2.kind === 'run') {
+            expect(guestCmd2.clock.tempo).toBe(120);
+            expect(guestCmd2.clock.nextOriginBar).toBe(cmd2.atBar);
+            expect(guestCmd2.clock.nextTempo).toBe(160);
+        }
+
+        // 3. Reverting back to 120 BPM on a new NextBar clears the pending transition.
+        await host.writeFileContent(
+            'song.sl',
+            "$setTempo(120)\nbass: $saw('c2')\n",
+        );
+        const cmd3 = await host.requestPlaybackRun('song.sl', 'NextBar');
+        expect(cmd3.kind).toBe('run');
+        if (cmd3.kind === 'run') {
+            expect(cmd3.clock.tempo).toBe(120);
+            expect(cmd3.clock.nextOriginBar).toBeUndefined();
+            expect(cmd3.clock.nextTempo).toBeUndefined();
+        }
+
+        // 4. Cancelling during guest prepare discards staged patches on both peers
+        //    and keeps live playback running.
+        await host.writeFileContent(
+            'song.sl',
+            "$setTempo(140)\nbass: $saw('d2')\n",
+        );
+        guestPrepareGate = new Promise<void>((resolve) => {
+            releaseGuestPrepare = resolve;
+        });
+        const discardsBefore = { guest: guestDiscards, host: hostDiscards };
+        const abortedRun = host.requestPlaybackRun('song.sl', 'NextBar').then(
+            () => null,
+            (err: unknown) => err,
+        );
+        await waitFor(() => events.some((e) => e.includes("$saw('d2')")));
+        expect(await host.cancelAssetSync()).toBe(true);
+        releaseGuestPrepare!();
+        guestPrepareGate = null;
+        expect(await abortedRun).toBeInstanceOf(Error);
+        await waitFor(
+            () =>
+                hostDiscards > discardsBefore.host &&
+                guestDiscards > discardsBefore.guest,
+        );
+        expect(hostPlaybacks).toHaveLength(3);
+    }, 30_000);
 });

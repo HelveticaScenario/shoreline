@@ -59,6 +59,10 @@ const SessionAssetSyncStateSchema: z.ZodType<SessionAssetSyncState> = z.object({
 
 const SessionClockStateSchema: z.ZodType<SessionClockState> = z.object({
     denominator: z.number().int().min(1).max(64),
+    nextDenominator: z.number().int().min(1).max(64).optional(),
+    nextNumerator: z.number().int().min(1).max(64).optional(),
+    nextOriginBar: z.number().finite().optional(),
+    nextTempo: z.number().finite().min(1).max(999).optional(),
     numerator: z.number().int().min(1).max(64),
     originBar: z.number().finite(),
     originHostMs: z.number().finite(),
@@ -229,6 +233,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         assets: z.array(AssetManifestEntrySchema),
         bufferPath: z.string().min(1),
+        source: z.string().optional(),
         syncId: z.string().min(1).max(128),
         type: z.literal('prepareAssets'),
     }),

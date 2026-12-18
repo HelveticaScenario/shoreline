@@ -16,10 +16,8 @@ import {
 import { PATCH_LANGUAGE } from '../monaco/patchLanguage';
 import {
     computeSlotFoldingRanges,
-    computeSlotOwnerBadges,
     findClaimableSlotAtOffset,
 } from '../monaco/slotFoldingController';
-import './slotOwnerBadges.css';
 
 interface UseSlotFoldingParams {
     editor: editor.IStandaloneCodeEditor | null;
@@ -34,7 +32,7 @@ function parseSlTree(source: string) {
 
 /**
  * Registers synchronous top-level slot folding ranges for the editor and
- * drives multiplayer track claim/release commands plus header-line owner badges.
+ * drives multiplayer track claim/release commands.
  */
 export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     const { snapshot } = useSyncExternalStore(
@@ -43,13 +41,10 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
     );
     const connected = snapshot.status === 'connected';
     const claims = snapshot.claims;
-    const peers = snapshot.peers;
     const selfId = snapshot.selfId;
 
     const claimsRef = useRef(claims);
-    const peersRef = useRef(peers);
     const selfIdRef = useRef(selfId);
-    const applyRef = useRef<(() => void) | null>(null);
 
     // Register a synchronous local FoldingRangeProvider for Shoreline patches
     // so every multiline top-level track/const has an exact folding range
@@ -75,10 +70,8 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
 
     useEffect(() => {
         claimsRef.current = claims;
-        peersRef.current = peers;
         selfIdRef.current = selfId;
-        applyRef.current?.();
-    }, [claims, peers, selfId]);
+    }, [claims, selfId]);
 
     useEffect(() => {
         if (!editor || !connected) {
@@ -192,97 +185,4 @@ export function useSlotFolding({ editor, monaco }: UseSlotFoldingParams): void {
             unregisterCommand('shoreline.session.releaseAllTracks');
         };
     }, [editor, connected]);
-
-    useEffect(() => {
-        if (!editor || !monaco || !connected) {
-            applyRef.current = null;
-            return;
-        }
-        const decorations = editor.createDecorationsCollection([]);
-
-        const applyBadges = () => {
-            const model = editor.getModel();
-            const relPath = model
-                ? modelUriToSessionBufferPath(model.uri)
-                : null;
-            if (!model || model.isDisposed() || !relPath) {
-                decorations.set([]);
-                return;
-            }
-            const source = model.getValue();
-            const tree = parseSlTree(source);
-            const bufferClaims = claimsRef.current?.[relPath];
-            const badges = computeSlotOwnerBadges(
-                tree,
-                bufferClaims,
-                peersRef.current,
-                selfIdRef.current,
-            );
-            decorations.set(
-                badges.map((b) => ({
-                    options: {
-                        after: {
-                            content: b.isSelf
-                                ? ` · ${b.ownerName} (you)`
-                                : ` · ${b.ownerName}`,
-                            inlineClassName: b.isSelf
-                                ? 'shoreline-slot-owner-badge shoreline-slot-owner-badge--self'
-                                : 'shoreline-slot-owner-badge',
-                        },
-                        showIfCollapsed: true,
-                        stickiness:
-                            monaco.editor.TrackedRangeStickiness
-                                .NeverGrowsWhenTypingAtEdges,
-                    },
-                    range: new monaco.Range(
-                        b.lineNumber,
-                        b.endColumn,
-                        b.lineNumber,
-                        b.endColumn,
-                    ),
-                })),
-            );
-        };
-
-        applyRef.current = applyBadges;
-
-        let modelSub: { dispose: () => void } | null = null;
-        let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-        const scheduleRefresh = () => {
-            if (debounceTimer) {
-                clearTimeout(debounceTimer);
-            }
-            debounceTimer = setTimeout(() => {
-                debounceTimer = null;
-                applyBadges();
-            }, 120);
-        };
-
-        const bindActiveModel = () => {
-            modelSub?.dispose();
-            modelSub = null;
-            applyBadges();
-            const model = editor.getModel();
-            if (!model || model.isDisposed()) {
-                return;
-            }
-            modelSub = model.onDidChangeContent(() => {
-                scheduleRefresh();
-            });
-        };
-
-        bindActiveModel();
-        const swapSub = editor.onDidChangeModel(bindActiveModel);
-
-        return () => {
-            applyRef.current = null;
-            if (debounceTimer) {
-                clearTimeout(debounceTimer);
-            }
-            modelSub?.dispose();
-            swapSub.dispose();
-            decorations.clear();
-        };
-    }, [editor, monaco, connected]);
 }

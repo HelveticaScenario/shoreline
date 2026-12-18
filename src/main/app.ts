@@ -1395,14 +1395,239 @@ function lspSubprogramTranspiler(
     };
 }
 
+interface StagedSessionPatch {
+    baselineUpdateId: number;
+    bufferPath: string;
+    moduleIdRemap: Record<string, string>;
+    placedVideo: CompiledVideoShader | null;
+    shouldReconcile: boolean;
+    source: string;
+    sub: Extract<Sl2SubprogramResult, { status: 'ok' }>;
+    updateId: number;
+}
+
+let stagedSessionPatch: StagedSessionPatch | null = null;
+let stagedSessionPrepareGen = 0;
+
+function discardPreparedSessionPatch(): void {
+    stagedSessionPrepareGen += 1;
+    const prev = stagedSessionPatch;
+    stagedSessionPatch = null;
+    try {
+        synth.discardPreparedPatch(prev?.updateId);
+    } catch {
+        // Ignore if engine was shut down.
+    }
+}
+
+async function prepareSessionPatch(
+    bufferPath: string,
+    source: string,
+    signal: AbortSignal,
+): Promise<void> {
+    const gen = ++stagedSessionPrepareGen;
+    const prev = stagedSessionPatch;
+    stagedSessionPatch = null;
+    try {
+        synth.discardPreparedPatch(prev?.updateId);
+    } catch {
+        // Ignore if engine was shut down.
+    }
+    if (signal.aborted) {
+        return;
+    }
+
+    const stamp = synth.beginPatchUpdate();
+    const root = activeWorkspaceRoot();
+    const uri =
+        root && !isSessionUntitledPath(bufferPath)
+            ? pathToFileURL(path.join(root, bufferPath)).href
+            : undefined;
+    const sub = await executeSl2Subprograms(
+        source,
+        schemas,
+        new SlotRegistry(),
+        lspSubprogramTranspiler(uri, signal),
+        {
+            ...buildExecutionOptions(),
+            autoCommit: false,
+            validatePatch: validatePatchGraph,
+        },
+    );
+    if (signal.aborted || gen !== stagedSessionPrepareGen) {
+        return;
+    }
+    if (sub.status === 'unavailable') {
+        throw new Error(`Could not compile this patch. ${sub.reason}`);
+    }
+    if (sub.status === 'refused') {
+        if (sub.diagnostics.length > 0) {
+            throw patchRefusal(source, [...sub.diagnostics]);
+        }
+        throw new Error(
+            sub.slotErrors.map((e) => e.message).join('\n') ||
+                'Patch could not run',
+        );
+    }
+
+    const transport = synth.getTransportState();
+    appliedPatch.resolve(transport.lastCancelledUpdateId);
+    const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
+    const lastRel = toSessionRelativePath(
+        activeWorkspaceRoot(),
+        baseline.sourceId,
+    );
+    const shouldReconcile =
+        lastRel !== null &&
+        lastRel === bufferPath &&
+        baseline.patchGraph !== null;
+
+    const { patch } = sub.execution;
+    patch.moduleIdRemaps = [];
+    const { moduleIdRemap } = reconcilePatchBySimilarity(
+        patch,
+        shouldReconcile ? baseline.patchGraph : null,
+        {
+            ambiguityMargin: PATCH_REMAP_MARGIN,
+            debugLog: DEBUG_LOG ? (msg) => console.log(msg) : undefined,
+            matchThreshold: PATCH_REMAP_THRESHOLD,
+        },
+    );
+    patch.moduleIdRemaps = Object.entries(moduleIdRemap).map(([from, to]) => ({
+        from,
+        to,
+    }));
+    const placedVideo = videoTapSlots.assign(
+        patch,
+        sub.execution.video,
+        shouldReconcile ? baseline.patchGraph : null,
+        moduleIdRemap,
+    );
+    if (signal.aborted || gen !== stagedSessionPrepareGen) {
+        return;
+    }
+
+    const { errors, updateId } = synth.preparePatch(patch, stamp);
+    if (errors.length > 0) {
+        throw new Error(
+            errors.map((e) => e.message).join('\n') ||
+                'Patch preparation failed',
+        );
+    }
+    if (signal.aborted || gen !== stagedSessionPrepareGen) {
+        synth.discardPreparedPatch(updateId);
+        return;
+    }
+
+    stagedSessionPatch = {
+        baselineUpdateId: transport.lastAppliedUpdateId,
+        bufferPath,
+        moduleIdRemap,
+        placedVideo,
+        shouldReconcile,
+        source,
+        sub,
+        updateId,
+    };
+}
+
+function tryCommitStagedSessionPatch(
+    request: DslExecuteRequest,
+    registry: SlotRegistry,
+): DSLExecuteResult | null {
+    const staged = stagedSessionPatch;
+    if (!staged) {
+        return null;
+    }
+    stagedSessionPatch = null;
+    if (staged.source !== request.source) {
+        synth.discardPreparedPatch(staged.updateId);
+        return null;
+    }
+    const transport = synth.getTransportState();
+    appliedPatch.resolve(transport.lastCancelledUpdateId);
+    const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
+    const lastAppliedSourceId = baseline.sourceId;
+    const shouldReconcile =
+        Boolean(request.sourceId) && lastAppliedSourceId === request.sourceId;
+    const resetClock = isBufferSwitch(lastAppliedSourceId, request.sourceId);
+    if (
+        transport.lastAppliedUpdateId !== staged.baselineUpdateId ||
+        shouldReconcile !== staged.shouldReconcile
+    ) {
+        synth.discardPreparedPatch(staged.updateId);
+        return null;
+    }
+    const committed = synth.commitPreparedPatch(
+        staged.updateId,
+        request.trigger,
+        resetClock,
+        request.atBar,
+    );
+    if (!committed) {
+        return null;
+    }
+
+    const { execution } = staged.sub;
+    const { patch } = execution;
+    appliedPatch.record(patch, request.sourceId ?? null, staged.updateId);
+    updateVideoShader(staged.placedVideo, staged.updateId);
+    if (request.uri !== undefined && request.version !== undefined) {
+        lspSupervisor.updateRunRecords({
+            mono: execution.moduleChannels,
+            outputs: execution.outputResolutions,
+            uri: request.uri,
+            version: request.version,
+        });
+    }
+    registry.commit(staged.sub.nextCommitted);
+    if (
+        request.editorSource !== undefined &&
+        request.editorSource !== request.source
+    ) {
+        staged.sub.remapForEditor(request.editorSource);
+    }
+    const after = synth.getTransportState();
+    const queued = waitsForBar(request.trigger, resetClock, after.linkEnabled);
+    return {
+        appliedPatch: patch,
+        buttons: execution.buttons,
+        callEndLines: execution.callEndLines,
+        eqPanels: execution.eqPanels,
+        errors: [],
+        interpolationResolutions: execution.interpolationResolutions,
+        keyframesPanels: execution.keyframesPanels,
+        moduleIdRemap: staged.moduleIdRemap,
+        partial: staged.sub.partial,
+        pianorolls: execution.pianorolls,
+        queued,
+        sliders: execution.sliders,
+        slotDiff: staged.sub.diff,
+        slotErrors: staged.sub.slotErrors,
+        slotStatuses: staged.sub.slotStatuses,
+        sourceLocationMap: Object.fromEntries(execution.sourceLocationMap),
+        success: true,
+        updateId: staged.updateId,
+        videoPreviews: execution.videoPreviews,
+    };
+}
+
 registerIPCHandler('DSL_EXECUTE', async (request) => {
     const { editorSource, source, sourceId, targetSlotIds, trigger, uri } =
         request;
+    const registry = slotRegistryFor(sourceId);
+    // Fast path for Phase 2 of a 2-phase session commit: the exact source was
+    // already compiled, decoded, and prepared in Rust during Phase 1, so commit
+    // in sub-millisecond time without re-compiling or blocking the start bar.
+    const stagedCommit = tryCommitStagedSessionPatch(request, registry);
+    if (stagedCommit) {
+        patchRuns.cancel();
+        return stagedCommit;
+    }
     // Taken before compiling: the engine applies every control edit made after
     // this point over the compiled patch, so a control moved while the patch
     // compiles keeps its new value.
     const stamp = synth.beginPatchUpdate();
-    const registry = slotRegistryFor(sourceId);
     try {
         const result = await patchRuns.run(
             isQueued(trigger),
@@ -1569,6 +1794,7 @@ registerIPCHandler('SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE', (rate: number) => {
 
 registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
+    discardPreparedSessionPatch();
     synth.stop();
     appliedPatch.clear();
     clearSlotRegistries();
@@ -3103,6 +3329,7 @@ function sendToMainWindow(channel: string, ...args: unknown[]): void {
 
 const sessionManager = new SessionManager({
     cacheRoot: path.join(app.getPath('userData'), 'session-cache'),
+    discardPreparedSessionPatch,
     getCodeStyle: () =>
         codeStyleFromPrettier(
             resolvePrettierOptions(configStore.load().prettier),
@@ -3156,6 +3383,7 @@ const sessionManager = new SessionManager({
     onYjsUpdate: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
+    prepareSessionPatch,
     prewarmAsset: (entry) => {
         const rooted = `/${entry.path.replace(/^\/+/, '')}`;
         try {

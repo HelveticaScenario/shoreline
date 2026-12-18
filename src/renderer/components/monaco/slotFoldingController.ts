@@ -1,14 +1,9 @@
 import {
-    belongsToSlot,
     isTrackSlotKind,
     LineIndex,
     type PatchDocumentTree,
     type PatchSlotKind,
 } from '@shoreline/lang';
-import type {
-    BufferSlotClaims,
-    SessionPeer,
-} from '../../../shared/sessionTypes';
 
 export interface TrackSlotSummary {
     id: string;
@@ -21,16 +16,6 @@ export interface SlotFoldingRange {
     start: number;
     /** 1-based end line (inclusive). */
     end: number;
-}
-
-export interface SlotOwnerBadge {
-    slotId: string;
-    /** 1-based line number of the slot's header line. */
-    lineNumber: number;
-    /** 1-based column at end of the header line. */
-    endColumn: number;
-    ownerName: string;
-    isSelf: boolean;
 }
 
 function isClaimableKind(kind: PatchSlotKind): boolean {
@@ -138,69 +123,4 @@ export function computeSlotFoldingRanges(
         }
     }
     return ranges;
-}
-
-/**
- * Computes subtle end-of-header-line owner badges for all claimed slots in
- * `tree`, so folded 1-line tracks remain clearly labeled by owner.
- */
-export function computeSlotOwnerBadges(
-    tree: PatchDocumentTree,
-    claims: BufferSlotClaims | undefined,
-    peers: readonly SessionPeer[],
-    selfPeerId: string | null,
-): SlotOwnerBadge[] {
-    if (!claims) {
-        return [];
-    }
-    const peerById = new Map(peers.map((p) => [p.id, p]));
-    const lines = new LineIndex(tree.source);
-    const badges: SlotOwnerBadge[] = [];
-
-    const claimRecords = Object.values(claims);
-    for (const slot of tree.slots) {
-        const direct = claims[slot.id];
-        let ownerPeerId: string | null = direct?.peerId ?? null;
-        if (!ownerPeerId) {
-            const subOwners = new Set<string>();
-            for (const rec of claimRecords) {
-                if (belongsToSlot(rec.slotId, slot.id)) {
-                    subOwners.add(rec.peerId);
-                }
-            }
-            if (subOwners.size === 1) {
-                ownerPeerId = [...subOwners][0];
-            } else if (selfPeerId && subOwners.has(selfPeerId)) {
-                ownerPeerId = selfPeerId;
-            } else if (subOwners.size > 1) {
-                ownerPeerId = [...subOwners][0];
-            }
-        }
-        if (!ownerPeerId) {
-            continue;
-        }
-        const owner = peerById.get(ownerPeerId);
-        if (!owner) {
-            continue;
-        }
-        const startPos = lines.positionAt(slot.span.start);
-        const lineStart = lines.offsetAt(startPos.line, 0);
-        const nextLineIdx = tree.source.indexOf('\n', lineStart);
-        let lineEndOffset =
-            nextLineIdx === -1 ? tree.source.length : nextLineIdx;
-        if (
-            lineEndOffset > lineStart &&
-            tree.source.charCodeAt(lineEndOffset - 1) === 13
-        ) {
-            lineEndOffset -= 1;
-        }
-        badges.push({
-            endColumn: lineEndOffset - lineStart + 1,
-            isSelf: ownerPeerId === selfPeerId,
-            lineNumber: startPos.line + 1,
-            ownerName: owner.name,
-            slotId: slot.id,
-        });
-    }
-    return badges;
 }

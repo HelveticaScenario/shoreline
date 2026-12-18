@@ -793,6 +793,14 @@ pub struct AudioConfigOptions {
     pub buffer_size: Option<u32>,
 }
 
+struct StagedPatch {
+    update_id: u64,
+    sample_rate: u32,
+    prepared: audio::PreparedPatch,
+    midi_devices: std::collections::HashSet<String>,
+    wants_all_midi: bool,
+}
+
 #[napi(js_name = "Synthesizer")]
 pub struct Synthesizer {
     state: Arc<AudioState>,
@@ -816,6 +824,7 @@ pub struct Synthesizer {
     drawing_cache: drawing_cache::DrawingCache,
     link_enabled: bool,
     session_clock_config: Option<crate::session_clock::SessionClockConfig>,
+    staged_patch: Option<StagedPatch>,
 }
 
 #[napi]
@@ -879,6 +888,7 @@ impl Synthesizer {
             drawing_cache: drawing_cache::DrawingCache::default(),
             link_enabled: false,
             session_clock_config: None,
+            staged_patch: None,
         })
     }
 
@@ -1027,38 +1037,53 @@ impl Synthesizer {
         self.state.begin_patch_update() as f64
     }
 
-    /// `stamp` comes from `begin_patch_update`: every `set_module_param` edit
-    /// made after it is applied on top of `patch`'s params, except where the
-    /// edited params are no longer valid for the patch.
-    #[napi]
-    pub fn update_patch(
-        &mut self,
-        mut patch: PatchGraph,
-        trigger: Option<QueuedTrigger>,
-        reset_clock: Option<bool>,
-        stamp: f64,
-        at_bar: Option<f64>,
-    ) -> PatchUpdateResult {
-        // Drain deferred deallocations from the audio thread
-        self.state.drain_garbage();
-
+    fn strip_tempo_set(patch: &mut PatchGraph) -> bool {
         // `tempoSet` is a DSL-only flag, not a real Clock param (serde would
         // reject the unknown field). Strip it before `apply_param_edits`
         // validates any edited params against `$clock`.
-        let tempo_set = patch
+        patch
             .modules
             .iter_mut()
             .find(|m| m.id == *ROOT_CLOCK_ID)
             .and_then(|root_clock| root_clock.params.as_object_mut())
             .and_then(|obj| obj.remove("tempoSet"))
             .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+            .unwrap_or(false)
+    }
 
-        self.state.apply_param_edits(&mut patch, stamp as u64);
+    fn extract_transport_meta(patch: &PatchGraph, tempo_set: bool) -> Option<TransportMeta> {
+        let root_clock = patch.modules.iter().find(|m| m.id == *ROOT_CLOCK_ID)?;
+        let bpm = root_clock
+            .params
+            .get("tempo")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(120.0);
+        let numerator = root_clock
+            .params
+            .get("numerator")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(4) as u32;
+        let denominator = root_clock
+            .params
+            .get("denominator")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(4) as u32;
+        Some(TransportMeta {
+            tempo: bpm,
+            numerator,
+            denominator,
+            tempo_set,
+        })
+    }
 
+    fn normalize_commit_timing(
+        &self,
+        trigger: Option<QueuedTrigger>,
+        reset_clock: Option<bool>,
+        at_bar: Option<f64>,
+    ) -> (QueuedTrigger, bool, Option<f64>) {
         let reset_clock = reset_clock.unwrap_or(false);
         let trigger = trigger.unwrap_or(QueuedTrigger::Immediate);
-
         // `at_bar` applies only when a multiplayer session clock is active;
         // stripping it otherwise ensures `SettledPatch::immediate` and Link
         // `NextBar` quantization never misclassify a stray value.
@@ -1072,6 +1097,30 @@ impl Synthesizer {
         } else {
             trigger
         };
+        (trigger, reset_clock, at_bar)
+    }
+
+    /// `stamp` comes from `begin_patch_update`: every `set_module_param` edit
+    /// made after it is applied on top of `patch`'s params, except where the
+    /// edited params are no longer valid for the patch.
+    #[napi]
+    pub fn update_patch(
+        &mut self,
+        mut patch: PatchGraph,
+        trigger: Option<QueuedTrigger>,
+        reset_clock: Option<bool>,
+        stamp: f64,
+        at_bar: Option<f64>,
+    ) -> PatchUpdateResult {
+        // Any direct patch update supersedes a previously staged prepare.
+        self.staged_patch = None;
+        // Drain deferred deallocations from the audio thread
+        self.state.drain_garbage();
+
+        let tempo_set = Self::strip_tempo_set(&mut patch);
+        self.state.apply_param_edits(&mut patch, stamp as u64);
+        let (trigger, reset_clock, at_bar) =
+            self.normalize_commit_timing(trigger, reset_clock, at_bar);
 
         // Assign a unique update ID
         self.next_update_id += 1;
@@ -1089,32 +1138,7 @@ impl Synthesizer {
         // The meter write and Link tempo push happen at apply time (see
         // `apply_patch_update`) so a queued update doesn't change tempo before its
         // patch swaps in.
-        let transport_meta =
-            if let Some(root_clock) = patch.modules.iter().find(|m| m.id == *ROOT_CLOCK_ID) {
-                let bpm = root_clock
-                    .params
-                    .get("tempo")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(120.0);
-                let numerator = root_clock
-                    .params
-                    .get("numerator")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(4) as u32;
-                let denominator = root_clock
-                    .params
-                    .get("denominator")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(4) as u32;
-                Some(TransportMeta {
-                    tempo: bpm,
-                    numerator,
-                    denominator,
-                    tempo_set,
-                })
-            } else {
-                None
-            };
+        let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
 
         let wav_data_snapshot = self.wav_cache.snapshot();
         let errors = self.state.handle_set_patch(PatchSubmission {
@@ -1132,6 +1156,124 @@ impl Synthesizer {
         PatchUpdateResult {
             errors,
             update_id: update_id as f64,
+        }
+    }
+
+    /// Phase 1 of 2-phase session patch commit: validate, construct all modules,
+    /// settle connections/bounds, and run `prepare_resources` (e.g. FFT mipmaps,
+    /// convolution IR partitioning) on the main thread WITHOUT mutating the
+    /// running audio engine or sending any audio-thread commands.
+    ///
+    /// Call `commit_prepared_patch` with the returned `update_id` to install the
+    /// staged patch in sub-millisecond time, or `discard_prepared_patch` to drop it.
+    #[napi]
+    pub fn prepare_patch(&mut self, mut patch: PatchGraph, stamp: f64) -> PatchUpdateResult {
+        self.staged_patch = None;
+        self.state.drain_garbage();
+
+        let tempo_set = Self::strip_tempo_set(&mut patch);
+        self.state.apply_param_edits(&mut patch, stamp as u64);
+
+        self.next_update_id += 1;
+        let update_id = self.next_update_id;
+
+        let (midi_devices, wants_all_midi) =
+            midi::wanted_devices(patch.modules.iter().map(|module| {
+                (
+                    module.module_type.as_str(),
+                    module.params.get("device").and_then(|v| v.as_str()),
+                )
+            }));
+        let transport_meta = Self::extract_transport_meta(&patch, tempo_set);
+        let sample_rate = self.streams.sample_rate;
+
+        match self.state.prepare_patch(PatchSubmission {
+            graph: patch,
+            sample_rate: sample_rate as f32,
+            trigger: QueuedTrigger::Immediate,
+            update_id,
+            wav_data: self.wav_cache.snapshot(),
+            drawing_data: self.drawing_cache.snapshot(),
+            transport_meta,
+            reset_clock: false,
+            at_bar: None,
+        }) {
+            Ok(prepared) => {
+                self.staged_patch = Some(StagedPatch {
+                    update_id,
+                    sample_rate,
+                    prepared,
+                    midi_devices,
+                    wants_all_midi,
+                });
+                PatchUpdateResult {
+                    errors: vec![],
+                    update_id: update_id as f64,
+                }
+            }
+            Err(err) => PatchUpdateResult {
+                errors: vec![err],
+                update_id: update_id as f64,
+            },
+        }
+    }
+
+    /// Phase 2 of 2-phase session patch commit: install the previously staged
+    /// patch matching `update_id` onto the audio thread. Returns `true` if the
+    /// staged patch was committed, or `false` if no matching staged patch is
+    /// available (e.g. superseded, discarded, or sample rate changed), in which
+    /// case the caller should fall back to `update_patch`.
+    #[napi]
+    pub fn commit_prepared_patch(
+        &mut self,
+        update_id: f64,
+        trigger: Option<QueuedTrigger>,
+        reset_clock: Option<bool>,
+        at_bar: Option<f64>,
+    ) -> Result<bool> {
+        let target_id = update_id as u64;
+        let matches = self
+            .staged_patch
+            .as_ref()
+            .is_some_and(|s| s.update_id == target_id && s.sample_rate == self.streams.sample_rate);
+        if !matches {
+            return Ok(false);
+        }
+        let staged = self.staged_patch.take().unwrap();
+        let (trigger, reset_clock, at_bar) =
+            self.normalize_commit_timing(trigger, reset_clock, at_bar);
+
+        self.midi_manager.sync_devices(
+            &staged.midi_devices,
+            staged.wants_all_midi,
+            staged.update_id,
+        );
+        self.midi_manager
+            .prune_disconnects(self.state.transport_meter.read_applied_update_id());
+
+        self.state
+            .commit_prepared_patch(staged.prepared, trigger, reset_clock, at_bar)
+            .map_err(|e| napi::Error::from_reason(e.message))?;
+        Ok(true)
+    }
+
+    /// Drop any staged patch prepared by `prepare_patch` (optionally scoped to
+    /// `update_id`) on the main thread without touching the running audio engine.
+    #[napi]
+    pub fn discard_prepared_patch(&mut self, update_id: Option<f64>) {
+        match update_id {
+            Some(id) => {
+                if self
+                    .staged_patch
+                    .as_ref()
+                    .is_some_and(|s| s.update_id == id as u64)
+                {
+                    self.staged_patch = None;
+                }
+            }
+            None => {
+                self.staged_patch = None;
+            }
         }
     }
 

@@ -7,7 +7,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import type { StreamBlobToWriter } from '../assetBlobWriter';
 import { cleanupStaleSessionMirrors } from '../assetHelpers';
-import { barAtHostMs, ClockSyncFilter, toLocalClockConfig } from '../clockSync';
+import {
+    barAtHostMs,
+    ClockSyncFilter,
+    settleClockAtHostMs,
+    toLocalClockConfig,
+} from '../clockSync';
 import { GuestAssetCache } from '../guestAssetCache';
 import { HostAssetStore } from '../hostAssetStore';
 import {
@@ -433,6 +438,57 @@ describe('clockSync', () => {
                 14_000,
             ),
         ).toBeCloseTo(2, 6);
+    });
+
+    it('evaluates deferred tempo and time-signature transitions piecewise and settles cleanly', () => {
+        // 120 BPM 4/4 (2000ms/bar) from bar 0 @ t=10_000ms until bar 2 (t=14_000ms),
+        // then 240 BPM 3/4 (750ms/bar).
+        const clock = {
+            denominator: 4,
+            nextDenominator: 4,
+            nextNumerator: 3,
+            nextOriginBar: 2,
+            nextTempo: 240,
+            numerator: 4,
+            originBar: 0,
+            originHostMs: 10_000,
+            playing: true,
+            tempo: 120,
+        };
+
+        // Before bar 2: still advances at 120 BPM 4/4.
+        expect(barAtHostMs(clock, 12_000)).toBeCloseTo(1, 6);
+        expect(barAtHostMs(clock, 13_500)).toBeCloseTo(1.75, 6);
+        expect(settleClockAtHostMs(clock, 13_500)).toEqual(clock);
+
+        // At and after bar 2 (t=14_000ms): advances at 240 BPM 3/4 (750ms/bar).
+        expect(barAtHostMs(clock, 14_000)).toBeCloseTo(2, 6);
+        expect(barAtHostMs(clock, 14_750)).toBeCloseTo(3, 6);
+
+        // Settling after crossing promotes the new segment cleanly.
+        const settled = settleClockAtHostMs(clock, 14_500);
+        expect(settled).toEqual({
+            denominator: 4,
+            numerator: 3,
+            originBar: 2,
+            originHostMs: 14_000,
+            playing: true,
+            tempo: 240,
+        });
+
+        // toLocalClockConfig forwards next* fields with only originMs offset-adjusted.
+        const cfg = toLocalClockConfig(clock, 500);
+        expect(cfg).toEqual({
+            denominator: 4,
+            nextDenominator: 4,
+            nextNumerator: 3,
+            nextOriginBar: 2,
+            nextTempo: 240,
+            numerator: 4,
+            originBar: 0,
+            originMs: 9500,
+            tempo: 120,
+        });
     });
 });
 

@@ -48,7 +48,9 @@ export interface GuestMessageContext {
     startClockSync: () => void;
     onPrepareAssets: (
         syncId: string,
+        bufferPath: string,
         assets: readonly AssetManifestEntry[],
+        source?: string,
     ) => void;
     onCancelPrepareAssets: (syncId: string) => void;
     onDisconnect: (reason: string) => void;
@@ -234,7 +236,12 @@ export function handleGuestHostMessage(
             ctx.transport.handleAssetEnd(msg.reqId, msg.ok, msg.error);
             break;
         case 'prepareAssets':
-            ctx.onPrepareAssets(msg.syncId, msg.assets);
+            ctx.onPrepareAssets(
+                msg.syncId,
+                msg.bufferPath,
+                msg.assets,
+                msg.source,
+            );
             break;
         case 'cancelPrepareAssets':
             ctx.onCancelPrepareAssets(msg.syncId);

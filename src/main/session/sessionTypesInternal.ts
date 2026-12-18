@@ -43,6 +43,19 @@ export interface SessionHostBridge {
      * SVG drawings into the native cache before signaling barrier ready).
      */
     prewarmAsset?: (entry: AssetManifestEntry) => Promise<void> | void;
+    /**
+     * Phase 1 of 2-phase session playback commit: compile, execute, decode
+     * referenced assets, construct Rust DSP modules and prepare resources
+     * (`synth.preparePatch`) ahead of the shared start/update bar so Phase 2
+     * commits in sub-millisecond time across all peers.
+     */
+    prepareSessionPatch?: (
+        bufferPath: string,
+        source: string,
+        signal: AbortSignal,
+    ) => Promise<void>;
+    /** Drop any staged patch prepared by `prepareSessionPatch` without affecting live audio. */
+    discardPreparedSessionPatch?: () => void;
     /** Read a workspace file for editor/Yjs display (stripping any version stamp). */
     readFileForEditor?: (absPath: string) => Promise<string>;
     /** Write a workspace file from editor/Yjs content (adding any version stamp). */
